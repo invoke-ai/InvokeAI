@@ -3848,18 +3848,25 @@ class ModelCache:
                     )
             reclaimable = 0
             if ceiling_is_sound and 0 < evictable_bytes < shortfall:
-                # Evicting the final live block in a native segment can return its inactive splits too.
-                # Use an upper bound here and the measured host headroom after eviction for admission.
-                try:
-                    reserved = torch.cuda.memory_reserved(self._execution_device)
-                    unused = reserved - torch.cuda.memory_allocated(self._execution_device)
-                    if not device_bytes and not (expandable_segments_enabled() or self._uses_cuda_async_pool()):
-                        # Dropping CPU-only entries cannot empty a partially occupied native segment.
-                        unused -= self._inactive_cuda_split_bytes()
-                    reclaimable = max(0, unused)
-                except RuntimeError:
-                    # Without a ceiling, only the measured post-eviction headroom can decide.
-                    reclaimable = shortfall
+                if expandable_segments_enabled() or self._uses_cuda_async_pool():
+                    # The reserved-minus-allocated figure is untrustworthy here: it counts intra-segment
+                    # holes (expandable segments) or fragmented pool chunks (cudaMallocAsync) that
+                    # empty_cache()/a trim cannot return and a large allocation cannot use. Credit none,
+                    # matching `_get_reclaimable_allocator_bytes`; the measured post-eviction headroom decides.
+                    reclaimable = 0
+                else:
+                    # Evicting the final live block in a native segment can return its inactive splits too.
+                    # Use an upper bound here and the measured host headroom after eviction for admission.
+                    try:
+                        reserved = torch.cuda.memory_reserved(self._execution_device)
+                        unused = reserved - torch.cuda.memory_allocated(self._execution_device)
+                        if not device_bytes:
+                            # Dropping CPU-only entries cannot empty a partially occupied native segment.
+                            unused -= self._inactive_cuda_split_bytes()
+                        reclaimable = max(0, unused)
+                    except RuntimeError:
+                        # Without a ceiling, only the measured post-eviction headroom can decide.
+                        reclaimable = shortfall
             if (
                 ceiling_is_sound
                 and evictable_bytes > 0

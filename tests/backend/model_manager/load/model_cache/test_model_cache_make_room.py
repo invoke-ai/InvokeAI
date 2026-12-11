@@ -141,11 +141,13 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
     (the retry pattern the Ideogram 4 loader's comments call out to avoid). A budget holding
     only this cache (production's shape on a single-device box) must refuse the same way;
     only actual peer caches can still supply host RAM.
-    The estimate must cover what eviction actually frees in every allocator setup: a
+    The estimate must reflect what eviction actually frees in each allocator setup. A
     device-resident entry that also holds a cache-owned CPU copy (`keep_ram_copy_of_weights`)
-    frees both copies, and under expandable segments or a cudaMallocAsync pool the sweep's
-    `empty_cache()` returns the allocator's unused pages even though the per-allocation
-    reclaimable figure reports none there."""
+    frees both copies, so eviction alone covers the request and the sweep runs. Under expandable
+    segments or a cudaMallocAsync pool the reserved-minus-allocated figure counts intra-segment
+    holes or fragmented pool chunks that `empty_cache()`/a trim cannot return and a large
+    allocation cannot use (issue #10436), so the ceiling credits none of it — matching
+    `_get_reclaimable_allocator_bytes` — and refuses up front when eviction alone falls short."""
     cache = _make_cache()
     if attach_single_cache_budget:
         cache._ram_budget = RamBudget(max_bytes=64 * GB, shared_store=None)
@@ -197,16 +199,17 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
 
         result = cache.make_room(25 * GB)
 
-        if allocator_setup in ("native", "native_split_cpu_only"):
+        if allocator_setup in ("native", "native_split_cpu_only", "expandable_segments", "cuda_malloc_async"):
             assert not result.ram_headroom_satisfied
             assert result.models_cleared == 0
             assert result.bytes_freed == 0
             assert "idle1" in cache._cached_models
             assert "idle2" in cache._cached_models
         else:
-            # Eviction plus the sweep's allocator release can cover the request, so the ceiling
-            # must not refuse up front and the sweep must run. A keep-copy entry gives up both of
-            # its host copies, and that too must end with the request admitted.
+            # native_split: the ceiling credits the native segment's reclaimable memory (its inactive
+            # splits return once the device-resident entry's blocks go), so eviction plus that covers
+            # the request. keep_ram_copy: a device-resident entry gives up both host copies, so
+            # eviction alone covers it. The ceiling admits and the sweep runs in both.
             assert result.models_cleared == 2
             assert "idle1" not in cache._cached_models
             assert "idle2" not in cache._cached_models
@@ -281,6 +284,41 @@ def test_make_room_sweep_does_not_over_drop_when_a_per_drop_release_is_deferred_
         assert result.models_cleared == 1
         assert not result.ram_headroom_satisfied
         assert {"idle2", "idle3"} <= set(cache._cached_models)
+    finally:
+        cache.shutdown()
+
+
+def test_make_room_ceiling_does_not_credit_intra_segment_holes_under_expandable_segments(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Under expandable segments the reserved-minus-allocated figure counts intra-segment holes that
+    empty_cache() cannot unmap and a large allocation cannot use, so the up-front ceiling must not
+    credit them (the same untrustworthy figure `_get_reclaimable_allocator_bytes` already zeroes
+    there). A request eviction cannot cover is then refused with the idle cache intact instead of
+    swept open for a shortfall the holes do not fill: cleared 0, survivors kept, refused."""
+    cache = _make_cache()
+    try:
+        cache._ram_cache_size_bytes = 64 * GB
+        for key in ("idle1", "idle2"):
+            cache.put(key, DummyModule())
+            cache._cached_models[key].cached_model.total_bytes = lambda: 5 * GB  # type: ignore[method-assign]
+            cache._cached_models[key].cached_model.cur_vram_bytes = lambda: 5 * GB  # type: ignore[method-assign]
+        _assume_integrated_cuda(cache, monkeypatch)
+        monkeypatch.setattr(model_cache_module, "expandable_segments_enabled", lambda: True)
+        # 12GB headroom + 10GB evictable < a 25GB request unless the 13GB reserved-minus-allocated
+        # figure is credited. Those bytes are intra-segment holes: empty_cache() leaves them mapped.
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 18 * GB)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 5 * GB)
+        # The sample never rises: the holes are not unmapped, so a dropped entry's pages stay put.
+        monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kwargs: EmptyCacheOutcome.RAN))
+
+        result = cache.make_room(25 * GB)
+
+        assert not result.ram_headroom_satisfied
+        assert result.models_cleared == 0
+        assert result.bytes_freed == 0
+        assert {"idle1", "idle2"} <= set(cache._cached_models)
     finally:
         cache.shutdown()
 
