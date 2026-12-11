@@ -194,6 +194,7 @@ export interface QueueItemReadModel {
 
 /** Read on demand for diagnostics; carries the executed graph, results and workflow the live read model omits. */
 export interface QueueItemDetailReadModel {
+  failedSourceNodeId: string | null;
   errorMessage: string | null;
   errorTraceback: string | null;
   errorType: string | null;
