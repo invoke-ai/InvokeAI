@@ -132,3 +132,38 @@ def test_shutdown_cancels_timer(model_cache_with_timeout):
     # Wait for what would be the timeout; the cancelled timer must not fire or arm a new one.
     time.sleep(1.0)
     assert cache._timeout_timer is None
+
+
+def test_keep_alive_timeout_guards_on_a_controlled_clock(mock_logger):
+    """A controlled clock proves the keep-alive timeout's guards without real waits: activity inside
+    the keep-alive window defers the clear, and an elapsed window clears idle records while sparing a
+    locked one."""
+    cache = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+        logger=mock_logger,
+        keep_alive_minutes=5,
+    )
+    try:
+        cache.put("idle", torch.randn(4, 4))
+        cache.put("held", torch.randn(4, 4))
+        held = cache.get("held")
+        cache.lock(held, None)
+
+        # Activity just now: the timeout must defer entirely.
+        cache._last_activity_time = time.time()
+        cache._on_timeout()
+        assert set(cache._cached_models) == {"idle", "held"}, "recent activity must defer the timeout clear"
+
+        # Keep-alive elapsed: the idle record is cleared, the locked record survives.
+        cache._last_activity_time = time.time() - 6 * 60
+        cache._on_timeout()
+        assert "idle" not in cache._cached_models, "an elapsed keep-alive must clear the idle record"
+        assert "held" in cache._cached_models, "the timeout must not evict a locked record"
+        assert held.is_locked
+        cache.unlock(held)
+    finally:
+        cache.shutdown()
