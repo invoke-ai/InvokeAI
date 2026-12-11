@@ -1,9 +1,11 @@
-import type { FieldInputTemplate, WorkflowForm } from './types';
+import type { FieldInputTemplate } from './types';
 
 import {
   admitsWorkflowFieldStepValue,
-  finiteNumberOrNull,
+  getWorkflowFieldNumericBounds,
+  getWorkflowFieldStep,
   getWorkflowFieldStepIndexBounds,
+  isWorkflowFieldStepMultiple,
   toWorkflowFieldStepMultiple,
 } from './fields';
 
@@ -174,31 +176,23 @@ export const serializeNodeFieldFormSettings = (
   };
 };
 
-const isMultipleOf = (step: number, base: number): boolean => {
-  const ratio = step / base;
-
-  return Math.abs(ratio - Math.round(ratio)) < 1e-9;
-};
-
 // A bound beyond the template's opposite end leaves no value in range, so the form ignores it like an inverted pair.
 const isMinimumInsideTemplate = (template: FieldInputTemplate, min: number): boolean => {
-  const maximum = finiteNumberOrNull(template.maximum);
-  const exclusiveMaximum = finiteNumberOrNull(template.exclusiveMaximum);
+  const { highest, isHighestExcluded } = getWorkflowFieldNumericBounds(template);
 
-  return maximum !== null ? min <= maximum : exclusiveMaximum === null || min < exclusiveMaximum;
+  return highest === null || min < highest || (min === highest && !isHighestExcluded);
 };
 
 const isMaximumInsideTemplate = (template: FieldInputTemplate, max: number): boolean => {
-  const minimum = finiteNumberOrNull(template.minimum);
-  const exclusiveMinimum = finiteNumberOrNull(template.exclusiveMinimum);
+  const { isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
 
-  return minimum !== null ? max >= minimum : exclusiveMinimum === null || max > exclusiveMinimum;
+  return lowest === null || max > lowest || (max === lowest && !isLowestExcluded);
 };
 
 /** A whole step for an integer field, and a multiple of the node's own step when it has one. */
 const isStepAcceptedByTemplate = (template: FieldInputTemplate, step: number): boolean =>
   (template.type.name !== 'IntegerField' || Number.isInteger(step)) &&
-  (template.multipleOf === null || template.multipleOf <= 0 || isMultipleOf(step, template.multipleOf));
+  (template.multipleOf === null || template.multipleOf <= 0 || isWorkflowFieldStepMultiple(step, template.multipleOf));
 
 /**
  * A bound applies only where it tightens the template's end and stays inside the other; a step only when it keeps every
@@ -245,6 +239,27 @@ export const applyNodeFieldFormSettings = (
   return next;
 };
 
+const atLeast = (value: number | null, bound: number): boolean => value !== null && value >= bound;
+const atMost = (value: number | null, bound: number): boolean => value !== null && value <= bound;
+
+/** Whether every value `template` admits is one `limits` admits too: its bounds inside, its step a multiple. */
+export const isTemplateWithinLimits = (template: FieldInputTemplate, limits: FieldInputTemplate): boolean =>
+  (limits.minimum === null ||
+    atLeast(template.minimum, limits.minimum) ||
+    atLeast(template.exclusiveMinimum, limits.minimum)) &&
+  (limits.maximum === null ||
+    atMost(template.maximum, limits.maximum) ||
+    atMost(template.exclusiveMaximum, limits.maximum)) &&
+  (limits.exclusiveMinimum === null ||
+    (template.minimum !== null && template.minimum > limits.exclusiveMinimum) ||
+    atLeast(template.exclusiveMinimum, limits.exclusiveMinimum)) &&
+  (limits.exclusiveMaximum === null ||
+    (template.maximum !== null && template.maximum < limits.exclusiveMaximum) ||
+    atMost(template.exclusiveMaximum, limits.exclusiveMaximum)) &&
+  (limits.multipleOf === null ||
+    limits.multipleOf <= 0 ||
+    (template.multipleOf !== null && isWorkflowFieldStepMultiple(template.multipleOf, limits.multipleOf)));
+
 export interface NodeFieldSliderRange {
   max: number;
   min: number;
@@ -259,8 +274,7 @@ const FLOAT_SLIDER_STEP = 0.01;
  * stepping by 8 within 1…100 offers 8…96.
  */
 export const getNodeFieldSliderRange = (template: FieldInputTemplate): NodeFieldSliderRange | null => {
-  const multipleOf = finiteNumberOrNull(template.multipleOf);
-  const step = multipleOf !== null && multipleOf > 0 ? multipleOf : template.type.name === 'IntegerField' ? 1 : null;
+  const step = getWorkflowFieldStep(template);
 
   if (step !== null) {
     const { first, last } = getWorkflowFieldStepIndexBounds(template, step);
@@ -272,12 +286,9 @@ export const getNodeFieldSliderRange = (template: FieldInputTemplate): NodeField
     return { max: toWorkflowFieldStepMultiple(last, step), min: toWorkflowFieldStepMultiple(first, step), step };
   }
 
-  const exclusiveMinimum = finiteNumberOrNull(template.exclusiveMinimum);
-  const exclusiveMaximum = finiteNumberOrNull(template.exclusiveMaximum);
-  const min =
-    finiteNumberOrNull(template.minimum) ?? (exclusiveMinimum !== null ? exclusiveMinimum + FLOAT_SLIDER_STEP : null);
-  const max =
-    finiteNumberOrNull(template.maximum) ?? (exclusiveMaximum !== null ? exclusiveMaximum - FLOAT_SLIDER_STEP : null);
+  const { highest, isHighestExcluded, isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
+  const min = lowest !== null && isLowestExcluded ? lowest + FLOAT_SLIDER_STEP : lowest;
+  const max = highest !== null && isHighestExcluded ? highest - FLOAT_SLIDER_STEP : highest;
 
   if (min === null || max === null || min >= max) {
     return null;
@@ -321,24 +332,4 @@ export const getNodeFieldSettingsIssue = (
   return settings.component !== 'number-input' && getNodeFieldSliderRange(effectiveTemplate) === null
     ? 'noTrack'
     : null;
-};
-
-/** Narrowed by the exposing form element's settings, so Invoke readiness and builder markers agree with the control. */
-export const getFormFieldTemplate = (
-  form: WorkflowForm,
-  nodeId: string,
-  fieldName: string,
-  template: FieldInputTemplate
-): FieldInputTemplate => {
-  for (const element of Object.values(form.elements)) {
-    if (
-      element.type === 'node-field' &&
-      element.data.fieldIdentifier.nodeId === nodeId &&
-      element.data.fieldIdentifier.fieldName === fieldName
-    ) {
-      return applyNodeFieldFormSettings(template, getNodeFieldFormSettings(element.data.settings, template));
-    }
-  }
-
-  return template;
 };

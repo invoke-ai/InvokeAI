@@ -15,7 +15,7 @@ import { pruneImageClusterMembers } from '@features/gallery/core/semanticImageQu
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { rollBackUnclaimedEntries } from '@platform/state/compareAndSwapRollback';
-import { hashKey } from '@tanstack/react-query';
+import { hashKey, matchQuery } from '@tanstack/react-query';
 
 import { ALL_READABLE_BOARDS_ID, isDateBoardId } from './backend';
 import {
@@ -472,6 +472,31 @@ export const canAddToCachedGalleryBoard = (boardId: string, client: QueryClient 
     isMissingFromNewerLiveListing = true;
   }
   return false;
+};
+
+/**
+ * As `canAddToCachedGalleryBoard`, but a board no listing has ruled on yet counts: for surfaces that describe or offer
+ * a run before its submission reads the listing and decides.
+ */
+export const mayAddToCachedGalleryBoard = (boardId: string, client: QueryClient = queryClient): boolean =>
+  canAddToCachedGalleryBoard(boardId, client) ||
+  !getCachedGalleryBoardListings(client).some(
+    (listing) =>
+      isArchivedBoardsListing(listing) || (listing.state.data as GalleryBoard[]).some((board) => board.id === boardId)
+  );
+
+/** Hears every event on a cached board listing, so a reader of the predicates above can answer again. */
+export const subscribeGalleryBoardListings = (
+  listener: () => void,
+  client: QueryClient = queryClient
+): (() => void) => {
+  const filters = { queryKey: galleryKeys.boardsRoot() };
+
+  return client.getQueryCache().subscribe(({ query }) => {
+    if (matchQuery(filters, query)) {
+      listener();
+    }
+  });
 };
 
 export const getGalleryBoardDestinationIds = (client: QueryClient = queryClient): readonly string[] => {

@@ -2209,6 +2209,10 @@
     "executionFailed": "Failed",
     "collapsedConnections_one": "{{count}} connection between collapsed nodes",
     "collapsedConnections_other": "{{count}} connections between collapsed nodes",
+    "fieldIssue": {
+      "outsideFormLimits": "Outside the range or step set in the form.",
+      "savedWorkflowUnavailable": "Saved workflow is unavailable or incompatible."
+    },
     "status": {
       "label": "Status: {{status}}",
       "running": "Running",
@@ -2663,7 +2667,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Notify when queued",
-        "description": "Show a toast for each successful enqueue. Enqueues are always recorded in the notification center."
+        "description": "Show a toast for each successful enqueue while success notifications are on. Enqueues are always recorded in the notification center."
+      },
+      "notifyOnSuccess": {
+        "label": "Notify when actions succeed",
+        "description": "Show a toast when an action completes. Errors and warnings always show, and in a project the notification center still lists every notice, Undo included."
       },
       "preferNumericAttentionStyle": {
         "label": "Prefer numeric attention style",
@@ -4080,6 +4088,7 @@
       "hoverComparisonAriaLabel": "Reveal comparison image on hover, focus, or touch",
       "sourceRun": "Source run {{id}}",
       "starting": "Starting…",
+      "missingFileAnnouncement": "File not found, {{name}}",
       "startingAnnouncement": "The next image is starting",
       "videoDuration": "Duration {{duration}}",
       "videoDetails": "Video details",
@@ -6645,7 +6654,20 @@
       "semanticSearchModelMissingTitle": "Embedding model not installed",
       "semanticSearchPlaceholder": "Describe what to find…",
       "semanticWebImage": "web image",
+      "missingFile": {
+        "availableAgain": "The file is available again. Nothing was deleted.",
+        "checking": "Checking the file…",
+        "checkFailed": "Couldn't check the file. Nothing was deleted. Try again later.",
+        "hint": "The file was moved or deleted, or its drive is not connected.",
+        "labelled": "{{label}}, file not found",
+        "maintenance": "Open gallery maintenance",
+        "maintenanceNamed": "Open gallery maintenance for {{name}}",
+        "remove": "Delete image",
+        "removeNamed": "Delete image {{name}}",
+        "title": "File not found"
+      },
       "selectImageForPreview": "Select {{name}} for preview",
+      "selectMissingImageForPreview": "Select {{name}} for preview, file not found",
       "selectionActions": "Selection actions",
       "selectionCount_one": "{{count}} selected",
       "selectionCount_other": "{{count}} selected",

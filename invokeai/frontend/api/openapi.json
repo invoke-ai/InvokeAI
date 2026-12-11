@@ -7792,7 +7792,7 @@
       "head": {
         "tags": ["images"],
         "summary": "Get Image Full",
-        "description": "Gets a full-resolution image file.\n\nBrowser media requests authenticate with the path-scoped HttpOnly cookie set at login.\nReturns 409 while image storage maintenance is active.",
+        "description": "Gets a full-resolution image file.\n\nBrowser media requests authenticate with the path-scoped HttpOnly cookie set at login.\nReturns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503\nwhen the image storage folder itself is unavailable.",
         "operationId": "get_image_full_head",
         "security": [
           {
@@ -7838,6 +7838,12 @@
           "404": {
             "description": "Image not found"
           },
+          "410": {
+            "description": "The image record exists but its file is missing from storage"
+          },
+          "503": {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -7853,7 +7859,7 @@
       "get": {
         "tags": ["images"],
         "summary": "Get Image Full",
-        "description": "Gets a full-resolution image file.\n\nBrowser media requests authenticate with the path-scoped HttpOnly cookie set at login.\nReturns 409 while image storage maintenance is active.",
+        "description": "Gets a full-resolution image file.\n\nBrowser media requests authenticate with the path-scoped HttpOnly cookie set at login.\nReturns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503\nwhen the image storage folder itself is unavailable.",
         "operationId": "get_image_full",
         "security": [
           {
@@ -7899,6 +7905,12 @@
           "404": {
             "description": "Image not found"
           },
+          "410": {
+            "description": "The image record exists but its file is missing from storage"
+          },
+          "503": {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -7916,7 +7928,7 @@
       "get": {
         "tags": ["images"],
         "summary": "Get Image Thumbnail",
-        "description": "Gets a thumbnail image file.\n\nBrowser media requests authenticate with the path-scoped HttpOnly cookie set at login.\nReturns 409 while image storage maintenance is active.",
+        "description": "Gets a thumbnail image file.\n\nBrowser media requests authenticate with the path-scoped HttpOnly cookie set at login.\nReturns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503\nwhen the image storage folder itself is unavailable.",
         "operationId": "get_image_thumbnail",
         "security": [
           {
@@ -7961,6 +7973,12 @@
           },
           "404": {
             "description": "Image not found"
+          },
+          "410": {
+            "description": "The image record exists but its file is missing from storage"
+          },
+          "503": {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
           },
           "422": {
             "description": "Validation Error",

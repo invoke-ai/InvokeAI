@@ -130,9 +130,10 @@ describe('flowAdapters identity preservation', () => {
 
   it('replaces only the node whose document node changed', () => {
     const doc = createDoc();
-    const first = toFlowNodes(doc);
+    const templates = createTemplates();
+    const first = toFlowNodes(doc, [], templates);
     const movedNodeB = { ...doc.nodes[1]!, position: { x: 50, y: 50 } };
-    const second = toFlowNodes({ ...doc, nodes: [doc.nodes[0]!, movedNodeB] }, first);
+    const second = toFlowNodes({ ...doc, nodes: [doc.nodes[0]!, movedNodeB] }, first, templates);
 
     expect(second[0]).toBe(first[0]);
     expect(second[1]).not.toBe(first[1]);
