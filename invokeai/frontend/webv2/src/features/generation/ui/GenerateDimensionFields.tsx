@@ -8,7 +8,7 @@ import {
   matchAspectRatio,
 } from '@features/generation/core/aspectRatioPresets';
 import { getDefaultGenerateSettings, getGenerationDimensions } from '@features/generation/core/baseGenerationPolicies';
-import { MAX_DIMENSION, MIN_DIMENSION } from '@features/generation/core/dimensionLimits';
+import { DEFAULT_MAX_DIMENSION, MIN_DIMENSION } from '@features/generation/core/dimensionLimits';
 import {
   ASPECT_RATIO_MAP,
   calculateNewSize,
@@ -71,8 +71,14 @@ const SIZE_HANDLE_CSS = {
   '&:hover::after': { bg: 'fg' },
   '&:focus-visible': { outline: '2px solid', outlineColor: 'accent.solid', outlineOffset: '-2px' },
 } as const;
-/** The scrub range covers everyday sizes; typing still reaches `MAX_DIMENSION`. */
+/** The scrub range covers everyday sizes; typing still reaches the architecture's maximum. */
 const DIMENSION_SLIDER_MAX = 2048;
+
+/** An architecture that renders past the default cap gets a track reaching twice its native side, so its range stays usable. */
+const getSliderMax = ({ grid, max, optimal }: { grid: number; max: number; optimal: number }): number =>
+  max > DEFAULT_MAX_DIMENSION
+    ? Math.min(max, Math.max(DIMENSION_SLIDER_MAX, Math.floor((optimal * 2) / grid) * grid))
+    : DIMENSION_SLIDER_MAX;
 /** Vertical gap between the width and height rows; the lock bracket's geometry assumes it. */
 const DIMENSION_ROW_GAP = '2';
 
@@ -105,7 +111,7 @@ const LOCK_BRACKET_CSS = {
 const SWAP_COLUMN_CSS = { display: 'flex', flexShrink: 0, justifyContent: 'center', w: '6' };
 const PREVIEW_PAD_PX = 10;
 
-const clampToRange = (value: number): number => Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, value));
+const clampToRange = (value: number, max: number): number => Math.min(max, Math.max(MIN_DIMENSION, value));
 
 const RESET_SIZE_MENU_POSITIONING = { placement: 'bottom-end' } as const;
 
@@ -184,6 +190,7 @@ const SizePreview = ({
   grid,
   handleLabel,
   isRatioConstrained,
+  max,
   onCancelDrag,
   onDraft,
   onCommitDims,
@@ -195,6 +202,7 @@ const SizePreview = ({
   grid: number;
   handleLabel: string;
   isRatioConstrained: boolean;
+  max: number;
   /** A drag the browser or the user called off (touch scroll, Escape, lost capture) leaves the size as it was. */
   onCancelDrag: () => void;
   onDraft: (dims: Dimensions) => void;
@@ -213,10 +221,13 @@ const SizePreview = ({
   const scale = inner / maxSide;
 
   const snap = (dims: Dimensions): Dimensions => {
-    const width = clampDimension(dims.width, grid);
+    const width = clampDimension(dims.width, grid, max);
 
     return {
-      height: isRatioConstrained && ratio > 0 ? clampDimension(width / ratio, grid) : clampDimension(dims.height, grid),
+      height:
+        isRatioConstrained && ratio > 0
+          ? clampDimension(width / ratio, grid, max)
+          : clampDimension(dims.height, grid, max),
       width,
     };
   };
@@ -229,11 +240,11 @@ const SizePreview = ({
       return null;
     }
 
-    const width = clampToRange(drag.startWidth + ((event.clientX - drag.startX) * 2) / drag.scale);
+    const width = clampToRange(drag.startWidth + ((event.clientX - drag.startX) * 2) / drag.scale, max);
     const height =
       isRatioConstrained && ratio > 0
-        ? clampToRange(width / ratio)
-        : clampToRange(drag.startHeight + ((event.clientY - drag.startY) * 2) / drag.scale);
+        ? clampToRange(width / ratio, max)
+        : clampToRange(drag.startHeight + ((event.clientY - drag.startY) * 2) / drag.scale, max);
 
     return { height: Math.round(height), width: Math.round(width) };
   };
@@ -247,7 +258,10 @@ const SizePreview = ({
 
   const nudge = (dw: number, dh: number) => {
     onCommitDims(
-      snap({ height: clampToRange(current.height + dh * grid), width: clampToRange(current.width + dw * grid) })
+      snap({
+        height: clampToRange(current.height + dh * grid, max),
+        width: clampToRange(current.width + dw * grid, max),
+      })
     );
   };
 
@@ -379,6 +393,7 @@ export const GenerateDimensionFields = ({
   const modelDefaults = selectedModel ? getDefaultGenerateSettings(selectedModel) : null;
   const dimensions = getGenerationDimensions(selectedModel);
   const dimensionGrid = dimensions.grid;
+  const dimensionMax = dimensions.max;
   const isRatioConstrained = isAspectRatioLocked(settings);
   const displayDimensions = draftDimensions ?? { height: settings.height, width: settings.width };
   const onCommitRef = useRef(onCommit);
@@ -431,7 +446,7 @@ export const GenerateDimensionFields = ({
   }, [draftDimensions, settings.height, settings.width]);
 
   const getNextDimensions = (key: 'height' | 'width', value: number, shouldSnap: boolean): Dimensions => {
-    const nextValue = shouldSnap ? clampDimension(value, dimensionGrid) : value;
+    const nextValue = shouldSnap ? clampDimension(value, dimensionGrid, dimensionMax) : value;
 
     if (!isRatioConstrained) {
       return { ...displayDimensions, [key]: nextValue };
@@ -440,8 +455,14 @@ export const GenerateDimensionFields = ({
     const ratio = getActiveAspectRatio({ aspectRatioValue: settings.aspectRatioValue, ...displayDimensions });
 
     return key === 'width'
-      ? { height: shouldSnap ? clampDimension(nextValue / ratio, dimensionGrid) : nextValue / ratio, width: nextValue }
-      : { height: nextValue, width: shouldSnap ? clampDimension(nextValue * ratio, dimensionGrid) : nextValue * ratio };
+      ? {
+          height: shouldSnap ? clampDimension(nextValue / ratio, dimensionGrid, dimensionMax) : nextValue / ratio,
+          width: nextValue,
+        }
+      : {
+          height: nextValue,
+          width: shouldSnap ? clampDimension(nextValue * ratio, dimensionGrid, dimensionMax) : nextValue * ratio,
+        };
   };
 
   const commitDimension = (key: 'height' | 'width') => (value: number) => {
@@ -471,7 +492,7 @@ export const GenerateDimensionFields = ({
 
     commitSettings({
       ...getLockedAspectRatioSettings(ratio),
-      ...calculateNewSize(ratio, displayDimensions.width * displayDimensions.height, dimensionGrid),
+      ...calculateNewSize(ratio, displayDimensions.width * displayDimensions.height, dimensionGrid, dimensionMax),
     });
   };
 
@@ -515,7 +536,7 @@ export const GenerateDimensionFields = ({
     onResetSize(patch);
   };
 
-  const nativeSide = clampDimension(dimensions.optimal, dimensionGrid);
+  const nativeSide = clampDimension(dimensions.optimal, dimensionGrid, dimensionMax);
   // The ratio the lock holds; a built-in's own value, so a drifted stored value cannot unmatch it.
   const lockedRatio = isRatioConstrained
     ? settings.aspectRatioId !== 'Free'
@@ -526,7 +547,8 @@ export const GenerateDimensionFields = ({
   const optimalSize = calculateNewSize(
     lockedRatio ?? dimensionRatio,
     dimensions.optimal * dimensions.optimal,
-    dimensionGrid
+    dimensionGrid,
+    dimensionMax
   );
   const isAtSize = (size: Dimensions) =>
     displayDimensions.width === size.width && displayDimensions.height === size.height;
@@ -615,7 +637,8 @@ export const GenerateDimensionFields = ({
   const recommendedDimensions = calculateNewSize(
     dimensionRatio,
     dimensions.optimal * dimensions.optimal,
-    dimensionGrid
+    dimensionGrid,
+    dimensionMax
   );
   const frameLabel = `${displayDimensions.width}×${displayDimensions.height}`;
   const isAtModelDefaultSize =
@@ -627,10 +650,10 @@ export const GenerateDimensionFields = ({
     <ScrubberField
       defaultValue={modelDefaults?.[key]}
       hint={key}
-      inputMax={MAX_DIMENSION}
+      inputMax={dimensionMax}
       label={key === 'width' ? t('widgets.generate.width') : t('widgets.generate.height')}
       marks={[dimensions.optimal, recommendedDimensions[key]]}
-      max={DIMENSION_SLIDER_MAX}
+      max={getSliderMax(dimensions)}
       min={MIN_DIMENSION}
       step={dimensionGrid}
       value={displayDimensions[key]}
@@ -734,7 +757,12 @@ export const GenerateDimensionFields = ({
                 <AspectRatioPicker
                   currentSize={displayDimensions}
                   getSizeForRatio={(ratio) =>
-                    calculateNewSize(ratio, displayDimensions.width * displayDimensions.height, dimensionGrid)
+                    calculateNewSize(
+                      ratio,
+                      displayDimensions.width * displayDimensions.height,
+                      dimensionGrid,
+                      dimensionMax
+                    )
                   }
                   lockedRatio={lockedRatio}
                   presets={aspectRatioPresets}
@@ -759,6 +787,7 @@ export const GenerateDimensionFields = ({
               current={displayDimensions}
               ghost={canvas ? renderSize : recommendedDimensions}
               grid={dimensionGrid}
+              max={dimensionMax}
               handleLabel={t('widgets.generate.sizePreviewHandle')}
               isRatioConstrained={isRatioConstrained}
               ratio={

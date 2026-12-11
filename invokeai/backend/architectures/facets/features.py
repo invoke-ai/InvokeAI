@@ -77,6 +77,14 @@ class FeaturesFacet(Facet):
     known, gets `dimension_grid`; `None` is not a key, because the base value is already the
     fallback."""
 
+    max_dimension: int = 4096
+    """The largest width or height, in pixels, the architecture's denoise node accepts.
+
+    webv2 clamps every dimension input to it. Pinned to the `le` on the denoise node's width and
+    height where the node has one, and the default 4096 where it has none: a test asserts both, so
+    an architecture that raises this must bound its node too. Must be a multiple of `dimension_grid`
+    and of every `dimension_grid_by_variant` value, or the largest offered size would be off-grid."""
+
     guidance_label: Literal["CFG", "Guidance"] = "CFG"
     """What to call the slider. FLUX-family models expose a distilled guidance embedding rather than
     classifier-free guidance, and calling it CFG has confused users into expecting CFG behaviour.
@@ -150,6 +158,14 @@ class FeaturesFacet(Facet):
                 "DefaultSettingsFacet.by_variant, it has no fallback entry: `dimension_grid` is the "
                 "answer for every variant not named here, and a None key would be dead weight."
             )
+
+        if self.max_dimension <= 0:
+            raise ValueError(f"FeaturesFacet.max_dimension must be positive, got {self.max_dimension}.")
+        for grid in (self.dimension_grid, *self.dimension_grid_by_variant.values()):
+            if self.max_dimension % grid:
+                raise ValueError(
+                    f"FeaturesFacet.max_dimension={self.max_dimension} is not a multiple of the dimension grid {grid}."
+                )
 
         if None in self.scheduler_set_by_variant:
             raise ValueError(

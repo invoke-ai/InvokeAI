@@ -85,20 +85,61 @@ def _pruned_cast_host_bytes(sd: dict[str, torch.Tensor], pruned: bool, *, source
     return additional_bytes
 
 
-def _raise_if_no_weight_shards(submodel_path: Path, submodel_label: str) -> None:
+def raise_if_no_weight_shards(submodel_path: Path, submodel_label: str, remedy: str) -> None:
     """Fail with an actionable message when a components-only (slim) install is asked for a
     submodel whose weights it does not carry.
 
     A slim MiniMax H3 install ships the shared components (tokenizer, processor, VAEs) plus bare
     config JSONs, so a generic from_pretrained() here would otherwise die on a cryptic
-    missing-shard error deep inside diffusers/transformers.
+    missing-shard error deep inside diffusers/transformers. ``remedy`` says what to select instead.
     """
     if not any(any(submodel_path.glob(pattern)) for pattern in ("*.safetensors", "*.bin", "*.pth", "*.pt", "*.ckpt")):
         raise ValueError(
             f"This MiniMax H3 model folder has no {submodel_label} weights - it is a components-only "
-            f"(slim) install. In the MiniMax H3 Model Loader, select a single-file {submodel_label} "
-            f"(for example the Comfy-Org int8 release) to use with it."
+            f"(slim) install. {remedy}"
         )
+
+
+def _video_remedy(submodel_label: str) -> str:
+    return (
+        f"In the MiniMax H3 Model Loader, select a single-file {submodel_label} "
+        "(for example the Comfy-Org int8 release) to use with it."
+    )
+
+
+def load_minimax_h3_text_submodel(
+    submodel_type: SubModelType, submodel_path: Path, dtype: torch.dtype, *, no_weights_remedy: str
+) -> AnyModel | None:
+    """The Qwen3-VL text encoder, tokenizer and processor that MiniMax H3 (video) and MiniMax-H3-Image share.
+
+    Both repos carry the same conditioner (the full 64-layer Qwen3-VL-32B; only layer 50's hidden state is used).
+    Returns None for any other submodel type, which the calling loader owns. ``no_weights_remedy`` is the loader's
+    wording for what to select instead when the text encoder folder holds no weights (a components-only install).
+    """
+    match submodel_type:
+        case SubModelType.TextEncoder:
+            raise_if_no_weight_shards(submodel_path, "text encoder", no_weights_remedy)
+
+            from transformers import AutoConfig, Qwen3VLForConditionalGeneration
+
+            te_config = normalize_qwen3vl_rope_config(AutoConfig.from_pretrained(submodel_path, local_files_only=True))
+            return Qwen3VLForConditionalGeneration.from_pretrained(
+                submodel_path,
+                config=te_config,
+                torch_dtype=dtype,
+                low_cpu_mem_usage=True,
+                local_files_only=True,
+            )
+        case SubModelType.Tokenizer:
+            from transformers import AutoTokenizer
+
+            return AutoTokenizer.from_pretrained(submodel_path, local_files_only=True)
+        case SubModelType.Processor:
+            from transformers import AutoProcessor
+
+            return AutoProcessor.from_pretrained(submodel_path, local_files_only=True)
+        case _:
+            return None
 
 
 @ModelLoaderRegistry.register(
@@ -145,9 +186,15 @@ class MiniMaxH3DiffusersModel(ModelLoader):
         target_device = TorchDevice.choose_torch_device()
         dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)
 
+        text_submodel = load_minimax_h3_text_submodel(
+            submodel_type, submodel_path, dtype, no_weights_remedy=_video_remedy("text encoder")
+        )
+        if text_submodel is not None:
+            return text_submodel
+
         match submodel_type:
             case SubModelType.Transformer:
-                _raise_if_no_weight_shards(submodel_path, "transformer")
+                raise_if_no_weight_shards(submodel_path, "transformer", _video_remedy("transformer"))
 
                 from invokeai.backend.minimax_h3 import MiniMaxH3Transformer3DModel
                 from invokeai.backend.minimax_h3.contiguous_attention import (
@@ -161,29 +208,6 @@ class MiniMaxH3DiffusersModel(ModelLoader):
                 return MiniMaxH3Transformer3DModel.from_pretrained(
                     submodel_path, torch_dtype=dtype, local_files_only=True
                 )
-            case SubModelType.TextEncoder:
-                _raise_if_no_weight_shards(submodel_path, "text encoder")
-
-                from transformers import AutoConfig, Qwen3VLForConditionalGeneration
-
-                te_config = normalize_qwen3vl_rope_config(
-                    AutoConfig.from_pretrained(submodel_path, local_files_only=True)
-                )
-                return Qwen3VLForConditionalGeneration.from_pretrained(
-                    submodel_path,
-                    config=te_config,
-                    torch_dtype=dtype,
-                    low_cpu_mem_usage=True,
-                    local_files_only=True,
-                )
-            case SubModelType.Tokenizer:
-                from transformers import AutoTokenizer
-
-                return AutoTokenizer.from_pretrained(submodel_path, local_files_only=True)
-            case SubModelType.Processor:
-                from transformers import AutoProcessor
-
-                return AutoProcessor.from_pretrained(submodel_path, local_files_only=True)
             case SubModelType.VAE:
                 from invokeai.backend.minimax_h3 import AutoencoderKLMiniMaxH3
                 from invokeai.backend.minimax_h3.rocm_causal_conv3d import patch_minimax_h3_causal_conv3d_for_rocm

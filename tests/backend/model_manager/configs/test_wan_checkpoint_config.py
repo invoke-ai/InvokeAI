@@ -24,6 +24,7 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, WanVariantType
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.int8_convrot import read_comfy_quant_markers
 from tests.fixtures.quantized_payloads import comfy_quant_marker
 
 A14B_DIM = 5120
@@ -89,6 +90,7 @@ def _make_mod(path: Path, sd: dict) -> MagicMock:
     mod.path = path
     mod.load_state_dict.return_value = sd
     mod.metadata.return_value = {}
+    mod.comfy_quant_markers.side_effect = lambda path=None: read_comfy_quant_markers(path or mod.path)
     return mod
 
 

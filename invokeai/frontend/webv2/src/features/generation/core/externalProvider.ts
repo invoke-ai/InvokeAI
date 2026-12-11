@@ -14,7 +14,7 @@ import type {
   OpenAIInputFidelity,
 } from './types';
 
-import { MAX_DIMENSION } from './dimensionLimits';
+import { DEFAULT_MAX_DIMENSION } from './dimensionLimits';
 
 export const OPENAI_IMAGE_QUALITIES: readonly OpenAIImageQuality[] = ['auto', 'high', 'medium', 'low'];
 export const OPENAI_IMAGE_BACKGROUNDS: readonly OpenAIImageBackground[] = ['auto', 'transparent', 'opaque'];
@@ -179,8 +179,8 @@ const getCanvasRequestSizes = (
 
     const scale = Math.min(
       Math.ceil(Math.max(frame.width / unit.width, frame.height / unit.height)),
-      Math.floor(Math.min(maxSize?.width ?? MAX_DIMENSION, MAX_DIMENSION) / unit.width),
-      Math.floor(Math.min(maxSize?.height ?? MAX_DIMENSION, MAX_DIMENSION) / unit.height)
+      Math.floor(Math.min(maxSize?.width ?? DEFAULT_MAX_DIMENSION, DEFAULT_MAX_DIMENSION) / unit.width),
+      Math.floor(Math.min(maxSize?.height ?? DEFAULT_MAX_DIMENSION, DEFAULT_MAX_DIMENSION) / unit.height)
     );
 
     return scale >= 1 ? [{ ratio, size: { height: unit.height * scale, width: unit.width * scale } }] : [];

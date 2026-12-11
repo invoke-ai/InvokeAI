@@ -22,6 +22,7 @@ describe('SUPPORTED_GENERATE_BASES', () => {
       'wan',
       'anima',
       'moss-image',
+      'minimax-h3-image',
     ]);
   });
 

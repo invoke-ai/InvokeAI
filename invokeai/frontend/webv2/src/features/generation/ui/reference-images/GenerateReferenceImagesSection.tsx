@@ -291,10 +291,10 @@ export const GenerateReferenceImagesContent = ({
         return;
       }
 
-      const grid = getGenerationDimensions(selectedModel).grid;
+      const { grid, max } = getGenerationDimensions(selectedModel);
       const effectiveImage = getEffectiveReferenceImage(image);
-      const width = clampDimension(effectiveImage.width, grid);
-      const height = clampDimension(effectiveImage.height, grid);
+      const width = clampDimension(effectiveImage.width, grid, max);
+      const height = clampDimension(effectiveImage.height, grid, max);
 
       onCommitImmediate({
         aspectRatioId: deriveAspectRatioId(width, height),

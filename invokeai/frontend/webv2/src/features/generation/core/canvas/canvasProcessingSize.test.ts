@@ -126,4 +126,19 @@ describe('resolveCanvasProcessingSize', () => {
     expect(size.height % 32).toBe(0);
     expect(size.height).not.toBe(720);
   });
+
+  it('grows a MiniMax-H3-Image frame below its minimum area, whatever the scaling method', () => {
+    const h3Image = { base: 'minimax-h3-image', type: 'main' } as GenerateModelConfig;
+    const bbox = { height: 1024, width: 768 };
+
+    expect(resolveCanvasProcessingSize(h3Image, 'off', bbox, undefined)).toEqual({ height: 2368, width: 1760 });
+    expect(resolveCanvasProcessingSize(h3Image, 'off', bbox, { height: 512, method: 'manual', width: 512 })).toEqual({
+      height: 2048,
+      width: 2048,
+    });
+    expect(resolveCanvasProcessingSize(h3Image, 'off', { height: 3000, width: 3000 }, undefined)).toEqual({
+      height: 3008,
+      width: 3008,
+    });
+  });
 });

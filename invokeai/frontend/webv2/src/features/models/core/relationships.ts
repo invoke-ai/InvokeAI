@@ -53,6 +53,10 @@ export const CROSS_BASE_ALLOWANCES: Readonly<
   Partial<Record<ModelTaxonomyType, Readonly<Partial<Record<ModelBase, ReadonlySet<ModelBase>>>>>>
 > = {
   /** z_image_pid_decode reuses the FLUX decoder, MOSS-Image flux2_pid_decode's (assert_pid_decoder_matches_base). */
+  /** minimax_h3_image_model_loader takes the 32B encoder installed with the MiniMax H3 video base. */
+  qwen3_vl_encoder: {
+    'minimax-h3': new Set(['minimax-h3-image']),
+  },
   pid_decoder: {
     flux: new Set(['z-image']),
     /** flux2_pid_decode decodes FLUX.3 and MOSS-Image latents, which are FLUX.2 latents. */

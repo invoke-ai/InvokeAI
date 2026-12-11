@@ -11,6 +11,9 @@ from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 
 class StrippedModelOnDisk(ModelOnDisk):
     METADATA_KEY = "metadata_key_for_stripped_models"
+    MARKERS_KEY = "comfy_quant_markers_for_stripped_models"
+    """The per-layer `.comfy_quant` markers of the original file. Identification of a quantized checkpoint reads them,
+    and a stripped file has no tensor bytes to hold them."""
     STR_TO_DTYPE = {str(dtype): dtype for dtype in torch.__dict__.values() if isinstance(dtype, torch.dtype)}
 
     def load_state_dict(self, path: Optional[Path] = None) -> StateDict:
@@ -22,6 +25,12 @@ class StrippedModelOnDisk(ModelOnDisk):
         with open(path, "r") as f:
             contents = json.load(f)
         return contents.get(self.METADATA_KEY, {})
+
+    def comfy_quant_markers(self, path: Optional[Path] = None) -> dict[str, dict[str, Any]]:
+        path = self.resolve_weight_file(path)
+        with open(path, "r") as f:
+            contents = json.load(f)
+        return contents.get(self.MARKERS_KEY, {})
 
     @classmethod
     def strip(cls, v: Any):
@@ -80,4 +89,5 @@ class StrippedModelOnDisk(ModelOnDisk):
         with open(path, "r") as f:
             contents = json.load(f)
             contents.pop(cls.METADATA_KEY, None)
+            contents.pop(cls.MARKERS_KEY, None)
         return cls.dress(contents)

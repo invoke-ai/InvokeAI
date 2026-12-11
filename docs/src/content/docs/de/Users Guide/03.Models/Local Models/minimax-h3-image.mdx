@@ -1,0 +1,100 @@
+---
+title: MiniMax-H3-Image
+description: Bilder mit MiniMax-H3-Image erzeugen und bearbeiten, einem auf 6 Schritte destillierten 33B-Bildmodell, aus einem int8-Einzeldatei-Transformer oder dem Diffusers-Ordner, mit bis zu 16 Referenzbildern.
+lastUpdated: 2026-12-10
+sidebar:
+  order: 8
+---
+
+MiniMax-H3-Image ist ein 33B-Bild-Diffusion-Transformer aus MiniMax' H3-Familie (`MiniMaxAI/MiniMax-H3-Image`).
+Es ist auf **feste 6 Schritte** destilliert, die Guidance ist eingebacken: Es gibt weder CFG noch einen negativen Prompt, deshalb sind
+die Regler **Steps** und **Guidance** dafür ausgeblendet. Es erzeugt Bilder aus Text und bearbeitet Bilder mit bis zu
+**16 Referenzbildern**.
+
+Es funktioniert im Tab Generieren (Text-zu-Bild und Bearbeiten) und auf der Leinwand (Bild-zu-Bild, Inpainting und
+Outpainting). Prompts liest es mit demselben 32B-Qwen3-VL-Text-Encoder wie das Videomodell [MiniMax H3](/users-guide/video-generation/minimax-h3/).
+
+## License
+
+MiniMax-H3-Image steht unter der **MiniMax-H3-Image Community License**, die keine freie Lizenz ist:
+
+- Es ist **nicht lizenziert für die Nutzung in der EU, im Vereinigten Königreich, in der Republik Korea und in den USA**.
+- Ab 1 Mio. USD annualisiertem Umsatz oder für gehostete Dienste brauchen Sie eine schriftliche Genehmigung von MiniMax.
+- Ein kommerzielles Produkt muss "MiniMax-H3-Image" anzeigen.
+
+Das ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die [vollständige Lizenz](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE), bevor Sie das Modell einsetzen.
+
+## Installing
+
+Am einfachsten ist das Bundle **MiniMax-H3-Image** im Modell-Manager. Es installiert drei Starter-Modelle, zusammen etwa **50 GB**:
+
+| Starter | Größe | Hinweise |
+| ------- | ----- | -------- |
+| MiniMax-H3-Image Transformer (int8, pruned) | ~21 GB | Einzeldatei aus `Comfy-Org/MiniMax-H3-Image`. Die empfohlene Variante für 24-GB-Karten. |
+| MiniMax-H3-Image Components | ~2,4 GB | VAE, Tokenizer und Processor, aus `MiniMaxAI/MiniMax-H3-Image`. |
+| MiniMax H3 Text Encoder (int8) | ~27 GB | Der 32B-Qwen3-VL-Encoder, geteilt mit dem MiniMax-H3-Video. Er liegt unter der Basis MiniMax H3 und wird auch für MiniMax-H3-Image angeboten. |
+
+Für Systeme mit reichlich Speicher gibt es **MiniMax-H3-Image (Diffusers, bf16)** in voller Präzision: etwa 69 GB ohne Text-Encoder
+und etwa 96 GB mit dem int8-Encoder.
+
+Wenn Sie das ganze Hugging-Face-Repository per ID installieren, lädt InvokeAI nur die Ordner, die der modulare Index des Repositorys nennt
+(`transformer_diffusers`, `vae_diffusers`, `text_encoder`, `tokenizer`, `processor` und `scheduler`), nicht die
+älteren Kopien `transformer/` und `vae/`.
+
+## Model loader
+
+Wählen Sie das **Hauptmodell**: den Einzeldatei-Transformer oder eine Diffusers-Installation. Ein Einzeldatei-Transformer braucht zusätzlich:
+
+- eine **Komponentenquelle**: einen installierten MiniMax-H3-Image-Diffusers-Ordner, etwa den Components-Starter, der VAE, Tokenizer und Processor liefert;
+- den **Qwen3-VL-Text-Encoder**, sofern das Hauptmodell oder die Komponentenquelle keinen mitbringt.
+
+Eine reine Components-Installation enthält keinen Transformer und lässt sich nicht als Hauptmodell wählen.
+
+## Generation
+
+- **Steps und Guidance**: fest bei 6 Schritten, ohne CFG. Es gibt keinen negativen Prompt und keinen Scheduler zur Auswahl.
+- **Auflösung**: Das Modell arbeitet am besten bei etwa **16 MP** und verarbeitet nativ **4 bis 20 MP**. Standard ist 2048×2048. Größen rasten auf
+  Vielfache von 32 ein, und die längste Seite darf bis zu **6272 px** betragen, mehr als die 4096-px-Grenze der meisten anderen Modelle.
+- **Kleine Größen kosten so viel wie etwa 4 MP**: Eine Anfrage unter 2048×2048 wird wie in der offiziellen Pipeline auf einer größeren Leinwand mit demselben Seitenverhältnis
+  gerendert und auf die gewünschte Größe zurückskaliert.
+
+### Reference images
+
+Fügen Sie im Tab Generieren bis zu 16 Referenzbilder hinzu, um Bilder zu bearbeiten oder zu kombinieren. Nennen Sie sie im Prompt
+**Picture 1**, **Picture 2** und so weiter, in der Reihenfolge der Liste: Der Text-Encoder setzt jedem Bild
+"Picture N: " voran.
+
+## Canvas
+
+Bild-zu-Bild, Inpainting und Outpainting funktionieren. Die 6 Schritte sind fest, deshalb wird die **Stärke** der Leinwand auf sie
+abgebildet: Das Entrauschen beginnt bei Schritt `round((1 − Stärke) × 6)`, es laufen also die letzten `round(Stärke × 6)` Schritte, die Stärke verändert das Ergebnis also in groben Stufen. Jeder
+Einstiegspunkt lieferte im Test saubere Bilder. Niedrige Stärken sind leichte Retuschen.
+
+## LoRAs
+
+MiniMax-H3-Image-LoRAs nutzen das native (ComfyUI-)H3-Layout. H3-Image- und H3-Video-LoRAs teilen sich ein Layout, deshalb unterscheidet InvokeAI
+sie:
+
+1. anhand der Metadaten der Datei (`ss_base_model_version` oder die Form der Ausgabeschicht) oder
+2. anhand des Datei- oder Ordnernamens, wenn er "h3 image", "h3-image" oder "h3_image" enthält.
+
+Eine LoRA, die nichts verrät, gilt als LoRA für MiniMax-H3-Video. Hat InvokeAI die falsche Basis gewählt, ändern Sie sie im Modell-Manager.
+
+LoRAs, die die AdaLN-Modulationsschichten trainieren, lassen sich mit dem pruned int8-Transformer nicht verwenden und scheitern mit einer klaren Fehlermeldung. Mit dem
+Diffusers-Transformer funktionieren sie.
+
+Einige Community-LoRAs für dieses Modell:
+
+- [Outpaint LoRA](https://huggingface.co/ausboss/MiniMax-H3-Image-Outpaint-LoRA) erweitert ein Bild an jeder Seite. Laut ihrer Seite füllen Sie das Bild mit flachem Grau `#808080` auf, übergeben es als Picture 1 und beginnen den Prompt mit `Outpaint <Picture 1>`.
+- [Character Swap LoRA](https://huggingface.co/akatz-ai/MiniMax-H3-Image-Character-Swap-LoRA) ersetzt eine Person in einem Bild durch eine Figur aus einem Referenzbogen, mit den beiden Bildern als Picture 1 und Picture 2.
+- [Undistill LoRA](https://huggingface.co/circlestone-labs/MiniMax-H3-Image-Undistill-Lora) lässt das Modell eher wie ein Basismodell arbeiten, vor allem als Ausgangspunkt für Training. InvokeAI sampelt immer mit den festen 6 Schritten des Modells und ohne CFG, daher ist sie hier nicht zum Generieren gedacht.
+
+Empfohlene Stärke und Prompt entnehmen Sie der Seite der jeweiligen LoRA.
+
+## Hardware
+
+Siehe die Tabelle [Systemanforderungen](/start-here/system-requirements/). Gemessen auf einer RTX 4090 (24 GB) mit dem int8-Transformer:
+
+- Eine Text-zu-Bild-Generierung mit 2048×2048 braucht bei geladenen Modellen etwa 4 s pro Schritt, rund 25 s für die 6 Schritte. Der Transformer läuft teilweise ausgelagert, etwa 75 % liegen im VRAM.
+- Bearbeiten mit zwei Referenzbildern braucht etwa 8 s pro Schritt.
+- Transformer (~21 GB) und Text-Encoder (~27 GB) sind im RAM beide groß. Bei einem RAM-Cache unter etwa 48 GB lädt InvokeAI bei jeder Generierung eines der beiden neu. Das ist langsamer, aber kein Fehler.

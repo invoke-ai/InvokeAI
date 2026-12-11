@@ -81,6 +81,14 @@ const mossImageModel: MainModelConfig = {
   name: 'MOSS-Image',
   type: 'main',
 };
+const miniMaxH3ImageModel: MainModelConfig = {
+  base: 'minimax-h3-image',
+  format: 'diffusers',
+  key: 'minimax-h3-image-model',
+  name: 'MiniMax-H3-Image',
+  submodels: { text_encoder: {} },
+  type: 'main',
+};
 const ideogram4Model: MainModelConfig = {
   base: 'ideogram-4',
   format: 'diffusers',
@@ -119,6 +127,8 @@ interface BaseCase {
   txt2imgMode: string;
   img2imgMode: string;
   optimizedDenoising: boolean;
+  /** The bbox the case compiles at, where the default one is below the model's minimum generation area. */
+  bbox?: Rect;
 }
 
 const expectedDenoisingStart = (strength: number, optimizedDenoising: boolean): number =>
@@ -242,6 +252,16 @@ const BASE_CASES: BaseCase[] = [
     img2imgMode: 'moss_image_img2img',
     optimizedDenoising: true,
   },
+  {
+    model: miniMaxH3ImageModel,
+    encodeType: 'minimax_h3_image_i2l',
+    outputType: 'minimax_h3_image_l2i',
+    denoiseType: 'minimax_h3_image_denoise',
+    txt2imgMode: 'minimax_h3_image_txt2img',
+    img2imgMode: 'minimax_h3_image_img2img',
+    optimizedDenoising: false,
+    bbox: { height: 2048, width: 2048, x: 0, y: 0 },
+  },
 ];
 
 seedArchitectureCapabilities();
@@ -250,8 +270,8 @@ describe('compileCanvasGraph', () => {
   describe('txt2img per base', () => {
     it.each(BASE_CASES)(
       'builds a $model.base txt2img graph sized to the bbox',
-      ({ model, outputType, txt2imgMode }) => {
-        const { backendGraph, graph, mode } = compile(model, 'txt2img');
+      ({ bbox: caseBbox = bbox, model, outputType, txt2imgMode }) => {
+        const { backendGraph, graph, mode } = compile(model, 'txt2img', { bbox: caseBbox });
 
         expect(getNodeByType(backendGraph, 'i2l')).toBeUndefined();
         expect(getNodeByType(backendGraph, `${model.base}_i2l`)).toBeUndefined();
@@ -263,8 +283,8 @@ describe('compileCanvasGraph', () => {
         expect(backendGraph.nodes.positive_prompt).toBeDefined();
         expect(backendGraph.nodes.seed).toBeDefined();
 
-        expect(getNodeByType(backendGraph, 'core_metadata')?.width).toBe(bbox.width);
-        expect(getNodeByType(backendGraph, 'core_metadata')?.height).toBe(bbox.height);
+        expect(getNodeByType(backendGraph, 'core_metadata')?.width).toBe(caseBbox.width);
+        expect(getNodeByType(backendGraph, 'core_metadata')?.height).toBe(caseBbox.height);
         expect(getNodeByType(backendGraph, 'core_metadata')?.generation_mode).toBe(txt2imgMode);
 
         expect(mode).toBe('txt2img');
@@ -283,8 +303,8 @@ describe('compileCanvasGraph', () => {
   describe('img2img per base', () => {
     it.each(BASE_CASES)(
       'grafts a $model.base image-to-latents encode node',
-      ({ model, encodeType, denoiseType, img2imgMode, optimizedDenoising }) => {
-        const { backendGraph, mode } = compile(model, 'img2img', { strength: 0.6 });
+      ({ bbox: caseBbox = bbox, model, encodeType, denoiseType, img2imgMode, optimizedDenoising }) => {
+        const { backendGraph, mode } = compile(model, 'img2img', { bbox: caseBbox, strength: 0.6 });
 
         const encode = getNodeByType(backendGraph, encodeType);
         expect(encode).toBeDefined();
@@ -530,11 +550,48 @@ describe('compileCanvasGraph', () => {
   });
 });
 
+describe('compileCanvasGraph — MiniMax-H3-Image minimum area', () => {
+  // The default bbox is 768 x 1024, below the model's 2048 x 2048 minimum, so it renders on a 1760 x 2368 canvas.
+  it('denoises a small frame on the larger canvas and resizes the result to the bbox', () => {
+    const { backendGraph } = compile(miniMaxH3ImageModel, 'txt2img');
+
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({ height: 2368, width: 1760 });
+    expect(backendGraph.nodes.canvas_output).toMatchObject({
+      height: bbox.height,
+      type: 'img_resize',
+      width: bbox.width,
+    });
+    expect(getEdge(backendGraph, 'canvas_output', 'image')?.source.node_id).toBe('canvas_processing_output');
+    expect(backendGraph.nodes.canvas_processing_output?.type).toBe('minimax_h3_image_l2i');
+  });
+
+  it('brings the source image to the canvas size before it is encoded', () => {
+    const { backendGraph } = compile(miniMaxH3ImageModel, 'img2img');
+    const resize = backendGraph.nodes.canvas_resize_initial_to_processing;
+
+    expect(resize).toMatchObject({ height: 2368, type: 'img_resize', width: 1760 });
+    expect(getEdge(backendGraph, 'canvas_i2l', 'image')?.source.node_id).toBe(resize?.id);
+  });
+
+  // 704 x 1280 grows to 1504 x 2752, whose area is still just below the minimum: growing it a second time would
+  // denoise on 1504 x 2784 against latents encoded at 1504 x 2752.
+  it.each(['inpaint', 'outpaint'] as const)('denoises %s at the size the source is encoded at', (mode) => {
+    const { backendGraph } = compile(miniMaxH3ImageModel, mode, {
+      bbox: { height: 1280, width: 704, x: 0, y: 0 },
+      scaling: { height: null, method: 'none', width: null },
+      strength: 0.6,
+    });
+
+    expect(backendGraph.nodes.canvas_resize_initial_to_processing).toMatchObject({ height: 2752, width: 1504 });
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({ height: 2752, width: 1504 });
+  });
+});
+
 describe('compileCanvasGraph — inpaint per base', () => {
   it.each(BASE_CASES)(
     'grafts a $model.base inpaint pipeline (encode, gradient mask, blend composite-back)',
-    ({ model, encodeType, outputType, denoiseType, txt2imgMode, optimizedDenoising }) => {
-      const { backendGraph, mode } = compile(model, 'inpaint', { strength: 0.6 });
+    ({ bbox: caseBbox = bbox, model, encodeType, outputType, denoiseType, txt2imgMode, optimizedDenoising }) => {
+      const { backendGraph, mode } = compile(model, 'inpaint', { bbox: caseBbox, strength: 0.6 });
       expect(mode).toBe('inpaint');
 
       const encode = getNodeByType(backendGraph, encodeType);
@@ -627,24 +684,27 @@ describe('compileCanvasGraph — inpaint per base', () => {
 });
 
 describe('compileCanvasGraph — outpaint per base', () => {
-  it.each(BASE_CASES)('grafts a $model.base outpaint pipeline (infill + alpha mask)', ({ model, txt2imgMode }) => {
-    const { backendGraph, mode } = compile(model, 'outpaint', { maskImageName: null });
-    expect(mode).toBe('outpaint');
+  it.each(BASE_CASES)(
+    'grafts a $model.base outpaint pipeline (infill + alpha mask)',
+    ({ bbox: caseBbox = bbox, model, txt2imgMode }) => {
+      const { backendGraph, mode } = compile(model, 'outpaint', { bbox: caseBbox, maskImageName: null });
+      expect(mode).toBe('outpaint');
 
-    const infill = backendGraph.nodes.infill;
-    expect(infill?.type).toBe('infill_lama');
-    expect(infill?.image).toEqual({ image_name: 'canvas-composite.png' });
+      const infill = backendGraph.nodes.infill;
+      expect(infill?.type).toBe('infill_lama');
+      expect(infill?.image).toEqual({ image_name: 'canvas-composite.png' });
 
-    expect(backendGraph.nodes.image_alpha_to_mask?.type).toBe('tomask');
-    expect(getEdge(backendGraph, 'create_gradient_mask', 'mask')?.source.node_id).toBe('image_alpha_to_mask');
+      expect(backendGraph.nodes.image_alpha_to_mask?.type).toBe('tomask');
+      expect(getEdge(backendGraph, 'create_gradient_mask', 'mask')?.source.node_id).toBe('image_alpha_to_mask');
 
-    expect(getEdge(backendGraph, 'canvas_i2l', 'image')?.source.node_id).toBe('infill');
+      expect(getEdge(backendGraph, 'canvas_i2l', 'image')?.source.node_id).toBe('infill');
 
-    expect(backendGraph.nodes.canvas_output?.type).toBe('invokeai_img_blend');
-    expect(getNodeByType(backendGraph, 'core_metadata')?.generation_mode).toBe(
-      txt2imgMode.replace('txt2img', 'outpaint')
-    );
-  });
+      expect(backendGraph.nodes.canvas_output?.type).toBe('invokeai_img_blend');
+      expect(getNodeByType(backendGraph, 'core_metadata')?.generation_mode).toBe(
+        txt2imgMode.replace('txt2img', 'outpaint')
+      );
+    }
+  );
 
   it('combines the inpaint mask with the raster alpha when a mask image is present', () => {
     const { backendGraph } = compile(sd1Model, 'outpaint', { maskImageName: 'canvas-mask.png' });

@@ -39,6 +39,7 @@ import {
   getGenerationValidationIssues,
   getGenerationValidationReasons,
   getCompatibleReferenceImages,
+  getDenoisingStartClipping,
   getModelDefaultComponents,
   getModelDefaultFills,
   pruneClosedDefaultComponents,
@@ -269,6 +270,91 @@ describe('architecture policy, read from the backend capability table', () => {
     expect(getGenerationUiPolicy(createModel('qwen-image')).schedulerVisible).toBe(false);
     expect(getGenerationUiPolicy(externalModel).seedVisible).toBe(false);
     expect(getGenerationUiPolicy({ ...externalModel, capabilities: { supports_seed: true } }).seedVisible).toBe(true);
+  });
+
+  describe('MiniMax-H3-Image', () => {
+    const h3Image = createModel('minimax-h3-image', { format: 'diffusers', submodels: { text_encoder: {} } });
+
+    it('takes 16 reference images, with no vision tower to select', () => {
+      const room = getReferenceImageRoom(h3Image, {}, []);
+
+      expect(room).toMatchObject({ isSupported: true, limit: 16, refusal: null });
+      expect(
+        getReferenceImageRoom(
+          h3Image,
+          {},
+          Array.from({ length: 16 }, () => ({}) as never)
+        ).refusal
+      ).toBe('full');
+    });
+
+    it('accepts sizes up to its 6272 maximum on the 32 grid and rejects past it', () => {
+      const reasons = (width: number, height: number) =>
+        getGenerationValidationReasons(h3Image, createSettings(h3Image, { height, width })).filter((reason) =>
+          /^(Width|Height) must be/.test(reason)
+        );
+
+      expect(getGenerationDimensions(h3Image)).toMatchObject({ grid: 32, max: 6272, optimal: 2048 });
+      expect(reasons(6272, 6272)).toEqual([]);
+      expect(reasons(6304, 2048)).not.toEqual([]);
+    });
+
+    it('keeps a components-only folder out of the model picker', () => {
+      expect(isGenerateModelSelectable(h3Image)).toBe(true);
+      expect(isGenerateModelSelectable({ ...h3Image, components_only: true })).toBe(false);
+    });
+
+    it('lists the H3 video base encoders and Diffusers mains of its own base as component sources', () => {
+      const slots = getComponentSectionPolicy(h3Image, createSettings(h3Image)).slots;
+      const context = getComponentPolicyContext(h3Image, createSettings(h3Image));
+      const encoder = slots.find((slot) => slot.key === 'qwen3VLEncoderModel')!;
+      const source = slots.find((slot) => slot.key === 'componentSourceModel')!;
+      const candidate = (overrides: Record<string, unknown>) =>
+        ({ base: 'x', key: 'k', name: 'n', ...overrides }) as never;
+
+      expect(encoder.filter!(candidate({ base: 'minimax-h3', type: 'qwen3_vl_encoder' }), context)).toBe(true);
+      expect(
+        encoder.filter!(candidate({ base: 'any', type: 'qwen3_vl_encoder', variant: 'qwen3_vl_8b' }), context)
+      ).toBe(false);
+      expect(
+        source.filter!(
+          candidate({ base: 'minimax-h3-image', format: 'diffusers', type: 'main', components_only: true }),
+          context
+        )
+      ).toBe(true);
+      expect(source.filter!(candidate({ base: 'minimax-h3-image', format: 'checkpoint', type: 'main' }), context)).toBe(
+        false
+      );
+      expect(source.filter!(candidate({ base: 'minimax-h3', format: 'diffusers', type: 'main' }), context)).toBe(false);
+    });
+
+    it('needs a source for a single file and an encoder from the folder, the slot or the source', () => {
+      const requiredKeys = (model: MainModelConfig, settings: Partial<GenerateSettings> = {}) => {
+        const full = createSettings(model, settings);
+        const context = getComponentPolicyContext(model, full);
+
+        return getComponentSectionPolicy(model, full)
+          .slots.filter((slot) => slot.required?.(context))
+          .map((slot) => slot.key);
+      };
+      const bare = createModel('minimax-h3-image', { format: 'diffusers' });
+      const bundling = { ...bare, key: 'bundling', submodels: { text_encoder: {} } };
+      const single = createModel('minimax-h3-image', { format: 'checkpoint' });
+
+      expect(requiredKeys(bundling)).toEqual([]);
+      expect(requiredKeys(bare)).toEqual(['qwen3VLEncoderModel']);
+      expect(requiredKeys(single)).toEqual(['componentSourceModel', 'qwen3VLEncoderModel']);
+      expect(requiredKeys(single, { componentSourceModel: bundling })).toEqual(['componentSourceModel']);
+    });
+
+    it('enters the six-step schedule at the nearest step for a Canvas denoising start', () => {
+      const clipping = getDenoisingStartClipping(h3Image);
+
+      expect(clipping).toMatchObject({ kind: 'step', rounding: 'round' });
+      expect(clipping?.kind === 'step' ? clipping.sigmas(h3Image, { height: 64, width: 64 }, 99) : null).toEqual([
+        1, 0.9675236940383911, 0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132,
+      ]);
+    });
   });
 
   describe('isGenerateModelSelectable', () => {
@@ -1689,6 +1775,35 @@ describe('getGenerationDimensions and the variant it dispatches on', () => {
 
     expect(getGenerationDimensions({ base: 'flux', type: 'main', variant: 'schnell' }).optimal).toBe(512);
     expect(getGenerationDimensions({ base: 'flux', type: 'main' }).optimal).toBe(1024);
+  });
+});
+
+describe('the architecture maximum dimension', () => {
+  const serveMax = (base: string, max: number) => {
+    const served = architectureCapabilitiesFixture.find((row) => row.base === base && row.variant === null)!;
+    const features = { ...served.features, max_dimension: max } as typeof served.features;
+
+    setArchitectureCapabilities([
+      ...architectureCapabilitiesFixture.filter((row) => row !== served),
+      { ...served, features },
+    ]);
+  };
+  const sizeReasons = (model: GenerateModelConfig, width: number, height: number) =>
+    getGenerationValidationReasons(model, createSettings(model, { height, width })).filter((reason) =>
+      /^(Width|Height) must be between/.test(reason)
+    );
+
+  it('accepts sizes up to the served maximum and rejects past it', () => {
+    serveMax('flux', 6272);
+    const model = createModel('flux');
+
+    expect(getGenerationDimensions(model).max).toBe(6272);
+    expect(sizeReasons(model, 5472, 3072)).toEqual([]);
+    expect(sizeReasons(model, 6304, 3072)).toEqual(['Width must be between 64 and 6272.']);
+  });
+
+  it('caps external providers at the default', () => {
+    expect(getGenerationDimensions(externalModel).max).toBe(4096);
   });
 });
 

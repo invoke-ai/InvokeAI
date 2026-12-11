@@ -226,6 +226,7 @@
   "modelFamilies.qwen-image.tagline": "Bearbeiten mit Referenzbildern",
   "modelFamilies.krea-2.tagline": "Text-zu-Bild mit Stilreferenz",
   "modelFamilies.ideogram4.tagline": "Strukturierte Prompts mit platzierten Bereichen",
+  "modelFamilies.minimax-h3-image.tagline": "Bearbeitung in sechs Schritten mit bis zu 16 Referenzen",
   "modelFamilies.ernie-image.tagline": "Text-zu-Bild mit Prompt-Enhancer",
   "modelFamilies.cogview4.tagline": "Einfaches Text-zu-Bild von THUDM",
   "modelFamilies.anima.tagline": "Anime, mit regionalem Prompting",

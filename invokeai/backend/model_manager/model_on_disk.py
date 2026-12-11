@@ -238,6 +238,16 @@ class ModelOnDisk:
         self._metadata_cache[path] = metadata
         return metadata
 
+    def comfy_quant_markers(self, path: Optional[Path] = None) -> dict[str, dict[str, Any]]:
+        """Every ``<layer>.comfy_quant`` marker of a safetensors file, read from the file without its tensor data.
+
+        A method so a stripped test model, which has no tensor bytes to read them from, can answer from what it
+        recorded. Raises for a file that is not readable safetensors.
+        """
+        from invokeai.backend.quantization.int8_convrot import read_comfy_quant_markers
+
+        return read_comfy_quant_markers(path or self.path)
+
     def metadata_read_error(self, path: Optional[Path] = None) -> Optional[str]:
         """Why `metadata()` could not read the file, or None if it could.
 

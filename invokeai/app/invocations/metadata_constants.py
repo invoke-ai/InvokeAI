@@ -179,6 +179,7 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("minimax_h3_component_source", T.MODEL),
     ("minimax_h3_hybrid_base_model", T.MODEL),
     ("minimax_h3_hybrid_start_block", T.INTEGER),
+    ("minimax_h3_image_component_source", T.MODEL),
     ("minimax_h3_text_encoder_model", T.MODEL),
     ("minimax_h3_transformer_model", T.MODEL),
     # Moss Image

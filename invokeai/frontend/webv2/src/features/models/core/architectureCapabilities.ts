@@ -13,6 +13,8 @@ export interface ArchitectureCapabilitiesRow {
   features: {
     negative_prompt: { visible: boolean; usage: 'always' | 'cfg-gated' | 'never' };
     dimension_grid: number;
+    /** Largest width or height the denoise node accepts. */
+    max_dimension: number;
     guidance_label: 'CFG' | 'Guidance' | (string & {});
     /** The floor the denoise node enforces on the guidance field; `0` where it enforces none. */
     guidance_min: number;

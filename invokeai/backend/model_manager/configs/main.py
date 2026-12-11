@@ -1,3 +1,4 @@
+import json
 import re
 import struct
 from abc import ABC
@@ -19,6 +20,7 @@ from invokeai.backend.flux.controlnet.state_dict_utils import (
 from invokeai.backend.flux3.checkpoint_quantization import flux3_header_layers, reject_unloadable_quantization
 from invokeai.backend.flux3.conversion import FLUX3_NATIVE_FLOW_MAP_KEY, flux3_native_key_to_diffusers
 from invokeai.backend.ltx2 import checkpoint_layout as ltx2_layout
+from invokeai.backend.minimax_h3_image.constants import LATENT_CHANNELS, NUM_STEPS, PATCH_SIZE, SAMPLE_SIGMAS
 from invokeai.backend.model_manager.checkpoint_prefix import (
     COMFYUI_KEY_PREFIXES,
     FLUX_BUNDLED_COMPONENT_PREFIXES,
@@ -1744,7 +1746,7 @@ def _raise_for_undecodable_int8_weights(
     ):
         return
     try:
-        markers = read_comfy_quant_markers(mod.path)
+        markers = mod.comfy_quant_markers()
     except Exception:
         # Not readable safetensors, so there are no markers to find and nothing explains the int8 weights. The
         # refusal below is the right answer for that file too.
@@ -2122,6 +2124,236 @@ class Main_Checkpoint_MiniMaxH3_Config(Checkpoint_Config_Base, Main_Config_Base,
             if any(marker in name for marker in ("ref2va", "hybrid"))
             else MiniMaxH3VariantType.FL2VA
         )
+
+
+_WEIGHT_FILE_PATTERNS = ("*.safetensors", "*.bin", "*.pth", "*.pt", "*.ckpt")
+
+
+def _folder_has_weight_files(folder: Path) -> bool:
+    return any(any(folder.glob(pattern)) for pattern in _WEIGHT_FILE_PATTERNS)
+
+
+class Main_Diffusers_MiniMaxH3Image_Config(Diffusers_Config_Base, Main_Config_Base, Config_Base):
+    """Model config for the MiniMax-H3-Image repo (``MiniMaxAI/MiniMax-H3-Image``) in its Modular Diffusers layout.
+
+    The repo's ``model_index.json`` names legacy remote-code classes and cannot be loaded by diffusers; the
+    ``modular_model_index.json`` names the components, and the diffusers-format ones live in ``transformer_diffusers/``
+    and ``vae_diffusers/`` (the repo's own ``transformer/`` and ``vae/`` are legacy copies and are never used).
+
+    Once the modular index names this pipeline the folder is this model: a partial download (no transformer or VAE
+    config in those subfolders) is refused with `InvalidMatchError` instead of registering as an unknown model.
+    """
+
+    base: Literal[BaseModelType.MiniMaxH3Image] = Field(BaseModelType.MiniMaxH3Image)
+    submodels: dict[SubModelType, SubmodelDefinition] | None = Field(
+        description="Loadable submodels in this model, with the subfolder each one lives in.",
+        default=None,
+    )
+    components_only: bool = Field(
+        default=False,
+        description="Whether the folder holds only the shared components (tokenizer, processor, VAE) "
+        "without transformer weights - a slim install whose transformer and text encoder must be "
+        "supplied as single-file overrides at generation time.",
+    )
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_dir(mod)
+
+        raise_for_override_fields(cls, override_fields)
+
+        raise_for_class_name(mod.path / "modular_model_index.json", {"MiniMaxH3ImageModularPipeline"})
+
+        # From here the folder *is* this model. A partial download is refused here, with the reason, rather than
+        # registered as an unknown model or failing mid-generation: the transformer's config and the VAE are what
+        # make this a usable image model.
+        submodels = override_fields.pop("submodels", None) or cls._get_submodels_or_raise(mod)
+        transformer_folder = mod.path / submodels[SubModelType.Transformer].path_or_prefix
+        vae_folder = mod.path / submodels[SubModelType.VAE].path_or_prefix
+        for component, folder, class_name in (
+            ("transformer", transformer_folder, "MiniMaxH3ImageTransformer2DModel"),
+            ("vae", vae_folder, "AutoencoderKLMiniMaxH3Image"),
+        ):
+            try:
+                raise_for_class_name(folder / "config.json", {class_name})
+            except NotAMatchError as e:
+                raise InvalidMatchError(
+                    f"this MiniMax-H3-Image folder has no usable {component} config at "
+                    f"'{folder.relative_to(mod.path).as_posix()}/config.json' ({e}). The repo's "
+                    "'transformer_diffusers' and 'vae_diffusers' folders are needed; download them and try again."
+                ) from e
+
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant_or_raise(mod)
+
+        # A slim install carries the transformer's config.json but no weight shards.
+        components_only = override_fields.pop("components_only", None)
+        if components_only is None:
+            components_only = not _folder_has_weight_files(transformer_folder)
+
+        return cls(**override_fields, submodels=submodels, repo_variant=repo_variant, components_only=components_only)
+
+    @classmethod
+    def _get_submodels_or_raise(cls, mod: ModelOnDisk) -> dict[SubModelType, SubmodelDefinition]:
+        """The components the modular index names, keyed by the slot the loader requests.
+
+        Each entry's ``subfolder`` is recorded because it differs from the slot name (``transformer_diffusers``,
+        ``vae_diffusers``). The scheduler is not recorded: it is a stateless config the denoise node constructs. The
+        text encoder is recorded only when its folder holds weights, so a slim install does not advertise one.
+        """
+        index = get_config_dict_or_raise(mod.path / "modular_model_index.json")
+        slots = {
+            "transformer": (SubModelType.Transformer, ModelType.Main),
+            "vae": (SubModelType.VAE, ModelType.VAE),
+            "text_encoder": (SubModelType.TextEncoder, ModelType.Qwen3VLEncoder),
+            "tokenizer": (SubModelType.Tokenizer, ModelType.Qwen3VLEncoder),
+            "processor": (SubModelType.Processor, ModelType.Qwen3VLEncoder),
+        }
+        submodels: dict[SubModelType, SubmodelDefinition] = {}
+        for component, (submodel_type, model_type) in slots.items():
+            entry = index.get(component)
+            spec = entry[2] if isinstance(entry, list) and len(entry) == 3 and isinstance(entry[2], dict) else {}
+            subfolder = spec.get("subfolder")
+            if not isinstance(subfolder, str) or not is_plain_filename(subfolder):
+                continue
+            if submodel_type is SubModelType.TextEncoder and not _folder_has_weight_files(mod.path / subfolder):
+                continue
+            submodels[submodel_type] = SubmodelDefinition(path_or_prefix=subfolder, model_type=model_type)
+        missing = [t.value for t in (SubModelType.Transformer, SubModelType.VAE) if t not in submodels]
+        if missing:
+            raise InvalidMatchError(
+                f"modular_model_index.json does not name a {' or '.join(missing)} subfolder; the "
+                "'transformer_diffusers' and 'vae_diffusers' folders are needed."
+            )
+        return submodels
+
+
+def _has_minimax_h3_image_keys(state_dict: dict[str | int, Any]) -> bool:
+    """Fingerprint for MiniMax-H3-Image single-file transformers (the Comfy remote-code layout).
+
+    The same fused-qkv blocks and video patch projection as MiniMax H3 video, without its audio stream: the audio patch
+    projection is what separates the two, so exactly one of ``_has_minimax_h3_keys`` and this matches a file.
+    """
+    return (
+        "video_patch_proj.weight" in state_dict
+        and "blocks.0.attn.qkv_proj.weight" in state_dict
+        and "audio_patch_proj.weight" not in state_dict
+    )
+
+
+_MINIMAX_H3_IMAGE_SUPPORTED = (
+    "Only Comfy-Org's AdaLN-pruned MiniMax-H3-Image files (bf16 or int8-convrot) are supported."
+)
+
+
+class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
+    """Model config for MiniMax-H3-Image single-file transformers (safetensors).
+
+    Comfy-Org's AdaLN-pruned repacks, bf16 or ``int8_tensorwise``(+convrot). The file holds ONLY the transformer; the
+    text encoder, VAE, tokenizer and processor come from an installed MiniMax-H3-Image folder or other models selected
+    in the model loader.
+    """
+
+    base: Literal[BaseModelType.MiniMaxH3Image] = Field(default=BaseModelType.MiniMaxH3Image)
+    format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_file(mod)
+
+        raise_for_override_fields(cls, override_fields)
+
+        state_dict = mod.load_state_dict()
+        if not _has_minimax_h3_image_keys(state_dict):
+            raise NotAMatchError("state dict does not look like a MiniMax-H3-Image transformer")
+
+        if _has_ggml_tensors(state_dict):
+            raise NotAMatchError("GGUF-quantized MiniMax-H3-Image checkpoints are not supported yet")
+
+        # From here the file *is* this model, so a refusal is an `InvalidMatchError` the installer shows rather than a
+        # fall-through to an unknown model.
+        if "adaln_t_table" not in state_dict:
+            raise InvalidMatchError(
+                "this MiniMax-H3-Image file is not AdaLN-pruned (it has no 'adaln_t_table'); the unpruned layout "
+                f"is not supported in this version. {_MINIMAX_H3_IMAGE_SUPPORTED}"
+            )
+
+        head_bank = state_dict.get("final_layer.video_out.weight")
+        patch_dim = LATENT_CHANNELS * PATCH_SIZE[0] * PATCH_SIZE[1] * PATCH_SIZE[2]
+        expected_rows = NUM_STEPS * patch_dim
+        if head_bank is None or head_bank.shape[0] != expected_rows:
+            rows = "no" if head_bank is None else str(head_bank.shape[0])
+            raise InvalidMatchError(
+                f"this MiniMax-H3-Image file has {rows} rows in its 'final_layer.video_out' head bank, but the "
+                f"supported {NUM_STEPS}-step layout has {expected_rows} ({NUM_STEPS} heads of {patch_dim})."
+            )
+
+        cls._raise_for_foreign_sigmas(mod)
+
+        _raise_for_unsupported_comfy_quantization(
+            mod, state_dict, "MiniMax-H3-Image", supported=_MINIMAX_H3_IMAGE_SUPPORTED
+        )
+        cls._raise_for_unloadable_fp8(mod, state_dict)
+
+        return cls(**override_fields)
+
+    @classmethod
+    def _raise_for_unloadable_fp8(cls, mod: ModelOnDisk, state_dict: dict[str | int, Any]) -> None:
+        """Refuse what the loader's own gates refuse, at install time instead of at the first render.
+
+        The loader accepts only unquantized and ``int8_tensorwise`` files: float8 weights, and any other format a
+        marker or the header declares, fail there. Both gates are the loader's own (``_single_file_guards``).
+        """
+        # Lazy: the loader package imports the config factory, which imports the configs calling this.
+        from invokeai.backend.model_manager.load.model_loaders._single_file_guards import (
+            reject_declared_formats,
+            reject_float8_weights,
+        )
+        from invokeai.backend.quantization.int8_convrot import INT8_TENSORWISE_FORMAT
+
+        try:
+            reject_float8_weights(state_dict, "MiniMax-H3-Image file", mod.path, _MINIMAX_H3_IMAGE_SUPPORTED)
+            # Both header transports, from the model on disk (identification may hold a stripped copy of the file).
+            reject_declared_formats(
+                mod.comfy_quant_markers(),
+                parse_quantization_metadata(mod.metadata()),
+                mod.path.name,
+                "MiniMax-H3-Image file",
+                {INT8_TENSORWISE_FORMAT},
+                _MINIMAX_H3_IMAGE_SUPPORTED,
+            )
+        except ValueError as e:
+            raise InvalidMatchError(str(e)) from e
+
+    @classmethod
+    def _raise_for_foreign_sigmas(cls, mod: ModelOnDisk) -> None:
+        """Refuse a file whose header declares another sampling grid than the one the denoise node steps through.
+
+        The head bank holds one head per step of the grid it was trained for, so heads of another grid would be applied
+        at the wrong noise levels and render noise without any error.
+        """
+        raw = mod.metadata().get("config")
+        try:
+            declared = json.loads(raw)["transformer"] if raw else {}
+        except (ValueError, KeyError, TypeError):
+            return
+        if not isinstance(declared, dict):
+            return
+        steps, sigmas = declared.get("pdd_steps"), declared.get("pdd_sigmas")
+        if steps is not None and steps != NUM_STEPS:
+            raise InvalidMatchError(
+                f"this MiniMax-H3-Image file declares {steps} PDD steps; only {NUM_STEPS} are supported."
+            )
+        if sigmas is not None and (
+            not isinstance(sigmas, list)
+            or len(sigmas) != len(SAMPLE_SIGMAS)
+            or not all(
+                isinstance(v, (int, float)) and abs(v - e) <= 1e-6 for v, e in zip(sigmas, SAMPLE_SIGMAS, strict=False)
+            )
+        ):
+            raise InvalidMatchError(
+                f"this MiniMax-H3-Image file declares the PDD sigmas {sigmas}, which differ from the supported "
+                f"{list(SAMPLE_SIGMAS)}."
+            )
 
 
 # ---------------------------------------------------------------------------------------------

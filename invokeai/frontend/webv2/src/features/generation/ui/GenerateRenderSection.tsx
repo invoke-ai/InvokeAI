@@ -636,6 +636,8 @@ export const GenerateRenderSection = ({
   const uiPolicy = getGenerationUiPolicy(selectedModel);
   const familyBase = selectedModel && selectedModel.type !== 'external_image_generator' ? selectedModel.base : null;
   const isIdeogram4 = familyBase === 'ideogram-4';
+  // MiniMax-H3-Image runs a fixed six-step schedule with guidance distilled in, so it has no steps or guidance to set.
+  const hasFixedSampling = familyBase === 'minimax-h3-image';
   const sampling = isIdeogram4
     ? getEffectiveIdeogram4Sampling(settings)
     : { guidanceScale: settings.cfgScale, steps: settings.steps };
@@ -696,7 +698,7 @@ export const GenerateRenderSection = ({
 
   const renderFields = (strengthField: ReactNode) => (
     <>
-      {!isIdeogram4 ? (
+      {!isIdeogram4 && !hasFixedSampling ? (
         <>
           <GenerateFieldContextMenu
             fieldLabel={t('widgets.generate.steps')}
@@ -802,7 +804,11 @@ export const GenerateRenderSection = ({
       defaultOpen={false}
       isChanged={modelDefaultsPatch !== null && !isAtModelDefaults}
       sectionId="render"
-      summary={[sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]}
+      summary={
+        hasFixedSampling
+          ? [canvas?.summary, seedSummary]
+          : [sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]
+      }
       onReset={modelDefaultsPatch ? () => onCommit(modelDefaultsPatch) : undefined}
       // The seed, strength and family fields keep their values: only these have model defaults to return to.
       resetLabel={sectionResetLabel}

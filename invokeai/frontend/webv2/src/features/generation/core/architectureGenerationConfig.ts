@@ -40,6 +40,7 @@ export const toBaseGenerationConfig = (row: ArchitectureCapabilitiesRow): BaseGe
   return {
     dimensions: {
       grid: features.dimension_grid,
+      max: features.max_dimension,
       optimalSide: defaults ? optimalSide(defaults) : FALLBACK_OPTIMAL_SIDE,
     },
     defaults: {

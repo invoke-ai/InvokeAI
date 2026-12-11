@@ -1,3 +1,4 @@
+import re
 from abc import ABC
 from pathlib import Path
 from typing import (
@@ -9,6 +10,7 @@ from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from invokeai.backend.model_manager.configs.backbone_names import name_components
 from invokeai.backend.model_manager.configs.base import (
     Config_Base,
 )
@@ -48,6 +50,7 @@ from invokeai.backend.patches.lora_conversions.lora_families import (
     lora_family_for,
     recognize_lora,
 )
+from invokeai.backend.patches.lora_conversions.minimax_h3_lora_constants import minimax_h3_lora_target
 from invokeai.backend.patches.lora_conversions.sd3_lora_constants import sd3_lora_variant
 from invokeai.backend.patches.lora_conversions.wan_lora_constants import detect_wan_lora_variant
 
@@ -113,9 +116,12 @@ def _recognize(mod: ModelOnDisk, weight_file: Path | None = None) -> LoRARecogni
     return recognition
 
 
-def _raise_unless_recognized_as(config_class: type[Config_Base], recognition: LoRARecognition | None) -> None:
+def _raise_unless_recognized_as(
+    config_class: type[Config_Base], recognition: LoRARecognition | None, decided_base: BaseModelType | None = None
+) -> None:
     """Raise unless the recognition is this config class's family and base. Only the owning family's classes raise
-    its refusal, so a file another family owns is no match for them."""
+    its refusal, so a file another family owns is no match for them. `decided_base` replaces the family's verdict
+    where the config knows more than the file's content, as the H3 configs do from the file name."""
     model_type = config_class.model_fields["type"].default
     base = config_class.model_fields["base"].default
     family = lora_family_for(model_type, base)
@@ -128,8 +134,8 @@ def _raise_unless_recognized_as(config_class: type[Config_Base], recognition: Lo
         if verdict.final:
             raise InvalidMatchError(verdict.reason)
         raise NotAMatchError(verdict.reason)
-    if verdict is not base:
-        raise NotAMatchError(f"base is {verdict}, not {base}")
+    if (decided_base or verdict) is not base:
+        raise NotAMatchError(f"base is {decided_base or verdict}, not {base}")
 
 
 class LoRA_OMI_Config_Base(LoRA_Config_Base):
@@ -400,9 +406,71 @@ class LoRA_LyCORIS_MiniMaxH3_Config(LoRA_LyCORIS_Config_Base, Config_Base):
     carrying another architecture's signature — see
     ``minimax_h3_lora_constants`` for the exact patterns and why ``mlp.fc1``
     alone would not be safe.
+
+    H3-Image LoRAs use the same layout; this config takes every file that is not one of them, see
+    ``_minimax_h3_lora_base``.
     """
 
     base: Literal[BaseModelType.MiniMaxH3] = Field(default=BaseModelType.MiniMaxH3)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_file(mod)
+        raise_for_override_fields(cls, override_fields)
+        _raise_unless_minimax_h3_lora_for(cls, mod, override_fields)
+        return cls(**override_fields)
+
+
+class LoRA_LyCORIS_MiniMaxH3Image_Config(LoRA_LyCORIS_Config_Base, Config_Base):
+    """Model config for MiniMax H3-Image LoRA models: the native H3 layout (see ``LoRA_LyCORIS_MiniMaxH3_Config``)
+    on the image transformer, whose six per-step output heads replace ``proj_out``.
+
+    The file says it is for H3-Image in its header or by the shape of its output head, or only in its name.
+    """
+
+    base: Literal[BaseModelType.MiniMaxH3Image] = Field(default=BaseModelType.MiniMaxH3Image)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        raise_if_not_file(mod)
+        raise_for_override_fields(cls, override_fields)
+        _raise_unless_minimax_h3_lora_for(cls, mod, override_fields)
+        return cls(**override_fields)
+
+
+_H3_IMAGE_NAME_RE = re.compile(r"(?<![a-z0-9])h3[\s_\-.]?image(?![a-z0-9])")
+
+
+def _minimax_h3_lora_base(
+    mod: ModelOnDisk, override_fields: dict[str, Any], recognition: LoRARecognition
+) -> BaseModelType:
+    """The H3 base a native-layout LoRA is for. Both H3 configs ask, so exactly one claims each file.
+
+    An explicit base wins; then what the file itself says (header, output-head shape, audio keys); only for a file that
+    says nothing, its file name, folder or install source. Without any signal it is video, the base every H3 LoRA
+    registered before H3-Image was.
+    """
+    if (explicit := override_fields.get("base")) is not None:
+        return BaseModelType(explicit)
+    target = minimax_h3_lora_target(recognition.probe)
+    if target is None:
+        named_image = any(_H3_IMAGE_NAME_RE.search(c.lower()) for c in name_components(mod, override_fields))
+        target = "image" if named_image else "video"
+    return BaseModelType.MiniMaxH3Image if target == "image" else BaseModelType.MiniMaxH3
+
+
+def _raise_unless_minimax_h3_lora_for(
+    config_class: type[Config_Base], mod: ModelOnDisk, override_fields: dict[str, Any]
+) -> None:
+    recognition = _recognize(mod)
+    decided = None
+    if (
+        recognition is not None
+        and recognition.family is lora_family_for(ModelType.LoRA, config_class.model_fields["base"].default)
+        and not isinstance(recognition.verdict, LoRARefusal)
+    ):
+        decided = _minimax_h3_lora_base(mod, override_fields, recognition)
+    _raise_unless_recognized_as(config_class, recognition, decided)
 
 
 class LoRA_LyCORIS_LTX2_Config(LoRA_LyCORIS_Config_Base, Config_Base):

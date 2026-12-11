@@ -39,6 +39,15 @@ TEST_METADATA: dict[str, Any] = {
 }
 
 
+def _read_markers(mod: ModelOnDisk, path: Path) -> dict[str, Any]:
+    if path.suffix != ".safetensors":
+        return {}
+    try:
+        return mod.comfy_quant_markers(path)
+    except Exception:
+        return {}
+
+
 def create_stripped_model(model_path: Path, output_dir: Path):
     """Creates a stripped version of the model at model_path in output_dir. A test metadata file is also created."""
 
@@ -69,6 +78,9 @@ def create_stripped_model(model_path: Path, output_dir: Path):
         # Per file: `stripped_mod` is the clone's directory, whose own metadata is always empty.
         metadata = stripped_mod.metadata(component_path)
         contents = {**stripped_state_dict, StrippedModelOnDisk.METADATA_KEY: metadata}
+        # The quantization markers are tensor data that identification of a quantized checkpoint still reads.
+        if markers := _read_markers(stripped_mod, component_path):
+            contents[StrippedModelOnDisk.MARKERS_KEY] = markers
         component_path.write_text(json.dumps(contents, indent=2))
 
     test_metadata_path = stripped_model_dir / TEST_METADATA_FILENAME

@@ -1481,6 +1481,9 @@
                       "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                     },
                     {
@@ -1533,6 +1536,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -1755,6 +1761,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -2089,6 +2098,9 @@
                       "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                     },
                     {
@@ -2141,6 +2153,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -2363,6 +2378,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -2697,6 +2715,9 @@
                       "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                     },
                     {
@@ -2749,6 +2770,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -2971,6 +2995,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -3349,6 +3376,9 @@
                       "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                     },
                     {
@@ -3401,6 +3431,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -3623,6 +3656,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -4028,6 +4064,9 @@
                       "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                     },
                     {
@@ -4080,6 +4119,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -4302,6 +4344,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -5582,6 +5627,9 @@
                       "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                     },
                     {
@@ -5634,6 +5682,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -5856,6 +5907,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -21832,6 +21886,9 @@
             "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
           },
           {
+            "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+          },
+          {
             "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
           },
           {
@@ -21884,6 +21941,9 @@
           },
           {
             "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+          },
+          {
+            "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
           },
           {
             "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -22106,6 +22166,9 @@
           },
           {
             "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+          },
+          {
+            "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
           },
           {
             "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -22651,6 +22714,11 @@
             "title": "Dimension Grid",
             "description": "Width and height must be a multiple of this. A variant row may carry its own."
           },
+          "max_dimension": {
+            "type": "integer",
+            "title": "Max Dimension",
+            "description": "Largest width or height in pixels the denoise node accepts."
+          },
           "guidance_label": {
             "type": "string",
             "title": "Guidance Label",
@@ -22780,7 +22848,7 @@
           }
         },
         "type": "object",
-        "required": ["negative_prompt", "dimension_grid", "guidance_label", "guidance_min"],
+        "required": ["negative_prompt", "dimension_grid", "max_dimension", "guidance_label", "guidance_min"],
         "title": "ArchitectureFeatures",
         "description": "What a UI may offer for this architecture."
       },
@@ -23083,6 +23151,7 @@
           "krea-2",
           "wan",
           "minimax-h3",
+          "minimax-h3-image",
           "ltx-2",
           "moss-image",
           "unknown"
@@ -32548,7 +32617,11 @@
                   "minimax_h3_flf2v",
                   "minimax_h3_extend_video",
                   "minimax_h3_ref2v",
-                  "minimax_h3_txt2img"
+                  "minimax_h3_txt2img",
+                  "minimax_h3_image_txt2img",
+                  "minimax_h3_image_img2img",
+                  "minimax_h3_image_inpaint",
+                  "minimax_h3_image_outpaint"
                 ],
                 "type": "string"
               },
@@ -33333,6 +33406,22 @@
             "orig_default": null,
             "orig_required": false
           },
+          "minimax_h3_image_component_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The MiniMax-H3-Image Diffusers install whose VAE, tokenizer and processor served a single-file transformer",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
           "minimax_h3_hybrid_base_model": {
             "anyOf": [
               {
@@ -33601,7 +33690,7 @@
         "tags": ["metadata"],
         "title": "Core Metadata",
         "type": "object",
-        "version": "2.11.0",
+        "version": "2.12.0",
         "output": {
           "$ref": "#/components/schemas/MetadataOutput"
         }
@@ -49499,7 +49588,28 @@
                   "$ref": "#/components/schemas/MiniMaxH3IdealDimensionsInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageDenoiseInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageImageToLatentsInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageLatentsToImageInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoader"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/MiniMaxH3ImageReferenceInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageTextEncoderInvocation"
                 },
                 {
                   "$ref": "#/components/schemas/MiniMaxH3LatentsToImageInvocation"
@@ -50262,6 +50372,18 @@
                 },
                 {
                   "$ref": "#/components/schemas/MiniMaxH3HybridOverlayOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageConditioningOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoaderOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderOutput"
                 },
                 {
                   "$ref": "#/components/schemas/MiniMaxH3LoRACollectionLoaderOutput"
@@ -60458,7 +60580,28 @@
                 "$ref": "#/components/schemas/MiniMaxH3IdealDimensionsInvocation"
               },
               {
+                "$ref": "#/components/schemas/MiniMaxH3ImageDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageImageToLatentsInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLatentsToImageInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoader"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/MiniMaxH3ImageReferenceInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageTextEncoderInvocation"
               },
               {
                 "$ref": "#/components/schemas/MiniMaxH3LatentsToImageInvocation"
@@ -61217,6 +61360,18 @@
               },
               {
                 "$ref": "#/components/schemas/MiniMaxH3HybridOverlayOutput"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageConditioningOutput"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoaderOutput"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderOutput"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderOutput"
               },
               {
                 "$ref": "#/components/schemas/MiniMaxH3LoRACollectionLoaderOutput"
@@ -62211,7 +62366,28 @@
                 "$ref": "#/components/schemas/MiniMaxH3IdealDimensionsInvocation"
               },
               {
+                "$ref": "#/components/schemas/MiniMaxH3ImageDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageImageToLatentsInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLatentsToImageInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoader"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/MiniMaxH3ImageReferenceInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageTextEncoderInvocation"
               },
               {
                 "$ref": "#/components/schemas/MiniMaxH3LatentsToImageInvocation"
@@ -63437,8 +63613,29 @@
           "minimax_h3_ideal_dimensions": {
             "$ref": "#/components/schemas/IdealSizeOutput"
           },
+          "minimax_h3_image_denoise": {
+            "$ref": "#/components/schemas/LatentsMetaOutput"
+          },
+          "minimax_h3_image_i2l": {
+            "$ref": "#/components/schemas/LatentsOutput"
+          },
+          "minimax_h3_image_l2i": {
+            "$ref": "#/components/schemas/ImageOutput"
+          },
+          "minimax_h3_image_lora_collection_loader": {
+            "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoaderOutput"
+          },
+          "minimax_h3_image_lora_loader": {
+            "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderOutput"
+          },
+          "minimax_h3_image_model_loader": {
+            "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderOutput"
+          },
           "minimax_h3_image_reference": {
             "$ref": "#/components/schemas/MiniMaxH3ReferenceMediaOutput"
+          },
+          "minimax_h3_image_text_encoder": {
+            "$ref": "#/components/schemas/MiniMaxH3ImageConditioningOutput"
           },
           "minimax_h3_latents_to_image": {
             "$ref": "#/components/schemas/ImageOutput"
@@ -64079,7 +64276,14 @@
           "minimax_h3_frame_conditioning",
           "minimax_h3_hybrid_overlay",
           "minimax_h3_ideal_dimensions",
+          "minimax_h3_image_denoise",
+          "minimax_h3_image_i2l",
+          "minimax_h3_image_l2i",
+          "minimax_h3_image_lora_collection_loader",
+          "minimax_h3_image_lora_loader",
+          "minimax_h3_image_model_loader",
           "minimax_h3_image_reference",
+          "minimax_h3_image_text_encoder",
           "minimax_h3_latents_to_image",
           "minimax_h3_latents_to_video",
           "minimax_h3_lora_collection_loader",
@@ -65025,7 +65229,28 @@
                 "$ref": "#/components/schemas/MiniMaxH3IdealDimensionsInvocation"
               },
               {
+                "$ref": "#/components/schemas/MiniMaxH3ImageDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageImageToLatentsInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLatentsToImageInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoader"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/MiniMaxH3ImageReferenceInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageTextEncoderInvocation"
               },
               {
                 "$ref": "#/components/schemas/MiniMaxH3LatentsToImageInvocation"
@@ -66357,7 +66582,28 @@
                 "$ref": "#/components/schemas/MiniMaxH3IdealDimensionsInvocation"
               },
               {
+                "$ref": "#/components/schemas/MiniMaxH3ImageDenoiseInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageImageToLatentsInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLatentsToImageInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoader"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/MiniMaxH3ImageReferenceInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageTextEncoderInvocation"
               },
               {
                 "$ref": "#/components/schemas/MiniMaxH3LatentsToImageInvocation"
@@ -78022,6 +78268,177 @@
         "title": "LoRA_LyCORIS_LTX2_Config",
         "description": "Model config for LTX-2 LoRA models in LyCORIS (single-file PEFT) format.\n\nLTX-2 LoRAs (e.g. the 2.5 distilled step-accelerator) target the\n``LTX2VideoTransformer3DModel`` in the official Lightricks single-file layout. Detection keys\non submodules that exist only because LTX-2 is a *dual-stream* video+audio transformer -- the\nper-block audio tower and the cross-modal attentions, or the top-level cross-modal modulation\nheads -- and rejects any state dict carrying another architecture's signature. See\n``ltx2_lora_constants`` for the exact patterns, and for why the block path alone is not\nsufficient: LTX-2 shares ``transformer_blocks.N.attn1`` with Wan's diffusers layout and with\nQwenImage."
       },
+      "LoRA_LyCORIS_MiniMaxH3Image_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "type": {
+            "type": "string",
+            "const": "lora",
+            "title": "Type",
+            "default": "lora"
+          },
+          "trigger_phrases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Phrases",
+            "description": "Set of trigger phrases for this model"
+          },
+          "default_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoraModelDefaultSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default settings for this model"
+          },
+          "format": {
+            "type": "string",
+            "const": "lycoris",
+            "title": "Format",
+            "default": "lycoris"
+          },
+          "base": {
+            "type": "string",
+            "const": "minimax-h3-image",
+            "title": "Base",
+            "default": "minimax-h3-image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "type",
+          "trigger_phrases",
+          "default_settings",
+          "format",
+          "base"
+        ],
+        "title": "LoRA_LyCORIS_MiniMaxH3Image_Config",
+        "description": "Model config for MiniMax H3-Image LoRA models: the native H3 layout (see ``LoRA_LyCORIS_MiniMaxH3_Config``)\non the image transformer, whose six per-step output heads replace ``proj_out``.\n\nThe file says it is for H3-Image in its header or by the shape of its output head, or only in its name."
+      },
       "LoRA_LyCORIS_MiniMaxH3_Config": {
         "properties": {
           "key": {
@@ -78191,7 +78608,7 @@
           "base"
         ],
         "title": "LoRA_LyCORIS_MiniMaxH3_Config",
-        "description": "Model config for MiniMax H3 LoRA models in LyCORIS (single-file PEFT or kohya) format.\n\nH3 LoRAs (e.g. the MiniMax-H3 Turbo step-distillation LoRA) target the\n``MiniMaxH3Transformer3DModel`` in the checkpoint's native single-file layout,\nwith dotted keys or kohya-flattened ``lora_unet_*`` keys.\nDetection keys on H3-exclusive submodule names (the fused ``attn.qkv_proj``\nunder a bare ``attn.``, and ``adaln_proj.linear``) and rejects any state dict\ncarrying another architecture's signature \u2014 see\n``minimax_h3_lora_constants`` for the exact patterns and why ``mlp.fc1``\nalone would not be safe."
+        "description": "Model config for MiniMax H3 LoRA models in LyCORIS (single-file PEFT or kohya) format.\n\nH3 LoRAs (e.g. the MiniMax-H3 Turbo step-distillation LoRA) target the\n``MiniMaxH3Transformer3DModel`` in the checkpoint's native single-file layout,\nwith dotted keys or kohya-flattened ``lora_unet_*`` keys.\nDetection keys on H3-exclusive submodule names (the fused ``attn.qkv_proj``\nunder a bare ``attn.``, and ``adaln_proj.linear``) and rejects any state dict\ncarrying another architecture's signature \u2014 see\n``minimax_h3_lora_constants`` for the exact patterns and why ``mlp.fc1``\nalone would not be safe.\n\nH3-Image LoRAs use the same layout; this config takes every file that is not one of them, see\n``_minimax_h3_lora_base``."
       },
       "LoRA_LyCORIS_MossImage_Config": {
         "properties": {
@@ -82505,6 +82922,190 @@
         "title": "Main_Checkpoint_LTX2_Config",
         "description": "An LTX-2 single-file transformer (safetensors) in the official key layout.\n\nCovers the bf16, Comfy ``int8_tensorwise``(+convrot) and ``nvfp4`` releases; the quantization\nscheme is read from the file's own markers by the loader, not recorded here. The file may hold\nonly the transformer (the 2.5 releases) or bundle other components beside it (earlier\ngenerations) -- either way everything else comes from an installed LTX-2 component folder. Dev and\nDistilled are told apart by the filename."
       },
+      "Main_Checkpoint_MiniMaxH3Image_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "type": {
+            "type": "string",
+            "const": "main",
+            "title": "Type",
+            "default": "main"
+          },
+          "trigger_phrases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Phrases",
+            "description": "Set of trigger phrases for this model"
+          },
+          "default_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MainModelDefaultSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default settings for this model"
+          },
+          "config_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Path",
+            "description": "Path to the config for this model, if any."
+          },
+          "base": {
+            "type": "string",
+            "const": "minimax-h3-image",
+            "title": "Base",
+            "default": "minimax-h3-image"
+          },
+          "format": {
+            "type": "string",
+            "const": "checkpoint",
+            "title": "Format",
+            "default": "checkpoint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "type",
+          "trigger_phrases",
+          "default_settings",
+          "config_path",
+          "base",
+          "format"
+        ],
+        "title": "Main_Checkpoint_MiniMaxH3Image_Config",
+        "description": "Model config for MiniMax-H3-Image single-file transformers (safetensors).\n\nComfy-Org's AdaLN-pruned repacks, bf16 or ``int8_tensorwise``(+convrot). The file holds ONLY the transformer; the\ntext encoder, VAE, tokenizer and processor come from an installed MiniMax-H3-Image folder or other models selected\nin the model loader."
+      },
       "Main_Checkpoint_MiniMaxH3_Config": {
         "properties": {
           "key": {
@@ -85862,6 +86463,208 @@
         ],
         "title": "Main_Diffusers_LTX2_Config",
         "description": "An LTX-2 folder of per-component single files in the official key layout.\n\nThis is how the ``DeepBeepMeep/LTX-2`` mirror distributes LTX-2.5: one safetensors per component\nrather than a diffusers ``model_index.json`` tree. (The official ``Lightricks/LTX-2.5`` files use\nthe same layout for the VAEs, upsamplers and transformer, but keep the connectors inside the\ntransformer file and the text projection inside the text-encoder file; a folder of official files\ntherefore lacks a text-projection component in this version.) The folder is\nthe *component source* of a generation -- video VAE, audio VAE, vocoder, text projection, the two\ntext connectors and the latent upsamplers -- while the 22B transformer normally comes from a\nsingle-file record selected in the model loader (bf16, int8-convrot or nvfp4). A folder that\nalso holds a transformer file is a full install.\n\n``components`` maps each role (see ``invokeai.backend.ltx2.checkpoint_layout``) to the file in the\nfolder that carries it, so the loader never re-classifies at generation time."
+      },
+      "Main_Diffusers_MiniMaxH3Image_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "type": {
+            "type": "string",
+            "const": "main",
+            "title": "Type",
+            "default": "main"
+          },
+          "trigger_phrases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Phrases",
+            "description": "Set of trigger phrases for this model"
+          },
+          "default_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MainModelDefaultSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default settings for this model"
+          },
+          "format": {
+            "type": "string",
+            "const": "diffusers",
+            "title": "Format",
+            "default": "diffusers"
+          },
+          "repo_variant": {
+            "$ref": "#/components/schemas/ModelRepoVariant",
+            "default": ""
+          },
+          "base": {
+            "type": "string",
+            "const": "minimax-h3-image",
+            "title": "Base",
+            "default": "minimax-h3-image"
+          },
+          "submodels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/SubmodelDefinition"
+                },
+                "propertyNames": {
+                  "$ref": "#/components/schemas/SubModelType"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodels",
+            "description": "Loadable submodels in this model, with the subfolder each one lives in."
+          },
+          "components_only": {
+            "type": "boolean",
+            "title": "Components Only",
+            "description": "Whether the folder holds only the shared components (tokenizer, processor, VAE) without transformer weights - a slim install whose transformer and text encoder must be supplied as single-file overrides at generation time.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "type",
+          "trigger_phrases",
+          "default_settings",
+          "format",
+          "repo_variant",
+          "base",
+          "submodels",
+          "components_only"
+        ],
+        "title": "Main_Diffusers_MiniMaxH3Image_Config",
+        "description": "Model config for the MiniMax-H3-Image repo (``MiniMaxAI/MiniMax-H3-Image``) in its Modular Diffusers layout.\n\nThe repo's ``model_index.json`` names legacy remote-code classes and cannot be loaded by diffusers; the\n``modular_model_index.json`` names the components, and the diffusers-format ones live in ``transformer_diffusers/``\nand ``vae_diffusers/`` (the repo's own ``transformer/`` and ``vae/`` are legacy copies and are never used)."
       },
       "Main_Diffusers_MiniMaxH3_Config": {
         "properties": {
@@ -93163,6 +93966,7 @@
               "minimax_h3_component_source",
               "minimax_h3_hybrid_base_model",
               "minimax_h3_hybrid_start_block",
+              "minimax_h3_image_component_source",
               "minimax_h3_text_encoder_model",
               "minimax_h3_transformer_model",
               "moss_image_layout_prompt",
@@ -96454,6 +97258,862 @@
           "$ref": "#/components/schemas/IdealSizeOutput"
         }
       },
+      "MiniMaxH3ImageConditioningField": {
+        "description": "A MiniMax-H3-Image conditioning primitive value.\n\nThe layer-50 Qwen3-VL hidden state, the per-row modality tags the packed-sequence layout is built from, and\nthe names of the reference images the encoder presented to its vision tower.",
+        "properties": {
+          "conditioning_name": {
+            "description": "The name of conditioning tensor",
+            "title": "Conditioning Name",
+            "type": "string"
+          }
+        },
+        "required": ["conditioning_name"],
+        "title": "MiniMaxH3ImageConditioningField",
+        "type": "object"
+      },
+      "MiniMaxH3ImageConditioningOutput": {
+        "class": "output",
+        "description": "Base class for nodes that output a MiniMax-H3-Image conditioning tensor.",
+        "properties": {
+          "conditioning": {
+            "$ref": "#/components/schemas/MiniMaxH3ImageConditioningField",
+            "description": "Conditioning tensor",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "minimax_h3_image_conditioning_output",
+            "default": "minimax_h3_image_conditioning_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "conditioning", "type", "type"],
+        "title": "MiniMaxH3ImageConditioningOutput",
+        "type": "object"
+      },
+      "MiniMaxH3ImageDenoiseInvocation": {
+        "category": "latents",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Run the MiniMax-H3-Image denoising loop (six fixed steps, guidance distilled in).",
+        "node_pack": "invokeai",
+        "properties": {
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transformer",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true,
+            "title": "Transformer"
+          },
+          "positive_conditioning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MiniMaxH3ImageConditioningField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Positive conditioning tensor",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "vae": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VAEField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "VAE that encodes the reference images of the conditioning. Required when the prompt was encoded with reference images.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "VAE"
+          },
+          "latents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatentsField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Latents tensor",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "denoise_mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DenoiseMaskField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A mask of the region to apply the denoising process to. Values of 0.0 represent the regions to be fully denoised, and 1.0 represent the regions to be preserved.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "denoising_start": {
+            "default": 0.0,
+            "description": "When to start denoising, expressed a percentage of total steps",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1,
+            "minimum": 0,
+            "orig_default": 0.0,
+            "orig_required": false,
+            "title": "Denoising Start",
+            "type": "number"
+          },
+          "denoising_end": {
+            "default": 1.0,
+            "description": "When to stop denoising, expressed a percentage of total steps",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1,
+            "minimum": 0,
+            "orig_default": 1.0,
+            "orig_required": false,
+            "title": "Denoising End",
+            "type": "number"
+          },
+          "width": {
+            "default": 2048,
+            "description": "Width of the generated image. Images below 2048 x 2048 pixels are generated larger and resized back by the graph builder; this node generates at exactly this size.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 6272,
+            "minimum": 32,
+            "multipleOf": 32,
+            "orig_default": 2048,
+            "orig_required": false,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 2048,
+            "description": "Height of the generated image.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 6272,
+            "minimum": 32,
+            "multipleOf": 32,
+            "orig_default": 2048,
+            "orig_required": false,
+            "title": "Height",
+            "type": "integer"
+          },
+          "seed": {
+            "default": 0,
+            "description": "Randomness seed for reproducibility.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 0,
+            "orig_required": false,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "type": {
+            "const": "minimax_h3_image_denoise",
+            "default": "minimax_h3_image_denoise",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["latents", "image", "minimax"],
+        "title": "Denoise - MiniMax-H3-Image",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/LatentsMetaOutput"
+        }
+      },
+      "MiniMaxH3ImageImageToLatentsInvocation": {
+        "category": "image",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Encodes an image into MiniMax-H3-Image latents, normalized with the VAE's per-channel statistics.\n\nAn image whose sides are not multiples of 32 (the VAE's 16x compression times the transformer's 2x2 patches) is\nresized, crop-free, down to the next multiple, as the other families' encode nodes do. The VAE tiles by itself.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image to encode.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "vae": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VAEField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "VAE",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "type": {
+            "const": "minimax_h3_image_i2l",
+            "default": "minimax_h3_image_i2l",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["image", "latents", "vae", "i2l", "minimax"],
+        "title": "Image to Latents - MiniMax-H3-Image",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/LatentsOutput"
+        }
+      },
+      "MiniMaxH3ImageLatentsToImageInvocation": {
+        "category": "latents",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Decodes MiniMax-H3-Image latents into an image. The VAE tiles by itself.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "latents": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatentsField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Latents tensor",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "vae": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VAEField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "VAE",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "type": {
+            "const": "minimax_h3_image_l2i",
+            "default": "minimax_h3_image_l2i",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["latents", "image", "vae", "l2i", "minimax"],
+        "title": "Latents to Image - MiniMax-H3-Image",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/ImageOutput"
+        }
+      },
+      "MiniMaxH3ImageLoRACollectionLoader": {
+        "category": "model",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Apply a collection of LoRAs to a MiniMax-H3-Image transformer.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoRAField"
+              },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs to apply. May be a single LoRA or a collection.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "LoRAs",
+            "ui_model_base": ["minimax-h3-image"],
+            "ui_model_type": ["lora"]
+          },
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transformer",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Transformer"
+          },
+          "type": {
+            "const": "minimax_h3_image_lora_collection_loader",
+            "default": "minimax_h3_image_lora_collection_loader",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["lora", "model", "minimax", "image"],
+        "title": "Apply LoRA Collection - MiniMax-H3-Image",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoaderOutput"
+        }
+      },
+      "MiniMaxH3ImageLoRACollectionLoaderOutput": {
+        "class": "output",
+        "description": "MiniMax-H3-Image LoRA collection loader output.\n\nSeparate from the single loader's output because a collection applies zero or more LoRAs, so its metadata echo is\na list, which is what `core_metadata.loras` takes directly.",
+        "properties": {
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transformer",
+            "field_kind": "output",
+            "title": "Transformer",
+            "ui_hidden": false
+          },
+          "lora_metadata": {
+            "default": [],
+            "description": "The applied LoRAs, in the shape Core Metadata's `loras` field takes.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/LoRAMetadataField"
+            },
+            "title": "LoRA Metadata",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "minimax_h3_image_lora_collection_loader_output",
+            "default": "minimax_h3_image_lora_collection_loader_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "transformer", "lora_metadata", "type", "type"],
+        "title": "MiniMaxH3ImageLoRACollectionLoaderOutput",
+        "type": "object"
+      },
+      "MiniMaxH3ImageLoRALoaderInvocation": {
+        "category": "model",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Apply a LoRA model to a MiniMax-H3-Image transformer.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "lora": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRA model to load",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "LoRA",
+            "ui_model_base": ["minimax-h3-image"],
+            "ui_model_type": ["lora"]
+          },
+          "weight": {
+            "default": 1.0,
+            "description": "The weight at which the LoRA is applied to each model",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1.0,
+            "orig_required": false,
+            "title": "Weight",
+            "type": "number"
+          },
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transformer",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true,
+            "title": "Transformer"
+          },
+          "type": {
+            "const": "minimax_h3_image_lora_loader",
+            "default": "minimax_h3_image_lora_loader",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["lora", "model", "minimax", "image"],
+        "title": "Apply LoRA - MiniMax-H3-Image",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderOutput"
+        }
+      },
+      "MiniMaxH3ImageLoRALoaderOutput": {
+        "class": "output",
+        "description": "MiniMax-H3-Image LoRA loader output.",
+        "properties": {
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transformer",
+            "field_kind": "output",
+            "title": "Transformer",
+            "ui_hidden": false
+          },
+          "lora_metadata": {
+            "$ref": "#/components/schemas/LoRAMetadataField",
+            "description": "The applied LoRA, in the shape Core Metadata's `loras` field takes.",
+            "field_kind": "output",
+            "title": "LoRA Metadata",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "minimax_h3_image_lora_loader_output",
+            "default": "minimax_h3_image_lora_loader_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "transformer", "lora_metadata", "type", "type"],
+        "title": "MiniMaxH3ImageLoRALoaderOutput",
+        "type": "object"
+      },
+      "MiniMaxH3ImageModelLoaderInvocation": {
+        "category": "model",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Loads a MiniMax-H3-Image model, outputting its submodels.\n\nThe transformer comes from the Model. The VAE, tokenizer and processor come from the Model when it is a\ndiffusers folder, else from the Component Source. The Qwen3-VL-32B text encoder is the one of MiniMax H3 video:\nthe explicit encoder if given, else the one the Model or the Component Source carries.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelIdentifierField",
+            "description": "MiniMax-H3-Image model (Transformer) to load: the diffusers folder, or the single-file transformer (e.g. the pruned int8 repack).",
+            "field_kind": "input",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Model",
+            "ui_model_base": ["minimax-h3-image"],
+            "ui_model_type": ["main"]
+          },
+          "component_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "MiniMax-H3-Image diffusers folder (e.g. the components-only install) that supplies the VAE, tokenizer and processor when the Model is a single-file transformer.",
+            "field_kind": "input",
+            "input": "direct",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Component Source",
+            "ui_model_base": ["minimax-h3-image"],
+            "ui_model_format": ["diffusers"],
+            "ui_model_type": ["main"]
+          },
+          "qwen3_vl_encoder_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional single-file Qwen3-VL-32B text encoder (e.g. the truncated int8 repack) used in place of the encoder a diffusers folder carries. The tokenizer and processor still come from the folder.",
+            "field_kind": "input",
+            "input": "direct",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Qwen3-VL Encoder",
+            "ui_model_base": ["minimax-h3"],
+            "ui_model_format": ["checkpoint"],
+            "ui_model_type": ["qwen3_vl_encoder"]
+          },
+          "type": {
+            "const": "minimax_h3_image_model_loader",
+            "default": "minimax_h3_image_model_loader",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["model", "type", "id"],
+        "tags": ["model", "minimax", "image"],
+        "title": "Main Model - MiniMax-H3-Image",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/MiniMaxH3ImageModelLoaderOutput"
+        }
+      },
+      "MiniMaxH3ImageModelLoaderOutput": {
+        "class": "output",
+        "description": "MiniMax-H3-Image model loader output.",
+        "properties": {
+          "transformer": {
+            "$ref": "#/components/schemas/TransformerField",
+            "description": "Transformer",
+            "field_kind": "output",
+            "title": "Transformer",
+            "ui_hidden": false
+          },
+          "text_encoder": {
+            "$ref": "#/components/schemas/MiniMaxH3TextEncoderField",
+            "description": "Qwen3-VL-32B tokenizer, processor and text encoder for MiniMax H3",
+            "field_kind": "output",
+            "title": "Qwen3-VL Encoder",
+            "ui_hidden": false
+          },
+          "vae": {
+            "$ref": "#/components/schemas/VAEField",
+            "description": "VAE",
+            "field_kind": "output",
+            "title": "VAE",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "minimax_h3_image_model_loader_output",
+            "default": "minimax_h3_image_model_loader_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "transformer", "text_encoder", "vae", "type", "type"],
+        "title": "MiniMaxH3ImageModelLoaderOutput",
+        "type": "object"
+      },
       "MiniMaxH3ImageReferenceInvocation": {
         "category": "conditioning",
         "class": "invocation",
@@ -96530,6 +98190,107 @@
         "version": "1.0.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3ReferenceMediaOutput"
+        }
+      },
+      "MiniMaxH3ImageTextEncoderInvocation": {
+        "category": "conditioning",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Encodes a prompt, and optional reference images for an edit, for MiniMax-H3-Image.\n\nThe conditioning is Qwen3-VL-32B's *unnormalized* layer-50 hidden state. H3-Image is guidance-distilled: there\nis no negative prompt. Each reference image is presented to the encoder's vision tower after a \"Picture i: \"\nlabel, in the order given, and the Denoise node VAE-encodes the same images, so the conditioning records\ntheir names. Reference images are read upright and in RGB.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Text prompt for MiniMax-H3-Image.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Prompt",
+            "ui_component": "textarea"
+          },
+          "text_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MiniMaxH3TextEncoderField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Qwen3-VL-32B tokenizer, processor and text encoder for MiniMax H3",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true,
+            "title": "Qwen3-VL Encoder"
+          },
+          "reference_images": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ImageField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Reference images for an edit, in the order they are labelled in the prompt (at most 16).",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Reference Images"
+          },
+          "type": {
+            "const": "minimax_h3_image_text_encoder",
+            "default": "minimax_h3_image_text_encoder",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["prompt", "conditioning", "minimax", "image"],
+        "title": "Prompt - MiniMax-H3-Image",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/MiniMaxH3ImageConditioningOutput"
         }
       },
       "MiniMaxH3LatentsToImageInvocation": {
@@ -98858,6 +100619,9 @@
                 "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
               },
               {
+                "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+              },
+              {
                 "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
               },
               {
@@ -98910,6 +100674,9 @@
               },
               {
                 "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+              },
+              {
+                "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
               },
               {
                 "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -99132,6 +100899,9 @@
               },
               {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+              },
+              {
+                "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
               },
               {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -99712,6 +101482,9 @@
                     "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                   },
                   {
@@ -99764,6 +101537,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
                   },
                   {
                     "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -99986,6 +101762,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                   },
                   {
                     "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -100496,6 +102275,9 @@
                 "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
               },
               {
+                "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+              },
+              {
                 "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
               },
               {
@@ -100548,6 +102330,9 @@
               },
               {
                 "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+              },
+              {
+                "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
               },
               {
                 "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -100770,6 +102555,9 @@
               },
               {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+              },
+              {
+                "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
               },
               {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -101091,6 +102879,9 @@
                 "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
               },
               {
+                "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+              },
+              {
                 "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
               },
               {
@@ -101143,6 +102934,9 @@
               },
               {
                 "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+              },
+              {
+                "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
               },
               {
                 "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -101365,6 +103159,9 @@
               },
               {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+              },
+              {
+                "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
               },
               {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"
@@ -102282,6 +104079,9 @@
                   "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3_Config"
                 },
                 {
+                  "$ref": "#/components/schemas/Main_Diffusers_MiniMaxH3Image_Config"
+                },
+                {
                   "$ref": "#/components/schemas/Main_Diffusers_LTX2_Config"
                 },
                 {
@@ -102334,6 +104134,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/Main_Checkpoint_MiniMaxH3Image_Config"
                 },
                 {
                   "$ref": "#/components/schemas/Main_Checkpoint_LTX2_Config"
@@ -102556,6 +104359,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/LoRA_LyCORIS_MiniMaxH3Image_Config"
                 },
                 {
                   "$ref": "#/components/schemas/LoRA_LyCORIS_MossImage_Config"

@@ -67,6 +67,7 @@ from invokeai.backend.patches.lora_conversions.minimax_h3_lora_constants import 
     has_minimax_h3_lora_keys,
     has_non_minimax_h3_architecture_keys,
     has_unsupported_minimax_h3_lora_variant_keys,
+    minimax_h3_lora_target,
 )
 from invokeai.backend.patches.lora_conversions.moss_image_lora_constants import (
     describe_refusal as describe_moss_image_lora_refusal,
@@ -189,11 +190,11 @@ class LoRARecognition:
 
     def __init__(self, family: LoRAFamily, probe: LoRAProbe):
         self.family = family
-        self._probe = probe
+        self.probe = probe
 
     @cached_property
     def verdict(self) -> BaseModelType | LoRARefusal:
-        return self.family.judge(self._probe)
+        return self.family.judge(self.probe)
 
 
 _LOW_RANK_SUFFIXES = ("lora_A.weight", "lora_B.weight", "lora_down.weight", "lora_up.weight")
@@ -303,7 +304,9 @@ def _judge_minimax_h3(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     defect = find_minimax_h3_lora_defect(p.keys)
     if defect is not None:
         return LoRARefusal(f"malformed MiniMax H3 LoRA: {defect}")
-    return BaseModelType.MiniMaxH3
+    # The two transformers share every module name, so only the content tells them apart. A file that says nothing is
+    # video: every H3 LoRA registered before H3-Image existed stays valid. The model config may still read the name.
+    return BaseModelType.MiniMaxH3Image if minimax_h3_lora_target(p) == "image" else BaseModelType.MiniMaxH3
 
 
 def _judge_krea2(p: LoRAProbe) -> BaseModelType | LoRARefusal:
@@ -560,7 +563,9 @@ def _convert_minimax_h3(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> 
     )
 
     # alpha=None -> a file's own .alpha tensors, else alpha=rank: the published Turbo LoRA's "no extra scaling".
-    return lora_model_from_minimax_h3_state_dict(state_dict=state_dict, alpha=None)
+    return lora_model_from_minimax_h3_state_dict(
+        state_dict=state_dict, alpha=None, image=load.base == BaseModelType.MiniMaxH3Image
+    )
 
 
 def _convert_krea2(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "ModelPatchRaw":
@@ -702,7 +707,7 @@ LORA_FAMILIES: tuple[LoRAFamily, ...] = (
     LoRAFamily(
         "MiniMax H3",
         ModelType.LoRA,
-        (BaseModelType.MiniMaxH3,),
+        (BaseModelType.MiniMaxH3, BaseModelType.MiniMaxH3Image),
         owns=lambda p: has_minimax_h3_lora_keys(p.keys),
         judge=_judge_minimax_h3,
         convert=_convert_minimax_h3,
