@@ -4,12 +4,8 @@ type Callout = [title: string, firstLine: string, ...lines: string[]];
 const en = {
   appMenu: ['App menu', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings and help'],
   projects: ['Project switcher', 'Switch, rename, export or close projects', 'Ctrl+P / ⌘P'],
-  presets: [
-    'Layout preset tabs',
-    'Click to switch layouts. A dot means unsaved',
-    'changes. The arrow opens the preset menu.',
-  ],
-  savePreset: ['Save as new preset', 'Save the current arrangement as a preset'],
+  workspaces: ['Workspace tabs', 'Click to switch workspaces. The arrow opens', 'Customize, Reset view and more.'],
+  newWorkspace: ['New workspace', 'Copy this workspace and customize it'],
   invoke: [
     'Invoke controls',
     'Iterations, the Invoke button, and routing',
@@ -17,7 +13,7 @@ const en = {
   ],
   leftRail: ['Left rail', 'One icon per panel. Click to show it.', 'Click the active icon to collapse it.'],
   rightRail: ['Right rail', 'One icon per panel. Click to show it.', 'Click the active icon to collapse it.'],
-  railMenu: ['Rail menu (…)', 'Add panels to this rail or remove them'],
+  railMenu: ['Rail menu (…)', 'In Customize: add or remove panels'],
   leftPanel: ['Left panel', 'Shows the selected left-rail panel'],
   rightPanel: ['Right panel', 'Shows the selected right-rail panel'],
   resize: ['Resize handle', 'Drag to resize the panel. Drag past', 'its minimum to collapse it.'],
@@ -50,13 +46,13 @@ type DiagramCopy = Record<keyof typeof en, Callout>;
 const de: DiagramCopy = {
   appMenu: ['App-Menü', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings und Hilfe'],
   projects: ['Projektumschalter', 'Projekte wechseln, umbenennen,', 'exportieren oder schließen. Ctrl+P / ⌘P'],
-  presets: [
-    'Tabs der Layout-Presets',
-    'Klicken Sie, um das Layout zu wechseln.',
-    'Ein Punkt zeigt ungespeicherte Änderungen.',
-    'Der Pfeil öffnet das Preset-Menü.',
+  workspaces: [
+    'Arbeitsbereich-Tabs',
+    'Klicken Sie, um den Arbeitsbereich zu',
+    'wechseln. Der Pfeil öffnet Customize,',
+    'Reset view und mehr.',
   ],
-  savePreset: ['Save as new preset', 'Speichert die aktuelle Anordnung als Preset'],
+  newWorkspace: ['New workspace', 'Kopiert diesen Arbeitsbereich,', 'damit Sie ihn anpassen können.'],
   invoke: [
     'Invoke-Steuerung',
     'Iterationen, die Schaltfläche Invoke und die',
@@ -75,7 +71,7 @@ const de: DiagramCopy = {
     'um es anzuzeigen. Ein Klick auf das aktive',
     'Symbol klappt das Panel ein.',
   ],
-  railMenu: ['Seitenleistenmenü (…)', 'Fügen Sie Panels zur Leiste hinzu', 'oder entfernen Sie sie.'],
+  railMenu: ['Seitenleistenmenü (…)', 'In Customize: Panels zur Leiste', 'hinzufügen oder entfernen.'],
   leftPanel: ['Linkes Panel', 'Zeigt das in der linken Seitenleiste', 'ausgewählte Panel.'],
   rightPanel: ['Rechtes Panel', 'Zeigt das in der rechten Seitenleiste', 'ausgewählte Panel.'],
   resize: [
@@ -86,7 +82,7 @@ const de: DiagramCopy = {
   ],
   center: [
     'Zentrales Panel',
-    'Der Hauptarbeitsbereich für Preview,',
+    'Die Hauptarbeitsfläche für Preview,',
     'Canvas, Gallery, den Workflow-Editor',
     'oder Image Map',
   ],
@@ -119,13 +115,13 @@ const de: DiagramCopy = {
 const es: DiagramCopy = {
   appMenu: ['Menú de la aplicación', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings y ayuda'],
   projects: ['Selector de proyectos', 'Cambia de proyecto, renómbralo,', 'expórtalo o ciérralo. Ctrl+P / ⌘P'],
-  presets: [
-    'Pestañas de presets de diseño',
-    'Haz clic para cambiar de diseño. Un punto',
-    'indica cambios sin guardar. La flecha abre',
-    'el menú del preset.',
+  workspaces: [
+    'Pestañas de espacios de trabajo',
+    'Haz clic para cambiar de espacio de',
+    'trabajo. La flecha abre Customize,',
+    'Reset view y más.',
   ],
-  savePreset: ['Save as new preset', 'Guarda la disposición actual como preset.'],
+  newWorkspace: ['New workspace', 'Copia este espacio de trabajo', 'para personalizarlo.'],
   invoke: [
     'Controles de Invoke',
     'Iteraciones, el botón Invoke y la ruta.',
@@ -142,7 +138,7 @@ const es: DiagramCopy = {
     'Un icono por panel. Haz clic para mostrarlo.',
     'Haz clic en el icono activo para contraerlo.',
   ],
-  railMenu: ['Menú de la barra lateral (…)', 'Añade o quita paneles de esta barra.'],
+  railMenu: ['Menú de la barra lateral (…)', 'En Customize: añade o quita paneles.'],
   leftPanel: ['Panel izquierdo', 'Muestra el panel elegido en la barra', 'lateral izquierda.'],
   rightPanel: ['Panel derecho', 'Muestra el panel elegido en la barra', 'lateral derecha.'],
   resize: [
@@ -184,12 +180,12 @@ const es: DiagramCopy = {
 const hi: DiagramCopy = {
   appMenu: ['ऐप मेनू', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings और मदद'],
   projects: ['प्रोजेक्ट स्विचर', 'प्रोजेक्ट बदलें, उनका नाम बदलें,', 'एक्सपोर्ट करें या बंद करें। Ctrl+P / ⌘P'],
-  presets: [
-    'लेआउट प्रीसेट टैब',
-    'लेआउट बदलने के लिए क्लिक करें। बिंदु उन बदलावों का',
-    'संकेत है जो अभी सेव नहीं हुए हैं। तीर से प्रीसेट मेनू खुलता है।',
+  workspaces: [
+    'वर्कस्पेस टैब',
+    'वर्कस्पेस बदलने के लिए क्लिक करें। तीर से',
+    'Customize, Reset view और दूसरे विकल्प खुलते हैं।',
   ],
-  savePreset: ['Save as new preset', 'मौजूदा लेआउट को नए प्रीसेट के तौर पर सेव करें।'],
+  newWorkspace: ['New workspace', 'इस वर्कस्पेस की कॉपी बनाकर उसे अपने हिसाब से बदलें।'],
   invoke: [
     'Invoke के कंट्रोल',
     'इटरेशन की संख्या, Invoke बटन और रूटिंग।',
@@ -208,7 +204,7 @@ const hi: DiagramCopy = {
     'आइकन पर क्लिक करें। सक्रिय आइकन पर क्लिक करके',
     'पैनल समेटें।',
   ],
-  railMenu: ['रेल मेनू (…)', 'इस रेल में पैनल जोड़ें या हटाएँ।'],
+  railMenu: ['रेल मेनू (…)', 'Customize में: इस रेल में पैनल जोड़ें या हटाएँ।'],
   leftPanel: ['बायाँ पैनल', 'बाईं रेल से चुना गया पैनल दिखाता है।'],
   rightPanel: ['दायाँ पैनल', 'दाईं रेल से चुना गया पैनल दिखाता है।'],
   resize: [

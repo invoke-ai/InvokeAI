@@ -1,18 +1,18 @@
 ---
 title: Visita guiada
-description: Cómo se organiza el espacio de trabajo de Invoke, cómo colocar los paneles en los laterales y en el centro, y cómo guardar tus disposiciones favoritas como presets de diseño.
-lastUpdated: 2026-10-30
+description: Cómo se organiza la mesa de trabajo de Invoke, cómo los espacios de trabajo mantienen los paneles en su sitio y cómo personalizar un espacio de trabajo o crear el tuyo.
+lastUpdated: 2026-11-21
 ---
 
 import WorkbenchLayout from '@components/WorkbenchLayout.astro';
 
-La ventana principal de Invoke, el **espacio de trabajo**, se compone de paneles que puedes organizar según la tarea que tengas entre manos. Pon juntas las herramientas que usas a la vez, mueve la galería al lado que prefieras, deja la Preview flotando sobre el lienzo y guarda el resultado como **preset de diseño** para volver a él con un clic.
+La ventana principal de Invoke, la **mesa de trabajo**, se compone de paneles organizados en **espacios de trabajo**: Compose, Edit, Video, Workflow y los que crees tú. Un espacio de trabajo mantiene sus paneles donde están, así que nada se mueve por accidente. Cuando quieras otra disposición, pon juntas las herramientas que usas, mueve la galería al lado que prefieras o deja cualquier panel flotando sobre el lienzo en [Customize](#customizing-a-workspace), o guárdala como un espacio de trabajo nuevo al que puedes volver con un clic.
 
-## Las partes del espacio de trabajo
+## Las partes de la mesa de trabajo
 
 <WorkbenchLayout
   role="group"
-  aria-label="Diagrama del espacio de trabajo de Invoke: la barra superior arriba, una barra de iconos y un panel a cada lado, el panel central en medio con una ventana flotante del Image Map y la barra de estado en la parte inferior. Las llamadas numeradas señalan los controles descritos a continuación."
+  aria-label="Diagrama de la mesa de trabajo de Invoke: la barra superior arriba, una barra de iconos y un panel a cada lado, el panel central en medio con una ventana flotante del Image Map y la barra de estado en la parte inferior. Las llamadas numeradas señalan los controles descritos a continuación."
   style="width: 100%; height: auto;"
 />
 
@@ -22,17 +22,17 @@ Pasa el cursor sobre un círculo numerado, o tócalo en una pantalla táctil, pa
 | --- | --- | --- |
 | 1 | **Menú de la aplicación** | Enlaza al Launchpad, a **Settings** y a la paleta de comandos, y después al grupo **Manage** (Projects, Models, Nodes, Fonts, Users, Queue y **Widgets…**) y a la ayuda. Models, Nodes y Users solo aparecen para las cuentas que pueden gestionarlos. El botón de búsqueda junto al selector de proyectos también abre la paleta de comandos. |
 | 2 | **Selector de proyectos** | Muestra el proyecto activo y cambia entre proyectos. Consulta [Trabajar con proyectos](/users-guide/projects/introduction/). |
-| 3 | **Pestañas de presets de diseño** | Una pestaña por cada diseño guardado. Un punto en el icono de una pestaña indica que ese diseño tiene cambios sin guardar en este proyecto; la flecha de la pestaña activa abre el menú del preset. Cuando hay más pestañas de las que caben, la fila se difumina en su borde y una flecha desplaza hasta las demás. |
-| 4 | **Save as new preset** | Guarda la disposición actual como un preset nuevo. |
+| 3 | **Pestañas de espacios de trabajo** | Una pestaña por espacio de trabajo. La flecha de la pestaña activa abre el menú del espacio de trabajo, con **Customize** y **Reset view**. Mientras personalizas, la barra de Customize ocupa el lugar de las pestañas. Cuando hay más pestañas de las que caben, la fila se difumina en su borde y una flecha desplaza hasta las demás. |
+| 4 | **New workspace** | Abre Customize sobre una copia de lo que hay en pantalla. El nuevo espacio de trabajo existe en cuanto pulsas **Done**. |
 | 5 | **Controles de Invoke** | El número de iteraciones y el botón **Invoke**. Su tarjeta, que aparece al pasar el cursor, establece la ruta: de dónde vienen los ajustes y adónde van los resultados. Consulta [Cuando Invoke está bloqueado](#when-invoke-is-blocked). |
 | 6 | **Barras laterales** | Una franja de iconos a lo largo de cada borde de la ventana, un icono por cada panel colocado en ese lado. |
-| 7 | **Menú de la barra lateral (…)** | Añade paneles a una barra lateral o los quita. **Widgets…**, al final, muestra todos los paneles. |
+| 7 | **Menú de la barra lateral (…)** | En Customize, añade paneles a una barra lateral o los quita. **Widgets…**, al final, muestra todos los paneles. |
 | 8 | **Paneles laterales** | Muestran el panel seleccionado de la barra lateral contigua. |
 | 9 | **Control de redimensionado** | Arrástralo para ensanchar o estrechar un panel lateral, o para contraerlo. |
 | 10 | **Panel central** | La zona de trabajo principal: Preview, Canvas, Gallery, editor de workflows o Image Map. |
-| 11 | **Menú de vistas centrales** | Cambia lo que muestra el centro, y añade o cierra vistas centrales. |
-| 12 | **Ventana flotante** | Un panel separado de su barra lateral, que puedes mover y redimensionar donde quieras. |
-| 13 | **Hueco del panel flotante en la barra lateral** | Un icono discontinuo que marca de dónde salió un panel flotante. Haz clic en él para traer la ventana al frente; haz clic derecho para acoplar o quitar el panel. |
+| 11 | **Menú de vistas centrales** | Cambia lo que muestra el centro; en Customize, también añade o cierra vistas centrales. |
+| 12 | **Ventana flotante** | Un panel separado de su barra lateral, o un invitado que el espacio de trabajo no tiene, que puedes mover y redimensionar donde quieras. |
+| 13 | **Hueco del panel flotante en la barra lateral** | Un icono discontinuo que marca de dónde salió un panel flotante. Haz clic en él para traer la ventana al frente; en Customize, haz clic derecho para acoplar o quitar el panel. |
 | 14 | **Barra de estado** | Pequeños indicadores de estado: conexión con el servidor, cola, galería, guardado automático y notificaciones. |
 
 ### Barras laterales y paneles laterales
@@ -50,10 +50,12 @@ Los paneles laterales se encogen cuando la ventana se estrecha, para que el cent
 El panel central muestra una **vista** cada vez. El botón de su esquina superior izquierda (por ejemplo, **Preview**) indica la vista actual; haz clic en él para abrir el menú de vistas centrales:
 
 - **Center views** muestra las vistas ya colocadas en el centro. Elige una para cambiar a ella.
-- **Add to center** muestra otros paneles que se pueden mostrar en el centro.
-- **Close** quita la vista actual. El centro siempre conserva al menos una vista.
+- En Customize, **Add to center** muestra otros paneles que se pueden mostrar en el centro, y **Close** quita la vista actual. El centro siempre conserva al menos una vista.
+- Mientras el centro muestra un [invitado](#guests), el menú ofrece **Keep … in workspace** y **Close** para él.
 
-Pulsa <kbd>Z</kbd> para llevar la Preview al centro y volver a la vista que tenías antes. Es una forma rápida de comprobar un resultado mientras trabajas en el lienzo o en un workflow.
+Cada espacio de trabajo se organiza en torno a una vista central, su **vista principal**: el Canvas en Edit, la Preview en Compose y Video, el editor de workflows en Workflow. Mientras el centro muestra otra vista, un botón **Back to** (por ejemplo, **Back to Canvas**) encabeza su esquina superior izquierda; en un centro estrecho solo muestra su flecha. Haz clic en él, o pulsa <kbd>Esc</kbd> mientras el centro tiene el foco, para volver a la vista principal. <kbd>Esc</kbd> solo vuelve atrás cuando nada más lo está usando: un campo de texto, un menú abierto y una comparación de la Preview conservan su propio <kbd>Esc</kbd>, igual que el Canvas y el editor de workflows mientras tienen algo que cancelar o deseleccionar.
+
+Pulsa <kbd>Z</kbd> para llevar la Preview al centro y volver a la vista principal. Es una forma rápida de comprobar un resultado mientras trabajas en el lienzo o en un workflow. Donde la Preview es la vista principal (Compose, Video), <kbd>Z</kbd> la intercambia con la otra vista del centro, como la galería en Compose. En un espacio de trabajo cuyo centro no tiene Preview, <kbd>Z</kbd> la muestra ahí como invitada.
 
 El botón **Auto-switch** de la Preview, en su cabecera, muestra el modo actual como icono (pasa el cursor sobre él para ver el nombre) y abre un menú que elige lo que muestra la Preview mientras se ejecuta el trabajo:
 
@@ -77,70 +79,76 @@ La barra de estado de la parte inferior contiene pequeños indicadores. Pasa el 
 
 ### Ventanas flotantes
 
-**Preview** e **Image Map** pueden flotar en sus propias ventanas por encima del resto del espacio de trabajo. Haz clic en **Float Window** en la cabecera del panel para separarlo. Después:
+Cualquier panel que esté en una barra lateral o en el panel inferior puede flotar en su propia ventana por encima del resto de la mesa de trabajo. En Customize, haz clic en **Float Window** en la cabecera del panel, o haz clic derecho en su icono de la barra lateral y elige **Float Window** (Layers no tiene cabecera), para separarlo. Un panel flotante se ve y se desplaza igual que en su panel lateral. Mover, redimensionar, contraer y maximizar una ventana funcionan en cualquier momento; acoplarla y cerrarla modifican el espacio de trabajo, así que se hacen en Customize:
 
 - Arrastra la barra de título para mover la ventana, y arrastra cualquier borde o esquina para redimensionarla.
 - Con el teclado, pon el foco en la barra de título y pulsa las teclas de flecha para mover la ventana, o pon el foco en el tirador de la esquina inferior derecha y pulsa las teclas de flecha para redimensionarla. Mantén pulsada <kbd>Shift</kbd> para avanzar en pasos más grandes; <kbd>Home</kbd> en el tirador reduce la ventana a su tamaño mínimo.
-- Haz doble clic en la barra de título, o usa **Maximize**, para que ocupe todo el espacio de trabajo; vuelve a hacer doble clic, o usa **Restore**, para recuperar el tamaño y la posición anteriores. Hacer doble clic en la barra de título de una ventana contraída la expande.
+- Haz doble clic en la barra de título, o usa **Maximize**, para que ocupe toda la mesa de trabajo; vuelve a hacer doble clic, o usa **Restore**, para recuperar el tamaño y la posición anteriores. Hacer doble clic en la barra de título de una ventana contraída la expande.
 - **Collapse** reduce la ventana a solo su barra de título y **Expand** la vuelve a abrir. El panel conserva lo que estabas haciendo mientras está contraído.
 - Haz clic en una ventana, o mueve el foco del teclado a ella, para convertirla en la activa: pasa al frente, se resalta su contorno como un panel con foco y los atajos de teclado de su panel se aplican a ella.
-- El botón de acoplar de la barra de título, cuyo nombre indica de dónde salió la ventana (por ejemplo, **Dock to right panel**), devuelve el panel al lugar del que salió.
-- El botón **×** cierra la ventana y saca el panel del diseño. **Undo** en el aviso que aparece a continuación lo recupera.
-- El icono discontinuo del panel en la barra lateral conserva su sitio mientras la ventana flota. Haz clic en él para traer la ventana al frente y expandirla; haz clic derecho para acoplar o quitar el panel.
+- El botón de acoplar de la barra de título, cuyo nombre indica de dónde salió la ventana (por ejemplo, **Dock to right panel**), devuelve el panel al lugar del que salió. Un panel que estaba en dos sitios, como la Preview en el centro y en la barra lateral derecha de Edit, vuelve a los dos.
+- El botón **×** cierra la ventana y saca el panel del espacio de trabajo. **Undo** en el aviso que aparece a continuación lo recupera.
+- El icono discontinuo del panel en la barra lateral conserva su sitio mientras la ventana flota. Haz clic en él para traer la ventana al frente y expandirla; en Customize, haz clic derecho para acoplar o quitar el panel.
 
 Una ventana recuerda dónde estaba. Si acoplas o quitas un panel flotante y más tarde lo vuelves a hacer flotar, se vuelve a abrir en la misma posición y con el mismo tamaño.
 
-Si el panel que haces flotar era también la única vista del centro, el centro muestra adónde ha ido, con **Show window** y un botón de acoplar. Al acoplar o quitar la ventana, el centro recupera su vista.
+La única vista del centro no puede flotar: el centro siempre conserva una vista acoplada.
 
-Una Preview flotante resulta útil en el diseño **Edit**: mantén el lienzo en el centro y observa los resultados en una pequeña ventana junto a tu trabajo.
+Una Preview flotante resulta útil en el espacio de trabajo **Edit**: mantén el lienzo en el centro y observa los resultados en una pequeña ventana junto a tu trabajo.
+
+### Cuando lo que edita un panel está oculto
+
+Algunos paneles trabajan sobre otro: **Layers** edita el Canvas. Cuando el Canvas no está en pantalla, por ejemplo mientras el centro muestra la Preview, la parte superior del panel Layers indica **Canvas is hidden** con un botón **Show Canvas** que lo vuelve a mostrar. En un espacio de trabajo sin Canvas, la línea dice **Canvas is not in this workspace**, y el botón te lleva al espacio de trabajo que lo tiene, o muestra aquí el Canvas como invitado. El propio panel sigue funcionando como siempre.
 
 ### Cuando Invoke está bloqueado
 
 Cuando algo lo impide, **Invoke** se vuelve gris e indica cuántos problemas hay, por ejemplo *Invoke · 2 issues*. Pasa el cursor sobre él para verlos; haz clic en él, o pulsa <kbd>Enter</kbd> sobre él, para abrir la lista y entrar en ella. La lista muestra:
 
-- **Source** y **Destination**: el panel del que Invoke toma sus ajustes (Generate, Canvas, Workflow, Upscale o Video) y adónde van los resultados. Si ese panel no está en el diseño, o no es el que querías, elige otro origen ahí mismo entre los paneles que contiene el diseño.
-- Cada problema, con una forma de resolverlo: **Show** abre el panel y la sección que necesitan atención (un ajuste de Generate, el prompt, un widget), **Show node** selecciona el nodo del workflow y hace zoom sobre él, **Show layer** selecciona la capa del lienzo, **Open Model Manager** cuando no hay ningún modelo utilizable instalado, **Add** para un panel de origen que falta, y una corrección con un clic cuando Generate la tiene (por ejemplo, un tamaño adecuado para el modelo). Una conexión perdida con el servidor aparece sin botón; desaparece cuando vuelve la conexión.
+- **Source** y **Destination**: el panel del que Invoke toma sus ajustes (Generate, Canvas, Workflow, Upscale o Video) y adónde van los resultados. Si ese panel no está en el espacio de trabajo, o no es el que querías, elige otro origen ahí mismo entre los paneles que contiene el espacio de trabajo.
+- Cada problema, con una forma de resolverlo: **Show** abre el panel y la sección que necesitan atención (un ajuste de Generate, el prompt, un widget), **Show node** selecciona el nodo del workflow y hace zoom sobre él, **Show layer** selecciona la capa del lienzo, **Open Model Manager** cuando no hay ningún modelo utilizable instalado, **Show** y el nombre del panel (por ejemplo, **Show Video**) para un panel de origen que este espacio de trabajo no tiene, lo que cambia a un espacio de trabajo que sí lo tiene, y una corrección con un clic cuando Generate la tiene (por ejemplo, un tamaño adecuado para el modelo). Una conexión perdida con el servidor aparece sin botón; desaparece cuando vuelve la conexión.
 
 <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sigue poniendo en cola siempre que nada lo impida.
 
 ## Organizar los paneles
 
+Añadir, quitar, mover, hacer flotar y acoplar paneles modifica el espacio de trabajo, así que se hace en [Customize](#customizing-a-workspace), o en cualquier momento con [Rearrange without Customize](#rearrange-without-customize) activado. Fuera de Customize no se muestran los menús ni los tiradores de arrastre que se describen a continuación.
+
 ### Paneles disponibles
 
 Cada panel solo se puede colocar donde tiene sentido:
 
-| Panel | Barra izquierda | Barra derecha | Centro | Inferior | Puede flotar |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| Generate, Upscale, Video | ✓ | | | | |
-| Workflow | ✓ | | ✓ | ✓ | |
-| Canvas | | | ✓ | | |
-| Gallery | ✓ | ✓ | ✓ | ✓ | |
-| Image Map | ✓ | ✓ | ✓ | | ✓ |
-| Preview | | ✓ | ✓ | | ✓ |
-| Layers, Queue | | ✓ | | | |
-| Diagnostics | | ✓ | | | |
+| Panel | Barra izquierda | Barra derecha | Centro | Inferior |
+| --- | :---: | :---: | :---: | :---: |
+| Generate, Upscale, Video | ✓ | | | |
+| Workflow | ✓ | | ✓ | ✓ |
+| Canvas | | | ✓ | |
+| Gallery | ✓ | ✓ | ✓ | ✓ |
+| Image Map | ✓ | ✓ | ✓ | |
+| Preview | | ✓ | ✓ | |
+| Layers, Queue | | ✓ | | |
+| Diagnostics | | ✓ | | |
 
-Un panel puede aparecer en más de un lugar a la vez, por ejemplo la galería en la barra lateral derecha *y* en el centro, pero solo una vez en cada lugar.
+Un panel puede aparecer en más de un lugar a la vez, por ejemplo la galería en la barra lateral derecha *y* en el centro, pero solo una vez en cada lugar. Todos los paneles que puede contener una barra lateral o el panel inferior también pueden [flotar](#floating-windows); un Workflow flotante muestra su formulario cuando salió de la barra lateral izquierda y su grafo en los demás casos.
 
 ### Añadir y quitar paneles
 
-Haz clic en el botón **…** de la parte inferior de una barra lateral, o haz clic derecho en una zona vacía de la barra, para abrir su menú (**Left panel widgets** o **Right panel widgets**). El botón **…** que hay después de los indicadores de la barra de estado abre el mismo menú para la barra de estado (**Status bar widgets**). Cada menú muestra todos los paneles que puede contener su barra lateral o la barra de estado, con una marca de verificación junto a los ya colocados. Elige un panel para añadirlo, o elige un panel marcado para quitarlo.
+En Customize, haz clic en el botón **…** de la parte inferior de una barra lateral, o haz clic derecho en una zona vacía de la barra, para abrir su menú (**Left panel widgets** o **Right panel widgets**). El botón **…** que hay después de los indicadores de la barra de estado abre el mismo menú para la barra de estado (**Status bar widgets**). Cada menú muestra todos los paneles que puede contener su barra lateral o la barra de estado, con una marca de verificación junto a los ya colocados. Elige un panel para añadirlo, o elige un panel marcado para quitarlo.
 
-Para quitar un panel rápidamente, haz clic derecho en su icono de la barra lateral y elige **Remove**. Quitar un panel solo lo saca del diseño. Su contenido y sus ajustes se conservan, y vuelve tal como lo dejaste cuando lo añades de nuevo. Un aviso confirma la eliminación con un botón **Undo**.
+Para quitar un panel rápidamente, haz clic derecho en su icono de la barra lateral y elige **Remove**. Quitar un panel solo lo saca del espacio de trabajo. Su contenido y sus ajustes se conservan, y vuelve tal como lo dejaste cuando lo añades de nuevo. Un aviso confirma la eliminación con un botón **Undo**.
 
-**Widgets…**, en el menú de la aplicación, al final de cada menú de barra lateral y en la paleta de comandos (**Show widgets**), abre una lista de todos los paneles, dividida entre los que están en este diseño y los que no. Cada fila indica dónde está el panel (una barra lateral, el centro, la barra de estado o una ventana flotante) y ofrece **Show** para traerlo al frente, **Add** para volver a ponerlo en el diseño, **Dock** para una ventana flotante y **Remove**. La paleta de comandos también tiene una entrada **Show** para cada panel, como **Show Image Map**.
+**Widgets…**, en el menú de la aplicación, al final de cada menú de barra lateral y en la paleta de comandos (**Show widgets**), abre una lista de todos los paneles, dividida entre los que están en este espacio de trabajo y los que no. Cada fila indica dónde está el panel (una barra lateral, el centro, la barra de estado o una ventana flotante) y ofrece **Show** para traerlo al frente; **Show** en un panel que este espacio de trabajo no tiene lo muestra aquí como [invitado](#guests). En Customize también ofrece **Add** para poner un panel en el espacio de trabajo, **Dock** para una ventana flotante y **Remove**, y un panel que trabaja sobre otro que falta en este espacio de trabajo lo indica, por ejemplo **Needs Canvas, not in this workspace** junto a Layers. Fuera de Customize, **Customize** al final de la lista lo inicia sin cerrar la lista. La paleta de comandos también tiene una entrada **Show** para cada panel, como **Show Image Map**.
 
 Las vistas centrales se añaden y se cierran desde el [menú de vistas centrales](#the-center-panel).
 
 ### Mover paneles entre barras laterales
 
-Arrastra un icono de la barra lateral para reordenarlo dentro de su barra, o suéltalo en la otra barra para mover el panel al otro lado. El panel lateral se abre para mostrar el panel que has movido. También puedes arrastrar un icono a la barra de estado para guardar el panel en el panel inferior, y arrastrar un indicador de vuelta a una barra lateral.
+En Customize, arrastra un icono de la barra lateral para reordenarlo dentro de su barra, o suéltalo en la otra barra para mover el panel al otro lado. El panel lateral se abre para mostrar el panel que has movido. También puedes arrastrar un icono a la barra de estado para guardar el panel en el panel inferior, y arrastrar un indicador de vuelta a una barra lateral.
 
 Mientras arrastras, cada lugar muestra **Drop here** si el panel puede ir ahí, **Unavailable** si ese panel no está permitido ahí, o **Already placed** si ya está ahí.
 
 En una pantalla táctil, mantén pulsado un icono un momento antes de arrastrarlo.
 
-### Atajos de diseño
+### Atajos de los espacios de trabajo
 
 | Teclas | Acción |
 | --- | --- |
@@ -148,88 +156,120 @@ En una pantalla táctil, mantén pulsado un icono un momento antes de arrastrarl
 | <kbd>G</kbd> | Contraer o expandir el panel derecho |
 | <kbd>F</kbd> | Contraer o expandir todos los paneles laterales e inferior a la vez, para ver el centro despejado |
 | <kbd>Z</kbd> | Llevar la Preview al centro o sacarla de él |
-| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Deshacer el último cambio de diseño: añadir, quitar, mover o redimensionar un panel, hacer flotar o acoplar una ventana, un cambio de preset, una reversión, un cambio de ruta |
-| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Rehacer el cambio de diseño que deshiciste |
-| De <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>4</kbd> | Cambiar al preset Compose, Edit, Video o Workflow |
+| <kbd>Esc</kbd> | Con el foco en el centro, volver a la vista principal del espacio de trabajo |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Deshacer el último cambio del espacio de trabajo: añadir, quitar, mover o redimensionar un panel, hacer flotar o acoplar una ventana, un cambio de espacio de trabajo, un cambio de ruta |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Rehacer el cambio del espacio de trabajo que deshiciste |
+| De <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>4</kbd> | Cambiar al espacio de trabajo Compose, Edit, Video o Workflow; en el espacio de trabajo activo, volver a su vista principal |
 
 En macOS, usa <kbd>Cmd</kbd> en lugar de <kbd>Ctrl</kbd>. Estos atajos no funcionan mientras escribes en un campo de texto. Puedes cambiar cualquiera de ellos; consulta [Atajos de teclado](/users-guide/workbench/hotkeys/).
 
-Deshacer un cambio de diseño solo revierte paneles, ventanas y rutas. Lo que hayas escrito o ajustado dentro de un panel desde entonces, como un prompt, se queda como está, y un panel que el deshacer saca del diseño conserva sus ajustes para cuando lo vuelvas a añadir. El **Undo** de un aviso de diseño funciona mientras ese cambio siga siendo el último; después de otro cambio de diseño, o una vez que lo hayas deshecho con el atajo, el aviso desaparece.
+Deshacer en el espacio de trabajo solo revierte paneles, ventanas y rutas. Lo que hayas escrito o ajustado dentro de un panel desde entonces, como un prompt, se queda como está, y un panel que el deshacer saca del espacio de trabajo conserva sus ajustes para cuando lo vuelvas a añadir. El **Undo** de un aviso del espacio de trabajo funciona mientras ese cambio siga siendo el último; después de otro cambio en el espacio de trabajo, o una vez que lo hayas deshecho con el atajo, el aviso desaparece. Los espacios de trabajo son compartidos, así que si un espacio de trabajo cambió después de tu paso (en otro proyecto, o en Customize), deshacerlo solo recupera cómo lo ve este proyecto, y un aviso lo indica. Customize tiene su propio historial, que también recorre los cambios de nombre, icono y ruta y **Reset to default**; empieza y termina con Customize, así que deshacer nunca va más allá de **Done** o **Cancel**.
 
-## Presets de diseño
+## Espacios de trabajo
 
-Un **preset de diseño** es una disposición de paneles guardada. Las pestañas del centro de la barra superior cambian entre ellos, para que puedas pasar de generar a editar en el lienzo o a crear workflows sin reorganizar nada a mano.
+Un **espacio de trabajo** es un lugar para un tipo de trabajo, con su propia disposición de paneles, compartido por todos los proyectos. Las pestañas del centro de la barra superior cambian entre ellos, para que puedas pasar de generar a editar en el lienzo o a crear workflows sin reorganizar nada a mano.
 
-### Presets integrados
+### Espacios de trabajo integrados
 
-Invoke incluye cuatro presets:
+Invoke incluye cuatro espacios de trabajo:
 
-| Preset | Centro | Barra izquierda | Barra derecha |
+| Espacio de trabajo | Centro | Barra izquierda | Barra derecha |
 | --- | --- | --- | --- |
 | **Compose**: generar imágenes a partir de texto | Preview (Gallery también disponible) | Generate, Upscale | Gallery, Image Map, Queue |
 | **Edit**: editar y refinar imágenes | Canvas (Preview también disponible) | Generate, Upscale | Layers, Preview |
 | **Video**: generar video | Preview | Video, Upscale | Gallery, Queue |
 | **Workflow**: crear y ejecutar workflows | Editor de workflows (Preview también disponible) | Workflow | Queue, Preview, Gallery, Image Map |
 
-Cada preset también establece de dónde toma **Invoke** sus ajustes y adónde van los resultados. Por ejemplo, Compose genera desde el panel Generate hacia la galería, mientras que Edit trabaja desde el Canvas y hacia él. Una ruta que hayas bloqueado desde la tarjeta de **Invoke** no se modifica.
+Cada espacio de trabajo también establece de dónde toma **Invoke** sus ajustes y adónde van los resultados. Por ejemplo, Compose genera desde el panel Generate hacia la galería, mientras que Edit trabaja desde el Canvas y hacia él. Una ruta que hayas bloqueado desde la tarjeta de **Invoke** no se modifica.
 
 Los proyectos nuevos se abren con Compose salvo que elijas otro punto de partida al crearlos.
 
-### Cambiar de preset
+### Cambiar de espacio de trabajo
 
-Haz clic en la pestaña de un preset, o pulsa de <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>4</kbd> para los presets integrados. Cambiar solo modifica la disposición: cada panel conserva su contenido, así que un prompt a medio escribir o una galería desplazada quedan exactamente como los dejaste. Un breve aviso confirma el cambio con **Undo**, e indica si el cambio ha modificado lo que ejecuta **Invoke** o adónde van los resultados.
+Haz clic en la pestaña de un espacio de trabajo, o pulsa de <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>4</kbd> para los espacios de trabajo integrados. Cambiar solo modifica la disposición: cada panel conserva su contenido, así que un prompt a medio escribir o una galería desplazada quedan exactamente como los dejaste. Un breve aviso confirma el cambio con **Undo**, e indica si el cambio ha modificado lo que ejecuta **Invoke** o adónde van los resultados. En una pestaña que no está activa, el menú de la pestaña también ofrece **Switch to this workspace**.
+
+Al llegar a un espacio de trabajo, su tarea siempre queda en pantalla. El centro muestra la vista principal del espacio de trabajo, aunque lo dejaras en otra; el panel desde el que se ejecuta **Invoke** pasa al frente de su barra lateral, así que Video muestra el panel Video aunque lo último que miraras ahí fuera Upscale; y **Invoke** apunta a él, salvo que hayas bloqueado la ruta. Todo lo demás se queda como lo dejaste: los tamaños de los paneles, los paneles contraídos (un panel que pasa al frente de una barra lateral contraída sigue contraído), las demás barras laterales y las ventanas flotantes. La primera vez que un proyecto pasa al frente después de que Invoke se cargue ocurre lo mismo, tanto si lo abriste tú como si se restauró con los demás tras recargar; al volver a un proyecto que ya has visto desde entonces, aparece tal como lo dejaste.
+
+Haz clic en la pestaña del espacio de trabajo activo, o pulsa su atajo, para volver a su punto de partida: el mismo restablecimiento de lo que está al frente, sin cambiar la disposición y sin aviso.
+
+**Reset view**, en el menú de cualquier pestaña de espacio de trabajo y en la paleta de comandos para el espacio de trabajo en el que estás, va más allá: este proyecto olvida cómo veía ese espacio de trabajo, así que cada panel al frente, tamaño, panel contraído y posición de ventana vuelve a ser el del propio espacio de trabajo. Es un solo paso que **Undo** deshace. Cuando el proyecto ya muestra el espacio de trabajo tal como está configurado, la opción no está disponible y lo indica.
 
 Cuando la ventana es estrecha, las pestañas solo muestran sus iconos. Pasa el cursor sobre una para ver su nombre.
 
-### Modificar un preset
+### Abrir algo de otro espacio de trabajo
 
-En cuanto mueves, añades o quitas paneles, la pestaña del preset activo muestra un punto en su icono para indicar que el diseño ya no coincide con el preset guardado; pasa el cursor o pon el foco sobre la pestaña para ver **Unsaved layout changes**. No se pierde nada si cambias a otro: cada preset conserva la disposición en la que lo dejaste, incluidas las ventanas flotantes, y al volver se recupera esa disposición, así que varios presets pueden tener cambios sin guardar a la vez. Estas disposiciones de trabajo pertenecen al proyecto y se guardan con él; los demás proyectos abren cada preset tal como se guardó.
+Todo lo que abres va a donde le corresponde. **Edit image on Canvas** desde Compose cambia a Edit; cargar un workflow para editarlo cambia a Workflow; **Send to Upscale** desde Edit muestra Upscale en su barra lateral izquierda sin cambiar. Cuando el espacio de trabajo actual tiene el panel, este pasa al frente donde está. Cuando ningún espacio de trabajo lo tiene, se abre aquí como [invitado](#guests): en una ventana flotante, o en el centro cuando es una vista central, como el Canvas. Un panel que trabaja sobre otro, como Layers sobre el Canvas, solo cambia a un espacio de trabajo que tenga los dos. Abrir algo nunca mueve ni añade paneles por sí solo, y el cambio de espacio de trabajo que provoque muestra el aviso habitual con **Undo**. **Back to previous workspace**, en la paleta de comandos y asignable en Settings, vuelve al espacio de trabajo del que venías, siempre que no hayas vuelto a cambiar desde entonces. Los cambios que llegan desde fuera, como una recuperación de ajustes que otra aplicación envía a Invoke, nunca cambian de espacio de trabajo: su aviso ofrece en su lugar un botón para abrir el panel.
 
-Haz clic en la flecha de la pestaña activa, o haz clic derecho en cualquier pestaña, para abrir el menú del preset:
+### Personalizar un espacio de trabajo
 
-- **Save changes** guarda en el preset la disposición actual del preset, para que se abra así a partir de ahora. En una pestaña que no está activa, guarda la disposición en la que se dejó ese preset sin cambiar a él.
-- **Revert layout to saved preset** devuelve los paneles a como los guardó el preset. Elegir de nuevo el preset activo con su atajo (de <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>4</kbd>) o desde la paleta de comandos hace lo mismo. En una pestaña que no está activa, descarta la disposición sin guardar de ese preset. En cualquier caso, **Undo** en el aviso, o <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd>, recupera la disposición.
-- **Edit preset…** cambia el nombre, el icono y la ruta predeterminada del preset.
-- **Delete preset…** elimina un preset que has creado.
-- **Manage presets** abre la lista de todos los presets.
-- En una pestaña que no está activa, **Switch to this layout** cambia a ella.
+Los espacios de trabajo están bloqueados. En el uso normal puedes cambiar de vista, traer un panel al frente, contraer o redimensionar paneles, y mover, redimensionar, contraer o maximizar ventanas flotantes. Añadir, quitar, mover, hacer flotar o acoplar paneles, y cambiar el nombre de un espacio de trabajo, modifican el propio espacio de trabajo, así que se hacen en **Customize**. Reordenar, restablecer y eliminar espacios de trabajo se hace en **Manage workspaces**. **Customize** está en el menú de la pestaña del espacio de trabajo activo y **Manage workspaces** en el menú de todas las pestañas; nada más modifica un espacio de trabajo bloqueado.
 
-También puedes guardar cambios en los presets integrados. Tu versión sustituye a la original solo para tu cuenta, y puedes restaurar la original en cualquier momento desde **Manage presets**.
+Para personalizar el espacio de trabajo en el que estás, elige **Customize** en el menú de su pestaña (haz clic en la flecha de la pestaña activa, o haz clic derecho en ella), **Customize workspace** en el menú de la aplicación, o el mismo comando en la paleta de comandos. La **barra de Customize** ocupa el lugar de las pestañas y el foco pasa a ella. Las barras laterales, la barra de estado, el menú de vistas centrales y las ventanas flotantes muestran sus menús, tiradores de arrastre y botones para quitar. La barra contiene:
 
-### Crear tu propio preset
+- el **nombre** y el **icono** del espacio de trabajo;
+- su **ruta**: **Auto**, con la que Invoke ejecuta el primer origen que el espacio de trabajo trae al frente, o un origen y un destino elegidos. Un espacio de trabajo integrado siempre tiene una ruta;
+- **Undo** y **Redo** para cada cambio que hagas mientras personalizas, en orden: paneles, lo que está al frente, tamaños, el nombre, el icono y la ruta, y un restablecimiento. Cuando añadir un panel cambió lo que ejecuta **Invoke**, deshacerlo también lo devuelve, salvo que hayas elegido otra cosa desde entonces;
+- **Widgets**, la lista de todos los paneles;
+- **Reset to default**, mientras un espacio de trabajo integrado difiera del que incluye Invoke: la disposición, el nombre, el icono y la ruta originales sustituyen a los tuyos. Es un cambio como cualquier otro: **Undo** lo deshace, **Done** lo guarda, lo que elimina tus cambios en ese espacio de trabajo integrado, y **Cancel** conserva tu versión;
+- **Save as new workspace**, que sigue personalizando tus cambios hasta ese momento como un espacio de trabajo nuevo y deja el espacio de trabajo del que partiste exactamente como estaba. Su campo de nombre recibe el foco con un nombre como *Compose copy*;
+- **Cancel**, que descarta todo lo que cambiaste en la barra y en los paneles: vuelven a estar como cuando empezaste a personalizar, con el mismo nombre, icono y ruta. Si personalizar cambió lo que ejecuta **Invoke**, eso también vuelve atrás; un origen, un destino o un bloqueo que elegiste tú se mantiene;
+- **Done**, que guarda tus cambios en un solo paso. Un aviso lo confirma con **Undo**, que devuelve el espacio de trabajo a como estaba antes de personalizarlo, siempre que nada lo haya cambiado desde entonces, y lo que ejecuta **Invoke**, con la misma regla que **Cancel**.
 
-1. Organiza los paneles como prefieras.
-2. Haz clic en el botón **+** a la derecha de las pestañas de presets (**Save this layout as a new preset**).
-3. En **Save as new preset**, introduce un **Preset name** y elige un **Icon** para su pestaña.
-4. Elige la **Default source**, el panel del que **Invoke** lee sus ajustes (como Generate o Workflow), y la **Default destination**, **Canvas** o **Gallery**.
-5. Haz clic en **Save preset**.
+Nada de lo que cambias mientras personalizas se guarda antes de **Done**. Cuando **Done** guarda la disposición, lo que cada barra lateral, la barra de estado y el centro muestran al frente es lo que mostrarán cuando llegues al espacio de trabajo; la vista del centro pasa a ser la vista principal del espacio de trabajo. El centro siempre conserva al menos una vista: Customize nunca ofrece quitar ni hacer flotar la última. Después de **Done** o **Cancel**, el foco vuelve a donde iniciaste Customize, o a la pestaña del espacio de trabajo.
 
-El nuevo preset recoge toda la disposición, incluidas las ventanas flotantes y sus posiciones. Se convierte en el preset activo y obtiene una pestaña al final de la fila; el preset del que partiste conserva su disposición guardada.
+Invoke sigue funcionando mientras personalizas, y puedes cambiar de proyecto; al volver al proyecto, aparece de nuevo la barra de Customize. Si mientras tanto se elimina el espacio de trabajo desde otro proyecto, o el proyecto deja de estar en él, Customize termina y un aviso indica que se descartaron tus cambios. Cambiar de espacio de trabajo espera a **Done** o **Cancel**: lo que abras mientras tanto pasa al frente aquí, o se abre como invitado, y **Done** no lo añade al espacio de trabajo.
 
-### Gestionar los presets
+Los cambios en un espacio de trabajo integrado sustituyen al original solo para tu cuenta, y **Reset to default** recupera el original.
 
-**Manage presets** muestra todos los presets en el orden de las pestañas. Desde ahí puedes:
+### Invitados
 
-- arrastrar los presets por su tirador para cambiar el orden de las pestañas;
-- hacer clic en el lápiz para editar el nombre, el icono y la ruta de un preset;
-- restaurar la disposición original de un preset integrado que hayas modificado. Los presets integrados modificados se marcan con un punto;
-- eliminar los presets que hayas creado. Los presets integrados no se pueden eliminar.
+Un espacio de trabajo bloqueado nunca te impide llegar a un panel. Cuando abres algo que el espacio de trabajo no tiene, aparece aquí como **invitado**: una ventana flotante, o la vista del centro mientras estás fuera de la vista principal (**Back to** vuelve, y el invitado se cierra). Una ventana invitada tiene los botones habituales para mover, redimensionar, **Collapse**, **Maximize** y **×**, pero no tiene botón de acoplar, porque no tiene un sitio en el espacio de trabajo al que volver, y **×** funciona tanto si estás personalizando como si no.
 
-También puedes reordenar las pestañas arrastrándolas en la barra superior. Con el teclado, pon el foco en una pestaña, pulsa <kbd>Space</kbd>, muévela con las teclas de flecha y vuelve a pulsar <kbd>Space</kbd> para soltarla.
+- **Keep in workspace** (la chincheta de la barra de título de una ventana invitada, o **Keep … in workspace** en el menú de vistas centrales) convierte al invitado en parte del espacio de trabajo donde está: una ventana invitada sigue siendo una ventana flotante, y un invitado del centro pasa a ser una vista central. En un espacio de trabajo bloqueado, abre Customize con el panel ya añadido; **Done** lo conserva y **Cancel** lo deja como invitado. Con **Rearrange without Customize** activado, se añade al momento.
+- Cuando ninguna de las vistas centrales de un espacio de trabajo se puede mostrar para tu cuenta, el centro muestra en su lugar la vista principal de Compose como invitada. **Keep … in workspace** la añade al espacio de trabajo de forma definitiva.
+- Al cerrar un invitado, se olvida; lo que ajustaste dentro se conserva para la próxima vez que lo abras.
+- Los invitados pertenecen al espacio de trabajo en el que se abrieron y a este proyecto: se ocultan cuando cambias a otro, vuelven cuando regresas y se guardan con el proyecto. **Reset view** los quita.
 
-Eliminar un preset solo elimina el preset guardado. Los proyectos que lo estaban usando conservan su disposición actual.
+### Rearrange without Customize
+
+Si reorganizas paneles constantemente, activa **Rearrange without Customize** en **Workspaces & data** en Settings. Así, todos los menús, arrastres y botones para quitar funcionan en el uso normal, como en versiones anteriores de Invoke: cada cambio es un paso que puedes deshacer y modifica el propio espacio de trabajo, para todos tus proyectos, y el menú del espacio de trabajo también ofrece **Delete workspace…**. También puedes reordenar las pestañas arrastrándolas en la barra superior; con el teclado, pon el foco en una pestaña, pulsa <kbd>Space</kbd>, muévela con las teclas de flecha y vuelve a pulsar <kbd>Space</kbd> para soltarla. La barra de Customize sigue ahí cuando la necesites. Al desactivar el ajuste se borra la lista de cambios del espacio de trabajo que **Undo** puede recorrer hacia atrás, para que deshacer nunca mueva paneles en un espacio de trabajo bloqueado.
+
+Las cuentas que usaban Invoke antes de que los espacios de trabajo se pudieran bloquear mantienen este ajuste activado, y ven una vez un aviso que ofrece **Lock workspaces** o **Keep rearranging**. Las cuentas nuevas empiezan con los espacios de trabajo bloqueados.
+
+### Cómo ve cada proyecto un espacio de trabajo
+
+Un espacio de trabajo es el mismo en todos los proyectos: qué paneles tiene y dónde. Cada proyecto solo recuerda cómo ve cada espacio de trabajo: el panel que está al frente en cada barra lateral y en el centro, los tamaños de los paneles, los paneles contraídos, dónde están sus ventanas flotantes y si están maximizadas o contraídas, y sus invitados. Al cambiar de proyecto se recupera todo eso sin modificar el espacio de trabajo, y nada de ello cuenta como un cambio que haya que guardar. Cuando **Done** guarda una disposición, lo que está al frente, los tamaños, los paneles contraídos y las posiciones de las ventanas pasan a ser los del propio espacio de trabajo, y los proyectos que no los han cambiado los muestran así.
+
+Los proyectos guardados con versiones anteriores de Invoke conservaban cada uno una disposición completa. La primera vez que abres Invoke después de actualizar, las disposiciones del proyecto que usaste más recientemente pasan a ser las de tus espacios de trabajo. En los demás proyectos, un espacio de trabajo organizado de otra forma conserva sus tamaños y los paneles que estaban al frente, mientras que se descartan los paneles que ese proyecto había movido, añadido, quitado o hecho flotar. La primera vez que miras uno de esos proyectos, incluso después de recargar, un aviso indica qué espacios de trabajo han cambiado y ofrece **Customize** en el primero de ellos. Si un proyecto solo conservaba un espacio de trabajo tal como estaba, no se le avisa de nada.
+
+Después de actualizar, los proyectos que guardes ya no se pueden abrir con una versión anterior de Invoke: esa versión los muestra como proyectos que no puede abrir y los deja como están.
+
+### Crear tu propio espacio de trabajo
+
+1. Haz clic en el botón **+** a la derecha de las pestañas (**New workspace**). Customize se abre sobre una copia de lo que hay en pantalla, incluidas las ventanas flotantes y sus posiciones, con el foco en el campo de nombre y un nombre como *Compose copy* en él.
+2. En la barra de Customize, ponle un **nombre** y un **icono** para su pestaña, y elige su **ruta**.
+3. Organiza los paneles como prefieras.
+4. Haz clic en **Done**.
+
+El nuevo espacio de trabajo existe a partir de **Done**: obtiene una pestaña al final de la fila y el proyecto pasa a él. El espacio de trabajo del que partiste no cambia. **Cancel** no deja ningún espacio de trabajo nuevo. **Save as new workspace**, en la barra de Customize, hace lo mismo desde un espacio de trabajo que ya has empezado a cambiar.
+
+### Gestionar los espacios de trabajo
+
+**Manage workspaces**, al final del menú de cualquier pestaña de espacio de trabajo, muestra todos los espacios de trabajo en el orden de las pestañas. Lo que cambies ahí se aplica al momento. No se ofrece mientras personalizas: termina antes con **Done** o **Cancel**. Desde ahí puedes:
+
+- arrastrar los espacios de trabajo por su tirador para cambiar el orden de las pestañas;
+- restablecer un espacio de trabajo integrado que hayas modificado al que incluye Invoke, después de confirmarlo. Los integrados modificados se marcan con un punto;
+- eliminar los espacios de trabajo que hayas creado, después de confirmarlo. Los espacios de trabajo integrados no se pueden eliminar. Un proyecto que estaba en un espacio de trabajo eliminado pasa a Compose.
 
 ## Qué se guarda y dónde
 
-- **La disposición actual pertenece al proyecto.** Cada proyecto recuerda sus propios paneles, tamaños, vista central y ventanas flotantes, así que al cambiar de proyecto también cambias de diseño. Consulta [Trabajar con proyectos](/users-guide/projects/introduction/).
-- **Los presets pertenecen a tu cuenta.** Los presets personalizados, los cambios en los presets integrados y el orden de las pestañas están disponibles en todos tus proyectos. Con [varios usuarios](/configuration/multi-user-mode/user-guide/), cada persona tiene sus propios presets.
-
-Para empezar de cero, elige **Revert layout to saved preset** en la paleta de comandos, o **Reset layout** en **Data & workspace** en Settings. Ambos devuelven los paneles del proyecto actual a como los guardó el preset activo, y el aviso que aparece a continuación ofrece **Undo**. Esto es distinto de **Restore built-in** en **Manage presets**, que restablece el *propio preset* integrado a la versión que incluye Invoke.
+- **Cómo se ve un espacio de trabajo pertenece al proyecto.** Cada proyecto recuerda lo que está al frente, los tamaños de los paneles, los paneles contraídos y las posiciones de las ventanas flotantes, así que al cambiar de proyecto también cambia lo que ves en pantalla. Consulta [Trabajar con proyectos](/users-guide/projects/introduction/).
+- **Los espacios de trabajo pertenecen a tu cuenta.** Qué paneles tiene cada espacio de trabajo y dónde, los espacios de trabajo personalizados, los cambios en los integrados, el orden de las pestañas y **Rearrange without Customize** están disponibles en todos tus proyectos. Con [varios usuarios](/configuration/multi-user-mode/user-guide/), cada persona tiene sus propios espacios de trabajo.
 
 ## Consejos
 
-- **Crea un preset para cada tipo de trabajo.** Un preset "Retratos" podría mantener Generate y la galería uno junto a otro con una Preview flotante; un preset "Inpainting" podría mantener Layers y Preview a la derecha del lienzo.
+- **Crea un espacio de trabajo para cada tipo de trabajo.** Un espacio de trabajo "Retratos" podría mantener Generate y la galería uno junto a otro con una Preview flotante; un espacio de trabajo "Inpainting" podría mantener Layers y Preview a la derecha del lienzo.
 - **Reserva el centro para el trabajo en sí.** Usa <kbd>F</kbd> para ocultar todos los paneles laterales cuando necesites toda la ventana para el lienzo, y vuelve a pulsarla para recuperarlos.
 - **Usa la galería en el centro para hacer una criba.** Añade la galería al centro para revisar un lote grande a todo el ancho, y después pulsa <kbd>Z</kbd> para saltar entre ella y la Preview.
-- **Guarda los cambios a los presets integrados que te gusten.** Si siempre mueves la cola a la izquierda, guarda ese cambio en el preset en lugar de repetirlo en cada proyecto.
-- **Resalta la zona con foco.** **Highlight focused regions** en Settings (activado de forma predeterminada) resalta el contorno de la parte del espacio de trabajo sobre la que actuarán los atajos de teclado. El centro tiene el foco cuando se abre un proyecto, hasta que haces clic o mueves el foco a otro sitio, y lo recupera cuando una ventana con foco se acopla o se cierra.
+- **Personaliza los integrados que usas.** Si siempre quieres la cola a la izquierda, personaliza el espacio de trabajo una vez en lugar de moverla en cada proyecto.
+- **Resalta la zona con foco.** **Highlight focused regions** en Settings (activado de forma predeterminada) resalta el contorno de la parte de la mesa de trabajo sobre la que actuarán los atajos de teclado. El centro tiene el foco cuando se abre un proyecto, hasta que haces clic o mueves el foco a otro sitio, y lo recupera cuando una ventana con foco se acopla o se cierra.

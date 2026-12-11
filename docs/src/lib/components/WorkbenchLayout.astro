@@ -14,8 +14,8 @@ const copy = calloutCopy[pageLang(Astro.locals) as keyof typeof calloutCopy] ?? 
 const positions = [
   { key: 'appMenu', id: '1', number: 1, pin: [50, 12], box: [4, 34, 458] },
   { key: 'projects', id: '2', number: 2, pin: [140, 12], box: [4, 34, 480] },
-  { key: 'presets', id: '3', number: 3, pin: [590, 12], box: [328, 34, 525] },
-  { key: 'savePreset', id: '4', number: 4, pin: [765, 12], box: [525, 34, 480] },
+  { key: 'workspaces', id: '3', number: 3, pin: [590, 12], box: [328, 34, 525] },
+  { key: 'newWorkspace', id: '4', number: 4, pin: [765, 12], box: [525, 34, 480] },
   { key: 'invoke', id: '5', number: 5, pin: [1000, 12], box: [682, 34, 514] },
   { key: 'leftRail', id: '6a', number: 6, pin: [46, 260], box: [4, 282, 502] },
   { key: 'rightRail', id: '6b', number: 6, pin: [1154, 260], box: [694, 282, 502] },
@@ -51,7 +51,7 @@ const positions = [
   <!-- Project switcher -->
   <text x="94" y="52" fill="#e8eaed" font-size="15" font-weight="600">My Project</text>
   <path d="M184 44l4-4 4 4M184 52l4 4 4-4" fill="none" stroke="#9aa1ab" stroke-width="1.8" stroke-linecap="round"/>
-  <!-- Preset tabs -->
+  <!-- Workspace tabs -->
   <rect x="412" y="31" width="136" height="32" rx="7" fill="#353a42"/>
   <text x="426" y="52" fill="#e4fd1d" font-size="14" font-weight="700">T</text>
   <text x="444" y="52" fill="#e8eaed" font-size="14" font-weight="600">Compose</text>

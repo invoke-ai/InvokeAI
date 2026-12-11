@@ -447,8 +447,19 @@ const createState = (profile, clock) => {
   return {
     boardMembers: new Map(),
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
-    // Dismiss the What's New notes so journeys start on the requested page.
-    clientState: new Map([['webv2:workbench-settings', JSON.stringify({ whatsNewSeenVersion: MOCK_APP_VERSION })]]),
+    // Dismiss the What's New notes so journeys start on the requested page. The account is one that used an earlier
+    // build and kept rearranging when offered the lock: structural chrome works without Customize, as the journeys
+    // expect, and no one-time offer covers the page.
+    clientState: new Map([
+      [
+        'webv2:workbench-settings',
+        JSON.stringify({
+          rearrangeWithoutCustomize: true,
+          whatsNewSeenVersion: MOCK_APP_VERSION,
+          workspaceLockOfferShown: true,
+        }),
+      ],
+    ]),
     externalProviders: createExternalProviderConfigs(fixture.models),
     images: new Map(fixture.images.map((image) => [image.image_name, clone(image)])),
     /** The generation metadata `GET /images/i/{name}/metadata` serves per image name; only `POST /__image-metadata` seeds entries. */

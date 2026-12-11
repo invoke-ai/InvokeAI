@@ -60,15 +60,15 @@ Cada pulsación de **Invoke** tiene una *ruta*: un **origen**, el panel cuyos aj
 * **Gallery**: la imagen se guarda en la galería, en el tablero seleccionado allí, y se muestra en la vista Preview.
 * **Canvas**: la imagen llega al área de preparación del Canvas, donde puedes comparar los resultados y aceptar uno en el lienzo como una capa nueva.
 
-Cada preset de diseño empieza con la ruta que mejor se adapta a su propósito. El preset **Compose** envía el panel Generate a **Gallery**. El preset **Edit** envía a **Canvas**, usando las capas y el cuadro delimitador del Canvas como origen, de modo que los resultados vuelven al lienzo para seguir editándolos. Al cambiar de preset se cambia a la ruta del nuevo diseño, a menos que el enrutamiento esté bloqueado.
+Cada espacio de trabajo empieza con la ruta que mejor se adapta a su propósito. El espacio de trabajo **Compose** envía el panel Generate a **Gallery**. El espacio de trabajo **Edit** envía a **Canvas**, usando las capas y el cuadro delimitador del Canvas como origen, de modo que los resultados vuelven al lienzo para seguir editándolos. Al cambiar de espacio de trabajo se cambia a la ruta del nuevo espacio de trabajo, a menos que el enrutamiento esté bloqueado.
 
 La ruta está en la tarjeta de **Invoke**. Pasa el cursor sobre **Invoke** para verla, o ábrela para hacer cambios: haz clic derecho en **Invoke**, o pulsa <kbd>↓</kbd> mientras **Invoke** tiene el foco del teclado. La tarjeta permanece abierta mientras cambias la ruta:
 
-* **Source** enumera los paneles del diseño actual que pueden ejecutar una generación, como Generate, Canvas, Upscale y Video.
+* **Source** enumera los paneles del espacio de trabajo actual que pueden ejecutar una generación, como Generate, Canvas, Upscale y Video.
 * **Destination** elige **Gallery** o **Canvas**. Video siempre va a la galería, así que con Video como origen no hay nada que elegir.
 * El botón de bloqueo junto a **Source** mantiene la ruta fija. Mientras la ruta está bloqueada, aparece un pequeño punto en la esquina de **Invoke**.
 
-La ruta también sigue tu trabajo. Cuando cambias un ajuste en otro panel, ese panel pasa a ser el origen, y el destino cambia en consecuencia: el Canvas envía los resultados al Canvas, y los demás paneles los envían a la galería. Por ejemplo, editar el prompt en el panel Generate mientras estás en el diseño Edit envía los siguientes resultados a la galería. Bloquea el enrutamiento si quieres que los resultados sigan yendo al mismo sitio mientras trabajas en varios paneles. Para enviar una sola ejecución al otro destino sin cambiar la ruta, pulsa **Alt+Ctrl+Enter** (**Alt+Cmd+Enter** en macOS).
+La ruta también sigue tu trabajo. Cuando cambias un ajuste en otro panel, ese panel pasa a ser el origen, y el destino cambia en consecuencia: el Canvas envía los resultados al Canvas, y los demás paneles los envían a la galería. Por ejemplo, editar el prompt en el panel Generate mientras estás en el espacio de trabajo Edit envía los siguientes resultados a la galería. Bloquea el enrutamiento si quieres que los resultados sigan yendo al mismo sitio mientras trabajas en varios paneles. Para enviar una sola ejecución al otro destino sin cambiar la ruta, pulsa **Alt+Ctrl+Enter** (**Alt+Cmd+Enter** en macOS).
 
 La ruta se guarda con el proyecto, así que cada proyecto recuerda adónde van sus resultados. Consulta [Proyectos](/users-guide/projects/introduction/#what-a-project-keeps) para ver todo lo que guarda un proyecto.
 

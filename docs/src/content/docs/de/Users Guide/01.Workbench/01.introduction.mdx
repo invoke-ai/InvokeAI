@@ -1,12 +1,12 @@
 ---
 title: Rundgang
-description: Wie die Invoke-Workbench aufgebaut ist, wie Sie Panels in den Seitenleisten und in der Mitte anordnen und wie Sie bevorzugte Anordnungen als Layout-Presets speichern.
-lastUpdated: 2026-10-30
+description: Wie die Invoke-Workbench aufgebaut ist, wie Arbeitsbereiche Panels an ihrem Platz halten und wie Sie einen Arbeitsbereich anpassen oder einen eigenen erstellen.
+lastUpdated: 2026-11-21
 ---
 
 import WorkbenchLayout from '@components/WorkbenchLayout.astro';
 
-Das Hauptfenster von Invoke, die **Workbench**, besteht aus Panels, die Sie passend zur jeweiligen Aufgabe anordnen können. Legen Sie Werkzeuge, die Sie gemeinsam verwenden, nebeneinander, verschieben Sie die Galerie auf die Seite, die Ihnen lieber ist, lassen Sie die Vorschau über dem Canvas schweben und speichern Sie das Ergebnis als **Layout-Preset**, um mit einem Klick dorthin zurückzukehren.
+Das Hauptfenster von Invoke, die **Workbench**, besteht aus Panels, die in **Arbeitsbereichen** angeordnet sind: Compose, Edit, Video, Workflow und alle, die Sie selbst erstellen. Ein Arbeitsbereich hält seine Panels an ihrem Platz, sodass sich nichts versehentlich verschiebt. Wenn Sie eine andere Anordnung möchten, legen Sie in [Customize](#customizing-a-workspace) Werkzeuge, die Sie gemeinsam verwenden, nebeneinander, verschieben die Galerie auf die Seite, die Ihnen lieber ist, oder lassen ein beliebiges Panel über dem Canvas schweben, oder Sie speichern die Anordnung als neuen Arbeitsbereich, zu dem Sie mit einem Klick zurückkehren können.
 
 ## Die Bestandteile der Workbench
 
@@ -22,17 +22,17 @@ Fahren Sie mit der Maus über einen nummerierten Kreis oder tippen Sie auf einem
 | --- | --- | --- |
 | 1 | **App-Menü** | Links zum Launchpad, zu **Settings** und zur Befehlspalette, dann die Gruppe **Manage** (Projects, Models, Nodes, Fonts, Users, Queue und **Widgets…**) und Hilfe. Models, Nodes und Users sehen nur Konten, die sie verwalten dürfen. Die Suchschaltfläche neben dem Projektumschalter öffnet ebenfalls die Befehlspalette. |
 | 2 | **Projektumschalter** | Zeigt das aktive Projekt an und wechselt zwischen Projekten. Siehe [Mit Projekten arbeiten](/users-guide/projects/introduction/). |
-| 3 | **Tabs der Layout-Presets** | Ein Tab pro gespeichertem Layout. Ein Punkt am Symbol eines Tabs bedeutet, dass dieses Layout in diesem Projekt ungespeicherte Änderungen hat; der Pfeil des aktiven Tabs öffnet das Preset-Menü. Gibt es mehr Tabs, als Platz haben, wird die Zeile am Rand ausgeblendet, und ein Pfeil scrollt zu den übrigen. |
-| 4 | **Save as new preset** | Speichert die aktuelle Anordnung als neues Preset. |
+| 3 | **Tabs der Arbeitsbereiche** | Ein Tab pro Arbeitsbereich. Der Pfeil des aktiven Tabs öffnet das Menü des Arbeitsbereichs mit **Customize** und **Reset view**. Während Sie anpassen, nimmt die Customize-Leiste den Platz der Tabs ein. Gibt es mehr Tabs, als Platz haben, wird die Zeile am Rand ausgeblendet, und ein Pfeil scrollt zu den übrigen. |
+| 4 | **New workspace** | Öffnet Customize mit einer Kopie dessen, was auf dem Bildschirm zu sehen ist. Der neue Arbeitsbereich entsteht erst, wenn Sie **Done** drücken. |
 | 5 | **Invoke-Steuerung** | Die Anzahl der Iterationen und die Schaltfläche **Invoke**. Ihre Karte, die beim Darüberfahren erscheint, legt die Route fest: woher die Einstellungen kommen und wohin die Ergebnisse gehen. Siehe [Wenn Invoke blockiert ist](#when-invoke-is-blocked). |
 | 6 | **Seitenleisten** | Ein Streifen mit Symbolen an jedem Rand des Fensters, ein Symbol pro Panel auf dieser Seite. |
-| 7 | **Seitenleistenmenü (…)** | Fügt einer Seitenleiste Panels hinzu oder entfernt sie. **Widgets…** am unteren Ende listet alle Panels auf. |
+| 7 | **Seitenleistenmenü (…)** | Fügt in Customize einer Seitenleiste Panels hinzu oder entfernt sie. **Widgets…** am unteren Ende listet alle Panels auf. |
 | 8 | **Seitenpanels** | Zeigen das ausgewählte Panel der benachbarten Seitenleiste. |
 | 9 | **Größenziehpunkt** | Ziehen Sie daran, um ein Seitenpanel breiter oder schmaler zu machen oder es einzuklappen. |
-| 10 | **Zentrales Panel** | Der Hauptarbeitsbereich: Preview, Canvas, Gallery, Workflow-Editor oder Image Map. |
-| 11 | **Menü der zentralen Ansicht** | Wechselt, was in der Mitte angezeigt wird, und fügt zentrale Ansichten hinzu oder schließt sie. |
-| 12 | **Schwebendes Fenster** | Ein von seiner Seitenleiste gelöstes Panel, das Sie beliebig verschieben und in der Größe ändern können. |
-| 13 | **Platz des schwebenden Panels in der Seitenleiste** | Ein gestricheltes Symbol, das markiert, woher ein schwebendes Panel stammt. Klicken Sie darauf, um das Fenster in den Vordergrund zu holen; klicken Sie mit der rechten Maustaste darauf, um das Panel anzudocken oder zu entfernen. |
+| 10 | **Zentrales Panel** | Die Hauptarbeitsfläche: Preview, Canvas, Gallery, Workflow-Editor oder Image Map. |
+| 11 | **Menü der zentralen Ansicht** | Wechselt, was in der Mitte angezeigt wird; fügt in Customize außerdem zentrale Ansichten hinzu oder schließt sie. |
+| 12 | **Schwebendes Fenster** | Ein von seiner Seitenleiste gelöstes Panel oder ein Gast, den der Arbeitsbereich nicht enthält; Sie können es beliebig verschieben und in der Größe ändern. |
+| 13 | **Platz des schwebenden Panels in der Seitenleiste** | Ein gestricheltes Symbol, das markiert, woher ein schwebendes Panel stammt. Klicken Sie darauf, um das Fenster in den Vordergrund zu holen; klicken Sie in Customize mit der rechten Maustaste darauf, um das Panel anzudocken oder zu entfernen. |
 | 14 | **Statusleiste** | Kleine Status-Chips: Serververbindung, Warteschlange, Galerie, automatisches Speichern und Benachrichtigungen. |
 
 ### Seitenleisten und Seitenpanels
@@ -50,10 +50,12 @@ Seitenpanels schrumpfen bei Bedarf, wenn das Fenster schmal wird, sodass die Mit
 Das zentrale Panel zeigt jeweils eine **Ansicht**. Die Schaltfläche in seiner oberen linken Ecke (zum Beispiel **Preview**) nennt die aktuelle Ansicht; klicken Sie darauf, um das Menü der zentralen Ansicht zu öffnen:
 
 - **Center views** listet die Ansichten auf, die bereits in der Mitte platziert sind. Wählen Sie eine aus, um zu ihr zu wechseln.
-- **Add to center** listet andere Panels auf, die in der Mitte angezeigt werden können.
-- **Close** entfernt die aktuelle Ansicht. Die Mitte behält immer mindestens eine Ansicht.
+- In Customize listet **Add to center** andere Panels auf, die in der Mitte angezeigt werden können, und **Close** entfernt die aktuelle Ansicht. Die Mitte behält immer mindestens eine Ansicht.
+- Solange die Mitte einen [Gast](#guests) zeigt, bietet das Menü dafür **Keep … in workspace** und **Close** an.
 
-Drücken Sie <kbd>Z</kbd>, um die Vorschau in die Mitte zu holen und wieder zur vorherigen Ansicht zurückzukehren. So können Sie schnell ein Ergebnis prüfen, während Sie am Canvas oder an einem Workflow arbeiten.
+Jeder Arbeitsbereich ist um eine zentrale Ansicht herum aufgebaut, seine **Hauptansicht**: der Canvas in Edit, die Vorschau in Compose und Video, der Workflow-Editor in Workflow. Solange die Mitte eine andere Ansicht zeigt, steht ganz vorne in ihrer oberen linken Ecke eine Schaltfläche **Back to** (zum Beispiel **Back to Canvas**); in einer schmalen Mitte zeigt sie nur ihren Pfeil. Klicken Sie darauf oder drücken Sie <kbd>Esc</kbd>, während die Mitte den Fokus hat, um zur Hauptansicht zurückzukehren. <kbd>Esc</kbd> führt nur zurück, wenn nichts anderes die Taste verwendet: Ein Textfeld, ein geöffnetes Menü und ein Vergleich in der Vorschau behalten ihr eigenes <kbd>Esc</kbd>, ebenso der Canvas und der Workflow-Editor, solange es dort etwas abzubrechen oder abzuwählen gibt.
+
+Drücken Sie <kbd>Z</kbd>, um die Vorschau in die Mitte zu holen und wieder zur Hauptansicht zurückzukehren. So können Sie schnell ein Ergebnis prüfen, während Sie am Canvas oder an einem Workflow arbeiten. Wo die Vorschau die Hauptansicht ist (Compose, Video), tauscht <kbd>Z</kbd> sie stattdessen mit der anderen Ansicht der Mitte, etwa der Galerie in Compose. In einem Arbeitsbereich, dessen Mitte keine Vorschau hat, zeigt <kbd>Z</kbd> sie dort als Gast an.
 
 Die Schaltfläche **Auto-switch** im Kopfbereich der Vorschau zeigt den aktuellen Modus als Symbol an (fahren Sie mit der Maus darüber, um den Namen zu sehen) und öffnet ein Menü, in dem Sie festlegen, was die Vorschau anzeigt, während Jobs laufen:
 
@@ -77,70 +79,76 @@ Die Statusleiste am unteren Rand enthält kleine Chips. Fahren Sie mit der Maus 
 
 ### Schwebende Fenster
 
-**Preview** und **Image Map** können in eigenen Fenstern über dem Rest der Workbench schweben. Klicken Sie im Kopfbereich des Panels auf **Float Window**, um es zu lösen. Dann:
+Jedes Panel, das in einer Seitenleiste oder im unteren Panel sitzt, kann in einem eigenen Fenster über dem Rest der Workbench schweben. Klicken Sie in Customize im Kopfbereich des Panels auf **Float Window** oder klicken Sie mit der rechten Maustaste auf sein Seitenleistensymbol und wählen Sie **Float Window** (Layers hat keinen Kopfbereich), um es zu lösen. Ein schwebendes Panel sieht genauso aus und scrollt genauso wie in seinem Seitenpanel. Verschieben, Größe ändern, Einklappen und Maximieren eines Fensters funktionieren jederzeit; Andocken und Schließen ändern den Arbeitsbereich und gehören daher zu Customize:
 
 - Ziehen Sie die Titelleiste, um das Fenster zu verschieben, und ziehen Sie an einer beliebigen Kante oder Ecke, um seine Größe zu ändern.
 - Mit der Tastatur fokussieren Sie die Titelleiste und drücken die Pfeiltasten, um das Fenster zu verschieben, oder Sie fokussieren den Griff in der unteren rechten Ecke und drücken die Pfeiltasten, um seine Größe zu ändern. Halten Sie <kbd>Shift</kbd> für größere Schritte gedrückt; <kbd>Home</kbd> auf dem Griff verkleinert das Fenster auf seine kleinste Größe.
 - Doppelklicken Sie auf die Titelleiste oder verwenden Sie **Maximize**, um die Workbench auszufüllen; doppelklicken Sie erneut oder verwenden Sie **Restore**, um zur vorherigen Größe und Position zurückzukehren. Ein Doppelklick auf die Titelleiste eines eingeklappten Fensters klappt es auf.
 - **Collapse** verkleinert das Fenster auf seine Titelleiste, und **Expand** öffnet es wieder. Das Panel behält im eingeklappten Zustand bei, woran Sie gerade gearbeitet haben.
 - Klicken Sie auf ein Fenster oder bewegen Sie den Tastaturfokus hinein, um es zum aktiven Fenster zu machen: Es kommt in den Vordergrund, wird wie ein fokussiertes Panel umrandet, und Tastenkürzel für sein Panel wirken darauf.
-- Die Andock-Schaltfläche in der Titelleiste, benannt nach der Herkunft des Fensters (zum Beispiel **Dock to right panel**), bringt das Panel an die Stelle zurück, von der es gelöst wurde.
-- Die Schaltfläche **×** schließt das Fenster und nimmt das Panel aus dem Layout. **Undo** im darauf folgenden Hinweis holt es zurück.
-- Das gestrichelte Seitenleistensymbol des Panels behält seinen Platz, während das Fenster schwebt. Klicken Sie darauf, um das Fenster in den Vordergrund zu holen und aufzuklappen; klicken Sie mit der rechten Maustaste darauf, um das Panel anzudocken oder zu entfernen.
+- Die Andock-Schaltfläche in der Titelleiste, benannt nach der Herkunft des Fensters (zum Beispiel **Dock to right panel**), bringt das Panel an die Stelle zurück, von der es gelöst wurde. Ein Panel, das an zwei Orten war, etwa die Vorschau in der Mitte und in der rechten Seitenleiste von Edit, kehrt an beide zurück.
+- Die Schaltfläche **×** schließt das Fenster und nimmt das Panel aus dem Arbeitsbereich. **Undo** im darauf folgenden Hinweis holt es zurück.
+- Das gestrichelte Seitenleistensymbol des Panels behält seinen Platz, während das Fenster schwebt. Klicken Sie darauf, um das Fenster in den Vordergrund zu holen und aufzuklappen; klicken Sie in Customize mit der rechten Maustaste darauf, um das Panel anzudocken oder zu entfernen.
 
 Ein Fenster merkt sich, wo es war. Wenn Sie ein schwebendes Panel andocken oder entfernen und später wieder schweben lassen, öffnet es sich an derselben Position und in derselben Größe.
 
-War das Panel, das Sie schweben lassen, zugleich die einzige Ansicht in der Mitte, zeigt die Mitte an, wohin es verschoben wurde, mit **Show window** und einer Andock-Schaltfläche. Wenn Sie das Fenster andocken oder entfernen, erhält die Mitte ihre Ansicht zurück.
+Die einzige Ansicht der Mitte kann nicht schweben: Die Mitte behält immer eine angedockte Ansicht.
 
-Eine schwebende Vorschau ist im Layout **Edit** praktisch: Behalten Sie den Canvas in der Mitte und verfolgen Sie die Ergebnisse in einem kleinen Fenster neben Ihrer Arbeit.
+Eine schwebende Vorschau ist im Arbeitsbereich **Edit** praktisch: Behalten Sie den Canvas in der Mitte und verfolgen Sie die Ergebnisse in einem kleinen Fenster neben Ihrer Arbeit.
+
+### Wenn der Gegenstand eines Panels verborgen ist
+
+Manche Panels arbeiten mit einem anderen: **Layers** bearbeitet den Canvas. Wenn der Canvas nicht auf dem Bildschirm ist, zum Beispiel während die Mitte die Vorschau zeigt, steht oben im Layers-Panel **Canvas is hidden** mit einer Schaltfläche **Show Canvas**, die ihn zurückholt. In einem Arbeitsbereich ohne Canvas lautet die Zeile **Canvas is not in this workspace**, und die Schaltfläche bringt Sie zu dem Arbeitsbereich, der einen hat, oder zeigt den Canvas hier als Gast an. Das Panel selbst arbeitet wie gewohnt weiter.
 
 ### Wenn Invoke blockiert ist
 
 Wenn etwas im Weg steht, wird **Invoke** grau und zeigt an, wie viele Probleme es gibt, zum Beispiel *Invoke · 2 issues*. Fahren Sie mit der Maus darüber, um sie zu sehen; klicken Sie darauf oder drücken Sie darauf <kbd>Enter</kbd>, um die Liste zu öffnen und in sie zu wechseln. Die Liste zeigt:
 
-- **Source** und **Destination**: das Panel, aus dem Invoke seine Einstellungen übernimmt (Generate, Canvas, Workflow, Upscale oder Video), und wohin die Ergebnisse gehen. Ist dieses Panel nicht im Layout oder nicht das gemeinte, wählen Sie direkt dort eine andere Quelle unter den Panels des Layouts.
-- Jedes Problem mit einer Möglichkeit, es zu beheben: **Show** öffnet das Panel und den Abschnitt, der Aufmerksamkeit erfordert (eine Generate-Einstellung, den Prompt, ein Widget), **Show node** wählt den Workflow-Node aus und zoomt zu ihm, **Show layer** wählt den Canvas-Layer aus, **Open Model Manager**, wenn kein verwendbares Modell installiert ist, **Add** für ein fehlendes Quell-Panel und eine Ein-Klick-Lösung, wo Generate eine hat (zum Beispiel eine Größe, die zum Modell passt). Eine unterbrochene Serververbindung wird ohne Schaltfläche aufgeführt; sie verschwindet, sobald die Verbindung zurückkehrt.
+- **Source** und **Destination**: das Panel, aus dem Invoke seine Einstellungen übernimmt (Generate, Canvas, Workflow, Upscale oder Video), und wohin die Ergebnisse gehen. Ist dieses Panel nicht im Arbeitsbereich oder nicht das gemeinte, wählen Sie direkt dort eine andere Quelle unter den Panels des Arbeitsbereichs.
+- Jedes Problem mit einer Möglichkeit, es zu beheben: **Show** öffnet das Panel und den Abschnitt, der Aufmerksamkeit erfordert (eine Generate-Einstellung, den Prompt, ein Widget), **Show node** wählt den Workflow-Node aus und zoomt zu ihm, **Show layer** wählt den Canvas-Layer aus, **Open Model Manager**, wenn kein verwendbares Modell installiert ist, **Show** mit dem Namen des Panels (zum Beispiel **Show Video**) für ein Quell-Panel, das diesem Arbeitsbereich fehlt, was zu einem Arbeitsbereich wechselt, der es enthält, und eine Ein-Klick-Lösung, wo Generate eine hat (zum Beispiel eine Größe, die zum Modell passt). Eine unterbrochene Serververbindung wird ohne Schaltfläche aufgeführt; sie verschwindet, sobald die Verbindung zurückkehrt.
 
 <kbd>Ctrl</kbd>+<kbd>Enter</kbd> stellt weiterhin in die Warteschlange, sobald nichts im Weg steht.
 
 ## Panels anordnen
 
+Das Hinzufügen, Entfernen, Verschieben, Lösen und Andocken von Panels ändert den Arbeitsbereich und geschieht daher in [Customize](#customizing-a-workspace) oder überall, wenn [Rearrange without Customize](#rearrange-without-customize) eingeschaltet ist. Außerhalb von Customize werden die unten beschriebenen Menüs und Ziehgriffe nicht angezeigt.
+
 ### Verfügbare Panels
 
 Jedes Panel kann nur dort platziert werden, wo es sinnvoll ist:
 
-| Panel | Linke Seitenleiste | Rechte Seitenleiste | Mitte | Unten | Kann schweben |
-| --- | :---: | :---: | :---: | :---: | :---: |
-| Generate, Upscale, Video | ✓ | | | | |
-| Workflow | ✓ | | ✓ | ✓ | |
-| Canvas | | | ✓ | | |
-| Gallery | ✓ | ✓ | ✓ | ✓ | |
-| Image Map | ✓ | ✓ | ✓ | | ✓ |
-| Preview | | ✓ | ✓ | | ✓ |
-| Layers, Queue | | ✓ | | | |
-| Diagnostics | | ✓ | | | |
+| Panel | Linke Seitenleiste | Rechte Seitenleiste | Mitte | Unten |
+| --- | :---: | :---: | :---: | :---: |
+| Generate, Upscale, Video | ✓ | | | |
+| Workflow | ✓ | | ✓ | ✓ |
+| Canvas | | | ✓ | |
+| Gallery | ✓ | ✓ | ✓ | ✓ |
+| Image Map | ✓ | ✓ | ✓ | |
+| Preview | | ✓ | ✓ | |
+| Layers, Queue | | ✓ | | |
+| Diagnostics | | ✓ | | |
 
-Ein Panel kann an mehreren Orten gleichzeitig erscheinen, zum Beispiel die Galerie in der rechten Seitenleiste *und* in der Mitte, aber an jedem Ort nur einmal.
+Ein Panel kann an mehreren Orten gleichzeitig erscheinen, zum Beispiel die Galerie in der rechten Seitenleiste *und* in der Mitte, aber an jedem Ort nur einmal. Jedes Panel, das eine Seitenleiste oder das untere Panel aufnehmen kann, kann auch [schweben](#floating-windows); ein schwebendes Workflow-Panel zeigt sein Formular, wenn es aus der linken Seitenleiste stammt, und sonst seinen Graphen.
 
 ### Panels hinzufügen und entfernen
 
-Klicken Sie auf die Schaltfläche **…** am unteren Ende einer Seitenleiste oder klicken Sie mit der rechten Maustaste auf einen leeren Bereich der Seitenleiste, um ihr Menü zu öffnen (**Left panel widgets** oder **Right panel widgets**). Die Schaltfläche **…** nach den Chips der Statusleiste öffnet dasselbe Menü für die Statusleiste (**Status bar widgets**). Jedes Menü listet alle Panels auf, die seine Seitenleiste bzw. die Statusleiste aufnehmen kann, mit einem Häkchen neben den bereits platzierten. Wählen Sie ein Panel aus, um es hinzuzufügen, oder wählen Sie ein angehaktes Panel, um es zu entfernen.
+Klicken Sie in Customize auf die Schaltfläche **…** am unteren Ende einer Seitenleiste oder klicken Sie mit der rechten Maustaste auf einen leeren Bereich der Seitenleiste, um ihr Menü zu öffnen (**Left panel widgets** oder **Right panel widgets**). Die Schaltfläche **…** nach den Chips der Statusleiste öffnet dasselbe Menü für die Statusleiste (**Status bar widgets**). Jedes Menü listet alle Panels auf, die seine Seitenleiste bzw. die Statusleiste aufnehmen kann, mit einem Häkchen neben den bereits platzierten. Wählen Sie ein Panel aus, um es hinzuzufügen, oder wählen Sie ein angehaktes Panel, um es zu entfernen.
 
-Um ein Panel schnell zu entfernen, klicken Sie mit der rechten Maustaste auf sein Seitenleistensymbol und wählen Sie **Remove**. Das Entfernen eines Panels nimmt es nur aus dem Layout. Seine Inhalte und Einstellungen bleiben erhalten, und es kommt so zurück, wie Sie es verlassen haben, wenn Sie es wieder hinzufügen. Ein Hinweis bestätigt das Entfernen mit einer Schaltfläche **Undo**.
+Um ein Panel schnell zu entfernen, klicken Sie mit der rechten Maustaste auf sein Seitenleistensymbol und wählen Sie **Remove**. Das Entfernen eines Panels nimmt es nur aus dem Arbeitsbereich. Seine Inhalte und Einstellungen bleiben erhalten, und es kommt so zurück, wie Sie es verlassen haben, wenn Sie es wieder hinzufügen. Ein Hinweis bestätigt das Entfernen mit einer Schaltfläche **Undo**.
 
-**Widgets…** im App-Menü, am unteren Ende jedes Seitenleistenmenüs und in der Befehlspalette (**Show widgets**) öffnet eine Liste aller Panels, aufgeteilt in die in diesem Layout und die übrigen. Jede Zeile zeigt, wo sich das Panel befindet (eine Seitenleiste, die Mitte, die Statusleiste oder ein schwebendes Fenster), und bietet **Show**, um es nach vorne zu holen, **Add**, um es wieder ins Layout aufzunehmen, **Dock** für ein schwebendes Fenster und **Remove**. Die Befehlspalette hat außerdem für jedes Panel einen **Show**-Eintrag, etwa **Show Image Map**.
+**Widgets…** im App-Menü, am unteren Ende jedes Seitenleistenmenüs und in der Befehlspalette (**Show widgets**) öffnet eine Liste aller Panels, aufgeteilt in die in diesem Arbeitsbereich und die übrigen. Jede Zeile zeigt, wo sich das Panel befindet (eine Seitenleiste, die Mitte, die Statusleiste oder ein schwebendes Fenster), und bietet **Show**, um es nach vorne zu holen; **Show** bei einem Panel, das dieser Arbeitsbereich nicht hat, zeigt es hier als [Gast](#guests) an. In Customize bietet sie außerdem **Add**, um ein Panel in den Arbeitsbereich aufzunehmen, **Dock** für ein schwebendes Fenster und **Remove**, und ein Panel, das mit einem Panel arbeitet, das diesem Arbeitsbereich fehlt, weist darauf hin, zum Beispiel **Needs Canvas, not in this workspace** neben Layers. Außerhalb von Customize startet **Customize** am Ende der Liste den Modus, ohne die Liste zu schließen. Die Befehlspalette hat außerdem für jedes Panel einen **Show**-Eintrag, etwa **Show Image Map**.
 
 Zentrale Ansichten werden über das [Menü der zentralen Ansicht](#the-center-panel) hinzugefügt und geschlossen.
 
 ### Panels zwischen Seitenleisten verschieben
 
-Ziehen Sie ein Seitenleistensymbol, um es innerhalb seiner Seitenleiste neu anzuordnen, oder legen Sie es auf der anderen Seitenleiste ab, um das Panel auf die andere Seite zu verschieben. Das Seitenpanel öffnet sich und zeigt das verschobene Panel. Sie können ein Symbol auch auf die Statusleiste ziehen, um das Panel im unteren Panel unterzubringen, und einen Chip zurück auf eine Seitenleiste ziehen.
+Ziehen Sie in Customize ein Seitenleistensymbol, um es innerhalb seiner Seitenleiste neu anzuordnen, oder legen Sie es auf der anderen Seitenleiste ab, um das Panel auf die andere Seite zu verschieben. Das Seitenpanel öffnet sich und zeigt das verschobene Panel. Sie können ein Symbol auch auf die Statusleiste ziehen, um das Panel im unteren Panel unterzubringen, und einen Chip zurück auf eine Seitenleiste ziehen.
 
 Während Sie ziehen, zeigt jeder Ort **Drop here**, wenn das Panel dort hin kann, **Unavailable**, wenn das Panel dort nicht erlaubt ist, oder **Already placed**, wenn es dort bereits ist.
 
 Auf einem Touchscreen halten Sie ein Symbol kurz gedrückt, bevor Sie es ziehen.
 
-### Tastenkürzel für das Layout
+### Tastenkürzel für Arbeitsbereiche
 
 | Tasten | Aktion |
 | --- | --- |
@@ -148,88 +156,120 @@ Auf einem Touchscreen halten Sie ein Symbol kurz gedrückt, bevor Sie es ziehen.
 | <kbd>G</kbd> | Rechtes Panel ein- oder ausklappen |
 | <kbd>F</kbd> | Alle Seiten- und unteren Panels auf einmal ein- oder ausklappen, für freie Sicht auf die Mitte |
 | <kbd>Z</kbd> | Die Vorschau in die Mitte holen oder aus ihr entfernen |
-| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Die letzte Layoutänderung rückgängig machen: Hinzufügen, Entfernen, Verschieben oder Größenänderung eines Panels, Lösen oder Andocken eines Fensters, einen Preset-Wechsel, ein Zurücksetzen, eine Routenänderung |
-| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Die rückgängig gemachte Layoutänderung wiederherstellen |
-| <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> | Zum Preset Compose, Edit, Video oder Workflow wechseln |
+| <kbd>Esc</kbd> | Bei fokussierter Mitte zur Hauptansicht des Arbeitsbereichs zurückkehren |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Die letzte Änderung am Arbeitsbereich rückgängig machen: Hinzufügen, Entfernen, Verschieben oder Größenänderung eines Panels, Lösen oder Andocken eines Fensters, einen Wechsel des Arbeitsbereichs, eine Routenänderung |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Die rückgängig gemachte Änderung am Arbeitsbereich wiederherstellen |
+| <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> | Zum Arbeitsbereich Compose, Edit, Video oder Workflow wechseln; im aktiven Arbeitsbereich zu seiner Hauptansicht zurückkehren |
 
 Verwenden Sie unter macOS <kbd>Cmd</kbd> anstelle von <kbd>Ctrl</kbd>. Diese Tastenkürzel greifen nicht, während Sie in einem Textfeld tippen. Sie können jedes davon ändern; siehe [Tastenkürzel](/users-guide/workbench/hotkeys/).
 
-Das Rückgängigmachen im Layout setzt nur Panels, Fenster und Routing zurück. Was Sie seitdem in einem Panel eingegeben oder eingestellt haben, etwa einen Prompt, bleibt unverändert, und ein Panel, das durch das Rückgängigmachen aus dem Layout genommen wird, behält seine Einstellungen für den Fall, dass Sie es wieder hinzufügen. **Undo** in einem Layout-Hinweis funktioniert, solange diese Änderung noch Ihre letzte ist; nach einer weiteren Layoutänderung oder sobald Sie sie mit dem Tastenkürzel rückgängig gemacht haben, verschwindet der Hinweis.
+Das Rückgängigmachen im Arbeitsbereich setzt nur Panels, Fenster und Routing zurück. Was Sie seitdem in einem Panel eingegeben oder eingestellt haben, etwa einen Prompt, bleibt unverändert, und ein Panel, das durch das Rückgängigmachen aus dem Arbeitsbereich genommen wird, behält seine Einstellungen für den Fall, dass Sie es wieder hinzufügen. **Undo** in einem Hinweis zum Arbeitsbereich funktioniert, solange diese Änderung noch Ihre letzte ist; nach einer weiteren Änderung am Arbeitsbereich oder sobald Sie sie mit dem Tastenkürzel rückgängig gemacht haben, verschwindet der Hinweis. Arbeitsbereiche werden gemeinsam genutzt: Hat sich ein Arbeitsbereich nach Ihrem Schritt geändert (in einem anderen Projekt oder in Customize), stellt das Rückgängigmachen nur wieder her, wie dieses Projekt ihn sieht, und ein Hinweis sagt das. Customize führt einen eigenen Verlauf, der auch Ihre Änderungen an Name, Symbol und Route sowie **Reset to default** Schritt für Schritt erfasst; er beginnt und endet mit Customize, sodass ein Rückgängigmachen nie über **Done** oder **Cancel** hinaus zurückreicht.
 
-## Layout-Presets
+## Arbeitsbereiche
 
-Ein **Layout-Preset** ist eine gespeicherte Anordnung von Panels. Die Tabs in der Mitte der oberen Leiste wechseln zwischen ihnen, sodass Sie vom Generieren zur Bearbeitung auf dem Canvas und zum Erstellen von Workflows wechseln können, ohne etwas von Hand neu anzuordnen.
+Ein **Arbeitsbereich** ist ein Ort für eine Art von Arbeit, mit einer eigenen Anordnung von Panels, die alle Projekte gemeinsam nutzen. Die Tabs in der Mitte der oberen Leiste wechseln zwischen ihnen, sodass Sie vom Generieren zur Bearbeitung auf dem Canvas und zum Erstellen von Workflows wechseln können, ohne etwas von Hand neu anzuordnen.
 
-### Integrierte Presets
+### Integrierte Arbeitsbereiche
 
-Invoke bringt vier Presets mit:
+Invoke bringt vier Arbeitsbereiche mit:
 
-| Preset | Mitte | Linke Seitenleiste | Rechte Seitenleiste |
+| Arbeitsbereich | Mitte | Linke Seitenleiste | Rechte Seitenleiste |
 | --- | --- | --- | --- |
 | **Compose**: Bilder aus Text generieren | Preview (Gallery ebenfalls verfügbar) | Generate, Upscale | Gallery, Image Map, Queue |
 | **Edit**: Bilder bearbeiten und verfeinern | Canvas (Preview ebenfalls verfügbar) | Generate, Upscale | Layers, Preview |
 | **Video**: Video generieren | Preview | Video, Upscale | Gallery, Queue |
 | **Workflow**: Workflows erstellen und ausführen | Workflow-Editor (Preview ebenfalls verfügbar) | Workflow | Queue, Preview, Gallery, Image Map |
 
-Jedes Preset legt außerdem fest, woher **Invoke** seine Einstellungen nimmt und wohin die Ergebnisse gehen. Compose generiert zum Beispiel aus dem Generate-Panel in die Galerie, während Edit aus dem Canvas heraus und in den Canvas hinein arbeitet. Eine Route, die Sie über die **Invoke**-Karte gesperrt haben, bleibt unberührt.
+Jeder Arbeitsbereich legt außerdem fest, woher **Invoke** seine Einstellungen nimmt und wohin die Ergebnisse gehen. Compose generiert zum Beispiel aus dem Generate-Panel in die Galerie, während Edit aus dem Canvas heraus und in den Canvas hinein arbeitet. Eine Route, die Sie über die **Invoke**-Karte gesperrt haben, bleibt unberührt.
 
 Neue Projekte öffnen mit Compose, sofern Sie beim Erstellen keinen anderen Ausgangspunkt wählen.
 
-### Presets wechseln
+### Arbeitsbereiche wechseln
 
-Klicken Sie auf den Tab eines Presets oder drücken Sie <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> für die integrierten Presets. Ein Wechsel ändert nur die Anordnung: Jedes Panel behält seine Inhalte, sodass ein halb geschriebener Prompt oder eine gescrollte Galerie genau so bleibt, wie Sie sie verlassen haben. Ein kurzer Hinweis bestätigt den Wechsel mit **Undo** und weist darauf hin, wenn der Wechsel geändert hat, was **Invoke** ausführt oder wohin die Ergebnisse gehen.
+Klicken Sie auf den Tab eines Arbeitsbereichs oder drücken Sie <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> für die integrierten Arbeitsbereiche. Ein Wechsel ändert nur die Anordnung: Jedes Panel behält seine Inhalte, sodass ein halb geschriebener Prompt oder eine gescrollte Galerie genau so bleibt, wie Sie sie verlassen haben. Ein kurzer Hinweis bestätigt den Wechsel mit **Undo** und weist darauf hin, wenn der Wechsel geändert hat, was **Invoke** ausführt oder wohin die Ergebnisse gehen. Bei einem nicht aktiven Tab bietet das Menü des Tabs außerdem **Switch to this workspace** an.
+
+Wenn Sie in einen Arbeitsbereich wechseln, ist seine Aufgabe immer auf dem Bildschirm. Die Mitte zeigt die Hauptansicht des Arbeitsbereichs, auch wenn Sie dort zuletzt eine andere Ansicht hatten; das Panel, aus dem **Invoke** seine Einstellungen nimmt, kommt in seiner Seitenleiste nach vorne, sodass Video das Video-Panel zeigt, auch wenn Sie dort zuletzt Upscale angesehen haben; und **Invoke** wird darauf ausgerichtet, sofern Sie die Route nicht gesperrt haben. Alles andere bleibt, wie Sie es verlassen haben: Panelgrößen, eingeklappte Panels (ein Panel, das in einer eingeklappten Seitenleiste nach vorne geholt wird, bleibt eingeklappt), die anderen Seitenleisten und schwebende Fenster. Dasselbe geschieht, wenn ein Projekt nach dem Laden von Invoke zum ersten Mal in den Vordergrund kommt, ob Sie es geöffnet haben oder ob es nach einem Neuladen mit den anderen wiederhergestellt wurde; wenn Sie zu einem Projekt zurückwechseln, das Sie seitdem schon angesehen haben, sehen Sie es so, wie Sie es verlassen haben.
+
+Klicken Sie auf den Tab des aktiven Arbeitsbereichs oder drücken Sie sein Tastenkürzel, um zu seinem Ausgangspunkt zurückzukehren: Das setzt auf dieselbe Weise zurück, was im Vordergrund ist, ohne die Anordnung zu ändern und ohne Hinweis.
+
+**Reset view** im Menü jedes Arbeitsbereich-Tabs und in der Befehlspalette für den aktuellen Arbeitsbereich geht weiter: Dieses Projekt vergisst, wie es diesen Arbeitsbereich gesehen hat, sodass jedes Panel im Vordergrund, jede Größe, jedes eingeklappte Panel und jede Fensterposition wieder die des Arbeitsbereichs selbst ist. Es ist ein einzelner Schritt, den **Undo** zurücknimmt. Zeigt das Projekt den Arbeitsbereich bereits so, wie er eingerichtet ist, ist der Eintrag nicht verfügbar und sagt das.
 
 Wenn das Fenster schmal ist, zeigen die Tabs nur ihre Symbole. Fahren Sie mit der Maus über einen Tab, um seinen Namen zu sehen.
 
-### Ein Preset ändern
+### Etwas aus einem anderen Arbeitsbereich öffnen
 
-Sobald Sie Panels verschieben, hinzufügen oder entfernen, zeigt der Tab des aktiven Presets einen Punkt an seinem Symbol, um anzuzeigen, dass das Layout nicht mehr dem gespeicherten Preset entspricht; fahren Sie mit der Maus über den Tab oder fokussieren Sie ihn, um **Unsaved layout changes** zu sehen. Nichts geht verloren, wenn Sie wegwechseln: Jedes Preset behält die Anordnung, in der Sie es verlassen haben, schwebende Fenster eingeschlossen, und beim Zurückwechseln kehrt diese Anordnung zurück, sodass mehrere Presets gleichzeitig ungespeicherte Änderungen haben können. Diese Arbeitsanordnungen gehören zum Projekt und werden mit ihm gespeichert; andere Projekte öffnen jedes Preset so, wie es gespeichert wurde.
+Alles, was Sie öffnen, geht dorthin, wo es zu Hause ist. **Edit image on Canvas** aus Compose wechselt zu Edit; das Laden eines Workflows zum Bearbeiten wechselt zu Workflow; **Send to Upscale** aus Edit zeigt Upscale in der linken Seitenleiste von Edit, ohne zu wechseln. Hat der aktuelle Arbeitsbereich das Panel, kommt es dort nach vorne, wo es ist. Hat kein Arbeitsbereich es, öffnet es sich hier als [Gast](#guests): in einem schwebenden Fenster oder in der Mitte, wenn es eine zentrale Ansicht wie der Canvas ist. Ein Panel, das mit einem anderen arbeitet, etwa Layers mit dem Canvas, wechselt nur zu einem Arbeitsbereich, der beide enthält. Das Öffnen verschiebt oder ergänzt nie von selbst Panels, und ein Wechsel, den es auslöst, zeigt den üblichen Hinweis mit **Undo**. **Back to previous workspace**, in der Befehlspalette und in Settings mit einem Tastenkürzel belegbar, kehrt zu dem Arbeitsbereich zurück, aus dem Sie gekommen sind, solange Sie seitdem nicht erneut gewechselt haben. Änderungen, die von außen kommen, etwa ein Recall, den eine andere App an Invoke sendet, wechseln nie den Arbeitsbereich: Ihr Hinweis bietet stattdessen eine Schaltfläche an, um das Panel zu öffnen.
 
-Klicken Sie auf den Pfeil am aktiven Tab oder klicken Sie mit der rechten Maustaste auf einen beliebigen Tab, um das Preset-Menü zu öffnen:
+### Einen Arbeitsbereich anpassen
 
-- **Save changes** speichert die Anordnung des Presets im Preset, sodass es künftig so geöffnet wird. Bei einem nicht aktiven Tab speichert es die Anordnung, in der dieses Preset verlassen wurde, ohne dorthin zu wechseln.
-- **Revert layout to saved preset** stellt die Panels so wieder her, wie das Preset sie gespeichert hat. Das erneute Auswählen des aktiven Presets über sein Tastenkürzel (<kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd>) oder über die Befehlspalette bewirkt dasselbe. Bei einem nicht aktiven Tab verwirft es die ungespeicherte Anordnung dieses Presets. In beiden Fällen holt **Undo** im Hinweis oder <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> die Anordnung zurück.
-- **Edit preset…** ändert Name, Symbol und Standard-Routing des Presets.
-- **Delete preset…** entfernt ein von Ihnen erstelltes Preset.
-- **Manage presets** öffnet die Liste aller Presets.
-- Bei einem nicht aktiven Tab wechselt **Switch to this layout** zu diesem Layout.
+Arbeitsbereiche sind gesperrt. Im normalen Gebrauch können Sie Ansichten wechseln, ein Panel nach vorne holen, Panels einklappen oder in der Größe ändern und schwebende Fenster verschieben, in der Größe ändern, einklappen oder maximieren. Das Hinzufügen, Entfernen, Verschieben, Lösen oder Andocken von Panels und das Umbenennen eines Arbeitsbereichs ändern den Arbeitsbereich selbst und geschehen daher in **Customize**. Das Neuordnen, Zurücksetzen und Löschen von Arbeitsbereichen geschieht in **Manage workspaces**. **Customize** steht im Menü des aktiven Arbeitsbereich-Tabs und **Manage workspaces** im Menü jedes Tabs; sonst ändert nichts einen gesperrten Arbeitsbereich.
 
-Sie können auch Änderungen an den integrierten Presets speichern. Ihre Version ersetzt das Original nur für Ihr Konto, und Sie können das Original jederzeit über **Manage presets** wiederherstellen.
+Um den aktuellen Arbeitsbereich anzupassen, wählen Sie **Customize** im Menü seines Tabs (klicken Sie auf den Pfeil am aktiven Tab oder klicken Sie mit der rechten Maustaste darauf), **Customize workspace** im App-Menü oder denselben Befehl in der Befehlspalette. Die **Customize-Leiste** nimmt den Platz der Tabs ein, und der Fokus wechselt zu ihr. Die Seitenleisten, die Statusleiste, das Menü der zentralen Ansicht und schwebende Fenster zeigen ihre Menüs, Ziehgriffe und Schaltflächen zum Entfernen. Die Leiste enthält:
 
-### Ein eigenes Preset erstellen
+- **Name** und **Symbol** des Arbeitsbereichs;
+- seine **Route**: **Auto**, bei der Invoke die erste Quelle ausführt, die der Arbeitsbereich nach vorne holt, oder eine gewählte Quelle und ein gewähltes Ziel. Ein integrierter Arbeitsbereich hat immer eine Route;
+- **Undo** und **Redo** für jede Änderung, die Sie beim Anpassen vornehmen, in ihrer Reihenfolge: Panels, was im Vordergrund ist, Größen, Name, Symbol und Route sowie ein Zurücksetzen. Hat das Hinzufügen eines Panels geändert, was **Invoke** ausführt, nimmt das Rückgängigmachen auch das zurück, sofern Sie seitdem nichts anderes gewählt haben;
+- **Widgets**, die Liste aller Panels;
+- **Reset to default**, solange ein integrierter Arbeitsbereich von dem abweicht, den Invoke mitliefert: Die mitgelieferte Anordnung, Name, Symbol und Route treten an die Stelle Ihrer eigenen. Das ist eine Änderung wie jede andere: **Undo** nimmt sie zurück, **Done** speichert sie und entfernt damit Ihre Änderungen an diesem integrierten Arbeitsbereich, und **Cancel** behält Ihre Version;
+- **Save as new workspace**, womit Sie Ihre bisherigen Änderungen als neuen Arbeitsbereich weiter anpassen; der Arbeitsbereich, von dem Sie ausgegangen sind, bleibt genau so, wie er war. Das Namensfeld erhält den Fokus, mit einem Namen wie *Compose copy*;
+- **Cancel**, das alles verwirft, was Sie in der Leiste und an den Panels geändert haben: Sie sind wieder so wie zu Beginn des Anpassens, mit demselben Namen, Symbol und derselben Route. Hat das Anpassen geändert, was **Invoke** ausführt, wird auch das zurückgesetzt; eine Quelle, ein Ziel oder eine Sperre, die Sie selbst gewählt haben, bleibt;
+- **Done**, das Ihre Änderungen in einem Schritt speichert. Ein Hinweis bestätigt das mit **Undo**, das den Arbeitsbereich wieder so herstellt, wie er vor dem Anpassen war, sofern ihn seitdem nichts geändert hat, und das, was **Invoke** ausführt, nach derselben Regel wie bei **Cancel**.
 
-1. Ordnen Sie die Panels so an, wie Sie es möchten.
-2. Klicken Sie auf die Schaltfläche **+** rechts neben den Preset-Tabs (**Save this layout as a new preset**).
-3. Geben Sie in **Save as new preset** einen **Preset name** ein und wählen Sie ein **Icon** für den Tab.
-4. Wählen Sie die **Default source**, also das Panel, aus dem **Invoke** seine Einstellungen liest (etwa Generate oder Workflow), und die **Default destination**, **Canvas** oder **Gallery**.
-5. Klicken Sie auf **Save preset**.
+Nichts, was Sie beim Anpassen ändern, wird vor **Done** gespeichert. Wenn **Done** die Anordnung speichert, zeigen jede Seitenleiste, die Statusleiste und die Mitte beim Wechsel in den Arbeitsbereich das, was sie in diesem Moment im Vordergrund zeigen; die Ansicht der Mitte wird zur Hauptansicht des Arbeitsbereichs. Die Mitte behält immer mindestens eine Ansicht: Customize bietet nie an, ihre letzte zu entfernen oder schweben zu lassen. Nach **Done** oder **Cancel** kehrt der Fokus dorthin zurück, wo Sie Customize gestartet haben, oder zum Tab des Arbeitsbereichs.
 
-Das neue Preset erfasst die gesamte Anordnung, einschließlich schwebender Fenster und ihrer Positionen. Es wird zum aktiven Preset und erhält einen Tab am Ende der Zeile; das Preset, von dem Sie ausgegangen sind, behält seine gespeicherte Anordnung.
+Invoke arbeitet weiter, während Sie anpassen, und Sie können Projekte wechseln; wenn Sie zum Projekt zurückkehren, erscheint die Customize-Leiste wieder. Wird der Arbeitsbereich in der Zwischenzeit aus einem anderen Projekt gelöscht oder wechselt das Projekt zu einem anderen Arbeitsbereich, endet Customize, und ein Hinweis meldet, dass Ihre Änderungen verworfen wurden. Ein Wechsel des Arbeitsbereichs wartet auf **Done** oder **Cancel**: Alles, was Sie in der Zwischenzeit öffnen, kommt hier nach vorne oder öffnet sich als Gast, den **Done** nicht zum Arbeitsbereich hinzufügt.
 
-### Presets verwalten
+Änderungen an einem integrierten Arbeitsbereich ersetzen das Original nur für Ihr Konto, und **Reset to default** holt das Original zurück.
 
-**Manage presets** listet alle Presets in der Reihenfolge der Tabs auf. Dort können Sie:
+### Gäste
 
-- Presets an ihrem Griff ziehen, um die Reihenfolge der Tabs zu ändern;
-- auf den Stift klicken, um Name, Symbol und Routing eines Presets zu bearbeiten;
-- ein geändertes integriertes Preset auf seine ursprüngliche Anordnung zurücksetzen. Geänderte integrierte Presets sind mit einem Punkt markiert;
-- von Ihnen erstellte Presets löschen. Integrierte Presets lassen sich nicht löschen.
+Ein gesperrter Arbeitsbereich hält Sie nie von einem Panel fern. Wenn Sie etwas öffnen, das der Arbeitsbereich nicht hat, erscheint es hier als **Gast**: als schwebendes Fenster oder als Ansicht der Mitte, solange Sie nicht in der Hauptansicht sind (**Back to** kehrt zurück, und der Gast schließt sich). Ein Gastfenster hat die üblichen Schaltflächen zum Verschieben und zur Größenänderung sowie **Collapse**, **Maximize** und **×**, aber keine Andock-Schaltfläche, da es im Arbeitsbereich keinen Platz hat, an den es zurückkehren könnte, und **×** funktioniert unabhängig davon, ob Sie gerade anpassen.
 
-Sie können Tabs auch durch Ziehen in der oberen Leiste neu anordnen. Mit der Tastatur fokussieren Sie einen Tab, drücken <kbd>Space</kbd>, verschieben ihn mit den Pfeiltasten und drücken erneut <kbd>Space</kbd>, um ihn abzulegen.
+- **Keep in workspace** (die Stecknadel in der Titelleiste eines Gastfensters oder **Keep … in workspace** im Menü der zentralen Ansicht) macht den Gast dort, wo er ist, zum Teil des Arbeitsbereichs: Ein Gastfenster bleibt ein schwebendes Fenster, ein Gast in der Mitte wird zu einer zentralen Ansicht. In einem gesperrten Arbeitsbereich öffnet es Customize mit dem bereits hinzugefügten Panel; **Done** behält es, und mit **Cancel** bleibt es ein Gast. Ist **Rearrange without Customize** eingeschaltet, wird es sofort hinzugefügt.
+- Kann keine der zentralen Ansichten eines Arbeitsbereichs für Ihr Konto angezeigt werden, zeigt die Mitte stattdessen die Hauptansicht von Compose als Gast. **Keep … in workspace** fügt sie dem Arbeitsbereich dauerhaft hinzu.
+- Wenn Sie einen Gast schließen, wird er vergessen; was Sie darin eingestellt haben, bleibt für das nächste Öffnen erhalten.
+- Gäste gehören zu dem Arbeitsbereich, in dem sie geöffnet wurden, und zu diesem Projekt: Sie verschwinden, wenn Sie wegwechseln, kehren zurück, wenn Sie zurückkommen, und werden mit dem Projekt gespeichert. **Reset view** entfernt sie.
 
-Das Löschen eines Presets entfernt nur das gespeicherte Preset. Projekte, die es verwendet haben, behalten ihre aktuelle Anordnung.
+### Rearrange without Customize
+
+Wenn Sie ständig Panels umordnen, schalten Sie **Rearrange without Customize** unter **Workspaces & data** in Settings ein. Dann funktionieren alle Menüs, Ziehvorgänge und Schaltflächen zum Entfernen im normalen Gebrauch, wie in früheren Versionen von Invoke: Jede Änderung ist ein Schritt, den Sie rückgängig machen können, und ändert den Arbeitsbereich selbst, für alle Ihre Projekte, und das Menü des Arbeitsbereichs bietet außerdem **Delete workspace…** an. Sie können die Tabs auch durch Ziehen in der oberen Leiste neu anordnen; mit der Tastatur fokussieren Sie einen Tab, drücken <kbd>Space</kbd>, verschieben ihn mit den Pfeiltasten und drücken erneut <kbd>Space</kbd>, um ihn abzulegen. Die Customize-Leiste steht weiterhin zur Verfügung, wenn Sie sie brauchen. Wenn Sie die Einstellung ausschalten, wird die Liste der Änderungen am Arbeitsbereich geleert, die **Undo** schrittweise zurücknehmen kann, sodass ein Rückgängigmachen nie Panels in einem gesperrten Arbeitsbereich verschiebt.
+
+Konten, die Invoke schon verwendet haben, bevor sich Arbeitsbereiche sperren ließen, behalten diese Einstellung eingeschaltet und sehen einmalig einen Hinweis mit **Lock workspaces** oder **Keep rearranging**. Neue Konten beginnen gesperrt.
+
+### Wie jedes Projekt einen Arbeitsbereich sieht
+
+Ein Arbeitsbereich ist in jedem Projekt derselbe: welche Panels er hat und wo. Jedes Projekt merkt sich nur, wie es jeden Arbeitsbereich sieht: das Panel im Vordergrund jeder Seitenleiste und der Mitte, Panelgrößen, eingeklappte Panels, wo seine schwebenden Fenster sitzen und ob sie maximiert oder eingeklappt sind, sowie seine Gäste. Ein Projektwechsel holt all das zurück, ohne den Arbeitsbereich zu ändern, und nichts davon gilt als Änderung, die Sie speichern müssten. Wenn **Done** eine Anordnung speichert, werden das Panel im Vordergrund, die Größen, eingeklappte Panels und Fensterpositionen zu denen des Arbeitsbereichs selbst, und Projekte, die sie nicht geändert haben, zeigen sie so.
+
+Projekte, die mit früheren Versionen von Invoke gespeichert wurden, enthielten jeweils eine vollständige Anordnung. Wenn Sie Invoke nach dem Update zum ersten Mal öffnen, werden die Anordnungen aus dem zuletzt verwendeten Projekt zu denen Ihrer Arbeitsbereiche. In anderen Projekten behält ein Arbeitsbereich, der dort anders angeordnet war, seine Größen und die Panels im Vordergrund, während Panels, die dieses Projekt verschoben, hinzugefügt, entfernt oder schweben gelassen hatte, wegfallen. Wenn Sie ein solches Projekt zum ersten Mal ansehen, auch nach einem Neuladen, meldet ein Hinweis, welche Arbeitsbereiche sich geändert haben, und bietet **Customize** für den ersten davon an. Ein Projekt, das einen Arbeitsbereich unverändert übernommen hatte, erhält keinen Hinweis.
+
+Nach dem Update lassen sich Projekte, die Sie speichern, nicht mehr mit einer früheren Version von Invoke öffnen: Diese führt sie als Projekte auf, die sie nicht öffnen kann, und lässt sie unverändert.
+
+### Einen eigenen Arbeitsbereich erstellen
+
+1. Klicken Sie auf die Schaltfläche **+** rechts neben den Tabs (**New workspace**). Customize öffnet sich mit einer Kopie dessen, was auf dem Bildschirm zu sehen ist, einschließlich schwebender Fenster und ihrer Positionen, mit fokussiertem Namensfeld und einem Namen wie *Compose copy* darin.
+2. Geben Sie dem Arbeitsbereich in der Customize-Leiste einen **Namen** und ein **Symbol** für seinen Tab und wählen Sie seine **Route**.
+3. Ordnen Sie die Panels so an, wie Sie es möchten.
+4. Klicken Sie auf **Done**.
+
+Der neue Arbeitsbereich entsteht mit **Done**: Er erhält einen Tab am Ende der Zeile, und das Projekt wechselt zu ihm. Der Arbeitsbereich, von dem Sie ausgegangen sind, bleibt unverändert. **Cancel** hinterlässt keinen neuen Arbeitsbereich. **Save as new workspace** in der Customize-Leiste macht dasselbe aus einem Arbeitsbereich heraus, den Sie bereits zu ändern begonnen haben.
+
+### Arbeitsbereiche verwalten
+
+**Manage workspaces** am Ende des Menüs jedes Arbeitsbereich-Tabs listet alle Arbeitsbereiche in der Reihenfolge der Tabs auf. Was Sie dort ändern, gilt sofort. Während Sie anpassen, wird es nicht angeboten: Schließen Sie zuerst mit **Done** oder **Cancel** ab. Dort können Sie:
+
+- Arbeitsbereiche an ihrem Griff ziehen, um die Reihenfolge der Tabs zu ändern;
+- einen geänderten integrierten Arbeitsbereich nach einer Bestätigung auf die Version zurücksetzen, die Invoke mitliefert. Geänderte integrierte Arbeitsbereiche sind mit einem Punkt markiert;
+- von Ihnen erstellte Arbeitsbereiche nach einer Bestätigung löschen. Integrierte Arbeitsbereiche lassen sich nicht löschen. Ein Projekt, das sich in einem gelöschten Arbeitsbereich befand, wechselt zu Compose.
 
 ## Was wo gespeichert wird
 
-- **Die aktuelle Anordnung gehört zum Projekt.** Jedes Projekt merkt sich seine eigenen Panels, Größen, die zentrale Ansicht und schwebende Fenster, sodass ein Projektwechsel auch das Layout wechselt. Siehe [Mit Projekten arbeiten](/users-guide/projects/introduction/).
-- **Presets gehören zu Ihrem Konto.** Eigene Presets, Änderungen an integrierten Presets und die Reihenfolge der Tabs stehen in allen Ihren Projekten zur Verfügung. Bei [mehreren Benutzern](/configuration/multi-user-mode/user-guide/) hat jede Person ihre eigenen Presets.
-
-Um neu zu beginnen, wählen Sie **Revert layout to saved preset** in der Befehlspalette oder **Reset layout** unter **Data & workspace** in Settings. Beides stellt die Panels des aktuellen Projekts so wieder her, wie das aktive Preset sie gespeichert hat, und der darauf folgende Hinweis bietet **Undo** an. Das ist etwas anderes als **Restore built-in** in **Manage presets**, das ein integriertes *Preset selbst* auf die Version zurücksetzt, die Invoke mitliefert.
+- **Wie ein Arbeitsbereich aussieht, gehört zum Projekt.** Jedes Projekt merkt sich, was im Vordergrund ist, Panelgrößen, eingeklappte Panels und die Positionen schwebender Fenster, sodass ein Projektwechsel auch wechselt, was auf dem Bildschirm zu sehen ist. Siehe [Mit Projekten arbeiten](/users-guide/projects/introduction/).
+- **Arbeitsbereiche gehören zu Ihrem Konto.** Welche Panels jeder Arbeitsbereich hat und wo, eigene Arbeitsbereiche, Änderungen an integrierten Arbeitsbereichen, die Reihenfolge der Tabs und **Rearrange without Customize** stehen in allen Ihren Projekten zur Verfügung. Bei [mehreren Benutzern](/configuration/multi-user-mode/user-guide/) hat jede Person ihre eigenen Arbeitsbereiche.
 
 ## Tipps
 
-- **Erstellen Sie für jede Art von Arbeit ein Preset.** Ein Preset „Porträts“ könnte Generate und die Galerie nebeneinander mit einer schwebenden Vorschau anzeigen; ein Preset „Inpainting“ könnte Layers und Preview rechts vom Canvas halten.
+- **Erstellen Sie für jede Art von Arbeit einen Arbeitsbereich.** Ein Arbeitsbereich „Porträts“ könnte Generate und die Galerie nebeneinander mit einer schwebenden Vorschau anzeigen; ein Arbeitsbereich „Inpainting“ könnte Layers und Preview rechts vom Canvas halten.
 - **Reservieren Sie die Mitte für die eigentliche Arbeit.** Blenden Sie mit <kbd>F</kbd> alle Seitenpanels aus, wenn Sie das ganze Fenster für den Canvas brauchen, und drücken Sie die Taste erneut, um sie zurückzuholen.
 - **Nutzen Sie die Galerie in der Mitte zum Sichten.** Fügen Sie die Galerie der Mitte hinzu, um eine große Serie in voller Breite durchzusehen, und drücken Sie dann <kbd>Z</kbd>, um zwischen ihr und der Vorschau zu wechseln.
-- **Speichern Sie Änderungen an integrierten Presets, die Ihnen gefallen.** Wenn Sie das Queue-Panel immer nach links verschieben, speichern Sie diese Änderung im Preset, statt sie in jedem Projekt zu wiederholen.
+- **Passen Sie die integrierten Arbeitsbereiche an, die Sie nutzen.** Wenn Sie das Queue-Panel immer links haben möchten, passen Sie den Arbeitsbereich einmal an, statt es in jedem Projekt zu verschieben.
 - **Heben Sie den fokussierten Bereich hervor.** **Highlight focused regions** in Settings (standardmäßig eingeschaltet) umrandet den Teil der Workbench, auf den Tastenkürzel wirken. Die Mitte ist fokussiert, wenn ein Projekt geöffnet wird, bis Sie anderswo klicken oder den Fokus verschieben, und erhält den Fokus zurück, wenn ein fokussiertes Fenster andockt oder geschlossen wird.
