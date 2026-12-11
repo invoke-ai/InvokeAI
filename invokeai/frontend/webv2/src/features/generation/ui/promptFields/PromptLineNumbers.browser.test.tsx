@@ -67,6 +67,26 @@ describe('prompt line numbers', () => {
     expect(gutterEntries().map((entry) => entry.textContent)).toEqual(['1', '2', '3']);
   });
 
+  it('sets each number level with its line, on the column a plain field starts its text', async () => {
+    await render('red\ngreen');
+
+    const textarea = host!.querySelector('textarea')!;
+    const computed = getComputedStyle(textarea);
+    const box = textarea.getBoundingClientRect();
+    const digits = document.createRange();
+    digits.selectNodeContents(gutterEntries()[0]!);
+    const line = gutterEntries()[0]!.getBoundingClientRect();
+
+    expect(line.top - box.top).toBeCloseTo(
+      Number.parseFloat(computed.borderTopWidth) + Number.parseFloat(computed.paddingTop),
+      1
+    );
+    expect(digits.getBoundingClientRect().left - box.left).toBeCloseTo(
+      Number.parseFloat(computed.borderLeftWidth) + Number.parseFloat(computed.paddingRight),
+      1
+    );
+  });
+
   it('numbers a blank line rather than skipping it', async () => {
     await render('red\n\nblue');
 
