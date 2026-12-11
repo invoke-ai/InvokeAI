@@ -1,7 +1,7 @@
 import type { ProjectGraphState } from '@features/workflow/core/types';
 import type { WorkflowPreviewModel } from '@features/workflow/core/workflowPreview';
 
-import { Badge, chakra, HStack, Stack, type SystemStyleObject, Text } from '@chakra-ui/react';
+import { Badge, chakra, Stack, type SystemStyleObject, Text } from '@chakra-ui/react';
 import { buildWorkflowPreviewModel } from '@features/workflow/core/workflowPreview';
 import { useInvocationTemplatesSnapshot } from '@features/workflow/react';
 import { Button } from '@platform/ui/Button';
@@ -185,13 +185,14 @@ const THUMBNAIL_BUTTON_CSS: SystemStyleObject = {
   inset: '0',
   position: 'absolute',
   rounded: 'sm',
+  _hover: { boxShadow: 'inset 0 0 0 1px {colors.border.emphasized}' },
   _focusVisible: { outlineColor: 'accent.solid', outlineOffset: '-2px', outlineStyle: 'solid', outlineWidth: '2px' },
   '[data-previewing] &': { display: 'none' },
 };
 
 /**
- * The rail thumbnail as the way into the preview: a press anywhere on it previews the workflow, and its corner names
- * the action. Laid over the thumbnail, under any controls drawn after it.
+ * The rail thumbnail as a second way into the preview; the footer's button names the action. Laid over the thumbnail,
+ * under any controls drawn after it.
  */
 export const WorkflowPreviewThumbnailButton = ({ name, onPreview }: { name: string; onPreview: () => void }) => {
   const { t } = useTranslation();
@@ -203,23 +204,6 @@ export const WorkflowPreviewThumbnailButton = ({ name, onPreview }: { name: stri
       data-thumbnail-preview=""
       type="button"
       onClick={onPreview}
-    >
-      <HStack
-        aria-hidden
-        bg="bg.panel/90"
-        borderColor="border.emphasized"
-        borderWidth="1px"
-        bottom="1.5"
-        fontSize="sm"
-        gap="1.5"
-        h="5.5"
-        insetEnd="1.5"
-        position="absolute"
-        px="2"
-        rounded="sm"
-      >
-        {t('workflowLibrary.preview.action')}
-      </HStack>
-    </chakra.button>
+    />
   );
 };

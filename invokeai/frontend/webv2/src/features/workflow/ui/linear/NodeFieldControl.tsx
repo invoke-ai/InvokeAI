@@ -57,6 +57,8 @@ export const useNodeFieldBinding = (element: NodeFieldFormElement, projectGraph:
   return { fieldName, fieldState, formSettings, instance, invocationNode, nodeContext, nodeId, projectId, template };
 };
 
+const LABEL_INPUT_HOVER = { borderBottomColor: 'border.emphasized' } as const;
+
 export const NodeFieldControl = ({
   element,
   isLabelEditable = false,
@@ -161,6 +163,8 @@ export const NodeFieldControl = ({
           <HStack gap="1" minH="6" minW="0" w="full">
             <Input
               aria-label={t('nodes.fieldLabel')}
+              // Reads as the field's label until it is pointed at or edited.
+              borderBottomColor="transparent"
               color={isInvalid ? 'fg.error' : 'fg.muted'}
               fontSize="xs"
               fontWeight="600"
@@ -170,6 +174,7 @@ export const NodeFieldControl = ({
               value={draftLabel ?? label}
               variant="flushed"
               w="full"
+              _hover={LABEL_INPUT_HOVER}
               onBlur={onLabelBlur}
               onChange={onLabelChange}
               onFocus={onLabelFocus}

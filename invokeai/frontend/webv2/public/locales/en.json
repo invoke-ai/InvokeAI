@@ -5119,6 +5119,7 @@
         "switchToRow": "Switch container to row layout",
         "textLabel": "Form text",
         "textPlaceholder": "Text",
+        "resizeText": "Resize text",
         "zoomToNode": "Zoom to node in the workflow editor"
       },
       "formView": {

@@ -7,6 +7,7 @@ import { ChakraProvider } from '@chakra-ui/react';
 import { useDroppable } from '@dnd-kit/core';
 import { WorkflowUiProvider } from '@features/workflow/react';
 import { buildInvocationNode, createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
+import { segmentTabsPanelId } from '@platform/ui';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act, useCallback, useMemo, useState } from 'react';
@@ -115,7 +116,12 @@ describe('Workflow Linear panel mode toggle', () => {
   const renderToggle = async () => {
     const Harness = () => {
       const [mode, setMode] = useState<'view' | 'edit'>('view');
-      return <PanelModeToggle mode={mode} onChange={setMode} />;
+      return (
+        <>
+          <PanelModeToggle idBase="mode" mode={mode} onChange={setMode} />
+          <div id={segmentTabsPanelId('mode')} role="tabpanel" />
+        </>
+      );
     };
 
     await act(() => {
@@ -131,7 +137,7 @@ describe('Workflow Linear panel mode toggle', () => {
 
   const selection = (tabs: HTMLButtonElement[]) => tabs.map((tab) => tab.getAttribute('aria-selected'));
 
-  it('exposes View and Edit as a labelled tablist and activates them with pointer and arrow keys', async () => {
+  it('exposes View and Edit as a labelled tablist and activates them with pointer and keyboard', async () => {
     const tabs = await renderToggle();
 
     expect(tabs).toHaveLength(2);
@@ -148,10 +154,10 @@ describe('Workflow Linear panel mode toggle', () => {
     expect(selection(tabs)).toEqual(['false', 'true']);
 
     tabs[1]?.focus();
-    await act(() => userEvent.keyboard('{ArrowLeft}'));
+    await act(() => userEvent.keyboard('{ArrowLeft}{Enter}'));
     expect(selection(tabs)).toEqual(['true', 'false']);
 
-    await act(() => userEvent.keyboard('{ArrowRight}'));
+    await act(() => userEvent.keyboard('{ArrowRight}{Enter}'));
     expect(selection(tabs)).toEqual(['false', 'true']);
   });
 });

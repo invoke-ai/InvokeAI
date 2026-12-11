@@ -2,7 +2,7 @@ import type { ProjectWorkflowEntry } from '@features/workflow/core/types';
 import type { WorkflowPreviewView } from '@features/workflow/ui/graph-preview/WorkflowPreviewStage';
 import type { WorkflowLibraryLayout } from '@features/workflow/ui/WorkflowUiContext';
 
-import { Badge, Box, DataList, HStack, Menu, Portal, Stack, Text } from '@chakra-ui/react';
+import { Badge, Box, DataList, HStack, Menu, Portal, Stack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { useAuthSession } from '@features/identity';
 import { getModelBaseLabel } from '@features/models';
 import {
@@ -600,11 +600,8 @@ const ProjectWorkflowDetailPanel = ({
                 {name}
               </Text>
               <WorkflowProvenance document={entry.document} kind={t('workflowLibrary.preview.kindProject')} />
-              {statusLine ? (
-                <Text color="fg.muted" fontSize="xs" id={statusLineId}>
-                  {statusLine}
-                </Text>
-              ) : null}
+              {/* The card's badge and the Last run fact show this; here it only explains the disabled Open. */}
+              {isActive ? <VisuallyHidden id={statusLineId}>{statusLine}</VisuallyHidden> : null}
             </Stack>
 
             {primaryBase || enrichment || missingNodePacks.length > 0 ? (
@@ -721,20 +718,19 @@ const ProjectWorkflowDetailPanel = ({
         </Scrollable>
 
         {/* The pinned footer ends in the primary action; the narrow sheet's summary carries Open and More instead. */}
-        <Stack borderColor="border.subtle" borderTopWidth="1px" gap="2" minW="0" p="2.5">
+        <HStack borderColor="border.subtle" borderTopWidth="1px" gap="2" minW="0" p="2.5">
           <Button
             css={WORKFLOW_PREVIEW_TRIGGER_CSS}
             data-workflow-preview-trigger=""
             minW="0"
-            size="lg"
             variant="outline"
-            w="full"
+            flex="1"
             onClick={handlePreview}
           >
             <WorkflowIcon />
             {t('workflowLibrary.preview.action')}
           </Button>
-          <HStack css={WORKFLOW_DETAIL_WIDE_ONLY_CSS} gap="2" minW="0">
+          <Box css={WORKFLOW_DETAIL_WIDE_ONLY_CSS} display="contents">
             {/* The active workflow is already open: the primary slot, disabled, says why through the status line. */}
             <Button
               aria-describedby={isActive ? statusLineId : undefined}
@@ -742,7 +738,6 @@ const ProjectWorkflowDetailPanel = ({
               disabled={isActive}
               flex="1"
               minW="0"
-              size="lg"
               onClick={handleOpen}
             >
               {t('workflowLibrary.open')}
@@ -755,7 +750,7 @@ const ProjectWorkflowDetailPanel = ({
               {/* The tooltip must sit inside the menu trigger in a dialog, or the menu never takes focus. */}
               <Menu.Trigger asChild>
                 <Tooltip content={t('workflowLibrary.moreActions')} ids={moreActionsIds}>
-                  <IconButton aria-label={t('workflowLibrary.moreActions')} size="lg" variant="outline">
+                  <IconButton aria-label={t('workflowLibrary.moreActions')} variant="outline">
                     <EllipsisIcon />
                   </IconButton>
                 </Tooltip>
@@ -768,8 +763,8 @@ const ProjectWorkflowDetailPanel = ({
                 </Menu.Positioner>
               </Portal>
             </Menu.Root>
-          </HStack>
-        </Stack>
+          </Box>
+        </HStack>
       </WorkflowDetailSheet>
       {updateConfirm}
     </>

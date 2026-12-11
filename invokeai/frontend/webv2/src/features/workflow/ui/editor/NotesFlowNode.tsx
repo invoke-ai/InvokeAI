@@ -1,13 +1,16 @@
 import type { NodeProps } from '@xyflow/react';
 
-import { Box, Input, Text, Textarea } from '@chakra-ui/react';
+import { Box, Input, Text } from '@chakra-ui/react';
 import { getWorkflowNodeChromeProps, useIsWorkflowImageExport } from '@features/workflow/ui/nodeChrome';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
+import { ResizableTextarea } from '@platform/ui/ResizableTextarea';
 import { memo, useCallback, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { NotesFlowNode as NotesFlowNodeType } from './flowAdapters';
+
+const NOTE_HEIGHT_PX = 80;
 
 const NotesSnapshotNode = ({ data }: NodeProps<NotesFlowNodeType>) => {
   const node = data.documentNode;
@@ -72,13 +75,14 @@ const NotesEditorNode = ({ data, selected }: NodeProps<NotesFlowNodeType>) => {
         variant="flushed"
         onChange={onLabelChange}
       />
-      <Textarea
+      <ResizableTextarea
         aria-label={t('widgets.workflow.noteText')}
         className="nodrag nowheel"
+        defaultHeightPx={NOTE_HEIGHT_PX}
         fontSize="xs"
-        minH="5rem"
+        minHeightPx={NOTE_HEIGHT_PX}
         placeholder={t('widgets.workflow.noteTextPlaceholder')}
-        resize="vertical"
+        resizeHandleAriaLabel={t('widgets.workflow.resizeNotes')}
         value={node.data.notes}
         onChange={onNotesChange}
       />

@@ -30,6 +30,7 @@ import {
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { shallowEqual } from '@platform/state/selectors';
+import { Button } from '@platform/ui/Button';
 import {
   Background,
   BackgroundVariant,
@@ -52,6 +53,7 @@ import {
   type OnConnectEnd,
   type Viewport,
 } from '@xyflow/react';
+import { PlusIcon } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -286,6 +288,24 @@ export const WorkflowEditorPreparingState = ({ edgeCount, nodeCount }: { edgeCou
           {t('widgets.workflow.loadingGraph', { edgeCount, nodeCount })}
         </Text>
       </Stack>
+    </Flex>
+  );
+};
+
+const openAddNode = () => setAddNodeOpen(true);
+
+/** Only its button takes the pointer, so an empty canvas still pans, pastes and opens its menu. */
+const EmptyGraphPrompt = () => {
+  const { t } = useTranslation();
+  const { CommandShortcut } = useWorkflowUi();
+
+  return (
+    <Flex align="center" inset="0" justify="center" pointerEvents="none" position="absolute">
+      <Button data-empty-graph-prompt="" pointerEvents="auto" variant="outline" onClick={openAddNode}>
+        <PlusIcon />
+        {t('widgets.workflow.addNode')}
+        <CommandShortcut commandId="workflows.addNode" />
+      </Button>
     </Flex>
   );
 };
@@ -1518,6 +1538,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           workflowId={workflowId}
         />
       ) : null}
+      {projectGraph.nodes.length === 0 ? <EmptyGraphPrompt /> : null}
       {lassoOverlay}
       {eraserOverlay}
       <NodeContextMenu
