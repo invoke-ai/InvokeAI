@@ -252,6 +252,39 @@ def test_make_room_sweep_stops_after_one_drop_when_an_empty_cache_shows_it_cover
         cache.shutdown()
 
 
+def test_make_room_sweep_does_not_over_drop_when_a_per_drop_release_is_deferred_by_a_busy_peer(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A busy generation peer defers the sweep's per-drop ``empty_cache()``: the dropped entry's host
+    pages stay in the allocator, so the pool sample never rises and an unaccounted sweep would drop
+    every idle entry for a shortfall the first drop already covers. The sweep stops at the deferred
+    release instead of clearing more idle entries. The deferred bytes are not credited toward admission
+    (the driver still counts them as used until the release runs from a quiet moment), so the request is
+    reported unsatisfied and refused; the surviving idle entries are kept for that retry."""
+    cache = _make_cache()
+    try:
+        cache._ram_cache_size_bytes = 64 * GB
+        for key in ("idle1", "idle2", "idle3"):
+            cache.put(key, DummyModule())
+            cache._cached_models[key].cached_model.total_bytes = lambda: 64 * MB  # type: ignore[method-assign]
+            cache._cached_models[key].cached_model.cur_vram_bytes = lambda: 64 * MB  # type: ignore[method-assign]
+        _assume_integrated_cuda(cache, monkeypatch)
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+        # The sample never rises: a deferred release returns nothing to the driver yet.
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 32 * MB)
+        monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kwargs: EmptyCacheOutcome.DEFERRED))
+
+        # 64MB of host admission with 32MB free: the first drop covers the shortfall once its deferred
+        # release runs, so the sweep stops there rather than clearing the rest for bytes still pending.
+        result = cache.make_room(64 * MB, host_bytes_needed=64 * MB)
+
+        assert result.models_cleared == 1
+        assert not result.ram_headroom_satisfied
+        assert {"idle2", "idle3"} <= set(cache._cached_models)
+    finally:
+        cache.shutdown()
+
+
 def test_make_room_host_sample_rises_when_the_evicted_model_actually_dies(monkeypatch: pytest.MonkeyPatch):
     """The sweep must actually free what it dropped: anything that keeps the last-scanned entry's
     wrapper alive in the making-room frame (a loop local outliving its loop) keeps the model's pages

@@ -3918,8 +3918,12 @@ class ModelCache:
                     # entry's device pages sit in torch's caching allocator — their host pages still
                     # mapped — until a release runs, so without one the sample never rises and every
                     # idle entry goes for a shortfall one drop could cover. Same visibility need as
-                    # the per-offload `empty_cache()` in `_offload_unlocked_models`.
-                    TorchDevice.empty_cache()
+                    # the per-offload `empty_cache()` in `_offload_unlocked_models`. A busy generation
+                    # peer defers the release: the sample cannot rise until it runs from a quiet
+                    # moment, so stop dropping and keep the remaining idle entries rather than
+                    # clearing them for bytes the deferred release will return.
+                    if TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED:
+                        break
             else:
                 pos += 1
 
