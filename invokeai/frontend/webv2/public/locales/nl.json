@@ -2216,6 +2216,10 @@
     "executionFailed": "Mislukt",
     "collapsedConnections_one": "{{count}} verbinding tussen samengevouwen knooppunten",
     "collapsedConnections_other": "{{count}} verbindingen tussen samengevouwen knooppunten",
+    "fieldIssue": {
+      "outsideFormLimits": "Buiten het bereik of de stap die in het formulier is ingesteld.",
+      "savedWorkflowUnavailable": "Opgeslagen workflow is niet beschikbaar of incompatibel."
+    },
     "status": {
       "label": "Status: {{status}}",
       "running": "Rennen",
@@ -2678,7 +2682,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Waarschuw wanneer u in de wachtrij staat",
-        "description": "Toon een toost op elke succesvolle wachtrij. Wachtrijen worden altijd geregistreerd in het meldcentrum."
+        "description": "Toon een pop-upmelding telkens wanneer iets aan de wachtrij wordt toegevoegd als succesmeldingen zijn ingeschakeld. Toevoegingen aan de wachtrij worden altijd vastgelegd in het meldingencentrum."
+      },
+      "notifyOnSuccess": {
+        "label": "Geef een melding wanneer acties slagen",
+        "description": "Toon een pop-upmelding wanneer een actie is voltooid. Fouten en waarschuwingen worden altijd weergegeven. Het meldingencentrum van het project blijft alle meldingen tonen, ook voor ongedaan gemaakte acties."
       },
       "preferNumericAttentionStyle": {
         "label": "Geef de voorkeur aan een numerieke aandachtsstijl",
@@ -4095,6 +4103,7 @@
       "hoverComparisonAriaLabel": "Onthul een vergelijkingsafbeelding door te zweven, scherp te stellen of aan te raken",
       "sourceRun": "Bronuitvoering {{id}}",
       "starting": "Beginnen…",
+      "missingFileAnnouncement": "Bestand niet gevonden, {{name}}",
       "startingAnnouncement": "Het volgende beeld begint",
       "videoDuration": "Duur {{duration}}",
       "videoDetails": "Videodetails",
@@ -6661,7 +6670,20 @@
       "semanticSearchModelMissingTitle": "Insluitingsmodel niet geïnstalleerd",
       "semanticSearchPlaceholder": "Beschrijf wat je kunt vinden…",
       "semanticWebImage": "webafbeelding",
+      "missingFile": {
+        "availableAgain": "Het bestand is weer beschikbaar. Er is niets verwijderd.",
+        "checking": "Het bestand controleren…",
+        "checkFailed": "Kan het bestand niet controleren. Er is niets verwijderd. Probeer het later opnieuw.",
+        "hint": "Het bestand is verplaatst of verwijderd, of de schijf is niet aangesloten.",
+        "labelled": "{{label}}, bestand niet gevonden",
+        "maintenance": "Galerijonderhoud openen",
+        "maintenanceNamed": "Galerijonderhoud openen voor {{name}}",
+        "remove": "Afbeelding verwijderen",
+        "removeNamed": "Afbeelding verwijderen {{name}}",
+        "title": "Bestand niet gevonden"
+      },
       "selectImageForPreview": "Selecteer {{name}} voor voorbeeld",
+      "selectMissingImageForPreview": "Selecteer {{name}} voor voorbeeld, bestand niet gevonden",
       "selectionActions": "Selectie acties",
       "selectionCount_one": "{{count}} geselecteerd",
       "selectionCount_other": "{{count}} geselecteerd",

@@ -2303,6 +2303,10 @@
     "collapsedConnections_one": "{{count}} conexão entre nós recolhidos",
     "collapsedConnections_other": "{{count}} conexões entre nós recolhidos",
     "collapsedConnections_many": "{{count}} conexões entre nós recolhidos",
+    "fieldIssue": {
+      "outsideFormLimits": "Fora do intervalo ou etapa definida no formulário.",
+      "savedWorkflowUnavailable": "O fluxo de trabalho salvo não está disponível ou é incompatível."
+    },
     "status": {
       "label": "Status: {{status}}",
       "running": "Correndo",
@@ -2781,7 +2785,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Notificar quando estiver na fila",
-        "description": "Mostre um brinde para cada enfileiramento bem-sucedido. As filas são sempre registradas na central de notificações."
+        "description": "Mostrar uma notificação pop-up sempre que algo for adicionado à fila com sucesso, se as notificações de sucesso estiverem ativadas. As adições à fila são sempre registradas na central de notificações."
+      },
+      "notifyOnSuccess": {
+        "label": "Notificar quando as ações forem bem-sucedidas",
+        "description": "Mostrar uma notificação pop-up quando uma ação for concluída. Erros e avisos sempre aparecem. A central de notificações do projeto continua mostrando todas as notificações, incluindo as de ações desfeitas."
       },
       "preferNumericAttentionStyle": {
         "label": "Prefira o estilo de atenção numérico",
@@ -4230,6 +4238,7 @@
       "hoverComparisonAriaLabel": "Revelar imagem de comparação ao passar o mouse, focar ou tocar",
       "sourceRun": "Execução de origem {{id}}",
       "starting": "Começando…",
+      "missingFileAnnouncement": "Arquivo não encontrado, {{name}}",
       "startingAnnouncement": "A próxima imagem está começando",
       "videoDuration": "Duração {{duration}}",
       "videoDetails": "Detalhes do vídeo",
@@ -6918,7 +6927,20 @@
       "semanticSearchModelMissingTitle": "Modelo de incorporação não instalado",
       "semanticSearchPlaceholder": "Descreva o que encontrar…",
       "semanticWebImage": "imagem da web",
+      "missingFile": {
+        "availableAgain": "O arquivo está disponível novamente. Nada foi excluído.",
+        "checking": "Verificando o arquivo…",
+        "checkFailed": "Não foi possível verificar o arquivo. Nada foi excluído. Tente novamente mais tarde.",
+        "hint": "O arquivo foi movido ou excluído ou sua unidade não está conectada.",
+        "labelled": "{{label}}, arquivo não encontrado",
+        "maintenance": "Abrir a manutenção da galeria",
+        "maintenanceNamed": "Abrir a manutenção da galeria para {{name}}",
+        "remove": "Excluir imagem",
+        "removeNamed": "Excluir imagem {{name}}",
+        "title": "Arquivo não encontrado"
+      },
       "selectImageForPreview": "Selecione {{name}} para visualização",
+      "selectMissingImageForPreview": "Selecione {{name}} para visualização, arquivo não encontrado",
       "selectionActions": "Ações de seleção",
       "selectionCount_one": "{{count}} selecionado",
       "selectionCount_other": "{{count}} selecionado",

@@ -2212,6 +2212,10 @@
     "executionFailed": "Epäonnistui",
     "collapsedConnections_one": "{{count}} yhteys tiivistettyjen solmujen välillä",
     "collapsedConnections_other": "{{count}} yhteyttä tiivistettyjen solmujen välillä",
+    "fieldIssue": {
+      "outsideFormLimits": "Lomakkeessa asetetun alueen tai askeleen ulkopuolella.",
+      "savedWorkflowUnavailable": "Tallennettu työnkulku ei ole käytettävissä tai ei ole yhteensopiva."
+    },
     "status": {
       "label": "Tila: {{status}}",
       "running": "Juoksemassa",
@@ -2674,7 +2678,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Ilmoita kun olet jonossa",
-        "description": "Näytä malja jokaisesta onnistuneesta jonosta. Jonot kirjataan aina ilmoituskeskukseen."
+        "description": "Näytä ponnahdusilmoitus jokaisesta onnistuneesta jonoon lisäyksestä, kun onnistumisilmoitukset ovat käytössä. Jonoon lisäykset kirjataan aina ilmoituskeskukseen."
+      },
+      "notifyOnSuccess": {
+        "label": "Ilmoita, kun toimet onnistuvat",
+        "description": "Näytä ponnahdusilmoitus, kun toiminto on valmis. Virheet ja varoitukset näytetään aina. Projektin ilmoituskeskuksessa näkyvät edelleen kaikki ilmoitukset, myös kumoamisilmoitukset."
       },
       "preferNumericAttentionStyle": {
         "label": "Suosi numeerista huomion tyyliä",
@@ -4091,6 +4099,7 @@
       "hoverComparisonAriaLabel": "Näytä vertailukuva hiirellä, tarkentamalla tai koskettamalla",
       "sourceRun": "Lähdeajo {{id}}",
       "starting": "Alkaen…",
+      "missingFileAnnouncement": "Tiedostoa ei löydy, {{name}}",
       "startingAnnouncement": "Seuraava kuva alkaa",
       "videoDuration": "Kesto {{duration}}",
       "videoDetails": "Videon tiedot",
@@ -6657,7 +6666,20 @@
       "semanticSearchModelMissingTitle": "Upotusmallia ei ole asennettu",
       "semanticSearchPlaceholder": "Kuvaile mitä löytää…",
       "semanticWebImage": "verkkokuva",
+      "missingFile": {
+        "availableAgain": "Tiedosto on taas saatavilla. Mitään ei poistettu.",
+        "checking": "Tarkistetaan tiedostoa…",
+        "checkFailed": "Tiedostoa ei voitu tarkistaa. Mitään ei poistettu. Yritä myöhemmin uudelleen.",
+        "hint": "Tiedosto on siirretty tai poistettu, tai sen asemaa ei ole yhdistetty.",
+        "labelled": "{{label}}, tiedostoa ei löydy",
+        "maintenance": "Avaa gallerian huolto",
+        "maintenanceNamed": "Avaa gallerian huolto kohteelle {{name}}",
+        "remove": "Poista kuva",
+        "removeNamed": "Poista kuva {{name}}",
+        "title": "Tiedostoa ei löydy"
+      },
       "selectImageForPreview": "Valitse {{name}} esikatselua varten",
+      "selectMissingImageForPreview": "Valitse {{name}} esikatselua varten, tiedostoa ei löydy",
       "selectionActions": "Valintatoiminnot",
       "selectionCount_one": "{{count}} valittu",
       "selectionCount_other": "{{count}} valittu",

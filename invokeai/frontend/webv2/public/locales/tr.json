@@ -2216,6 +2216,10 @@
     "executionFailed": "Başarısız",
     "collapsedConnections_one": "Daraltılmış düğümler arasında {{count}} bağlantı",
     "collapsedConnections_other": "Daraltılmış düğümler arasında {{count}} bağlantı",
+    "fieldIssue": {
+      "outsideFormLimits": "Formda ayarlanan aralığın veya adımın dışında.",
+      "savedWorkflowUnavailable": "Kaydedilen iş akışı kullanılamıyor veya uyumsuz."
+    },
     "status": {
       "label": "Durum: {{status}}",
       "running": "Koşu",
@@ -2678,7 +2682,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Sıraya alındığında bildir",
-        "description": "Her başarılı kuyruk için kadeh kaldırın. Kuyruklar her zaman bildirim merkezine kaydedilir."
+        "description": "Başarı bildirimleri açıksa kuyruğa her başarılı eklemede açılır bildirim göster. Kuyruğa eklemeler her zaman bildirim merkezine kaydedilir."
+      },
+      "notifyOnSuccess": {
+        "label": "Eylemler başarılı olduğunda bildirim alın",
+        "description": "Bir işlem tamamlandığında açılır bildirim göster. Hatalar ve uyarılar her zaman gösterilir. Projenin bildirim merkezi, geri alma bildirimleri de dahil olmak üzere tüm bildirimleri göstermeye devam eder."
       },
       "preferNumericAttentionStyle": {
         "label": "Sayısal dikkat stilini tercih edin",
@@ -4095,6 +4103,7 @@
       "hoverComparisonAriaLabel": "Fareyle üzerine gelindiğinde, odaklanıldığında veya dokunulduğunda karşılaştırma görselini ortaya çıkarın",
       "sourceRun": "Kaynak çalıştırması {{id}}",
       "starting": "Başlıyor…",
+      "missingFileAnnouncement": "Dosya bulunamadı, {{name}}",
       "startingAnnouncement": "Bir sonraki görüntü başlıyor",
       "videoDuration": "Süre {{duration}}",
       "videoDetails": "Video ayrıntıları",
@@ -6661,7 +6670,20 @@
       "semanticSearchModelMissingTitle": "Katıştırma modeli yüklü değil",
       "semanticSearchPlaceholder": "Ne bulacağınızı açıklayın…",
       "semanticWebImage": "web resmi",
+      "missingFile": {
+        "availableAgain": "Dosya tekrar mevcuttur. Hiçbir şey silinmedi.",
+        "checking": "Dosya kontrol ediliyor…",
+        "checkFailed": "Dosya kontrol edilemedi. Hiçbir şey silinmedi. Daha sonra tekrar deneyin.",
+        "hint": "Dosya taşınmış veya silinmiş ya da sürücüsü bağlı değil.",
+        "labelled": "{{label}}, dosya bulunamadı",
+        "maintenance": "Galeri bakımını aç",
+        "maintenanceNamed": "{{name}} için galeri bakımını aç",
+        "remove": "Resmi sil",
+        "removeNamed": "{{name}} resmini sil",
+        "title": "Dosya bulunamadı"
+      },
       "selectImageForPreview": "Önizleme için {{name}}'yi seçin",
+      "selectMissingImageForPreview": "Önizleme için {{name}} seçeneğini seçin, dosya bulunamadı",
       "selectionActions": "Seçim eylemleri",
       "selectionCount_one": "{{count}} seçildi",
       "selectionCount_other": "{{count}} seçildi",

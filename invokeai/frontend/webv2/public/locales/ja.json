@@ -2204,6 +2204,10 @@
     "executionFailed": "失敗",
     "collapsedConnections_one": "折りたたまれたノード間の {{count}} 接続",
     "collapsedConnections_other": "折りたたまれたノード間の {{count}} 接続",
+    "fieldIssue": {
+      "outsideFormLimits": "フォームに設定した範囲またはステップ外です。",
+      "savedWorkflowUnavailable": "保存されたワークフローは利用できないか、互換性がありません。"
+    },
     "status": {
       "label": "ステータス: {{status}}",
       "running": "ランニング",
@@ -2666,7 +2670,11 @@
       },
       "notifyOnEnqueue": {
         "label": "キューに並んでいるときに通知する",
-        "description": "エンキューが成功するたびにトーストを表示します。エンキューは常に通知センターに記録されます。"
+        "description": "成功通知が有効な場合、キューへの追加に成功するたびにポップアップ通知を表示します。キューへの追加は常に通知センターに記録されます。"
+      },
+      "notifyOnSuccess": {
+        "label": "アクションが成功したときに通知する",
+        "description": "操作が完了したときにポップアップ通知を表示します。エラーと警告は常に表示されます。プロジェクトの通知センターには、元に戻す操作を含め、すべての通知が引き続き表示されます。"
       },
       "preferNumericAttentionStyle": {
         "label": "数値による注意スタイルを好む",
@@ -4083,6 +4091,7 @@
       "hoverComparisonAriaLabel": "ホバー、フォーカス、タッチで比較画像を表示",
       "sourceRun": "ソース実行 {{id}}",
       "starting": "開始中…",
+      "missingFileAnnouncement": "ファイルが見つかりません。{{name}}",
       "startingAnnouncement": "次の画像が始まります",
       "videoDuration": "期間 {{duration}}",
       "videoDetails": "ビデオの詳細",
@@ -6648,7 +6657,20 @@
       "semanticSearchModelMissingTitle": "埋め込みモデルがインストールされていません",
       "semanticSearchPlaceholder": "何を見つけるか説明してください…",
       "semanticWebImage": "ウェブ画像",
+      "missingFile": {
+        "availableAgain": "ファイルは再び利用可能になります。何も削除されませんでした。",
+        "checking": "ファイルをチェック中…",
+        "checkFailed": "ファイルを確認できませんでした。何も削除されませんでした。後でもう一度試してください。",
+        "hint": "ファイルが移動または削除されたか、そのドライブが接続されていません。",
+        "labelled": "{{label}}、ファイルが見つかりません",
+        "maintenance": "ギャラリーのメンテナンスを開く",
+        "maintenanceNamed": "{{name}} のギャラリーメンテナンスを開く",
+        "remove": "画像の削除",
+        "removeNamed": "画像を削除 {{name}}",
+        "title": "ファイルが見つかりません"
+      },
       "selectImageForPreview": "プレビュー用に {{name}} を選択します",
+      "selectMissingImageForPreview": "プレビュー用に {{name}} を選択してください。ファイルが見つかりません",
       "selectionActions": "選択アクション",
       "selectionCount_one": "{{count}} が選択されました",
       "selectionCount_other": "{{count}} が選択されました",

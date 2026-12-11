@@ -2214,6 +2214,10 @@
     "executionFailed": "Sikertelen",
     "collapsedConnections_one": "{{count}} kapcsolat az összecsukott csomópontok között",
     "collapsedConnections_other": "{{count}} kapcsolat az összecsukott csomópontok között",
+    "fieldIssue": {
+      "outsideFormLimits": "Az űrlapon beállított tartományon vagy lépésen kívül.",
+      "savedWorkflowUnavailable": "A mentett munkafolyamat nem érhető el vagy nem kompatibilis."
+    },
     "status": {
       "label": "Állapot: {{status}}",
       "running": "Futás",
@@ -2676,7 +2680,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Értesítés, ha sorba áll",
-        "description": "Mutasson pohárköszöntőt minden sikeres sorban állásért. A sorokat mindig rögzíti az értesítési központ."
+        "description": "Felugró értesítés megjelenítése minden sikeres sorba állításkor, ha a sikerértesítések be vannak kapcsolva. A sorba állítások mindig bekerülnek az értesítési központba."
+      },
+      "notifyOnSuccess": {
+        "label": "Értesítés, ha a műveletek sikeresek",
+        "description": "Felugró értesítés megjelenítése a művelet befejezésekor. A hibák és figyelmeztetések mindig megjelennek. A projekt értesítési központja továbbra is megjelenít minden értesítést, a visszavonásról szólókat is."
       },
       "preferNumericAttentionStyle": {
         "label": "Előnyben részesítse a numerikus figyelem stílusát",
@@ -4093,6 +4101,7 @@
       "hoverComparisonAriaLabel": "Összehasonlító kép megjelenítése egérrel, fókuszálással vagy érintéssel",
       "sourceRun": "Forrás futtatása {{id}}",
       "starting": "Indítás…",
+      "missingFileAnnouncement": "A fájl nem található, {{name}}",
       "startingAnnouncement": "Elindul a következő kép",
       "videoDuration": "Időtartam {{duration}}",
       "videoDetails": "Videó részletei",
@@ -6659,7 +6668,20 @@
       "semanticSearchModelMissingTitle": "A beágyazó modell nincs telepítve",
       "semanticSearchPlaceholder": "Írja le, mit kell találni…",
       "semanticWebImage": "webes kép",
+      "missingFile": {
+        "availableAgain": "A fájl ismét elérhető. Semmit sem töröltek.",
+        "checking": "A fájl ellenőrzése…",
+        "checkFailed": "Nem sikerült ellenőrizni a fájlt. Semmit sem töröltek. Próbálja újra később.",
+        "hint": "A fájlt áthelyezték vagy törölték, vagy a meghajtó nincs csatlakoztatva.",
+        "labelled": "{{label}}, a fájl nem található",
+        "maintenance": "Galériakarbantartás megnyitása",
+        "maintenanceNamed": "Galériakarbantartás megnyitása ehhez: {{name}}",
+        "remove": "Kép törlése",
+        "removeNamed": "Kép törlése {{name}}",
+        "title": "A fájl nem található"
+      },
       "selectImageForPreview": "Az előnézethez válassza a {{name}} lehetőséget",
+      "selectMissingImageForPreview": "Válassza a {{name}} lehetőséget az előnézethez, a fájl nem található",
       "selectionActions": "Kiválasztási műveletek",
       "selectionCount_one": "{{count}} kiválasztva",
       "selectionCount_other": "{{count}} kiválasztva",

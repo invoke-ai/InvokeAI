@@ -2165,6 +2165,10 @@
     "executionFailed": "已失敗",
     "collapsedConnections_one": "折疊節點之間的 {{count}} 連接",
     "collapsedConnections_other": "折疊節點之間的 {{count}} 連接",
+    "fieldIssue": {
+      "outsideFormLimits": "超出表格中設定的範圍或步驟。",
+      "savedWorkflowUnavailable": "保存的工作流程不可用或不相容。"
+    },
     "status": {
       "label": "狀態：{{status}}",
       "running": "跑步",
@@ -2627,7 +2631,11 @@
       },
       "notifyOnEnqueue": {
         "label": "排隊時通知",
-        "description": "為每個成功的入隊顯示一個祝酒詞。佇列始終記錄在通知中心中。"
+        "description": "啟用成功通知後，每次成功加入佇列時都會顯示彈出通知。加入佇列的記錄一律儲存在通知中心。"
+      },
+      "notifyOnSuccess": {
+        "label": "操作成功時發出通知",
+        "description": "操作完成時顯示彈出通知。錯誤和警告一律顯示，專案的通知中心也會繼續列出所有通知，包括復原通知。"
       },
       "preferNumericAttentionStyle": {
         "label": "更喜歡數字注意力風格",
@@ -4044,6 +4052,7 @@
       "hoverComparisonAriaLabel": "在懸停、對焦或觸摸時顯示比較影像",
       "sourceRun": "來源運行 {{id}}",
       "starting": "開始…",
+      "missingFileAnnouncement": "找不到文件，{{name}}",
       "startingAnnouncement": "下一張圖片開始了",
       "videoDuration": "持續時間{{duration}}",
       "videoDetails": "影片詳情",
@@ -6609,7 +6618,20 @@
       "semanticSearchModelMissingTitle": "未安裝嵌入模型",
       "semanticSearchPlaceholder": "描述要找什麼…",
       "semanticWebImage": "網頁圖片",
+      "missingFile": {
+        "availableAgain": "該文件再次可用。什麼都沒有被刪除。",
+        "checking": "正在檢查文件…",
+        "checkFailed": "無法檢查該文件。什麼都沒有被刪除。稍後再試。",
+        "hint": "檔案已被移動或刪除，或其磁碟機未連接。",
+        "labelled": "{{label}}，找不到文件",
+        "maintenance": "開啟圖庫維護",
+        "maintenanceNamed": "開啟 {{name}} 的圖庫維護",
+        "remove": "刪除影像",
+        "removeNamed": "刪除圖片 {{name}}",
+        "title": "找不到文件"
+      },
       "selectImageForPreview": "選擇 {{name}} 進行預覽",
+      "selectMissingImageForPreview": "選擇 {{name}} 進行預覽，未找到文件",
       "selectionActions": "選擇動作",
       "selectionCount_one": "已選擇 {{count}}",
       "selectionCount_other": "已選擇 {{count}}",

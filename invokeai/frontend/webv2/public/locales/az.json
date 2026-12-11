@@ -2216,6 +2216,10 @@
     "executionFailed": "Uğursuz oldu",
     "collapsedConnections_one": "Sıxılmış qovşaqlar arasında {{count}} əlaqə",
     "collapsedConnections_other": "Dağılmış qovşaqlar arasında {{count}} əlaqə",
+    "fieldIssue": {
+      "outsideFormLimits": "Formada müəyyən edilmiş diapazon və ya addım xaricində.",
+      "savedWorkflowUnavailable": "Yadda saxlanmış iş axını mövcud deyil və ya uyğun deyil."
+    },
     "status": {
       "label": "Status: {{status}}",
       "running": "Qaçış",
@@ -2678,7 +2682,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Növbəyə qoyulduqda bildirin",
-        "description": "Hər uğurlu növbə üçün bir tost göstərin. Növbələr həmişə bildiriş mərkəzində qeyd olunur."
+        "description": "Uğur bildirişləri aktiv olduqda növbəyə hər uğurlu əlavə üçün açılan bildiriş göstərin. Növbəyə əlavələr həmişə bildiriş mərkəzində qeydə alınır."
+      },
+      "notifyOnSuccess": {
+        "label": "Fəaliyyətlər uğurlu olduqda bildirin",
+        "description": "Əməliyyat tamamlandıqda açılan bildiriş göstərin. Xətalar və xəbərdarlıqlar həmişə göstərilir, layihənin bildiriş mərkəzində isə geri alma da daxil olmaqla bütün bildirişlər göstərilir."
       },
       "preferNumericAttentionStyle": {
         "label": "Rəqəmsal diqqət tərzinə üstünlük verin",
@@ -4095,6 +4103,7 @@
       "hoverComparisonAriaLabel": "Hover, fokuslanma və ya toxunma zamanı müqayisə şəklini göstərin",
       "sourceRun": "Mənbə run {{id}}",
       "starting": "Başlanır…",
+      "missingFileAnnouncement": "Fayl tapılmadı, {{name}}",
       "startingAnnouncement": "Növbəti şəkil başlayır",
       "videoDuration": "Müddət {{duration}}",
       "videoDetails": "Video təfərrüatları",
@@ -6661,7 +6670,20 @@
       "semanticSearchModelMissingTitle": "Yerləşdirmə modeli quraşdırılmayıb",
       "semanticSearchPlaceholder": "Nə tapacağınızı təsvir edin…",
       "semanticWebImage": "veb şəkli",
+      "missingFile": {
+        "availableAgain": "Fayl yenidən əlçatandır. Heç nə silinməyib.",
+        "checking": "Fayl yoxlanılır…",
+        "checkFailed": "Faylı yoxlamaq mümkün olmadı. Heç nə silinməyib. Daha sonra yenidən cəhd edin.",
+        "hint": "Fayl köçürülüb və ya silinib və ya onun sürücüsü qoşulmayıb.",
+        "labelled": "{{label}}, fayl tapılmadı",
+        "maintenance": "Qalereya baxımını aç",
+        "maintenanceNamed": "{{name}} üçün qalereya baxımını aç",
+        "remove": "Şəkli silin",
+        "removeNamed": "Şəkli silin {{name}}",
+        "title": "Fayl tapılmadı"
+      },
       "selectImageForPreview": "Önizləmə üçün {{name}} seçin",
+      "selectMissingImageForPreview": "Önizləmə üçün {{name}} seçin, fayl tapılmadı",
       "selectionActions": "Seçim hərəkətləri",
       "selectionCount_one": "{{count}} seçildi",
       "selectionCount_other": "{{count}} seçildi",

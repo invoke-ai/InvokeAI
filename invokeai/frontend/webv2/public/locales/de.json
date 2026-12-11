@@ -2214,6 +2214,10 @@
     "executionFailed": "Fehler",
     "collapsedConnections_one": "{{count}} Verbindung zwischen reduzierten Knoten",
     "collapsedConnections_other": "{{count}} Verbindungen zwischen reduzierten Knoten",
+    "fieldIssue": {
+      "outsideFormLimits": "Außerhalb des im Formular festgelegten Bereichs oder Schritts.",
+      "savedWorkflowUnavailable": "Der gespeicherte Workflow ist nicht verfügbar oder inkompatibel."
+    },
     "status": {
       "label": "Status: {{status}}",
       "running": "Laufen",
@@ -2676,7 +2680,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Benachrichtigen Sie, wenn Sie in der Warteschlange stehen",
-        "description": "Zeigen Sie für jede erfolgreiche Warteschlange einen Toast an. Enqueues werden immer im Benachrichtigungscenter aufgezeichnet."
+        "description": "Bei jeder erfolgreichen Aufnahme in die Warteschlange eine Pop-up-Benachrichtigung anzeigen, wenn Erfolgsbenachrichtigungen aktiviert sind. Aufnahmen in die Warteschlange werden immer im Benachrichtigungscenter erfasst."
+      },
+      "notifyOnSuccess": {
+        "label": "Benachrichtigen Sie, wenn Aktionen erfolgreich sind",
+        "description": "Bei Abschluss einer Aktion eine Pop-up-Benachrichtigung anzeigen. Fehler und Warnungen werden immer angezeigt. Im Benachrichtigungscenter des Projekts stehen weiterhin alle Meldungen, auch zum Rückgängigmachen."
       },
       "preferNumericAttentionStyle": {
         "label": "Bevorzugen Sie den numerischen Aufmerksamkeitsstil",
@@ -4093,6 +4101,7 @@
       "hoverComparisonAriaLabel": "Vergleichsbild beim Schweben, Fokussieren oder Berühren anzeigen",
       "sourceRun": "Quelllauf {{id}}",
       "starting": "Beginnend mit …",
+      "missingFileAnnouncement": "Datei nicht gefunden, {{name}}",
       "startingAnnouncement": "Das nächste Bild beginnt",
       "videoDuration": "Dauer {{duration}}",
       "videoDetails": "Videodetails",
@@ -6659,7 +6668,20 @@
       "semanticSearchModelMissingTitle": "Einbettungsmodell nicht installiert",
       "semanticSearchPlaceholder": "Beschreiben Sie, was Sie finden…",
       "semanticWebImage": "Webbild",
+      "missingFile": {
+        "availableAgain": "Die Datei ist wieder verfügbar. Es wurde nichts gelöscht.",
+        "checking": "Datei wird überprüft…",
+        "checkFailed": "Die Datei konnte nicht überprüft werden. Es wurde nichts gelöscht. Versuchen Sie es später noch einmal.",
+        "hint": "Die Datei wurde verschoben oder gelöscht oder das Laufwerk ist nicht verbunden.",
+        "labelled": "{{label}}, Datei nicht gefunden",
+        "maintenance": "Galeriewartung öffnen",
+        "maintenanceNamed": "Galeriewartung für {{name}} öffnen",
+        "remove": "Bild löschen",
+        "removeNamed": "Bild löschen {{name}}",
+        "title": "Datei nicht gefunden"
+      },
       "selectImageForPreview": "Wählen Sie {{name}} für die Vorschau aus",
+      "selectMissingImageForPreview": "Wählen Sie {{name}} für die Vorschau aus, Datei nicht gefunden",
       "selectionActions": "Auswahlaktionen",
       "selectionCount_one": "{{count}} ausgewählt",
       "selectionCount_other": "{{count}} ausgewählt",

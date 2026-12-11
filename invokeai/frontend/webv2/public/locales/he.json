@@ -2291,6 +2291,10 @@
     "collapsedConnections_one": "חיבור {{count}} בין צמתים מכווצים",
     "collapsedConnections_other": "{{count}} חיבורים בין צמתים מכווצים",
     "collapsedConnections_two": "{{count}} חיבורים בין צמתים ממוטטים",
+    "fieldIssue": {
+      "outsideFormLimits": "מחוץ לטווח או לשלב שנקבע בטופס.",
+      "savedWorkflowUnavailable": "זרימת העבודה השמורה אינה זמינה או אינה תואמת."
+    },
     "status": {
       "label": "סטטוס: {{status}}",
       "running": "ריצה",
@@ -2769,7 +2773,11 @@
       },
       "notifyOnEnqueue": {
         "label": "הודע כשתור",
-        "description": "הצג כוסית על כל תור מוצלח. תורים נרשמים תמיד במרכז ההתראות."
+        "description": "הצגת התראה קופצת בכל הוספה מוצלחת לתור כשהתראות הצלחה מופעלות. הוספות לתור נרשמות תמיד במרכז ההתראות."
+      },
+      "notifyOnSuccess": {
+        "label": "הודע כאשר הפעולות מצליחות",
+        "description": "הצגת התראה קופצת בסיום פעולה. שגיאות ואזהרות מוצגות תמיד, ומרכז ההתראות בפרויקט ממשיך להציג את כל ההתראות, כולל התראות ביטול פעולה."
       },
       "preferNumericAttentionStyle": {
         "label": "העדיפו סגנון קשב מספרי",
@@ -4218,6 +4226,7 @@
       "hoverComparisonAriaLabel": "חשוף תמונת השוואה על ריחוף, מיקוד או מגע",
       "sourceRun": "הפעלת מקור {{id}}",
       "starting": "מתחיל…",
+      "missingFileAnnouncement": "הקובץ לא נמצא, {{name}}",
       "startingAnnouncement": "התמונה הבאה מתחילה",
       "videoDuration": "משך הזמן {{duration}}",
       "videoDetails": "פרטי סרטון",
@@ -6906,7 +6915,20 @@
       "semanticSearchModelMissingTitle": "דגם הטבעה לא מותקן",
       "semanticSearchPlaceholder": "תאר מה למצוא…",
       "semanticWebImage": "תמונת אינטרנט",
+      "missingFile": {
+        "availableAgain": "הקובץ זמין שוב. שום דבר לא נמחק.",
+        "checking": "בודק את הקובץ…",
+        "checkFailed": "לא ניתן היה לבדוק את הקובץ. שום דבר לא נמחק. נסה שוב מאוחר יותר.",
+        "hint": "הקובץ הועבר או נמחק, או שהכונן שלו לא מחובר.",
+        "labelled": "{{label}}, הקובץ לא נמצא",
+        "maintenance": "פתיחת תחזוקת הגלריה",
+        "maintenanceNamed": "פתיחת תחזוקת הגלריה עבור {{name}}",
+        "remove": "מחק תמונה",
+        "removeNamed": "מחק תמונה {{name}}",
+        "title": "הקובץ לא נמצא"
+      },
       "selectImageForPreview": "בחר {{name}} לתצוגה מקדימה",
+      "selectMissingImageForPreview": "בחר {{name}} לתצוגה מקדימה, הקובץ לא נמצא",
       "selectionActions": "פעולות בחירה",
       "selectionCount_one": "{{count}} נבחר",
       "selectionCount_other": "{{count}} נבחר",

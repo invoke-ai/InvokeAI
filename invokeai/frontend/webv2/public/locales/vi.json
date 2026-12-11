@@ -2211,6 +2211,10 @@
     "executionFailed": "Thất Bại",
     "collapsedConnections_one": "Kết nối {{count}} giữa các nút bị sập",
     "collapsedConnections_other": "{{count}} kết nối giữa các nút bị sập",
+    "fieldIssue": {
+      "outsideFormLimits": "Nằm ngoài phạm vi hoặc bước được đặt trong biểu mẫu.",
+      "savedWorkflowUnavailable": "Quy trình công việc đã lưu không khả dụng hoặc không tương thích."
+    },
     "status": {
       "label": "Trạng thái: {{status}}",
       "running": "Đang chạy",
@@ -2673,7 +2677,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Thông báo khi xếp hàng",
-        "description": "Nâng ly chúc mừng mỗi lần xếp hàng thành công. Hàng đợi luôn được ghi lại trong trung tâm thông báo."
+        "description": "Hiện thông báo bật lên mỗi khi thêm vào hàng đợi thành công nếu đã bật thông báo thành công. Mọi lần thêm vào hàng đợi đều được ghi vào trung tâm thông báo."
+      },
+      "notifyOnSuccess": {
+        "label": "Thông báo khi hành động thành công",
+        "description": "Hiện thông báo bật lên khi một thao tác hoàn tất. Lỗi và cảnh báo luôn hiển thị. Trung tâm thông báo của dự án vẫn liệt kê mọi thông báo, kể cả thông báo hoàn tác."
       },
       "preferNumericAttentionStyle": {
         "label": "Thích phong cách chú ý số",
@@ -4090,6 +4098,7 @@
       "hoverComparisonAriaLabel": "Hiển thị hình ảnh so sánh khi di chuột, tiêu điểm hoặc chạm",
       "sourceRun": "Nguồn chạy {{id}}",
       "starting": "Bắt đầu…",
+      "missingFileAnnouncement": "Không tìm thấy tệp, {{name}}",
       "startingAnnouncement": "Hình ảnh tiếp theo đang bắt đầu",
       "videoDuration": "Thời lượng {{duration}}",
       "videoDetails": "Chi tiết video",
@@ -6655,7 +6664,20 @@
       "semanticSearchModelMissingTitle": "Mô hình nhúng chưa được cài đặt",
       "semanticSearchPlaceholder": "Mô tả những gì cần tìm…",
       "semanticWebImage": "hình ảnh mạng",
+      "missingFile": {
+        "availableAgain": "Các tập tin có sẵn một lần nữa. Không có gì bị xóa.",
+        "checking": "Đang kiểm tra tệp…",
+        "checkFailed": "Không thể kiểm tra tập tin. Không có gì bị xóa. Hãy thử lại sau.",
+        "hint": "Tệp đã bị di chuyển hoặc bị xóa hoặc ổ đĩa của nó không được kết nối.",
+        "labelled": "{{label}}, không tìm thấy tệp",
+        "maintenance": "Mở công cụ bảo trì thư viện",
+        "maintenanceNamed": "Mở công cụ bảo trì thư viện cho {{name}}",
+        "remove": "Xóa hình ảnh",
+        "removeNamed": "Xóa hình ảnh {{name}}",
+        "title": "Không tìm thấy tập tin"
+      },
       "selectImageForPreview": "Chọn {{name}} để xem trước",
+      "selectMissingImageForPreview": "Chọn {{name}} để xem trước, không tìm thấy tệp",
       "selectionActions": "Hành động lựa chọn",
       "selectionCount_one": "{{count}} đã được chọn",
       "selectionCount_other": "{{count}} đã được chọn",

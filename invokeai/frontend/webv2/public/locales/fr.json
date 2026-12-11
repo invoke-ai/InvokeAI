@@ -2307,6 +2307,10 @@
     "collapsedConnections_one": "{{count}} connexion entre les nœuds réduits",
     "collapsedConnections_other": "{{count}} connexions entre les nœuds réduits",
     "collapsedConnections_many": "{{count}} connexions entre les nœuds réduits",
+    "fieldIssue": {
+      "outsideFormLimits": "En dehors de la plage ou de l'étape définie dans le formulaire.",
+      "savedWorkflowUnavailable": "Le flux de travail enregistré est indisponible ou incompatible."
+    },
     "status": {
       "label": "Statut : {{status}}",
       "running": "Courir",
@@ -2785,7 +2789,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Avertir lorsqu'il est en file d'attente",
-        "description": "Afficher un toast pour chaque mise en file d'attente réussie. Les mises en file d'attente sont toujours enregistrées dans le centre de notification."
+        "description": "Afficher une notification contextuelle à chaque mise en file d’attente réussie si les notifications de réussite sont activées. Les mises en file d’attente sont toujours enregistrées dans le centre de notifications."
+      },
+      "notifyOnSuccess": {
+        "label": "Notifier lorsque les actions réussissent",
+        "description": "Afficher une notification contextuelle à la fin d’une action. Les erreurs et les avertissements s’affichent toujours. Le centre de notifications du projet conserve toutes les notifications, y compris celles d’annulation."
       },
       "preferNumericAttentionStyle": {
         "label": "Préférer le style d'attention numérique",
@@ -4234,6 +4242,7 @@
       "hoverComparisonAriaLabel": "Révéler l'image de comparaison au survol, à la mise au point ou au toucher",
       "sourceRun": "Exécution source {{id}}",
       "starting": "Commencer…",
+      "missingFileAnnouncement": "Fichier introuvable, {{name}}",
       "startingAnnouncement": "L'image suivante commence",
       "videoDuration": "Durée {{duration}}",
       "videoDetails": "Détails de la vidéo",
@@ -6922,7 +6931,20 @@
       "semanticSearchModelMissingTitle": "Modèle d'intégration non installé",
       "semanticSearchPlaceholder": "Décrivez ce qu'il faut trouver…",
       "semanticWebImage": "image Internet",
+      "missingFile": {
+        "availableAgain": "Le fichier est à nouveau disponible. Rien n'a été supprimé.",
+        "checking": "Vérification du fichier…",
+        "checkFailed": "Impossible de vérifier le fichier. Rien n'a été supprimé. Réessayez plus tard.",
+        "hint": "Le fichier a été déplacé ou supprimé, ou son lecteur n'est pas connecté.",
+        "labelled": "{{label}}, fichier introuvable",
+        "maintenance": "Ouvrir la maintenance de la galerie",
+        "maintenanceNamed": "Ouvrir la maintenance de la galerie pour {{name}}",
+        "remove": "Supprimer l'image",
+        "removeNamed": "Supprimer l'image {{name}}",
+        "title": "Fichier introuvable"
+      },
       "selectImageForPreview": "Sélectionnez {{name}} pour un aperçu",
+      "selectMissingImageForPreview": "Sélectionnez {{name}} pour l'aperçu, fichier introuvable",
       "selectionActions": "Actions de sélection",
       "selectionCount_one": "{{count}} sélectionné",
       "selectionCount_other": "{{count}} sélectionné",

@@ -2556,6 +2556,10 @@
     "collapsedConnections_two": "{{count}} اتصالات بين العقد المنهارة",
     "collapsedConnections_few": "{{count}} اتصالات بين العقد المنهارة",
     "collapsedConnections_many": "{{count}} اتصالاً بين العقد المنهارة",
+    "fieldIssue": {
+      "outsideFormLimits": "خارج النطاق أو الخطوة المحددة في النموذج.",
+      "savedWorkflowUnavailable": "سير العمل المحفوظ غير متوفر أو غير متوافق."
+    },
     "status": {
       "label": "الحالة: {{status}}",
       "running": "الجري",
@@ -3081,7 +3085,11 @@
       },
       "notifyOnEnqueue": {
         "label": "إعلام عندما في قائمة الانتظار",
-        "description": "أظهر نخبًا لكل قائمة انتظار ناجحة. يتم دائمًا تسجيل قوائم الانتظار في مركز الإشعارات."
+        "description": "اعرض إشعارًا منبثقًا عند كل إضافة ناجحة إلى قائمة الانتظار ما دامت إشعارات النجاح مفعّلة. تُسجَّل كل إضافة إلى قائمة الانتظار في مركز الإشعارات."
+      },
+      "notifyOnSuccess": {
+        "label": "إعلام عندما تنجح الإجراءات",
+        "description": "اعرض إشعارًا منبثقًا عند اكتمال الإجراء. تظهر الأخطاء والتحذيرات دائمًا، ويعرض مركز الإشعارات في المشروع كل الإشعارات بما فيها إشعارات التراجع."
       },
       "preferNumericAttentionStyle": {
         "label": "تفضل أسلوب الاهتمام الرقمي",
@@ -4626,6 +4634,7 @@
       "hoverComparisonAriaLabel": "كشف صورة المقارنة عند التمرير أو التركيز أو اللمس",
       "sourceRun": "تشغيل المصدر {{id}}",
       "starting": "جارٍ البدء…",
+      "missingFileAnnouncement": "لم يتم العثور على الملف، {{name}}",
       "startingAnnouncement": "الصورة التالية تبدأ",
       "videoDuration": "المدة {{duration}}",
       "videoDetails": "تفاصيل الفيديو",
@@ -7680,7 +7689,20 @@
       "semanticSearchModelMissingTitle": "نموذج التضمين غير مثبت",
       "semanticSearchPlaceholder": "وصف ما يمكن العثور عليه…",
       "semanticWebImage": "صورة الويب",
+      "missingFile": {
+        "availableAgain": "الملف متاح مرة أخرى. لم يتم حذف أي شيء.",
+        "checking": "جارٍ التحقق من الملف…",
+        "checkFailed": "لا يمكن التحقق من الملف. لم يتم حذف أي شيء. حاول مرة أخرى لاحقًا.",
+        "hint": "تم نقل الملف أو حذفه، أو أن محرك الأقراص الخاص به غير متصل.",
+        "labelled": "{{label}}، الملف غير موجود",
+        "maintenance": "فتح صيانة المعرض",
+        "maintenanceNamed": "فتح صيانة المعرض لـ {{name}}",
+        "remove": "حذف الصورة",
+        "removeNamed": "حذف الصورة {{name}}",
+        "title": "لم يتم العثور على الملف"
+      },
       "selectImageForPreview": "حدد {{name}} للمعاينة",
+      "selectMissingImageForPreview": "حدد {{name}} للمعاينة، الملف غير موجود",
       "selectionActions": "إجراءات الاختيار",
       "selectionCount_one": "{{count}} تم التحديد",
       "selectionCount_other": "{{count}} تم التحديد",

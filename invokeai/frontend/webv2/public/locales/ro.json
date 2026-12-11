@@ -2305,6 +2305,10 @@
     "collapsedConnections_one": "{{count}} conexiune între nodurile restrânse",
     "collapsedConnections_other": "{{count}} conexiuni între nodurile restrânse",
     "collapsedConnections_few": "{{count}} conexiuni între nodurile prăbușite",
+    "fieldIssue": {
+      "outsideFormLimits": "În afara intervalului sau a treptei stabilite în formular.",
+      "savedWorkflowUnavailable": "Fluxul de lucru salvat este indisponibil sau incompatibil."
+    },
     "status": {
       "label": "Stare: {{status}}",
       "running": "Alergarea",
@@ -2783,7 +2787,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Notificați când sunteți la coadă",
-        "description": "Afișați un toast pentru fiecare coadă reușită. Cozile de așteptare sunt întotdeauna înregistrate în centrul de notificare."
+        "description": "Afișați o notificare pop-up la fiecare adăugare reușită în coadă dacă notificările de succes sunt activate. Adăugările în coadă sunt întotdeauna înregistrate în centrul de notificări."
+      },
+      "notifyOnSuccess": {
+        "label": "Notificați când acțiunile reușesc",
+        "description": "Afișați o notificare pop-up la finalizarea unei acțiuni. Erorile și avertismentele sunt afișate întotdeauna. Centrul de notificări al proiectului afișează în continuare toate notificările, inclusiv cele despre anularea acțiunilor."
       },
       "preferNumericAttentionStyle": {
         "label": "Preferați stilul de atenție numerică",
@@ -4232,6 +4240,7 @@
       "hoverComparisonAriaLabel": "Dezvăluie imaginea de comparație la trecerea cu mouse-ul, focalizarea sau atingerea",
       "sourceRun": "Executare sursă {{id}}",
       "starting": "Începând…",
+      "missingFileAnnouncement": "Fișierul nu a fost găsit, {{name}}",
       "startingAnnouncement": "Următoarea imagine începe",
       "videoDuration": "Durata {{duration}}",
       "videoDetails": "Detalii video",
@@ -6920,7 +6929,20 @@
       "semanticSearchModelMissingTitle": "Modelul de încorporare nu este instalat",
       "semanticSearchPlaceholder": "Descrie ce să găsești…",
       "semanticWebImage": "imagine web",
+      "missingFile": {
+        "availableAgain": "Fișierul este din nou disponibil. Nimic nu a fost șters.",
+        "checking": "Se verifică fișierul…",
+        "checkFailed": "Nu s-a putut verifica fișierul. Nimic nu a fost șters. Încercați din nou mai târziu.",
+        "hint": "Fișierul a fost mutat sau șters sau unitatea sa nu este conectată.",
+        "labelled": "{{label}}, fișierul nu a fost găsit",
+        "maintenance": "Deschideți întreținerea galeriei",
+        "maintenanceNamed": "Deschideți întreținerea galeriei pentru {{name}}",
+        "remove": "Ștergeți imaginea",
+        "removeNamed": "Ștergeți imaginea {{name}}",
+        "title": "Fișierul nu a fost găsit"
+      },
       "selectImageForPreview": "Selectați {{name}} pentru previzualizare",
+      "selectMissingImageForPreview": "Selectați {{name}} pentru previzualizare, fișierul nu a fost găsit",
       "selectionActions": "Acțiuni de selecție",
       "selectionCount_one": "{{count}} selectat",
       "selectionCount_other": "{{count}} selectat",

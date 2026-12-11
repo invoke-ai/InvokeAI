@@ -2210,6 +2210,10 @@
     "executionFailed": "Misslyckades",
     "collapsedConnections_one": "{{count}} anslutning mellan kollapsade noder",
     "collapsedConnections_other": "{{count}} anslutningar mellan kollapsade noder",
+    "fieldIssue": {
+      "outsideFormLimits": "Utanför intervallet eller steget som anges i formuläret.",
+      "savedWorkflowUnavailable": "Sparat arbetsflöde är inte tillgängligt eller inkompatibelt."
+    },
     "status": {
       "label": "Status: {{status}}",
       "running": "Löpning",
@@ -2672,7 +2676,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Meddela när du står i kö",
-        "description": "Visa en skål för varje lyckad kö. Köer registreras alltid i aviseringscentret."
+        "description": "Visa en popupavisering varje gång något läggs till i kön om aviseringar om lyckade åtgärder är aktiverade. Tillägg i kön registreras alltid i aviseringscentret."
+      },
+      "notifyOnSuccess": {
+        "label": "Meddela när åtgärder lyckas",
+        "description": "Visa en popupavisering när en åtgärd slutförs. Fel och varningar visas alltid. Projektets aviseringscenter visar fortfarande alla aviseringar, även när en åtgärd ångras."
       },
       "preferNumericAttentionStyle": {
         "label": "Föredrar numerisk uppmärksamhetsstil",
@@ -4089,6 +4097,7 @@
       "hoverComparisonAriaLabel": "Visa jämförelsebild vid hovring, fokus eller beröring",
       "sourceRun": "Källkörning {{id}}",
       "starting": "Börjar…",
+      "missingFileAnnouncement": "Filen hittades inte, {{name}}",
       "startingAnnouncement": "Nästa bild börjar",
       "videoDuration": "Varaktighet {{duration}}",
       "videoDetails": "Videodetaljer",
@@ -6655,7 +6664,20 @@
       "semanticSearchModelMissingTitle": "Inbäddningsmodell inte installerad",
       "semanticSearchPlaceholder": "Beskriv vad du kan hitta…",
       "semanticWebImage": "webbbild",
+      "missingFile": {
+        "availableAgain": "Filen är tillgänglig igen. Ingenting raderades.",
+        "checking": "Kontrollerar filen…",
+        "checkFailed": "Det gick inte att kontrollera filen. Ingenting raderades. Försök igen senare.",
+        "hint": "Filen har flyttats eller tagits bort, eller så är dess enhet inte ansluten.",
+        "labelled": "{{label}}, filen hittades inte",
+        "maintenance": "Öppna galleriunderhåll",
+        "maintenanceNamed": "Öppna galleriunderhåll för {{name}}",
+        "remove": "Ta bort bild",
+        "removeNamed": "Ta bort bild {{name}}",
+        "title": "Filen hittades inte"
+      },
       "selectImageForPreview": "Välj {{name}} för förhandsgranskning",
+      "selectMissingImageForPreview": "Välj {{name}} för förhandsgranskning, filen hittades inte",
       "selectionActions": "Urvalsåtgärder",
       "selectionCount_one": "{{count}} har valts",
       "selectionCount_other": "{{count}} har valts",
