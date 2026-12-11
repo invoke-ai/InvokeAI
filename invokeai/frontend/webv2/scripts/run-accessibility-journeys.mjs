@@ -147,7 +147,7 @@ const BUILT_IN_BOTTOM_WIDGETS = [
   'Gallery',
   'Notifications',
   'Queue status',
-  'Server Status',
+  'Server status',
   'Shortcuts',
   'Workflow',
 ];
