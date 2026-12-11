@@ -104,17 +104,24 @@ export {
 export { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot, getComponentSlot } from './core/componentSlots';
 export {
   describeExternalCanvasRefusal,
-  GEMINI_TEMPERATURE_MAX,
-  GEMINI_TEMPERATURE_MIN,
-  getExternalProviderOptionKeys,
   getExternalResolutionPresets,
+  getExternalSamplingControl,
   isExternalTextOnlyCanvasModel,
-  isGeminiThinkingLevel,
-  isOpenAIImageBackground,
-  isOpenAIImageQuality,
-  isOpenAIInputFidelity,
   resolveExternalCanvasRequestSize,
 } from './core/externalProvider';
+export {
+  getApplicableExternalOptions,
+  getEffectiveExternalOptionValue,
+  getExternalModelOptions,
+  getExternalOptionDefault,
+  getExternalOptionStartValue,
+  getExternalOptionTexts,
+  getExternalOptionsMetadata,
+  isValidExternalOptionValue,
+  LEGACY_METADATA_OPTION_KEYS,
+  normalizeExternalOptions,
+  type ExternalOptionTexts,
+} from './core/externalOptions';
 export {
   resolveGenerateWidgetValues,
   type ResolvedGenerateWidgetValues,

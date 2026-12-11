@@ -1,6 +1,7 @@
+import type { ExternalModelOption } from '@features/models';
 import type { TFunction } from 'i18next';
 
-import { normalizeReferenceImageName } from '@features/generation/settings';
+import { getExternalOptionTexts, normalizeReferenceImageName } from '@features/generation/settings';
 import { readRecordedModelRef } from '@workbench/image-actions';
 import { getLegacyCanvasReferenceEntries } from '@workbench/image-actions/imageRecall';
 
@@ -53,7 +54,16 @@ const getModelName = (metadata: Record<string, unknown>): string | null => {
 
 export const parsePreviewMetadata = (
   metadata: Record<string, unknown> | null,
-  { kind, t }: { kind: 'image' | 'video'; t: TFunction }
+  {
+    externalOptions,
+    kind,
+    t,
+  }: {
+    /** The recorded model's declarations and the UI language, for the labels of `external_options` rows. */
+    externalOptions?: { language: string | undefined; options: readonly ExternalModelOption[] };
+    kind: 'image' | 'video';
+    t: TFunction;
+  }
 ): PreviewMetadataEntry[] => {
   if (!isRecord(metadata)) {
     return [];
@@ -217,6 +227,24 @@ export const parsePreviewMetadata = (
             ? t(value ? 'common.on' : 'common.off')
             : value,
         typeof value === 'string' && value.length > 100
+      );
+    }
+  }
+  if (isRecord(metadata.external_options)) {
+    for (const [key, value] of Object.entries(metadata.external_options)) {
+      const option = externalOptions?.options.find((candidate) => candidate.key === key);
+      const texts = option ? getExternalOptionTexts(option, externalOptions?.language) : null;
+
+      push(
+        `external_options-${key}`,
+        texts?.label ?? key,
+        typeof value === 'boolean'
+          ? t(value ? 'common.on' : 'common.off')
+          : typeof value === 'string'
+            ? (texts?.valueLabel(value) ?? value)
+            : typeof value === 'number' && Number.isFinite(value)
+              ? value
+              : null
       );
     }
   }

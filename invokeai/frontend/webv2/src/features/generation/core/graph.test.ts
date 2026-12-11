@@ -1,3 +1,5 @@
+import type { ExternalModelOption } from '@features/models';
+
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +15,7 @@ import type {
 } from './types';
 
 import { getDefaultGenerateSettings, type SupportedGenerateBase } from './baseGenerationPolicies';
+import { externalModelWithOptions, GEMINI_IMAGE_OPTIONS, GPT_IMAGE_OPTIONS } from './externalOptions.testing';
 import {
   buildImageToImagePipeline,
   compileGenerateGraph,
@@ -519,60 +522,106 @@ describe('compileGenerateGraph', () => {
   it('builds an external provider graph', () => {
     const graph = compile(externalModel);
 
-    expect(graph.nodes.canvas_output?.type).toBe('openai_image_generation');
+    expect(graph.nodes.canvas_output?.type).toBe('external_image_generation');
     expect(graph.nodes.canvas_output?.model).toEqual(externalModel);
     expect(getEdge(graph, 'canvas_output', 'prompt')?.source.node_id).toBe('positive_prompt');
     expect(getEdge(graph, 'canvas_output', 'seed')?.source.node_id).toBe('seed');
   });
 
-  it('wires external negative prompt only when the provider advertises support', () => {
-    const graph = compile({
+  describe('external sampling fields', () => {
+    const samplingModel: GenerateModelConfig = {
       ...externalModel,
-      capabilities: { modes: ['txt2img'], supports_negative_prompt: true, supports_seed: false },
+      capabilities: {
+        modes: ['txt2img'],
+        supports_guidance: true,
+        supports_negative_prompt: true,
+        supports_seed: false,
+        supports_steps: true,
+      },
+      default_settings: { guidance: 3.5, steps: 28 },
+      panel_schema: {
+        generation: [
+          { name: 'steps', number_input_max: 50, number_input_min: 1 },
+          { name: 'guidance', number_input_max: 20, number_input_min: 1 },
+        ],
+      },
+    };
+
+    it('wires the negative prompt, steps and guidance of a model that supports them, and records them', () => {
+      const graph = compile(samplingModel, { negativePrompt: 'blurry', steps: 30, cfgScale: 4 });
+
+      expect(getEdge(graph, 'canvas_output', 'negative_prompt')?.source.node_id).toBe('negative_prompt');
+      expect(graph.nodes.canvas_output).toMatchObject({ guidance: 4, steps: 30 });
+      expect(graph.nodes.canvas_output).not.toHaveProperty('strength');
+      expect(getEdge(graph, 'canvas_output', 'seed')).toBeUndefined();
+      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({ cfg_scale: 4, steps: 30 });
+      expect(getEdge(graph, getNodeByType(graph, 'core_metadata')!.id, 'negative_prompt')?.source.node_id).toBe(
+        'negative_prompt'
+      );
     });
 
-    expect(getEdge(graph, 'canvas_output', 'negative_prompt')?.source.node_id).toBe('negative_prompt');
-    expect(getEdge(graph, 'canvas_output', 'seed')).toBeUndefined();
+    it('starts from the model defaults', () => {
+      expect(getDefaultGenerateSettings(samplingModel)).toMatchObject({ cfgScale: 3.5, steps: 28 });
+      expect(compile(samplingModel).nodes.canvas_output).toMatchObject({ guidance: 3.5, steps: 28 });
+    });
+
+    it('sends and records nothing the model does not support, or an empty or disabled negative prompt', () => {
+      const plain = compile(externalModel, { cfgScale: 4, negativePrompt: 'blurry', steps: 30 });
+
+      expect(plain.nodes.canvas_output).not.toHaveProperty('steps');
+      expect(plain.nodes.canvas_output).not.toHaveProperty('guidance');
+      expect(getEdge(plain, 'canvas_output', 'negative_prompt')).toBeUndefined();
+      expect(getNodeByType(plain, 'core_metadata')?.steps).toBeUndefined();
+      expect(getNodeByType(plain, 'core_metadata')?.cfg_scale).toBeUndefined();
+      expect(
+        getEdge(compile(samplingModel, { negativePrompt: '  ' }), 'canvas_output', 'negative_prompt')
+      ).toBeUndefined();
+      expect(
+        getEdge(
+          compile(samplingModel, { negativePrompt: 'blurry', negativePromptEnabled: false }),
+          'canvas_output',
+          'negative_prompt'
+        )
+      ).toBeUndefined();
+    });
   });
 
   describe('external provider options', () => {
-    const providerSettings: Partial<GenerateSettings> = {
-      externalImageSize: '2K',
-      geminiTemperature: 0.4,
-      geminiThinkingLevel: 'high',
-      openaiBackground: 'transparent',
-      openaiInputFidelity: 'high',
-      openaiQuality: 'low',
-      seedreamOptimizePrompt: true,
-      seedreamWatermark: true,
-    };
     const providerModel = (
       providerId: string,
+      options: ExternalModelOption[],
       capabilities: ExternalImageGeneratorModelConfig['capabilities']
-    ): GenerateModelConfig =>
-      ({
-        ...externalModel,
-        capabilities,
-        provider_id: providerId,
-        provider_model_id: providerId === 'openai' ? 'gpt-image-1' : `${providerId}-model`,
-      }) as GenerateModelConfig;
+    ): GenerateModelConfig => ({
+      ...externalModelWithOptions(providerId, options, capabilities),
+      key: externalModel.key,
+    });
 
-    it('compiles OpenAI quality, background and input fidelity, recording them in metadata', () => {
-      const model = providerModel('openai', { modes: ['txt2img', 'img2img'] });
-      const graph = compile(model, providerSettings);
-
-      expect(graph.nodes.canvas_output).toMatchObject({
-        background: 'transparent',
-        input_fidelity: 'high',
-        quality: 'low',
+    it('compiles the effective option values into provider_options and records them in metadata', () => {
+      const model = providerModel('openai', GPT_IMAGE_OPTIONS, { modes: ['txt2img', 'img2img'] });
+      const graph = compile(model, {
+        externalOptions: { background: 'transparent', input_fidelity: 'high', quality: 'low', temperature: 0.4 },
       });
-      expect(graph.nodes.canvas_output).not.toHaveProperty('temperature');
-      expect(graph.nodes.canvas_output).not.toHaveProperty('watermark');
+
+      // input_fidelity needs an image input, and an undeclared key never reaches the node.
+      expect(graph.nodes.canvas_output?.provider_options).toEqual({ background: 'transparent', quality: 'low' });
       expect(getNodeByType(graph, 'core_metadata')).toMatchObject({
-        openai_background: 'transparent',
-        openai_input_fidelity: 'high',
-        openai_quality: 'low',
+        external_options: { background: 'transparent', quality: 'low' },
       });
+    });
+
+    it('sends a nullable option set to the provider default as null and leaves it out of the metadata', () => {
+      const model = providerModel('gemini', GEMINI_IMAGE_OPTIONS, { modes: ['txt2img'] });
+      const graph = compile(model, { externalOptions: { temperature: 0.4 } });
+
+      expect(graph.nodes.canvas_output?.provider_options).toEqual({ temperature: 0.4, thinking_level: null });
+      expect(getNodeByType(graph, 'core_metadata')?.external_options).toEqual({ temperature: 0.4 });
+    });
+
+    it('sends no options for a model that declares none', () => {
+      const graph = compile(providerModel('openai', [], { modes: ['txt2img'] }));
+
+      expect(graph.nodes.canvas_output?.provider_options).toEqual({});
+      expect(getNodeByType(graph, 'core_metadata')).not.toHaveProperty('external_options');
     });
   });
 

@@ -4,106 +4,98 @@ import type {
   ExternalGenerationMode,
   ExternalImageSize,
   ExternalModelCapabilities,
+  ExternalOptionValues,
   ExternalResolutionPreset,
-  GeminiThinkingLevel,
   GenerateModelConfig,
   GenerateReferenceImageAsset,
   GenerateSettings,
-  OpenAIImageBackground,
-  OpenAIImageQuality,
-  OpenAIInputFidelity,
 } from './types';
 
 import { MAX_DIMENSION } from './dimensionLimits';
+import { getExternalOptionsMetadata, resolveExternalOptionValues } from './externalOptions';
 
-export const OPENAI_IMAGE_QUALITIES: readonly OpenAIImageQuality[] = ['auto', 'high', 'medium', 'low'];
-export const OPENAI_IMAGE_BACKGROUNDS: readonly OpenAIImageBackground[] = ['auto', 'transparent', 'opaque'];
-export const OPENAI_INPUT_FIDELITIES: readonly OpenAIInputFidelity[] = ['low', 'high'];
-export const GEMINI_THINKING_LEVELS: readonly GeminiThinkingLevel[] = ['minimal', 'high'];
-/** `GeminiImageGenerationInvocation.temperature` is `ge=0, le=2`; the provider default is 1. */
-export const GEMINI_TEMPERATURE_MIN = 0;
-export const GEMINI_TEMPERATURE_MAX = 2;
-export const DEFAULT_GEMINI_TEMPERATURE = 1;
-
-export const isOpenAIImageQuality = (value: unknown): value is OpenAIImageQuality =>
-  OPENAI_IMAGE_QUALITIES.includes(value as OpenAIImageQuality);
-export const isOpenAIImageBackground = (value: unknown): value is OpenAIImageBackground =>
-  OPENAI_IMAGE_BACKGROUNDS.includes(value as OpenAIImageBackground);
-export const isOpenAIInputFidelity = (value: unknown): value is OpenAIInputFidelity =>
-  OPENAI_INPUT_FIDELITIES.includes(value as OpenAIInputFidelity);
-export const isGeminiThinkingLevel = (value: unknown): value is GeminiThinkingLevel =>
-  GEMINI_THINKING_LEVELS.includes(value as GeminiThinkingLevel);
 export const isExternalGenerationMode = (value: unknown): value is ExternalGenerationMode =>
   value === 'txt2img' || value === 'img2img' || value === 'inpaint';
-
-/** Inputs and outputs share one total; mirrors `_SEEDREAM_BATCH_*` in providers/seedream.py. */
-const SEEDREAM_BATCH_MODEL_PREFIXES = [
-  'seedream-5',
-  'seedream-4.5',
-  'seedream-4.0',
-  'seedream-4-5',
-  'seedream-4-0',
-  'seedream-5-0',
-] as const;
-export const SEEDREAM_BATCH_MAX_TOTAL_IMAGES = 15;
-
-export const isSeedreamBatchModel = (model: GenerateModelConfig): boolean =>
-  model.type === 'external_image_generator' &&
-  model.provider_id === 'seedream' &&
-  typeof model.provider_model_id === 'string' &&
-  SEEDREAM_BATCH_MODEL_PREFIXES.some((prefix) => (model.provider_model_id as string).startsWith(prefix));
-
-export type ExternalProviderOptionKey = keyof Pick<
-  GenerateSettings,
-  | 'openaiQuality'
-  | 'openaiBackground'
-  | 'openaiInputFidelity'
-  | 'geminiTemperature'
-  | 'geminiThinkingLevel'
-  | 'seedreamWatermark'
-  | 'seedreamOptimizePrompt'
->;
-
-/** OpenAI applies its options only to these models; mirrors `_GPT_IMAGE_MODELS` in `providers/openai.py`. */
-const OPENAI_GPT_IMAGE_MODEL_IDS: readonly unknown[] = [
-  'gpt-image-1',
-  'gpt-image-1.5',
-  'gpt-image-1-mini',
-  'gpt-image-2',
-];
 
 const getCapabilities = (model: GenerateModelConfig | undefined): ExternalModelCapabilities | null =>
   model?.type === 'external_image_generator' ? (model.capabilities ?? null) : null;
 
-const getProviderId = (model: GenerateModelConfig | undefined): string | null =>
-  model?.type === 'external_image_generator' && typeof model.provider_id === 'string' ? model.provider_id : null;
+export type ExternalSamplingControlName = 'guidance' | 'steps' | 'strength';
 
-const acceptsImageInputs = (capabilities: ExternalModelCapabilities | null): boolean =>
-  capabilities?.supports_reference_images === true ||
-  (capabilities?.modes ?? []).some((mode) => mode === 'img2img' || mode === 'inpaint');
+/** The range a model's panel schema gives one numeric control; a missing bound is null, and the UI picks its own. */
+export interface ExternalSamplingControl {
+  min: number | null;
+  max: number | null;
+  sliderMax: number | null;
+  step: number | null;
+  /** The model's default value, if it names one. */
+  defaultValue: number | null;
+}
 
-/** Each provider node declares its own fields; OpenAI only for GPT Image, input fidelity only with image inputs. */
-export const getExternalProviderOptionKeys = (model: GenerateModelConfig | undefined): ExternalProviderOptionKey[] => {
-  const capabilities = getCapabilities(model);
+const SAMPLING_CAPABILITY = {
+  guidance: 'supports_guidance',
+  steps: 'supports_steps',
+  strength: 'supports_strength',
+} as const satisfies Record<ExternalSamplingControlName, keyof ExternalModelCapabilities>;
 
-  switch (getProviderId(model)) {
-    case 'openai':
-      if (!OPENAI_GPT_IMAGE_MODEL_IDS.includes(model?.provider_model_id)) {
-        return [];
-      }
-      return [
-        'openaiQuality',
-        'openaiBackground',
-        ...(acceptsImageInputs(capabilities) ? (['openaiInputFidelity'] as const) : []),
-      ];
-    case 'gemini':
-      return ['geminiTemperature', 'geminiThinkingLevel'];
-    case 'seedream':
-      return ['seedreamWatermark', 'seedreamOptimizePrompt'];
-    default:
-      return [];
+const finiteOrNull = (value: number | null | undefined): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+/** The control's range when the model supports it, else null: the control is hidden and nothing is sent. */
+export const getExternalSamplingControl = (
+  model: GenerateModelConfig | undefined,
+  name: ExternalSamplingControlName
+): ExternalSamplingControl | null => {
+  if (model?.type !== 'external_image_generator' || model.capabilities?.[SAMPLING_CAPABILITY[name]] !== true) {
+    return null;
   }
+
+  const panel = model.panel_schema?.generation?.find((control) => control.name === name);
+
+  return {
+    defaultValue: finiteOrNull(model.default_settings?.[name]),
+    // The server bounds a value by the input range, else the slider range.
+    max: finiteOrNull(panel?.number_input_max) ?? finiteOrNull(panel?.slider_max),
+    min: finiteOrNull(panel?.number_input_min) ?? finiteOrNull(panel?.slider_min),
+    sliderMax: finiteOrNull(panel?.slider_max),
+    step: finiteOrNull(panel?.fine_step),
+  };
 };
+
+/** Why `value` is outside the model's range for `name`, or null; the server rejects the same values. */
+export const getExternalSamplingReason = (
+  model: GenerateModelConfig | undefined,
+  name: Exclude<ExternalSamplingControlName, 'strength'>,
+  value: number
+): string | null => {
+  const control = getExternalSamplingControl(model, name);
+
+  if (!control || !model) {
+    return null;
+  }
+
+  const label = name === 'steps' ? 'Steps' : 'Guidance';
+
+  if (control.min !== null && value < control.min) {
+    return `${label} must be at least ${control.min} for ${model.name}.`;
+  }
+
+  return control.max !== null && value > control.max
+    ? `${label} must be at most ${control.max} for ${model.name}.`
+    : null;
+};
+
+/** The model's range clamp for a default or a canvas value; unbounded sides stay open. */
+export const clampToExternalSamplingControl = (control: ExternalSamplingControl, value: number): number =>
+  Math.min(control.max ?? Number.POSITIVE_INFINITY, Math.max(control.min ?? Number.NEGATIVE_INFINITY, value));
+
+/** Canvas modes beyond image-to-image need the model's `inpaint` mode (a provider mask). */
+export const supportsExternalInpaint = (model: GenerateModelConfig | undefined): boolean =>
+  getCapabilities(model)?.modes?.includes('inpaint') === true;
+
+/** Init, reference and output images of one request share this total; null when the model sets none. */
+export const getExternalMaxTotalImages = (model: GenerateModelConfig | undefined): number | null =>
+  getCapabilities(model)?.max_total_images ?? null;
 
 export const getExternalResolutionPresets = (model: GenerateModelConfig | undefined): ExternalResolutionPreset[] => {
   const presets = getCapabilities(model)?.resolution_presets;
@@ -244,71 +236,72 @@ export const describeExternalCanvasRefusal = (
   }
 };
 
-/** Image-to-image is the only edit mode Canvas compiles, so inpaint-only models cannot use frame content. */
+/** Canvas edits (image-to-image, inpaint, outpaint) all need the frame content as an init image. */
 export const isExternalTextOnlyCanvasModel = (model: GenerateModelConfig): boolean =>
-  model.type === 'external_image_generator' && !(model.capabilities?.modes ?? ['txt2img']).includes('img2img');
+  model.type === 'external_image_generator' &&
+  !(model.capabilities?.modes ?? ['txt2img']).some((mode) => mode === 'img2img' || mode === 'inpaint');
 
-/** Unset optional fields are omitted so the node applies its own default. */
-export const getExternalProviderInvocationOptions = (
-  settings: GenerateSettings,
-  model: GenerateModelConfig
-): Record<string, unknown> => {
-  const keys = new Set(getExternalProviderOptionKeys(model));
-  const options: Record<string, unknown> = {};
+/** Whether a request has an init image (a Canvas edit mode) or enabled reference images. */
+export const hasExternalImageInputs = (
+  settings: Pick<GenerateSettings, 'referenceImages'>,
+  model: GenerateModelConfig,
+  mode: ExternalGenerationMode
+): boolean => mode !== 'txt2img' || getExternalReferenceImages(settings, model).length > 0;
 
-  if (keys.has('openaiQuality')) {
-    options.quality = settings.openaiQuality;
-  }
-  if (keys.has('openaiBackground')) {
-    options.background = settings.openaiBackground;
-  }
-  if (keys.has('openaiInputFidelity') && settings.openaiInputFidelity !== null) {
-    options.input_fidelity = settings.openaiInputFidelity;
-  }
-  if (keys.has('geminiTemperature') && settings.geminiTemperature !== null) {
-    options.temperature = settings.geminiTemperature;
-  }
-  if (keys.has('geminiThinkingLevel') && settings.geminiThinkingLevel !== null) {
-    options.thinking_level = settings.geminiThinkingLevel;
-  }
-  if (keys.has('seedreamWatermark')) {
-    options.watermark = settings.seedreamWatermark;
-  }
-  if (keys.has('seedreamOptimizePrompt')) {
-    options.optimize_prompt = settings.seedreamOptimizePrompt;
-  }
+export interface ExternalSamplingFields {
+  steps?: number;
+  guidance?: number;
+  strength?: number;
+}
 
-  return options;
+/**
+ * The generic node's sampling inputs: each only when the model supports it, clamped to its range. Strength is the
+ * canvas strength of an edit and absent for text-to-image, which has no init image to keep.
+ */
+export const getExternalSamplingFields = (
+  settings: Pick<GenerateSettings, 'cfgScale' | 'steps'>,
+  model: GenerateModelConfig,
+  canvasStrength: number | null
+): ExternalSamplingFields => {
+  const steps = getExternalSamplingControl(model, 'steps');
+  const guidance = getExternalSamplingControl(model, 'guidance');
+  const strength = canvasStrength === null ? null : getExternalSamplingControl(model, 'strength');
+
+  return {
+    ...(steps ? { steps: Math.round(clampToExternalSamplingControl(steps, settings.steps)) } : {}),
+    ...(guidance ? { guidance: clampToExternalSamplingControl(guidance, settings.cfgScale) } : {}),
+    ...(strength && canvasStrength !== null
+      ? { strength: clampToExternalSamplingControl(strength, canvasStrength) }
+      : {}),
+  };
 };
 
-/** Metadata keys mirror what the provider nodes record themselves, so Generate and Canvas outputs recall alike. */
-export const EXTERNAL_METADATA_KEYS: Record<ExternalProviderOptionKey, string> = {
-  geminiTemperature: 'gemini_temperature',
-  geminiThinkingLevel: 'gemini_thinking_level',
-  openaiBackground: 'openai_background',
-  openaiInputFidelity: 'openai_input_fidelity',
-  openaiQuality: 'openai_quality',
-  seedreamOptimizePrompt: 'seedream_optimize_prompt',
-  seedreamWatermark: 'seedream_watermark',
-};
+/** The `provider_options` of the generic external node: every applicable declared option with its effective value. */
+export const getExternalProviderOptions = (
+  settings: Pick<GenerateSettings, 'externalOptions' | 'referenceImages'>,
+  model: GenerateModelConfig,
+  mode: ExternalGenerationMode
+): ExternalOptionValues =>
+  resolveExternalOptionValues(model, settings.externalOptions, hasExternalImageInputs(settings, model, mode));
 
+/** Metadata mirrors what the node records itself (`external_options`), so Generate and Canvas outputs recall alike. */
 export const getExternalProviderMetadata = (
   settings: GenerateSettings,
-  model: GenerateModelConfig
+  model: GenerateModelConfig,
+  providerOptions: ExternalOptionValues,
+  sampling: ExternalSamplingFields = {}
 ): Record<string, unknown> => {
-  const metadata: Record<string, unknown> = {};
+  // Steps and CFG are recorded only where the request carries them, so a recall never shows a value the model ignored.
+  const metadata: Record<string, unknown> = {
+    cfg_scale: sampling.guidance,
+    steps: sampling.steps,
+    ...(sampling.strength === undefined ? {} : { strength: sampling.strength }),
+  };
   const imageSize = resolveExternalImageSize(settings, model);
 
   if (imageSize !== null) {
     metadata.image_size = imageSize;
   }
-  for (const key of getExternalProviderOptionKeys(model)) {
-    const value = settings[key];
 
-    if (value !== null) {
-      metadata[EXTERNAL_METADATA_KEYS[key]] = value;
-    }
-  }
-
-  return metadata;
+  return { ...metadata, ...getExternalOptionsMetadata(providerOptions) };
 };

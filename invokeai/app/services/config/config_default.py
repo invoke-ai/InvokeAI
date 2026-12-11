@@ -13,12 +13,23 @@ import shutil
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Optional, Union
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 import invokeai.configs as model_configs
+from invokeai.app.services.config.external_api_keys import (
+    LEGACY_CONFIG_FIELDS,
+    LEGACY_PROVIDER_IDS,
+    ApiKeysFile,
+    ExternalProviderCredentials,
+    legacy_field,
+    normalize_provider_id,
+    read_api_keys_file,
+    read_env_credentials,
+)
 from invokeai.app.services.files.files_common import DEFAULT_FILE_LIBRARY_MAX_BYTES, DEFAULT_FILE_UPLOAD_MAX_BYTES
 from invokeai.backend.model_hash.model_hash import HASHING_ALGORITHMS
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
@@ -42,18 +53,7 @@ CONFIG_SCHEMA_VERSION = "4.0.3"
 # Path prefixes owned by real routes/mounts. A `base_url` starting with one of these would collide
 # with routing and silently brick the server, so it is rejected during validation.
 RESERVED_BASE_URL_PREFIXES = {"api", "ws", "static", "docs", "redoc", "openapi.json", "locales", "assets"}
-EXTERNAL_PROVIDER_CONFIG_FIELDS = (
-    "external_alibabacloud_api_key",
-    "external_alibabacloud_base_url",
-    "external_atlascloud_api_key",
-    "external_atlascloud_base_url",
-    "external_gemini_api_key",
-    "external_gemini_base_url",
-    "external_openai_api_key",
-    "external_openai_base_url",
-    "external_seedream_api_key",
-    "external_seedream_base_url",
-)
+EXTERNAL_PROVIDER_CONFIG_FIELDS = LEGACY_CONFIG_FIELDS
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +175,9 @@ class InvokeAIAppConfig(BaseSettings):
         external_openai_base_url: Base URL override for OpenAI image generation.
         external_seedream_api_key: API key for Seedream image generation.
         external_seedream_base_url: Base URL override for Seedream image generation.
+        external_providers: Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.
+        external_models_catalog_url: Base URL of the online catalog of external models (an `index.json` and a `providers/` folder). `https://`, or `http://` for localhost.
+        external_models_check_on_startup: Check the online catalog for updates in the background when Invoke starts. Updates are only applied when an administrator asks for them.
         base_url: Public base path when running behind a reverse proxy under a sub-path, e.g. `/invoke`. Set only when the proxy PRESERVES the sub-path (the backend receives `/invoke/api/...`). Leave unset when the proxy strips the sub-path or when serving at the domain root.
         forwarded_allow_ips: Comma-separated list of IPs (or `*`) allowed to set X-Forwarded-* headers. Set to the reverse proxy's IP. Only used when `base_url` is set.
         http_compression_level: Compression level for gzipped HTTP API responses. 0 disables response compression entirely, 1 is fastest, 9 (the default) is smallest. Compression runs on the event loop and blocks the whole server while it works, and level 9 costs about 5.5x the time of level 1 for 0.4 percentage points of extra compression, so lowering this makes the app noticeably more responsive on large libraries. Set to 0 when a reverse proxy already compresses responses.
@@ -340,10 +343,38 @@ class InvokeAIAppConfig(BaseSettings):
     external_seedream_base_url: Optional[str] = Field(
         default=None, description="Base URL override for Seedream image generation."
     )
+    external_providers: dict[str, ExternalProviderCredentials] = Field(
+        default={},
+        description="Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.",
+    )
+    external_models_catalog_url: str = Field(
+        default="https://raw.githubusercontent.com/invoke-ai/external-models/main/",
+        description="Base URL of the online catalog of external models (an `index.json` and a `providers/` folder). `https://`, or `http://` for localhost.",
+    )
+    external_models_check_on_startup: bool = Field(
+        default=False,
+        description="Check the online catalog for updates in the background when Invoke starts. Updates are only applied when an administrator asks for them.",
+    )
 
     # fmt: on
 
     model_config = SettingsConfigDict(env_prefix="INVOKEAI_", env_ignore_empty=True)
+
+    @field_validator("external_models_catalog_url")
+    @classmethod
+    def validate_external_models_catalog_url(cls, v: str) -> str:
+        # A public catalog: no private-host exception, only the loopback hosts that tests and development use.
+        parts = urlsplit(v.strip())
+        try:
+            parts.port  # noqa: B018 - raises ValueError on a malformed port
+        except ValueError as exc:
+            raise ValueError("not a valid URL") from exc
+        loopback = parts.hostname in ("localhost", "127.0.0.1", "::1")
+        if parts.scheme != "https" and not (parts.scheme == "http" and loopback):
+            raise ValueError("must be an https:// URL (http:// only for localhost)")
+        if not parts.hostname or "@" in parts.netloc or parts.query or parts.fragment:
+            raise ValueError("must not contain credentials, a query or a fragment")
+        return v.strip().rstrip("/") + "/"
 
     @field_validator("generation_devices")
     @classmethod
@@ -505,6 +536,11 @@ class InvokeAIAppConfig(BaseSettings):
     def legacy_conf_path(self) -> Path:
         """Path to directory of legacy configuration files (e.g. v1-inference.yaml), resolved to an absolute path.."""
         return self._resolve(self.legacy_conf_dir)
+
+    @property
+    def external_models_path(self) -> Path:
+        """Path to the folder of external provider and model definitions (`<root>/external_models`)."""
+        return self._resolve(Path("external_models"))
 
     @property
     def models_path(self) -> Path:
@@ -720,34 +756,38 @@ def load_and_migrate_config(config_path: Path) -> DefaultInvokeAIAppConfig:
         raise RuntimeError(f"Failed to load config file {config_path}: {e}") from e
 
 
-def load_external_api_keys(api_keys_file_path: Path) -> dict[str, str]:
-    """Load external provider config (API keys and base URLs) from a dedicated YAML file."""
-    if not api_keys_file_path.exists():
-        return {}
+def apply_external_credentials(config: InvokeAIAppConfig, api_keys_file: ApiKeysFile, env_fields_set: set[str]) -> None:
+    """Settle every provider's credentials into `config.external_providers`, in this order of precedence:
 
-    with open(api_keys_file_path, "rt", encoding=locale.getpreferredencoding()) as file:
-        loaded_api_keys: Any = yaml.safe_load(file)
+    1. `INVOKEAI_EXTERNAL_PROVIDERS__<ID>__API_KEY` / `__BASE_URL`
+    2. `INVOKEAI_EXTERNAL_<P>_API_KEY` / `_BASE_URL` (earlier releases)
+    3. `api_keys.yaml`, `external_providers`
+    4. `api_keys.yaml`, the top-level `external_<p>_...` fields
+    5. `invokeai.yaml`, the `external_<p>_...` fields, then its `external_providers`
 
-    if loaded_api_keys is None:
-        return {}
-
-    if not isinstance(loaded_api_keys, dict):
-        raise RuntimeError(f"Failed to load api keys file {api_keys_file_path}: expected a mapping")
-
-    parsed_api_keys: dict[str, str] = {}
-    for field_name in EXTERNAL_PROVIDER_CONFIG_FIELDS:
-        value = loaded_api_keys.get(field_name)
-        if value is None:
-            continue
-        if not isinstance(value, str):
-            raise RuntimeError(
-                f"Failed to load api keys file {api_keys_file_path}: value for '{field_name}' must be a string"
+    The earlier-release fields of `config` hold layers 2, 4 and 5 already, merged in that order; its
+    `external_providers` is what `invokeai.yaml` set.
+    """
+    from_env = read_env_credentials()
+    from_file = {normalize_provider_id(provider_id): value for provider_id, value in api_keys_file.providers.items()}
+    from_yaml = {normalize_provider_id(provider_id): value for provider_id, value in config.external_providers.items()}
+    settled: dict[str, ExternalProviderCredentials] = {}
+    for provider_id in sorted({*LEGACY_PROVIDER_IDS, *from_env, *from_file, *from_yaml}):
+        values: dict[str, str | None] = {}
+        for kind in ("api_key", "base_url"):
+            old_field = legacy_field(provider_id, kind)
+            old = getattr(config, old_field) if old_field else None
+            old_from_env = old if old_field in env_fields_set else None
+            values[kind] = (
+                getattr(from_env.get(provider_id), kind, None)
+                or old_from_env
+                or getattr(from_file.get(provider_id), kind, None)
+                or old
+                or getattr(from_yaml.get(provider_id), kind, None)
             )
-        stripped_value = value.strip()
-        if stripped_value:
-            parsed_api_keys[field_name] = stripped_value
-
-    return parsed_api_keys
+        if values["api_key"] or values["base_url"]:
+            settled[provider_id] = ExternalProviderCredentials(**values)
+    config.external_providers = settled
 
 
 def ensure_fonts_dir(fonts_path: Path) -> None:
@@ -907,11 +947,11 @@ def get_config() -> InvokeAIAppConfig:
     ensure_fonts_dir(config.fonts_path)
     ensure_prompt_files_dir(config.prompt_files_path)
 
-    api_keys_from_file = load_external_api_keys(config.api_keys_file_path)
-    if api_keys_from_file:
-        # API keys file should take precedence over invokeai.yaml, but not over environment variables.
-        api_keys_to_apply = {key: value for key, value in api_keys_from_file.items() if key not in env_fields_set}
-        if api_keys_to_apply:
-            config.update_config(api_keys_to_apply, clobber=True)
+    # `api_keys.yaml` takes precedence over invokeai.yaml, but not over environment variables.
+    api_keys_file = read_api_keys_file(config.api_keys_file_path)
+    legacy_to_apply = {key: value for key, value in api_keys_file.legacy.items() if key not in env_fields_set}
+    if legacy_to_apply:
+        config.update_config(legacy_to_apply, clobber=True)
+    apply_external_credentials(config, api_keys_file, env_fields_set)
 
     return config

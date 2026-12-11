@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from pathlib import Path
@@ -9,6 +10,9 @@ from PIL import Image
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
+from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
+from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
+from invokeai.app.services.model_install.model_install_common import ExternalModelSource, ModelInstallJob
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalModelCapabilities,
@@ -16,6 +20,7 @@ from invokeai.backend.model_manager.configs.external_api import (
 )
 from invokeai.backend.model_manager.configs.textual_inversion import TI_File_SD1_Config
 from invokeai.backend.model_manager.taxonomy import ModelSourceType, ModelType
+from tests.fixtures.external_catalog import CATALOG
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -48,7 +53,7 @@ def test_model_manager_external_config_round_trip(
         key="external_test",
         name="External Test",
         provider_id="openai",
-        provider_model_id="gpt-image-1",
+        provider_model_id="gpt-image-2",
         capabilities=ExternalModelCapabilities(modes=["txt2img"]),
     )
     mm2_model_manager.store.add_model(config)
@@ -57,6 +62,7 @@ def test_model_manager_external_config_round_trip(
     services.model_manager = mm2_model_manager
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
 
     invoker = DummyInvoker(services)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
@@ -75,8 +81,16 @@ def test_model_manager_external_config_round_trip(
 
     assert get_response.status_code == 200
     model_payload = get_response.json()
-    assert model_payload["provider_model_id"] == "gpt-image-1"
+    assert model_payload["provider_model_id"] == "gpt-image-2"
     assert model_payload["cover_image"] == "https://example.com/models/external_test.png"
+    # The catalog's option declarations ride on the response; the stored record has none.
+    assert [(option["key"], option["type"], option["request_field"]) for option in model_payload["options"]] == [
+        ("quality", "enum", "quality"),
+        ("background", "enum", "background"),
+    ]
+    assert model_payload["options"][0]["values"] == ["auto", "high", "medium", "low"]
+    assert payload["models"][0]["options"] == model_payload["options"]
+    assert mm2_model_manager.store.get_model("external_test").options is None
 
 
 def test_model_manager_external_config_preserves_custom_panel_schema(
@@ -100,6 +114,7 @@ def test_model_manager_external_config_preserves_custom_panel_schema(
     services.model_manager = mm2_model_manager
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
 
     invoker = DummyInvoker(services)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
@@ -120,7 +135,7 @@ def test_model_manager_external_starter_model_applies_panel_schema_overrides(
         key="external_starter_schema",
         name="Starter Schema Test",
         provider_id="openai",
-        provider_model_id="gpt-image-1",
+        provider_model_id="gpt-image-2",
         capabilities=ExternalModelCapabilities(
             modes=["txt2img"],
             supports_reference_images=False,
@@ -132,6 +147,7 @@ def test_model_manager_external_starter_model_applies_panel_schema_overrides(
     services.model_manager = mm2_model_manager
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
 
     invoker = DummyInvoker(services)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
@@ -163,6 +179,7 @@ def test_model_manager_gemini_starter_model_applies_reference_and_resolution_ove
     services.model_manager = mm2_model_manager
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
 
     invoker = DummyInvoker(services)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
@@ -189,6 +206,61 @@ def test_model_manager_gemini_starter_model_applies_reference_and_resolution_ove
         "9:16",
         "16:9",
         "21:9",
+    ]
+
+
+def test_starter_models_list_the_external_models_of_the_services_catalog(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "openai.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "provider": {"id": "openai", "name": "OpenAI", "protocol": "openai_images", "base_url": "https://x"},
+                "models": [
+                    {
+                        "provider_model_id": name,
+                        "name": name,
+                        "description": "d",
+                        "capabilities": {"modes": ["txt2img"]},
+                    }
+                    for name in ("catalog-one", "catalog-two")
+                ],
+            }
+        )
+    )
+    mm2_model_manager.store.add_model(
+        ExternalApiModelConfig(
+            key="installed_catalog_one",
+            name="catalog-one",
+            provider_id="openai",
+            provider_model_id="catalog-one",
+            source="external://openai/catalog-one",
+            capabilities=ExternalModelCapabilities(modes=["txt2img"]),
+        )
+    )
+    services = type("Services", (), {})()
+    services.model_manager = mm2_model_manager
+    services.model_images = DummyModelImages()
+    services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService(
+        {}, logging.getLogger("test"), catalog=ExternalCatalog.load(tmp_path, logging.getLogger("test"), "7.1.0")
+    )
+    invoker = DummyInvoker(services)
+    monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(invoker))
+
+    response = client.get("/api/v2/models/starter_models")
+
+    assert response.status_code == 200
+    starters = response.json()["starter_models"]
+    external = [(m["source"], m["is_installed"]) for m in starters if m["source"].startswith("external://")]
+    assert external == [("external://openai/catalog-one", True), ("external://openai/catalog-two", False)]
+    # The catalog's models follow all local starters, contiguously.
+    assert [m["source"].startswith("external://") for m in starters] == [
+        *[False] * (len(starters) - 2),
+        True,
+        True,
     ]
 
 
@@ -1725,3 +1797,274 @@ def test_the_orphan_routes_scan_with_the_model_records(
     assert deleted.status_code == 200, deleted.text
     assert deleted.json() == {"deleted": ["unregistered"], "errors": {}}
     assert (models_path / "registered").exists() and not (models_path / "unregistered").exists()
+
+
+def test_overlaid_external_fields_are_never_written_to_the_record_store(mm2_model_manager: Any) -> None:
+    from invokeai.app.services.model_records import ModelRecordChanges
+    from invokeai.app.services.model_records.model_records_sql import _stored_json
+
+    overlaid = CATALOG.apply_to_config(
+        ExternalApiModelConfig(
+            key="external_overlaid",
+            name="Overlaid",
+            provider_id="seedream",
+            provider_model_id="seedream-5-0-260128",
+            capabilities=ExternalModelCapabilities(modes=["txt2img"]),
+        )
+    )
+    assert overlaid.options and overlaid.capabilities.max_total_images == 15
+
+    mm2_model_manager.store.add_model(overlaid)
+    stored = mm2_model_manager.store.get_model("external_overlaid")
+    assert isinstance(stored, ExternalApiModelConfig)
+    assert stored.options is None
+
+    mm2_model_manager.store.update_model("external_overlaid", ModelRecordChanges(name="Renamed"))
+    updated = mm2_model_manager.store.get_model("external_overlaid")
+    assert isinstance(updated, ExternalApiModelConfig)
+    assert updated.options is None
+    assert updated.name == "Renamed"
+
+    # An older Invoke rejects unknown keys in a stored record, so neither the overlay nor an unset limit is written.
+    document = json.loads(_stored_json(overlaid))
+    assert "options" not in document
+    assert "max_total_images" not in document["capabilities"]
+    assert stored.capabilities.max_total_images is None
+    assert updated.capabilities.max_total_images is None
+
+
+def test_fields_an_older_invoke_rejects_are_never_stored_for_an_external_record() -> None:
+    from invokeai.app.services.model_records.model_records_sql import _stored_json
+    from invokeai.backend.model_manager.configs.external_api import (
+        ExternalApiModelDefaultSettings,
+        ExternalModelPanelControl,
+        ExternalModelPanelSchema,
+    )
+
+    config = ExternalApiModelConfig(
+        key="external_new_fields",
+        name="New fields",
+        provider_id="atlascloud",
+        provider_model_id="black-forest-labs/flux-dev",
+        capabilities=ExternalModelCapabilities(modes=["txt2img"], supports_strength=True, min_input_images=1),
+        default_settings=ExternalApiModelDefaultSettings(width=512, steps=28, guidance=3.5, strength=0.5),
+        panel_schema=ExternalModelPanelSchema(
+            prompts=[ExternalModelPanelControl(name="reference_images")],
+            generation=[
+                ExternalModelPanelControl(name="steps", number_input_min=1),
+                ExternalModelPanelControl(name="seed"),
+                ExternalModelPanelControl(name="strength"),
+            ],
+        ),
+    )
+
+    document = json.loads(_stored_json(config))
+
+    # Parse the stored parts with models shaped like 7.0's: the current ones minus the fields added since, strict.
+    from pydantic import ConfigDict, create_model
+
+    def as_in_7_0(model: Any, added: set[str]) -> Any:
+        fields = {name: (field.annotation, field) for name, field in model.model_fields.items() if name not in added}
+        return create_model("Old" + model.__name__, __config__=ConfigDict(extra="forbid"), **fields)
+
+    as_in_7_0(ExternalModelCapabilities, {"supports_strength", "min_input_images"}).model_validate(
+        document["capabilities"]
+    )
+    as_in_7_0(ExternalApiModelDefaultSettings, {"steps", "guidance", "strength"}).model_validate(
+        document["default_settings"]
+    )
+    old_names = {"reference_images", "dimensions", "seed"}
+    assert {c["name"] for section in document["panel_schema"].values() for c in section} <= old_names
+    assert not {"supports_strength", "min_input_images"} & set(document["capabilities"])
+    assert document["default_settings"] == {"width": 512, "height": None, "num_images": None}
+    assert [c["name"] for c in document["panel_schema"]["generation"]] == ["seed"]
+    assert [c["name"] for c in document["panel_schema"]["prompts"]] == ["reference_images"]
+
+
+def _external_services(mm2_model_manager: Any, mm2_app_config: Any) -> Any:
+    services = type("Services", (), {})()
+    services.model_manager = mm2_model_manager
+    services.model_images = DummyModelImages()
+    services.configuration = mm2_app_config
+    services.logger = logging.getLogger("test")
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
+    return services
+
+
+def _patch_invoker(monkeypatch: Any, services: Any) -> None:
+    invoker = DummyInvoker(services)
+    monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(invoker))
+
+
+def _installed_external(key: str, provider_id: str, model_id: str, source: str = "") -> ExternalApiModelConfig:
+    return ExternalApiModelConfig(
+        key=key,
+        name=key,
+        provider_id=provider_id,
+        provider_model_id=model_id,
+        source=source,
+        capabilities=ExternalModelCapabilities(modes=["txt2img"]),
+    )
+
+
+def test_deleting_an_external_model_remembers_its_source(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(_installed_external("ext_a", "openai", "gpt-image-2"))
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    _patch_invoker(monkeypatch, services)
+
+    response = client.delete("/api/v2/models/i/ext_a")
+
+    assert response.status_code == 204
+    assert services.external_generation.dismissals.sources() == {"external://openai/gpt-image-2"}
+
+
+def test_deleting_an_external_model_with_another_source_remembers_both(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(
+        _installed_external("ext_b", "openai", "gpt-image-2", source="external://openai/my-alias")
+    )
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    _patch_invoker(monkeypatch, services)
+
+    response = client.post("/api/v2/models/i/bulk_delete", json={"keys": ["ext_b"]})
+
+    assert response.json() == {"deleted": ["ext_b"], "failed": []}
+    assert services.external_generation.dismissals.sources() == {
+        "external://openai/gpt-image-2",
+        "external://openai/my-alias",
+    }
+
+
+def test_deleting_another_kind_of_model_remembers_nothing(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(
+        TI_File_SD1_Config(
+            key="ti_a",
+            path="ti.safetensors",
+            name="ti",
+            hash="abc",
+            file_size=1,
+            source="ti.safetensors",
+            source_type=ModelSourceType.Path,
+        )
+    )
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    _patch_invoker(monkeypatch, services)
+
+    assert client.delete("/api/v2/models/i/ti_a").status_code == 204
+    assert services.external_generation.dismissals.sources() == frozenset()
+
+
+def test_installing_an_external_model_takes_it_off_the_deleted_list(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    services.external_generation.dismissals.add(
+        {"external://openai/gpt-image-2.5-flare", "external://openai/gpt-image-2"}
+    )
+    queued: list[str] = []
+
+    def heuristic_import(source: str, **_: Any) -> ModelInstallJob:
+        queued.append(source)
+        return ModelInstallJob(
+            id=1,
+            source=ExternalModelSource(provider_id="openai", provider_model_id="gpt-image-2.5-flare"),
+            local_path=Path("."),
+        )
+
+    monkeypatch.setattr(mm2_model_manager.install, "heuristic_import", heuristic_import)
+    _patch_invoker(monkeypatch, services)
+
+    client.post("/api/v2/models/install", params={"source": "external://openai/gpt-image-2.5-flare"}, json={})
+
+    assert queued == ["external://openai/gpt-image-2.5-flare"]
+    assert services.external_generation.dismissals.sources() == {"external://openai/gpt-image-2"}
+
+
+def test_an_installed_external_model_counts_as_the_starter_with_its_ids_whatever_its_source(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(
+        _installed_external("ext_c", "openai", "gpt-image-2", source="external://openai/my-alias")
+    )
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    _patch_invoker(monkeypatch, services)
+
+    starters = client.get("/api/v2/models/starter_models").json()["starter_models"]
+
+    installed = {m["source"]: m["is_installed"] for m in starters if m["source"].startswith("external://openai/")}
+    assert installed["external://openai/gpt-image-2"] is True
+    assert installed["external://openai/gpt-image-2.5-flare"] is False
+
+
+def test_an_installed_external_model_whose_definition_is_gone_is_returned_marked_and_locked(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(_installed_external("ext_d", "openai", "retired-model"))
+    mm2_model_manager.store.add_model(_installed_external("ext_e", "openai", "gpt-image-2"))
+    _patch_invoker(monkeypatch, _external_services(mm2_model_manager, mm2_app_config))
+
+    gone = client.get("/api/v2/models/i/ext_d").json()
+    present = client.get("/api/v2/models/i/ext_e").json()
+
+    assert (gone["definition_missing"], gone["definition_error"]) == (True, None)
+    assert (present["definition_missing"], present["overridden_by"], present["locked_version"]) == (False, None, None)
+
+
+def test_the_status_of_a_definition_is_never_stored(mm2_model_manager: Any) -> None:
+    record = _installed_external("ext_f", "openai", "retired-model").model_copy(
+        update={"definition_missing": True, "definition_error": "x", "overridden_by": "y", "locked_version": "9.0.0"}
+    )
+    mm2_model_manager.store.add_model(record)
+
+    stored = mm2_model_manager.store.get_model("ext_f")
+
+    assert isinstance(stored, ExternalApiModelConfig)
+    assert (stored.definition_missing, stored.definition_error, stored.overridden_by, stored.locked_version) == (
+        False,
+        None,
+        None,
+        None,
+    )
+
+
+def test_a_failed_delete_does_not_leave_the_model_remembered_as_deleted(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(_installed_external("ext_g", "openai", "gpt-image-2"))
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    services.external_generation.dismissals.add({"external://openai/other"})
+    seen_during_delete: list[frozenset[str]] = []
+
+    def failing_delete(key: str) -> None:
+        seen_during_delete.append(services.external_generation.dismissals.sources())
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(mm2_model_manager.install, "delete", failing_delete)
+    _patch_invoker(monkeypatch, services)
+
+    response = client.post("/api/v2/models/i/bulk_delete", json={"keys": ["ext_g"]})
+
+    assert response.json()["failed"][0]["key"] == "ext_g"
+    # The dismissal was recorded before the delete, and taken back when it failed; older entries stay.
+    assert seen_during_delete == [frozenset({"external://openai/other", "external://openai/gpt-image-2"})]
+    assert services.external_generation.dismissals.sources() == {"external://openai/other"}
+
+
+def test_an_external_starter_is_never_installed_by_its_name(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    other = _installed_external("ext_h", "gemini-vertex", "nano-banana")
+    other = other.model_copy(update={"name": "GPT Image 1"})
+    mm2_model_manager.store.add_model(other)
+    _patch_invoker(monkeypatch, _external_services(mm2_model_manager, mm2_app_config))
+
+    starters = client.get("/api/v2/models/starter_models").json()["starter_models"]
+
+    installed = {m["source"]: m["is_installed"] for m in starters if m["source"].startswith("external://openai/")}
+    assert installed["external://openai/gpt-image-2"] is False

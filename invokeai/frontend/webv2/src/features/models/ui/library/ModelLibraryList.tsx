@@ -12,7 +12,13 @@ import {
 import { getModelTypeLabel } from '@features/models/core/taxonomy';
 import { getModelImageUrl } from '@features/models/data/api';
 import { useModelsSelector } from '@features/models/data/modelsStore';
-import { MissingFileBadge, ModelBaseBadge, ModelFormatBadge } from '@features/models/ui/detail/ModelBadges';
+import {
+  getExternalLockLabel,
+  LockedModelBadge,
+  MissingFileBadge,
+  ModelBaseBadge,
+  ModelFormatBadge,
+} from '@features/models/ui/detail/ModelBadges';
 import { useModelHasUnsavedChanges } from '@features/models/ui/modelDraftsStore';
 import { getLibraryScrollOffset, openModelManagerTab, saveLibraryScrollOffset } from '@features/models/ui/uiStore';
 import { formatBytes } from '@platform/i18n/languages';
@@ -118,6 +124,7 @@ export const ModelLibraryList = ({
         imageVersion={coverImageVersions[model.key]}
         isMenuOpen={contextMenuTarget?.rowKey === rowKey}
         isMissing={missingModelKeys.has(model.key)}
+        lockLabel={getExternalLockLabel(model, t)}
         isSelected={selectedKeys.has(model.key)}
         modelKey={model.key}
         name={model.name}
@@ -173,6 +180,8 @@ interface ModelRowProps extends ListRowProps {
   isMenuOpen: boolean;
   isMissing: boolean;
   isSelected: boolean;
+  /** Why a hosted model cannot generate; null when it can. */
+  lockLabel: string | null;
   modelKey: string;
   name: string;
   /** Role rows repeat a model under another section; the name says which one, since sections are not announced. */
@@ -191,6 +200,7 @@ const ModelRow = memo(function ModelRow({
   imageVersion,
   isMissing,
   isSelected,
+  lockLabel,
   modelKey,
   name,
   pressLabel,
@@ -218,6 +228,7 @@ const ModelRow = memo(function ModelRow({
           <ModelBaseBadge base={base} />
           <ModelFormatBadge format={format} />
           {isMissing ? <MissingFileBadge /> : null}
+          {lockLabel ? <LockedModelBadge label={lockLabel} /> : null}
         </HStack>
       }
       isChecked={isSelected}

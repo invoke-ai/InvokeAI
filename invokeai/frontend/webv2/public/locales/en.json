@@ -1478,6 +1478,7 @@
     "base": "Base",
     "baseArchitecture": "Base Architecture",
     "baseUrlFor": "{{title}} base URL",
+    "baseUrlRequired": "Base URL of your endpoint (required)",
     "bulkDeleteBody_one": "Delete {{count}} selected model? Database records are removed, and files inside the Invoke models directory are deleted.",
     "bulkDeleteBody_other": "Delete {{count}} selected models? Database records are removed, and files inside the Invoke models directory are deleted.",
     "bulkDeleteConfirm_one": "Delete {{count}} Model",
@@ -1659,8 +1660,10 @@
     "invalidPathFormat": "Must be an absolute path.",
     "invalidTriggerPhrase": "Invalid trigger phrase.",
     "keyStatus": {
+      "baseUrlMissing": "Base URL not set",
       "configured": "Configured",
       "invalid": "Invalid",
+      "notNeeded": "No key needed",
       "saved": "Saved",
       "unknown": "Not set",
       "valid": "Valid"
@@ -1767,6 +1770,76 @@
     "providerIdHelp": "Every registered provider, configured or not, plus this record's saved provider. Configure the provider's API key before generating.",
     "providerModelId": "Provider Model ID",
     "providerModelIdHelp": "The model name the provider expects in requests.",
+    "externalCatalog": {
+      "title": "External models catalog",
+      "checkedAt": "Last checked {{time}}",
+      "neverChecked": "Not checked online yet",
+      "check": "Check for updates",
+      "updateAll": "Update all",
+      "onlineError": "The online catalog could not be checked.",
+      "folderUnusable": "The external models folder cannot be used. Invoke runs the shipped catalog read-only.",
+      "errorsIntro": "These files could not be loaded completely. The rest of the folder still works.",
+      "requiresVersion": "Requires Invoke {{version}} or newer",
+      "actionFor": "{{action}} {{file}}",
+      "updateDone_one": "Updated {{count}} file",
+      "updateDone_other": "Updated {{count}} files",
+      "status": {
+        "current": "Up to date",
+        "update_available": "Update available",
+        "modified": "Modified",
+        "modified_update_available": "Modified, update available",
+        "needs_newer_invoke": "Needs a newer Invoke",
+        "new": "New",
+        "removed": "Removed",
+        "removed_online": "No longer online",
+        "broken": "Broken",
+        "own": "Own file"
+      },
+      "actions": {
+        "update": "Update",
+        "add": "Add",
+        "overwrite": "Overwrite with update",
+        "restore": "Restore",
+        "remove": "Remove"
+      },
+      "confirm": {
+        "overwriteTitle": "Overwrite {{file}}?",
+        "restoreTitle": "Restore {{file}}?",
+        "restoreBody": "{{file}} is replaced with its official version, from Invoke or the online catalog. Your edits to this file are lost.",
+        "removeTitle": "Remove {{file}}?",
+        "removeBody": "{{file}} is deleted from the external models folder. The online catalog no longer lists it, and its models stop working.",
+        "overwriteBodyBundled": "{{file}} is replaced with the version from this Invoke release. Your edits to this file are lost.",
+        "overwriteBodyOnline": "{{file}} is replaced with the version from the online catalog. Your edits to this file are lost.",
+        "removeBodyEdited": "{{file}} is no longer in the online catalog. Remove keeps it as your own file: it stays in the external models folder and is never updated again."
+      },
+      "checkFailed": "Could not check for updates",
+      "updateAllFailed": "Could not update the files",
+      "fileActionFailed": {
+        "update": "Could not update {{file}}",
+        "add": "Could not add {{file}}",
+        "overwrite": "Could not overwrite {{file}}",
+        "restore": "Could not restore {{file}}",
+        "remove": "Could not remove {{file}}"
+      },
+      "revision": "rev {{local}}",
+      "revisionChange": "rev {{local}} → {{online}}",
+      "checkFailedAt": "Last check failed {{time}}",
+      "skipped": "{{file}} was not changed",
+      "updateFailed": "Could not update {{file}}",
+      "source": {
+        "bundled": "from this Invoke release",
+        "online": "from the online catalog"
+      },
+      "onlineNote": "The check succeeded, with a note."
+    },
+    "externalLock": {
+      "definitionMissing": "Definition missing",
+      "definitionMissingDetail": "Definition missing: no loaded catalog file defines this model, so it cannot generate. Check the external models folder for errors.",
+      "definitionMissingWithError": "Definition missing: the file that defines this model failed to load. {{error}}",
+      "overriddenBy": "Overridden by {{file}}",
+      "requiresVersion": "Needs Invoke {{version}}",
+      "requiresVersionDetail": "Requires Invoke {{version}} or newer. It cannot generate until you update."
+    },
     "externalProvider": "External Provider",
     "externalProviderHelp": "Where requests for this model go, what the provider accepts, and the size and count it is asked for by default.",
     "saveExternalSettings": "Save Provider Settings",
@@ -2222,6 +2295,7 @@
     },
     "classificationDescriptions": {
       "beta": "This node is in beta. Until it is stable, app updates may change it in breaking ways.",
+      "deprecated": "This node is deprecated and kept so saved workflows still run. It is hidden from the node picker; use its replacement in new workflows.",
       "internal": "This node is used internally by Invoke. App updates may change it in breaking ways or remove it.",
       "prototype": "This node is a prototype. App updates may change it in breaking ways or remove it.",
       "special": "This node gets special handling in the app. For example, batch nodes queue several graphs from one workflow."
@@ -3706,40 +3780,7 @@
       "providerSizeCustom": "Custom",
       "providerOptions": {
         "title": "Provider options",
-        "providerDefault": "Provider default",
-        "openaiQuality": "Quality",
-        "openaiQualityHelp": "Higher quality costs more and takes longer.",
-        "openaiQualityOptions": {
-          "auto": "Auto",
-          "high": "High",
-          "medium": "Medium",
-          "low": "Low"
-        },
-        "openaiBackground": "Background",
-        "openaiBackgroundHelp": "Transparent keeps an alpha channel in the PNG output.",
-        "openaiBackgroundOptions": {
-          "auto": "Auto",
-          "transparent": "Transparent",
-          "opaque": "Opaque"
-        },
-        "openaiInputFidelity": "Input fidelity",
-        "openaiInputFidelityHelp": "How closely edits and reference images are preserved.",
-        "openaiInputFidelityOptions": {
-          "low": "Low",
-          "high": "High"
-        },
-        "geminiTemperature": "Temperature",
-        "geminiTemperatureHelp": "Sampling temperature from 0 to 2; the provider default is 1.",
-        "geminiThinkingLevel": "Thinking level",
-        "geminiThinkingLevelHelp": "How much the model reasons about the prompt before rendering.",
-        "geminiThinkingLevelOptions": {
-          "minimal": "Minimal",
-          "high": "High"
-        },
-        "seedreamWatermark": "Watermark",
-        "seedreamWatermarkHelp": "Adds the provider's small watermark to the output.",
-        "seedreamOptimizePrompt": "Optimize prompt",
-        "seedreamOptimizePromptHelp": "Lets the provider rewrite the prompt before generating. Turn off to keep the exact wording."
+        "providerDefault": "Provider default"
       },
       "refiner": "Refiner",
       "refinerModel": "Refiner model",
@@ -3839,6 +3880,7 @@
         "referenceImages_one": "{{count}} reference image",
         "referenceImages_other": "{{count}} reference images",
         "seamless": "Seamless tiling",
+        "steps": "Steps",
         "t5EncoderModel": "T5 encoder",
         "vae": "VAE",
         "vaePrecision": "VAE precision",

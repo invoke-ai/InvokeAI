@@ -31,7 +31,7 @@ import { captureInvocationRuntimeInputs } from './invocationPreparation';
 import { getActiveProjectWorkflow } from './projectWorkflows';
 import { getEffectiveProjectSettings, PROJECT_SETTINGS_OWNER } from './settings/projectSettings';
 import { readCanvasCompositingSettings } from './widgets/canvas/invoke/canvasCompositing';
-import { readCanvasDenoisingStrength } from './widgets/canvas/invoke/canvasStrength';
+import { getCanvasStrengthDefault, readCanvasDenoisingStrength } from './widgets/canvas/invoke/canvasStrength';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from './widgetState';
 
 /** Locale keys with their English, which notices keep for a language without them (`resolveNotificationText`). */
@@ -354,7 +354,10 @@ const dispatchResolvedInvocation = async (
       projectId: project.id,
       canvasValues,
       projectSettings: getEffectiveProjectSettings(project.settings, scopedDefaults[PROJECT_SETTINGS_OWNER]),
-      strength: readCanvasDenoisingStrength(canvasValues),
+      strength: readCanvasDenoisingStrength(
+        canvasValues,
+        getCanvasStrengthDefault(getProjectWidgetValues(project, 'generate'))
+      ),
     });
     return;
   }

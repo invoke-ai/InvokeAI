@@ -327,7 +327,12 @@ describe('Canvas hosted-provider preflight', () => {
       name: 'Seedream',
       provider_id: 'seedream',
       provider_model_id: 'seedream-4-5-251128',
-      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true, max_reference_images: 14 },
+      capabilities: {
+        modes: ['txt2img', 'img2img'],
+        supports_reference_images: true,
+        max_reference_images: 14,
+        max_total_images: 15,
+      },
     } as unknown as GenerationModelCatalogItem;
     stableGroups.models.catalog = [model];
     await settle(() =>

@@ -26,6 +26,15 @@ class AppSettingsService:
         """
         return self._queries.app_settings.get(key)
 
+    def set(self, key: str, value: str) -> None:
+        """Set a setting value, replacing the one the key has.
+
+        Args:
+            key: The setting key
+            value: The new value
+        """
+        self._queries.app_settings.set(key, value)
+
     def get_jwt_secret(self) -> str:
         """Get the JWT secret key from the database.
 

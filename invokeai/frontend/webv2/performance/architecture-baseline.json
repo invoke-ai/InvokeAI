@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 830633,
+        "brotliBytes": 829928,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 829454,
+        "gzipBytes": 828920,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2151060,
+        "initialRawBytes": 2150210,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 119381,
+        "ownedRawBytes": 118831,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1311134,
+        "brotliBytes": 1313579,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1303711,
+        "gzipBytes": 1305852,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3635367,
+        "initialRawBytes": 3637045,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 178889,
+        "ownedRawBytes": 181860,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -587,6 +587,7 @@
           "source:src/features/generation/core/conditioningRebalance.ts",
           "source:src/features/generation/core/dimensionLimits.ts",
           "source:src/features/generation/core/dynamicPrompts.ts",
+          "source:src/features/generation/core/externalOptions.ts",
           "source:src/features/generation/core/externalProvider.ts",
           "source:src/features/generation/core/generationIssues.ts",
           "source:src/features/generation/core/graph.ts",
@@ -749,8 +750,10 @@
           "source:src/features/workflow/core/callSavedWorkflow.ts",
           "source:src/features/workflow/core/connectors.ts",
           "source:src/features/workflow/core/document.ts",
+          "source:src/features/workflow/core/externalImageOptions.ts",
           "source:src/features/workflow/core/fields.ts",
           "source:src/features/workflow/core/forLoops.ts",
+          "source:src/features/workflow/core/formElements.ts",
           "source:src/features/workflow/core/formFieldSettings.ts",
           "source:src/features/workflow/core/graphIndex.ts",
           "source:src/features/workflow/core/readinessIssues.ts",
@@ -1199,7 +1202,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-11-26",
+  "capturedAt": "2026-12-09",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

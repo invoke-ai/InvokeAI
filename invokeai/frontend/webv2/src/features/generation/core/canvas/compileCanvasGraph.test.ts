@@ -1,11 +1,13 @@
 import type { BackendGraphContract } from '@features/generation/core/contracts';
 import type {
   ComponentModelConfig,
+  ExternalModelCapabilities,
   GenerateModelConfig,
   GenerateSettings,
   MainModelConfig,
 } from '@features/generation/core/types';
 
+import { GPT_IMAGE_OPTIONS } from '@features/generation/core/externalOptions.testing';
 import { getPidDecoderBaseForMainBase } from '@features/generation/core/pid';
 import { isPidDecodeNodeType } from '@features/generation/core/pidGraph';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
@@ -338,16 +340,26 @@ describe('compileCanvasGraph', () => {
     const gptImage: GenerateModelConfig = {
       ...editModel,
       capabilities: {
-        allowed_aspect_ratios: ['1:1', '3:2', '2:3'],
+        allowed_aspect_ratios: ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '2:1', '1:2'],
         aspect_ratio_sizes: {
           '1:1': { height: 1024, width: 1024 },
           '3:2': { height: 1024, width: 1536 },
           '2:3': { height: 1536, width: 1024 },
+          '4:3': { height: 960, width: 1280 },
+          '3:4': { height: 1280, width: 960 },
+          '16:9': { height: 1008, width: 1792 },
+          '9:16': { height: 1792, width: 1008 },
+          '2:1': { height: 1024, width: 2048 },
+          '1:2': { height: 2048, width: 1024 },
         },
-        modes: ['txt2img', 'img2img'],
+        mask_format: 'alpha' as const,
+        max_reference_images: 16,
+        modes: ['txt2img', 'img2img', 'inpaint'],
+        supports_reference_images: true,
         supports_seed: true,
       },
-      provider_model_id: 'gpt-image-1',
+      options: GPT_IMAGE_OPTIONS,
+      provider_model_id: 'gpt-image-2',
     };
 
     it('writes hosted canvas graphs for backend invocation contract validation', async () => {
@@ -357,6 +369,13 @@ describe('compileCanvasGraph', () => {
       try {
         for (const mode of ['txt2img', 'img2img'] as const) {
           graphs[mode] = compile({ ...gptImage, hash: 'blake3:external' }, mode, { bbox: smallBbox }).backendGraph;
+        }
+        for (const mode of ['inpaint', 'outpaint'] as const) {
+          graphs[mode] = compile({ ...gptImage, hash: 'blake3:external' }, mode, {
+            bbox: smallBbox,
+            compositeImageName: 'bbox.png',
+            maskImageName: mode === 'inpaint' ? 'mask.png' : null,
+          }).backendGraph;
         }
       } finally {
         clock.mockRestore();
@@ -386,7 +405,7 @@ describe('compileCanvasGraph', () => {
         height: 512,
         is_intermediate: true,
         mode: 'txt2img',
-        type: 'openai_image_generation',
+        type: 'external_image_generation',
         width: 640,
       });
       expect(output).not.toHaveProperty('init_image');
@@ -422,20 +441,20 @@ describe('compileCanvasGraph', () => {
     it('asks a fixed-size provider for its nearest-ratio size and center-crops a text-to-image result to the bbox', () => {
       const { backendGraph } = compile(gptImage, 'txt2img', { bbox: smallBbox, compositeImageName: null });
 
-      // 640×512 is nearest 3:2 among the table's ratios; the provider receives that exact entry.
-      expect(backendGraph.nodes.canvas_processing_output).toMatchObject({ height: 1024, width: 1536 });
-      // 1536×1024 scaled to cover 640×512 is 768×512, then 64 px come off each side.
+      // 640×512 is nearest 4:3 among the table's ratios; the provider receives that exact entry.
+      expect(backendGraph.nodes.canvas_processing_output).toMatchObject({ height: 960, width: 1280 });
+      // 1280×960 scaled to cover 640×512 is 683×512, then 21 px come off the left.
       expect(backendGraph.nodes.canvas_provider_cover).toMatchObject({
         height: 512,
         is_intermediate: true,
         type: 'img_resize',
-        width: 768,
+        width: 683,
       });
       expect(backendGraph.nodes.canvas_output).toMatchObject({
         height: 512,
         type: 'img_crop',
         width: 640,
-        x: 64,
+        x: 21,
         y: 0,
       });
       expect(getEdge(backendGraph, 'canvas_provider_cover', 'image')?.source).toEqual({
@@ -471,13 +490,136 @@ describe('compileCanvasGraph', () => {
       expect(backendGraph.nodes.create_gradient_mask).toBeUndefined();
     });
 
-    it('rejects provider inpaint until Canvas mask semantics and compositing are supported', () => {
-      expect(() =>
-        compile(editModel, 'inpaint', {
+    it.each([
+      ['inpaint', 'does not support inpainting on the canvas. Remove or disable the inpaint mask.'],
+      ['outpaint', 'does not support outpainting on the canvas.'],
+    ] as const)('refuses %s for a model without the inpaint mode', (mode, reason) => {
+      const noMask: GenerateModelConfig = { ...gptImage, capabilities: { modes: ['txt2img', 'img2img'] } };
+
+      expect(() => compile(noMask, mode, { compositeImageName: 'bbox.png', maskImageName: 'mask.png' })).toThrow(
+        `OpenAI Image ${reason}`
+      );
+    });
+
+    describe('inpaint-capable model', () => {
+      const capabilities: ExternalModelCapabilities = {
+        mask_format: 'alpha',
+        modes: ['txt2img', 'img2img', 'inpaint'],
+        supports_strength: true,
+      };
+      const inpaintModel: GenerateModelConfig = {
+        ...editModel,
+        capabilities,
+        panel_schema: { generation: [{ name: 'strength', number_input_max: 0.9, number_input_min: 0.1 }] },
+      };
+
+      it('binarizes the Canvas mask once, so a denoise-limited gray mask regenerates for the provider and the paste-back alike', () => {
+        const { backendGraph } = compile(inpaintModel, 'inpaint', {
+          bbox: smallBbox,
+          compositeImageName: 'bbox.png',
+          maskImageName: 'gray-mask.png',
+        });
+
+        // Anything below white regenerates, as FLUX Fill reads the same mask.
+        expect(backendGraph.nodes.external_mask_tensor).toMatchObject({
+          cutoff: 255,
+          image: { image_name: 'gray-mask.png' },
+          type: 'image_mask_to_tensor',
+        });
+        expect(getEdge(backendGraph, 'external_keep_tensor', 'mask')?.source.node_id).toBe('external_mask_tensor');
+        expect(getEdge(backendGraph, 'external_keep_mask', 'mask')?.source.node_id).toBe('external_keep_tensor');
+        expect(getEdge(backendGraph, 'canvas_processing_output', 'mask_image')?.source.node_id).toBe(
+          'external_keep_mask'
+        );
+        expect(getEdge(backendGraph, 'expand_mask', 'mask')?.source.node_id).toBe('external_keep_mask');
+        expect(backendGraph.nodes.canvas_processing_output).not.toHaveProperty('mask_image');
+      });
+
+      it('sends the binary mask and pastes the result back through the faded mask', () => {
+        const { backendGraph, mode } = compile(inpaintModel, 'inpaint', {
+          bbox: smallBbox,
           compositeImageName: 'bbox.png',
           maskImageName: 'mask.png',
-        })
-      ).toThrow('OpenAI Image does not support inpainting on the canvas yet. Remove or disable the inpaint mask.');
+          strength: 0.5,
+        });
+
+        expect(mode).toBe('inpaint');
+        expect(backendGraph.nodes.canvas_processing_output).toMatchObject({
+          init_image: { image_name: 'bbox.png' },
+          mode: 'inpaint',
+          strength: 0.5,
+          type: 'external_image_generation',
+        });
+        expect(backendGraph.nodes.infill).toBeUndefined();
+        expect(getEdge(backendGraph, 'canvas_processing_output', 'mask_image')?.source.node_id).toBe(
+          'external_keep_mask'
+        );
+        expect(backendGraph.nodes.external_mask_tensor).toMatchObject({ image: { image_name: 'mask.png' } });
+        expect(backendGraph.nodes.canvas_output).toMatchObject({
+          layer_base: { image_name: 'bbox.png' },
+          type: 'invokeai_img_blend',
+        });
+        // The provider result is restored to the bbox before it is blended over the composite.
+        expect(getEdge(backendGraph, 'canvas_output', 'layer_upper')?.source.node_id).toBe('canvas_l2i');
+        expect(getEdge(backendGraph, 'canvas_output', 'mask')?.source.node_id).toBe('expand_mask');
+        expect(getEdge(backendGraph, 'canvas_output', 'metadata')?.source.node_id).toBe('canvas_provider_metadata');
+        expect(backendGraph.nodes.canvas_l2i).toMatchObject({ height: 512, type: 'img_resize', width: 640 });
+      });
+
+      it('refuses a canvas strength of 0 for a model that takes a strength, as local image-to-image does', () => {
+        expect(() => compile(inpaintModel, 'img2img', { compositeImageName: 'bbox.png', strength: 0 })).toThrow(
+          'Canvas denoising strength must be greater than 0 and at most 1.'
+        );
+        // A model without strength ignores it.
+        expect(() =>
+          compile({ ...inpaintModel, capabilities: { ...capabilities, supports_strength: false } }, 'img2img', {
+            compositeImageName: 'bbox.png',
+            strength: 0,
+          })
+        ).not.toThrow();
+      });
+
+      it('clamps the canvas strength to the range the model declares', () => {
+        const { backendGraph } = compile(inpaintModel, 'img2img', { compositeImageName: 'bbox.png', strength: 1 });
+
+        expect(backendGraph.nodes.canvas_processing_output).toMatchObject({ mode: 'img2img', strength: 0.9 });
+        expect(getNodeByType(backendGraph, 'core_metadata')).toMatchObject({ strength: 0.9 });
+      });
+
+      it('outpaints from the alpha mask, filling transparent areas with the infill method before the request', () => {
+        const fixedSize: GenerateModelConfig = {
+          ...inpaintModel,
+          capabilities: { ...capabilities, aspect_ratio_sizes: { '3:2': { height: 1024, width: 1536 } } },
+        };
+        const { backendGraph, mode } = compile(fixedSize, 'outpaint', {
+          bbox: smallBbox,
+          compositeImageName: 'bbox.png',
+          maskImageName: null,
+          scaling: { height: null, method: 'auto', width: null },
+        });
+        const provider = backendGraph.nodes.canvas_processing_output;
+
+        expect(mode).toBe('outpaint');
+        expect(provider).toMatchObject({ mode: 'inpaint', type: 'external_image_generation' });
+        expect(provider).not.toHaveProperty('init_image');
+        expect(backendGraph.nodes.infill).toMatchObject({ image: { image_name: 'bbox.png' } });
+        expect(backendGraph.nodes.image_alpha_to_mask).toMatchObject({ image: { image_name: 'bbox.png' } });
+        // Both inputs reach the provider at its request size, which differs from the bbox here.
+        expect(getEdge(backendGraph, 'canvas_resize_image_to_request', 'image')?.source.node_id).toBe('infill');
+        expect(getEdge(backendGraph, 'external_mask_tensor', 'image')?.source.node_id).toBe('image_alpha_to_mask');
+        expect(getEdge(backendGraph, 'canvas_resize_mask_to_request', 'image')?.source.node_id).toBe(
+          'external_keep_mask'
+        );
+        expect(getEdge(backendGraph, 'canvas_processing_output', 'init_image')?.source.node_id).toBe(
+          'canvas_resize_image_to_request'
+        );
+        expect(getEdge(backendGraph, 'canvas_processing_output', 'mask_image')?.source.node_id).toBe(
+          'canvas_resize_mask_to_request'
+        );
+        // The paste-back reads the unscaled binary mask at bbox size.
+        expect(getEdge(backendGraph, 'expand_mask', 'mask')?.source.node_id).toBe('external_keep_mask');
+        expect(backendGraph.nodes.canvas_output).toMatchObject({ type: 'invokeai_img_blend' });
+      });
     });
   });
 

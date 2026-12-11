@@ -21,11 +21,11 @@ import type {
 import {
   coerceSchedulerForGraph,
   getExternalModeReason,
-  getExternalProviderNodeType,
   getFlux2ComponentSource,
   getFlux2StandaloneEncoder,
   getGenerationDimensions,
   getGenerationValidationReasons,
+  getPromptPolicy,
   isStrengthOnlyIPAdapterBase,
   type SupportedGenerateBase,
 } from './baseGenerationPolicies';
@@ -51,9 +51,10 @@ import {
   type GenerateComponentFilter,
 } from './componentCompatibility';
 import {
-  getExternalProviderInvocationOptions,
   getExternalProviderMetadata,
+  getExternalProviderOptions,
   getExternalReferenceImages,
+  getExternalSamplingFields,
   resolveExternalImageSize,
 } from './externalProvider';
 import {
@@ -70,6 +71,7 @@ import {
 import { addKrea2ConditioningEnhancers } from './krea2Conditioning';
 import { addPidDecode, getPidDenoiseSize, getPidMetadata, shouldUsePidDecode } from './pidGraph';
 import { getCompelPromptNodeType } from './prompt/compel';
+import { getEffectivePrompts } from './promptTemplates';
 import { getEffectiveReferenceImage, getEnabledReferenceImages } from './referenceImage';
 import { getActiveRefiner, getBaseDenoisingRange } from './sdxlRefiner';
 import { addSDXLRefinerStage, getRefinerMetadata } from './sdxlRefinerGraph';
@@ -2380,9 +2382,19 @@ const buildWanGraph = (
   };
 };
 
-export type ExternalCanvasInputs = { mode: 'txt2img' } | { mode: 'img2img'; initImageName: string };
+export type ExternalCanvasInputs =
+  | { mode: 'txt2img' }
+  | { mode: 'img2img'; initImageName: string; strength: number }
+  /**
+   * `maskImageName`: white keeps, black regenerates, as the Canvas mask and the node's `mask_image`. Outpaint has no
+   * uploaded mask; the compiler connects one it builds.
+   */
+  | { mode: 'inpaint'; initImageName: string; maskImageName: string | null; strength: number };
 
-/** The Canvas keep-mask matches no provider's edit-mask contract, so inpaint is not compiled. */
+/**
+ * Canvas edits send the composite as `init_image`; inpaint and outpaint (provider mode `inpaint`) also send the keep
+ * mask unchanged, in the node's own convention. Sampling fields follow the model's capabilities.
+ */
 export const buildExternalGraph = (
   settings: GenerateSettings,
   model: GenerateModelConfig,
@@ -2401,16 +2413,16 @@ export const buildExternalGraph = (
     throw new Error(modeReason);
   }
 
-  const providerId = typeof model.provider_id === 'string' ? model.provider_id : '';
-  const nodeType = getExternalProviderNodeType(providerId);
-
-  if (!nodeType) {
-    throw new Error(`No invocation node registered for external provider '${providerId}'.`);
-  }
-
   const graph: BackendGraphContract = { edges: [], id: createId('external_graph'), nodes: {} };
   const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const providerOptions = getExternalProviderOptions(settings, model, mode);
+  const sampling = getExternalSamplingFields(
+    settings,
+    model,
+    canvas && canvas.mode !== 'txt2img' ? canvas.strength : null
+  );
   const output = addNode(graph, {
+    ...sampling,
     height: settings.height,
     id: 'canvas_output',
     image_size: resolveExternalImageSize(settings, model),
@@ -2418,15 +2430,21 @@ export const buildExternalGraph = (
     mode,
     model,
     num_images: 1,
-    type: nodeType,
+    provider_options: providerOptions,
+    type: 'external_image_generation',
     use_cache: false,
     width: settings.width,
-    ...getExternalProviderInvocationOptions(settings, model),
-    ...(canvas?.mode === 'img2img' ? { init_image: { image_name: canvas.initImageName } } : {}),
+    ...(canvas && canvas.mode !== 'txt2img' ? { init_image: { image_name: canvas.initImageName } } : {}),
+    ...(canvas?.mode === 'inpaint' && canvas.maskImageName ? { mask_image: { image_name: canvas.maskImageName } } : {}),
   });
 
   addEdge(graph, positivePrompt, 'value', output, 'prompt');
-  if (model.capabilities?.supports_negative_prompt === true) {
+
+  // The prompt value arrives with the batch, so only a prompt that is set now is wired: a blank one is never sent.
+  if (
+    getPromptPolicy(model, settings).negativeUsedInGraph &&
+    getEffectivePrompts(settings).negativePrompt.trim() !== ''
+  ) {
     addEdge(graph, negativePrompt, 'value', output, 'negative_prompt');
   }
 
@@ -2440,7 +2458,7 @@ export const buildExternalGraph = (
   }
   addMetadata(graph, output, settings, model, null, projectSettings, {
     scheduler: undefined,
-    ...getExternalProviderMetadata(settings, model),
+    ...getExternalProviderMetadata(settings, model, providerOptions, sampling),
   });
   addReferenceImageMetadata(graph, settings);
 

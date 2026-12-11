@@ -5,28 +5,46 @@ import { externalModelSchema } from './schemas';
 
 export type ExternalModelSettingsModel = Pick<
   ModelConfig,
-  'capabilities' | 'default_settings' | 'key' | 'name' | 'provider_id' | 'provider_model_id' | 'source' | 'type'
+  | 'capabilities'
+  | 'default_settings'
+  | 'definition_error'
+  | 'definition_missing'
+  | 'key'
+  | 'locked_version'
+  | 'name'
+  | 'overridden_by'
+  | 'provider_id'
+  | 'provider_model_id'
+  | 'source'
+  | 'type'
 >;
 
 export const supportsExternalModelSettings = (model: Pick<ModelConfig, 'type'>): boolean =>
   model.type === 'external_image_generator';
 
 /**
- * Whether the starter catalog manages the record's capabilities and defaults: the backend overlays the catalog's values
- * on every response for a record whose source names a starter, so editing them would not persist. Records without a
- * source are matched by the source an external install would record.
+ * Whether the starter catalog manages the record's capabilities and defaults: the backend overlays the catalog entry
+ * with the record's provider and model IDs on every response, whatever the record's `source`, so editing them would
+ * not persist.
  */
 export const isStarterManagedExternalModel = (
-  model: Pick<ExternalModelSettingsModel, 'provider_id' | 'provider_model_id'> & { source?: string | null },
+  model: Pick<ExternalModelSettingsModel, 'provider_id' | 'provider_model_id'>,
   starters: readonly Pick<StarterModel, 'source'>[]
 ): boolean => {
-  const source =
-    typeof model.source === 'string' && model.source !== ''
-      ? model.source
-      : `external://${model.provider_id ?? ''}/${model.provider_model_id ?? ''}`;
+  const source = `external://${model.provider_id ?? ''}/${model.provider_model_id ?? ''}`;
 
   return starters.some((starter) => starter.source === source);
 };
+
+/** Providers whose models can be used: a key is set, or the provider needs none. */
+export const getConfiguredExternalProviderIds = (
+  configs: readonly { api_key_configured: boolean; provider_id: string; requires_api_key: boolean }[] | null
+): ReadonlySet<string> =>
+  new Set(
+    (configs ?? [])
+      .filter((config) => config.api_key_configured || !config.requires_api_key)
+      .map((config) => config.provider_id)
+  );
 
 const toOptionalInteger = (value: number | null | undefined): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -49,7 +67,7 @@ export const toExternalModelValues = (model: ExternalModelSettingsModel): Extern
     modeTxt2img: modes.has('txt2img'),
     providerId: model.provider_id ?? '',
     providerModelId: model.provider_model_id ?? '',
-    supportsNegativePrompt: capabilities.supports_negative_prompt ?? true,
+    supportsNegativePrompt: capabilities.supports_negative_prompt === true,
     supportsReferenceImages: capabilities.supports_reference_images === true,
     supportsSeed: capabilities.supports_seed === true,
   };
@@ -80,13 +98,18 @@ export const toExternalModelChanges = (
     supports_reference_images: values.supportsReferenceImages,
     supports_seed: values.supportsSeed,
   };
-  const hasDefaults = values.defaultWidth !== null || values.defaultHeight !== null || values.defaultNumImages !== null;
+  // Steps, guidance and strength have no editor fields, and a PATCH replaces the whole object.
+  const defaults = {
+    ...model.default_settings,
+    height: values.defaultHeight,
+    num_images: values.defaultNumImages,
+    width: values.defaultWidth,
+  };
+  const hasDefaults = Object.values(defaults).some((value) => value !== null && value !== undefined);
 
   return {
     capabilities,
-    default_settings: hasDefaults
-      ? { height: values.defaultHeight, num_images: values.defaultNumImages, width: values.defaultWidth }
-      : null,
+    default_settings: hasDefaults ? defaults : null,
     provider_id: values.providerId.trim(),
     provider_model_id: values.providerModelId.trim(),
   };

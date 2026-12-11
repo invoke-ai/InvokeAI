@@ -329,6 +329,34 @@ describe('record rows of newer keys', () => {
     );
   });
 
+  it('labels recorded external options from the model declaration, and shows unknown keys as recorded', () => {
+    const rows = parsePreviewMetadata(
+      { external_options: { quality: 'high', seed_hint: 3, watermark: true } },
+      {
+        ...image,
+        externalOptions: {
+          language: 'de',
+          options: [
+            {
+              key: 'quality',
+              label: 'Quality',
+              translations: { de: { label: 'Qualität', value_labels: { high: 'Hoch' } } },
+              type: 'enum',
+              value_labels: { high: 'High' },
+              values: ['high'],
+            },
+          ],
+        },
+      }
+    );
+
+    expect(Object.fromEntries(rows.map((entry) => [entry.label, entry.value]))).toEqual({
+      Qualität: 'Hoch',
+      seed_hint: '3',
+      watermark: 'On',
+    });
+  });
+
   it('labels the VAE precision as the requested one, since the backend can decode in fp32 regardless', () => {
     const entries = parsePreviewMetadata({ vae_precision: 'fp16' }, image);
 
@@ -351,8 +379,8 @@ const ROW_OF: Readonly<Record<string, string>> = {
   negative_prompt: 'negativePrompt',
   positive_prompt: 'positivePrompt',
 };
-/** Keys whose values are a list: one row per entry, none for an empty list. */
-const LISTS = new Set(['control_layers', 'loras', 'ref_images', 'regions']);
+/** Keys whose values are a list or map: one row per entry, none for an empty one. */
+const LISTS = new Set(['control_layers', 'external_options', 'loras', 'ref_images', 'regions']);
 
 describe('image record keys', () => {
   it('shows a row for every key the shared image record cases write, or names why it does not', () => {
@@ -376,7 +404,8 @@ describe('image record keys', () => {
         shownKeys.add(key);
 
         const isShown = LISTS.has(key)
-          ? Array.isArray(value) && (value.length === 0 || [...rows].some((row) => row.startsWith(`${key}-`)))
+          ? (Array.isArray(value) ? value.length === 0 : Object.keys(value as object).length === 0) ||
+            [...rows].some((row) => row.startsWith(`${key}-`))
           : rows.has(ROW_OF[key] ?? key);
 
         if (!isShown && !NOT_ROWS[key]) {

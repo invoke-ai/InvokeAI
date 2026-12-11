@@ -1,39 +1,41 @@
 from __future__ import annotations
 
-import requests
+from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import (
-    ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, rate_limit_error
 
 
-class GeminiProvider(ExternalProvider):
-    provider_id = "gemini"
+def _image_part(image: PILImageType, reference_type: str | None = None) -> dict[str, object]:
+    """An inline PNG part; with `reference_type` (`BASE_IMAGE` or `MASK`) it is tagged for mask editing."""
+    part: dict[str, object] = {"inlineData": {"mimeType": "image/png", "data": encode_image_base64(image)}}
+    if reference_type is not None:
+        part["imageMetadata"] = {"referenceType": reference_type}
+    return part
+
+
+class GeminiGenerateContentProtocol(ExternalProtocol):
+    protocol_id = "gemini_generate_content"
+    default_auth = "header:x-goog-api-key"
     _SYSTEM_INSTRUCTION = (
         "You are an image generation model. Always respond with an image based on the user's prompt. "
         "Do not return text-only responses. If the user input is not an edit instruction, "
         "interpret it as a request to create a new image."
     )
 
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_gemini_api_key)
-
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_gemini_api_key
-        if not api_key:
-            raise ExternalProviderRequestError("Gemini API key is not configured")
+        self._ensure_configured("Gemini")
 
-        base_url = (self._app_config.external_gemini_base_url or "https://generativelanguage.googleapis.com").rstrip(
-            "/"
-        )
+        base_url = self._base_url()
         if not base_url.endswith("/v1") and not base_url.endswith("/v1beta"):
             base_url = f"{base_url}/v1beta"
         model_id = request.model.provider_model_id.removeprefix("models/")
@@ -41,36 +43,23 @@ class GeminiProvider(ExternalProvider):
 
         request_parts: list[dict[str, object]] = []
 
+        # A model with a `binary` mask format edits under a mask: the base image and the mask are tagged, and the
+        # service has already converted the mask (white = regenerate).
+        masked = request.mask_image is not None and request.model.capabilities.mask_format == "binary"
         if request.init_image is not None:
-            request_parts.append(
-                {
-                    "inlineData": {
-                        "mimeType": "image/png",
-                        "data": encode_image_base64(request.init_image),
-                    }
-                }
-            )
+            request_parts.append(_image_part(request.init_image, "BASE_IMAGE" if masked else None))
+        if masked and request.mask_image is not None:
+            request_parts.append(_image_part(request.mask_image, "MASK"))
 
         request_parts.append({"text": request.prompt})
 
         for reference in request.reference_images:
-            request_parts.append(
-                {
-                    "inlineData": {
-                        "mimeType": "image/png",
-                        "data": encode_image_base64(reference.image),
-                    }
-                }
-            )
-
-        opts = request.provider_options or {}
+            request_parts.append(_image_part(reference.image))
 
         generation_config: dict[str, object] = {
             "candidateCount": request.num_images,
             "responseModalities": ["IMAGE"],
         }
-        if "temperature" in opts:
-            generation_config["temperature"] = opts["temperature"]
         aspect_ratio = _select_aspect_ratio(
             request.width,
             request.height,
@@ -100,23 +89,13 @@ class GeminiProvider(ExternalProvider):
             "contents": [{"role": "user", "parts": request_parts}],
             "generationConfig": generation_config,
         }
-        if "thinking_level" in opts:
-            payload["thinkingConfig"] = {"thinkingLevel": opts["thinking_level"].upper()}
+        write_request_options(payload, request.declared_options, request.provider_options)
 
-        response = requests.post(
-            endpoint,
-            params={"key": api_key},
-            json=payload,
-            timeout=120,
-        )
+        response = self._post(endpoint, json=payload, timeout=120)
 
         if not response.ok:
             if response.status_code == 429:
-                retry_after = _parse_retry_after(response.headers.get("retry-after"))
-                raise ExternalProviderRateLimitError(
-                    f"Gemini rate limit exceeded. {f'Retry after {retry_after:.0f}s.' if retry_after else 'Please try again later.'}",
-                    retry_after=retry_after,
-                )
+                raise rate_limit_error("Gemini", response)
             raise ExternalProviderRequestError(
                 f"Gemini request failed with status {response.status_code} for model '{model_id}': {response.text}"
             )
@@ -159,7 +138,7 @@ class GeminiProvider(ExternalProvider):
                     text_parts.append(text)
 
         if not images:
-            self._logger.error("Gemini response contained no images: %s", data)
+            self._logger.error("Gemini response contained no images: %s", self._scrub(data))
             detail = ""
             if finish_messages:
                 combined = " ".join(message.strip() for message in finish_messages if message.strip())
@@ -231,15 +210,6 @@ def _parse_ratio(value: str) -> float | None:
     if denominator == 0:
         return None
     return numerator / denominator
-
-
-def _parse_retry_after(value: str | None) -> float | None:
-    if not value:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
 
 
 def _gcd(a: int, b: int) -> int:
