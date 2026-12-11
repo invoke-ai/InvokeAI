@@ -3,6 +3,7 @@ import type { GraphWidgetSource } from '@workbench/graphWidgets';
 import type { InvocationRoute, InvocationSourceId, ResultDestination } from '@workbench/invocationContracts';
 import type { WidgetTypeId } from '@workbench/widgetContracts';
 
+import { subscribeGalleryBoardListings } from '@features/gallery/queries';
 import { useDynamicPrompts } from '@features/generation/react';
 import {
   describeDynamicPromptsFailure,
@@ -22,6 +23,7 @@ import {
 import { isUpscaleBatchCountFixed, readsUpscalePrompt } from '@features/upscale';
 import { normalizeVideoWidgetValues } from '@features/video';
 import { getInvocationTemplatesSnapshot, subscribeInvocationTemplates } from '@features/workflow/react';
+import { isNamedAutoBoard } from '@features/workflow/utility';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { submitActiveInvocation } from '@workbench/activeInvocationSubmission';
@@ -32,7 +34,7 @@ import {
   localizeInvocationValidationReason,
   resolveInvocationRouteInput,
 } from '@workbench/invocation';
-import { useIsInvocationPreparing } from '@workbench/invocationPreparation';
+import { getCachedAutoBoardId, useIsInvocationPreparing } from '@workbench/invocationPreparation';
 import { getWorkbenchPreferences, subscribeWorkbenchPreferences } from '@workbench/settings/store';
 import { describeCanvasInvocationFailure } from '@workbench/widgets/canvas/invoke/canvasInvocationFailure';
 import {
@@ -40,8 +42,9 @@ import {
   useWorkbenchCommands,
   useWorkbenchQueries,
   useWorkbenchSelector,
+  useWorkbenchSubscription,
 } from '@workbench/WorkbenchContext';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { getInvocationIssueTarget, type InvocationIssue } from './invokeIssueTargets';
@@ -165,14 +168,35 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
     void ensureModelsLoaded();
   });
 
+  const subscribeWorkbench = useWorkbenchSubscription();
+  // Follows "Saving to" and the board listings it is judged from, either of which can change what Auto names.
+  const subscribeAutoBoard = useCallback(
+    (listener: () => void) => {
+      const unsubscribers = [subscribeWorkbench(listener), subscribeGalleryBoardListings(listener)];
+
+      return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+    },
+    [subscribeWorkbench]
+  );
+  const hasAutoBoard = useSyncExternalStore(subscribeAutoBoard, () =>
+    isNamedAutoBoard(getCachedAutoBoardId(queries.getSnapshot()))
+  );
+
   // Resolve inside subscribed selectors: bare imperative reads can remain compiler-memoized after capabilities or
   // templates arrive.
   const resolvedRoute = useExternalStoreSelector(
     subscribeRouteSources,
     getRouteSourcesSnapshot,
     useCallback(
-      () => resolveInvocationRouteInput(routeInput, sourceId ? 'dialog' : 'global', invocation, availabilityModels),
-      [availabilityModels, invocation, routeInput, sourceId]
+      () =>
+        resolveInvocationRouteInput(
+          routeInput,
+          { hasAutoBoard },
+          sourceId ? 'dialog' : 'global',
+          invocation,
+          availabilityModels
+        ),
+      [availabilityModels, hasAutoBoard, invocation, routeInput, sourceId]
     )
   );
   const isConnected = backendConnectionStatus === 'connected';

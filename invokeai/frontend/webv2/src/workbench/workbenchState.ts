@@ -212,6 +212,8 @@ import {
 import { planWorkflowSubmission } from '@features/workflow/graph';
 import {
   hasMultipleWorkflowReturnNodes,
+  isNamedAutoBoard,
+  isWorkflowIssueReason,
   projectGraphReducer,
   serializeWorkflowJsonForSubmission,
   type ProjectGraphAction,
@@ -3173,6 +3175,16 @@ const applyAutoRouteForRegionFront = (
   return applyAutoRouteForRevealedInstance(project, nextRegion.activeInstanceId, context);
 };
 
+/** The board Auto takes in this submission; its route and its compiled graph must agree on it. */
+const getSubmissionAutoBoardId = (
+  project: Project,
+  defaults: ScopedDefaults,
+  { boardDestinationIds }: Pick<InvocationRuntimeInputs, 'boardDestinationIds'>
+): string | null =>
+  getGalleryAutoAddBoardId(getResolvedProjectWidgetValues(project, 'gallery', defaults), (boardId: string) =>
+    boardDestinationIds.includes(boardId)
+  );
+
 const compileInvocationSnapshot = (
   project: Project,
   defaults: ScopedDefaults,
@@ -3201,10 +3213,7 @@ const compileInvocationSnapshot = (
     }
 
     const plan = planWorkflowSubmission(workflowDocument, templatesSnapshot.templates, {
-      autoBoardId: getGalleryAutoAddBoardId(
-        getResolvedProjectWidgetValues(project, 'gallery', defaults),
-        (boardId: string) => runtime.boardDestinationIds.includes(boardId)
-      ),
+      autoBoardId: getSubmissionAutoBoardId(project, defaults, runtime),
       batchCount: sanitizeBatchCount(widgetStates.workflow?.values.batchCount),
       generators: workflowGenerators,
       isBoardDestination: (boardId) => runtime.boardDestinationIds.includes(boardId),
@@ -5507,6 +5516,38 @@ const reduceWorkbenchAction = (
         );
       }
 
+      if (!target) {
+        return state;
+      }
+
+      const route = resolveInvocationRoute(
+        target,
+        { hasAutoBoard: isNamedAutoBoard(getSubmissionAutoBoardId(target, state.scopedDefaults, action.runtime)) },
+        'global',
+        action.route,
+        action.models,
+        workflow?.document,
+        action.runtime.templates
+      );
+      const refusal = route.validationReasons.find(isWorkflowIssueReason)?.workflowIssue;
+
+      // Such as a board Invoke counted on before any listing was read, and which the listing then refused.
+      if (refusal) {
+        return addNotification(
+          state,
+          createNotification({
+            category: 'enqueue',
+            kind: 'error',
+            message: refusal.message,
+            messageKey: refusal.messageKey,
+            ...(refusal.messageValues ? { messageValues: refusal.messageValues } : {}),
+            projectId: target.id,
+            title: 'Workflow not queued',
+            titleKey: 'widgets.workflow.submitRemovedTitle',
+          })
+        );
+      }
+
       return withEnqueueNotification(
         state,
         updateProjectById(state, action.projectId, (project) =>
@@ -5515,14 +5556,7 @@ const reduceWorkbenchAction = (
             state.scopedDefaults,
             action.backendSupportsCancellation,
             action.runtime,
-            resolveInvocationRoute(
-              project,
-              'global',
-              action.route,
-              action.models,
-              workflow?.document,
-              action.runtime.templates
-            ),
+            route,
             action.models,
             { positivePrompts: action.positivePrompts, positivePromptsSampleSeed: action.positivePromptsSampleSeed },
             action.workflowGenerators,

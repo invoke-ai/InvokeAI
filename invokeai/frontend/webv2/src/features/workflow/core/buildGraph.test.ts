@@ -1,10 +1,18 @@
 import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { describe, expect, it, vi } from 'vitest';
 
+import type * as Connectors from './connectors';
 import type { FieldInputTemplate, InvocationTemplate, InvocationTemplatesSnapshot, ProjectGraphState } from './types';
 
-import { compileProjectGraph, getProjectGraphReadiness, isSeedInputField, planWorkflowSubmission } from './buildGraph';
+import {
+  compileProjectGraph,
+  getProjectGraphReadiness,
+  isSeedInputField,
+  planWorkflowSubmission,
+  type ProjectGraphReadinessOptions,
+} from './buildGraph';
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX } from './callSavedWorkflow';
+import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import {
   buildConnectorNode,
   buildInvocationNode,
@@ -12,7 +20,14 @@ import {
   createProjectGraph,
   projectGraphReducer,
 } from './document';
+import { isNamedAutoBoard } from './fields';
 import { formatWorkflowReadinessReason } from './readinessIssues';
+
+vi.mock('./connectors', async (importOriginal) => {
+  const actual = await importOriginal<typeof Connectors>();
+
+  return { ...actual, getResolvedWorkflowEdgesIndexed: vi.fn(actual.getResolvedWorkflowEdgesIndexed) };
+});
 
 const input = (name: string, overrides: Partial<FieldInputTemplate> = {}): FieldInputTemplate => ({
   default: undefined,
@@ -95,8 +110,12 @@ const buildDocument = (): { doc: ProjectGraphState; sinkId: string; sourceId: st
 };
 
 /** Readiness with each reason in its English wording, so expectations read as the user would. */
-const readinessInEnglish = (...args: Parameters<typeof getProjectGraphReadiness>) => {
-  const readiness = getProjectGraphReadiness(...args);
+const readinessInEnglish = (
+  document: ProjectGraphState,
+  templatesSnapshot: InvocationTemplatesSnapshot,
+  options: Partial<ProjectGraphReadinessOptions> = {}
+) => {
+  const readiness = getProjectGraphReadiness(document, templatesSnapshot, { hasAutoBoard: false, ...options });
 
   return { ...readiness, reasons: readiness.reasons.map(formatWorkflowReadinessReason) };
 };
@@ -111,7 +130,7 @@ describe('getProjectGraphReadiness', () => {
     expect(readinessInEnglish(empty, loadedSnapshot).reasons[0]).toMatch(/no nodes/);
   });
 
-  it('treats resolved connector output edges as connected required inputs', () => {
+  it('treats resolved connector output edges as connected required inputs, resolving the document once', () => {
     const sourceNode = buildInvocationNode(templates.source, { x: 0, y: 0 });
     const sinkNode = buildInvocationNode(templates.sink, { x: 10, y: 0 });
     const connector = buildConnectorNode({ x: 5, y: 0 });
@@ -142,8 +161,54 @@ describe('getProjectGraphReadiness', () => {
       },
       type: 'addEdge',
     });
+    vi.mocked(getResolvedWorkflowEdgesIndexed).mockClear();
 
     expect(readinessInEnglish(doc, loadedSnapshot)).toEqual({ batch: null, canInvoke: true, reasons: [] });
+    planWorkflowSubmission(doc, templates, { batchCount: 1 });
+    // Readiness, field judgement, loop validation and compilation share the snapshot's one resolution.
+    expect(getResolvedWorkflowEdgesIndexed).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets Invoke run a required board exactly when the compiled graph supplies one', () => {
+    const boarded = template('boarded', {
+      board: input('board', { required: true, type: { batch: false, cardinality: 'SINGLE', name: 'BoardField' } }),
+    });
+    const built = { ...buildInvocationNode(boarded, { x: 0, y: 0 }), id: 'boarded' };
+    const withValue = (value: unknown) => ({ board: { label: '', name: 'board', value } });
+    const snapshot: InvocationTemplatesSnapshot = { error: null, status: 'loaded', templates: { boarded } };
+    const inputsByCase = {
+      absent: {},
+      auto: withValue('auto'),
+      chosen: withValue({ board_id: 'chosen' }),
+      cleared: withValue(null),
+      none: withValue('none'),
+      unset: withValue(undefined),
+    };
+    const boardsFor = (autoBoardId: string) =>
+      Object.fromEntries(
+        Object.entries(inputsByCase).map(([name, inputs]) => {
+          const node = { ...built, data: { ...built.data, inputs } };
+          const document = { ...createProjectGraph('required-board'), nodes: [node] };
+          const { canInvoke } = getProjectGraphReadiness(document, snapshot, {
+            hasAutoBoard: isNamedAutoBoard(autoBoardId),
+          });
+          const { backendGraph } = compileProjectGraph(document, { boarded }, { autoBoardId });
+          const board = backendGraph.nodes[node.id]?.board;
+
+          expect(canInvoke, `${name} with ${autoBoardId}`).toBe(board !== undefined);
+
+          return [name, (board as { board_id: string } | undefined)?.board_id];
+        })
+      );
+
+    expect(boardsFor('none')).toEqual({ chosen: 'chosen' });
+    expect(boardsFor('team')).toEqual({
+      absent: 'team',
+      auto: 'team',
+      chosen: 'chosen',
+      cleared: 'team',
+      unset: 'team',
+    });
   });
 
   it('reports missing required inputs and unknown node types', () => {

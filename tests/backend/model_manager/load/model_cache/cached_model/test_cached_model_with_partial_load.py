@@ -1,10 +1,16 @@
 import itertools
+from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict import NF4_SERIALIZED_STATE_SUFFIX
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
+    HostMemoryAdmissionError,
+)
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_module_mixin import (
+    CustomModuleMixin,
 )
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
@@ -16,7 +22,656 @@ from tests.backend.model_manager.load.model_cache.cached_model.utils import (
     TiedWeightsModule,
     parameterize_keep_ram_copy,
     parameterize_mps_and_cuda,
+    real_nf4_layer,
 )
+
+
+class _NF4StateDictModule(torch.nn.Module, CustomModuleMixin):
+    """CPU-testable stand-in for bitsandbytes' packed weight and serialized quantization sidecars."""
+
+    def __init__(self, regenerate_quant_state_on_cpu: bool = False):
+        super().__init__()
+        CustomModuleMixin.__init__(self)
+        self.regenerate_quant_state_on_cpu = regenerate_quant_state_on_cpu
+        self.weight = torch.nn.Parameter(torch.arange(16, dtype=torch.uint8).reshape(4, 4), requires_grad=False)
+        self.absmax = torch.ones(4, dtype=torch.uint8)
+        self.quant_map = torch.ones(16)
+        self.nested_absmax = torch.ones(1)
+        self.nested_quant_map = torch.ones(8)
+        self.quant_state = torch.ones(12, dtype=torch.uint8)
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        destination[prefix + "weight"] = self.weight if keep_vars else self.weight.detach()
+        for suffix, tensor in (
+            ("weight.absmax", self.absmax),
+            ("weight.quant_map", self.quant_map),
+            ("weight.nested_absmax", self.nested_absmax),
+            ("weight.nested_quant_map", self.nested_quant_map),
+            ("weight.quant_state.bitsandbytes__nf4", self.quant_state),
+        ):
+            if (
+                self.regenerate_quant_state_on_cpu
+                and suffix == "weight.quant_state.bitsandbytes__nf4"
+                and self.weight.device.type != "cpu"
+            ):
+                tensor = torch.ones_like(tensor, device="cpu")
+            destination[prefix + suffix] = tensor if keep_vars else tensor.detach()
+
+    def _load_from_state_dict(
+        self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+    ):
+        self.weight = torch.nn.Parameter(state_dict.pop(prefix + "weight"), requires_grad=False)
+        self.absmax = state_dict.pop(prefix + "weight.absmax")
+        self.quant_map = state_dict.pop(prefix + "weight.quant_map")
+        self.nested_absmax = state_dict.pop(prefix + "weight.nested_absmax")
+        self.nested_quant_map = state_dict.pop(prefix + "weight.nested_quant_map")
+        self.quant_state = state_dict.pop(prefix + "weight.quant_state.bitsandbytes__nf4")
+
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
+        return torch.nn.functional.linear(input, self.weight.float())
+
+
+def _nf4_cached_model(
+    keep_ram_copy: bool, regenerate_quant_state_on_cpu: bool = False
+) -> tuple[_NF4StateDictModule, CachedModelWithPartialLoad]:
+    model = torch.nn.Module()
+    model.linear = _NF4StateDictModule(regenerate_quant_state_on_cpu)
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=keep_ram_copy)
+    return model.linear, cached_model
+
+
+def _real_nf4_cached_model(
+    keep_ram_copy: bool, compress_statistics: bool
+) -> tuple[torch.nn.Module, torch.nn.Module, CachedModelWithPartialLoad, dict[str, torch.Tensor]]:
+    layer = real_nf4_layer(compress_statistics)
+    model = torch.nn.Module()
+    model.linear = layer
+    cpu_state_dict = {key: tensor.clone() for key, tensor in model.state_dict().items()}
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=keep_ram_copy)
+    return model, layer, cached_model, cpu_state_dict
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["shadow", "no-shadow"])
+@pytest.mark.parametrize("compress_statistics", [False, True], ids=["flat", "nested"])
+@pytest.mark.parametrize("request_total", [False, True], ids=["zero", "total"])
+def test_real_nf4_noop_unload_does_not_serialize_or_need_host_bytes(
+    keep_ram_copy: bool,
+    compress_statistics: bool,
+    request_total: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model, layer, cached_model, _ = _real_nf4_cached_model(keep_ram_copy, compress_statistics)
+
+    def unexpected_state_dict(*_args, **_kwargs):
+        pytest.fail("a no-op unload must not serialize NF4 metadata")
+
+    monkeypatch.setattr(model, "state_dict", unexpected_state_dict)
+    assert (
+        cached_model.partial_unload_from_vram(
+            cached_model.total_bytes() if request_total else 0,
+            host_bytes_available=0,
+        )
+        == 0
+    )
+    assert layer.weight.device.type == "cpu"
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["shadow", "no-shadow"])
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_real_nf4_flat_marker_admission_precedes_state_dict(
+    keep_ram_copy: bool, fits: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model, layer, cached_model, cpu_state_dict = _real_nf4_cached_model(keep_ram_copy, compress_statistics=False)
+    host_bytes_needed = 2048 + (0 if keep_ram_copy else cached_model.total_bytes())
+    assert cached_model.partial_load_to_vram(cached_model.total_bytes()) == cached_model.total_bytes()
+
+    real_state_dict = model.state_dict
+    state_dict_calls = 0
+
+    def tracked_state_dict(*args, **kwargs):
+        nonlocal state_dict_calls
+        state_dict_calls += 1
+        return real_state_dict(*args, **kwargs)
+
+    monkeypatch.setattr(model, "state_dict", tracked_state_dict)
+    transfer_calls = 0
+
+    def restore_cpu(_state_dict, _keys_to_convert, target_device):
+        nonlocal transfer_calls
+        transfer_calls += 1
+        assert target_device.type == "cpu"
+        model.load_state_dict(cpu_state_dict, assign=True)
+
+    monkeypatch.setattr(cached_model, "_load_state_dict_with_device_conversion", restore_cpu)
+
+    if not fits:
+        with pytest.raises(HostMemoryAdmissionError):
+            cached_model.partial_unload_from_vram(
+                cached_model.total_bytes(), host_bytes_available=host_bytes_needed - 1
+            )
+        assert state_dict_calls == 0
+        assert transfer_calls == 0
+        assert layer.weight.device.type == "meta"
+        assert cached_model.cur_vram_bytes() == cached_model.total_bytes()
+        return
+
+    assert (
+        cached_model.partial_unload_from_vram(cached_model.total_bytes(), host_bytes_available=host_bytes_needed)
+        == cached_model.total_bytes()
+    )
+    assert state_dict_calls == 1
+    assert transfer_calls == 1
+    assert layer.weight.device.type == "cpu"
+    assert cached_model.cur_vram_bytes() == 0
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False])
+def test_nf4_partial_load_admits_packed_weight_and_sidecars_as_one_group(keep_ram_copy: bool) -> None:
+    layer, cached_model = _nf4_cached_model(keep_ram_copy)
+    packed_bytes = cached_model._state_dict_bytes["linear.weight"]
+    group_bytes = cached_model.total_bytes()
+
+    assert cached_model.partial_load_to_vram(packed_bytes - 1) == 0
+    assert all(tensor.device.type == "cpu" for tensor in layer.state_dict().values())
+    assert cached_model.cur_vram_bytes() == 0
+
+    assert cached_model.partial_load_to_vram(packed_bytes) == 0
+    assert all(tensor.device.type == "cpu" for tensor in layer.state_dict().values())
+    assert cached_model.cur_vram_bytes() == 0
+
+    assert cached_model.partial_load_to_vram(group_bytes) == group_bytes
+    state_dict = layer.state_dict()
+    assert state_dict["weight.quant_state.bitsandbytes__nf4"].device.type == "cpu"
+    assert all(
+        tensor.device.type == "meta"
+        for key, tensor in state_dict.items()
+        if not key.endswith(".quant_state.bitsandbytes__nf4")
+    )
+    assert cached_model.cur_vram_bytes() == group_bytes
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False])
+@pytest.mark.parametrize("host_budget", ["below-packed", "packed-only"])
+def test_nf4_partial_unload_refuses_packed_weight_without_sidecars(keep_ram_copy: bool, host_budget: str) -> None:
+    layer, cached_model = _nf4_cached_model(keep_ram_copy)
+    packed_bytes = cached_model._state_dict_bytes["linear.weight"]
+    group_bytes = cached_model.total_bytes()
+    cached_model.partial_load_to_vram(group_bytes)
+
+    host_bytes_available = packed_bytes - (1 if host_budget == "below-packed" else 0)
+    if keep_ram_copy:
+        # The retained CPU shadow supplies all packed payloads and sidecars; this fixture has no nested live offset.
+        assert cached_model.partial_unload_from_vram(group_bytes, host_bytes_available=host_bytes_available) == (
+            group_bytes
+        )
+        assert all(tensor.device.type == "cpu" for tensor in layer.state_dict().values())
+        assert cached_model.cur_vram_bytes() == 0
+        return
+
+    with pytest.raises(HostMemoryAdmissionError):
+        cached_model.partial_unload_from_vram(group_bytes, host_bytes_available=host_bytes_available)
+
+    state_dict = layer.state_dict()
+    assert state_dict["weight.quant_state.bitsandbytes__nf4"].device.type == "cpu"
+    assert all(
+        tensor.device.type == "meta"
+        for key, tensor in state_dict.items()
+        if not key.endswith(".quant_state.bitsandbytes__nf4")
+    )
+    assert cached_model.cur_vram_bytes() == group_bytes
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False])
+def test_nf4_partial_unload_admits_exact_group(keep_ram_copy: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    layer, cached_model = _nf4_cached_model(keep_ram_copy)
+    cpu_state_dict = {key: tensor.clone() for key, tensor in layer.state_dict().items()}
+    group_bytes = cached_model.total_bytes()
+    assert cached_model.partial_load_to_vram(group_bytes) == group_bytes
+
+    def restore_cpu_state_dict(*_args) -> None:
+        layer.load_state_dict(dict(cpu_state_dict))
+
+    # Meta tensors cannot materialize back to CPU; keep this CPU-CI test focused on unload selection and accounting.
+    monkeypatch.setattr(cached_model, "_load_state_dict_with_device_conversion", restore_cpu_state_dict)
+    assert cached_model.partial_unload_from_vram(group_bytes, host_bytes_available=group_bytes) == group_bytes
+    assert all(tensor.device.type == "cpu" for tensor in layer.state_dict().values())
+    assert cached_model.cur_vram_bytes() == 0
+
+
+def test_nf4_residency_recount_does_not_serialize_state_dict(monkeypatch: pytest.MonkeyPatch) -> None:
+    model, _, cached_model, _ = _real_nf4_cached_model(keep_ram_copy=False, compress_statistics=True)
+    total_bytes = cached_model.total_bytes()
+    assert cached_model.partial_load_to_vram(total_bytes) == total_bytes
+
+    cached_model._cur_vram_bytes = None
+    serialized_state_dict = MagicMock(wraps=model.state_dict)
+    monkeypatch.setattr(model, "state_dict", serialized_state_dict)
+
+    assert cached_model.cur_vram_bytes() == total_bytes
+    serialized_state_dict.assert_not_called()
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False])
+def test_nf4_regenerated_cpu_sidecar_does_not_recharge_resident_weight(
+    keep_ram_copy: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layer, cached_model = _nf4_cached_model(keep_ram_copy, regenerate_quant_state_on_cpu=True)
+    cpu_state_dict = {key: tensor.clone() for key, tensor in layer.state_dict().items()}
+    group_bytes = cached_model.total_bytes()
+    assert cached_model.cur_vram_bytes() == 0
+    assert cached_model.partial_load_to_vram(group_bytes) == group_bytes
+    resident_bytes = cached_model.cur_vram_bytes()
+
+    # bitsandbytes builds this serialization tensor anew on CPU for each state_dict() call.
+    for _ in range(2):
+        state_dict = layer.state_dict()
+        assert state_dict["weight"].device.type == "meta"
+        assert state_dict["weight.quant_state.bitsandbytes__nf4"].device.type == "cpu"
+        layer.absmax = torch.ones(4, dtype=torch.uint8)
+        assert not cached_model._group_is_on_device(
+            cached_model.model.state_dict(), "linear.weight", torch.device("meta")
+        )
+        layer.absmax = torch.ones(4, dtype=torch.uint8, device="meta")
+        assert cached_model.partial_load_to_vram(group_bytes) == 0
+        assert cached_model.repair_required_tensors_on_compute_device() == 0
+        assert cached_model.cur_vram_bytes() == resident_bytes
+
+    if not keep_ram_copy:
+        # Meta tensors cannot materialize back to CPU; exercise public unload selection and accounting only.
+        monkeypatch.setattr(
+            cached_model,
+            "_load_state_dict_with_device_conversion",
+            lambda *_args: layer.load_state_dict(dict(cpu_state_dict)),
+        )
+    assert cached_model.partial_unload_from_vram(group_bytes) == resident_bytes
+    assert all(tensor.device.type == "cpu" for tensor in layer.state_dict().values())
+    assert cached_model.cur_vram_bytes() == 0
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["shadow", "no-shadow"])
+@pytest.mark.parametrize("load_method", ["full", "partial"])
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_real_nf4_nested_offset_and_marker_admission(
+    keep_ram_copy: bool, load_method: str, fits: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layer = real_nf4_layer(compress_statistics=True)
+    model = torch.nn.Sequential(layer)
+    cpu_state_dict = model.state_dict()
+    marker_key = "0.weight.quant_state.bitsandbytes__nf4"
+    offset = layer.weight.quant_state.offset
+    assert offset is not None and offset.device.type == "cpu" and offset.nbytes == 4
+    expected_bytes = sum(tensor.nbytes for key, tensor in cpu_state_dict.items() if key != marker_key) + offset.nbytes
+    unload_host_bytes = 2048
+    if not keep_ram_copy:
+        unload_host_bytes += expected_bytes
+
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=keep_ram_copy)
+    assert cached_model.total_bytes() == expected_bytes
+    assert cached_model.required_weight_bytes_to_load() == expected_bytes
+
+    loaded_markers: list[torch.Tensor] = []
+    original_load_from_state_dict = layer._load_from_state_dict
+
+    def capture_marker(state_dict, *args, **kwargs):
+        marker_tensors = [
+            tensor for key, tensor in state_dict.items() if key.endswith("weight.quant_state.bitsandbytes__nf4")
+        ]
+        assert len(marker_tensors) == 1
+        loaded_markers.append(marker_tensors[0])
+        return original_load_from_state_dict(state_dict, *args, **kwargs)
+
+    monkeypatch.setattr(layer, "_load_from_state_dict", capture_marker)
+    loaded_bytes = (
+        cached_model.full_load_to_vram() if load_method == "full" else cached_model.partial_load_to_vram(expected_bytes)
+    )
+    assert loaded_bytes == expected_bytes
+    assert loaded_markers[0].device.type == "cpu"
+    assert layer.weight.device.type == "meta"
+    assert layer.weight.quant_state.offset is not None
+    assert layer.weight.quant_state.offset.device.type == "meta"
+    assert layer.weight.quant_state.offset.nbytes == 4
+    assert layer.weight.quant_state.state2 is not None
+    assert layer.weight.quant_state.state2.code.device.type == "meta"
+    loaded_weight = layer.weight
+    loaded_offset = layer.weight.quant_state.offset
+
+    # BnB serializes the nested offset with `.item()`, which meta tensors cannot provide. The synthetic state dict
+    # keeps the real target residency for admission while the saved CPU state restores the model after exact-fit.
+    unload_state_dict = {
+        key: tensor if key == marker_key else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
+        for key, tensor in cpu_state_dict.items()
+    }
+    state_dict_calls = 0
+
+    def tracked_state_dict(*_args, **_kwargs):
+        nonlocal state_dict_calls
+        state_dict_calls += 1
+        return unload_state_dict
+
+    monkeypatch.setattr(model, "state_dict", tracked_state_dict)
+
+    if not fits:
+        with pytest.raises(HostMemoryAdmissionError):
+            cached_model.partial_unload_from_vram(expected_bytes, host_bytes_available=unload_host_bytes - 1)
+        assert state_dict_calls == 0
+        assert layer.weight is loaded_weight
+        assert layer.weight.quant_state.offset is loaded_offset
+        assert layer.weight.quant_state.offset.device.type == "meta"
+        assert cached_model.cur_vram_bytes() == expected_bytes
+        return
+
+    def restore_cpu(_state_dict, _keys_to_convert, target_device):
+        assert target_device.type == "cpu"
+        model.load_state_dict(cpu_state_dict, assign=True)
+
+    monkeypatch.setattr(cached_model, "_load_state_dict_with_device_conversion", restore_cpu)
+    if fits:
+        assert (
+            cached_model.partial_unload_from_vram(expected_bytes, host_bytes_available=unload_host_bytes)
+            == expected_bytes
+        )
+        assert state_dict_calls == 1
+    delattr(model, "state_dict")
+    assert layer.weight.device.type == "cpu"
+    assert layer.weight.quant_state.offset is not None
+    assert layer.weight.quant_state.offset.device.type == "cpu"
+    assert layer.state_dict()["weight.quant_state.bitsandbytes__nf4"].device.type == "cpu"
+
+
+def test_real_nf4_nested_offset_is_admitted_when_owner_stays_on_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    layer = real_nf4_layer(compress_statistics=True)
+    layer.weight.quant_state.state2.absmax = layer.weight.quant_state.state2.absmax.to("meta")
+    layer.weight.quant_state.state2.code = layer.weight.quant_state.state2.code.to("meta")
+    model = torch.nn.Module()
+    model.linear = layer
+    initial_state_dict = model.state_dict()
+    nested_absmax_bytes = initial_state_dict["linear.weight.nested_absmax"].nbytes
+    nested_map_bytes = initial_state_dict["linear.weight.nested_quant_map"].nbytes
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
+
+    selected_bytes = nested_absmax_bytes + nested_map_bytes
+    host_bytes_needed = 2048 + selected_bytes
+    real_state_dict = model.state_dict
+    state_dict_calls = 0
+
+    def tracked_state_dict(*args, **kwargs):
+        nonlocal state_dict_calls
+        state_dict_calls += 1
+        return real_state_dict(*args, **kwargs)
+
+    monkeypatch.setattr(model, "state_dict", tracked_state_dict)
+    transfer_calls = 0
+
+    def track_transfer(*_args, **_kwargs):
+        nonlocal transfer_calls
+        transfer_calls += 1
+
+    monkeypatch.setattr(cached_model, "_load_state_dict_with_device_conversion", track_transfer)
+
+    with pytest.raises(HostMemoryAdmissionError):
+        cached_model.partial_unload_from_vram(selected_bytes, host_bytes_available=host_bytes_needed - 1)
+    assert state_dict_calls == 0
+    assert transfer_calls == 0
+    assert layer.weight.device.type == "cpu"
+    assert layer.weight.quant_state.offset.device.type == "cpu"
+    assert layer.weight.quant_state.state2.code.device.type == "meta"
+
+    assert (
+        cached_model.partial_unload_from_vram(selected_bytes, host_bytes_available=host_bytes_needed) == selected_bytes
+    )
+    assert state_dict_calls == 1
+    assert transfer_calls == 1
+
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_real_nf4_unselected_meta_owner_reconstruction_is_admitted(fits: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    nested_layer = real_nf4_layer(compress_statistics=True)
+    model = torch.nn.Module()
+    model.dense = torch.nn.Linear(2, 2, bias=False)
+    model.nf4 = nested_layer
+    initial_state_dict = model.state_dict()
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
+    assert cached_model.partial_load_to_vram(cached_model.total_bytes()) == cached_model.total_bytes()
+    cached_model._cur_vram_bytes = cached_model.total_bytes()
+
+    marker_key = "nf4.weight.quant_state.bitsandbytes__nf4"
+    dense_bytes = cached_model._state_dict_bytes["dense.weight"]
+    host_bytes_needed = 2048 + dense_bytes
+    offload_state_dict = {
+        key: tensor if key == marker_key else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
+        for key, tensor in initial_state_dict.items()
+    }
+    real_state_dict = model.state_dict
+    state_dict_calls = 0
+
+    def tracked_state_dict(*args, **kwargs):
+        nonlocal state_dict_calls
+        state_dict_calls += 1
+        return offload_state_dict if state_dict_calls else real_state_dict(*args, **kwargs)
+
+    monkeypatch.setattr(model, "state_dict", tracked_state_dict)
+    transfer_calls = 0
+
+    def track_transfer(*_args, **_kwargs):
+        nonlocal transfer_calls
+        transfer_calls += 1
+
+    monkeypatch.setattr(cached_model, "_load_state_dict_with_device_conversion", track_transfer)
+    available = host_bytes_needed if fits else host_bytes_needed - 1
+
+    if fits:
+        assert cached_model.partial_unload_from_vram(dense_bytes, host_bytes_available=available) == dense_bytes
+        assert state_dict_calls == 1
+        assert transfer_calls == 1
+    else:
+        with pytest.raises(HostMemoryAdmissionError):
+            cached_model.partial_unload_from_vram(dense_bytes, host_bytes_available=available)
+        assert state_dict_calls == 0
+        assert transfer_calls == 0
+        assert model.dense.weight.device.type == "meta"
+        assert nested_layer.weight.device.type == "meta"
+
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+@pytest.mark.parametrize("shared_module", [True, False], ids=["repeated-module", "distinct-modules"])
+def test_real_nf4_aliased_nested_offsets_reconstruct_per_module(
+    fits: bool, shared_module: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layer_a = real_nf4_layer(compress_statistics=True)
+    layer_b = layer_a if shared_module else type(layer_a)(256, 256, bias=False)
+    shared_weight = layer_a.weight
+    layer_b.weight = shared_weight
+    model = torch.nn.Module()
+    model.a = layer_a
+    model.b = layer_b
+    assert model.a.weight is model.b.weight
+    assert model.a.weight.quant_state.offset is model.b.weight.quant_state.offset
+    initial_state_dict = model.state_dict()
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
+    assert cached_model.cur_vram_bytes() == 0
+    moved = cached_model.full_load_to_vram()
+    # Read live packed and sidecar storage, not state_dict()'s temporary nested-map clones.
+    live_storages = set()
+    for layer in (model.a, model.b):
+        weight = layer.weight
+        state = weight.quant_state
+        for tensor in (weight, state.absmax, state.code, state.offset, state.state2.absmax, state.state2.code):
+            assert tensor.device.type == "meta"
+            live_storages.add(tensor.untyped_storage())
+    projected_total_bytes = sum(storage.nbytes() for storage in live_storages)
+    assert (model.a.weight.quant_state.offset is model.b.weight.quant_state.offset) is shared_module
+    assert (model.a.weight.quant_state.state2.code is model.b.weight.quant_state.state2.code) is shared_module
+    assert moved == cached_model.total_bytes() == cached_model.cur_vram_bytes() == projected_total_bytes
+    cached_model._cur_vram_bytes = None
+    assert cached_model.cur_vram_bytes() == projected_total_bytes
+
+    # Serialization visits both registration paths even when there is only one live slot.
+    host_bytes_needed = 2 * 2048 + projected_total_bytes
+    marker_keys = {key for key in initial_state_dict if key.endswith(NF4_SERIALIZED_STATE_SUFFIX)}
+    offload_state_dict = {
+        key: tensor if key in marker_keys else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
+        for key, tensor in initial_state_dict.items()
+    }
+    state_dict_calls = 0
+
+    def tracked_state_dict(*_args, **_kwargs):
+        nonlocal state_dict_calls
+        state_dict_calls += 1
+        return offload_state_dict
+
+    monkeypatch.setattr(model, "state_dict", tracked_state_dict)
+    transfer_calls = 0
+
+    def track_transfer(*_args, **_kwargs):
+        nonlocal transfer_calls
+        transfer_calls += 1
+
+    monkeypatch.setattr(cached_model, "_load_state_dict_with_device_conversion", track_transfer)
+    available = host_bytes_needed if fits else host_bytes_needed - 1
+
+    if fits:
+        assert cached_model.partial_unload_from_vram(cached_model.total_bytes(), host_bytes_available=available) == (
+            cached_model.total_bytes()
+        )
+        assert state_dict_calls == 1
+        assert transfer_calls == 1
+        assert cached_model.cur_vram_bytes() == 0
+    else:
+        with pytest.raises(HostMemoryAdmissionError):
+            cached_model.partial_unload_from_vram(cached_model.total_bytes(), host_bytes_available=available)
+        assert state_dict_calls == 0
+        assert transfer_calls == 0
+        assert model.a.weight.device.type == "meta"
+        assert model.b.weight.device.type == "meta"
+        assert cached_model.cur_vram_bytes() == projected_total_bytes
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["shadow", "no-shadow"])
+def test_real_nf4_serializer_scratch_is_admitted_before_state_dict(
+    keep_ram_copy: bool, monkeypatch: pytest.MonkeyPatch
+):
+    nf4 = real_nf4_layer(compress_statistics=True)
+    model = torch.nn.Module()
+    model.nf4 = nf4
+    model.dense = torch.nn.Linear(2, 2, bias=False)
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=keep_ram_copy)
+
+    # Leave the nested NF4 sibling on CPU and select only the dense sibling for unload.
+    model.dense.weight = torch.nn.Parameter(torch.empty_like(model.dense.weight, device="meta"))
+    initial_state_dict = model.state_dict()
+    marker = initial_state_dict["nf4.weight.quant_state.bitsandbytes__nf4"]
+    nested_map = initial_state_dict["nf4.weight.nested_quant_map"]
+    offset = nf4.weight.quant_state.offset
+    assert offset is not None
+    serializer_bytes = 2048
+    assert marker.nbytes + nested_map.nbytes + 2 * offset.nbytes < serializer_bytes
+    selected_bytes = model.dense.weight.nbytes
+    host_transfer_bytes = selected_bytes if not keep_ram_copy else 0
+
+    real_state_dict = model.state_dict
+    state_dict_calls = 0
+
+    def tracked_state_dict(*args, **kwargs):
+        nonlocal state_dict_calls
+        state_dict_calls += 1
+        return real_state_dict(*args, **kwargs)
+
+    monkeypatch.setattr(model, "state_dict", tracked_state_dict)
+    monkeypatch.setattr(cached_model, "_load_state_dict_with_device_conversion", MagicMock())
+
+    with pytest.raises(HostMemoryAdmissionError):
+        cached_model.partial_unload_from_vram(
+            selected_bytes + 1, host_bytes_available=serializer_bytes + host_transfer_bytes - 1
+        )
+    assert state_dict_calls == 0
+
+    assert (
+        cached_model.partial_unload_from_vram(
+            selected_bytes + 1, host_bytes_available=serializer_bytes + host_transfer_bytes
+        )
+        == selected_bytes
+    )
+    assert state_dict_calls == 1
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA and bitsandbytes NF4 kernels")
+@pytest.mark.parametrize("keep_ram_copy", [True, False])
+def test_nf4_quant_state_sidecars_move_with_weight(keep_ram_copy: bool):
+    """A no-shadow partial transfer must keep the NF4 weight and all quantization metadata together."""
+    pytest.importorskip("bitsandbytes")
+
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    torch.manual_seed(0)
+    source = torch.nn.Linear(64, 4)
+    layer = InvokeLinearNF4(64, 4)
+    layer.load_state_dict(source.state_dict())
+    layer.to("cuda")
+    input = torch.randn(2, 64, device="cuda")
+    expected = layer(input)
+
+    # Start from a pre-quantized CPU layer, as the model loader does.
+    cpu_state_dict = {key: value.to("cpu") for key, value in layer.state_dict().items()}
+    layer.load_state_dict(cpu_state_dict)
+    model = torch.nn.Module()
+    model.linear = layer
+
+    cached_model = CachedModelWithPartialLoad(model, torch.device("cuda"), keep_ram_copy=keep_ram_copy)
+    assert cached_model.cur_vram_bytes() == 0
+    assert cached_model.partial_load_to_vram(cached_model.total_bytes()) == cached_model.total_bytes()
+
+    assert model.linear.weight.device.type == "cuda"
+    assert model.linear.weight.quant_state is not None
+    assert model.linear.weight.quant_state.absmax.device.type == "cuda"
+    assert model.linear.weight.quant_state.code.device.type == "cuda"
+    assert torch.allclose(model.linear(input), expected, atol=1e-5)
+
+    resident_bytes = cached_model.cur_vram_bytes()
+    for _ in range(2):
+        state_dict = model.linear.state_dict()
+        assert state_dict["weight"].device.type == "cuda"
+        assert state_dict["weight.quant_state.bitsandbytes__nf4"].device.type == "cpu"
+        assert cached_model.partial_load_to_vram(cached_model.total_bytes()) == 0
+        assert cached_model.repair_required_tensors_on_compute_device() == 0
+        assert cached_model.cur_vram_bytes() == resident_bytes
+        assert torch.allclose(model.linear(input), expected, atol=1e-5)
+
+    assert (
+        cached_model.partial_unload_from_vram(
+            cached_model.total_bytes(),
+            host_bytes_available=2048 + (0 if keep_ram_copy else cached_model.total_bytes()),
+        )
+        == resident_bytes
+    )
+    assert model.linear.weight.device.type == "cpu"
+    assert model.linear.weight.quant_state.absmax.device.type == "cpu"
+    assert model.linear.weight.quant_state.code.device.type == "cpu"
+    assert cached_model.cur_vram_bytes() == 0
+
+    cached_model.full_load_to_vram()
+    assert model.linear.weight.quant_state.absmax.device.type == "cuda"
+    assert model.linear.weight.quant_state.code.device.type == "cuda"
+    assert torch.allclose(model.linear(input), expected, atol=1e-5)
+
+
+def test_sidecars_group_under_both_paths_of_shared_child():
+    shared = torch.nn.Linear(2, 2, bias=False)
+    model = torch.nn.Module()
+    model.a = shared
+    model.b = shared
+    cached_model = CachedModelWithPartialLoad(model, torch.device("cpu"), keep_ram_copy=False)
+
+    state_dict = {
+        "a.weight": shared.weight,
+        "a.weight.absmax": torch.ones(1),
+        "b.weight": shared.weight,
+        "b.weight.absmax": torch.ones(1),
+    }
+
+    grouped = cached_model._group_state_dict_keys_by_module_prefix(state_dict)
+
+    assert grouped["a"] == ["a.weight", "a.weight.absmax"]
+    assert grouped["b"] == ["b.weight", "b.weight.absmax"]
 
 
 @pytest.fixture
@@ -95,6 +750,27 @@ def test_a_tied_group_with_a_required_member_is_kept_on_the_device():
     assert freed_bytes == 0
     assert model.required.is_meta
     assert model.linear.weight.is_meta
+
+
+def test_partial_unload_checks_selected_host_bytes_before_transfer():
+    """Host admission prices the selected tensors, not the full resident partial model."""
+    with torch.device("meta"):
+        model = torch.nn.Sequential(torch.nn.Linear(4, 4), torch.nn.Linear(4, 2))
+    cached_model = CachedModelWithPartialLoad(model=model, compute_device=torch.device("meta"), keep_ram_copy=False)
+    cached_model.full_load_to_vram()
+    selected_bytes = calc_tensor_size(model[0].weight) + calc_tensor_size(model[0].bias)
+    moved = patch.object(cached_model, "_load_state_dict_with_device_conversion", MagicMock())
+    with moved as transfer:
+        with pytest.raises(HostMemoryAdmissionError) as refusal:
+            cached_model.partial_unload_from_vram(selected_bytes, host_bytes_available=selected_bytes - 1)
+        assert "Unloading 0.00MB to host memory" in str(refusal.value)
+        assert "0.00MB available" in str(refusal.value)
+        assert "bytes" not in str(refusal.value)
+        transfer.assert_not_called()
+        assert (
+            cached_model.partial_unload_from_vram(selected_bytes, host_bytes_available=selected_bytes) == selected_bytes
+        )
+        transfer.assert_called_once()
 
 
 @parameterize_mps_and_cuda
@@ -607,3 +1283,109 @@ def test_partial_load_retry_after_failure_accounts_actual_residency(monkeypatch:
     cached_model.full_load_to_vram()
 
     assert cached_model.cur_vram_bytes() == cached_model.total_bytes()
+
+
+def test_partial_load_budgets_shared_non_persistent_buffers_before_optional_weights():
+    model = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False))
+    apply_custom_layers_to_model(model)
+    scale = torch.ones(16)
+    model.register_buffer("scale", scale, persistent=False)
+    model[0].register_buffer("scale", scale, persistent=False)
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"))
+
+    moved, _ = cached_model.partial_load_to_vram_chunk(scale.nbytes, None)
+    assert moved == 0
+    assert model[0].weight.device.type == "cpu"
+    assert model.scale.is_meta and model.scale is model[0].scale
+
+    assert cached_model.partial_load_to_vram_chunk(model[0].weight.nbytes, None) == (model[0].weight.nbytes, False)
+    assert model[0].weight.is_meta
+
+
+def test_full_load_budget_includes_shared_non_persistent_buffers():
+    model = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False))
+    apply_custom_layers_to_model(model)
+    scale = torch.ones(16)
+    model.register_buffer("scale", scale, persistent=False)
+    model[0].register_buffer("scale", scale, persistent=False)
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
+
+    assert cached_model.full_load_to_vram() == cached_model.total_bytes()
+    assert model[0].weight.is_meta
+    assert model.scale.is_meta and model[0].scale is model.scale
+
+
+def test_eviction_counts_only_buffer_storage_beyond_live_weights_and_their_shadows():
+    backing = torch.zeros(16)
+    model = torch.nn.Module()
+    model.register_parameter("weight", torch.nn.Parameter(backing[:8]))
+    model.register_buffer("extended_view", backing, persistent=False)
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    model.weight = torch.nn.Parameter(model.weight.to("meta"))
+    model.register_buffer("weight_alias", model.weight.detach(), persistent=False)
+
+    # The CPU view extends beyond the retained weight shadow. The device buffer aliases the live weight exactly.
+    assert cached.non_persistent_eviction_bytes(torch.device("meta")) == (backing[8:].nbytes, 0)
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False])
+def test_real_nf4_resident_marker_does_not_reconstruct_weight(keep_ram_copy: bool):
+    model, layer, cached, cpu_state_dict = _real_nf4_cached_model(keep_ram_copy, compress_statistics=False)
+    total = cached.total_bytes()
+    assert cached.full_load_to_vram() == total
+    weight = layer.weight
+    assert weight.device.type == weight.quant_state.absmax.device.type == weight.quant_state.code.device.type == "meta"
+    assert model.state_dict()["linear.weight.quant_state.bitsandbytes__nf4"].device.type == "cpu"
+
+    assert cached.partial_load_to_vram(total) == 0
+    assert cached.repair_required_tensors_on_compute_device() == 0
+    assert layer.weight is weight  # Zero bytes alone does not detect a redundant deserialization.
+    assert cached.cur_vram_bytes() == total
+    if keep_ram_copy:
+        # The real flat NF4 serializer and the retained CPU shadow can complete the return leg from meta.
+        assert cached.partial_unload_from_vram(total, host_bytes_available=2048) == total
+        assert cached.cur_vram_bytes() == 0
+        assert layer.weight.device.type == "cpu"
+        torch.testing.assert_close(layer.weight.data, cpu_state_dict["linear.weight"])
+        torch.testing.assert_close(layer.weight.quant_state.absmax, cpu_state_dict["linear.weight.absmax"])
+        torch.testing.assert_close(layer.weight.quant_state.code, cpu_state_dict["linear.weight.quant_map"])
+
+
+def test_prequantized_int8_marker_is_not_a_resident_weight():
+    pytest.importorskip("bitsandbytes")
+    from invokeai.backend.quantization.bnb_llm_int8 import InvokeLinear8bitLt
+
+    layer = InvokeLinear8bitLt(8, 4, bias=False, has_fp16_weights=False)
+    packed = torch.arange(32, dtype=torch.int8).reshape(4, 8)
+    scales = torch.ones(4)
+    layer.load_state_dict({"weight": packed, "SCB": scales})
+    model = torch.nn.Sequential(layer)
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    expected_bytes = packed.nbytes + scales.nbytes
+    assert cached.total_bytes() == expected_bytes
+
+    for _ in range(2):
+        assert cached.full_load_to_vram() == expected_bytes
+        assert layer.weight.device.type == layer.weight.SCB.device.type == "meta"
+        assert model.state_dict()["0.weight_format"].device.type == "cpu"
+        assert cached.partial_load_to_vram(expected_bytes) == 0
+        assert cached.cur_vram_bytes() == expected_bytes
+        assert cached.full_unload_from_vram() == expected_bytes
+        assert cached.cur_vram_bytes() == 0
+        torch.testing.assert_close(layer.weight.data, packed)
+        torch.testing.assert_close(layer.weight.SCB, scales)
+
+
+def test_registered_weight_format_buffer_moves_and_counts():
+    model = torch.nn.Module()
+    model.weight = torch.nn.Parameter(torch.ones(2))
+    model.register_buffer("SCB", torch.ones(4))
+    model.weight.SCB = model.SCB
+    model.register_buffer("weight_format", torch.ones(2, dtype=torch.uint8))
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    expected_bytes = model.weight.nbytes + model.SCB.nbytes + model.weight_format.nbytes
+    assert cached.total_bytes() == expected_bytes
+    assert cached.full_load_to_vram() == expected_bytes
+    assert model.weight_format.device.type == "meta"
+    assert cached.full_unload_from_vram() == expected_bytes
+    assert model.weight_format.device.type == "cpu"
