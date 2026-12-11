@@ -25,13 +25,6 @@ export interface PromptTemplateRecord extends PromptTemplateSnapshot {
   userId: string;
 }
 
-export const toPromptTemplateSnapshot = ({
-  id,
-  name,
-  negativePrompt,
-  positivePrompt,
-}: PromptTemplateSnapshot): PromptTemplateSnapshot => ({ id, name, negativePrompt, positivePrompt });
-
 interface PromptTemplateDraftFields {
   name: string;
   negativePrompt: string;

@@ -20,7 +20,12 @@ export {
   type ImageRecallKind,
   type ImageRecallResult,
 } from './imageRecall';
-export { claimCanvasRecall, executeImageRecall, getCurrentGenerateValues } from './executeImageRecall';
+export {
+  claimCanvasRecall,
+  executeImageRecall,
+  getCurrentGenerateValues,
+  recallImageIntoProject,
+} from './executeImageRecall';
 export { readRecordedModelRef } from './recordedModel';
 export {
   appendReferenceVideo,
@@ -34,5 +39,10 @@ export {
 } from './executeVideoRecall';
 export { getImageRecallVerb, IMAGE_RECALL_KINDS } from './RecallActionButtons';
 export { getSelectedGalleryImage, getSelectedGalleryImageFromValues } from './selectedImage';
-export { useImageActions, type ImageActions } from './useImageActions';
+export {
+  addImageAsReferenceImage,
+  sendGalleryImagesToCanvas,
+  useImageActions,
+  type ImageActions,
+} from './useImageActions';
 export { useDeletionConfirmation, type RequestDeletionConfirmation } from './useDeletionConfirmation';

@@ -5,8 +5,7 @@ import type { ChangeEvent } from 'react';
 
 import { Box, HStack, Icon, Input, Separator, Stack, Text } from '@chakra-ui/react';
 import { searchCatalog } from '@features/generation/core/catalogSearch';
-import { PROMPT_TEMPLATE_PLACEHOLDER } from '@features/generation/core/promptTemplates';
-import { toPromptTemplateSnapshot } from '@features/generation/data/promptTemplates';
+import { PROMPT_TEMPLATE_PLACEHOLDER, toPromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
 import { useGenerationUi } from '@features/generation/ui/GenerationUiContext';
 import { PANEL_HEADER_CONTROL_HEIGHT, PromptPanelHeader } from '@features/generation/ui/promptFields/PromptPanelHeader';
 import { PromptTemplateImage } from '@features/generation/ui/promptFields/PromptTemplateImage';

@@ -8,14 +8,19 @@ import type {
   QueueStatusReadModel,
 } from '@features/queue/core/types';
 import type { QueryClient, QueryFunction } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 
+import { describeQueueRetry } from '@features/queue/core/retryReport';
 import { getPersonalQueueActivity } from '@features/queue/core/types';
 import { queueBackend } from '@features/queue/data/httpRealtimeQueueBackend';
 import { invalidateQueueQueries, queueStatusOptions } from '@features/queue/data/queries';
-import { getQueueItemDetailOptions, getQueueReadModelOptions } from '@features/queue/publicApi';
+import { getQueueItemDetailOptions, getQueueReadModelOptions, queueCommands } from '@features/queue/publicApi';
 import { queryClient } from '@platform/query/client';
+import { getApiErrorMessage } from '@platform/transport/http';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
+
+import type { QueueUiNotificationPort } from './QueueUiContext';
 
 import { getCurrentBatchItems } from './currentBatchItems';
 import { clearProgressForQueueItemsWithResults } from './queueProgressCleanup';
@@ -72,6 +77,50 @@ export const useQueueOpenWorkElsewhere = (projectItems: QueueItem[]): number => 
 
 /** Invalidate queue data; TanStack Query deduplicates concurrent callers. */
 export const refreshQueue = (): Promise<void> => invalidateQueueQueries(queryClient);
+
+/**
+ * Re-queues a failed or canceled root item from its saved session and says what the backend took. A Canvas job whose
+ * project is closed here is staged by another tab, so the notice says where its result goes.
+ */
+export const retryQueueItem = async ({
+  isProjectClosedHere,
+  itemId,
+  notify,
+  t,
+}: {
+  isProjectClosedHere: boolean;
+  itemId: number;
+  notify: QueueUiNotificationPort;
+  t: TFunction;
+}): Promise<void> => {
+  try {
+    const retriedItemIds = await queueCommands.retryItems([itemId]);
+    await refreshQueue();
+    const report = describeQueueRetry({ isProjectClosedHere, itemIds: [itemId], retriedItemIds });
+
+    notify[report.kind](t(report.titleKey), t(report.messageKey, report.values));
+  } catch (error) {
+    notify.error(t('widgets.queue.retryFailed'), getApiErrorMessage(error, t('widgets.queue.couldNotRetryItem')));
+  }
+};
+
+/** Cancels by backend id across clients; local coordination follows status events. */
+export const cancelQueueItem = async ({
+  itemId,
+  notify,
+  t,
+}: {
+  itemId: number;
+  notify: QueueUiNotificationPort;
+  t: TFunction;
+}): Promise<void> => {
+  try {
+    await queueCommands.cancelItem(itemId);
+    await refreshQueue();
+  } catch (error) {
+    notify.error(t('common.cancelFailed'), getApiErrorMessage(error, t('widgets.queue.couldNotCancelItem')));
+  }
+};
 
 /**
  * Runs a query's read now and stores what it finds. A read already in flight is neither joined (it may have started

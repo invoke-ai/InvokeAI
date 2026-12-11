@@ -8,7 +8,8 @@ import type {
 } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 import type { QueryClient } from '@tanstack/react-query';
-import type { WorkbenchCommands } from '@workbench/workbenchStore';
+import type { Project } from '@workbench/projectContracts';
+import type { WorkbenchCommands, WorkbenchQueries } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
 import { GALLERY_REQUEST_MAX_NAMES, galleryImages, galleryVideos } from '@features/gallery';
@@ -695,4 +696,51 @@ export const executeImageRecall = async ({
   } finally {
     releaseCanvasRecall?.();
   }
+};
+
+/**
+ * Recalls an image into a project, its Canvas included, and opens Generate once something was recalled while that
+ * project is still active. `getProject` re-reads the project the press targeted; without `projectId` the recall writes
+ * to the active project and leaves the Canvas alone.
+ */
+export const recallImageIntoProject = async ({
+  commands,
+  getGenerateValues,
+  getProject,
+  image,
+  kind,
+  models,
+  openGenerate,
+  owner = captureAccountScope(),
+  projectId,
+  queries,
+  queryClient,
+  t,
+}: Omit<ImageRecallInput, 'canvasTarget' | 'commands' | 'isCanvasFrame'> & {
+  commands: Pick<WorkbenchCommands, 'canvas' | 'generation' | 'notifications' | 'widgets'>;
+  getProject: () => Project | null;
+  openGenerate: () => void;
+  queries: Pick<WorkbenchQueries, 'isActiveProject'>;
+}): Promise<boolean> => {
+  const didRecall = await executeImageRecall({
+    commands,
+    canvasTarget: projectId
+      ? { commands, getProject: () => (queries.isActiveProject(projectId) ? getProject() : null), projectId }
+      : undefined,
+    getGenerateValues,
+    image,
+    isCanvasFrame: getProject()?.invocation.sourceId === 'canvas',
+    kind,
+    models,
+    owner,
+    projectId,
+    queryClient,
+    t,
+  });
+
+  if (isAccountScopeCurrent(owner) && didRecall && (!projectId || queries.isActiveProject(projectId))) {
+    openGenerate();
+  }
+
+  return didRecall;
 };

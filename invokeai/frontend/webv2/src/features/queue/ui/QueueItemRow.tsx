@@ -4,7 +4,6 @@ import type { QueueItemReadModel } from '@features/queue/core/types';
 import { Box, HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { getResultImageName } from '@features/queue/core/generationMeta';
 import { getQueueItemReadModelLabel } from '@features/queue/core/itemLabels';
-import { parseQueueItemOriginProjectId } from '@features/queue/data/events';
 import { useItemProgress } from '@features/queue/data/itemProgressStore';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { ListItem, type ListContextMenuAnchor } from '@platform/ui/list/ListItem';
@@ -17,7 +16,7 @@ import { CancelQueueItemButton } from './CancelQueueItemButton';
 import { formatCompactAge, formatDuration } from './formatDuration';
 import { QueueItemDetails } from './QueueItemDetails';
 import { QueueItemThumbnail } from './QueueItemThumbnail';
-import { isCancellableQueueItem, isRetryableQueueItem } from './queueOwnership';
+import { isCancellableQueueItem, isQueueRetryForClosedProject, isRetryableQueueItem } from './queueOwnership';
 import { QueueStatusDot } from './QueueStatusDot';
 import { QueueStepProgress } from './QueueStepProgress';
 import { useLoadingModelLabel, useQueueUi } from './QueueUiContext';
@@ -67,10 +66,7 @@ export const QueueItemRow = memo(
     const canManage = canManageItem(item);
     const isCancellable = isCancellableQueueItem(item) && canManage;
     const isRetryable = isRetryableQueueItem(item) && canManage;
-    const originProjectId = parseQueueItemOriginProjectId(item.origin);
-    // A Canvas rerun is staged by a tab with its project open, which need not be this one (or this user's).
-    const isRetryForProjectClosedHere =
-      item.destination === 'canvas' && originProjectId !== null && !isProjectOpen(originProjectId);
+    const isRetryForProjectClosedHere = isQueueRetryForClosedProject(item, isProjectOpen);
     const canExpand = canViewItemDetails(item);
 
     const consumeReveal = useCallback(

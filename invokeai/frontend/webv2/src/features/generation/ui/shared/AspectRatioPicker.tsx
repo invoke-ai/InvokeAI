@@ -22,6 +22,7 @@ import {
   type TextProps,
   useFieldContext,
 } from '@chakra-ui/react';
+import { ASPECT_RATIO_MAP, ASPECT_RATIO_OPTIONS } from '@features/generation/core/aspectRatioIds';
 import {
   formatAspectRatio,
   formatAspectRatioTerms,
@@ -33,7 +34,6 @@ import {
   MAX_ASPECT_RATIO_PRESET_LABEL_LENGTH,
   MAX_ASPECT_RATIO_PRESETS,
 } from '@features/generation/core/aspectRatioPresets';
-import { ASPECT_RATIO_MAP, ASPECT_RATIO_OPTIONS } from '@features/generation/core/settings';
 import { Button, IconButton } from '@platform/ui/Button';
 import { useFieldLabelId } from '@platform/ui/Field';
 import { PopoverContent } from '@platform/ui/Popover';

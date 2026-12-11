@@ -253,6 +253,7 @@ describe('feature public-interface registry', () => {
     expect(checkDependency('workbench/invocationSubmit.ts', '@features/generation/prompts')).toEqual([]);
     expect(checkDependency('app/GenerateWidgetSyncRuntime.tsx', '@features/generation/runtime')).toEqual([]);
     expect(checkDependency('app/graphExport.ts', '@features/generation/graphExport')).toEqual([]);
+    expect(checkDependency('workbench/palette/generationCommands.ts', '@features/generation/commands')).toEqual([]);
     expect(checkDependency('features/workflow/core/modelRequirements.ts', '@features/models/architectures')).toEqual(
       []
     );

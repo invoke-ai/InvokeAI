@@ -1,7 +1,7 @@
 ---
 title: Guided tour
 description: How the Invoke workbench is laid out, how to arrange panels in the rails and the center, and how to save favourite arrangements as layout presets.
-lastUpdated: 2026-10-30
+lastUpdated: 2026-12-07
 ---
 
 import WorkbenchLayout from '@components/WorkbenchLayout.astro';
@@ -225,6 +225,29 @@ Deleting a preset only removes the saved preset. Projects that were using it kee
 - **Presets belong to your account.** Custom presets, changes to built-in presets and the order of the tabs are available in all of your projects. With [multiple users](/configuration/multi-user-mode/user-guide/), each person has their own presets.
 
 To start over, choose **Revert layout to saved preset** in the command palette, or **Reset layout** under **Data & workspace** in Settings. Both put the current project's panels back as the active preset saved them, and the notice that follows offers **Undo**. This is different from **Restore built-in** in **Manage presets**, which resets a built-in *preset itself* to the version Invoke ships with.
+
+## Command palette
+
+Press <kbd>Mod</kbd>+<kbd>K</kbd> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, or <kbd>Cmd</kbd>+<kbd>K</kbd> on macOS), or click the search button beside the project switcher, to open the command palette. Type to find commands, settings and panels, along with your images, boards, models, workflows, projects and queue items. To search only one kind of result, choose its **Search** row, such as **Search images…**, or press <kbd>Tab</kbd> on it. You can change the shortcut in [Keyboard shortcuts](/users-guide/workbench/hotkeys/).
+
+Start with <kbd>></kbd> to list only commands. Some commands take a value after their name and change the Generate settings of the active project:
+
+| Type | What it does |
+| --- | --- |
+| `> steps 30` | Sets the steps |
+| `> cfg 6` or `> guidance 6` | Sets the CFG scale, or the guidance for models that use guidance instead |
+| `> size 1216x832` or `> size 16:9` | Sets the width and height, or an aspect ratio at the current pixel count |
+| `> seed 1234` or `> seed random` | Fixes the seed, or makes it random |
+| `> scheduler` | Lists the model's schedulers |
+| `> add concept` | Lists the concepts that work with the model; `> add lora` works too |
+| `> apply preset` | Lists your Generate presets |
+| `> apply template` | Lists your prompt templates |
+
+The row shows what <kbd>Enter</kbd> will do before you press it. Steps and guidance outside the model's range move to the nearest allowed value, and a size snaps to the model's size grid; the row then shows the value it will set and notes the adjustment. For example, `> size 1210x830` with an SDXL model reads **Set size to 1208×832**. A value the model can't use shows the reason instead, and <kbd>Enter</kbd> does nothing. Type after a list command to filter it, as in `> add concept detail`.
+
+When you press <kbd>Enter</kbd>, the palette closes and a notice confirms the change. Its **Undo** button puts back what was there before.
+
+To see everything a result can do, highlight it and press <kbd>Tab</kbd>, or right-click it. An image offers **Reveal in Gallery**, **Edit on Canvas**, **Use as reference image** and the recall actions, and a queue item offers **Retry** or **Cancel** when you may change it. <kbd>Mod</kbd>+<kbd>Enter</kbd> runs a result's first action without opening the list. <kbd>Esc</kbd> steps back one level: from the actions to the results, then out of the palette.
 
 ## Tips
 

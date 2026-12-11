@@ -1,6 +1,7 @@
+import type { AuthSession } from '@features/identity';
 import type { QueueItemReadModel } from '@features/queue/core/types';
 
-import { isUtilityQueueItemOrigin } from '@features/queue/data/events';
+import { isUtilityQueueItemOrigin, parseQueueItemOriginProjectId } from '@features/queue/data/events';
 
 export interface QueueViewer {
   currentUserId: string | null;
@@ -8,19 +9,39 @@ export interface QueueViewer {
   multiuserEnabled: boolean;
 }
 
+/** The signed-in viewer the queue's ownership rules answer for. */
+export const getQueueViewer = ({
+  multiuserEnabled,
+  user,
+}: Pick<AuthSession, 'multiuserEnabled' | 'user'>): QueueViewer => ({
+  currentUserId: user?.user_id ?? null,
+  isAdmin: user?.is_admin === true,
+  multiuserEnabled,
+});
+
 export interface QueueItemAccess {
+  /** The item can be canceled and the viewer may manage it. */
+  canCancel: boolean;
   canManage: boolean;
+  /** The item can be retried and the viewer may manage it. */
+  canRetry: boolean;
   canViewDetails: boolean;
 }
 
 /** Interprets owner metadata and the backend's explicit redaction marker. */
-export const getQueueItemAccess = (item: QueueItemReadModel, viewer: QueueViewer): QueueItemAccess => ({
-  canManage:
+export const getQueueItemAccess = (item: QueueItemReadModel, viewer: QueueViewer): QueueItemAccess => {
+  const canManage =
     !viewer.multiuserEnabled ||
     viewer.isAdmin ||
-    (viewer.currentUserId !== null && item.userId === viewer.currentUserId),
-  canViewDetails: item.userId !== 'redacted',
-});
+    (viewer.currentUserId !== null && item.userId === viewer.currentUserId);
+
+  return {
+    canCancel: canManage && isCancellableQueueItem(item),
+    canManage,
+    canRetry: canManage && isRetryableQueueItem(item),
+    canViewDetails: item.userId !== 'redacted',
+  };
+};
 
 /**
  * Only failed or canceled roots retry: the backend clones the root session, so a child offers nothing extra. Utility
@@ -34,3 +55,13 @@ export const isRetryableQueueItem = (item: Pick<QueueItemReadModel, 'origin' | '
 /** Pending, waiting (a workflow-call parent) and running items can all be canceled. */
 export const isCancellableQueueItem = (item: Pick<QueueItemReadModel, 'status'>): boolean =>
   item.status === 'pending' || item.status === 'waiting' || item.status === 'in_progress';
+
+/** A Canvas rerun is staged by a tab with its project open, which need not be this one (or this user's). */
+export const isQueueRetryForClosedProject = (
+  item: Pick<QueueItemReadModel, 'destination' | 'origin'>,
+  isProjectOpen: (projectId: string) => boolean
+): boolean => {
+  const originProjectId = parseQueueItemOriginProjectId(item.origin);
+
+  return item.destination === 'canvas' && originProjectId !== null && !isProjectOpen(originProjectId);
+};

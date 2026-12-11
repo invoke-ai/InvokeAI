@@ -31,6 +31,7 @@ import {
   IDEOGRAM4_MU_MIN,
   IDEOGRAM4_SAMPLER_PRESETS,
   IDEOGRAM4_STEPS_MAX,
+  MAX_STEPS,
   IDEOGRAM4_STEPS_MIN,
   isFluxDypePreset,
   isIdeogram4SamplerPreset,
@@ -708,7 +709,7 @@ export const GenerateRenderSection = ({
             <ScrubberField
               defaultValue={modelDefaults?.steps}
               hint="steps"
-              inputMax={Number.MAX_SAFE_INTEGER}
+              inputMax={MAX_STEPS}
               label={t('widgets.generate.steps')}
               marks={modelDefaults ? [modelDefaults.steps] : undefined}
               max={STEPS_SLIDER_MAX}

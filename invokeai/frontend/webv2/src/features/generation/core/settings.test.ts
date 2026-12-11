@@ -8,6 +8,7 @@ import { COMPONENT_SLOTS } from './componentSlots';
 import {
   calculateNewSize,
   cloneGenerateWidgetValues,
+  getGenerateFormCommitPatch,
   isLoraCompatibleWithModel,
   isGenerateSettings,
   MAX_REFERENCE_IMAGE_NAME_LENGTH,
@@ -604,5 +605,27 @@ describe('normalizeGenerateSettings refiner fields', () => {
         loras: [{ isEnabled: true, lowNoiseWeight: 0.5, model: loraModel, target: 'high', weight: 0.9 }],
       })
     ).toBe(false);
+  });
+});
+
+describe('getGenerateFormCommitPatch', () => {
+  const settings = normalizeGenerateSettings(legacyStoredValues)!;
+
+  it('omits topbar-owned batch count from full form commits', () => {
+    const patch = getGenerateFormCommitPatch({ ...settings, batchCount: 8, positivePrompt: 'keep prompt' });
+
+    expect(patch.batchCount).toBeUndefined();
+    expect(patch.positivePrompt).toBe('keep prompt');
+  });
+
+  it('leaves the saved prompt tool models alone, so applying a preset keeps them', () => {
+    const patch = getGenerateFormCommitPatch({
+      ...settings,
+      expandPromptModelKey: 'preset-llm',
+      imageToPromptModelKey: 'preset-vision',
+    });
+
+    expect(patch).not.toHaveProperty('expandPromptModelKey');
+    expect(patch).not.toHaveProperty('imageToPromptModelKey');
   });
 });

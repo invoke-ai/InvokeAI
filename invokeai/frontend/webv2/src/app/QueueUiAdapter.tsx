@@ -4,12 +4,18 @@ import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 import { useAuthSession, useCapabilities } from '@features/identity';
 import { getModelLoads, subscribeModelLoads } from '@features/models';
 import { getQueueItemSnapshotLabel } from '@features/queue/contracts';
-import { getQueueItemAccess, QueueUiProvider, type QueueLocalRun, type QueueUiAdapter } from '@features/queue/react';
-import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
+import {
+  getQueueItemAccess,
+  getQueueViewer,
+  QueueUiProvider,
+  type QueueLocalRun,
+  type QueueUiAdapter,
+} from '@features/queue/react';
 import { areArraysEqual, shallowEqual } from '@platform/state/selectors';
 import { createMenuPartLoader } from '@platform/ui/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import { isUnsubmittedQueueItem } from '@workbench/canvasStagingView';
+import { recallAllFromQueueItem } from '@workbench/queue-integration/recallAllFromQueueItem';
 import { useWorkbenchPreferences } from '@workbench/settings/store';
 import { useNotify } from '@workbench/useNotify';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
@@ -65,6 +71,8 @@ const loadingModel = {
 };
 
 export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) => {
+  'use no memo';
+  // The adapter is memoized by hand below; a compiler cache would only add bytes to the editor's startup chunk.
   const { t } = useTranslation();
   const notify = useNotify();
   const commands = useWorkbenchCommands();
@@ -84,11 +92,7 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
   );
   const localRuns = useWorkbenchSelector(selectLocalRuns, areLocalRunsEqual);
   const adapter = useMemo<QueueUiAdapter>(() => {
-    const viewer = {
-      currentUserId: session.user?.user_id ?? null,
-      isAdmin: session.user?.is_admin === true,
-      multiuserEnabled: session.multiuserEnabled,
-    };
+    const viewer = getQueueViewer(session);
 
     return {
       activeProjectId,
@@ -111,28 +115,12 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
       // A failed warm-up is no error: the details' own load reports it when they open.
       preloadItemActions: () => void importQueueItemActions().catch(() => undefined),
       queueJobsScope,
-      recallAllFromItem: (item) => {
-        // Taken at the press: the recall's module may still be loading when the account or project changes.
-        const owner = captureAccountScope();
-        const projectId = queries.getSnapshot().activeProject.id;
-
-        import('@workbench/queue-integration/recallQueueItem')
-          .then(({ recallQueueItem }) =>
-            recallQueueItem({
-              context: { commands, notify, openWidget: openWorkbenchWidget, queries, t },
-              item,
-              kind: 'all',
-              owner,
-              projectId,
-              queryClient,
-            })
-          )
-          .catch((error: unknown) => {
-            if (isAccountScopeCurrent(owner)) {
-              notify.error(t('widgets.queue.recallAll'), error instanceof Error ? error.message : undefined);
-            }
-          });
-      },
+      recallAllFromItem: (item) =>
+        recallAllFromQueueItem({
+          context: { commands, notify, openWidget: openWorkbenchWidget, queries, t },
+          item,
+          queryClient,
+        }),
       viewer: !viewer.multiuserEnabled ? 'single' : viewer.isAdmin ? 'admin' : 'member',
     };
   }, [

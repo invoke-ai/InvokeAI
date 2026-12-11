@@ -33,6 +33,22 @@ export interface PromptTemplateSnapshot {
   positivePrompt: string;
 }
 
+/** What a project stores of a template: only the snapshot fields, never catalog extras such as its owner. */
+export const toPromptTemplateSnapshot = ({
+  id,
+  name,
+  negativePrompt,
+  positivePrompt,
+}: PromptTemplateSnapshot): PromptTemplateSnapshot => ({ id, name, negativePrompt, positivePrompt });
+
+/** Choosing or clearing a template also leaves the merged view, so the prompts do not turn read-only unexpectedly. */
+export const getPromptTemplatePatch = (
+  template: PromptTemplateSnapshot | null
+): { promptTemplate: PromptTemplateSnapshot | null; promptTemplateViewMode: false } => ({
+  promptTemplate: template && toPromptTemplateSnapshot(template),
+  promptTemplateViewMode: false,
+});
+
 export interface EffectivePrompts {
   negativePrompt: string;
   positivePrompt: string;

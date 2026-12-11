@@ -1,7 +1,7 @@
 {
   "de": {
-    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "a716fde25720711948e33a09ebc665fa915133e6",
-    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
+    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "59dde54cf85b909ce411efafd18897a4c3182a07",
+    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "59fc4f5a1fd003865fc451ebaad768c74977d9f9",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "492727a4f4b7a6ceae670c31da1bb4f4f05306e2",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "5bef8437416809b1a86e411862387f59ec3716c0",
     "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",
@@ -86,8 +86,8 @@
     "src/content/i18n/en.json": "2f7a8373447723e4e192cc5f318f31a8b2a349c5"
   },
   "es": {
-    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "a716fde25720711948e33a09ebc665fa915133e6",
-    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
+    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "59dde54cf85b909ce411efafd18897a4c3182a07",
+    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "59fc4f5a1fd003865fc451ebaad768c74977d9f9",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "492727a4f4b7a6ceae670c31da1bb4f4f05306e2",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "5bef8437416809b1a86e411862387f59ec3716c0",
     "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",
@@ -172,8 +172,8 @@
     "src/content/i18n/en.json": "2f7a8373447723e4e192cc5f318f31a8b2a349c5"
   },
   "hi": {
-    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "a716fde25720711948e33a09ebc665fa915133e6",
-    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
+    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "59dde54cf85b909ce411efafd18897a4c3182a07",
+    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "59fc4f5a1fd003865fc451ebaad768c74977d9f9",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "492727a4f4b7a6ceae670c31da1bb4f4f05306e2",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "5bef8437416809b1a86e411862387f59ec3716c0",
     "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",

@@ -1,12 +1,12 @@
-import type { GenerateLora, GenerateModelConfig, LoraModelConfig, WanLoraTarget } from './types';
-
-import { getDefaultLoraWeight, isLoraCompatibleWithModel } from './settings';
+import type { GenerateLora, WanLoraTarget } from './types';
 
 /**
  * Concept (LoRA) list edits shared by every widget that stores a `GenerateLora[]`. Adds prevent new duplicate keys and
- * only add concepts the main model can load. An edit that changes nothing returns the same array, so callers can skip
- * the write: a row removed mid-edit still flushes its draft, and that must stay a no-op.
+ * only add concepts the main model can load; they live with the LoRA rules in `baseGenerationPolicies`, where the
+ * command palette reaches them without loading this widget-side module. An edit that changes nothing returns the same
+ * array, so callers can skip the write: a row removed mid-edit still flushes its draft, and that must stay a no-op.
  */
+export { addConcept, isAddableConcept } from './baseGenerationPolicies';
 
 export interface ConceptUpdate {
   isEnabled?: boolean;
@@ -16,16 +16,6 @@ export interface ConceptUpdate {
   target?: WanLoraTarget | null;
   weight?: number;
 }
-
-/** Appends an enabled concept at its default weight unless it is already listed or `mainModel` cannot load it. */
-export const addConcept = (
-  loras: GenerateLora[],
-  model: LoraModelConfig,
-  mainModel: Pick<GenerateModelConfig, 'base' | 'variant'> | null | undefined
-): GenerateLora[] =>
-  !mainModel || !isLoraCompatibleWithModel(model, mainModel) || loras.some((lora) => lora.model.key === model.key)
-    ? loras
-    : [...loras, { isEnabled: true, model, weight: getDefaultLoraWeight(model) }];
 
 export const updateConcept = (loras: GenerateLora[], key: string, update: ConceptUpdate): GenerateLora[] => {
   let didUpdate = false;

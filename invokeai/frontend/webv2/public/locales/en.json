@@ -12,16 +12,30 @@
     "placeholders": {
       "root": "Search commands, settings, and more…",
       "scope": "Search {{label}}…",
-      "stage": "Pick a value…"
+      "stage": "Pick a value…",
+      "actions": "Search actions…"
     },
     "actions": {
       "backToAll": "Back to all results",
+      "changeValue": "Change value",
       "closeScope": "Close {{label}} — back to all results",
       "openInSettings": "Open in Settings",
       "openModelManager": "Open in Model Manager",
-      "revealInGallery": "Reveal in Gallery"
+      "revealInGallery": "Reveal in Gallery",
+      "run": "Run",
+      "turnOff": "Turn off",
+      "turnOn": "Turn on",
+      "useInGenerate": "Use in Generate",
+      "editOnCanvasKeywords": "send canvas raster layer"
+    },
+    "actionList": {
+      "back": "Back to results",
+      "close": "Close actions for {{label}} — back to results",
+      "inputLabel": "Search actions for “{{title}}”",
+      "open": "Actions for “{{title}}”"
     },
     "footer": {
+      "actions": "Actions",
       "back": "Back",
       "close": "Close",
       "navigate": "Navigate",
@@ -30,6 +44,8 @@
       "scope": "Scope"
     },
     "states": {
+      "actionCount": "{{count}} action for “{{title}}”.",
+      "actionCount_other": "{{count}} actions for “{{title}}”.",
       "couldNotSearch": "Couldn't search {{label}}",
       "invalidDate": "Invalid date: “{{value}}”",
       "noItemsYet": "No {{label}} yet",
@@ -56,7 +72,88 @@
     },
     "syntax": {
       "commands": "Type > for commands",
-      "commandsAndDates": "Type > for commands · from:/date: to filter by date"
+      "commandsAndDates": "Type > for commands · from:/date: to filter by date",
+      "typedCommands": "Type > for commands, like > steps 30",
+      "typedCommandsAndDates": "Type > for commands, like > steps 30 · from:/date: to filter by date"
+    },
+    "generation": {
+      "applied": {
+        "guidance": "{{label}} set to {{value}}",
+        "lora": "Added concept {{name}}",
+        "randomSeed": "Seed set to random",
+        "scheduler": "Scheduler set to {{value}}",
+        "seed": "Seed set to {{value}}",
+        "size": "Size set to {{value}}",
+        "steps": "Steps set to {{value}}"
+      },
+      "commands": {
+        "addLora": "Add concept…",
+        "applyPreset": "Apply preset…",
+        "applyTemplate": "Apply prompt template…",
+        "guidance": "Set {{label}}…",
+        "scheduler": "Set scheduler…",
+        "seed": "Set seed…",
+        "size": "Set size…",
+        "steps": "Set steps…"
+      },
+      "current": "Currently {{value}}",
+      "currentAdjusted": "Adjusted to fit the model · currently {{value}}",
+      "empty": {
+        "loading": "Models are still loading…",
+        "loras": "No compatible concepts for {{model}}",
+        "presets": "No presets saved yet",
+        "templates": "No prompt templates",
+        "templatesLoading": "Loading prompt templates…"
+      },
+      "hints": {
+        "guidance": "{{label}}: enter a number, {{min}} or more",
+        "guidanceRange": "{{label}}: enter a number from {{min}} to {{max}}",
+        "scheduler": "Scheduler: pick one from the list",
+        "seed": "Seed: enter a whole number from {{min}} to {{max}}, or “random”",
+        "sizeFixed": "Size: enter width×height or a ratio like 16:9; the model takes {{sizes}}",
+        "sizeGrid": "Size: enter width×height or a ratio like 16:9 (multiples of {{grid}}, {{min}}–{{max}} px)",
+        "steps": "Steps: enter a whole number, {{min}} or more",
+        "stepsRange": "Steps: enter a whole number from {{min}} to {{max}}",
+        "sizeFixedMore": "Size: enter width×height or a ratio like 16:9; the model takes {{sizes}} and {{count}} more"
+      },
+      "keywords": {
+        "addLora": "lora",
+        "applyPreset": "preset saved settings",
+        "applyTemplate": "prompt template style",
+        "guidance": "cfg guidance scale",
+        "scheduler": "sampler",
+        "seed": "random fixed",
+        "size": "dimensions width height aspect ratio resolution",
+        "steps": "sampling iterations"
+      },
+      "labels": {
+        "guidance": "Guidance",
+        "scheduler": "Scheduler",
+        "seed": "Seed",
+        "size": "Size",
+        "steps": "Steps"
+      },
+      "loraUnavailable": "{{name}} can't be added to the current model",
+      "random": "Random",
+      "rows": {
+        "guidance": "Set {{label}} to {{value}}",
+        "randomSeed": "Use a random seed",
+        "seed": "Set seed to {{value}}",
+        "size": "Set size to {{value}}",
+        "steps": "Set steps to {{value}}"
+      },
+      "stages": {
+        "addLora": "Add concept",
+        "applyPreset": "Apply preset",
+        "applyTemplate": "Apply prompt template",
+        "scheduler": "Scheduler"
+      },
+      "unavailable": {
+        "notReady": "{{label}}: models are still loading…",
+        "notUsedByModel": "{{label}}: not used by {{model}}"
+      },
+      "modelsFailed": "Couldn't load models. Retry",
+      "templatesFailed": "Couldn't load prompt templates. Retry"
     },
     "search": {
       "byDate": "Search {{label}} by date",
@@ -65,6 +162,7 @@
       "provider": "Search {{label}}…"
     },
     "groups": {
+      "actions": "Actions",
       "app": "App",
       "boards": "Boards",
       "canvas": "Canvas",

@@ -226,6 +226,29 @@ Eliminar un preset solo elimina el preset guardado. Los proyectos que lo estaban
 
 Para empezar de cero, elige **Revert layout to saved preset** en la paleta de comandos, o **Reset layout** en **Data & workspace** en Settings. Ambos devuelven los paneles del proyecto actual a como los guardó el preset activo, y el aviso que aparece a continuación ofrece **Undo**. Esto es distinto de **Restore built-in** en **Manage presets**, que restablece el *propio preset* integrado a la versión que incluye Invoke.
 
+## Paleta de comandos
+
+Pulsa <kbd>Mod</kbd>+<kbd>K</kbd> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, o <kbd>Cmd</kbd>+<kbd>K</kbd> en macOS), o haz clic en el botón de búsqueda junto al selector de proyectos, para abrir la paleta de comandos. Escribe para encontrar comandos, ajustes y paneles, además de tus imágenes, boards, modelos, workflows, proyectos y elementos de la cola. Para buscar solo un tipo de resultado, elige su fila **Search**, como **Search images…**, o pulsa <kbd>Tab</kbd> sobre ella. Puedes cambiar el atajo en [Atajos de teclado](/users-guide/workbench/hotkeys/).
+
+Empieza con <kbd>></kbd> para listar solo comandos. Algunos comandos aceptan un valor después de su nombre y cambian los ajustes de Generate del proyecto activo:
+
+| Escribe | Qué hace |
+| --- | --- |
+| `> steps 30` | Establece los pasos |
+| `> cfg 6` o `> guidance 6` | Establece la CFG Scale, o la guidance en los modelos que usan guidance en su lugar |
+| `> size 1216x832` o `> size 16:9` | Establece el ancho y el alto, o una relación de aspecto con el número de píxeles actual |
+| `> seed 1234` o `> seed random` | Fija el seed o lo hace aleatorio |
+| `> scheduler` | Lista los schedulers del modelo |
+| `> add concept` | Lista los conceptos que funcionan con el modelo; `> add lora` también funciona |
+| `> apply preset` | Lista tus presets de Generate |
+| `> apply template` | Lista tus plantillas de prompt |
+
+La fila muestra lo que hará <kbd>Enter</kbd> antes de que lo pulses. Los pasos y la guidance fuera del rango del modelo pasan al valor permitido más cercano, y un tamaño se ajusta a la cuadrícula de tamaños del modelo; la fila muestra entonces el valor que establecerá e indica el ajuste. Por ejemplo, `> size 1210x830` con un modelo SDXL dice **Set size to 1208×832**. Un valor que el modelo no puede usar muestra el motivo en su lugar, y <kbd>Enter</kbd> no hace nada. Escribe después de un comando de lista para filtrarla, como en `> add concept detail`.
+
+Al pulsar <kbd>Enter</kbd>, la paleta se cierra y un aviso confirma el cambio. Su botón **Undo** devuelve lo que había antes.
+
+Para ver todo lo que puede hacer un resultado, resáltalo y pulsa <kbd>Tab</kbd>, o haz clic derecho sobre él. Una imagen ofrece **Reveal in Gallery**, **Edit on Canvas**, **Use as reference image** y las acciones de Recall, y un elemento de la cola ofrece **Retry** o **Cancel** cuando puedes cambiarlo. <kbd>Mod</kbd>+<kbd>Enter</kbd> ejecuta la primera acción de un resultado sin abrir la lista. <kbd>Esc</kbd> retrocede un nivel: de las acciones a los resultados y después fuera de la paleta.
+
 ## Consejos
 
 - **Crea un preset para cada tipo de trabajo.** Un preset "Retratos" podría mantener Generate y la galería uno junto a otro con una Preview flotante; un preset "Inpainting" podría mantener Layers y Preview a la derecha del lienzo.

@@ -1,6 +1,8 @@
 import type { GenerateModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
-import type { QueueReadModel } from '@features/queue/contracts';
+import type { QueueItemReadModel, QueueReadModel } from '@features/queue/contracts';
+import type { QueueItemAccess } from '@features/queue/react';
+import type { ImageRecallKind } from '@workbench/image-actions/imageRecall';
 import type { PromptHistoryItem } from '@workbench/projectContracts';
 import type { TFunction } from 'i18next';
 
@@ -17,8 +19,9 @@ import { queryClient } from '@platform/query/client';
 import { isTimestampInRange } from '@platform/search/dateTokens';
 import { normalizeServerTimestamp } from '@platform/time/serverTimestamp';
 import { absolutizeApiUrl, ApiError } from '@platform/transport/http';
+import { getImageRecallVerb } from '@workbench/image-actions/RecallActionButtons';
 
-import type { PaletteEntry, PaletteSearchProvider } from './entries';
+import type { PaletteAction, PaletteEntry, PaletteSearchProvider } from './entries';
 
 import { getPaletteContributionKey } from './contributionKey';
 import { createTermsMatcher, PaletteSearchUnavailableError } from './entries';
@@ -193,27 +196,40 @@ export const createModelsProvider = ({
         id: `model:${model.key}`,
         isPersistentRecent: false,
         keywords: model.base,
+        actions: [
+          { id: 'open-model-manager', label: t('commandPalette.actions.openModelManager'), run: openModelManager },
+        ],
         run: () => {
           selectModel(model, models);
           openGenerateWidget();
         },
-        secondary: { label: t('commandPalette.actions.openModelManager'), run: openModelManager },
+        runLabel: t('commandPalette.actions.useInGenerate'),
         subtitle: getModelBaseLabel(model.base),
         title: model.name,
       }));
   },
 });
 
+/** Each item offers what its queue row offers this viewer: retry, cancel and recall. */
 export const createQueueItemsProvider = ({
+  cancelItem,
   contextKey,
+  getItemAccess,
   loadQueue,
   openQueueWidget,
+  recallItem,
+  retryItem,
   revealItem,
   t,
 }: {
+  cancelItem: (item: QueueItemReadModel) => void;
   contextKey: string;
+  getItemAccess: (item: QueueItemReadModel) => Pick<QueueItemAccess, 'canCancel' | 'canRetry' | 'canViewDetails'>;
   loadQueue: () => Promise<QueueReadModel>;
   openQueueWidget: () => void;
+  /** Recalls every setting the item ran with, as the row's Recall all does. */
+  recallItem: (item: QueueItemReadModel) => void;
+  retryItem: (item: QueueItemReadModel) => void;
   revealItem: (itemId: number) => void;
   t: TFunction;
 }): PaletteSearchProvider => ({
@@ -240,8 +256,29 @@ export const createQueueItemsProvider = ({
       )
       .map<PaletteEntry>(({ item, meta }) => {
         const resultImageName = getResultImageName(item);
+        const access = getItemAccess(item);
+        const actions: PaletteAction[] = [];
+
+        if (access.canRetry) {
+          actions.push({
+            id: 'retry',
+            label: t('widgets.queue.retryItem', { id: item.id }),
+            run: () => retryItem(item),
+          });
+        }
+        if (access.canCancel) {
+          actions.push({
+            id: 'cancel',
+            label: t('widgets.queue.cancelItem', { id: item.id }),
+            run: () => cancelItem(item),
+          });
+        }
+        if (access.canViewDetails) {
+          actions.push({ id: 'recall-all', label: t('widgets.queue.recallAll'), run: () => recallItem(item) });
+        }
 
         return {
+          actions,
           group: 'Queue items',
           groupLabel: t('commandPalette.groups.queueItems'),
           id: `queue-item:${item.id}`,
@@ -250,6 +287,7 @@ export const createQueueItemsProvider = ({
             openQueueWidget();
             revealItem(item.id);
           },
+          runLabel: t('notifications.actions.showInQueue'),
           subtitle: t(`commandPalette.queueStatuses.${item.status}`),
           thumbnailUrl: resultImageName
             ? absolutizeApiUrl(`/api/v1/images/i/${encodeURIComponent(resultImageName)}/thumbnail`)
@@ -260,7 +298,15 @@ export const createQueueItemsProvider = ({
   },
 });
 
+export interface PaletteImageActions {
+  addReferenceImage: (image: GalleryImage) => void;
+  recall: (image: GalleryImage, kind: ImageRecallKind) => void;
+  /** As a raster layer, as the gallery's Edit on Canvas does. */
+  sendToCanvas: (image: GalleryImage) => void;
+}
+
 interface ImageEntryDeps {
+  imageActions: PaletteImageActions;
   openPreviewWidget: () => void;
   /** Shows the image in its own board with the gallery's filters cleared. */
   revealImage: (image: GalleryImage) => void;
@@ -269,8 +315,23 @@ interface ImageEntryDeps {
   t: TFunction;
 }
 
-/** Opening previews the image; the secondary action reveals it in its board. */
-const createImageEntryMapper = ({ locale, openPreviewWidget, revealImage, selectImage, t }: ImageEntryDeps) => {
+const PALETTE_IMAGE_RECALL_KINDS = [
+  'all',
+  'remix',
+  'prompts',
+  'seed',
+  'dimensions',
+] as const satisfies readonly ImageRecallKind[];
+
+/** Opening previews the image; its first action reveals it in its board. */
+const createImageEntryMapper = ({
+  imageActions,
+  locale,
+  openPreviewWidget,
+  revealImage,
+  selectImage,
+  t,
+}: ImageEntryDeps) => {
   const titleFormatter = new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     hour: 'numeric',
@@ -289,15 +350,31 @@ const createImageEntryMapper = ({ locale, openPreviewWidget, revealImage, select
         group: 'Images',
         groupLabel: t('commandPalette.groups.images'),
         id: `${idPrefix}:${image.imageName}`,
+        actions: [
+          { id: 'reveal', label: t('commandPalette.actions.revealInGallery'), run: () => revealImage(image) },
+          {
+            id: 'edit-on-canvas',
+            keywords: t('commandPalette.actions.editOnCanvasKeywords'),
+            label: t('widgets.preview.editOnCanvas'),
+            run: () => imageActions.sendToCanvas(image),
+          },
+          {
+            id: 'use-as-reference-image',
+            label: t('widgets.gallery.itemMenu.useAsReferenceImage'),
+            run: () => imageActions.addReferenceImage(image),
+          },
+          ...PALETTE_IMAGE_RECALL_KINDS.map((kind) => ({
+            id: `recall-${kind}`,
+            label: getImageRecallVerb(kind, t).label,
+            run: () => imageActions.recall(image, kind),
+          })),
+        ],
         isPersistentRecent: false,
         run: () => {
           openPreviewWidget();
           selectImage(image);
         },
-        secondary: {
-          label: t('commandPalette.actions.revealInGallery'),
-          run: () => revealImage(image),
-        },
+        runLabel: t('widgets.gallery.itemMenu.openInPreview'),
         subtitle: `${boardNames.get(image.boardId) ?? t('commandPalette.providers.uncategorized')} · ${image.width}×${image.height}`,
         thumbnailUrl: image.thumbnailUrl,
         title: Number.isNaN(createdAt.getTime()) ? image.imageName : titleFormatter.format(createdAt),

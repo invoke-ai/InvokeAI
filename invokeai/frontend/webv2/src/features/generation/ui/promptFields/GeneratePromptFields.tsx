@@ -7,11 +7,12 @@ import type { PromptTemplateChange } from '@features/generation/ui/promptFields/
 import { Stack } from '@chakra-ui/react';
 import { getImageExpandPromptSuggestion, getPromptPolicy } from '@features/generation/core/baseGenerationPolicies';
 import { sanitizeBatchCount } from '@features/generation/core/batch';
-import { flattenPromptTemplateExpansion } from '@features/generation/core/promptTemplates';
+import { flattenPromptTemplateExpansion, getPromptTemplatePatch } from '@features/generation/core/promptTemplates';
 import { getDynamicPromptsSettingsPatch } from '@features/generation/core/settings';
+import { applyGeneratePromptTemplate } from '@features/generation/ui/generateCommands';
 import { type GenerateDraft, pickGenerateSettings } from '@features/generation/ui/generateDebounce';
 import { flushGenerateDrafts } from '@features/generation/ui/generateDraftRegistry';
-import { offerGenerateUndo } from '@features/generation/ui/generateUndo';
+import { commitGenerateChangeWithUndo } from '@features/generation/ui/generateUndo';
 import { useGenerateValues, useGenerationUi } from '@features/generation/ui/GenerationUiContext';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { useCallback, useMemo } from 'react';
@@ -87,16 +88,20 @@ export const GeneratePromptFields = ({
 
   /**
    * Applies a prompt change that reaches past the prompt text, which Ctrl+Z in the prompt cannot undo, with an Undo
-   * toast. Drafts flush first so the Undo restores what the user saw. `isWhole` changes undo all or nothing.
+   * toast. `isWhole` changes undo all or nothing.
    */
   const commitWithUndo = useCallback(
-    (patch: Partial<GenerateSettings>, title: string, isWhole = false) => {
-      flushGenerateDrafts();
-      const before = ui.settings.readGenerateValues(projectId) ?? {};
-
-      onCommitImmediate(patch);
-      offerGenerateUndo({ after: { ...before, ...patch }, before, isWhole, projectId, slot: 'prompt', t, title, ui });
-    },
+    (patch: Partial<GenerateSettings>, title: string, isWhole = false) =>
+      commitGenerateChangeWithUndo({
+        isWhole,
+        patch,
+        projectId,
+        slot: 'prompt',
+        t,
+        title,
+        ui,
+        write: onCommitImmediate,
+      }),
     [onCommitImmediate, projectId, t, ui]
   );
 
@@ -146,18 +151,13 @@ export const GeneratePromptFields = ({
   // does not.
   const applyPromptTemplate = useCallback(
     (promptTemplate: PromptTemplateSnapshot | null, change: PromptTemplateChange = 'chosen') => {
-      const patch = { promptTemplate, promptTemplateViewMode: false };
-      const previous = settings.promptTemplate;
-
-      if (change === 'synced' || promptTemplate?.id === previous?.id) {
-        onCommitImmediate(patch);
-      } else if (promptTemplate) {
-        commitWithUndo(patch, t('widgets.generate.promptTemplateApplied', { name: promptTemplate.name }));
+      if (change === 'synced') {
+        onCommitImmediate(getPromptTemplatePatch(promptTemplate));
       } else {
-        commitWithUndo(patch, t('widgets.generate.promptTemplateCleared', { name: previous?.name ?? '' }));
+        applyGeneratePromptTemplate({ projectId, t, template: promptTemplate, ui, write: onCommitImmediate });
       }
     },
-    [commitWithUndo, onCommitImmediate, settings.promptTemplate, t]
+    [onCommitImmediate, projectId, t, ui]
   );
 
   /** Bake the template into the authored prompt and stop applying it. */

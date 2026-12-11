@@ -15,6 +15,8 @@ export interface PaletteStageOption {
   id: string;
   label: string;
   isCurrent: boolean;
+  /** Trailing muted text: a LoRA's base, a scheduler's id. */
+  subtitle?: string;
   apply: () => unknown;
 }
 
@@ -22,10 +24,27 @@ export interface PaletteStageOption {
 export interface PaletteStage {
   title: string;
   options: PaletteStageOption[];
+  /** Shown as a disabled row when there are no options. */
+  emptyMessage?: string;
+  /** The options failed to load: the empty row shows `emptyMessage` and retries the load instead. */
+  retryEmpty?: () => void;
+  /** Picking closes the palette; settings stages stay open on the list instead. */
+  closesOnApply?: boolean;
   /** Transient preview of the highlighted option (must not persist anything). */
   preview?: (optionId: string) => void;
   /** Revert any active preview; called on every stage exit path. */
   clearPreview?: () => void;
+}
+
+/** Something a result can do besides its primary `run`. */
+export interface PaletteAction {
+  id: string;
+  label: string;
+  run: () => unknown;
+  /** Keep the palette open after running; the action list returns to the results it came from. */
+  keepOpen?: boolean;
+  /** Extra match terms for the action list's filter, never rendered. */
+  keywords?: string;
 }
 
 export interface PaletteEntry {
@@ -55,10 +74,84 @@ export interface PaletteEntry {
   stage?: PaletteStage;
   /** Running opens a page outside the app (a new browser tab); the row shows an external-link cue. */
   opensExternally?: boolean;
-  /** mod+Enter alternative, advertised in the footer while highlighted. */
-  secondary?: { label: string; run: () => unknown };
+  /** Names `run` as the first row of the action list. */
+  runLabel?: string;
+  /** Listed after the primary action on Tab; the first also runs on mod+Enter. */
+  actions?: PaletteAction[];
+  /** The title explains why nothing can run: still highlightable and announced, but Enter and click do nothing. */
+  disabled?: boolean;
   run: () => unknown;
 }
+
+interface PaletteArgumentCommandBase {
+  /** Stable id of the command's own entry, which recents may keep. */
+  id: string;
+  /** Lowercase phrases that start the typed form after `>` (`steps`, `add lora`); the longest one typed wins. */
+  aliases: readonly string[];
+  /** The command's own entry, e.g. "Set steps…". */
+  title: string;
+  group: string;
+  groupLabel?: string;
+  /** The current value. */
+  subtitle?: string;
+  keywords?: string;
+  /** The user reached the command (typed an alias or opened its picker), for data it loads only when needed. */
+  onReach?: () => void;
+}
+
+/**
+ * A command that takes a typed argument in `>` mode (`> steps 30`). A value command resolves the argument to the row
+ * Enter runs; a picker filters its stage's options by it.
+ */
+export type PaletteArgumentCommand = PaletteArgumentCommandBase &
+  ({ resolve: (argument: string) => PaletteEntry; stage?: never } | { resolve?: never; stage: PaletteStage });
+
+export interface PaletteArgumentMatch {
+  argument: string;
+  command: PaletteArgumentCommand;
+}
+
+/** The command whose longest alias starts the typed text and ends at a space or the end; the rest is its argument. */
+export const matchArgumentCommand = (
+  commands: readonly PaletteArgumentCommand[],
+  text: string
+): PaletteArgumentMatch | null => {
+  const typed = text.trimStart();
+  const lower = typed.toLowerCase();
+  let best: { alias: string; command: PaletteArgumentCommand } | null = null;
+
+  for (const command of commands) {
+    for (const alias of command.aliases) {
+      const next = lower.charAt(alias.length);
+
+      if (lower.startsWith(alias) && (next === '' || /\s/.test(next)) && alias.length > (best?.alias.length ?? 0)) {
+        best = { alias, command };
+      }
+    }
+  }
+
+  return best ? { argument: typed.slice(best.alias.length).trim(), command: best.command } : null;
+};
+
+/**
+ * Each command's own entry: a value command writes its alias into the query for the argument, a picker opens its
+ * stage by the command's id, so the open stage follows the command as it changes.
+ */
+export const buildArgumentCommandEntries = (
+  commands: readonly PaletteArgumentCommand[],
+  { openStage, replaceQuery }: { openStage: (commandId: string) => void; replaceQuery: (query: string) => void }
+): PaletteEntry[] =>
+  commands.map((command) => ({
+    group: command.group,
+    groupLabel: command.groupLabel,
+    id: command.id,
+    isPersistentRecent: true,
+    keepOpen: true,
+    keywords: [...command.aliases, command.keywords ?? ''].join(' '),
+    run: command.stage ? () => openStage(command.id) : () => replaceQuery(`>${command.aliases[0] ?? ''} `),
+    subtitle: command.subtitle,
+    title: command.title,
+  }));
 
 /** The structured query providers receive: text with date tokens stripped. */
 export interface PaletteProviderQuery {
@@ -96,7 +189,8 @@ export interface PaletteSearchProvider {
 export type PaletteRow =
   | { kind: 'label'; id: string; label: string }
   | { kind: 'entry'; id: string; entry: PaletteEntry; matchIndexes?: readonly number[] }
-  | { kind: 'provider-error'; id: string; providerKey: string; label: string; retry: () => void }
+  /** A failed load; running it retries. */
+  | { kind: 'retry'; id: string; label: string; retry: () => void }
   | { kind: 'scope'; id: string; providerKey: string; label: string };
 
 export type NavigablePaletteRow = Exclude<PaletteRow, { kind: 'label' }>;
@@ -393,6 +487,12 @@ export const buildOpenSettingsEntry = (t: TFunction, openSettings: () => void, k
   title: t('commandPalette.appEntries.openSettings'),
 });
 
+const openInSettingsAction = (t: TFunction, run: () => void): PaletteAction => ({
+  id: 'open-in-settings',
+  label: t('commandPalette.actions.openInSettings'),
+  run,
+});
+
 /** `sections` are the settings the host can edit (see `useAvailableSettings`); the whole catalog by default. */
 export const buildSettingsEntries = (
   preferences: WorkbenchPreferences,
@@ -417,8 +517,8 @@ export const buildSettingsEntries = (
         field.description ? resolveSettingsText(field.description, t) : '',
         field.keywords ?? '',
       ].join(' '),
+      actions: [openInSettingsAction(t, open)],
       run: open,
-      secondary: { label: t('commandPalette.actions.openInSettings'), run: open },
       title,
     };
     if (field.kind === 'boolean' && typeof value === 'boolean') {
@@ -427,6 +527,7 @@ export const buildSettingsEntries = (
         keepOpen: true,
         keywords: `${entry.keywords} toggle`,
         run: () => deps.patchPreferences({ [field.id]: !value }),
+        runLabel: value ? t('commandPalette.actions.turnOff') : t('commandPalette.actions.turnOn'),
         subtitle: value ? t('commandPalette.settings.on') : t('commandPalette.settings.off'),
       };
     }
@@ -438,6 +539,7 @@ export const buildSettingsEntries = (
       return {
         ...entry,
         keywords: `${entry.keywords} ${options.map((option) => option.label).join(' ')}`,
+        runLabel: t('commandPalette.actions.changeValue'),
         stage: {
           options: options.map((option) => ({
             apply: () => deps.patchPreferences({ [field.id]: option.value }),
@@ -464,8 +566,9 @@ export const buildSettingsEntries = (
     id: 'setting.themeId',
     isPersistentRecent: true,
     keywords: `${themeField?.keywords ?? ''} ${themeField?.description ? resolveSettingsText(themeField.description, t) : ''} ${deps.themes.map((theme) => theme.label).join(' ')}`,
+    actions: [openInSettingsAction(t, openTheme)],
     run: openTheme,
-    secondary: { label: t('commandPalette.actions.openInSettings'), run: openTheme },
+    runLabel: t('commandPalette.actions.changeValue'),
     stage: {
       options: deps.themes.map((theme) => ({
         apply: () => deps.patchPreferences({ themeId: theme.id }),
@@ -648,21 +751,60 @@ export const searchPaletteRows = (
 /** Row-id prefix for stage options; the dialog strips it to recover the option id. */
 export const STAGE_ENTRY_ID_PREFIX = 'stage:';
 
-/** Turn a value-picker stage into filterable entry rows; picking applies and pops. */
+/** Turn a value-picker stage into filterable entry rows; picking applies, then pops or closes. */
 export const buildStageEntries = (stage: PaletteStage, onApplied: () => void, t?: TFunction): PaletteEntry[] =>
   stage.options.map((option) => ({
     group: stage.title,
     id: `${STAGE_ENTRY_ID_PREFIX}${option.id}`,
     isCurrent: option.isCurrent,
     isPersistentRecent: false,
-    keepOpen: true,
+    keepOpen: !stage.closesOnApply,
     run: () => {
       void option.apply();
-      onApplied();
+
+      if (!stage.closesOnApply) {
+        onApplied();
+      }
     },
-    subtitle: option.isCurrent ? (t?.('commandPalette.settings.current') ?? 'Current') : undefined,
+    subtitle: option.isCurrent ? (t?.('commandPalette.settings.current') ?? 'Current') : option.subtitle,
     title: option.label,
   }));
+
+const PRIMARY_ACTION_ENTRY_ID = 'action-primary';
+const ACTION_ENTRY_ID_PREFIX = 'action:';
+const ACTIONS_GROUP = 'Actions';
+
+export const hasPaletteActions = (entry: PaletteEntry): boolean => (entry.actions?.length ?? 0) > 0;
+
+/** The action list as filterable rows: the primary action first, then the entry's actions in order. */
+export const buildActionEntries = (entry: PaletteEntry, t: TFunction): PaletteEntry[] => {
+  const groupLabel = t('commandPalette.groups.actions');
+
+  return [
+    {
+      group: ACTIONS_GROUP,
+      groupLabel,
+      id: PRIMARY_ACTION_ENTRY_ID,
+      isPersistentRecent: false,
+      keepOpen: entry.keepOpen,
+      opensExternally: entry.opensExternally,
+      run: entry.run,
+      stage: entry.stage,
+      title:
+        entry.runLabel ?? (entry.stage ? t('commandPalette.actions.changeValue') : t('commandPalette.actions.run')),
+    },
+    ...(entry.actions ?? []).map<PaletteEntry>((action) => ({
+      group: ACTIONS_GROUP,
+      groupLabel,
+      id: `${ACTION_ENTRY_ID_PREFIX}${action.id}`,
+      isPersistentRecent: false,
+      keepOpen: action.keepOpen,
+      keywords: action.keywords,
+      run: action.run,
+      title: action.label,
+    })),
+  ];
+};
 
 export interface ProviderResultSection {
   provider: Pick<PaletteSearchProvider, 'providerKey' | 'label'>;
@@ -706,11 +848,10 @@ export const buildProviderSectionRows = (
     if (section.isError && cap !== null) {
       rows.push({
         id: getPaletteContributionKey('provider-error', section.provider.providerKey),
-        kind: 'provider-error',
+        kind: 'retry',
         label:
           t?.('commandPalette.states.retrySearch', { label: section.provider.label.toLowerCase() }) ??
           `Retry ${section.provider.label.toLowerCase()} search`,
-        providerKey: section.provider.providerKey,
         retry: section.retry,
       });
     }

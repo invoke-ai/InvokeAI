@@ -6,13 +6,16 @@ import {
   isGenerateModelSelectable,
   pickFallbackGenerateModel,
 } from '@features/generation/core/baseGenerationPolicies';
-import { isLoraModelConfig, normalizeGenerateSettings } from '@features/generation/core/settings';
+import {
+  getGenerateFormCommitPatch,
+  isLoraModelConfig,
+  normalizeGenerateSettings,
+} from '@features/generation/core/settings';
 import { resolveGenerateWidgetValues } from '@features/generation/settings';
 import { useArchitectureCapabilitiesSelector } from '@features/models/architecturesStore';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getGenerateFormCommitPatch } from './generateFormViewModel';
 import { GenerateSettingsForm } from './GenerateSettingsForm';
 import { useGenerateValues, useGenerationUi } from './GenerationUiContext';
 import { CapabilitiesGate } from './shared/CapabilitiesGate';

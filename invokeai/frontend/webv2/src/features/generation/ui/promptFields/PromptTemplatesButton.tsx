@@ -4,7 +4,7 @@ import type { PromptEditor } from '@features/generation/ui/promptFields/promptEd
 import type { PendingPromptTemplateDraft } from '@features/generation/ui/promptTemplateDraftStore';
 
 import { Popover, Portal, Stack, Text } from '@chakra-ui/react';
-import { toPromptTemplateSnapshot } from '@features/generation/data/promptTemplates';
+import { toPromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
 import { useFocusAfterPromptWrite } from '@features/generation/ui/promptFields/promptEditor';
 import { PromptTemplateEditor } from '@features/generation/ui/promptFields/PromptTemplateEditor';
 import { PromptTemplatesPanel } from '@features/generation/ui/promptFields/PromptTemplatesPanel';

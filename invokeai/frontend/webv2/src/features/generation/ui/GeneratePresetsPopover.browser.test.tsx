@@ -1,5 +1,6 @@
+import type { GeneratePresetRecord } from '@features/generation/core/generatePresets';
 import type { MainModelConfig } from '@features/generation/core/types';
-import type { GeneratePresetRecord, GenerationUiAdapter } from '@features/generation/ui/GenerationUiContext';
+import type { GenerationUiAdapter } from '@features/generation/ui/GenerationUiContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
@@ -205,7 +206,7 @@ describe('GeneratePresetsPopover', () => {
       models: { ...ADAPTER.models, catalog: [model] },
       presets: { ...ADAPTER.presets, presets: [{ id: 'off-grid', label: 'Off grid', values: preset }] },
       notifications: { ...ADAPTER.notifications, undoable },
-      settings: { ...ADAPTER.settings, patchGenerateSettings },
+      settings: { ...ADAPTER.settings, patchGenerateSettings, readGenerateValues: () => currentValues },
     } as unknown as GenerationUiAdapter;
     await renderAdapter(adapter);
     await openPresets();
@@ -229,7 +230,7 @@ describe('GeneratePresetsPopover', () => {
       generateValues: { getSnapshot: () => values.current, subscribe: () => () => {} },
       models: { ...ADAPTER.models, catalog: [model] },
       presets: { ...ADAPTER.presets, presets: [], save, setIncludePrompts },
-      settings: { ...ADAPTER.settings, patchGenerateSettings },
+      settings: { ...ADAPTER.settings, patchGenerateSettings, readGenerateValues: () => values.current },
     } as unknown as GenerationUiAdapter;
     await renderAdapter(adapter);
     await openPresets();
@@ -291,6 +292,7 @@ describe('GeneratePresetsPopover', () => {
           patchGenerateSettings: (patch: Record<string, unknown>) => {
             values.current = { ...values.current, ...patch };
           },
+          readGenerateValues: () => values.current,
         },
       }) as unknown as GenerationUiAdapter;
     const updateButton = () =>

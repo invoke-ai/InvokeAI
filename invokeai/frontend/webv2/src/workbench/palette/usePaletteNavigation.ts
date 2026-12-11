@@ -6,7 +6,7 @@ import { useCallback, useMemo } from 'react';
 import type { NavigablePaletteRow, PaletteEntry, PaletteRow, PaletteStage } from './entries';
 import type { PaletteState } from './paletteState';
 
-import { getNavigablePaletteRows, resolveActivePaletteRow, STAGE_ENTRY_ID_PREFIX } from './entries';
+import { getNavigablePaletteRows, hasPaletteActions, resolveActivePaletteRow, STAGE_ENTRY_ID_PREFIX } from './entries';
 import { changePaletteSelection, enterPaletteStage } from './paletteState';
 import { recordRecentEntry } from './recents';
 
@@ -23,12 +23,17 @@ const moveCaretToEdge = (input: HTMLInputElement, key: 'End' | 'Home') => {
   input.setSelectionRange(position, position);
 };
 
+const hasModifier = (event: KeyboardEvent<HTMLElement>) =>
+  event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+
 export const usePaletteNavigation = ({
+  actionTarget,
   activeRowId,
   clearDebounce,
   enterScope,
   focusInput,
   onClose,
+  openActions,
   popOverlay,
   previewRow,
   query,
@@ -37,11 +42,13 @@ export const usePaletteNavigation = ({
   setPaletteState,
   stage,
 }: {
+  actionTarget: PaletteEntry | null;
   activeRowId: string | null;
   clearDebounce: () => void;
   enterScope: (providerKey: string) => void;
   focusInput: () => void;
   onClose: () => void;
+  openActions: (entry: PaletteEntry, rowId: string) => void;
   popOverlay: () => void;
   previewRow: (row: PaletteRow | undefined) => void;
   query: string;
@@ -66,25 +73,16 @@ export const usePaletteNavigation = ({
   );
   const activeRow = effectiveActive?.row;
 
-  const runRow = useCallback(
-    (row: NavigablePaletteRow) => {
-      if (row.kind === 'scope') {
-        enterScope(row.providerKey);
-        return;
-      }
+  /**
+   * Runs `action` on behalf of `target`, whose use is what recents record: the target's own primary, an action list row,
+   * or the mod+Enter action. A kept-open run hands back to `afterKeepOpen`.
+   */
+  const runAction = useCallback(
+    (target: PaletteEntry, action: Pick<PaletteEntry, 'keepOpen' | 'run' | 'stage'>, afterKeepOpen: () => void) => {
+      recordRecentEntry(target);
 
-      if (row.kind === 'provider-error') {
-        row.retry();
-        focusInput();
-        return;
-      }
-
-      if (row.entry.isPersistentRecent) {
-        recordRecentEntry(row.entry);
-      }
-
-      if (row.entry.stage) {
-        const nextStage = row.entry.stage;
+      if (action.stage) {
+        const nextStage = action.stage;
         const currentOption = nextStage.options.find((option) => option.isCurrent);
 
         clearDebounce();
@@ -95,31 +93,58 @@ export const usePaletteNavigation = ({
         return;
       }
 
-      if (row.entry.keepOpen) {
-        void row.entry.run();
+      if (action.keepOpen) {
+        void action.run();
+        afterKeepOpen();
+        return;
+      }
+
+      onClose();
+      void action.run();
+    },
+    [clearDebounce, focusInput, onClose, setPaletteState]
+  );
+
+  const runRow = useCallback(
+    (row: NavigablePaletteRow) => {
+      if (row.kind === 'scope') {
+        enterScope(row.providerKey);
+        return;
+      }
+
+      if (row.kind === 'retry') {
+        row.retry();
         focusInput();
         return;
       }
 
-      onClose();
-      void row.entry.run();
-    },
-    [clearDebounce, enterScope, focusInput, onClose, setPaletteState]
-  );
-
-  const runSecondary = useCallback(
-    (entry: PaletteEntry) => {
-      if (!entry.secondary) {
+      if (row.entry.disabled) {
         return;
       }
 
-      if (entry.isPersistentRecent) {
-        recordRecentEntry(entry);
+      // A kept-open action returns to the results, whose rows show what it changed.
+      if (actionTarget) {
+        runAction(actionTarget, row.entry, popOverlay);
+        return;
       }
-      onClose();
-      void entry.secondary.run();
+
+      runAction(row.entry, row.entry, focusInput);
     },
-    [onClose]
+    [actionTarget, enterScope, focusInput, popOverlay, runAction]
+  );
+
+  const openRowActions = useCallback(
+    (rowId: string): boolean => {
+      const row = navigableRows.find((candidate) => candidate.row.id === rowId)?.row;
+
+      if (row?.kind !== 'entry' || !hasPaletteActions(row.entry)) {
+        return false;
+      }
+
+      openActions(row.entry, row.id);
+      return true;
+    },
+    [navigableRows, openActions]
   );
 
   /** Enter or a click on a row runs its primary action, whatever modifiers are held. */
@@ -161,14 +186,16 @@ export const usePaletteNavigation = ({
     [effectiveActive, navigableRows, onRowActive]
   );
 
+  const isOverlayOpen = Boolean(stage || scopeProviderKey || actionTarget);
+
   const onEscape = useCallback(() => {
-    if (stage || scopeProviderKey) {
+    if (isOverlayOpen) {
       popOverlay();
       return;
     }
 
     onClose();
-  }, [onClose, popOverlay, scopeProviderKey, stage]);
+  }, [isOverlayOpen, onClose, popOverlay]);
 
   const onContentKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -189,7 +216,8 @@ export const usePaletteNavigation = ({
    * Keys the combobox does not own; it handles arrows, plain Enter and pointer highlight. It runs after this handler
    * and skips prevented events, so Home/End, with Alt too, are prevented here and move the caret by hand: the combobox
    * would move the highlight instead. It leaves Ctrl, ⌘ and Shift with Home/End to the input. Mod+Enter is the
-   * keyboard's only way to a secondary action; a modified click stays primary.
+   * keyboard's shortcut to a result's first action; a modified click stays primary. Tab opens a result's action list
+   * and enters a scope; elsewhere, and with any modifier, it moves focus as usual.
    */
   const onSearchKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
@@ -197,29 +225,34 @@ export const usePaletteNavigation = ({
         return;
       }
 
-      if (
-        event.key === 'Enter' &&
-        (event.metaKey || event.ctrlKey) &&
-        activeRow?.kind === 'entry' &&
-        activeRow.entry.secondary
-      ) {
+      const firstAction = activeRow?.kind === 'entry' ? activeRow.entry.actions?.[0] : undefined;
+
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && activeRow?.kind === 'entry' && firstAction) {
         event.preventDefault();
-        runSecondary(activeRow.entry);
+        runAction(activeRow.entry, firstAction, focusInput);
       } else if (event.key === 'PageDown' || event.key === 'PageUp') {
         event.preventDefault();
         jumpActive(event.key === 'PageDown' ? PAGE_JUMP_ROWS : -PAGE_JUMP_ROWS);
       } else if ((event.key === 'Home' || event.key === 'End') && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         event.preventDefault();
         moveCaretToEdge(event.currentTarget, event.key);
-      } else if (event.key === 'Tab' && activeRow?.kind === 'scope') {
+      } else if (event.key === 'Tab' && !hasModifier(event) && activeRow?.kind === 'scope') {
         event.preventDefault();
         enterScope(activeRow.providerKey);
-      } else if (event.key === 'Backspace' && query.length === 0 && (stage || scopeProviderKey)) {
+      } else if (
+        event.key === 'Tab' &&
+        !hasModifier(event) &&
+        activeRow?.kind === 'entry' &&
+        hasPaletteActions(activeRow.entry)
+      ) {
+        event.preventDefault();
+        openActions(activeRow.entry, activeRow.id);
+      } else if (event.key === 'Backspace' && query.length === 0 && isOverlayOpen) {
         event.preventDefault();
         popOverlay();
       }
     },
-    [activeRow, enterScope, jumpActive, popOverlay, query.length, runSecondary, scopeProviderKey, stage]
+    [activeRow, enterScope, focusInput, isOverlayOpen, jumpActive, openActions, popOverlay, query.length, runAction]
   );
 
   return {
@@ -230,6 +263,7 @@ export const usePaletteNavigation = ({
     onRowActive,
     onSearchKeyDown,
     onSelectRow,
-    secondaryHint: activeRow?.kind === 'entry' ? activeRow.entry.secondary?.label : undefined,
+    openRowActions,
+    secondaryHint: activeRow?.kind === 'entry' ? activeRow.entry.actions?.[0]?.label : undefined,
   };
 };
