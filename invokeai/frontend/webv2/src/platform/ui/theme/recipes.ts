@@ -328,7 +328,8 @@ export const buttonRecipe = defineRecipe({
       },
       plain: {
         ...chakraRecipes.button.variants?.variant?.plain,
-        _hover: { bg: 'colorPalette.hoverTint/10' },
+        // Reads as a text link, usually without padding, so a hover fill would hug its letters.
+        _hover: { color: 'fg', textDecoration: 'underline' },
       },
       // Use translucent tint so subtle buttons retain their palette hue across surfaces.
       subtle: {

@@ -82,7 +82,7 @@ const OpenModelManagerButton = ({ modelType }: { modelType?: string }) => {
   );
 
   return (
-    <Button alignSelf="start" px="0" variant="plain" onClick={handleClick}>
+    <Button alignSelf="start" size="sm" variant="outline" onClick={handleClick}>
       {t('widgets.generate.openModelManager')}
     </Button>
   );
@@ -570,7 +570,7 @@ const StopWaitingButton = ({ rewrite }: { rewrite: PromptRewrite }) => {
   const { t } = useTranslation();
 
   return rewrite.isRunning ? (
-    <Button alignSelf="start" px="0" variant="plain" onClick={rewrite.abandon}>
+    <Button alignSelf="start" size="sm" variant="outline" onClick={rewrite.abandon}>
       {t('widgets.generate.stopWaiting')}
     </Button>
   ) : null;
