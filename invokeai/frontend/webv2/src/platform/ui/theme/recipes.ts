@@ -1286,13 +1286,6 @@ export const listSectionHeaderSlotRecipe = defineSlotRecipe({
       lineHeight: 'shorter',
     },
   },
-  variants: {
-    placement: {
-      list: {},
-      bar: { root: { alignItems: 'center', pb: '0' } },
-    },
-  },
-  defaultVariants: { placement: 'list' },
 });
 
 /** Trimmed to cap height so flex centring aligns letters with the icon; without `text-box` the full line box stays. */

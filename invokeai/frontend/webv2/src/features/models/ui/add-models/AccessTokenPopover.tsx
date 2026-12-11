@@ -1,6 +1,7 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { Icon, Input, Popover, Portal, Stack, Text } from '@chakra-ui/react';
 import { Button, IconButton, PopoverContent } from '@platform/ui';
+import { PopoverTitle } from '@platform/ui/Popover';
 import { ArrowRightIcon, KeyRoundIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -33,9 +34,7 @@ export const AccessTokenPopover = ({
           <PopoverContent w="20rem">
             <Popover.Body>
               <Stack gap="2">
-                <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
-                  {t('models.accessToken')}
-                </Text>
+                <PopoverTitle>{t('models.accessToken')}</PopoverTitle>
                 <Input
                   aria-label={t('models.accessToken')}
                   placeholder={t('models.accessTokenPlaceholder')}

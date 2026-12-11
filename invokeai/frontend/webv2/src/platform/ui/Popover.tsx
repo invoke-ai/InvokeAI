@@ -31,6 +31,13 @@ export const PopoverContent = ({ children, showArrow = true, ...props }: Popover
   );
 };
 
+/** One heading style for every popover. Text takes it directly where the view can also render outside a popover. */
+export const POPOVER_TITLE_STYLE = { fontSize: 'md', fontWeight: '600', lineHeight: '1rem' } as const;
+
+export const PopoverTitle = (props: ComponentProps<typeof Popover.Title>) => (
+  <Popover.Title {...POPOVER_TITLE_STYLE} {...props} />
+);
+
 const LAST_IN_HEADER = { pb: '1' } as const;
 
 /**
@@ -43,12 +50,10 @@ export const PopoverListHeader = ({ children }: { children: ReactNode }) => (
   </Stack>
 );
 
-/** Its children are `size="sm"` ghost buttons: 4px from the edge, their text sits as far in as the label's 12px. */
+/** Its children are `size="sm"` ghost buttons: 4px from the edge, their text sits as far in as the title's 12px. */
 export const PopoverListTitle = ({ children, label }: { children?: ReactNode; label: string }) => (
   <HStack justify="space-between" minH="7" pe="1" ps="3" pt="1" _last={LAST_IN_HEADER}>
-    <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
-      {label}
-    </Text>
+    <Text {...POPOVER_TITLE_STYLE}>{label}</Text>
     {children}
   </HStack>
 );

@@ -2,7 +2,7 @@ import type { WidgetHeaderActions, WidgetViewProps } from '@workbench/widgetCont
 
 import { Box, Icon, Popover, Portal, Text } from '@chakra-ui/react';
 import { Button, IconButton } from '@platform/ui/Button';
-import { PopoverContent } from '@platform/ui/Popover';
+import { PopoverContent, PopoverTitle } from '@platform/ui/Popover';
 import { RetryBoundary } from '@platform/ui/RetryBoundary';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { resolveSettingsText } from '@platform/ui/settings/contracts';
@@ -126,9 +126,7 @@ const TargetedWidgetSettingsButton = ({
           <PopoverContent w="18rem">
             <Scrollable maxH="min(38rem, calc(100dvh - 4rem))">
               <Popover.Body>
-                <Popover.Title fontSize="md" fontWeight="600" mb="1">
-                  {t('widgets.settingsLabel', { label })}
-                </Popover.Title>
+                <PopoverTitle mb="1">{t('widgets.settingsLabel', { label })}</PopoverTitle>
                 <RetryBoundary
                   retry={quickResource.retry}
                   message={t('settingsDialog.loadFailed')}

@@ -16,7 +16,7 @@ import { queryClient } from '@platform/query/client';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button } from '@platform/ui/Button';
-import { PopoverContent } from '@platform/ui/Popover';
+import { PopoverContent, PopoverTitle } from '@platform/ui/Popover';
 import { useQuery } from '@tanstack/react-query';
 import { DatabaseZapIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -84,9 +84,7 @@ const CachePanel = () => {
 
   return (
     <Stack gap="2.5">
-      <Popover.Title fontSize="md" fontWeight="800" lineHeight="1rem">
-        {t('widgets.queue.cache.title')}
-      </Popover.Title>
+      <PopoverTitle>{t('widgets.queue.cache.title')}</PopoverTitle>
       <Grid alignItems="center" columnGap="2.5" rowGap="2" templateColumns={ROW_COLUMNS}>
         {canManageInvocationCache ? (
           <InvocationCacheSection>

@@ -3,7 +3,7 @@ import type { HTMLAttributes, MouseEvent, ReactNode, SyntheticEvent } from 'reac
 import { chakra, HStack, Icon, Link, Popover, Portal, Stack, Text } from '@chakra-ui/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { Button } from '@platform/ui/Button';
-import { PopoverContent } from '@platform/ui/Popover';
+import { PopoverContent, PopoverTitle } from '@platform/ui/Popover';
 import { CircleHelpIcon, ExternalLinkIcon } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -78,11 +78,7 @@ const HintCard = ({ hint, onDisable }: { hint: FeatureHintId; onDisable: (() => 
   return (
     <Stack gap="2">
       <Stack gap="1">
-        <Popover.Title asChild>
-          <Text fontSize="md" fontWeight="800" lineHeight="1rem">
-            {t(`hints.${hint}.heading`)}
-          </Text>
-        </Popover.Title>
+        <PopoverTitle>{t(`hints.${hint}.heading`)}</PopoverTitle>
         <Stack gap="1.5">
           {paragraphs.map((paragraph) => (
             <Text key={paragraph} color="fg.muted" fontSize="md" lineHeight="1.45" textWrap="pretty">

@@ -215,7 +215,7 @@ describe('Field with its label inside the control', () => {
       );
     });
     await openHintCard(getHintButton(host)!);
-    const heading = [...getHintCard()!.querySelectorAll('p')].find((paragraph) => paragraph.textContent === 'Steps')!;
+    const heading = getHintCard()!.querySelector('[data-part="title"]')!;
 
     await userEvent.dblClick(heading);
 

@@ -1,7 +1,7 @@
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 
-import { Box, Flex, HStack, Spinner } from '@chakra-ui/react';
-import { ListSectionHeader } from '@platform/ui/list/ListSectionHeader';
+import { Box, Flex, HStack, Spinner, Text } from '@chakra-ui/react';
+import { POPOVER_TITLE_STYLE } from '@platform/ui/Popover';
 import { StatusWidgetChip } from '@workbench/widget-frame';
 import { useWorkbenchSelector } from '@workbench/WorkbenchContext';
 import { BellIcon, TriangleAlertIcon } from 'lucide-react';
@@ -39,12 +39,17 @@ export const NotificationsWidgetView = ({ presentation, region }: WidgetViewProp
   );
 
   // The popover renders the view bare (no widget-frame header), so the header actions that frame would have mounted
-  // live here instead, styled as the list's section header and lined up with its rows.
+  // live here instead, lined up with its rows.
   if (region === 'popover') {
     return (
       <Box display="flex" flex="1" flexDirection="column" minH="0">
         <HStack borderBottomWidth="1px" borderColor="border.subtle" flexShrink={0} justify="space-between" px="1.5">
-          <ListSectionHeader count={totalCount} label={t('widgets.labels.notifications')} placement="bar" />
+          <HStack gap="1.5" h="8" minW="0" ps="1.5">
+            <Text {...POPOVER_TITLE_STYLE}>{t('widgets.labels.notifications')}</Text>
+            <Text color="fg.muted" fontSize="xs" fontVariantNumeric="tabular-nums">
+              {totalCount}
+            </Text>
+          </HStack>
           <NotificationsHeaderActions />
         </HStack>
         {list}

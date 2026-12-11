@@ -1,6 +1,6 @@
 import { Code, HStack, Icon, Popover, Portal, Stack, Text } from '@chakra-ui/react';
 import { INSET_BUTTON_PROPS, IconButton } from '@platform/ui/Button';
-import { PopoverContent } from '@platform/ui/Popover';
+import { PopoverContent, PopoverTitle } from '@platform/ui/Popover';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { CircleHelpIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -38,9 +38,7 @@ export const GallerySearchHelp = () => {
         <Popover.Positioner>
           <PopoverContent maxW="18rem" p="3">
             <Stack gap="2">
-              <Text fontSize="md" fontWeight="600">
-                {t('widgets.gallery.searchHelpTitle')}
-              </Text>
+              <PopoverTitle>{t('widgets.gallery.searchHelpTitle')}</PopoverTitle>
               <Text color="fg.muted" fontSize="xs">
                 {t('widgets.gallery.searchHelpIntro')}
               </Text>

@@ -55,7 +55,13 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
-import { PopoverContent, PopoverListFooter, PopoverListHeader, PopoverListSearch } from '@platform/ui/Popover';
+import {
+  PopoverContent,
+  PopoverListFooter,
+  PopoverListHeader,
+  PopoverListSearch,
+  PopoverTitle,
+} from '@platform/ui/Popover';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
 import {
@@ -391,9 +397,7 @@ const PromptTriggerEmptyState = () => {
 
   return (
     <Stack align="start" gap="2.5">
-      <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
-        {t('widgets.generate.addPromptTrigger')}
-      </Text>
+      <PopoverTitle>{t('widgets.generate.addPromptTrigger')}</PopoverTitle>
       <Text color="fg.subtle" fontSize="md">
         {t('widgets.generate.noPromptTriggersAvailable')}
       </Text>
@@ -748,9 +752,7 @@ const ExpandPromptButton = ({
           <PopoverContent w="22rem">
             <Popover.Body>
               <Stack gap="2.5">
-                <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
-                  {t('widgets.generate.expandPrompt')}
-                </Text>
+                <PopoverTitle>{t('widgets.generate.expandPrompt')}</PopoverTitle>
                 {textLlmModels.length === 0 ? (
                   <>
                     <Text color="fg.subtle" fontSize="md">
@@ -969,9 +971,7 @@ const ImageToPromptButton = ({
           <PopoverContent w="22rem">
             <Popover.Body>
               <Stack gap="2.5">
-                <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
-                  {t('widgets.generate.imageToPrompt')}
-                </Text>
+                <PopoverTitle>{t('widgets.generate.imageToPrompt')}</PopoverTitle>
                 {llavaModels.length === 0 ? (
                   <>
                     <Text color="fg.subtle" fontSize="md">
