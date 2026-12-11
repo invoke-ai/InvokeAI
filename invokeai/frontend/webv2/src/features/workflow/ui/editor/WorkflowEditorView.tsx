@@ -931,6 +931,22 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         setAddNodeOpen(true);
         return;
       }
+      case 'workflows.panTool': {
+        setTool('pan');
+        return;
+      }
+      case 'workflows.boxSelectTool': {
+        setTool('box-select');
+        return;
+      }
+      case 'workflows.lassoTool': {
+        setTool('lasso');
+        return;
+      }
+      case 'workflows.eraserTool': {
+        setTool('eraser');
+        return;
+      }
       case 'workflows.copySelection': {
         copyNodes();
         return;
