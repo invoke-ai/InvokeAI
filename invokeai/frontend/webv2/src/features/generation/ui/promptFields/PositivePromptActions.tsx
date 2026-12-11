@@ -57,7 +57,7 @@ import { Button, IconButton } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import {
   PopoverContent,
-  PopoverListFooter,
+  PopoverFooter,
   PopoverListHeader,
   PopoverListSearch,
   PopoverTitle,
@@ -1125,11 +1125,11 @@ const PositivePromptHistoryButton = ({
                     </Stack>
                   )}
                 </Scrollable>
-                <PopoverListFooter>
+                <PopoverFooter>
                   <Text color="fg.subtle" flex="1" fontSize="xs" px="2" py="1">
                     {t('widgets.generate.promptHistoryKeyboardHelp')}
                   </Text>
-                </PopoverListFooter>
+                </PopoverFooter>
               </Stack>
             </Popover.Body>
           </PopoverContent>

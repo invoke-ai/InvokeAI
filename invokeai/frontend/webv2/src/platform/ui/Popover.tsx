@@ -65,8 +65,8 @@ export const PopoverListSearch = ({ children }: { children: ReactNode }) => (
   </Stack>
 );
 
-/** The fixed bottom of a list popover, for `size="sm"` ghost buttons. */
-export const PopoverListFooter = ({ children }: { children: ReactNode }) => (
+/** The fixed bottom of a popover, for `size="sm"` ghost buttons, 4px from the edges. Goes outside a padded `Popover.Body`. */
+export const PopoverFooter = ({ children }: { children: ReactNode }) => (
   <HStack borderColor="border.subtle" borderTopWidth="1px" flexShrink={0} gap="0.5" p="1">
     {children}
   </HStack>

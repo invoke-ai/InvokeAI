@@ -19,7 +19,7 @@ import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { LoadError } from '@platform/ui/LoadError';
-import { PopoverListFooter, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
+import { PopoverFooter, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
 import { Row } from '@platform/ui/Row';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
@@ -223,9 +223,9 @@ export const PromptTemplatesPanel = ({
       </Scrollable>
 
       {canManagePromptTemplates ? (
-        <PopoverListFooter>
+        <PopoverFooter>
           <PromptTemplateTransferActions catalog={catalog} />
-        </PopoverListFooter>
+        </PopoverFooter>
       ) : null}
 
       <ConfirmDialog

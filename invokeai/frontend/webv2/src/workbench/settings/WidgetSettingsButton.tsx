@@ -2,7 +2,7 @@ import type { WidgetHeaderActions, WidgetViewProps } from '@workbench/widgetCont
 
 import { Box, Icon, Popover, Portal, Text } from '@chakra-ui/react';
 import { Button, IconButton } from '@platform/ui/Button';
-import { PopoverContent, PopoverTitle } from '@platform/ui/Popover';
+import { PopoverContent, PopoverFooter, PopoverTitle } from '@platform/ui/Popover';
 import { RetryBoundary } from '@platform/ui/RetryBoundary';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { resolveSettingsText } from '@platform/ui/settings/contracts';
@@ -21,6 +21,9 @@ const QuickSettings = (props: WidgetViewProps) => {
   return <Content {...props} />;
 };
 
+/** Each row brings its own bottom gap, so the footer's line falls where the next row's would; a load error has none. */
+const BODY_CSS = { '&:not(:has(> [role=alert]))': { pb: '0' } } as const;
+const HIDDEN = { display: 'none' } as const;
 const QUICK_POSITIONING = { placement: 'bottom-end' } as const;
 type WidgetSettingsButtonProps = WidgetViewProps & { SettingsActions?: WidgetHeaderActions };
 
@@ -73,7 +76,7 @@ const TargetedWidgetSettingsButton = ({
   const getReturnFocus = useCallback(() => trigger.current, []);
   const loading = useMemo(
     () => (
-      <Text role="status" fontSize="md" color="fg.muted">
+      <Text role="status" fontSize="md" color="fg.muted" pb="3">
         {t('common.loading')}
       </Text>
     ),
@@ -124,8 +127,8 @@ const TargetedWidgetSettingsButton = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="18rem">
-            <Scrollable maxH="min(38rem, calc(100dvh - 4rem))">
-              <Popover.Body>
+            <Scrollable maxH="min(36rem, calc(100dvh - 6rem))">
+              <Popover.Body css={BODY_CSS}>
                 <PopoverTitle mb="1">{t('widgets.settingsLabel', { label })}</PopoverTitle>
                 <RetryBoundary
                   retry={quickResource.retry}
@@ -137,15 +140,17 @@ const TargetedWidgetSettingsButton = ({
                   </Suspense>
                 </RetryBoundary>
                 {SettingsActions ? (
-                  <Box pt="2">
+                  <Box _empty={HIDDEN} pb="2">
                     <SettingsActions {...props} />
                   </Box>
                 ) : null}
-                <Button variant="ghost" w="full" mt="2" onClick={openDialog}>
-                  {t('settingsDialog.allWidgetSettings', { widget: label })}
-                </Button>
               </Popover.Body>
             </Scrollable>
+            <PopoverFooter>
+              <Button flex="1" size="sm" variant="ghost" onClick={openDialog}>
+                {t('settingsDialog.allWidgetSettings', { widget: label })}
+              </Button>
+            </PopoverFooter>
           </PopoverContent>
         </Popover.Positioner>
       </Portal>

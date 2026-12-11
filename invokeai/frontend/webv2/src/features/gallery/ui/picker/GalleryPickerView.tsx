@@ -23,6 +23,7 @@ import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, CloseButton, INSET_BUTTON_PROPS, IconButton } from '@platform/ui/Button';
 import { LoadError } from '@platform/ui/LoadError';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
+import { PopoverFooter } from '@platform/ui/Popover';
 import { segmentTabsPanelId, segmentTabsTabId } from '@platform/ui/SegmentTabs';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, ExternalLinkIcon, ImageIcon, UploadIcon } from 'lucide-react';
@@ -670,8 +671,17 @@ export const GalleryPickerView = ({
           />
         ) : null}
       </Stack>
-      <HStack borderColor="border.subtle" borderTopWidth="1px" gap="2" justify="space-between" p="2">
-        <Text color="fg.subtle" fontSize="xs" fontVariantNumeric="tabular-nums" minW="0" role="status" truncate>
+      <PopoverFooter>
+        <Text
+          color="fg.subtle"
+          flex="1"
+          fontSize="xs"
+          fontVariantNumeric="tabular-nums"
+          minW="0"
+          ps="2"
+          role="status"
+          truncate
+        >
           {status}
         </Text>
         {isMultiple ? (
@@ -684,7 +694,7 @@ export const GalleryPickerView = ({
             <Icon as={ExternalLinkIcon} boxSize="3" />
           </Button>
         ) : null}
-      </HStack>
+      </PopoverFooter>
       <GalleryAnnouncer message={pickerNotice ? t(pickerNotice.message) : ''} />
     </Stack>
   );

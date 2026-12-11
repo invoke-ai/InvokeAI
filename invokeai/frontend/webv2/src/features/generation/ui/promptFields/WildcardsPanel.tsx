@@ -25,7 +25,7 @@ import { getListContentHeight, List } from '@platform/ui/list/List';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListSelectionBar } from '@platform/ui/list/ListSelectionBar';
 import { LoadError } from '@platform/ui/LoadError';
-import { PopoverListFooter, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
+import { PopoverFooter, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { CheckIcon, PencilIcon, PlusIcon, TrashIcon, XIcon } from 'lucide-react';
 import { memo, useCallback, useId, useMemo, useRef, useState } from 'react';
@@ -425,9 +425,9 @@ export const WildcardsPanel = ({
       </Box>
 
       {isUnreadable ? null : (
-        <PopoverListFooter>
+        <PopoverFooter>
           <WildcardTransferActions catalog={catalog} />
-        </PopoverListFooter>
+        </PopoverFooter>
       )}
 
       {/* Confirm irreversible deletion of handwritten values. */}
