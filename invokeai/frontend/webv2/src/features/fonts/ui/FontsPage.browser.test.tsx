@@ -145,9 +145,7 @@ describe('FontsPage', () => {
 
     await vi.waitFor(() => expect(host.textContent).toContain('Example Sans Regular'));
     expect(host.textContent).toContain('fonts.rescan');
-    const addTab = host.querySelector<HTMLButtonElement>('[role="tab"][data-value="add"]');
-    expect(addTab).not.toBeNull();
-    await act(() => addTab!.click());
+    await userEvent.click(page.getByRole('tab', { name: 'fonts.addFonts' }));
     const sharedScopeInput = host.querySelector<HTMLInputElement>(
       '[aria-label="fonts.uploadScopeLabel"] input[value="shared"]'
     );

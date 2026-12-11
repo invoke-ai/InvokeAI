@@ -351,7 +351,6 @@ export const WildcardsPanel = ({
           <ListSelectionBar
             // No visible matches means indeterminate, not all selected; clicking clears the hidden selection.
             checked={hasSelection ? (hasUnselectedFiltered || filtered.length === 0 ? 'indeterminate' : true) : false}
-            inset="popover"
             isDisabled={filtered.length === 0 && !hasSelection}
             label={t('widgets.generate.dynamicPrompts.selectAllWildcards')}
             summary={
@@ -387,7 +386,6 @@ export const WildcardsPanel = ({
       <Box h={listHeightPx > 0 ? `min(${LIST_MAX_HEIGHT}, ${listHeightPx}px)` : undefined} mb="0.5" mt="1">
         <List
           density={LIST_DENSITY}
-          inset="popover"
           emptyState={
             catalog.isError && catalog.wildcards.length === 0 ? (
               <LoadError

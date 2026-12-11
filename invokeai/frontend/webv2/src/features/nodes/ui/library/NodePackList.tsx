@@ -79,8 +79,8 @@ export const NodePackList = ({
   );
 
   return (
-    <Stack flex="1" gap="2" minH="0" pt="3">
-      <Flex gap="1.5" px="3">
+    <Stack flex="1" gap="2" minH="0" pt="2">
+      <Flex gap="1.5" px="2">
         <ManagerSearchField
           label={t('nodes.searchPacks')}
           placeholder={t('nodes.searchPacksPlaceholder')}

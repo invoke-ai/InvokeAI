@@ -173,7 +173,6 @@ export const NotificationsList = () => {
           />
         }
         estimatedRowHeight={ESTIMATED_ROW_HEIGHT_PX}
-        inset="popover"
         label={t('widgets.labels.notifications')}
         renderItem={renderItem}
         rowHeight="measured"
