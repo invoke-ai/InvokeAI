@@ -1,6 +1,19 @@
 import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
 
-import { Box, Icon, Kbd, Popover, Portal, ProgressCircle, Span, Spinner, Status } from '@chakra-ui/react';
+import {
+  Box,
+  Center,
+  Grid,
+  HStack,
+  Icon,
+  Kbd,
+  Popover,
+  Portal,
+  ProgressCircle,
+  Span,
+  Spinner,
+  Status,
+} from '@chakra-ui/react';
 import { getDeterminateProgressFraction } from '@features/queue/contracts';
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -41,6 +54,9 @@ const loadPopoverBody = (): Promise<InvokePopoverBodyComponent> =>
 const INVOKE_BUTTON_CSS = { '&&': { borderRadius: 'sm !important' } } as const;
 /** The hint inherits the button's text color; its frame is that color, faded. */
 const SHORTCUT_BORDER = 'color-mix(in oklab, currentColor 40%, transparent)';
+const STACKED_CSS = { '& > *': { gridArea: '1 / 1' } } as const;
+/** The button is sized for this many issues; a larger count gets smaller text instead of a wider button. */
+const RESERVED_ISSUE_COUNT = 99;
 const POPOVER_POSITIONING = { placement: 'bottom-end', gutter: 6 } as const;
 /** Frames a click waits for the list to mount before moving focus into it. */
 const FOCUS_WAIT_FRAMES = 10;
@@ -416,50 +432,67 @@ export const InvokeButton = ({
           onPointerLeave={handlePointerLeave}
           zIndex="2"
         >
-          {/* Decorative: the queue's progress has its own status surfaces, and it must not change the button's name. */}
-          <Box aria-hidden alignItems="center" boxSize="3.5" display="flex" justifyContent="center" position="relative">
-            {isOpenPending ? (
-              // The card is on its way: the slot says so until it opens.
-              <Spinner borderWidth="1.5px" boxSize="3.5" color={showsIssues ? 'fg.muted' : 'bg'} />
-            ) : showsIssues ? (
-              <Icon as={CircleAlertIcon} boxSize="3.5" color="fg.error" />
-            ) : iconMode.mode === 'play' ? (
-              <Icon as={PlayIcon} boxSize="3.5" />
-            ) : iconMode.mode === 'front' ? (
-              <Icon as={ListStartIcon} boxSize="3.5" data-invoke-front-icon="" />
-            ) : iconMode.value === null ? (
-              // The app-wide spinner, not the ring's indeterminate sweep, for unknown progress.
-              <Spinner borderWidth="1.5px" boxSize="3.5" color="bg" />
-            ) : (
-              <ProgressCircle.Root size="xs" value={iconMode.value * 100}>
-                <ProgressCircle.Circle>
-                  <ProgressCircle.Track stroke="bg/40" />
-                  <ProgressCircle.Range stroke="bg" strokeLinecap="round" />
-                </ProgressCircle.Circle>
-              </ProgressCircle.Root>
-            )}
-          </Box>
-          {showsIssues ? (
-            t('topbar.invoke.issueCount', { count: issues.length })
-          ) : (
-            <Span fontFamily="display">{t('topbar.invoke.invoke')}</Span>
-          )}
+          {/* Both states share one cell, so the button keeps the wider one's width whichever shows. */}
+          <Grid alignItems="center" css={STACKED_CSS} justifyItems="center">
+            <HStack aria-hidden={showsIssues || undefined} visibility={showsIssues ? 'hidden' : undefined}>
+              {/* Decorative: the queue's progress has its own status surfaces, and it must not change the button's name. */}
+              <Center aria-hidden boxSize="3.5" position="relative">
+                {showsIssues ? null : isOpenPending ? (
+                  // The card is on its way: the slot says so until it opens.
+                  <Spinner borderWidth="1.5px" boxSize="3.5" color="bg" />
+                ) : iconMode.mode === 'play' ? (
+                  <Icon as={PlayIcon} boxSize="3.5" />
+                ) : iconMode.mode === 'front' ? (
+                  <Icon as={ListStartIcon} boxSize="3.5" data-invoke-front-icon="" />
+                ) : iconMode.value === null ? (
+                  // The app-wide spinner, not the ring's indeterminate sweep, for unknown progress.
+                  <Spinner borderWidth="1.5px" boxSize="3.5" color="bg" />
+                ) : (
+                  <ProgressCircle.Root size="xs" value={iconMode.value * 100}>
+                    <ProgressCircle.Circle>
+                      <ProgressCircle.Track stroke="bg/40" />
+                      <ProgressCircle.Range stroke="bg" strokeLinecap="round" />
+                    </ProgressCircle.Circle>
+                  </ProgressCircle.Root>
+                )}
+              </Center>
+              <Span fontFamily="display">{t('topbar.invoke.invoke')}</Span>
+              {shortcutParts ? (
+                // The keycap stays out of the name; aria-keyshortcuts announces the binding.
+                <Kbd
+                  aria-hidden
+                  css={HIDE_BELOW_HINT_WIDTH}
+                  variant="outline"
+                  borderColor={SHORTCUT_BORDER}
+                  color="inherit"
+                >
+                  <TopbarShortcutKeys parts={shortcutParts} />
+                </Kbd>
+              ) : null}
+            </HStack>
+            {/* Holds room for the icon, its gap and a two-digit count in the current language. */}
+            <Box aria-hidden ps="5.5" visibility="hidden">
+              {t('topbar.invoke.issueCount', { count: RESERVED_ISSUE_COUNT })}
+            </Box>
+            {showsIssues ? (
+              <HStack justify="center" minW="full" w="0">
+                <Center aria-hidden boxSize="3.5" flexShrink={0}>
+                  {isOpenPending ? (
+                    <Spinner borderWidth="1.5px" boxSize="3.5" color="fg.muted" />
+                  ) : (
+                    <Icon as={CircleAlertIcon} boxSize="3.5" color="fg.error" />
+                  )}
+                </Center>
+                <Span flexShrink={0} fontSize={issues.length > RESERVED_ISSUE_COUNT ? 'sm' : undefined}>
+                  {t('topbar.invoke.issueCount', { count: issues.length })}
+                </Span>
+              </HStack>
+            ) : null}
+          </Grid>
           <span hidden id={routeDescriptionId}>
             {routeDescription}
           </span>
           {unavailable?.description}
-          {shortcutParts && !showsIssues ? (
-            // The keycap stays out of the name; aria-keyshortcuts announces the binding.
-            <Kbd
-              aria-hidden
-              css={HIDE_BELOW_HINT_WIDTH}
-              variant="outline"
-              borderColor={SHORTCUT_BORDER}
-              color="inherit"
-            >
-              <TopbarShortcutKeys parts={shortcutParts} />
-            </Kbd>
-          ) : null}
           {isLocked ? (
             // Shows the route is locked while the card is closed; the description and the card's lock control name it.
             <Status.Root

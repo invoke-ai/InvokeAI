@@ -254,11 +254,23 @@ describe('InvokeButton issues', () => {
     const { button } = await renderInvokeButton({ isValid: false, issues: LAYER_ISSUES });
 
     await expect.element(button).toHaveAccessibleName('topbar.invoke.issueCount(2)');
-    expect(button.querySelector('kbd')).toBeNull();
+    await expect.element(button.querySelector('kbd')).not.toBeVisible();
     expect(button.getAttribute('aria-disabled')).not.toBe('true');
     expect(button.getAttribute('aria-haspopup')).toBe('dialog');
     expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(button.dataset.blocked).toBe('');
+  });
+
+  it.each([1440, 1280])('keeps one width at %ipx, ready or blocked by any number of issues', async (viewportWidth) => {
+    await page.viewport(viewportWidth, 900);
+    harness.bindings = { 'app.invoke': { aria: 'Control+Enter', display: 'Ctrl+Enter', parts: ['ctrl', 'enter'] } };
+    const { button, rerender } = await renderInvokeButton();
+    const width = button.getBoundingClientRect().width;
+
+    for (const count of [1, 12, 1024]) {
+      await rerender({ isValid: false, issues: Array.from({ length: count }, () => LAYER_ISSUES[1]!) });
+      expect(button.getBoundingClientRect().width).toBe(width);
+    }
   });
 
   it('opens the list on click or Enter, with each issue’s way out, and never invokes', async () => {
