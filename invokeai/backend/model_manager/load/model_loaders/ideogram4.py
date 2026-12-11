@@ -32,7 +32,7 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.fp8_capability import NotApplicable
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
-from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -56,7 +56,7 @@ from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_gg
 from invokeai.backend.quantization.int8_convrot import reject_int8_layers_a_plain_fold_cannot_decode
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, log_unexpected_keys
 
 
@@ -118,21 +118,12 @@ def _verify_encoder_fully_materialized(model: torch.nn.Module, *, context: str) 
 class Ideogram4DiffusersModel(ModelLoader):
     """Loads Ideogram 4 main models (nf4 / fp8) bundled in diffusers layout."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(model_path, "tokenizer")
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(
-                model_path, "tokenizer", runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
-            )
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / "tokenizer", TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -229,9 +220,7 @@ class Ideogram4DiffusersModel(ModelLoader):
                 if tensor.dtype == torch.float8_e4m3fn and not (key.endswith(".weight") and f"{key}_scale" in sd)
             }
             additional_bytes += sum(tensor.nelement() * compute_dtype.itemsize for tensor in raw_fp8_tensors.values())
-            require_ram_headroom(
-                self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-            )
+            reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
             # Weight-only fp8 (e4m3): dequantizes to compute dtype at forward time; runs on any device.
             with accelerate.init_empty_weights():
                 model = Ideogram4Transformer(Ideogram4Config())
@@ -248,9 +237,7 @@ class Ideogram4DiffusersModel(ModelLoader):
         # Unquantized fallback.
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         _, additional_bytes = state_dict_cast_bytes(sd, compute_dtype, in_place=False)
-        require_ram_headroom(
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-        )
+        reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
         with accelerate.init_empty_weights():
             model = Ideogram4Transformer(Ideogram4Config())
         load_state_dict_ignoring_extras(model, sd, source="Ideogram 4 transformer", assign=True)
@@ -309,14 +296,10 @@ class Ideogram4DiffusersModel(ModelLoader):
             self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
         elif keeps_fp8:
             additional_bytes = _fp8_dense_cast_bytes(sd, compute_dtype)
-            require_ram_headroom(
-                self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-            )
+            reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
         else:
             _, additional_bytes = state_dict_cast_bytes(sd, compute_dtype, in_place=False)
-            require_ram_headroom(
-                self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-            )
+            reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
 
         if keeps_fp8:
             # Weight-only fp8 (e4m3): build the empty architecture, swap the quantized Linears for

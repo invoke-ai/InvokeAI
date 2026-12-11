@@ -25,7 +25,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
     get_model_cache_key,
 )
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsPin
-from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TokenizerSizing, calc_model_size_by_fs
 from invokeai.backend.model_manager.load.optimizations import skip_torch_weight_init
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -35,7 +35,7 @@ from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
-from invokeai.backend.util.ram import require_ram_headroom
+from invokeai.backend.util.ram import model_load_oom_boundary, reserve_host_room
 
 # Probe results keyed by concrete device (e.g. "xpu:1"). float8 support is build/driver
 # dependent, so it is a per-device property: a discrete Arc may be paired with an integrated
@@ -518,7 +518,8 @@ class ModelLoader(ModelLoaderBase):
         # cache under this lock; building from a record superseded by an edit that has already invalidated
         # would re-admit what that edit evicted, so the config check is finished under the lock.
         config_check = self.config_check(config) if self.config_check is not None else nullcontext(None)
-        with config_check as still_current, MODEL_LOAD_LOCK.write_lock():
+        load_name = f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name
+        with model_load_oom_boundary(load_name), config_check as still_current, MODEL_LOAD_LOCK.write_lock():
             # Double-checked locking: another worker sharing this cache may have loaded the same
             # entry while we waited for the mutex. (Workers on other devices use a different cache,
             # so they will still miss here and construct their own copy — which is intended.)
@@ -565,25 +566,14 @@ class ModelLoader(ModelLoaderBase):
                 log_mem = self._app_config.log_memory_usage
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
                 model_path = Path(config.path)
-                load_name = f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name
-                try:
-                    size_fs, host_bytes_needed = self._get_load_size_estimates(config, model_path, submodel_type)
-                    # make_room() sizes host admission by the model itself when the loader-specific peak
-                    # is unknown; pass the effective figure so the refusal message reports the same size.
-                    host_need = size_fs if host_bytes_needed is None else host_bytes_needed
-                    require_ram_headroom(
-                        self._ram_cache.make_room(size_fs, host_bytes_needed=host_need),
-                        host_need,
-                    )
-                    ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
-                    with skip_torch_weight_init():
-                        loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
-                except torch.OutOfMemoryError as e:
-                    if type(e) is torch.OutOfMemoryError:
-                        raise
-                    raise torch.OutOfMemoryError(f"Loading model '{load_name}' failed: {e}") from e
-                except MemoryError as e:
-                    raise torch.OutOfMemoryError(f"Loading model '{load_name}' failed: {e}") from e
+                size_fs, host_bytes_needed = self._get_load_size_estimates(config, model_path, submodel_type)
+                # make_room() sizes host admission by the model itself when the loader-specific peak
+                # is unknown; pass the effective figure so the refusal message reports the same size.
+                host_need = size_fs if host_bytes_needed is None else host_bytes_needed
+                reserve_host_room(self._ram_cache.make_room, size_fs, host_need)
+                ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
+                with skip_torch_weight_init():
+                    loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
                 if log_mem:
                     ram_peak = MemorySnapshot.capture().process_ram
                     self._logger.info(
@@ -627,6 +617,9 @@ class ModelLoader(ModelLoaderBase):
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> tuple[int, int | None]:
         """Return cache and host estimates together so loaders can share metadata reads."""
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        if tokenizer is not None:
+            return tokenizer.estimates(include_host=self._ram_cache.host_admission_applies())
         size_fs = self.get_size_fs(config, model_path, submodel_type)
         # Only integrated CUDA needs this estimate. Mistral and FLUX loaders may read checkpoint headers.
         host_bytes_needed = (
@@ -636,10 +629,19 @@ class ModelLoader(ModelLoaderBase):
         )
         return size_fs, host_bytes_needed
 
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        """Return the tokenizer's directory and cold allowance, or None for other sizing policies."""
+        return None
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
         """Get the size of the model on disk."""
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        if tokenizer is not None:
+            return tokenizer.estimates(include_host=False)[0]
         # Size the folder the model will actually be loaded from. This has to track
         # `resolve_submodel_path`, or a pipeline whose index calls its CLIP encoder `clip_encoder`
         # gets sized at the non-existent `text_encoder/` — 0 bytes — and `make_room()` reserves
@@ -666,7 +668,8 @@ class ModelLoader(ModelLoaderBase):
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int | None:
         """Total cold-load host peak for work done before a loader can make its normal reservation."""
-        return None
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        return tokenizer.estimates(include_host=True)[1] if tokenizer is not None else None
 
     @staticmethod
     def _fp8_storage_asked_for(config: AnyModelConfig, submodel_type: Optional[SubModelType]) -> bool:

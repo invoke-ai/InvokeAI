@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import gguf
@@ -37,6 +38,7 @@ from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncod
 from invokeai.backend.model_manager.configs.t5_encoder import (
     T5Encoder_Checkpoint_Config,
     T5Encoder_GGUF_Config,
+    T5Encoder_SDNQ_Config,
     T5Encoder_T5Encoder_Config,
 )
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
@@ -44,6 +46,7 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_W
 from invokeai.backend.model_manager.load.model_loaders.flux import (
     T5EncoderCheckpointModel,
     T5EncoderGGUFModel,
+    T5EncoderSDNQLoader,
     T5EncoderSingleFileLoader,
 )
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3DiffusersModel
@@ -246,12 +249,66 @@ def test_family_admission_uses_tokenizer_and_processor_files(
     config = config_cls.model_construct(
         path=str(tmp_path), name="family", key="family", variant=MistralVariantType.Mistral24B
     )
+    iterdir = Path.iterdir
+    scans = []
+
+    def count_scan(path):
+        if path == folder:
+            scans.append(path)
+        return iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", count_scan)
     loaded = admit_local_tokenizer(
         config, loader_cls, submodel, admission, disk_bytes=disk_bytes, measured_mib=measured_mib
     )
-    if admission != "short":
+    if admission == "short":
+        # Before any parsing, one file scan provides both reservation estimates.
+        assert len(scans) == 1
+    else:
         tokenizer = loaded.tokenizer if submodel is SubModelType.Processor else loaded
         assert tokenizer.encode("a", add_special_tokens=False)
+
+
+@pytest.mark.parametrize("integrated", [True, False])
+@pytest.mark.parametrize("directory_exists", [True, False])
+def test_empty_tokenizer_assets_still_reserve_cold_parser_allowance(tmp_path, integrated, directory_exists):
+    config = Main_Diffusers_MiniMaxH3_Config.model_construct(path=str(tmp_path), name="empty")
+    if directory_exists:
+        (tmp_path / "tokenizer").mkdir()
+    loader = make_loader(MiniMaxH3DiffusersModel, AdmissionCache(integrated=integrated, headroom=0))
+    assert loader._get_load_size_estimates(config, tmp_path, SubModelType.Tokenizer) == (
+        0,
+        130 * MIB if integrated else None,
+    )
+
+
+@pytest.mark.parametrize("integrated", [True, False])
+def test_missing_sdnq_tokenizer_directory_has_no_parser_allowance(tmp_path, integrated):
+    encoder = tmp_path / "text_encoder_2"
+    encoder.mkdir()
+    (encoder / "config.json").write_text("{}")
+    config = T5Encoder_SDNQ_Config.model_construct(path=str(tmp_path), name="missing")
+    loader = make_loader(T5EncoderSDNQLoader, AdmissionCache(integrated=integrated, headroom=0))
+
+    # SDNQ rejects a missing tokenizer directory before parsing; no cold allowance is needed.
+    assert loader._get_load_size_estimates(config, tmp_path, SubModelType.Tokenizer2) == (
+        0,
+        0 if integrated else None,
+    )
+
+
+def test_ltx2_unspecified_submodel_retains_cache_only_estimate(tmp_path):
+    folder = tmp_path / "assets"
+    folder.mkdir()
+    (folder / "tokenizer.json").write_bytes(b"tokenizer")
+    (folder / "encoder.safetensors").write_bytes(b"weights")
+    config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(
+        path=str(tmp_path), subfolder="assets", name="folder", weight_file="encoder.safetensors"
+    )
+    loader = make_loader(LTX2Gemma4EncoderModel, AdmissionCache(integrated=True, headroom=0))
+    assert loader.get_size_fs(config, tmp_path) == 9
+    assert loader._get_host_bytes_needed(config, tmp_path) is None
+    assert loader._get_load_size_estimates(config, tmp_path) == (9, None)
 
 
 @pytest.mark.parametrize(

@@ -170,6 +170,93 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
         cache.shutdown()
 
 
+def _integrated_path_load(monkeypatch: pytest.MonkeyPatch, headroom_bytes: int):
+    """ModelLoadService on an empty integrated-CUDA cache whose host headroom is pinned to
+    `headroom_bytes`, so path-load admission is decided by exact bytes against the file size."""
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache._execution_device = torch.device("cuda:0")
+    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: headroom_bytes)
+    return cache, ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
+
+
+@pytest.mark.parametrize(("headroom_bytes", "admitted"), [(1024, True), (1023, False)])
+def test_path_load_admits_exact_fit_and_refuses_one_byte_short(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headroom_bytes: int, admitted: bool
+) -> None:
+    """The path-load host estimate is byte-exact: a checkpoint whose size equals the live headroom is
+    admitted; one byte less is refused before the loader runs, as a torch.OutOfMemoryError naming the
+    file and caused by the admission MemoryError."""
+    checkpoint = tmp_path / "weights.safetensors"
+    checkpoint.write_bytes(b"\x00" * 1024)
+    cache, service = _integrated_path_load(monkeypatch, headroom_bytes)
+    loader = MagicMock(return_value=torch.nn.Linear(1, 1))
+    try:
+        if admitted:
+            loaded = service.load_model_from_path(checkpoint, loader=loader)
+            loader.assert_called_once_with(checkpoint)
+            if loaded._first_use_claim is not None:
+                loaded._first_use_claim.release()
+        else:
+            with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory") as exc_info:
+                service.load_model_from_path(checkpoint, loader=loader)
+            refusal = exc_info.value
+            assert type(refusal) is torch.OutOfMemoryError
+            assert checkpoint.name in str(refusal)
+            assert isinstance(refusal.__cause__, MemoryError)
+            loader.assert_not_called()
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("stage", ["construction", "cache_wrapper"])
+@pytest.mark.parametrize("error_type", [MemoryError, torch.OutOfMemoryError])
+def test_path_load_translates_post_admission_allocation_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, error_type: type[Exception]
+) -> None:
+    """Both construction and cache wrapping can fail after a successful host admission."""
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+
+    checkpoint = tmp_path / "weights.safetensors"
+    checkpoint.write_bytes(b"\x00" * 1024)
+    cache, service = _integrated_path_load(monkeypatch, 1024)
+    error = error_type("allocation failed")
+    loader = MagicMock(return_value=torch.nn.Linear(1, 1))
+    if stage == "construction":
+        loader.side_effect = error
+    else:
+        monkeypatch.setattr(model_cache_module, "apply_custom_layers_to_model", MagicMock(side_effect=error))
+
+    try:
+        with pytest.raises(torch.OutOfMemoryError, match="allocation failed") as exc_info:
+            service.load_model_from_path(checkpoint, loader=loader)
+        if error_type is MemoryError:
+            assert type(exc_info.value) is torch.OutOfMemoryError
+            assert str(exc_info.value) == f"Loading model '{checkpoint.name}' failed: {error}"
+            assert exc_info.value.__cause__ is error
+        else:
+            assert exc_info.value is error
+        loader.assert_called_once_with(checkpoint)
+        with pytest.raises(IndexError):
+            cache.get(str(checkpoint))
+    finally:
+        cache.shutdown()
+
+
 def test_path_load_host_estimate_skips_subdirectories_without_weights(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

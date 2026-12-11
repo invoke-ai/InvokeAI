@@ -57,6 +57,7 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
 )
 from invokeai.backend.model_manager.load.model_util import (
     GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    TokenizerSizing,
     calc_tokenizer_size_by_fs,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header, safetensors_payload_bytes
@@ -84,7 +85,7 @@ from invokeai.backend.quantization.int8_convrot import (
 from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _TRANSFORMER_SUPPORTED_NOTE = (
@@ -258,9 +259,7 @@ class _LTX2ComponentLoading:
         """Reserve the cast output and its temporary copies before any tensor widens."""
         reserved_bytes = predict_cast_state_dict_size(sd, dtype, keep_fp8=False)
         _, host_bytes_needed = state_dict_cast_bytes(sd, dtype, in_place=False)
-        require_ram_headroom(
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=host_bytes_needed), host_bytes_needed
-        )
+        reserve_host_room(self._ram_cache.make_room, reserved_bytes, host_bytes_needed)
 
     def _build_dense(
         self, factory: Callable[[], torch.nn.Module], sd: dict[str, torch.Tensor], what: str, dtype: torch.dtype
@@ -631,19 +630,21 @@ class LTX2Gemma4EncoderModel(ModelLoader):
         """Size the one weight file (the tokenizer is a few MB); the folder may nest it one level down."""
         if not isinstance(config, Gemma4Encoder_Gemma4Encoder_LTX2_Config):
             return 0
+        if submodel_type is SubModelType.Tokenizer:
+            return super().get_size_fs(config, model_path, submodel_type)
         root = model_path / config.subfolder if config.subfolder else model_path
         if submodel_type is SubModelType.TextEncoder:
             weight = root / config.weight_file
             return weight.stat().st_size if weight.is_file() else 0
         return calc_tokenizer_size_by_fs(root)
 
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if isinstance(config, Gemma4Encoder_Gemma4Encoder_LTX2_Config) and submodel_type is SubModelType.Tokenizer:
             root = model_path / config.subfolder if config.subfolder else model_path
-            return calc_tokenizer_size_by_fs(root, runtime_overhead_bytes=GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(root, GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,

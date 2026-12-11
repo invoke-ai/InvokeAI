@@ -3,6 +3,7 @@
 import json
 import logging
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -295,3 +296,19 @@ def calc_tokenizer_size_by_fs(
             # Missing/stale files are the parser's concern, not an admission failure.
             continue
     return size
+
+
+@dataclass(frozen=True)
+class TokenizerSizing:
+    """Directory assets and the family's extra host bytes for cold construction.
+
+    No directory means no file bytes (a warm shared tokenizer, or an embedded vocabulary
+    with a host-only allowance). An empty or missing directory still incurs its allowance.
+    """
+
+    directory: Path | None
+    cold_overhead_bytes: int
+
+    def estimates(self, *, include_host: bool) -> tuple[int, int | None]:
+        size_fs = calc_tokenizer_size_by_fs(self.directory) if self.directory is not None else 0
+        return size_fs, size_fs + self.cold_overhead_bytes if include_host else None

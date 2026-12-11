@@ -74,7 +74,7 @@ from invokeai.backend.quantization.int8_matmul import (
     is_int8_compute_enabled,
 )
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, reserve_host_room, state_dict_cast_bytes
 
 logger = InvokeAILogger.get_logger(__name__)
 
@@ -1327,8 +1327,7 @@ def install_int8_convrot_layers(
         host_peak = max(int8_target_bytes, dequant_peak, cast_peak)
         host_peak = max(host_peak, read_peak)
         host_bytes_needed = max(0, host_peak - source_bytes, int8_target_bytes - source_bytes + extra_host_bytes)
-    reservation = reserve(reserved_bytes, host_bytes_needed=host_bytes_needed)
-    require_ram_headroom(reservation, host_bytes_needed)
+    reserve_host_room(reserve, reserved_bytes, host_bytes_needed)
     if read is not None:
         # The reservation is each tensor at its width after the cast, so a dense tensor is cast as it arrives: reading
         # an fp32 file's dense tensors first and casting them afterwards holds twice what was reserved, in anonymous
