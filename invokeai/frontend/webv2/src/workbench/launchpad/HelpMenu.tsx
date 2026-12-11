@@ -12,7 +12,6 @@ import { useTranslation } from 'react-i18next';
 const MENU_POSITIONING = { placement: 'right-end' } as const;
 /** fg.muted: fg.subtle falls below 4.5:1 on the menu surface at this size. */
 const GROUP_LABEL_PROPS = { color: 'fg.muted', fontSize: 'xs', textTransform: 'uppercase' } as const;
-const TRIGGER_JUSTIFY = { justifyContent: 'space-between' } as const;
 // Loaded on trigger hover or focus, so neither the chunk nor its request is part of route startup.
 const loadDonationMenuItem = () => import('@workbench/shell/DonationMenuItem');
 
@@ -100,7 +99,6 @@ export const HelpMenu = ({ compact = false }: { compact?: boolean }) => {
           <Menu.Trigger asChild>
             <IconButton
               aria-label={t('launchpad.help.label')}
-              color="fg.muted"
               size="lg"
               variant="ghost"
               onFocus={preloadDonationMenuItem}
@@ -114,8 +112,8 @@ export const HelpMenu = ({ compact = false }: { compact?: boolean }) => {
         <Menu.Trigger asChild>
           <Button
             aria-label={t('launchpad.help.label')}
-            color="fg.muted"
-            css={TRIGGER_JUSTIFY}
+            justifyContent="start"
+            size="lg"
             variant="ghost"
             w="full"
             onFocus={preloadDonationMenuItem}

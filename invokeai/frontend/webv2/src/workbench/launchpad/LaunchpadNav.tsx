@@ -98,22 +98,13 @@ const NavLink = ({ compact, isActive, item }: { compact: boolean; isActive: bool
     </Button>
   );
 
-const WHATS_NEW_JUSTIFY = { justifyContent: 'start' } as const;
-
-/** An action, not a route: styled like the Help trigger beneath it rather than as a rail link. */
 const WhatsNewButton = ({ compact }: { compact: boolean }) => {
   const { t } = useTranslation();
 
   if (compact) {
     return (
       <Tooltip content={t('whatsNew.whatsNewInInvoke')} placement={TOOLTIP_PLACEMENT}>
-        <IconButton
-          aria-label={t('whatsNew.whatsNewInInvoke')}
-          color="fg.muted"
-          size="lg"
-          variant="ghost"
-          onClick={openWhatsNew}
-        >
+        <IconButton aria-label={t('whatsNew.whatsNewInInvoke')} size="lg" variant="ghost" onClick={openWhatsNew}>
           <Icon as={LightbulbFilamentIcon} boxSize="3.5" />
         </IconButton>
       </Tooltip>
@@ -121,7 +112,7 @@ const WhatsNewButton = ({ compact }: { compact: boolean }) => {
   }
 
   return (
-    <Button color="fg.muted" css={WHATS_NEW_JUSTIFY} variant="ghost" w="full" onClick={openWhatsNew}>
+    <Button {...NAV_ITEM_PROPS} variant="ghost" onClick={openWhatsNew}>
       <Icon as={LightbulbFilamentIcon} boxSize="3.5" />
       <Text flex="1" textAlign="start" truncate>
         {t('whatsNew.whatsNewInInvoke')}
