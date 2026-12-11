@@ -184,9 +184,12 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
       {relatedKeys === null ? (
         <Spinner color="fg.subtle" />
       ) : relatedModels.length === 0 ? (
-        <Text color="fg.subtle" fontSize="xs">
-          {t('models.noRelatedModels')}
-        </Text>
+        // Beside the picker an empty list needs no caption; without the picker, the line is all the section shows.
+        canAddLinks ? null : (
+          <Text color="fg.subtle" fontSize="xs">
+            {t('models.noRelatedModels')}
+          </Text>
+        )
       ) : (
         <ListStack label={t('models.relatedModels')}>
           {relatedModels.map(({ key, model: relatedModel }) => (
