@@ -788,8 +788,8 @@ article.card {
 
 /*
  * Buttons, after the app's button recipe. Contract: `.docs-button` with a variant and, optionally, a size:
- * - variants: `--primary` (solid lime, dark text, brightening on hover), `--secondary` (the app's outline button:
- *   no fill, the strong border, a hover fill and an unchanged border) and `--ghost` (no border, a hover fill);
+ * - variants: `--primary` (solid lime, semibold dark text, brightening on hover), `--secondary` (the app's outline
+ *   button: no fill, the strong border, a hover fill and an unchanged border) and `--ghost` (no border, a hover fill);
  * - sizes: `--md` (the default, 28px, the app's `control.md`), `--lg` (the header controls' height and radius, 36px or
  *   32px on narrow screens) and `--xl` (44px, the app's `control.3xl`, for calls to action);
  * - `--icon` for a square, icon-only button (give it an accessible name).
@@ -865,6 +865,7 @@ article.card {
 }
 
 :where(.docs-button--primary, .sl-link-button.primary) {
+  font-weight: 600;
   background-color: var(--docs-brand);
   color: var(--docs-brand-contrast);
 
