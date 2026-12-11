@@ -107,7 +107,9 @@ const LayerStackHeaderComponent = ({
       aria-describedby={pinned ? undefined : descriptionId}
       aria-expanded={!collapsed}
       aria-hidden={pinned || undefined}
-      aria-label={t(`widgets.layers.groups.${stack}`)}
+      // The name repeats the visible count, unbracketed: a name that omits visible text fails Axe's
+      // label-content-name-mismatch, which ignores parentheticals.
+      aria-label={`${t(`widgets.layers.groups.${stack}`)} ${leafCount}`}
       aria-level={1}
       aria-posinset={posInSet}
       aria-setsize={setSize}
@@ -149,6 +151,7 @@ const LayerStackHeaderComponent = ({
             <Text css={CAPITALS_CSS} color="fg.muted" fontWeight="700" textTransform="uppercase" userSelect="none">
               {t(`widgets.layers.groups.${stack}`)}
             </Text>
+            {/* Flex hides this space; it keeps label and count separate words in the text Axe compares. */}{' '}
             <Text
               css={CAPITALS_CSS}
               color="fg.subtle"
