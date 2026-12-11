@@ -5015,8 +5015,7 @@
         "notesTitle": "Notes",
         "results": "Node search results",
         "search": "Search for nodes",
-        "searchCompatiblePlaceholder": "Search nodes compatible with {{type}}…",
-        "searchCompatiblePlaceholderAnyType": "Search compatible nodes…",
+        "searchCompatiblePlaceholder": "Search compatible nodes…",
         "searchPlaceholder": "Search for nodes…",
         "utilityCategory": "Utility"
       },

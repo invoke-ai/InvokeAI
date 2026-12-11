@@ -251,6 +251,14 @@ describe('AddNodeDialog search', () => {
     expect(onAddNode).toHaveBeenCalledExactlyOnceWith(TEMPLATES.integer);
   });
 
+  it('moves between results with the arrows, passing over the category labels', async () => {
+    const { onAddNode, search } = await renderOpen();
+
+    await act(() => userEvent.type(search, 'integer{ArrowDown}{ArrowDown}{Enter}'));
+
+    expect(onAddNode).toHaveBeenCalledExactlyOnceWith(TEMPLATES.add);
+  });
+
   it('leaves arrows and Enter to an IME while it composes', async () => {
     const { onAddNode, search } = await renderOpen();
     await act(() => userEvent.type(search, 'integer'));
@@ -300,7 +308,8 @@ describe('AddNodeDialog search', () => {
     });
 
     // The field type reads as node handles name it, not as its schema name.
-    expect(search.placeholder).toBe('Search nodes compatible with Integer Collection…');
+    expect(search.placeholder).toBe('Search compatible nodes…');
+    expect(document.getElementById(search.getAttribute('aria-describedby')!)?.textContent).toBe('Integer Collection');
 
     await act(() => userEvent.type(search, 'zzzz'));
 
