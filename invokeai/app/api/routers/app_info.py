@@ -1,13 +1,10 @@
-import locale
 import re
 from enum import Enum
 from importlib.metadata import distributions
-from pathlib import Path as FilePath
 from threading import Lock
 from typing import Any, Literal, Union
 
 import torch
-import yaml
 from fastapi import Body, HTTPException, Path
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -21,8 +18,26 @@ from invokeai.app.services.config.config_default import (
     InvokeAIAppConfig,
     get_config,
     load_and_migrate_config,
-    load_external_api_keys,
 )
+from invokeai.app.services.external_generation.credentials import (
+    CONFIG_FILES_LOCK,
+    UNCHANGED,
+    base_url_problem,
+    get_credentials,
+    save_credentials,
+)
+from invokeai.app.services.external_generation.external_catalog import (
+    BUNDLED_CATALOG_DIR,
+    CatalogLoadError,
+    ExternalCatalog,
+)
+from invokeai.app.services.external_generation.external_catalog_folder import (
+    CatalogFileKind,
+    catalog_file_states,
+    load_external_catalog,
+    restore_official_file,
+)
+from invokeai.app.services.external_generation.external_catalog_schema import CatalogProvider, validate_base_url
 from invokeai.app.services.external_generation.external_generation_common import ExternalProviderStatus
 from invokeai.app.services.external_generation.startup import sync_configured_external_starter_models
 from invokeai.app.services.invocation_cache.invocation_cache_common import InvocationCacheStatus
@@ -120,24 +135,78 @@ class ExternalProviderStatusModel(BaseModel):
 
 
 class ExternalProviderConfigUpdate(BaseModel):
-    api_key: str | None = Field(default=None, description="API key for the external provider")
-    base_url: str | None = Field(default=None, description="Optional base URL override for the provider")
+    api_key: str | None = Field(
+        default=None, description="API key for the external provider; an empty string removes it"
+    )
+    base_url: str | None = Field(
+        default=None,
+        description="Base URL override for the provider; an empty string removes it. An absolute https:// URL "
+        "without query, fragment or credentials "
+        "(http:// only for hosts on this machine or a private network: localhost, loopback, private and link-local "
+        "addresses, names without a dot, and names ending in .lan, .local, .internal or .home.arpa).",
+    )
 
 
 class ExternalProviderConfigModel(BaseModel):
     provider_id: str = Field(description="The external provider identifier")
+    name: str = Field(description="Display name of the provider, from its catalog file")
+    description: str | None = Field(default=None, description="One line about the provider, from its catalog file")
+    requires_api_key: bool = Field(
+        description="Whether the provider needs an API key. A provider that needs none counts as configured."
+    )
     api_key_configured: bool = Field(description="Whether an API key is configured")
     base_url: str | None = Field(default=None, description="Optional base URL override")
+    base_url_error: str | None = Field(
+        default=None,
+        description="Why the stored base URL override cannot be used, when it breaks the base-URL rule (for example a "
+        "value from an earlier release, the environment or a hand-edited file). Requests to the provider are refused "
+        "while it is set. The reason never repeats the URL.",
+    )
+    default_base_url: str = Field(description="The base URL used when there is no override")
 
 
-EXTERNAL_PROVIDER_FIELDS: dict[str, tuple[str, str]] = {
-    "alibabacloud": ("external_alibabacloud_api_key", "external_alibabacloud_base_url"),
-    "atlascloud": ("external_atlascloud_api_key", "external_atlascloud_base_url"),
-    "gemini": ("external_gemini_api_key", "external_gemini_base_url"),
-    "openai": ("external_openai_api_key", "external_openai_base_url"),
-    "seedream": ("external_seedream_api_key", "external_seedream_base_url"),
-}
-_EXTERNAL_PROVIDER_CONFIG_LOCK = Lock()
+class ExternalCatalogErrorModel(BaseModel):
+    location: str = Field(description="Where in the file the problem is, as a JSON path such as `models[2].options`")
+    message: str = Field(description="What is wrong")
+
+
+class ExternalCatalogFileModel(BaseModel):
+    name: str = Field(description="File name inside the external models folder")
+    kind: CatalogFileKind = Field(
+        description="`official`: shipped with Invoke and unchanged. `official_modified`: shipped, but the admin edited "
+        "it, so it is not updated. `official_removed`: shipped, but the admin deleted it. `user`: the admin's own file."
+    )
+    update_available: bool = Field(
+        description="An `official_modified` file whose shipped version differs from the one the admin started from"
+    )
+    errors: list[ExternalCatalogErrorModel] = Field(description="Problems found when loading the file")
+
+
+class ExternalCatalogModelEntryModel(BaseModel):
+    provider_id: str
+    provider_model_id: str
+    file: str = Field(description="The file that holds this definition")
+    overridden_by: str | None = Field(
+        default=None, description="Set on an official definition that a model of this file replaced"
+    )
+    required_version: str | None = Field(
+        default=None,
+        description="The Invoke version this model's entry needs when this Invoke is older: the model is locked",
+    )
+
+
+class ExternalCatalogStatusModel(BaseModel):
+    files: list[ExternalCatalogFileModel] = Field(description="Every file of the external models folder")
+    models: list[ExternalCatalogModelEntryModel] = Field(description="Every model the files define")
+    folder_error: str | None = Field(
+        default=None,
+        description="Set when the external models folder cannot be used or updated: it cannot be created, is not a "
+        "folder, or the official files could not be written to it. Shipped files missing from the folder are then "
+        "loaded from the shipped copy, read-only, and Restore may fail.",
+    )
+
+
+_EXTERNAL_CATALOG_LOCK = Lock()
 
 
 def _remove_nullable_default_from_schema(schema: dict[str, Any]) -> None:
@@ -219,11 +288,18 @@ def _redact_config_secrets(config: InvokeAIAppConfig) -> InvokeAIAppConfig:
     configured.
 
     NOTE: coverage is by convention, not automatic. Only `*_api_key` fields listed in
-    EXTERNAL_PROVIDER_CONFIG_FIELDS plus `remote_api_tokens` and credentials embedded in
-    `download_proxy` are masked. If you add a credential to InvokeAIAppConfig under any other
-    name, you must extend this function or it will be served verbatim.
+    EXTERNAL_PROVIDER_CONFIG_FIELDS, the `api_key` of every `external_providers` entry, plus
+    `remote_api_tokens` and credentials embedded in `download_proxy` are masked. If you add a
+    credential to InvokeAIAppConfig under any other name, you must extend this function or it
+    will be served verbatim.
     """
     updates: dict[str, Any] = {}
+
+    if any(entry.api_key for entry in config.external_providers.values()):
+        updates["external_providers"] = {
+            provider_id: entry.model_copy(update={"api_key": REDACTED_SECRET if entry.api_key else None})
+            for provider_id, entry in config.external_providers.items()
+        }
 
     for field_name in EXTERNAL_PROVIDER_CONFIG_FIELDS:
         if not field_name.endswith("_api_key"):
@@ -303,7 +379,7 @@ def update_runtime_config(
             TorchDevice.get_generation_devices(changes.generation_devices)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
-    with _EXTERNAL_PROVIDER_CONFIG_LOCK:
+    with CONFIG_FILES_LOCK:
         config = get_config()
         update_dict = changes.model_dump(exclude_unset=True)
         config.update_config(update_dict)
@@ -336,8 +412,10 @@ def get_external_provider_statuses(current_user: CurrentUserOrDefault) -> list[E
     response_model=list[ExternalProviderConfigModel],
 )
 def get_external_provider_configs(current_admin: AdminUserOrDefault) -> list[ExternalProviderConfigModel]:
+    """One entry for every provider the external model catalog defines."""
     config = get_config()
-    return [_build_external_provider_config(provider_id, config) for provider_id in EXTERNAL_PROVIDER_FIELDS]
+    catalog = ApiDependencies.invoker.services.external_generation.catalog
+    return [_build_external_provider_config(provider, config, catalog) for provider in catalog.providers.values()]
 
 
 @app_router.post(
@@ -345,35 +423,39 @@ def get_external_provider_configs(current_admin: AdminUserOrDefault) -> list[Ext
     operation_id="set_external_provider_config",
     status_code=200,
     response_model=ExternalProviderConfigModel,
+    responses={
+        400: {"description": "Nothing to set, a key for a provider that needs none, or a base URL that is not allowed"},
+        404: {"description": "No provider with this ID in the external model catalog"},
+    },
 )
 def set_external_provider_config(
     _: AdminUserOrDefault,
     provider_id: str = Path(description="The external provider identifier"),
     update: ExternalProviderConfigUpdate = Body(description="External provider configuration settings"),
 ) -> ExternalProviderConfigModel:
-    api_key_field, base_url_field = _get_external_provider_fields(provider_id)
-    updates: dict[str, str | None] = {}
-
-    if update.api_key is not None:
-        api_key = update.api_key.strip()
-        updates[api_key_field] = api_key or None
-    if update.base_url is not None:
-        base_url = update.base_url.strip()
-        updates[base_url_field] = base_url or None
-
-    if not updates:
+    catalog, provider = _get_catalog_provider(provider_id)
+    if update.api_key is None and update.base_url is None:
         raise HTTPException(status_code=400, detail="No external provider config fields provided")
 
-    api_key_removed = update.api_key is not None and updates.get(api_key_field) is None
-    api_key_set = update.api_key is not None and updates.get(api_key_field) is not None
-    _apply_external_provider_update(updates)
-    if api_key_removed:
+    api_key = update.api_key.strip() or None if update.api_key is not None else UNCHANGED
+    base_url = update.base_url.strip() or None if update.base_url is not None else UNCHANGED
+    if api_key is not UNCHANGED and not catalog.requires_api_key(provider_id):
+        raise HTTPException(status_code=400, detail=f"Provider '{provider_id}' needs no API key")
+    if isinstance(base_url, str):
+        try:
+            validate_base_url(base_url)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    config = get_config()
+    save_credentials(config, provider_id, api_key=api_key, base_url=base_url)
+    if api_key is None:
         _remove_external_models_for_provider(provider_id)
-    elif api_key_set:
+    elif api_key is not UNCHANGED:
         # Configuring a key should make the provider's models usable without a
         # restart; queue its external starter models the same way startup does.
         _sync_external_starter_models_for_provider(provider_id)
-    return _build_external_provider_config(provider_id, get_config())
+    return _build_external_provider_config(provider, config, catalog)
 
 
 @app_router.delete(
@@ -381,15 +463,70 @@ def set_external_provider_config(
     operation_id="reset_external_provider_config",
     status_code=200,
     response_model=ExternalProviderConfigModel,
+    responses={404: {"description": "No provider with this ID in the external model catalog"}},
 )
 def reset_external_provider_config(
     _: AdminUserOrDefault,
     provider_id: str = Path(description="The external provider identifier"),
 ) -> ExternalProviderConfigModel:
-    api_key_field, base_url_field = _get_external_provider_fields(provider_id)
-    _apply_external_provider_update({api_key_field: None, base_url_field: None})
-    _remove_external_models_for_provider(provider_id)
-    return _build_external_provider_config(provider_id, get_config())
+    catalog, provider = _get_catalog_provider(provider_id)
+    config = get_config()
+    save_credentials(config, provider_id, api_key=None, base_url=None)
+    if catalog.requires_api_key(provider_id):
+        _remove_external_models_for_provider(provider_id)
+    return _build_external_provider_config(provider, config, catalog)
+
+
+@app_router.get(
+    "/external_models/catalog",
+    operation_id="get_external_models_catalog_status",
+    status_code=200,
+    response_model=ExternalCatalogStatusModel,
+)
+def get_external_models_catalog_status(current_admin: AdminUserOrDefault) -> ExternalCatalogStatusModel:
+    """The files of the external models folder with the problems found in them, and the models they define."""
+    return _build_external_catalog_status()
+
+
+@app_router.post(
+    "/external_models/catalog/files/{file_name}/restore",
+    operation_id="restore_external_models_catalog_file",
+    status_code=200,
+    response_model=ExternalCatalogStatusModel,
+    responses={
+        404: {"description": "Invoke ships no external models file with this name"},
+        409: {"description": "The file could not be written (it may be open in another program)"},
+    },
+)
+def restore_external_models_catalog_file(
+    current_admin: AdminUserOrDefault,
+    file_name: str = Path(description="Name of an official file, e.g. `gemini.json`"),
+) -> ExternalCatalogStatusModel:
+    """Write the shipped version of an official file into the folder: brings back one the admin deleted, and
+    overwrites one the admin edited. The catalog and its providers are reloaded at once."""
+    invoker = ApiDependencies.invoker
+    config = get_config()
+    with _EXTERNAL_CATALOG_LOCK:
+        service = invoker.services.external_generation
+        if service.catalog.folder_error is not None and not config.external_models_path.is_dir():
+            raise HTTPException(status_code=409, detail=service.catalog.folder_error)
+        try:
+            restore_official_file(BUNDLED_CATALOG_DIR, config.external_models_path, file_name, invoker.services.logger)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"Invoke ships no external models file '{file_name}'")
+        except OSError as error:
+            # Nothing is reloaded: that would also apply hand edits made since startup.
+            raise HTTPException(
+                status_code=409,
+                detail=f"Could not restore '{file_name}': {error.strerror or error}. "
+                "Close any program that has the file open and try again.",
+            ) from error
+        catalog = load_external_catalog(config, invoker.services.logger, BUNDLED_CATALOG_DIR)
+        service.reload(catalog, catalog.build_providers(config, invoker.services.logger))
+    for provider_id, status in service.get_provider_statuses().items():
+        if status.configured:
+            _sync_external_starter_models_for_provider(provider_id)
+    return _build_external_catalog_status()
 
 
 def status_to_model(status: ExternalProviderStatus) -> ExternalProviderStatusModel:
@@ -400,80 +537,90 @@ def status_to_model(status: ExternalProviderStatus) -> ExternalProviderStatusMod
     )
 
 
-def _get_external_provider_fields(provider_id: str) -> tuple[str, str]:
-    if provider_id not in EXTERNAL_PROVIDER_FIELDS:
+def _get_catalog_provider(provider_id: str) -> tuple[ExternalCatalog, CatalogProvider]:
+    """The catalog and the provider in it. A request reads the catalog once and uses that one throughout, so a reload
+    in between cannot take the provider away from it."""
+    catalog = ApiDependencies.invoker.services.external_generation.catalog
+    provider = catalog.providers.get(provider_id)
+    if provider is None:
         raise HTTPException(status_code=404, detail=f"Unknown external provider '{provider_id}'")
-    return EXTERNAL_PROVIDER_FIELDS[provider_id]
+    return catalog, provider
 
 
-def _write_external_api_keys_file(api_keys_file_path: FilePath, api_keys: dict[str, str]) -> None:
-    if not api_keys:
-        if api_keys_file_path.exists():
-            api_keys_file_path.unlink()
-        return
-
-    api_keys_file_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(api_keys_file_path, "w", encoding=locale.getpreferredencoding()) as api_keys_file:
-        yaml.safe_dump(api_keys, api_keys_file, sort_keys=False)
-
-
-def _apply_external_provider_update(updates: dict[str, str | None]) -> None:
-    with _EXTERNAL_PROVIDER_CONFIG_LOCK:
-        runtime_config = get_config()
-        config_path = runtime_config.config_file_path
-        api_keys_file_path = runtime_config.api_keys_file_path
-        if config_path.exists():
-            file_config = load_and_migrate_config(config_path)
-        else:
-            file_config = DefaultInvokeAIAppConfig()
-
-        runtime_config.update_config(updates)
-        provider_config_fields = set(EXTERNAL_PROVIDER_CONFIG_FIELDS)
-        provider_updates = {field: value for field, value in updates.items() if field in provider_config_fields}
-        non_provider_updates = {field: value for field, value in updates.items() if field not in provider_config_fields}
-
-        if non_provider_updates:
-            file_config.update_config(non_provider_updates)
-
-        persisted_api_keys = load_external_api_keys(api_keys_file_path)
-        for field_name in EXTERNAL_PROVIDER_CONFIG_FIELDS:
-            file_value = getattr(file_config, field_name, None)
-            if field_name not in persisted_api_keys and isinstance(file_value, str) and file_value.strip():
-                persisted_api_keys[field_name] = file_value
-
-        for field_name, value in provider_updates.items():
-            if value is None:
-                persisted_api_keys.pop(field_name, None)
-            else:
-                persisted_api_keys[field_name] = value
-
-        _write_external_api_keys_file(api_keys_file_path, persisted_api_keys)
-
-        for field_name in EXTERNAL_PROVIDER_CONFIG_FIELDS:
-            setattr(file_config, field_name, None)
-
-        file_config_to_write = type(file_config).model_validate(
-            file_config.model_dump(exclude_unset=True, exclude_none=True)
-        )
-        file_config_to_write.write_file(config_path, as_example=False)
-
-
-def _build_external_provider_config(provider_id: str, config: InvokeAIAppConfig) -> ExternalProviderConfigModel:
-    api_key_field, base_url_field = _get_external_provider_fields(provider_id)
+def _build_external_provider_config(
+    provider: CatalogProvider, config: InvokeAIAppConfig, catalog: ExternalCatalog
+) -> ExternalProviderConfigModel:
+    credentials = get_credentials(config, provider.id)
     return ExternalProviderConfigModel(
-        provider_id=provider_id,
-        api_key_configured=bool(getattr(config, api_key_field)),
-        base_url=getattr(config, base_url_field),
+        provider_id=provider.id,
+        name=provider.name,
+        description=provider.description,
+        requires_api_key=catalog.requires_api_key(provider.id),
+        api_key_configured=bool(credentials.api_key),
+        base_url=credentials.base_url,
+        base_url_error=base_url_problem(config, provider.id),
+        default_base_url=provider.base_url,
     )
+
+
+def _build_external_catalog_status() -> ExternalCatalogStatusModel:
+    config = get_config()
+    invoker = ApiDependencies.invoker
+    catalog = invoker.services.external_generation.catalog
+    errors_by_file: dict[str, list[CatalogLoadError]] = {}
+    for error in catalog.errors:
+        errors_by_file.setdefault(error.file, []).append(error)
+    files = [
+        ExternalCatalogFileModel(
+            name=state.name,
+            kind=state.kind,
+            update_available=state.update_available,
+            errors=[
+                ExternalCatalogErrorModel(location=error.location, message=error.message)
+                for error in errors_by_file.get(state.name, [])
+            ],
+        )
+        for state in catalog_file_states(BUNDLED_CATALOG_DIR, config.external_models_path, invoker.services.logger)
+    ]
+    models = [
+        *(
+            ExternalCatalogModelEntryModel(
+                provider_id=m.provider_id, provider_model_id=m.provider_model_id, file=m.file
+            )
+            for m in catalog.models
+        ),
+        *(
+            ExternalCatalogModelEntryModel(
+                provider_id=m.provider_id,
+                provider_model_id=m.provider_model_id,
+                file=m.file,
+                overridden_by=m.overridden_by,
+            )
+            for m in catalog.overridden
+        ),
+        *(
+            ExternalCatalogModelEntryModel(
+                provider_id=m.provider_id,
+                provider_model_id=m.provider_model_id,
+                file=m.file,
+                required_version=m.required_version,
+            )
+            for m in catalog.locked
+        ),
+    ]
+    models.sort(key=lambda m: (m.provider_id, m.provider_model_id, m.file))
+    return ExternalCatalogStatusModel(files=files, models=models, folder_error=catalog.folder_error)
 
 
 def _sync_external_starter_models_for_provider(provider_id: str) -> None:
     invoker = ApiDependencies.invoker
     try:
         sync_configured_external_starter_models(
+            catalog=invoker.services.external_generation.catalog,
             configured_provider_ids={provider_id},
             model_manager=invoker.services.model_manager,
             logger=invoker.services.logger,
+            dismissed=invoker.services.external_generation.dismissals.sources(),
         )
     except Exception as error:
         # Queuing installs must never fail the config save; surface and move on.
@@ -481,6 +628,7 @@ def _sync_external_starter_models_for_provider(provider_id: str) -> None:
 
 
 def _remove_external_models_for_provider(provider_id: str) -> None:
+    # Not remembered as deleted on purpose: the models come back when the key is set again.
     model_manager = ApiDependencies.invoker.services.model_manager
     external_models = model_manager.store.search_by_attr(
         base_model=BaseModelType.External,

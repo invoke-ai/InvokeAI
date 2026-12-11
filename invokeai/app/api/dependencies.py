@@ -16,14 +16,10 @@ from invokeai.app.services.client_state_persistence.client_state_persistence_def
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.download.download_default import DownloadQueueService
 from invokeai.app.services.events.events_fastapievents import FastAPIEventService
+from invokeai.app.services.external_generation.credentials import base_url_problem
+from invokeai.app.services.external_generation.external_catalog_folder import load_external_catalog
+from invokeai.app.services.external_generation.external_dismissals import ExternalModelDismissals
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
-from invokeai.app.services.external_generation.providers import (
-    AlibabaCloudProvider,
-    AtlasCloudProvider,
-    GeminiProvider,
-    OpenAIProvider,
-    SeedreamProvider,
-)
 from invokeai.app.services.external_generation.startup import sync_configured_external_starter_models
 from invokeai.app.services.files.files_disk import DiskFileService
 from invokeai.app.services.fonts.fonts_default import FontService
@@ -200,16 +196,20 @@ class ApiDependencies:
             download_queue=download_queue_service,
             events=events,
         )
+        external_catalog = load_external_catalog(configuration, logger)
+        for provider_id in external_catalog.providers:
+            if (problem := base_url_problem(configuration, provider_id)) is not None:
+                logger.warning(
+                    "The base URL configured for the external provider '%s' is not allowed (%s); "
+                    "requests to it are refused until it is changed",
+                    provider_id,
+                    problem,
+                )
         external_generation = ExternalGenerationService(
-            providers={
-                AlibabaCloudProvider.provider_id: AlibabaCloudProvider(app_config=configuration, logger=logger),
-                AtlasCloudProvider.provider_id: AtlasCloudProvider(app_config=configuration, logger=logger),
-                GeminiProvider.provider_id: GeminiProvider(app_config=configuration, logger=logger),
-                OpenAIProvider.provider_id: OpenAIProvider(app_config=configuration, logger=logger),
-                SeedreamProvider.provider_id: SeedreamProvider(app_config=configuration, logger=logger),
-            },
+            providers=external_catalog.build_providers(configuration, logger),
             logger=logger,
-            record_store=model_record_service,
+            catalog=external_catalog,
+            dismissals=ExternalModelDismissals(app_settings),
         )
         model_images_service = ModelImageFileStorageDisk(model_images_folder / "model_images")
         model_relationships = ModelRelationshipsService()
@@ -313,9 +313,11 @@ class ApiDependencies:
             if status.configured
         }
         sync_configured_external_starter_models(
+            catalog=external_generation.catalog,
             configured_provider_ids=configured_external_providers,
             model_manager=model_manager,
             logger=logger,
+            dismissed=external_generation.dismissals.sources(),
         )
         ApiDependencies.database = database
 

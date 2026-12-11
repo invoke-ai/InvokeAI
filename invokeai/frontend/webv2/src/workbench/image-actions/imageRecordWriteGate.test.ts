@@ -37,8 +37,10 @@ import {
 } from '@features/generation/core/graphCoverage.testing';
 import { compileGenerateGraph } from '@features/generation/graph';
 import {
+  getEffectiveExternalOptionValue,
   getGenerationDimensions,
   getGenerationUiPolicy,
+  isValidExternalOptionValue,
   getSchedulerOptions,
   isBundledFlux2Main,
   isVaeCompatibleWithGenerateModel,
@@ -534,13 +536,20 @@ const VARIATIONS = {
 
     return [...(settings.externalImageSize === null ? [] : [null]), ...others(settings.externalImageSize, sizes)];
   },
-  geminiTemperature: ({ settings }) => nullableNumber(0.4, 1.4)(settings.geminiTemperature),
-  geminiThinkingLevel: ({ settings }) => others(settings.geminiThinkingLevel, [null, 'minimal', 'high'] as const),
-  openaiBackground: ({ settings }) => others(settings.openaiBackground, ['auto', 'transparent', 'opaque']),
-  openaiInputFidelity: ({ settings }) => others(settings.openaiInputFidelity, [null, 'low', 'high'] as const),
-  openaiQuality: ({ settings }) => others(settings.openaiQuality, ['auto', 'high', 'medium', 'low']),
-  seedreamOptimizePrompt: ({ settings }) => flip(settings.seedreamOptimizePrompt),
-  seedreamWatermark: ({ settings }) => flip(settings.seedreamWatermark),
+  // One alternative per declared option, each as the whole map.
+  externalOptions: ({ model, settings }) =>
+    (model.type === 'external_image_generator' ? (model.options ?? []) : []).flatMap((option) => {
+      const current = getEffectiveExternalOptionValue(option, settings.externalOptions);
+      const alternatives: Array<string | number | boolean | null> =
+        option.type === 'enum'
+          ? [...(option.nullable ? [null] : []), ...(option.values ?? [])]
+          : option.type === 'boolean'
+            ? [!current]
+            : [null, ((option.min ?? 0) + (option.max ?? 1)) / 4];
+      const next = alternatives.find((value) => value !== current && isValidExternalOptionValue(option, value));
+
+      return next === undefined ? [] : [{ ...settings.externalOptions, [option.key]: next }];
+    }),
 } satisfies Record<Setting, Variation>;
 
 // ---------------------------------------------------------------------------------------------------------------

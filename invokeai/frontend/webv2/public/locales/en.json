@@ -1661,6 +1661,7 @@
     "keyStatus": {
       "configured": "Configured",
       "invalid": "Invalid",
+      "notNeeded": "No key needed",
       "saved": "Saved",
       "unknown": "Not set",
       "valid": "Valid"
@@ -1767,6 +1768,27 @@
     "providerIdHelp": "Every registered provider, configured or not, plus this record's saved provider. Configure the provider's API key before generating.",
     "providerModelId": "Provider Model ID",
     "providerModelIdHelp": "The model name the provider expects in requests.",
+    "externalCatalog": {
+      "title": "External models folder",
+      "folderUnusable": "The external models folder cannot be used. Invoke runs the shipped catalog read-only.",
+      "errorsIntro": "These files could not be loaded completely. The rest of the folder still works.",
+      "restore": "Restore",
+      "overwrite": "Overwrite with update",
+      "removedHint": "Deleted from the folder. Restore brings back the version shipped with Invoke.",
+      "updateHint": "Edited, and Invoke ships a newer version. Overwriting discards your edits.",
+      "actionFor": "{{action}} {{file}}",
+      "overwriteQuestion": "Overwrite {{file}}?",
+      "overwriteBody": "{{file}} is replaced with the version shipped with Invoke. Your edits to this file are lost.",
+      "restoreFailed": "Could not update {{file}}"
+    },
+    "externalLock": {
+      "definitionMissing": "Definition missing",
+      "definitionMissingDetail": "Definition missing: no loaded catalog file defines this model, so it cannot generate. Check the external models folder for errors.",
+      "definitionMissingWithError": "Definition missing: the file that defines this model failed to load. {{error}}",
+      "overriddenBy": "Overridden by {{file}}",
+      "requiresVersion": "Needs Invoke {{version}}",
+      "requiresVersionDetail": "Requires Invoke {{version}} or newer. It cannot generate until you update."
+    },
     "externalProvider": "External Provider",
     "externalProviderHelp": "Where requests for this model go, what the provider accepts, and the size and count it is asked for by default.",
     "saveExternalSettings": "Save Provider Settings",
@@ -2222,6 +2244,7 @@
     },
     "classificationDescriptions": {
       "beta": "This node is in beta. Until it is stable, app updates may change it in breaking ways.",
+      "deprecated": "This node is deprecated and kept so saved workflows still run. It is hidden from the node picker; use its replacement in new workflows.",
       "internal": "This node is used internally by Invoke. App updates may change it in breaking ways or remove it.",
       "prototype": "This node is a prototype. App updates may change it in breaking ways or remove it.",
       "special": "This node gets special handling in the app. For example, batch nodes queue several graphs from one workflow."
@@ -3706,40 +3729,7 @@
       "providerSizeCustom": "Custom",
       "providerOptions": {
         "title": "Provider options",
-        "providerDefault": "Provider default",
-        "openaiQuality": "Quality",
-        "openaiQualityHelp": "Higher quality costs more and takes longer.",
-        "openaiQualityOptions": {
-          "auto": "Auto",
-          "high": "High",
-          "medium": "Medium",
-          "low": "Low"
-        },
-        "openaiBackground": "Background",
-        "openaiBackgroundHelp": "Transparent keeps an alpha channel in the PNG output.",
-        "openaiBackgroundOptions": {
-          "auto": "Auto",
-          "transparent": "Transparent",
-          "opaque": "Opaque"
-        },
-        "openaiInputFidelity": "Input fidelity",
-        "openaiInputFidelityHelp": "How closely edits and reference images are preserved.",
-        "openaiInputFidelityOptions": {
-          "low": "Low",
-          "high": "High"
-        },
-        "geminiTemperature": "Temperature",
-        "geminiTemperatureHelp": "Sampling temperature from 0 to 2; the provider default is 1.",
-        "geminiThinkingLevel": "Thinking level",
-        "geminiThinkingLevelHelp": "How much the model reasons about the prompt before rendering.",
-        "geminiThinkingLevelOptions": {
-          "minimal": "Minimal",
-          "high": "High"
-        },
-        "seedreamWatermark": "Watermark",
-        "seedreamWatermarkHelp": "Adds the provider's small watermark to the output.",
-        "seedreamOptimizePrompt": "Optimize prompt",
-        "seedreamOptimizePromptHelp": "Lets the provider rewrite the prompt before generating. Turn off to keep the exact wording."
+        "providerDefault": "Provider default"
       },
       "refiner": "Refiner",
       "refinerModel": "Refiner model",

@@ -173,6 +173,49 @@
           "name": "OpenAI Image",
           "provider_id": "openai",
           "type": "external_image_generator",
+          "options": [
+            {
+              "default": "auto",
+              "key": "quality",
+              "label": "Quality",
+              "type": "enum",
+              "value_labels": {
+                "auto": "Auto",
+                "high": "High",
+                "low": "Low",
+                "medium": "Medium"
+              },
+              "values": [
+                "auto",
+                "high",
+                "medium",
+                "low"
+              ]
+            },
+            {
+              "default": "auto",
+              "key": "background",
+              "label": "Background",
+              "type": "enum",
+              "values": [
+                "auto",
+                "transparent",
+                "opaque"
+              ]
+            },
+            {
+              "default": null,
+              "key": "input_fidelity",
+              "label": "Input fidelity",
+              "nullable": true,
+              "requires_image_inputs": true,
+              "type": "enum",
+              "values": [
+                "low",
+                "high"
+              ]
+            }
+          ],
           "provider_model_id": "gpt-image-1",
           "hash": "blake3:external"
         },
@@ -182,8 +225,10 @@
         "steps": 30,
         "type": "core_metadata",
         "width": 640,
-        "openai_quality": "auto",
-        "openai_background": "auto",
+        "external_options": {
+          "quality": "auto",
+          "background": "auto"
+        },
         "clip_skip": 0,
         "ref_images": [],
         "control_layers": [],
@@ -230,14 +275,59 @@
           "name": "OpenAI Image",
           "provider_id": "openai",
           "type": "external_image_generator",
+          "options": [
+            {
+              "default": "auto",
+              "key": "quality",
+              "label": "Quality",
+              "type": "enum",
+              "value_labels": {
+                "auto": "Auto",
+                "high": "High",
+                "low": "Low",
+                "medium": "Medium"
+              },
+              "values": [
+                "auto",
+                "high",
+                "medium",
+                "low"
+              ]
+            },
+            {
+              "default": "auto",
+              "key": "background",
+              "label": "Background",
+              "type": "enum",
+              "values": [
+                "auto",
+                "transparent",
+                "opaque"
+              ]
+            },
+            {
+              "default": null,
+              "key": "input_fidelity",
+              "label": "Input fidelity",
+              "nullable": true,
+              "requires_image_inputs": true,
+              "type": "enum",
+              "values": [
+                "low",
+                "high"
+              ]
+            }
+          ],
           "provider_model_id": "gpt-image-1",
           "hash": "blake3:external"
         },
         "num_images": 1,
-        "type": "openai_image_generation",
-        "width": 1536,
-        "quality": "auto",
-        "background": "auto"
+        "provider_options": {
+          "quality": "auto",
+          "background": "auto"
+        },
+        "type": "external_image_generation",
+        "width": 1536
       },
       "canvas_provider_image": {
         "is_intermediate": true,
@@ -444,6 +534,49 @@
           "name": "OpenAI Image",
           "provider_id": "openai",
           "type": "external_image_generator",
+          "options": [
+            {
+              "default": "auto",
+              "key": "quality",
+              "label": "Quality",
+              "type": "enum",
+              "value_labels": {
+                "auto": "Auto",
+                "high": "High",
+                "low": "Low",
+                "medium": "Medium"
+              },
+              "values": [
+                "auto",
+                "high",
+                "medium",
+                "low"
+              ]
+            },
+            {
+              "default": "auto",
+              "key": "background",
+              "label": "Background",
+              "type": "enum",
+              "values": [
+                "auto",
+                "transparent",
+                "opaque"
+              ]
+            },
+            {
+              "default": null,
+              "key": "input_fidelity",
+              "label": "Input fidelity",
+              "nullable": true,
+              "requires_image_inputs": true,
+              "type": "enum",
+              "values": [
+                "low",
+                "high"
+              ]
+            }
+          ],
           "provider_model_id": "gpt-image-1",
           "hash": "blake3:external"
         },
@@ -453,8 +586,10 @@
         "steps": 30,
         "type": "core_metadata",
         "width": 640,
-        "openai_quality": "auto",
-        "openai_background": "auto",
+        "external_options": {
+          "quality": "auto",
+          "background": "auto"
+        },
         "clip_skip": 0,
         "ref_images": [],
         "control_layers": [],
@@ -512,14 +647,60 @@
           "name": "OpenAI Image",
           "provider_id": "openai",
           "type": "external_image_generator",
+          "options": [
+            {
+              "default": "auto",
+              "key": "quality",
+              "label": "Quality",
+              "type": "enum",
+              "value_labels": {
+                "auto": "Auto",
+                "high": "High",
+                "low": "Low",
+                "medium": "Medium"
+              },
+              "values": [
+                "auto",
+                "high",
+                "medium",
+                "low"
+              ]
+            },
+            {
+              "default": "auto",
+              "key": "background",
+              "label": "Background",
+              "type": "enum",
+              "values": [
+                "auto",
+                "transparent",
+                "opaque"
+              ]
+            },
+            {
+              "default": null,
+              "key": "input_fidelity",
+              "label": "Input fidelity",
+              "nullable": true,
+              "requires_image_inputs": true,
+              "type": "enum",
+              "values": [
+                "low",
+                "high"
+              ]
+            }
+          ],
           "provider_model_id": "gpt-image-1",
           "hash": "blake3:external"
         },
         "num_images": 1,
-        "type": "openai_image_generation",
-        "width": 1536,
-        "quality": "auto",
-        "background": "auto"
+        "provider_options": {
+          "quality": "auto",
+          "background": "auto",
+          "input_fidelity": null
+        },
+        "type": "external_image_generation",
+        "width": 1536
       },
       "canvas_provider_image": {
         "is_intermediate": true,

@@ -21,7 +21,6 @@ import type {
 import {
   coerceSchedulerForGraph,
   getExternalModeReason,
-  getExternalProviderNodeType,
   getFlux2ComponentSource,
   getFlux2StandaloneEncoder,
   getGenerationDimensions,
@@ -51,8 +50,8 @@ import {
   type GenerateComponentFilter,
 } from './componentCompatibility';
 import {
-  getExternalProviderInvocationOptions,
   getExternalProviderMetadata,
+  getExternalProviderOptions,
   getExternalReferenceImages,
   resolveExternalImageSize,
 } from './externalProvider';
@@ -2401,15 +2400,9 @@ export const buildExternalGraph = (
     throw new Error(modeReason);
   }
 
-  const providerId = typeof model.provider_id === 'string' ? model.provider_id : '';
-  const nodeType = getExternalProviderNodeType(providerId);
-
-  if (!nodeType) {
-    throw new Error(`No invocation node registered for external provider '${providerId}'.`);
-  }
-
   const graph: BackendGraphContract = { edges: [], id: createId('external_graph'), nodes: {} };
-  const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const providerOptions = getExternalProviderOptions(settings, model, mode);
   const output = addNode(graph, {
     height: settings.height,
     id: 'canvas_output',
@@ -2418,17 +2411,14 @@ export const buildExternalGraph = (
     mode,
     model,
     num_images: 1,
-    type: nodeType,
+    provider_options: providerOptions,
+    type: 'external_image_generation',
     use_cache: false,
     width: settings.width,
-    ...getExternalProviderInvocationOptions(settings, model),
     ...(canvas?.mode === 'img2img' ? { init_image: { image_name: canvas.initImageName } } : {}),
   });
 
   addEdge(graph, positivePrompt, 'value', output, 'prompt');
-  if (model.capabilities?.supports_negative_prompt === true) {
-    addEdge(graph, negativePrompt, 'value', output, 'negative_prompt');
-  }
 
   if (model.capabilities?.supports_seed === true) {
     addEdge(graph, seed, 'value', output, 'seed');
@@ -2440,7 +2430,7 @@ export const buildExternalGraph = (
   }
   addMetadata(graph, output, settings, model, null, projectSettings, {
     scheduler: undefined,
-    ...getExternalProviderMetadata(settings, model),
+    ...getExternalProviderMetadata(settings, model, providerOptions),
   });
   addReferenceImageMetadata(graph, settings);
 

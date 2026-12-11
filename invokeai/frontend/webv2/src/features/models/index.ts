@@ -1,5 +1,8 @@
 export type {
   AnyModelDefaultSettings,
+  ExternalModelOption,
+  ExternalModelOptionTexts,
+  ExternalModelOptionValue,
   ModelBase,
   ModelConfig,
   ModelFileFormat,

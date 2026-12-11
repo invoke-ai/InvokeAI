@@ -2,34 +2,29 @@ from __future__ import annotations
 
 import io
 import time
+from typing import Literal
 
 import requests
 from PIL import Image
 from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import ExternalProviderRequestError
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
 
-# Models that support the synchronous multimodal-generation endpoint with messages format
-_SYNC_MODELS = {
-    "qwen-image-2.0-pro",
-    "qwen-image-2.0",
-    "qwen-image-max",
-    "wan2.6-t2i",
-    "qwen-image-edit-max",
-}
 
-# Models that use the async image-generation endpoint with flat prompt format.
-# Currently no shipped starter model uses this path, but it is retained because
-# users may install custom external models via `external://alibabacloud/<model_id>`.
-_ASYNC_MODELS: set[str] = set()
+class DashScopeProfile(ExternalProtocolProfile):
+    """`sync` models use the synchronous multimodal-generation endpoint with the messages format; `async` models use
+    the async image-generation endpoint with a flat prompt and task polling. A model without an endpoint is refused."""
+
+    endpoint: Literal["sync", "async"] | None = None
+
 
 _TASK_POLL_INTERVAL = 5  # seconds
 _TASK_POLL_TIMEOUT = 300  # seconds
@@ -40,33 +35,26 @@ _MAX_RETRIES = 2  # total attempts = 1 + _MAX_RETRIES
 _RETRY_BACKOFF_BASE = 2.0  # seconds
 
 
-class AlibabaCloudProvider(ExternalProvider):
-    provider_id = "alibabacloud"
-
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_alibabacloud_api_key)
+class DashScopeProtocol(ExternalProtocol):
+    protocol_id = "dashscope"
+    Profile = DashScopeProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_alibabacloud_api_key
-        if not api_key:
-            raise ExternalProviderRequestError("Alibaba Cloud DashScope API key is not configured")
+        self._ensure_configured("Alibaba Cloud DashScope")
 
-        base_url = (self._app_config.external_alibabacloud_base_url or "https://dashscope-intl.aliyuncs.com").rstrip(
-            "/"
-        )
+        base_url = self._base_url()
         model_id = request.model.provider_model_id
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        }
+        headers = {"Content-Type": "application/json"}
         size = f"{request.width}*{request.height}"
 
-        if model_id in _SYNC_MODELS:
+        profile = self._profile(request)
+        if profile.endpoint == "sync":
             return self._generate_sync(request, base_url, headers, model_id, size)
-        if model_id in _ASYNC_MODELS:
+        if profile.endpoint == "async":
             return self._generate_async(request, base_url, headers, model_id, size)
         raise ExternalProviderRequestError(
-            f"Unknown DashScope model_id '{model_id}'. Add it to _SYNC_MODELS or _ASYNC_MODELS in alibabacloud.py."
+            f"Unknown DashScope model_id '{model_id}'. The model needs an entry with a protocol_profile (endpoint) "
+            "in the alibabacloud catalog file."
         )
 
     def _generate_sync(
@@ -166,12 +154,11 @@ class AlibabaCloudProvider(ExternalProvider):
         if not task_id:
             raise ExternalProviderRequestError(f"DashScope async response missing task_id: {data}")
 
-        return self._poll_task(base_url, headers, task_id, request, request_id)
+        return self._poll_task(base_url, task_id, request, request_id)
 
     def _poll_task(
         self,
         base_url: str,
-        headers: dict[str, str],
         task_id: str,
         request: ExternalGenerationRequest,
         request_id: str | None,
@@ -179,7 +166,6 @@ class AlibabaCloudProvider(ExternalProvider):
         """Poll an async task until completion."""
         task_url = f"{base_url}/api/v1/tasks/{task_id}"
         start_time = time.monotonic()
-        poll_headers = {"Authorization": headers["Authorization"]}
         first_poll = True
 
         while True:
@@ -187,7 +173,7 @@ class AlibabaCloudProvider(ExternalProvider):
             if elapsed > _TASK_POLL_TIMEOUT:
                 raise ExternalProviderRequestError(f"DashScope task {task_id} timed out after {_TASK_POLL_TIMEOUT}s")
 
-            response = self._get_with_retry(task_url, headers=poll_headers, timeout=30, label="DashScope task poll")
+            response = self._get_with_retry(task_url, headers={}, timeout=30, label="DashScope task poll")
             if not response.ok:
                 raise ExternalProviderRequestError(
                     f"DashScope task poll failed with status {response.status_code}: {response.text}"
@@ -292,7 +278,7 @@ class AlibabaCloudProvider(ExternalProvider):
         """Download an image from a URL and return it as a PIL Image, with a size cap."""
         try:
             with build_guarded_session() as session:
-                response = session.get(url, timeout=_DOWNLOAD_TIMEOUT, stream=True)
+                response = session.get(url, timeout=_DOWNLOAD_TIMEOUT, stream=True, **self._auth_for(url))
 
                 with response:
                     if not response.ok:
@@ -323,7 +309,7 @@ class AlibabaCloudProvider(ExternalProvider):
         except UnsafeDownloadURLException as exc:
             raise ExternalProviderRequestError("DashScope returned an unsafe image URL") from exc
         except requests.RequestException as exc:
-            raise ExternalProviderRequestError(f"Failed to download image from DashScope: {exc}") from exc
+            raise ExternalProviderRequestError(f"Failed to download image from DashScope: {self._scrub(exc)}") from None
 
         return Image.open(io.BytesIO(bytes(buffer))).convert("RGB")
 
@@ -368,25 +354,26 @@ class AlibabaCloudProvider(ExternalProvider):
         for attempt in range(_MAX_RETRIES + 1):
             try:
                 if method == "POST":
-                    response = requests.post(url, headers=headers, json=json, timeout=timeout)
+                    response = requests.post(url, json=json, timeout=timeout, **self._auth_for(url, headers))
                 else:
-                    response = requests.get(url, headers=headers, timeout=timeout)
+                    response = requests.get(url, timeout=timeout, **self._auth_for(url, headers))
             except requests.RequestException as exc:
                 last_exc = exc
                 if attempt >= _MAX_RETRIES:
-                    raise ExternalProviderRequestError(f"{label} network error: {exc}") from exc
+                    raise ExternalProviderRequestError(f"{label} network error: {self._scrub(exc)}") from None
                 delay = _RETRY_BACKOFF_BASE * (2**attempt)
                 self._logger.warning(
                     "%s network error on attempt %d/%d: %s — retrying in %.1fs",
                     label,
                     attempt + 1,
                     _MAX_RETRIES + 1,
-                    exc,
+                    self._scrub(exc),
                     delay,
                 )
                 time.sleep(delay)
                 continue
 
+            self._refuse_redirect(response)
             if response.status_code in _RETRY_STATUS_CODES and attempt < _MAX_RETRIES:
                 delay = self._retry_delay(response, attempt)
                 self._logger.warning(
@@ -404,7 +391,7 @@ class AlibabaCloudProvider(ExternalProvider):
 
         # Unreachable: the loop either returns a response or raises.
         assert last_exc is not None
-        raise ExternalProviderRequestError(f"{label} failed after retries: {last_exc}") from last_exc
+        raise ExternalProviderRequestError(f"{label} failed after retries: {self._scrub(last_exc)}") from None
 
     @staticmethod
     def _retry_delay(response: requests.Response, attempt: int) -> float:

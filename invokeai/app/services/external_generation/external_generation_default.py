@@ -11,11 +11,13 @@ from PIL import Image
 from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import (
+    ExternalModelDefinitionMissingError,
     ExternalProviderCapabilityError,
     ExternalProviderNotConfiguredError,
     ExternalProviderNotFoundError,
     ExternalProviderRateLimitError,
 )
+from invokeai.app.services.external_generation.external_dismissals import ExternalModelDismissals
 from invokeai.app.services.external_generation.external_generation_base import (
     ExternalGenerationServiceBase,
     ExternalProvider,
@@ -26,11 +28,19 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
     ExternalProviderStatus,
 )
-from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalImageSize
-from invokeai.backend.model_manager.starter_models import STARTER_MODELS
+from invokeai.app.services.external_generation.external_options import resolve_provider_options
+from invokeai.backend.model_manager.configs.external_api import ExternalImageSize
 
 if TYPE_CHECKING:
-    from invokeai.app.services.model_records import ModelRecordServiceBase
+    from invokeai.app.services.external_generation.external_catalog import ExternalCatalog, ExternalCatalogModel
+
+
+@dataclasses.dataclass(frozen=True)
+class _Definitions:
+    """The catalog and the providers built from it. Replaced as one, so a request never sees one without the other."""
+
+    catalog: ExternalCatalog
+    providers: dict[str, ExternalProvider]
 
 
 class ExternalGenerationService(ExternalGenerationServiceBase):
@@ -38,33 +48,60 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         self,
         providers: dict[str, ExternalProvider],
         logger: Logger,
-        record_store: ModelRecordServiceBase | None = None,
+        *,
+        catalog: ExternalCatalog,
+        dismissals: ExternalModelDismissals | None = None,
     ) -> None:
-        self._providers = providers
+        self._definitions = _Definitions(catalog, providers)
         self._logger = logger
-        self._record_store = record_store
+        self._dismissals = dismissals or ExternalModelDismissals()
+
+    @property
+    def catalog(self) -> ExternalCatalog:
+        return self._definitions.catalog
+
+    @property
+    def dismissals(self) -> ExternalModelDismissals:
+        return self._dismissals
+
+    def reload(self, catalog: ExternalCatalog, providers: dict[str, ExternalProvider]) -> None:
+        self._definitions = _Definitions(catalog, providers)
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        provider = self._providers.get(request.model.provider_id)
+        definitions = self._definitions
+        catalog_model = self._require_definition(definitions.catalog, request)
+        provider = definitions.providers.get(request.model.provider_id)
         if provider is None:
             raise ExternalProviderNotFoundError(f"No external provider registered for '{request.model.provider_id}'")
 
         if not provider.is_configured():
             raise ExternalProviderNotConfiguredError(f"Provider '{request.model.provider_id}' is missing credentials")
 
-        request = self._refresh_model_capabilities(request)
+        request = dataclasses.replace(request, model=definitions.catalog.apply_to_config(request.model))
         resize_to_original_inpaint_size = _get_resize_target_for_inpaint(request)
         request = self._bucket_request(request)
         request = self._drop_unsupported_capabilities(request)
 
         self._validate_request(request)
+        declared_options = catalog_model.options
+        effective_options = resolve_provider_options(
+            declared_options,
+            request.provider_options,
+            model_name=request.model.name,
+            has_image_inputs=request.init_image is not None or bool(request.reference_images),
+            ignore_unknown=request.ignore_unknown_options,
+        )
+        declared_keys = {option.key for option in declared_options}
+        ignored = tuple(key for key in request.provider_options or {} if key not in declared_keys)
+        request = dataclasses.replace(request, provider_options=effective_options, declared_options=declared_options)
+        if catalog_model.profile is not None:
+            request = dataclasses.replace(request, protocol_profile=catalog_model.profile)
         result = self._generate_with_retry(provider, request)
 
-        if resize_to_original_inpaint_size is None:
-            return result
-
-        width, height = resize_to_original_inpaint_size
-        return _resize_result_images(result, width, height)
+        if resize_to_original_inpaint_size is not None:
+            width, height = resize_to_original_inpaint_size
+            result = _resize_result_images(result, width, height)
+        return dataclasses.replace(result, effective_options=effective_options, ignored_options=ignored)
 
     _MAX_RETRIES = 3
     _DEFAULT_RETRY_DELAY = 10.0
@@ -91,7 +128,7 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         raise ExternalProviderRateLimitError("Rate limit exceeded after all retries")
 
     def get_provider_statuses(self) -> dict[str, ExternalProviderStatus]:
-        return {provider_id: provider.get_status() for provider_id, provider in self._providers.items()}
+        return {provider_id: provider.get_status() for provider_id, provider in self._definitions.providers.items()}
 
     def _validate_request(self, request: ExternalGenerationRequest) -> None:
         capabilities = request.model.capabilities
@@ -139,6 +176,15 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
                         f"{request.model.name} does not support aspect ratio {ratio_label}"
                     )
 
+        if capabilities.max_total_images is not None:
+            input_image_count = len(request.reference_images) + (1 if request.init_image is not None else 0)
+            total_images = input_image_count + request.num_images
+            if total_images > capabilities.max_total_images:
+                raise ExternalProviderCapabilityError(
+                    f"{request.model.name} supports at most {capabilities.max_total_images} images total "
+                    f"(reference + init + output), got {total_images}"
+                )
+
         required_modes = capabilities.input_image_required_for or ["img2img", "inpaint"]
         if request.mode in required_modes and request.init_image is None:
             raise ExternalProviderCapabilityError(
@@ -167,47 +213,22 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
             return dataclasses.replace(request, **updates)
         return request
 
-    def _refresh_model_capabilities(self, request: ExternalGenerationRequest) -> ExternalGenerationRequest:
-        if self._record_store is None:
-            return request
-
-        try:
-            record = self._record_store.get_model(request.model.key)
-        except Exception:
-            record = None
-
-        if not isinstance(record, ExternalApiModelConfig):
-            return request
-
-        if record.key != request.model.key:
-            return request
-
-        if record.provider_id != request.model.provider_id:
-            return request
-
-        if record.provider_model_id != request.model.provider_model_id:
-            return request
-
-        record = _apply_starter_overrides(record)
-
-        if record == request.model:
-            return request
-
-        return ExternalGenerationRequest(
-            model=record,
-            mode=request.mode,
-            prompt=request.prompt,
-            seed=request.seed,
-            num_images=request.num_images,
-            width=request.width,
-            height=request.height,
-            image_size=request.image_size,
-            init_image=request.init_image,
-            mask_image=request.mask_image,
-            reference_images=request.reference_images,
-            metadata=request.metadata,
-            provider_options=request.provider_options,
-        )
+    def _require_definition(self, catalog: ExternalCatalog, request: ExternalGenerationRequest) -> ExternalCatalogModel:
+        """The catalog entry that defines the requested model. A model whose entry needs a newer Invoke, or that no
+        entry defines, cannot generate: nothing is sent to a provider for it, and the stored capabilities are never a
+        fallback."""
+        model = request.model
+        required = catalog.locked_version(model.provider_id, model.provider_model_id)
+        if required is not None:
+            raise ExternalProviderCapabilityError(f"{model.name} requires Invoke {required} or newer")
+        entry = catalog.get_model(model.provider_id, model.provider_model_id)
+        if entry is None:
+            error = catalog.error_for(model.provider_id, model.provider_model_id)
+            reason = f" ({error})" if error is not None else ""
+            raise ExternalModelDefinitionMissingError(
+                f"{model.name} has no definition in the external model catalog{reason}"
+            )
+        return entry
 
     def _bucket_request(self, request: ExternalGenerationRequest) -> ExternalGenerationRequest:
         capabilities = request.model.capabilities
@@ -275,20 +296,12 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
             ratio,
         )
 
-        return ExternalGenerationRequest(
-            model=request.model,
-            mode=request.mode,
-            prompt=request.prompt,
-            seed=request.seed,
-            num_images=request.num_images,
+        return dataclasses.replace(
+            request,
             width=width,
             height=height,
-            image_size=request.image_size,
             init_image=_resize_image(request.init_image, width, height, "RGB"),
             mask_image=_resize_image(request.mask_image, width, height, "L"),
-            reference_images=request.reference_images,
-            metadata=request.metadata,
-            provider_options=request.provider_options,
         )
 
 
@@ -402,18 +415,3 @@ def _resize_result_images(result: ExternalGenerationResult, width: int, height: 
         provider_metadata=result.provider_metadata,
         content_filters=result.content_filters,
     )
-
-
-def _apply_starter_overrides(model: ExternalApiModelConfig) -> ExternalApiModelConfig:
-    source = model.source or f"external://{model.provider_id}/{model.provider_model_id}"
-    starter_match = next((starter for starter in STARTER_MODELS if starter.source == source), None)
-    if starter_match is None:
-        return model
-    updates: dict[str, object] = {}
-    if starter_match.capabilities is not None:
-        updates["capabilities"] = starter_match.capabilities
-    if starter_match.default_settings is not None:
-        updates["default_settings"] = starter_match.default_settings
-    if not updates:
-        return model
-    return model.model_copy(update=updates)

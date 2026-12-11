@@ -36,6 +36,17 @@ describe('projectHasWidgetType', () => {
     ).toBe(true);
   });
 
+  it('mounts the workflow host for a generic external node so its options sync without an open editor', () => {
+    expect(
+      projectNeedsWorkflowHost({
+        ...project([]),
+        workflows: {
+          entries: [{ document: { nodes: [{ data: { type: 'external_image_generation' }, type: 'invocation' }] } }],
+        },
+      })
+    ).toBe(true);
+  });
+
   it('does not mount the workflow host for unrelated graphs', () => {
     expect(
       projectNeedsWorkflowHost({

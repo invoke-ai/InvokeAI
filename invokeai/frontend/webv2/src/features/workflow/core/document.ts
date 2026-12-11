@@ -33,7 +33,13 @@ import {
   type SavedWorkflowDynamicField,
 } from './callSavedWorkflow';
 import { getConnectorDeletionSpliceConnections } from './connectors';
+import {
+  EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
+  type ExternalOptionField,
+  syncExternalOptionFields,
+} from './externalImageOptions';
 import { isHiDiffusionNode, isHiDiffusionRatioField, normalizeHiDiffusionInputs } from './fields';
+import { collectDescendantIds, removeFormElement } from './formElements';
 import { isInvocationNode, isNotesNode } from './types';
 
 const now = (): string => new Date().toISOString();
@@ -253,16 +259,6 @@ const getRootContainer = (form: WorkflowForm): ContainerFormElement => {
   return recovered.elements[recovered.rootElementId] as ContainerFormElement;
 };
 
-const collectDescendantIds = (form: WorkflowForm, elementId: string): string[] => {
-  const element = form.elements[elementId];
-
-  if (!element || element.type !== 'container') {
-    return [elementId];
-  }
-
-  return [elementId, ...element.data.children.flatMap((childId) => collectDescendantIds(form, childId))];
-};
-
 const appendToRoot = (form: WorkflowForm, element: WorkflowFormElement): WorkflowForm => {
   const root = getRootContainer(form);
   const rooted = { ...element, parentId: root.id };
@@ -275,31 +271,6 @@ const appendToRoot = (form: WorkflowForm, element: WorkflowFormElement): Workflo
     },
     rootElementId: root.id,
   };
-};
-
-const removeFormElement = (form: WorkflowForm, elementId: string): WorkflowForm => {
-  if (elementId === form.rootElementId || !form.elements[elementId]) {
-    return form;
-  }
-
-  const removedIds = new Set(collectDescendantIds(form, elementId));
-  const elements: Record<string, WorkflowFormElement> = {};
-
-  for (const [id, element] of Object.entries(form.elements)) {
-    if (removedIds.has(id)) {
-      continue;
-    }
-
-    elements[id] =
-      element.type === 'container'
-        ? {
-            ...element,
-            data: { ...element.data, children: element.data.children.filter((childId) => !removedIds.has(childId)) },
-          }
-        : element;
-  }
-
-  return { ...form, elements };
 };
 
 /** No-ops on unknown ids, non-container targets, or a container dropped into its own subtree. */
@@ -507,7 +478,8 @@ const updateInvocationNodeToTemplate = (
     if (
       nodeAcceptsExtraInputs(node.data.type) ||
       node.data.dynamicInputTemplates?.[name] !== undefined ||
-      name.startsWith(CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX)
+      name.startsWith(CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX) ||
+      (node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE && name === 'provider_options')
     ) {
       inputs[name] = instance;
     } else {
@@ -689,6 +661,7 @@ export type ProjectGraphAction =
       edgeIdsToRemove: string[];
       status?: 'loading' | 'ready' | 'error';
     }
+  | { type: 'syncExternalOptionFields'; nodeId: string; fields: ExternalOptionField[] }
   | { type: 'setCallSavedWorkflowStatus'; nodeId: string; status: 'loading' | 'ready' | 'error' }
   | { type: 'retryCallSavedWorkflow'; nodeId: string }
   | { type: 'setFieldLabel'; nodeId: string; fieldName: string; label: string }
@@ -1076,6 +1049,9 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
     }
     case 'syncCallSavedWorkflowFields': {
       return syncCallSavedWorkflowFields(document, action.nodeId, action.fields, action.edgeIdsToRemove, action.status);
+    }
+    case 'syncExternalOptionFields': {
+      return syncExternalOptionFields(document, action.nodeId, action.fields);
     }
     case 'setCallSavedWorkflowStatus': {
       return setCallSavedWorkflowStatus(document, action.nodeId, action.status);

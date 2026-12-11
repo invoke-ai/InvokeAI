@@ -16,28 +16,30 @@ import { clearHighlightedProvider, useModelsUiSelector } from '@features/models/
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useScopedAction } from '@platform/react/useScopedAction';
 import { assertAccountScopeCurrent, type AccountScope } from '@platform/state/accountLifecycle';
-import { getApiErrorMessage } from '@platform/transport/http';
+import { ApiError, getApiErrorMessage } from '@platform/transport/http';
 import { Button } from '@platform/ui';
 import { AlibabaCloudIcon, ByteDanceIcon, GoogleGeminiIcon } from '@platform/ui/VendoredIcon';
 import { BotIcon, CloudIcon, HexagonIcon } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+/** Icon and key-shape hint for providers Invoke ships; names and descriptions come from the catalog. */
 interface ProviderPresentation {
   icon: ElementType;
   /** Literal key-shape hint; `placeholderKey` (an i18n key) wins when set. */
   placeholder?: string;
   placeholderKey?: string;
-  title: string;
 }
 
 const EXTERNAL_PROVIDER_PRESENTATION: Record<string, ProviderPresentation> = {
-  alibabacloud: { icon: AlibabaCloudIcon, placeholder: 'sk-…', title: 'Alibaba Cloud (Qwen)' },
-  atlascloud: { icon: CloudIcon, title: 'Atlas Cloud' },
-  gemini: { icon: GoogleGeminiIcon, placeholder: 'AIza…', title: 'Google Gemini' },
-  openai: { icon: BotIcon, placeholder: 'sk-…', title: 'OpenAI' },
-  seedream: { icon: ByteDanceIcon, placeholderKey: 'models.bytePlusApiKeyPlaceholder', title: 'Seedream' },
+  alibabacloud: { icon: AlibabaCloudIcon, placeholder: 'sk-…' },
+  atlascloud: { icon: CloudIcon },
+  gemini: { icon: GoogleGeminiIcon, placeholder: 'AIza…' },
+  openai: { icon: BotIcon, placeholder: 'sk-…' },
+  seedream: { icon: ByteDanceIcon, placeholderKey: 'models.bytePlusApiKeyPlaceholder' },
 };
+
+const FALLBACK_PRESENTATION: ProviderPresentation = { icon: HexagonIcon };
 
 /** One key card per provider the backend reports, from the shared store. */
 export const ExternalProviderKeyCards = ({ onError }: { onError: (title: string, message: string) => void }) => {
@@ -75,10 +77,8 @@ export const ExternalProviderKeyCards = ({ onError }: { onError: (title: string,
   return (
     <>
       {(configs ?? []).map((config) => {
-        const presentation = EXTERNAL_PROVIDER_PRESENTATION[config.provider_id] ?? {
-          icon: HexagonIcon,
-          title: config.provider_id,
-        };
+        const presentation = EXTERNAL_PROVIDER_PRESENTATION[config.provider_id] ?? FALLBACK_PRESENTATION;
+        const title = config.name || config.provider_id;
         const placeholder = presentation.placeholderKey
           ? t(presentation.placeholderKey)
           : (presentation.placeholder ?? t('models.apiKey'));
@@ -87,12 +87,12 @@ export const ExternalProviderKeyCards = ({ onError }: { onError: (title: string,
           <ExternalProviderKeyCard
             config={config}
             key={config.provider_id}
-            description={t('models.externalProviderKeyDescription')}
+            description={config.description || t('models.externalProviderKeyDescription')}
             icon={presentation.icon}
             isHighlighted={config.provider_id === highlightProviderId}
             placeholder={placeholder}
-            title={presentation.title}
-            onError={(message) => onError(presentation.title, message)}
+            title={title}
+            onError={(message) => onError(title, message)}
           />
         );
       })}
@@ -142,12 +142,20 @@ const ExternalProviderKeyCard = ({
   const hasApiKeyDraft = apiKeyDraft.trim().length > 0;
   const hasBaseUrlChange = overrideBaseUrl ? baseUrlDraft.trim() !== (config.base_url ?? '') : config.base_url !== null;
 
+  // The server validates the URL; its reason belongs beside the field, not in a toast.
+  const [baseUrlError, setBaseUrlError] = useState<string | null>(null);
+  const baseUrlErrorId = useId();
+  // A stored override the server now rejects shows even with the field collapsed.
+  const shownBaseUrlError = baseUrlError ?? config.base_url_error;
+
   const runProviderAction = (
     action: () => Promise<ExternalProviderConfig>,
-    onSuccess?: (next: ExternalProviderConfig, owner: AccountScope) => void
+    onSuccess?: (next: ExternalProviderConfig, owner: AccountScope) => void,
+    isBaseUrlChange = false
   ): Promise<boolean> =>
     run(
       async (owner) => {
+        setBaseUrlError(null);
         const nextConfig = await action();
 
         assertAccountScopeCurrent(owner);
@@ -156,7 +164,15 @@ const ExternalProviderKeyCard = ({
         setOverrideBaseUrl(nextConfig.base_url !== null);
         onSuccess?.(nextConfig, owner);
       },
-      (_message, error) => onError(getApiErrorMessage(error, t('common.somethingWentWrong')))
+      (_message, error) => {
+        const message = getApiErrorMessage(error, t('common.somethingWentWrong'));
+
+        if (isBaseUrlChange && error instanceof ApiError && error.status === 400) {
+          setBaseUrlError(message);
+        } else {
+          onError(message);
+        }
+      }
     );
 
   const handleSave = async () => {
@@ -189,11 +205,17 @@ const ExternalProviderKeyCard = ({
           void refreshInstalls(owner);
           refreshStartersIfLoaded();
         }
-      }
+      },
+      nextConfig.base_url !== undefined
     );
   };
 
-  const canClear = config.api_key_configured || config.base_url !== null;
+  const canClear = (config.requires_api_key && config.api_key_configured) || config.base_url !== null;
+  const status = !config.requires_api_key
+    ? { label: t('models.keyStatus.notNeeded'), palette: 'green' }
+    : config.api_key_configured
+      ? { label: t('models.keyStatus.configured'), palette: 'green' }
+      : { label: t('models.keyStatus.unknown'), palette: 'gray' };
 
   return (
     <KeyCardShell
@@ -201,29 +223,28 @@ const ExternalProviderKeyCard = ({
       description={description}
       icon={icon}
       isHighlighted={isRevealed}
-      status={{
-        label: config.api_key_configured ? t('models.keyStatus.configured') : t('models.keyStatus.unknown'),
-        palette: config.api_key_configured ? 'green' : 'gray',
-      }}
+      status={status}
       title={title}
     >
       <Stack gap="2">
-        <HStack gap="1.5">
-          <Input
-            aria-label={t('models.apiKeyFor', { title })}
-            disabled={isBusy}
-            placeholder={config.api_key_configured ? t('models.apiKeyConfigured') : placeholder}
-            type="password"
-            value={apiKeyDraft}
-            onChange={(event) => setApiKeyDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void handleSave();
-              }
-            }}
-          />
-        </HStack>
+        {config.requires_api_key ? (
+          <HStack gap="1.5">
+            <Input
+              aria-label={t('models.apiKeyFor', { title })}
+              disabled={isBusy}
+              placeholder={config.api_key_configured ? t('models.apiKeyConfigured') : placeholder}
+              type="password"
+              value={apiKeyDraft}
+              onChange={(event) => setApiKeyDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void handleSave();
+                }
+              }}
+            />
+          </HStack>
+        ) : null}
         <Switch.Root
           checked={overrideBaseUrl}
           disabled={isBusy}
@@ -231,6 +252,7 @@ const ExternalProviderKeyCard = ({
             const checked = event.checked === true;
 
             setOverrideBaseUrl(checked);
+            setBaseUrlError(null);
 
             if (!checked) {
               setBaseUrlDraft('');
@@ -247,11 +269,16 @@ const ExternalProviderKeyCard = ({
         </Switch.Root>
         {overrideBaseUrl ? (
           <Input
+            aria-describedby={shownBaseUrlError ? baseUrlErrorId : undefined}
             aria-label={t('models.baseUrlFor', { title })}
             disabled={isBusy}
-            placeholder="https://api.example.com"
+            aria-invalid={shownBaseUrlError !== null}
+            placeholder={config.default_base_url}
             value={baseUrlDraft}
-            onChange={(event) => setBaseUrlDraft(event.currentTarget.value)}
+            onChange={(event) => {
+              setBaseUrlDraft(event.currentTarget.value);
+              setBaseUrlError(null);
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault();
@@ -259,6 +286,11 @@ const ExternalProviderKeyCard = ({
               }
             }}
           />
+        ) : null}
+        {shownBaseUrlError ? (
+          <Text color="fg.error" fontSize="xs" id={baseUrlErrorId} role="alert">
+            {shownBaseUrlError}
+          </Text>
         ) : null}
       </Stack>
 

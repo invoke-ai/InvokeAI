@@ -1265,6 +1265,17 @@
       "required": false,
       "type": "typing.Optional[str]",
       "validation": {}
+    },
+    {
+      "category": "EXTERNAL PROVIDERS",
+      "default": {},
+      "description": "Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.",
+      "env_var": "INVOKEAI_EXTERNAL_PROVIDERS",
+      "literal_values": [],
+      "name": "external_providers",
+      "required": false,
+      "type": "dict[str, invokeai.app.services.config.external_api_keys.ExternalProviderCredentials]",
+      "validation": {}
     }
   ]
 }

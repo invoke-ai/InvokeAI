@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ExternalModelSettingsModel } from './externalModelFields';
 
 import {
+  getConfiguredExternalProviderIds,
   isStarterManagedExternalModel,
   toExternalModelChanges,
   toExternalModelValues,
@@ -131,27 +132,36 @@ describe('external model record mapping', () => {
     });
   });
 
-  it('recognises a record the starter catalog manages by its source, or by the source an install would record', () => {
+  it('recognises a record the starter catalog manages by its provider and model IDs, whatever its source', () => {
     const starters = [
       { source: 'external://openai/gpt-image-1' },
       { source: 'external://gemini/gemini-2.5-flash-image' },
     ];
 
-    expect(
-      isStarterManagedExternalModel(
-        { provider_id: 'openai', provider_model_id: 'renamed', source: 'external://openai/gpt-image-1' },
-        starters
-      )
-    ).toBe(true);
     expect(isStarterManagedExternalModel({ provider_id: 'openai', provider_model_id: 'gpt-image-1' }, starters)).toBe(
       true
     );
-    expect(
-      isStarterManagedExternalModel(
-        { provider_id: 'openai', provider_model_id: 'gpt-image-1', source: 'external://custom/gpt-image-1' },
-        starters
-      )
-    ).toBe(false);
+    // The record's own source is only an install marker; another route is the admin's own model.
+    expect(isStarterManagedExternalModel({ provider_id: 'openai', provider_model_id: 'renamed' }, starters)).toBe(
+      false
+    );
     expect(isStarterManagedExternalModel({ provider_id: 'custom', provider_model_id: 'mine' }, [])).toBe(false);
+  });
+
+  it('counts a provider as configured with a key, or when it needs none', () => {
+    const config = (provider_id: string, api_key_configured: boolean, requires_api_key: boolean) => ({
+      api_key_configured,
+      provider_id,
+      requires_api_key,
+    });
+
+    expect(
+      getConfiguredExternalProviderIds([
+        config('keyed', true, true),
+        config('unkeyed', false, true),
+        config('local', false, false),
+      ])
+    ).toEqual(new Set(['keyed', 'local']));
+    expect(getConfiguredExternalProviderIds(null).size).toBe(0);
   });
 });

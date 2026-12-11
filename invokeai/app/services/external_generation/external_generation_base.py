@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from logging import Logger
+from typing import TYPE_CHECKING
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -9,6 +10,10 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
     ExternalProviderStatus,
 )
+
+if TYPE_CHECKING:
+    from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
+    from invokeai.app.services.external_generation.external_dismissals import ExternalModelDismissals
 
 
 class ExternalProvider(ABC):
@@ -31,6 +36,24 @@ class ExternalProvider(ABC):
 
 
 class ExternalGenerationServiceBase(ABC):
+    @property
+    @abstractmethod
+    def catalog(self) -> "ExternalCatalog":
+        """The providers and models this service can generate with."""
+        raise NotImplementedError
+
+    @property
+    @abstractmethod
+    def dismissals(self) -> "ExternalModelDismissals":
+        """The external models an admin deleted on purpose, which auto-install skips."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def reload(self, catalog: "ExternalCatalog", providers: dict[str, ExternalProvider]) -> None:
+        """Replace the catalog and the providers built from it, together. A generation that already started keeps
+        the ones it began with."""
+        raise NotImplementedError
+
     @abstractmethod
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
         raise NotImplementedError

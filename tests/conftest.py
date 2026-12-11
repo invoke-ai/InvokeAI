@@ -61,6 +61,7 @@ from tests.fixtures.database import (  # noqa: F401
     empty_database,
     external_test_db_url,
 )
+from tests.fixtures.external_catalog import CATALOG
 from tests.fixtures.model_offload import offload_race  # noqa: F401
 from tests.fixtures.races import lost_races  # noqa: F401
 from tests.fixtures.sqlite_database import create_mock_sqlite_database  # noqa: F401
@@ -291,7 +292,7 @@ def mock_services(mock_sqlite_database: Database) -> InvocationServices:
         model_images=None,  # type: ignore
         model_manager=None,  # type: ignore
         download_queue=None,  # type: ignore
-        external_generation=ExternalGenerationService({}, logger),
+        external_generation=ExternalGenerationService({}, logger, catalog=CATALOG),
         names=None,  # type: ignore
         performance_statistics=InvocationStatsService(),
         session_processor=None,  # type: ignore
