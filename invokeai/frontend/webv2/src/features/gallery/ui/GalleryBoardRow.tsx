@@ -291,11 +291,13 @@ export const GalleryBoardRow = ({
             />
           </Tooltip>
         ) : null}
-        <Tooltip content={countsBreakdown}>
-          <Badge aria-label={countsBreakdown} flexShrink={0} fontVariantNumeric="tabular-nums" variant="subtle">
-            {counts.media} | {counts.uploads}
-          </Badge>
-        </Tooltip>
+        {counts.media + counts.uploads > 0 ? (
+          <Tooltip content={countsBreakdown}>
+            <Badge aria-label={countsBreakdown} flexShrink={0} fontVariantNumeric="tabular-nums" variant="subtle">
+              {counts.media} | {counts.uploads}
+            </Badge>
+          </Tooltip>
+        ) : null}
       </GalleryBoardRowShell>
       {dragPreviewStyle
         ? createPortal(
