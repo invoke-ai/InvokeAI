@@ -43,29 +43,20 @@ export const getSeedSequenceLength = ({
 export interface SeedSubmissionPlan {
   /** The last sequence entry the submission uses. */
   lastSeed: number;
-  /** What the editable seed becomes once the submission is queued; null when the mode leaves it alone. */
-  nextSeed: number | null;
-  seedMode: SeedMode;
   sequenceLength: number;
   startSeed: number;
-  step: SeedStep;
 }
 
-/** Only stepping modes advance the editable seed; random preserves it and fixed reuses it. */
+/** The seeds one submission walks; the editable seed never moves, so every submission starts at `startSeed`. */
 export const planSeedSubmission = ({
   startSeed,
   ...sequence
 }: SeedSequenceInput & { startSeed: number }): SeedSubmissionPlan => {
-  const step = getSeedStep(sequence.seedMode);
   const sequenceLength = getSeedSequenceLength(sequence);
-  const advances = sequence.seedMode === 'increment' || sequence.seedMode === 'decrement';
 
   return {
-    lastSeed: wrapSeed(startSeed + step * (sequenceLength - 1)),
-    nextSeed: advances ? wrapSeed(startSeed + step * sequenceLength) : null,
-    seedMode: sequence.seedMode,
+    lastSeed: wrapSeed(startSeed + getSeedStep(sequence.seedMode) * (sequenceLength - 1)),
     sequenceLength,
     startSeed,
-    step,
   };
 };

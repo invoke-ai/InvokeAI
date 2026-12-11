@@ -75,7 +75,6 @@ const GRAPH_EDIT_CONFIDENCE = {
   addGraphElements: true,
   addNode: true,
   addNodeAndEdge: true,
-  advanceSeedFields: false,
   exposeField: false,
   moveFormElement: false,
   moveFormElementTo: false,

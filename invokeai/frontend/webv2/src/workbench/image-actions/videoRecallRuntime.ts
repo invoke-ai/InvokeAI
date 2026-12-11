@@ -175,9 +175,9 @@ export const createVideoRecallRuntime = ({
         t,
       });
 
-      // A remix asks for a new take, which a fixed seed would not give; increment and decrement already vary it.
+      // A remix asks for a new take; every mode but random would start again at the entered seed.
       const current = applied && event.mode === 'remix' ? readVideoValues() : null;
-      if (current && getCurrentVideoValues({ models, videoValues: current }).seedMode === 'fixed') {
+      if (current && getCurrentVideoValues({ models, videoValues: current }).seedMode !== 'random') {
         commands.widgets.patchValues('video', { seedMode: 'random' }, projectId);
       }
     } else if (event.action === 'initial_video') {

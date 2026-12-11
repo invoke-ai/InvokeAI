@@ -1,12 +1,11 @@
 import type { GalleryImage } from '@features/gallery';
 import type { RunUtilityGraphOptions, UtilityGraphResult } from '@features/queue/utility';
-import type { ProjectGraphState, WorkflowSeedFieldAdvance } from '@features/workflow/contracts';
+import type { ProjectGraphState } from '@features/workflow/contracts';
 import type {
   BuildLayerWorkflowGraphOptions,
   BuiltLayerWorkflowGraph,
   LayerWorkflowDestination,
   WorkflowImageBinding,
-  WorkflowSeedPlan,
 } from '@features/workflow/graph';
 import type { InvocationTemplatesSnapshot } from '@features/workflow/react';
 import type {
@@ -52,10 +51,6 @@ export type RunLayerWorkflowResult =
   | AdjustmentRefusal;
 
 export interface RunLayerWorkflowDeps {
-  /** Plans this run's seeds from the project graph; see `reserveLayerWorkflowSeeds`. */
-  reserveSeeds(): WorkflowSeedPlan;
-  /** Moves the stepping fields the plan named; dispatched before anything asynchronous starts. */
-  advanceSeeds(advances: readonly WorkflowSeedFieldAdvance[]): void;
   exportLayer(layerId: string): Promise<ExportBakedLayerBlobResult>;
   uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ imageName: string }>;
   buildGraph(options: BuildLayerWorkflowGraphOptions): BuiltLayerWorkflowGraph;
@@ -103,15 +98,6 @@ const stopped = (
   return null;
 };
 
-/** Seeds reserved after upload; pre-build refusals consume none, later failures do. */
-export const reserveLayerWorkflowSeeds = (
-  document: ProjectGraphState,
-  templatesSnapshot: InvocationTemplatesSnapshot
-): WorkflowSeedPlan =>
-  templatesSnapshot.status === 'loaded'
-    ? planWorkflowSeeds(document, templatesSnapshot.templates, 1)
-    : { seedAdvances: [], seeds: [] };
-
 export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promise<RunLayerWorkflowResult> => {
   const { deps, signal } = options;
   let failureStage: LayerWorkflowFailureStage = 'export';
@@ -141,18 +127,12 @@ export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promis
     }
 
     failureStage = 'graph';
-    const seedPlan = deps.reserveSeeds();
-
-    if (seedPlan.seedAdvances.length > 0) {
-      deps.advanceSeeds(seedPlan.seedAdvances);
-    }
-
     const built = deps.buildGraph({
       document: options.document,
       imageName: uploaded.imageName,
       input: options.input,
       output: options.output,
-      seeds: seedPlan.seeds,
+      seeds: planWorkflowSeeds(options.document, options.templatesSnapshot.templates),
       templatesSnapshot: options.templatesSnapshot,
     });
     canceled = stopped(signal, exported.guard, deps.isGuardCurrent);

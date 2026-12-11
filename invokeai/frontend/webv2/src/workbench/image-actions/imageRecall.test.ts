@@ -285,6 +285,25 @@ describe('image recall', () => {
     }
   );
 
+  it.each(['fixed', 'increment', 'decrement', 'random'] as const)(
+    'remix from %s seed mode draws a random seed',
+    (seedMode) => {
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ seed: 7, seedMode }),
+        image,
+        kind: 'remix',
+        metadata: { positive_prompt: 'recorded', seed: 42 },
+        models: [],
+        supportedModels: [sdxlModel],
+        vaeModels: [],
+      });
+
+      expect(result?.values).toMatchObject({ seed: 7, seedMode: 'random' });
+      expect(result?.fields).not.toContain('seed');
+    }
+  );
+
   it.each(['prompts', 'all', 'remix'] as const)(
     'enables the recorded negative and preserves the unrecalled effective positive for %s',
     (kind) => {

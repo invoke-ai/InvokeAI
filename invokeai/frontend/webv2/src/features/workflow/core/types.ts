@@ -88,16 +88,6 @@ export interface WorkflowFieldInstance {
   value?: unknown;
 }
 
-/** One seed input's move after a submission; applied only while the field still holds `fromSeed` under `seedMode`. */
-export interface WorkflowSeedFieldAdvance {
-  fieldName: string;
-  /** The value the field held when planned; absent when it was empty and the sequence started from the template default. */
-  fromSeed?: number;
-  nodeId: string;
-  seedMode: SeedMode;
-  toSeed: number;
-}
-
 export interface WorkflowInvocationNodeData {
   type: string;
   version: string;
