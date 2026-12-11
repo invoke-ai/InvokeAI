@@ -150,6 +150,8 @@ class SessionQueue(SessionQueueBase):
 
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
+        self._remote_worker_stopping = False
+        self._restore_unstarted_remote_only_items()
         self._set_in_progress_to_canceled()
         config = self.__invoker.services.configuration
         if config.clear_queue_on_startup:
@@ -164,6 +166,40 @@ class SessionQueue(SessionQueueBase):
                 self.__invoker.services.logger.info(
                     f"Pruned {deleted} completed/failed/canceled queue items (kept up to {config.max_queue_history})"
                 )
+
+    def stop_remote_worker_pools(self) -> None:
+        from invokeai.app.invocations.remote_worker.worker_pool import stop_remote_worker_pools
+
+        stop_remote_worker_pools(self.__invoker.services)
+
+    def recover_remote_worker_pools(self) -> None:
+        """Schedule persisted root items after the processor has started."""
+        from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
+
+        item_ids = self._queries.session_queue.recoverable_root_ids()
+        schedule_remote_worker_pools(item_ids, self.__invoker.services)
+
+    def _restore_unstarted_remote_only_items(self) -> None:
+        """Preserve Remote Only work parked before any execution started."""
+        from invokeai.app.invocations.remote_worker.worker_pool import _settings_for_queue_item
+
+        queries = self._queries.session_queue
+        for item_id in queries.unstarted_waiting_root_ids():
+            try:
+                item = self.get_queue_item(item_id)
+                settings = _settings_for_queue_item(item)
+            except Exception as exc:
+                self.__invoker.services.logger.warning(
+                    f"Remote Workers: could not recover waiting item {item_id}: {exc}"
+                )
+                continue
+
+            if settings is None or settings.mode != "Remote Only":
+                continue
+
+            # Services are still starting. Restore the database state without
+            # publishing runtime events before the processor is ready.
+            queries.guarded_transition(item_id, "pending", ("waiting",))
 
     def _set_in_progress_to_canceled(self) -> None:
         """
@@ -226,6 +262,10 @@ class SessionQueue(SessionQueueBase):
         surveyed = self._queries.run(survey, read_only=True)
         if isinstance(surveyed, SettledReceipt):
             return settle(surveyed)
+
+        from invokeai.app.invocations.remote_worker.worker_pool import validate_remote_worker_batch
+
+        validate_remote_worker_batch(batch)
 
         # Preparing the values is CPU work, done outside a transaction; admission below takes what still fits.
         max_queue_size = self.__invoker.services.configuration.max_queue_size
@@ -325,7 +365,31 @@ class SessionQueue(SessionQueueBase):
         if isinstance(admitted, SettledReceipt):
             return settle(admitted)
         self.__invoker.services.events.emit_batch_enqueued(admitted, user_id=user_id)
+
+        from invokeai.app.invocations.remote_worker.early_dispatch import schedule_automatic_remote_dispatches
+
+        schedule_automatic_remote_dispatches(
+            batch=batch,
+            item_ids=admitted.item_ids,
+            services=self.__invoker.services,
+        )
         return admitted
+
+    def _park_remote_only_before_local_claim(self, queue_item: SessionQueueItem) -> bool:
+        """Leave Remote Only jobs to the remote pool without occupying a Local GPU.
+
+        Enqueue-time remote dispatch and native dequeue run concurrently. A Local worker
+        must park an eligible Remote Only row *before* trying to claim it; the guarded
+        database transition safely loses if another lane already took the item.
+        """
+        from invokeai.app.invocations.remote_worker.worker_pool import _settings_for_queue_item
+
+        settings = _settings_for_queue_item(queue_item)
+        if settings is None or settings.mode != "Remote Only":
+            return False
+
+        self.transition_queue_item_if_status(queue_item.item_id, "waiting", ("pending",), queue_item=queue_item)
+        return True
 
     def dequeue(self, device: Optional[str] = None) -> Optional[SessionQueueItem]:
         config = self.__invoker.services.configuration
@@ -350,7 +414,15 @@ class SessionQueue(SessionQueueBase):
             queue_item, readable = self._hydrate_queue_item(raw_queue_item, quarantine=True)
             if not readable:
                 continue
+            # Do not let a native GPU claim Remote Only work, even if the
+            # asynchronous remote pool has not parked the item yet.
+            if self._park_remote_only_before_local_claim(queue_item):
+                continue
+            original_item_id = queue_item.item_id
             queue_item = self._apply_device_affinity(queue_item, resident_model_keys)
+            # Device affinity can select a different pending queue item.
+            if queue_item.item_id != original_item_id and self._park_remote_only_before_local_claim(queue_item):
+                continue
             claimed = self._queries.session_queue.claim(queue_item.item_id, device)
             if claimed is None:
                 continue
@@ -491,6 +563,37 @@ class SessionQueue(SessionQueueBase):
         self, queue_id: str, origin_prefix: Optional[str] = None, owner_id: Optional[str] = None
     ) -> Optional[SessionQueueItem]:
         return self._get_queue_item_by_status_for_api(queue_id, "pending", origin_prefix, owner_id)
+
+    def get_root_queue_item_ids(
+        self, queue_id: str, user_id: str, statuses: tuple[QUEUE_ITEM_STATUS, ...]
+    ) -> list[int]:
+        return self._queries.session_queue.root_ids_by_status(queue_id, user_id, statuses)
+
+    def transition_queue_item_if_status(
+        self,
+        item_id: int,
+        status: QUEUE_ITEM_STATUS,
+        expected_statuses: tuple[QUEUE_ITEM_STATUS, ...],
+        device: Optional[str] = None,
+        queue_item: Optional[SessionQueueItem] = None,
+    ) -> Optional[SessionQueueItem]:
+        """Claim, park or requeue only if the actual database status is one we expect.
+
+        Uses the same transactional compare-and-swap pattern as local dequeue. The
+        status event is emitted only by the successful transition.
+        """
+        if queue_item is not None and queue_item.item_id != item_id:
+            raise ValueError(f"Queue item {queue_item.item_id} does not match requested item {item_id}")
+        changed = self._queries.session_queue.guarded_transition(item_id, status, expected_statuses, device=device)
+        if changed is None:
+            return None
+        if queue_item is None:
+            queue_item = self.get_queue_item(item_id)
+        else:
+            for field_name, value in changed.items():
+                setattr(queue_item, field_name, value)
+        self._emit_status_changed(queue_item)
+        return queue_item
 
     def _set_queue_item_status(
         self,
@@ -1342,5 +1445,11 @@ class SessionQueue(SessionQueueBase):
             retry_result,
             user_ids=list(dict.fromkeys(user_id for _, user_id, _ in admitted)),
             retried_item_ids_by_user=retried_item_ids_by_user,
+        )
+        from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
+
+        schedule_remote_worker_pools(
+            [item_id for _, _, item_id in admitted],
+            self.__invoker.services,
         )
         return retry_result

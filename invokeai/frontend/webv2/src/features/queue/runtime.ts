@@ -58,6 +58,8 @@ import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/acco
 import { normalizeServerTimestamp } from '@platform/time/serverTimestamp';
 import { ApiError, getApiErrorMessage, sleep } from '@platform/transport/http';
 
+import { getRemoteWorkerSubmissionError } from './data/remoteWorkersGraph';
+
 export interface QueueResultDestinationPort {
   addImagesToGalleryBoard(boardId: string, imageNames: string[]): Promise<void>;
   addVideosToGalleryBoard(boardId: string, videoNames: string[]): Promise<void>;
@@ -300,6 +302,11 @@ export const createQueueItemBackendSubmission = (
     submission.batchCount > MAX_QUEUE_BATCH_ITEMS
   ) {
     return { error: 'Queue item backend submission has an invalid batch count.', kind: 'invalid' };
+  }
+
+  const remoteWorkerError = getRemoteWorkerSubmissionError(submission.graph, queueItem.snapshot.destination);
+  if (remoteWorkerError) {
+    return { error: remoteWorkerError, kind: 'invalid' };
   }
 
   if (submission.kind === 'generate') {

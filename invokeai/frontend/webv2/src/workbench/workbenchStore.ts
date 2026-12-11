@@ -9,6 +9,7 @@ import {
   type GeneratedImageContract,
 } from '@features/gallery/contracts';
 import { getGalleryBoardDestinationIds } from '@features/gallery/queries';
+import { captureRemoteWorkersSettings } from '@features/queue';
 import { recordLogEvent } from '@platform/logging/logger';
 import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { createExternalStore } from '@platform/state/externalStore';
@@ -315,13 +316,19 @@ const createCommands = (
       submitCanvas: (payload: Omit<ActionPayload<'submitCanvasInvocationSnapshot'>, 'runtime'>) =>
         dispatch({
           ...payload,
-          runtime: { boardDestinationIds: getGalleryBoardDestinationIds() },
+          runtime: {
+            boardDestinationIds: getGalleryBoardDestinationIds(),
+            remoteWorkers: captureRemoteWorkersSettings(),
+          },
           type: 'submitCanvasInvocationSnapshot',
         }),
       submitModelOnlyUpscale: (payload: Omit<ActionPayload<'submitModelOnlyUpscale'>, 'runtime'>) =>
         dispatch({
           ...payload,
-          runtime: { boardDestinationIds: getGalleryBoardDestinationIds() },
+          runtime: {
+            boardDestinationIds: getGalleryBoardDestinationIds(),
+            remoteWorkers: captureRemoteWorkersSettings(),
+          },
           type: 'submitModelOnlyUpscale',
         }),
       submitResolved: command('submitResolvedInvocationSnapshot'),

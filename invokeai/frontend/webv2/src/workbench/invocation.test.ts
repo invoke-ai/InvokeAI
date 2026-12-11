@@ -6,6 +6,7 @@ import type {
   VaeModelConfig,
 } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
+import type * as httpModule from '@platform/transport/http';
 import type {
   CanvasControlLayerContract,
   CanvasLayerContract,
@@ -16,14 +17,48 @@ import type { WidgetId } from '@workbench/widgetContracts';
 
 import { galleryKeys } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
+import { DEFAULT_REMOTE_WORKERS_SETTINGS, loadRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import i18next from 'i18next';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as settingsStoreModule from './settings/store';
 
-// Dynamic prompt expansion is the only transport `submitResolvedInvocation` touches.
+beforeAll(async () => {
+  const translation = {
+    widgets: {
+      remoteWorkers: {
+        errors: {
+          settingsLoadTitle: 'Remote Workers settings could not be loaded',
+          settingsLoadMessage: 'Check the connection to the primary server and try invoking again.',
+          reservedNodeId: 'Remote Only cannot dispatch because the reserved remote worker node ID is already in use.',
+          noEnabledWorkers: 'Remote Only requires at least one enabled remote worker.',
+        },
+      },
+    },
+  };
+  await i18next.init({
+    lng: 'en',
+    fallbackLng: 'en',
+    resources: { en: { translation } },
+    interpolation: { escapeValue: false },
+  });
+});
+
+const remoteSettingsRead = vi.hoisted(() => vi.fn().mockResolvedValue({ enabled: false }));
+
+vi.mock('@platform/transport/http', async (importOriginal) => {
+  const original = await importOriginal<typeof httpModule>();
+  return {
+    ...original,
+    apiFetchJson: (...args: Parameters<typeof original.apiFetchJson>) =>
+      args[0] === '/api/v1/remote_workers/settings' ? remoteSettingsRead(...args) : original.apiFetchJson(...args),
+  };
+});
+
+// Mock dynamic prompt expansion separately from the settings read.
 const parseDynamicPromptsMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@features/generation/data/promptUtilities', () => ({ parseDynamicPrompts: parseDynamicPromptsMock }));
@@ -481,11 +516,139 @@ describe('submitResolvedInvocation', () => {
   const routeFor = (project: Parameters<typeof resolveInvocationRoute>[0], route: InvocationRoute) =>
     resolveInvocationRoute(project, 'global', route);
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    remoteSettingsRead.mockReset();
+    remoteSettingsRead.mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    accountLifecycle.activate('single-user');
+    await loadRemoteWorkersSettings();
     queryClient.clear();
+    seedArchitectureCapabilities();
     listGalleryBoardsInCache();
     parseDynamicPromptsMock.mockReset();
     parseDynamicPromptsMock.mockResolvedValue({ prompts: ['a red cat', 'a green cat'] });
+  });
+
+  afterEach(() => {
+    accountLifecycle.invalidate();
+  });
+
+  const submitDuringSettingsLoad = (sourceId: 'generate' | 'canvas') => {
+    const project = getActiveProject(
+      createGenerateValues(animaModel, {
+        qwen3EncoderModel: qwen3Encoder,
+        vae: animaVae,
+        positivePrompt: 'a plain cat',
+      })
+    );
+    const commands = createWorkbenchStore().commands;
+    const submitResolved = vi.spyOn(commands.generation, 'submitResolved');
+    const notify = vi.spyOn(commands.notifications, 'add');
+    const prepareCanvasInvocation = vi.fn();
+    const owner = captureAccountScope();
+    const invoke = () =>
+      submitResolvedInvocation({
+        commands,
+        formatCanvasInvocationFailure,
+        formatUpscaleMetadataFailure,
+        scopedDefaults: {},
+        models: undefined,
+        owner,
+        prepareCanvasInvocation,
+        project,
+        route: routeFor(project, { ...project.invocation, destination: 'gallery', sourceId }),
+      });
+    return { invoke, notify, prepareCanvasInvocation, submitResolved };
+  };
+
+  it.each(['generate', 'canvas'] as const)(
+    'waits for saved Remote Only settings before preparing %s',
+    async (sourceId) => {
+      let answer!: (value: unknown) => void;
+      remoteSettingsRead.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+      );
+      accountLifecycle.activate('single-user');
+      seedArchitectureCapabilities();
+      listGalleryBoardsInCache();
+      const { invoke, notify, prepareCanvasInvocation, submitResolved } = submitDuringSettingsLoad(sourceId);
+
+      const submission = invoke();
+      expect(prepareCanvasInvocation).not.toHaveBeenCalled();
+      expect(submitResolved).not.toHaveBeenCalled();
+      answer({
+        ...DEFAULT_REMOTE_WORKERS_SETTINGS,
+        enabled: true,
+        dispatchMode: 'remote_only',
+        workerUrls: 'http://worker:9090',
+      });
+      await submission;
+
+      expect(notify).not.toHaveBeenCalled();
+      if (sourceId === 'generate') {
+        expect(submitResolved).toHaveBeenCalledTimes(1);
+        expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({
+          runtime: { remoteWorkers: { enabled: true, dispatchMode: 'remote_only', workerUrls: 'http://worker:9090' } },
+        });
+        expect(prepareCanvasInvocation).not.toHaveBeenCalled();
+      } else {
+        expect(prepareCanvasInvocation).toHaveBeenCalledTimes(1);
+        expect(submitResolved).not.toHaveBeenCalled();
+      }
+    }
+  );
+
+  it('blocks submission after a failed settings read and permits a later invoke to retry', async () => {
+    remoteSettingsRead.mockRejectedValueOnce(new Error('settings unavailable'));
+    accountLifecycle.activate('single-user');
+    seedArchitectureCapabilities();
+    listGalleryBoardsInCache();
+    const { invoke, notify, submitResolved } = submitDuringSettingsLoad('generate');
+
+    await invoke();
+    expect(submitResolved).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'error',
+        title: 'Remote Workers settings could not be loaded',
+      })
+    );
+
+    remoteSettingsRead.mockResolvedValueOnce({
+      ...DEFAULT_REMOTE_WORKERS_SETTINGS,
+      enabled: true,
+      dispatchMode: 'remote_only',
+      workerUrls: 'http://worker:9090',
+    });
+    await invoke();
+    expect(submitResolved).toHaveBeenCalledTimes(1);
+    expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({
+      runtime: { remoteWorkers: { enabled: true, dispatchMode: 'remote_only' } },
+    });
+  });
+
+  it('abandons a pending invocation when its account changes during the settings read', async () => {
+    let answer!: (value: unknown) => void;
+    remoteSettingsRead.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    accountLifecycle.activate('single-user');
+    seedArchitectureCapabilities();
+    listGalleryBoardsInCache();
+    const { invoke, notify, prepareCanvasInvocation, submitResolved } = submitDuringSettingsLoad('generate');
+    const submission = invoke();
+
+    accountLifecycle.activate('new-account');
+    await loadRemoteWorkersSettings();
+    answer({ ...DEFAULT_REMOTE_WORKERS_SETTINGS, enabled: true, dispatchMode: 'remote_only' });
+    await submission;
+
+    expect(submitResolved).not.toHaveBeenCalled();
+    expect(prepareCanvasInvocation).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('routes a canvas source through prepareCanvasInvocation and does not dispatch a resolved snapshot', () => {

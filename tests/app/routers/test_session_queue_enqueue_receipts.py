@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
+from invokeai.app.invocations.remote_worker.worker_pool import RemoteWorkerConfigurationError
 from invokeai.app.services.session_queue.session_queue_common import (
     Batch,
     EnqueueBatchReceipt,
@@ -93,3 +94,18 @@ def test_project_scoped_enqueue_missing_project_is_404(mock_queue_invoker: Magic
     )
 
     assert response.status_code == 404
+
+
+def test_invalid_remote_worker_configuration_is_400(mock_queue_invoker: MagicMock) -> None:
+    message = "Remote Only requires at least one enabled remote worker."
+    mock_queue_invoker.services.session_queue.enqueue_batch = AsyncMock(
+        side_effect=RemoteWorkerConfigurationError(message)
+    )
+
+    response = TestClient(app).post(
+        ENQUEUE_ROUTE,
+        json={"batch": Batch(graph=Graph()).model_dump(mode="json"), "prepend": False},
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": message}

@@ -34,6 +34,7 @@ import {
   type ProgressImageTarget,
 } from '@features/queue/data/progressImageStore';
 import { queueItemProgressStore, type QueueItemProgressSink } from '@features/queue/data/progressStore';
+import { isRemoteModelTransferMessage } from '@features/queue/data/remoteModelTransferMessage';
 import { mapWithConcurrency } from '@platform/core/concurrency';
 import { createLogger } from '@platform/logging/logger';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
@@ -976,6 +977,11 @@ export const createQueueCoordinator = (
 
   const handleProgress = (event: InvocationProgressEvent): void => {
     if (!isActive()) {
+      return;
+    }
+
+    // Model transfer messages are not generation progress.
+    if (isRemoteModelTransferMessage(event.message)) {
       return;
     }
 

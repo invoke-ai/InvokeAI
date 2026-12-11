@@ -10,6 +10,8 @@ import { isTerminalBackendStatus } from '@features/queue/data/events';
 import { mapQueueItemStatusChangedEvent } from '@features/queue/data/mappers';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 
+import { isRemoteModelTransferMessage } from './remoteModelTransferMessage';
+
 export interface QueueItemProgressPort {
   clear(itemId: number): void;
   clearAll(): void;
@@ -116,6 +118,9 @@ export const createQueueRealtimeRuntime = ({
         }
 
         const event = payload as unknown as InvocationProgressEvent;
+        if (isRemoteModelTransferMessage(event.message)) {
+          return;
+        }
 
         progress.set(event.item_id, {
           device: event.device,
