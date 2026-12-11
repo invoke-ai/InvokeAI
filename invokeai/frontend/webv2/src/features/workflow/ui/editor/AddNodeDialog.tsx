@@ -881,11 +881,11 @@ const AddNodeDialogContent = ({
                   onChange={onSearchChange}
                   onKeyDown={onSearchKeyDown}
                 />
-                {/* Outdented, so the icon ends on the same column as the counts below it. */}
+                {/* Outdented to sit as far from the side as from the top and bottom. */}
                 {searchTerm ? (
                   <CloseButton
                     aria-label={t('common.clearSearch')}
-                    me="-1.5"
+                    me="-0.5"
                     onClick={clearSearch}
                     onMouseDown={keepSearchFocus}
                   />
@@ -903,7 +903,7 @@ const AddNodeDialogContent = ({
                           ? t('widgets.workflow.addNodeDialog.collapseAllCategories')
                           : t('widgets.workflow.addNodeDialog.expandAllCategories')
                       }
-                      me="-1.5"
+                      me="-0.5"
                       variant="ghost"
                       onClick={toggleAllCategories}
                       onMouseDown={keepSearchFocus}
