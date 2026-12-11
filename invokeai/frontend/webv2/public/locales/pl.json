@@ -1479,7 +1479,7 @@
     "tileControlNet": {
       "heading": "ControlNet",
       "paragraphs": [
-        "Sieci kontrolne zapewniają wskazówki dotyczące procesu generowania, pomagając tworzyć obrazy o kontrolowanej kompozycji, strukturze lub stylu, w zależności od wybranego modelu."
+        "Modele ControlNet sterują procesem generowania i pomagają tworzyć obrazy o określonej kompozycji, strukturze lub stylu, w zależności od wybranego modelu."
       ]
     },
     "tileOverlap": {
@@ -1758,6 +1758,7 @@
     "format": "Sformatuj",
     "formatHelp": "Zmiana formatu powoduje ponowną klasyfikację modelu; nieprawidłowe kombinacje są odrzucane.",
     "fullRows": "Pełne rzędy",
+    "gatedRepoAccessMessage": "Twój token nie ma jeszcze dostępu do tego repozytorium z ograniczonym dostępem. Poproś o dostęp na stronie modelu i poczekaj na zatwierdzenie. Jeśli masz już dostęp, sprawdź, czy token ma uprawnienie do odczytu takich repozytoriów.",
     "gatedRepoMessage": "To repozytorium jest zamknięte. Dodaj token Hugging Face, aby kontynuować.",
     "hash": "Hash",
     "huggingFaceKeyDescription": "W przypadku repozytoriów bramkowanych, takich jak FLUX. Przechowywane na serwerze Invoke i weryfikowane za pomocą HuggingFace.",
@@ -1884,6 +1885,7 @@
     "noneMatchFilters": "Żaden model nie pasuje do Twoich filtrów",
     "noneMatchFiltersDescription": "Spróbuj wyczyścić wyszukiwanie lub filtry.",
     "openModel": "Otwórz model",
+    "openRepoPage": "Otwórz stronę repozytorium",
     "orphanedCleanup": "Oczyszczanie osieroconego modelu",
     "orphanedCleanupFailed": "Czyszczenie osieroconego modelu nie powiodło się",
     "orphanedCleanupPartialDescription": "{{deleted}} usunięto, {{failed}} nie powiodło się: {{error}}",
@@ -4502,7 +4504,7 @@
         "loras": "LoRA",
         "ref_images": "Obrazy referencyjne",
         "control_layers": "Wykonane kontrole",
-        "controlnets": "Sieci kontrolne",
+        "controlnets": "ControlNet",
         "t2iAdapters": "Adaptery T2i",
         "ipAdapters": "Adaptery IP",
         "regions": "Regiony",
@@ -5309,7 +5311,6 @@
         "textAlignRight": "Wyrównaj w prawo",
         "textColor": "Kolor tekstu",
         "textEdit": "Edytuj tekst",
-        "textFont": "Czcionka",
         "textFontBuiltinGroup": "Wbudowany",
         "textFontCustomGroup": "Niestandardowe",
         "textFontDefaultPreset": "Domyślne",
@@ -6024,7 +6025,7 @@
           "unbalanced": "Niezrównoważony"
         },
         "priorityUnavailable": "Priorytet dotyczy tylko modeli ControlNet.",
-        "priorityUnavailableFlux": "FLUX Sieci kontrolne nie mają ustawionego priorytetu.",
+        "priorityUnavailableFlux": "Modele ControlNet dla FLUX nie mają ustawienia priorytetu.",
         "rows": {
           "image": "Obraz",
           "type": "Metoda",

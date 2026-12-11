@@ -1369,8 +1369,8 @@
       ]
     },
     "tileControlNet": {
-      "heading": "コントロールネット",
-      "paragraphs": ["コントロールネットは生成を誘導し、構図・レイアウト・構造などが制御された画像の生成に役立ちます。"]
+      "heading": "ControlNet",
+      "paragraphs": ["ControlNet は生成を誘導し、構図・レイアウト・構造などが制御された画像の生成に役立ちます。"]
     },
     "tileOverlap": {
       "heading": "タイルオーバーラップ",
@@ -1622,6 +1622,7 @@
     "format": "フォーマット",
     "formatHelp": "形式を変更すると、モデルが再分類されます。無効な組み合わせは拒否されます。",
     "fullRows": "完全な行",
+    "gatedRepoAccessMessage": "このアクセス制限付きリポジトリには、まだトークンでアクセスできません。モデルのページでアクセスを申請し、承認をお待ちください。すでに承認されている場合は、トークンにアクセス制限付きリポジトリの読み取り権限があるか確認してください。",
     "gatedRepoMessage": "このリポジトリはゲートされています。続行するには、Hugging Face トークンを追加します。",
     "hash": "ハッシュ",
     "huggingFaceKeyDescription": "FLUX のようなゲート リポジトリの場合。 Invoke サーバーに保存され、HuggingFace で検証されています。",
@@ -1734,6 +1735,7 @@
     "noneMatchFilters": "フィルターに一致するモデルはありません",
     "noneMatchFiltersDescription": "検索またはフィルターをクリアしてみてください。",
     "openModel": "オープンモデル",
+    "openRepoPage": "リポジトリのページを開く",
     "orphanedCleanup": "孤立したモデルのクリーンアップ",
     "orphanedCleanupFailed": "孤立したモデルのクリーンアップに失敗しました",
     "orphanedCleanupPartialDescription": "{{deleted}} が削除されました、{{failed}} が失敗しました: {{error}}",
@@ -4214,7 +4216,7 @@
         "loras": "LoRA",
         "ref_images": "参考画像",
         "control_layers": "実行されたコントロール",
-        "controlnets": "コントロールネット",
+        "controlnets": "ControlNet",
         "t2iAdapters": "T2iアダプター",
         "ipAdapters": "IPアダプター",
         "regions": "地域",
@@ -4887,7 +4889,6 @@
         "textAlignRight": "右揃え",
         "textColor": "文字の色",
         "textEdit": "テキストを編集する",
-        "textFont": "フォント",
         "textFontBuiltinGroup": "内蔵",
         "textFontCustomGroup": "カスタム",
         "textFontDefaultPreset": "デフォルト",
@@ -5457,7 +5458,7 @@
         "kinds": {
           "anima_lllite": "Anima ControlNet-LLLite",
           "control_lora": "コントロールLoRA",
-          "controlnet": "コントロールネット",
+          "controlnet": "ControlNet",
           "flux2_control": "FLUX.2 [開発] ControlNet",
           "qwen_image_control": "Qwen 画像 ControlNet",
           "t2i_adapter": "T2I アダプター",

@@ -339,7 +339,7 @@
     }
   },
   "app": {
-    "name": "Invocă"
+    "name": "Invoke"
   },
   "errorScreen": {
     "copied": "Detalii copiate.",
@@ -1696,6 +1696,7 @@
     "format": "Format",
     "formatHelp": "Schimbarea formatului reclasifică modelul; combinațiile nevalide sunt respinse.",
     "fullRows": "Rânduri complete",
+    "gatedRepoAccessMessage": "Tokenul dvs. nu poate accesa încă acest depozit cu acces restricționat. Solicitați acces pe pagina modelului și așteptați aprobarea. Dacă aveți deja acces, verificați dacă tokenul are permisiunea de a citi depozite cu acces restricționat.",
     "gatedRepoMessage": "Acest repo este închis. Adăugați un simbol Hugging Face pentru a continua.",
     "hash": "Hash",
     "huggingFaceKeyDescription": "Pentru repos-uri închise precum FLUX. Stocat pe serverul Invoke și verificat cu HuggingFace.",
@@ -1815,6 +1816,7 @@
     "noneMatchFilters": "Niciun model nu se potrivește cu filtrele dvs",
     "noneMatchFiltersDescription": "Încercați să ștergeți căutarea sau filtrele.",
     "openModel": "Model deschis",
+    "openRepoPage": "Deschideți pagina depozitului",
     "orphanedCleanup": "Curățare model orfan",
     "orphanedCleanupFailed": "Curățarea modelului orfan a eșuat",
     "orphanedCleanupPartialDescription": "{{deleted}} șters, {{failed}} eșuat: {{error}}",
@@ -5104,7 +5106,6 @@
         "textAlignRight": "Aliniați la dreapta",
         "textColor": "Culoarea textului",
         "textEdit": "Editați textul",
-        "textFont": "Font",
         "textFontBuiltinGroup": "Încorporat",
         "textFontCustomGroup": "Personalizat",
         "textFontDefaultPreset": "Implicit",

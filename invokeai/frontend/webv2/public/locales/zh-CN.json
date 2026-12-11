@@ -335,7 +335,7 @@
     }
   },
   "app": {
-    "name": "调用"
+    "name": "Invoke"
   },
   "errorScreen": {
     "copied": "详细信息已复制。",
@@ -1585,6 +1585,7 @@
     "format": "格式",
     "formatHelp": "更改格式会重新对模型进行分类；无效的组合将被拒绝。",
     "fullRows": "整行",
+    "gatedRepoAccessMessage": "此令牌暂时无法访问受限仓库。请在模型页面申请访问权限并等待批准。如果权限已获批准，请确认令牌拥有读取受限仓库的权限。",
     "gatedRepoMessage": "这个仓库是封闭的。添加 Hugging Face 令牌以继续。",
     "hash": "哈希",
     "huggingFaceKeyDescription": "对于像 FLUX 这样的门控存储库。存储在 Invoke 服务器上并通过 HuggingFace 进行验证。",
@@ -1697,6 +1698,7 @@
     "noneMatchFilters": "没有型号符合您的筛选条件",
     "noneMatchFiltersDescription": "尝试清除搜索或过滤器。",
     "openModel": "开放式模型",
+    "openRepoPage": "打开仓库页面",
     "orphanedCleanup": "孤立模型清理",
     "orphanedCleanupFailed": "孤立模型清理失败",
     "orphanedCleanupPartialDescription": "{{deleted}} 已删除，{{failed}} 失败：{{error}}",
@@ -4177,7 +4179,7 @@
         "loras": "LoRA",
         "ref_images": "参考图片",
         "control_layers": "执行的控制",
-        "controlnets": "控制网",
+        "controlnets": "ControlNet",
         "t2iAdapters": "T2i 适配器",
         "ipAdapters": "IP 适配器",
         "regions": "地区",
@@ -4850,7 +4852,6 @@
         "textAlignRight": "右对齐",
         "textColor": "文字颜色",
         "textEdit": "编辑文字",
-        "textFont": "字体",
         "textFontBuiltinGroup": "内置",
         "textFontCustomGroup": "定制",
         "textFontDefaultPreset": "默认",

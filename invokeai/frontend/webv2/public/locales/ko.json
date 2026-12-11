@@ -1369,7 +1369,7 @@
       ]
     },
     "tileControlNet": {
-      "heading": "컨트롤넷",
+      "heading": "ControlNet",
       "paragraphs": [
         "ControlNets는 생성 프로세스에 대한 지침을 제공하여 선택한 모델에 따라 제어된 구성, 구조 또는 스타일로 이미지를 생성하는 데 도움을 줍니다."
       ]
@@ -1624,6 +1624,7 @@
     "format": "형식",
     "formatHelp": "형식을 변경하면 모델이 다시 분류됩니다. 잘못된 조합은 거부됩니다.",
     "fullRows": "전체 행",
+    "gatedRepoAccessMessage": "현재 토큰으로는 접근이 제한된 이 저장소를 열 수 없습니다. 모델 페이지에서 접근 권한을 요청하고 승인을 기다리세요. 이미 승인을 받았다면 토큰에 접근이 제한된 저장소를 읽을 권한이 있는지 확인하세요.",
     "gatedRepoMessage": "이 저장소는 게이트되어 있습니다. 계속하려면 Hugging Face 토큰을 추가하세요.",
     "hash": "해시",
     "huggingFaceKeyDescription": "FLUX과 같은 게이트 저장소의 경우. Invoke 서버에 저장되고 HuggingFace로 확인되었습니다.",
@@ -1736,6 +1737,7 @@
     "noneMatchFilters": "필터와 일치하는 모델이 없습니다.",
     "noneMatchFiltersDescription": "검색이나 필터를 지워보세요.",
     "openModel": "개방형 모델",
+    "openRepoPage": "저장소 페이지 열기",
     "orphanedCleanup": "고아 모델 정리",
     "orphanedCleanupFailed": "고아 모델 정리 실패",
     "orphanedCleanupPartialDescription": "{{deleted}} 삭제됨, {{failed}} 실패함: {{error}}",
@@ -4216,7 +4218,7 @@
         "loras": "LoRA",
         "ref_images": "참조 이미지",
         "control_layers": "실행된 통제",
-        "controlnets": "컨트롤넷",
+        "controlnets": "ControlNet",
         "t2iAdapters": "T2i 어댑터",
         "ipAdapters": "IP 어댑터",
         "regions": "지역",
@@ -4889,7 +4891,6 @@
         "textAlignRight": "오른쪽 정렬",
         "textColor": "텍스트 색상",
         "textEdit": "텍스트 편집",
-        "textFont": "글꼴",
         "textFontBuiltinGroup": "내장",
         "textFontCustomGroup": "맞춤",
         "textFontDefaultPreset": "기본값",
@@ -5459,7 +5460,7 @@
         "kinds": {
           "anima_lllite": "Anima ControlNet-LLLite",
           "control_lora": "Control LoRA",
-          "controlnet": "컨트롤넷",
+          "controlnet": "ControlNet",
           "flux2_control": "FLUX.2 [개발자] ControlNet",
           "qwen_image_control": "Qwen 이미지 ControlNet",
           "t2i_adapter": "T2I 어댑터",

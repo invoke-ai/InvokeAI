@@ -1234,7 +1234,7 @@
       ]
     },
     "cfgScale": {
-      "heading": "مقياس الإعداد الذاتي للجملة",
+      "heading": "مقياس CFG",
       "paragraphs": [
         "يتحكم في مدى تأثير المطالبة على عملية التوليد.",
         "يمكن أن تؤدي قيم مقياس CFG العالية إلى الإفراط في التشبع ونتائج توليد مشوهة."
@@ -1569,7 +1569,7 @@
     "tileControlNet": {
       "heading": "ControlNet",
       "paragraphs": [
-        "توفر شبكات التحكم إرشادات لعملية الإنشاء، مما يساعد على إنشاء صور ذات تكوين أو بنية أو نمط يمكن التحكم فيه، اعتمادًا على النموذج المحدد."
+        "توجّه نماذج ControlNet عملية التوليد لإنشاء صور يمكن التحكم في تكوينها أو بنيتها أو أسلوبها، حسب النموذج المحدد."
       ]
     },
     "tileOverlap": {
@@ -1866,6 +1866,7 @@
     "format": "التنسيق",
     "formatHelp": "يؤدي تغيير التنسيق إلى إعادة تصنيف النموذج؛ يتم رفض المجموعات غير الصالحة.",
     "fullRows": "صفوف كاملة",
+    "gatedRepoAccessMessage": "لا يملك رمز الوصول إذنًا لفتح هذا المستودع المقيّد بعد. اطلب الوصول من صفحة النموذج وانتظر الموافقة. إذا صُرّح لك بالوصول بالفعل، فتأكد من أن رمز الوصول يملك إذن قراءة المستودعات المقيّدة.",
     "gatedRepoMessage": "هذا الريبو مسور. أضف رمزًا مميزًا Hugging Face للمتابعة.",
     "hash": "التجزئة",
     "huggingFaceKeyDescription": "بالنسبة إلى اتفاقيات إعادة الشراء المسورة مثل FLUX. تم تخزينه على خادم Invoke وتم التحقق منه باستخدام HuggingFace.",
@@ -2006,6 +2007,7 @@
     "noneMatchFilters": "لا توجد نماذج تتطابق مع المرشحات الخاصة بك",
     "noneMatchFiltersDescription": "حاول مسح البحث أو عوامل التصفية.",
     "openModel": "نموذج مفتوح",
+    "openRepoPage": "فتح صفحة المستودع",
     "orphanedCleanup": "تنظيف النموذج اليتيم",
     "orphanedCleanupFailed": "فشل تنظيف النموذج المعزول",
     "orphanedCleanupPartialDescription": "تم حذف {{deleted}}، فشل {{failed}}: {{error}}",
@@ -4761,7 +4763,7 @@
         "loras": "LoRAs",
         "ref_images": "الصور المرجعية",
         "control_layers": "الضوابط المنفذة",
-        "controlnets": "شبكات التحكم",
+        "controlnets": "ControlNet",
         "t2iAdapters": "محولات T2i",
         "ipAdapters": "محولات IP",
         "regions": "المناطق",
@@ -5702,7 +5704,6 @@
         "textAlignRight": "محاذاة لليمين",
         "textColor": "لون النص",
         "textEdit": "تحرير النص",
-        "textFont": "الخط",
         "textFontBuiltinGroup": "مدمج",
         "textFontCustomGroup": "مخصص",
         "textFontDefaultPreset": "الافتراضي",
@@ -6298,7 +6299,7 @@
         },
         "invalidLayer": "طبقة التحكم \"{{name}}\": {{reason}}",
         "kinds": {
-          "anima_lllite": "أنيما كونترول نت-LLLite",
+          "anima_lllite": "Anima ControlNet-LLLite",
           "control_lora": "Control LoRA",
           "controlnet": "ControlNet",
           "flux2_control": "FLUX.2 [ديف] ControlNet",
@@ -6433,7 +6434,7 @@
           "unbalanced": "غير متوازن"
         },
         "priorityUnavailable": "تنطبق الأولوية على موديلات ControlNet فقط.",
-        "priorityUnavailableFlux": "FLUX لا تحتوي شبكات التحكم على تحديد الأولوية.",
+        "priorityUnavailableFlux": "لا تتضمن نماذج ControlNet الخاصة بـ FLUX إعدادًا للأولوية.",
         "rows": {
           "image": "صورة",
           "type": "نوع",

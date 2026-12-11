@@ -1117,7 +1117,7 @@
       "heading": "Referenzmodus",
       "paragraphs": [
         "Der Stil überträgt das Aussehen einer Referenz (Palette, Textur, Rendering), während die Eingabeaufforderung weiterhin den Inhalt steuert. Es braucht kein LoRA.",
-        "Bearbeiten ist für Krea-2 Bearbeiten von LoRAs, wie z. B. Pose- und Tiefen-LoRAs: Das Modell liest bis zu drei aktivierte Referenzen in Kartenreihenfolge und die Eingabeaufforderung beschreibt, was damit zu tun ist. Ohne ein solches LoRA in Concepts kopiert das Modell die Referenzen. Bearbeitungsreferenzen können nicht mit einer Stilreferenz oder einer regionalen Anleitung kombiniert werden.",
+        "Der Modus „Bearbeiten“ ist für Krea-2-Bearbeitungs-LoRAs gedacht, etwa für Pose oder Tiefe. Das Modell verarbeitet bis zu drei aktivierte Referenzen in der Reihenfolge der Karten. Der Prompt beschreibt, was mit ihnen geschehen soll. Wenn unter „Konzepte“ kein passendes LoRA ausgewählt ist, kopiert das Modell die Referenzen. Bearbeitungsreferenzen lassen sich weder mit einer Stilreferenz noch mit regionaler Steuerung kombinieren.",
         "Eine einzelne Referenz beginnt als Style. Für eine Bearbeitung LoRA, die eine Referenz benötigt, z. B. ein Posenskelett, wechseln Sie zu „Bearbeiten“. Durch das Hinzufügen eines zweiten Bildes wird eine Stilreferenz, die immer noch ihre Standardstärke hat, ebenfalls in „Bearbeiten“ umgewandelt.",
         "Einige Edit-LoRAs, wie z. B. Pose-LoRAs, die mit isolierten Referenzen trainiert wurden, benötigen unter „Erweitert“ auch den Referenz-K/V-Cache. Überprüfen Sie die Modellkarte von LoRA."
       ]
@@ -1632,6 +1632,7 @@
     "format": "Formatieren",
     "formatHelp": "Durch das Ändern des Formats wird das Modell neu klassifiziert. Ungültige Kombinationen werden abgelehnt.",
     "fullRows": "Volle Reihen",
+    "gatedRepoAccessMessage": "Ihr Token hat noch keinen Zugriff auf dieses zugangsbeschränkte Repository. Beantragen Sie den Zugriff auf der Modellseite und warten Sie auf die Freigabe. Falls Sie bereits Zugriff haben, prüfen Sie, ob Ihr Token zugangsbeschränkte Repositories lesen darf.",
     "gatedRepoMessage": "Dieses Repo ist geschlossen. Fügen Sie ein Hugging Face-Token hinzu, um fortzufahren.",
     "hash": "Hash",
     "huggingFaceKeyDescription": "Für geschlossene Repos wie FLUX. Auf dem Invoke-Server gespeichert und mit HuggingFace überprüft.",
@@ -1744,6 +1745,7 @@
     "noneMatchFilters": "Kein Modell entspricht Ihren Filtern",
     "noneMatchFiltersDescription": "Versuchen Sie, die Suche oder Filter zu löschen.",
     "openModel": "Offenes Modell",
+    "openRepoPage": "Repository-Seite öffnen",
     "orphanedCleanup": "Bereinigung verwaister Modelle",
     "orphanedCleanupFailed": "Die Bereinigung des verwaisten Modells ist fehlgeschlagen",
     "orphanedCleanupPartialDescription": "{{deleted}} gelöscht, {{failed}} fehlgeschlagen: {{error}}",
@@ -3410,7 +3412,7 @@
       "krea2ReferenceKvCache": "Referenz-K/V-Cache",
       "krea2ReferenceKvCacheHelp": "Zum Bearbeiten von LoRAs, die mit isolierten Referenzen trainiert wurden.",
       "krea2ReferenceKvCacheNeedsEditReferences": "Gilt nur für Referenzen bearbeiten und eine Bearbeitung LoRA in Konzepten.",
-      "krea2ReferenceKvCacheNeedsLora": "Gilt nur, wenn in Concepts eine Bearbeitung LoRA aktiviert ist.",
+      "krea2ReferenceKvCacheNeedsLora": "Gilt nur, wenn unter „Konzepte“ eine Bearbeitung LoRA aktiviert ist.",
       "krea2EditReferencesNeedLora": "Bearbeitungsreferenzen erfordern eine Bearbeitung LoRA (Pose, Tiefe, …); Ohne eins kopiert das Modell die Referenz.",
       "canvasReferenceImageBudgetHint": "Wenn der Rahmen sichtbaren Inhalt enthält, verwendet er einen Bildplatz. Entfernen Sie ein Referenzbild, um innerhalb der Grenzen dieses Modells zu bleiben.",
       "styleStrength": "Stilstärke",
@@ -4224,7 +4226,7 @@
         "loras": "LoRAs",
         "ref_images": "Referenzbilder",
         "control_layers": "Durchgeführte Kontrollen",
-        "controlnets": "Kontrollnetze",
+        "controlnets": "ControlNet",
         "t2iAdapters": "T2i-Adapter",
         "ipAdapters": "IP-Adapter",
         "regions": "Regionen",
@@ -4897,7 +4899,6 @@
         "textAlignRight": "Richtig ausrichten",
         "textColor": "Textfarbe",
         "textEdit": "Text bearbeiten",
-        "textFont": "Schriftart",
         "textFontBuiltinGroup": "Eingebaut",
         "textFontCustomGroup": "Benutzerdefiniert",
         "textFontDefaultPreset": "Standard",
@@ -7674,7 +7675,7 @@
     ],
     "readReleaseNotes": "Versionshinweise lesen",
     "readTheDocs": "Lesen Sie die Dokumente",
-    "whatsNewInInvoke": "Was gibt's Neues"
+    "whatsNewInInvoke": "Was ist neu in Invoke?"
   },
   "workbench": {
     "shortcuts": {

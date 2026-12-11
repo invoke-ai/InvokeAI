@@ -336,7 +336,7 @@
     }
   },
   "app": {
-    "name": "Start"
+    "name": "Invoke"
   },
   "errorScreen": {
     "copied": "Details gekopieerd.",
@@ -1634,6 +1634,7 @@
     "format": "Formaat",
     "formatHelp": "Als u het formaat wijzigt, wordt het model opnieuw geclassificeerd; ongeldige combinaties worden afgewezen.",
     "fullRows": "Volledige rijen",
+    "gatedRepoAccessMessage": "Uw token kan deze repository met beperkte toegang nog niet openen. Vraag toegang aan op de modelpagina en wacht op goedkeuring. Als u al toegang hebt, controleer dan of uw token repositories met beperkte toegang mag lezen.",
     "gatedRepoMessage": "Deze opslagplaats is afgesloten. Voeg een Hugging Face-token toe om door te gaan.",
     "hash": "Hasj",
     "huggingFaceKeyDescription": "Voor gated repo's zoals FLUX. Opgeslagen op de Invoke-server en geverifieerd met HuggingFace.",
@@ -1746,6 +1747,7 @@
     "noneMatchFilters": "Er zijn geen modellen die overeenkomen met uw filters",
     "noneMatchFiltersDescription": "Probeer de zoekopdracht of filters te wissen.",
     "openModel": "Model openen",
+    "openRepoPage": "Repositorypagina openen",
     "orphanedCleanup": "Opruiming van verweesde modellen",
     "orphanedCleanupFailed": "Opschonen van weesmodel mislukt",
     "orphanedCleanupPartialDescription": "{{deleted}} verwijderd, {{failed}} mislukt: {{error}}",
@@ -4226,7 +4228,7 @@
         "loras": "LoRA's",
         "ref_images": "Referentie afbeeldingen",
         "control_layers": "Uitgevoerde controles",
-        "controlnets": "ControleNetten",
+        "controlnets": "ControlNet",
         "t2iAdapters": "T2i-adapters",
         "ipAdapters": "IP-adapters",
         "regions": "Regio's",
@@ -4899,7 +4901,6 @@
         "textAlignRight": "Rechts uitlijnen",
         "textColor": "Tekstkleur",
         "textEdit": "Tekst bewerken",
-        "textFont": "Lettertype",
         "textFontBuiltinGroup": "Ingebouwd",
         "textFontCustomGroup": "Aangepast",
         "textFontDefaultPreset": "Standaard",

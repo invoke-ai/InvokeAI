@@ -339,7 +339,7 @@
     }
   },
   "app": {
-    "name": "Invocar"
+    "name": "Invoke"
   },
   "errorScreen": {
     "copied": "Detalles copiados.",
@@ -1694,6 +1694,7 @@
     "format": "Formato",
     "formatHelp": "Cambiar el formato reclasifica el modelo; Se rechazan las combinaciones no válidas.",
     "fullRows": "Filas completas",
+    "gatedRepoAccessMessage": "Tu token aún no tiene acceso a este repositorio restringido. Solicita acceso en la página del modelo y espera la aprobación. Si ya te concedieron acceso, comprueba que tu token tenga permiso para leer repositorios restringidos.",
     "gatedRepoMessage": "Este repositorio está cerrado. Agregue un token Hugging Face para continuar.",
     "hash": "picadillo",
     "huggingFaceKeyDescription": "Para repositorios cerrados como FLUX. Almacenado en el servidor Invoke y verificado con HuggingFace.",
@@ -1813,6 +1814,7 @@
     "noneMatchFilters": "Ningún modelo coincide con tus filtros",
     "noneMatchFiltersDescription": "Intente borrar la búsqueda o los filtros.",
     "openModel": "modelo abierto",
+    "openRepoPage": "Abrir la página del repositorio",
     "orphanedCleanup": "Limpieza de modelos huérfanos",
     "orphanedCleanupFailed": "Error en la limpieza del modelo huérfano",
     "orphanedCleanupPartialDescription": "{{deleted}} eliminado, {{failed}} falló: {{error}}",
@@ -4362,7 +4364,7 @@
         "loras": "LoRA",
         "ref_images": "Imágenes de referencia",
         "control_layers": "Controles ejecutados",
-        "controlnets": "Redes de control",
+        "controlnets": "ControlNet",
         "t2iAdapters": "Adaptadores T2i",
         "ipAdapters": "Adaptadores IP",
         "regions": "Regiones",
@@ -5102,7 +5104,6 @@
         "textAlignRight": "Alinear a la derecha",
         "textColor": "Color del texto",
         "textEdit": "Editar texto",
-        "textFont": "fuente",
         "textFontBuiltinGroup": "Incorporado",
         "textFontCustomGroup": "personalizado",
         "textFontDefaultPreset": "Predeterminado",

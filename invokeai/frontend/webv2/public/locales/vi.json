@@ -335,7 +335,7 @@
     }
   },
   "app": {
-    "name": "Kích Hoạt"
+    "name": "Invoke"
   },
   "errorScreen": {
     "copied": "Đã sao chép chi tiết.",
@@ -1629,6 +1629,7 @@
     "format": "định dạng",
     "formatHelp": "Việc thay đổi định dạng sẽ phân loại lại mô hình; sự kết hợp không hợp lệ bị từ chối.",
     "fullRows": "Hàng đầy đủ",
+    "gatedRepoAccessMessage": "Mã thông báo của bạn chưa thể mở kho lưu trữ có kiểm soát này. Yêu cầu quyền truy cập trên trang mô hình và chờ phê duyệt. Nếu quyền truy cập đã được cấp, hãy kiểm tra xem mã thông báo của bạn có thể đọc các kho lưu trữ được kiểm soát hay không.",
     "gatedRepoMessage": "Repo này được kiểm soát. Thêm mã thông báo Hugging Face để tiếp tục.",
     "hash": "Băm",
     "huggingFaceKeyDescription": "Đối với các kho có cổng như FLUX. Được lưu trữ trên máy chủ Invoke và được xác minh bằng HuggingFace.",
@@ -1741,6 +1742,7 @@
     "noneMatchFilters": "Không có mô hình nào phù hợp với bộ lọc của bạn",
     "noneMatchFiltersDescription": "Hãy thử xóa tìm kiếm hoặc bộ lọc.",
     "openModel": "Mở mô hình",
+    "openRepoPage": "Mở trang repo",
     "orphanedCleanup": "Dọn dẹp mô hình mồ côi",
     "orphanedCleanupFailed": "Dọn dẹp mô hình mồ côi không thành công",
     "orphanedCleanupPartialDescription": "{{deleted}} đã xóa, {{failed}} không thành công: {{error}}",
@@ -4221,7 +4223,7 @@
         "loras": "LoRA",
         "ref_images": "Hình ảnh tham khảo",
         "control_layers": "Điều khiển đã thực hiện",
-        "controlnets": "Mạng điều khiển",
+        "controlnets": "ControlNet",
         "t2iAdapters": "Bộ chuyển đổi T2i",
         "ipAdapters": "Bộ điều hợp IP",
         "regions": "Khu vực",
@@ -4894,7 +4896,6 @@
         "textAlignRight": "Căn phải",
         "textColor": "Màu văn bản",
         "textEdit": "Chỉnh sửa văn bản",
-        "textFont": "Phông chữ",
         "textFontBuiltinGroup": "Tích hợp sẵn",
         "textFontCustomGroup": "tùy chỉnh",
         "textFontDefaultPreset": "Mặc định",
