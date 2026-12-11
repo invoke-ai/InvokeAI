@@ -626,8 +626,9 @@ class ModelCache:
     - storage_device_mem_size > execution_device_mem_size
     - disk_to_storage_device_transfer_time >> storage_device_to_execution_device_transfer_time
 
-    A copy of all models in the cache is always kept on the storage_device. A subset of the models also have a copy on
-    the execution_device.
+    A copy of a cached model is kept on the storage_device when `keep_ram_copy_of_weights` retains it (unset
+    resolves to off on integrated CUDA, on elsewhere). A subset of the models also have a copy on the
+    execution_device.
 
     Models are moved between the storage_device and the execution_device as necessary. Cache size limits are enforced
     on both the storage_device and the execution_device. The execution_device cache uses a smallest-first offload
@@ -637,14 +638,23 @@ class ModelCache:
     policies would be better, although the optimal policies are likely heavily dependent on usage patterns and HW
     configuration.
 
-    The cache returns context manager generators designed to load the model into the execution device (often GPU) within
-    the context, and unload outside the context.
+    A locked entry is pinned into the execution_device: `lock()` returns False only when a paced move needs
+    `continue_lock()` to finish the transfer, and `unlock()` releases it.
 
     Example usage:
     ```
-    cache = ModelCache(max_cache_size=7.5, max_vram_cache_size=6.0)
-    with cache.get_model('runwayml/stable-diffusion-1-5') as SD1:
-        do_something_on_gpu(SD1)
+    cache = ModelCache(
+        execution_device_working_mem_gb=2.0,
+        enable_partial_loading=True,
+        keep_ram_copy_of_weights=False,
+    )
+    cache.put('runwayml/stable-diffusion-1-5', sd1)
+    record = cache.get('runwayml/stable-diffusion-1-5')
+    cache.lock(record, working_mem_bytes=None)
+    try:
+        do_something_on_gpu(record.cached_model)
+    finally:
+        cache.unlock(record)
     ```
     """
 
