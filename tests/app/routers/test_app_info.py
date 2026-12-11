@@ -17,8 +17,8 @@ from invokeai.app.services.config.config_default import (
     get_config,
     load_and_migrate_config,
     load_config_from_root,
-    load_external_api_keys,
 )
+from invokeai.app.services.config.external_api_keys import read_api_keys_file
 from invokeai.app.services.external_generation.external_generation_common import ExternalProviderStatus
 from invokeai.app.services.image_files.image_subfolder_strategy import DateStrategy, create_subfolder_strategy
 from invokeai.app.services.invoker import Invoker
@@ -251,14 +251,11 @@ def test_external_provider_config_update_and_reset(monkeypatch: Any, mock_invoke
 
     config_path = get_config().config_file_path
     api_keys_path = get_config().api_keys_file_path
-    file_config = load_and_migrate_config(config_path)
-    assert file_config.external_openai_api_key is None
-    assert file_config.external_openai_base_url is None
-    assert "external_openai_api_key" not in config_path.read_text()
-    assert "external_openai_base_url" not in config_path.read_text()
-    api_keys = load_external_api_keys(api_keys_path)
-    assert api_keys["external_openai_api_key"] == "openai-key"
-    assert api_keys["external_openai_base_url"] == "https://api.openai.test"
+    assert not config_path.exists() or "external_openai" not in config_path.read_text()
+    saved = read_api_keys_file(api_keys_path)
+    assert saved.providers["openai"].api_key == "openai-key"
+    assert saved.providers["openai"].base_url == "https://api.openai.test"
+    assert saved.legacy == {}
 
     response = client.delete("/api/v1/app/external_providers/config/openai")
     assert response.status_code == 200
@@ -266,13 +263,8 @@ def test_external_provider_config_update_and_reset(monkeypatch: Any, mock_invoke
     assert payload["api_key_configured"] is False
     assert payload["base_url"] is None
 
-    file_config = load_and_migrate_config(config_path)
-    api_keys = load_external_api_keys(api_keys_path)
-    assert file_config.external_openai_api_key is None
-    assert file_config.external_openai_base_url is None
-    assert "external_openai_api_key" not in config_path.read_text()
-    assert "external_openai_api_key" not in api_keys
-    assert "external_openai_base_url" not in api_keys
+    assert not config_path.exists() or "external_openai" not in config_path.read_text()
+    assert "openai" not in read_api_keys_file(api_keys_path).providers
 
 
 def test_reset_external_provider_config_removes_provider_models(
@@ -565,7 +557,7 @@ def test_update_runtime_config_reads_and_writes_yaml_under_config_lock(
         tracking_lock.write_seen = True
         return original_write_file(config, dest_path, as_example)
 
-    monkeypatch.setattr(app_info, "_EXTERNAL_PROVIDER_CONFIG_LOCK", tracking_lock)
+    monkeypatch.setattr(app_info, "CONFIG_FILES_LOCK", tracking_lock)
     monkeypatch.setattr(app_info, "load_and_migrate_config", load_and_migrate_config_with_lock_assertion)
     monkeypatch.setattr(app_info.InvokeAIAppConfig, "write_file", write_file_with_lock_assertion)
 

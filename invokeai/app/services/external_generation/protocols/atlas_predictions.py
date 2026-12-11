@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import math
 import time
-from dataclasses import dataclass
 from math import gcd
 from typing import Any, Literal
 
@@ -15,15 +14,14 @@ from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
 
-_DEFAULT_BASE_URL = "https://api.atlascloud.ai"
 _REQUEST_TIMEOUT = 30
 _POLL_INTERVAL = 3.0
 _POLL_TIMEOUT = 300.0
@@ -34,18 +32,10 @@ _RESOLUTION_TIERS = ((1024 * 1024, "1K"), (2048 * 2048, "2K"), (4096 * 4096, "4K
 _SUCCESS_STATUSES = {"completed", "succeeded"}
 _FAILURE_STATUSES = {"canceled", "cancelled", "failed"}
 
-# Atlas Cloud fronts many image models behind one endpoint, but their request schemas
-# differ: output dimensions arrive as an explicit "size" string, a named "image_size"
-# preset, or an "aspect_ratio", and batch size is spelled "num_images", "n", or is not
-# supported at all. Recording those differences per model keeps each starter model's
-# payload valid for the model it targets. Models absent from this table fall back to
-# the explicit-size schema used by most Atlas Cloud image models, so custom installs
-# via `external://atlascloud/<model_id>` keep working.
-_SizeStyle = Literal["size", "image_size", "aspect_ratio"]
-
 # Size presets spelled the way the upstream models spell them. Note that `portrait_3_4`
 # and `portrait_4_3` both describe a 3:4 portrait: the prefix fixes the orientation, not
-# the order of the digits.
+# the order of the digits. A model that names its presets in the catalog uses those; this
+# list is the fallback for an `image_size` model that names none.
 _STANDARD_SIZE_PRESETS = (
     "square_hd",
     "square",
@@ -54,82 +44,43 @@ _STANDARD_SIZE_PRESETS = (
     "landscape_4_3",
     "landscape_16_9",
 )
-_HIDREAM_SIZE_PRESETS = (
-    "square_hd",
-    "square",
-    "portrait_4_3",
-    "portrait_16_9",
-    "landscape_4_3",
-    "landscape_16_9",
-)
 
 
-@dataclass(frozen=True)
-class _AtlasModelSchema:
-    """Request fields accepted by a single Atlas Cloud image model."""
+class AtlasPredictionsProfile(ExternalProtocolProfile):
+    """Request fields accepted by a single Atlas Cloud image model.
 
-    size_style: _SizeStyle = "size"
+    Atlas Cloud fronts many image models behind one endpoint, but their request schemas differ: output dimensions
+    arrive as an explicit "size" string, a named "image_size" preset, or an "aspect_ratio", and batch size is spelled
+    "num_images", "n", or is not supported at all. The defaults are the explicit-size schema used by most Atlas Cloud
+    image models, so custom installs via `external://atlascloud/<model_id>` keep working.
+    """
+
+    size_style: Literal["size", "image_size", "aspect_ratio"] = "size"
     size_presets: tuple[str, ...] = ()
     num_images_field: str | None = "num_images"
     supports_seed: bool = True
     resolution_field: str | None = None
 
 
-_DEFAULT_MODEL_SCHEMA = _AtlasModelSchema()
-
-_MODEL_SCHEMAS: dict[str, _AtlasModelSchema] = {
-    # Explicit "<width>*<height>" size string
-    "black-forest-labs/flux-schnell": _AtlasModelSchema(),
-    "black-forest-labs/flux-dev": _AtlasModelSchema(),
-    "black-forest-labs/flux-2-pro/text-to-image": _AtlasModelSchema(num_images_field=None),
-    "qwen-image-3.0/text-to-image": _AtlasModelSchema(num_images_field="n"),
-    "z-image/turbo": _AtlasModelSchema(num_images_field=None),
-    "microsoft/mai-image-2.5/text-to-image": _AtlasModelSchema(num_images_field=None, supports_seed=False),
-    # Named "image_size" preset
-    "ideogram/v4/turbo/text-to-image": _AtlasModelSchema(
-        size_style="image_size", size_presets=_STANDARD_SIZE_PRESETS, num_images_field=None
-    ),
-    "ideogram/v4/quality/text-to-image": _AtlasModelSchema(
-        size_style="image_size", size_presets=_STANDARD_SIZE_PRESETS, num_images_field=None
-    ),
-    "krea-2-turbo/text-to-image": _AtlasModelSchema(size_style="image_size", size_presets=_STANDARD_SIZE_PRESETS),
-    "hidream-o1-1.5/text-to-image": _AtlasModelSchema(
-        size_style="image_size",
-        size_presets=_HIDREAM_SIZE_PRESETS,
-        num_images_field=None,
-        supports_seed=False,
-    ),
-    # "aspect_ratio" string
-    "xai/grok-imagine-image-2.0/text-to-image": _AtlasModelSchema(size_style="aspect_ratio", supports_seed=False),
-    "google/nano-banana-2/text-to-image": _AtlasModelSchema(
-        size_style="aspect_ratio", num_images_field=None, resolution_field="resolution"
-    ),
-}
-
-
-class AtlasCloudProvider(ExternalProvider):
-    provider_id = "atlascloud"
-
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_atlascloud_api_key)
+class AtlasPredictionsProtocol(ExternalProtocol):
+    protocol_id = "atlas_predictions"
+    Profile = AtlasPredictionsProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_atlascloud_api_key
-        if not api_key:
-            raise ExternalProviderRequestError("Atlas Cloud API key is not configured")
+        self._ensure_configured("Atlas Cloud")
 
-        base_url = (self._app_config.external_atlascloud_base_url or _DEFAULT_BASE_URL).rstrip("/")
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
+        base_url = self._base_url()
+        headers = {"Content-Type": "application/json"}
         payload = self._build_payload(request)
 
         submit_url = f"{base_url}/api/v1/model/generateImage"
         try:
-            response = requests.post(submit_url, headers=headers, json=payload, timeout=_REQUEST_TIMEOUT)
+            response = requests.post(
+                submit_url, json=payload, timeout=_REQUEST_TIMEOUT, **self._auth_for(submit_url, headers)
+            )
         except requests.RequestException as exc:
-            raise ExternalProviderRequestError(f"Atlas Cloud image submission failed: {exc}") from exc
+            raise ExternalProviderRequestError(f"Atlas Cloud image submission failed: {self._scrub(exc)}") from None
+        self._refuse_redirect(response)
 
         self._raise_for_error(response, "image submission")
         prediction = self._response_data(response, "image submission")
@@ -164,7 +115,7 @@ class AtlasCloudProvider(ExternalProvider):
     def _build_payload(self, request: ExternalGenerationRequest) -> dict[str, object]:
         """Build a submission payload using the request fields the target model accepts."""
         model_id = request.model.provider_model_id
-        schema = _MODEL_SCHEMAS.get(model_id, _DEFAULT_MODEL_SCHEMA)
+        schema = self._profile(request)
         payload: dict[str, object] = {"model": model_id, "prompt": request.prompt}
 
         if schema.size_style == "size":
@@ -207,9 +158,13 @@ class AtlasCloudProvider(ExternalProvider):
                 )
 
             try:
-                response = requests.get(poll_url, headers=headers, timeout=_REQUEST_TIMEOUT)
+                response = self._get(poll_url, headers=headers, timeout=_REQUEST_TIMEOUT)
+            except UnsafeDownloadURLException as exc:
+                raise ExternalProviderRequestError("Atlas Cloud returned an unsafe prediction URL") from exc
             except requests.RequestException as exc:
-                raise ExternalProviderRequestError(f"Atlas Cloud prediction polling failed: {exc}") from exc
+                raise ExternalProviderRequestError(
+                    f"Atlas Cloud prediction polling failed: {self._scrub(exc)}"
+                ) from None
 
             self._raise_for_error(response, "prediction polling")
             prediction = self._response_data(response, "prediction polling")
@@ -272,7 +227,7 @@ class AtlasCloudProvider(ExternalProvider):
     def _download_image(self, url: str) -> PILImageType:
         try:
             with build_guarded_session() as session:
-                response = session.get(url, timeout=_DOWNLOAD_TIMEOUT, stream=True)
+                response = session.get(url, timeout=_DOWNLOAD_TIMEOUT, stream=True, **self._auth_for(url))
 
                 with response:
                     if not response.ok:
@@ -302,7 +257,9 @@ class AtlasCloudProvider(ExternalProvider):
         except UnsafeDownloadURLException as exc:
             raise ExternalProviderRequestError("Atlas Cloud returned an unsafe image URL") from exc
         except requests.RequestException as exc:
-            raise ExternalProviderRequestError(f"Failed to download image from Atlas Cloud: {exc}") from exc
+            raise ExternalProviderRequestError(
+                f"Failed to download image from Atlas Cloud: {self._scrub(exc)}"
+            ) from None
 
         try:
             return Image.open(io.BytesIO(bytes(buffer))).convert("RGB")

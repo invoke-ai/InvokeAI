@@ -461,7 +461,11 @@ const AddNodeDialogContent = ({
     const byCategory = new Map<string, NodeRow[]>();
 
     for (const template of Object.values(templates)) {
-      if (template.classification === 'internal' || !isCompatibleConnectionTemplate(template, connectionFilter)) {
+      if (
+        template.classification === 'internal' ||
+        template.classification === 'deprecated' ||
+        !isCompatibleConnectionTemplate(template, connectionFilter)
+      ) {
         continue;
       }
 

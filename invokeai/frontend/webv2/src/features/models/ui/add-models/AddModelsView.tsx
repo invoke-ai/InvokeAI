@@ -3,6 +3,7 @@ import type { ModelRecordChanges, StarterModel } from '@features/models/core/typ
 import type { ElementType } from 'react';
 
 import { Box, Flex, HStack, Icon, Input, InputGroup, Spinner, Stack, Text } from '@chakra-ui/react';
+import { getConfiguredExternalProviderIds } from '@features/models/core/externalModelFields';
 import { collectBases, collectTypes } from '@features/models/core/library';
 import { isInModelsDir } from '@features/models/core/schemas';
 import {
@@ -111,11 +112,8 @@ export const AddModelsView = () => {
   const [scanOrigin, setScanOrigin] = useState<'field' | 'models-folder' | null>(null);
   const [installingBundle, setInstallingBundle] = useState<string | null>(null);
   const providerConfigs = useExternalProvidersSelector((snapshot) => snapshot.configs);
-  const configuredExternalProviders = useMemo<ReadonlySet<string>>(
-    () =>
-      new Set(
-        (providerConfigs ?? []).filter((config) => config.api_key_configured).map((config) => config.provider_id)
-      ),
+  const configuredExternalProviders = useMemo(
+    () => getConfiguredExternalProviderIds(providerConfigs),
     [providerConfigs]
   );
   const [starterFilters, setStarterFilters] = useState<StarterModelFilters>(() => {

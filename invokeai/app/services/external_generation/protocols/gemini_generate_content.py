@@ -1,39 +1,32 @@
 from __future__ import annotations
 
-import requests
-
 from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
 
 
-class GeminiProvider(ExternalProvider):
-    provider_id = "gemini"
+class GeminiGenerateContentProtocol(ExternalProtocol):
+    protocol_id = "gemini_generate_content"
+    default_auth = "header:x-goog-api-key"
     _SYSTEM_INSTRUCTION = (
         "You are an image generation model. Always respond with an image based on the user's prompt. "
         "Do not return text-only responses. If the user input is not an edit instruction, "
         "interpret it as a request to create a new image."
     )
 
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_gemini_api_key)
-
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_gemini_api_key
-        if not api_key:
-            raise ExternalProviderRequestError("Gemini API key is not configured")
+        self._ensure_configured("Gemini")
 
-        base_url = (self._app_config.external_gemini_base_url or "https://generativelanguage.googleapis.com").rstrip(
-            "/"
-        )
+        base_url = self._base_url()
         if not base_url.endswith("/v1") and not base_url.endswith("/v1beta"):
             base_url = f"{base_url}/v1beta"
         model_id = request.model.provider_model_id.removeprefix("models/")
@@ -63,14 +56,10 @@ class GeminiProvider(ExternalProvider):
                 }
             )
 
-        opts = request.provider_options or {}
-
         generation_config: dict[str, object] = {
             "candidateCount": request.num_images,
             "responseModalities": ["IMAGE"],
         }
-        if "temperature" in opts:
-            generation_config["temperature"] = opts["temperature"]
         aspect_ratio = _select_aspect_ratio(
             request.width,
             request.height,
@@ -100,15 +89,9 @@ class GeminiProvider(ExternalProvider):
             "contents": [{"role": "user", "parts": request_parts}],
             "generationConfig": generation_config,
         }
-        if "thinking_level" in opts:
-            payload["thinkingConfig"] = {"thinkingLevel": opts["thinking_level"].upper()}
+        write_request_options(payload, request.declared_options, request.provider_options)
 
-        response = requests.post(
-            endpoint,
-            params={"key": api_key},
-            json=payload,
-            timeout=120,
-        )
+        response = self._post(endpoint, json=payload, timeout=120)
 
         if not response.ok:
             if response.status_code == 429:
@@ -159,7 +142,7 @@ class GeminiProvider(ExternalProvider):
                     text_parts.append(text)
 
         if not images:
-            self._logger.error("Gemini response contained no images: %s", data)
+            self._logger.error("Gemini response contained no images: %s", self._scrub(data))
             detail = ""
             if finish_messages:
                 combined = " ".join(message.strip() for message in finish_messages if message.strip())

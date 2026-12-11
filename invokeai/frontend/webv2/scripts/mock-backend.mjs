@@ -392,8 +392,60 @@ const getStarterModelsResponse = (state) => {
   };
 };
 
-/** The backend's `EXTERNAL_PROVIDER_FIELDS`, in its order: the config route lists each, configured or not. */
-const EXTERNAL_PROVIDER_IDS = ['alibabacloud', 'atlascloud', 'gemini', 'openai', 'seedream'];
+/** The catalog's providers, in its order: the config route lists each, configured or not. */
+const EXTERNAL_PROVIDERS = [
+  [
+    'alibabacloud',
+    'Alibaba Cloud',
+    'Image generation with Alibaba Cloud Model Studio (Qwen Image, Wan).',
+    'https://dashscope-intl.aliyuncs.com',
+  ],
+  [
+    'atlascloud',
+    'Atlas Cloud',
+    'Image generation with the many image models Atlas Cloud hosts.',
+    'https://api.atlascloud.ai',
+  ],
+  [
+    'gemini',
+    'Google Gemini',
+    'Image generation with Google Gemini (Nano Banana).',
+    'https://generativelanguage.googleapis.com',
+  ],
+  ['openai', 'OpenAI', 'Image generation with OpenAI GPT Image.', 'https://api.openai.com'],
+  [
+    'seedream',
+    'BytePlus Seedream',
+    'Image generation with ByteDance Seedream on BytePlus.',
+    'https://ark.ap-southeast.bytepluses.com',
+  ],
+  // An admin's own file: a local server that takes no key.
+  [
+    'localserver',
+    'Local server',
+    'An OpenAI-compatible server on this machine (own file).',
+    'http://localhost:8080',
+    false,
+  ],
+];
+
+/** The backend's base URL rule: https, or http for loopback hosts; no query, fragment or credentials. */
+const externalBaseUrlProblem = (value) => {
+  try {
+    const url = new URL(value);
+    const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback)) {
+      return 'base_url must be an https:// URL (http:// only for localhost)';
+    }
+    if (url.search || url.hash || url.username || url.password) {
+      return 'base_url must not carry a query, fragment or credentials';
+    }
+    return null;
+  } catch {
+    return 'base_url must be an absolute URL';
+  }
+};
 
 /** The backend removes a provider's records with its key, so providers the hosted records route to have one. */
 const createExternalProviderConfigs = (models) => {
@@ -402,11 +454,173 @@ const createExternalProviderConfigs = (models) => {
   );
 
   return new Map(
-    EXTERNAL_PROVIDER_IDS.map((providerId) => [
+    EXTERNAL_PROVIDERS.map(([providerId, name, description, defaultBaseUrl, requiresApiKey = true]) => [
       providerId,
-      { api_key_configured: routed.has(providerId), base_url: null, provider_id: providerId },
+      {
+        api_key_configured: requiresApiKey && routed.has(providerId),
+        base_url: providerId === 'seedream' ? 'http://api.example.com' : null,
+        base_url_error:
+          providerId === 'seedream' ? 'base_url must be https:// (http:// only for localhost and private hosts)' : null,
+        default_base_url: defaultBaseUrl,
+        description,
+        name,
+        provider_id: providerId,
+        requires_api_key: requiresApiKey,
+      },
     ])
   );
+};
+
+const EXTERNAL_FOLDER_ERROR = 'Cannot write to the external models folder: permission denied';
+
+/**
+ * Files of the external models folder. Each entry holds what the status shows before an online check (`status`) and
+ * what a check finds (`online`: a status override, the online revision and the version a newer file asks for). Files
+ * with `onlineOnly` are not in the folder and only show after a check. `shipped: false` marks files the online catalog
+ * added: the restore route does not know them.
+ */
+const createExternalCatalogFiles = () => [
+  { errors: [], kind: 'official', local_revision: 2, name: 'openai.json', online: null, status: 'current' },
+  {
+    // A newer revision shipped with this Invoke: it needs no online check.
+    bundledRevision: 2,
+    errors: [],
+    kind: 'official',
+    local_revision: 1,
+    name: 'kling.json',
+    online: null,
+    source: 'bundled',
+    status: 'update_available',
+  },
+  {
+    errors: [],
+    kind: 'official_modified',
+    local_revision: 1,
+    name: 'gemini.json',
+    online: { revision: 3, status: 'modified_update_available' },
+    source: 'bundled',
+    status: 'modified_update_available',
+  },
+  {
+    errors: [],
+    kind: 'official',
+    local_revision: 1,
+    name: 'seedream.json',
+    online: { revision: 2, status: 'update_available' },
+    status: 'current',
+  },
+  {
+    errors: [],
+    kind: 'official_removed',
+    local_revision: null,
+    name: 'atlascloud.json',
+    online: null,
+    status: 'removed',
+  },
+  {
+    errors: [],
+    kind: 'official_removed',
+    local_revision: null,
+    name: 'community-with-a-rather-long-provider-file-name.json',
+    online: { revision: 4, status: 'removed' },
+    shipped: false,
+    status: 'removed',
+  },
+  {
+    errors: [],
+    kind: 'official',
+    local_revision: 1,
+    name: 'alibabacloud.json',
+    online: { revision: null, status: 'removed_online' },
+    status: 'current',
+  },
+  {
+    errors: [],
+    kind: 'online',
+    local_revision: null,
+    name: 'newprovider.json',
+    online: { revision: 1, status: 'new' },
+    onlineOnly: true,
+    status: 'new',
+  },
+  {
+    errors: [],
+    kind: 'online',
+    local_revision: null,
+    name: 'future.json',
+    online: { required_version: '99.0.0', revision: 1, status: 'needs_newer_invoke' },
+    onlineOnly: true,
+    status: 'needs_newer_invoke',
+  },
+  {
+    errors: [],
+    kind: 'official_modified',
+    local_revision: 1,
+    name: 'edited-online.json',
+    online: { revision: null, status: 'removed_online' },
+    status: 'modified',
+  },
+  {
+    errors: [{ location: 'index.json', message: "files.7.min_invoke_version: 'latest' is not a valid version" }],
+    kind: 'online',
+    local_revision: null,
+    name: 'bad-entry.json',
+    online: { revision: null, status: 'broken' },
+    onlineOnly: true,
+    status: 'broken',
+  },
+  {
+    errors: [{ location: 'models[0].options', message: "'values' must not be empty" }],
+    kind: 'user',
+    local_revision: null,
+    name: 'my-models.json',
+    online: null,
+    status: 'own',
+  },
+];
+
+const externalCatalogStatus = (state) => {
+  const catalog = state.externalCatalog;
+  const files = catalog.files
+    .filter((file) => catalog.checkedAt !== null || !file.onlineOnly)
+    .map((file) => {
+      const found = catalog.checkedAt !== null ? file.online : null;
+      const status = found?.status ?? file.status;
+      const updateAvailable = status === 'update_available' || status === 'modified_update_available';
+
+      return {
+        errors: file.errors,
+        kind: file.kind,
+        local_revision: file.local_revision,
+        name: file.name,
+        online_revision: found?.revision ?? null,
+        update_source: updateAvailable
+          ? found?.status === status
+            ? 'online'
+            : (file.source ?? null)
+          : status === 'new'
+            ? 'online'
+            : null,
+        required_version: found?.required_version ?? null,
+        status,
+        update_available: updateAvailable,
+      };
+    });
+
+  return {
+    files,
+    folder_error: EXTERNAL_FOLDER_ERROR,
+    models: [],
+    online_attempted_at: catalog.checkedAt,
+    online_checked_at: catalog.checkedAt,
+    online_error: null,
+  };
+};
+
+/** The file after a successful write: official, current, at the online revision when a check found one. */
+const settleExternalCatalogFile = (file) => {
+  file.local_revision = file.online?.revision ?? file.bundledRevision ?? file.local_revision ?? 1;
+  Object.assign(file, { kind: 'official', onlineOnly: false, online: null, source: null, status: 'current' });
 };
 
 const removeExternalModelsForProvider = (state, providerId) => {
@@ -449,6 +663,7 @@ const createState = (profile, clock) => {
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
     // Dismiss the What's New notes so journeys start on the requested page.
     clientState: new Map([['webv2:workbench-settings', JSON.stringify({ whatsNewSeenVersion: MOCK_APP_VERSION })]]),
+    externalCatalog: { checkedAt: null, files: createExternalCatalogFiles() },
     externalProviders: createExternalProviderConfigs(fixture.models),
     images: new Map(fixture.images.map((image) => [image.image_name, clone(image)])),
     /** The generation metadata `GET /images/i/{name}/metadata` serves per image name; only `POST /__image-metadata` seeds entries. */
@@ -1714,7 +1929,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(404, { detail: `Unknown external provider '${providerId}'` });
         }
         if (method === 'DELETE') {
-          Object.assign(config, { api_key_configured: false, base_url: null });
+          Object.assign(config, { api_key_configured: false, base_url: null, base_url_error: null });
           removeExternalModelsForProvider(state, providerId);
           return json(200, clone(config));
         }
@@ -1726,8 +1941,16 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         if (apiKey === null && baseUrl === null) {
           return json(400, { detail: 'No external provider config fields provided' });
         }
+        if (apiKey !== null && !config.requires_api_key) {
+          return json(400, { detail: `Provider '${providerId}' needs no API key` });
+        }
+        const baseUrlProblem = baseUrl ? externalBaseUrlProblem(baseUrl) : null;
+        if (baseUrlProblem) {
+          return json(400, { detail: baseUrlProblem });
+        }
         if (baseUrl !== null) {
           config.base_url = baseUrl || null;
+          config.base_url_error = null;
         }
         if (apiKey !== null) {
           config.api_key_configured = apiKey !== '';
@@ -1737,6 +1960,101 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
 
         return json(200, clone(config));
+      }
+
+      if (method === 'GET' && path === '/api/v1/app/external_models/catalog') {
+        return json(200, externalCatalogStatus(state));
+      }
+
+      if (method === 'POST' && path === '/api/v1/app/external_models/catalog/check') {
+        state.externalCatalog.checkedAt = timestamp(state);
+        return json(200, externalCatalogStatus(state));
+      }
+
+      if (method === 'POST' && path === '/api/v1/app/external_models/catalog/update') {
+        const catalog = state.externalCatalog;
+
+        const requested = await readJsonBody(request);
+        const overwrite = new Set(requested.overwrite_modified ?? []);
+        const current = externalCatalogStatus(state).files;
+        const names =
+          requested.files ?? current.filter((file) => file.status === 'update_available').map((file) => file.name);
+        const targets = names.map((name) => catalog.files.find((candidate) => candidate.name === name));
+
+        // Only files whose newer revision ships with Invoke can update without an online check.
+        if (catalog.checkedAt === null && targets.some((file) => !file || file.source !== 'bundled')) {
+          return json(409, { detail: 'Check the online catalog before updating.' });
+        }
+        const results = names.map((name, index) => {
+          const file = targets[index];
+          const status = current.find((candidate) => candidate.name === name)?.status;
+
+          if (file?.source === 'bundled' && (catalog.checkedAt === null || !file.online)) {
+            if (status === 'modified_update_available' && !overwrite.has(name)) {
+              return { message: 'edited locally; overwrite it to replace your changes', name, outcome: 'skipped' };
+            }
+            settleExternalCatalogFile(file);
+            return { message: `revision ${file.local_revision}, shipped with Invoke`, name, outcome: 'updated' };
+          }
+          if (!file || !file.online || file.online.status === 'removed_online') {
+            return { message: 'The online catalog does not list this file.', name, outcome: 'failed' };
+          }
+          if (status === 'needs_newer_invoke') {
+            return { message: 'needs a newer Invoke', name, outcome: 'skipped' };
+          }
+          if (status === 'modified_update_available' && !overwrite.has(name)) {
+            return { message: 'edited locally; overwrite it to replace your changes', name, outcome: 'skipped' };
+          }
+          if (status === 'current') {
+            return { message: 'already up to date', name, outcome: 'skipped' };
+          }
+          const outcome = status === 'new' || status === 'removed' ? 'added' : 'updated';
+
+          settleExternalCatalogFile(file);
+          return { message: '', name, outcome };
+        });
+
+        return json(200, { results, status: externalCatalogStatus(state) });
+      }
+
+      const externalCatalogRemoveMatch = /^\/api\/v1\/app\/external_models\/catalog\/files\/([^/]+)\/remove$/.exec(
+        path
+      );
+      if (method === 'POST' && externalCatalogRemoveMatch) {
+        const fileName = decodeURIComponent(externalCatalogRemoveMatch[1]);
+        const catalog = state.externalCatalog;
+        const file = catalog.files.find((candidate) => candidate.name === fileName);
+
+        if (catalog.checkedAt === null) {
+          return json(409, { detail: 'Check the online catalog before removing files.' });
+        }
+        if (!file || file.online?.status !== 'removed_online') {
+          return json(404, { detail: `'${fileName}' is not a file the online catalog dropped.` });
+        }
+        if (file.kind === 'official_modified') {
+          Object.assign(file, { kind: 'user', online: null, status: 'own' });
+        } else {
+          catalog.files = catalog.files.filter((candidate) => candidate !== file);
+        }
+        return json(200, externalCatalogStatus(state));
+      }
+
+      const externalCatalogRestoreMatch = /^\/api\/v1\/app\/external_models\/catalog\/files\/([^/]+)\/restore$/.exec(
+        path
+      );
+      if (method === 'POST' && externalCatalogRestoreMatch) {
+        const fileName = decodeURIComponent(externalCatalogRestoreMatch[1]);
+        const file = state.externalCatalog.files.find((candidate) => candidate.name === fileName);
+
+        if (!file || file.kind === 'user' || file.shipped === false) {
+          return json(404, { detail: `Invoke ships no external models file '${fileName}'` });
+        }
+        Object.assign(file, { kind: 'official', status: 'current' });
+        file.local_revision ??= 1;
+        if (file.online?.status === 'modified_update_available') {
+          file.online.status = 'update_available';
+        }
+        return json(200, externalCatalogStatus(state));
       }
 
       if (path === '/api/v1/projects/' || path === '/api/v1/projects') {

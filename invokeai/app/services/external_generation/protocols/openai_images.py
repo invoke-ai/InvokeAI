@@ -1,48 +1,46 @@
 from __future__ import annotations
 
 import io
+from typing import Literal
 
-import requests
 from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 
 
-class OpenAIProvider(ExternalProvider):
-    provider_id = "openai"
+class OpenAIImagesProfile(ExternalProtocolProfile):
+    """`gpt_image` models take `output_format`; `dall_e` models take `response_format`. A model without a profile is treated as `dall_e`."""
 
-    _GPT_IMAGE_MODELS = {"gpt-image-1", "gpt-image-1.5", "gpt-image-1-mini", "gpt-image-2"}
-    _DEFAULT_TIMEOUT = 120
-    _MODEL_TIMEOUTS: dict[str, int] = {"gpt-image-2": 300}
+    api_family: Literal["gpt_image", "dall_e"] = "dall_e"
+    timeout_seconds: int = 120
 
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_openai_api_key)
+
+class OpenAIImagesProtocol(ExternalProtocol):
+    protocol_id = "openai_images"
+    Profile = OpenAIImagesProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_openai_api_key
-        if not api_key:
-            raise ExternalProviderRequestError("OpenAI API key is not configured")
+        self._ensure_configured("OpenAI")
 
+        profile = self._profile(request)
         model_id = request.model.provider_model_id
-        is_gpt_image = model_id in self._GPT_IMAGE_MODELS
-        timeout = self._MODEL_TIMEOUTS.get(model_id, self._DEFAULT_TIMEOUT)
+        is_gpt_image = profile.api_family == "gpt_image"
+        timeout = profile.timeout_seconds
         size = f"{request.width}x{request.height}"
-        base_url = (self._app_config.external_openai_base_url or "https://api.openai.com").rstrip("/")
-        headers = {"Authorization": f"Bearer {api_key}"}
+        base_url = self._base_url()
 
         use_edits_endpoint = request.mode != "txt2img" or bool(request.reference_images)
-
-        opts = request.provider_options or {}
 
         if not use_edits_endpoint:
             payload: dict[str, object] = {
@@ -56,17 +54,9 @@ class OpenAIProvider(ExternalProvider):
                 payload["output_format"] = "png"
             else:
                 payload["response_format"] = "b64_json"
-            if is_gpt_image:
-                if opts.get("quality") and opts["quality"] != "auto":
-                    payload["quality"] = opts["quality"]
-                if opts.get("background") and opts["background"] != "auto":
-                    payload["background"] = opts["background"]
-            response = requests.post(
-                f"{base_url}/v1/images/generations",
-                headers=headers,
-                json=payload,
-                timeout=timeout,
-            )
+            write_request_options(payload, request.declared_options, request.provider_options)
+            url = f"{base_url}/v1/images/generations"
+            response = self._post(url, json=payload, timeout=timeout)
         else:
             images: list[PILImageType] = []
             if request.init_image is not None:
@@ -101,20 +91,9 @@ class OpenAIProvider(ExternalProvider):
                 data["output_format"] = "png"
             else:
                 data["response_format"] = "b64_json"
-            if is_gpt_image:
-                if opts.get("quality") and opts["quality"] != "auto":
-                    data["quality"] = opts["quality"]
-                if opts.get("background") and opts["background"] != "auto":
-                    data["background"] = opts["background"]
-                if opts.get("input_fidelity"):
-                    data["input_fidelity"] = opts["input_fidelity"]
-            response = requests.post(
-                f"{base_url}/v1/images/edits",
-                headers=headers,
-                data=data,
-                files=files,
-                timeout=timeout,
-            )
+            write_request_options(data, request.declared_options, request.provider_options, form=True)
+            url = f"{base_url}/v1/images/edits"
+            response = self._post(url, data=data, files=files, timeout=timeout)
 
         if not response.ok:
             if response.status_code == 429:

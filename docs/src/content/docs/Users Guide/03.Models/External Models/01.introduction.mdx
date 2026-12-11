@@ -15,26 +15,155 @@ External models appear in the model picker alongside locally installed models. G
 - [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
 - [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
 - [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
-- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max / Edit Max, Wan 2.6 T2I
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max, Wan 2.6 T2I
 
 ## Configuring API Keys
 
-External provider credentials are stored in a dedicated `api_keys.yaml` file alongside `invokeai.yaml` in your Invoke root directory.
+An administrator can enter a provider's key in the Model Manager (**API Keys**). Keys are stored in a dedicated `api_keys.yaml` file alongside `invokeai.yaml` in your Invoke root directory, which you can also edit by hand:
 
 ```yaml
 # api_keys.yaml
-external_gemini_api_key: "your-gemini-api-key"
-external_openai_api_key: "your-openai-api-key"
-
-# Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
-external_gemini_base_url: "https://generativelanguage.googleapis.com"
-external_openai_base_url: "https://api.openai.com"
+external_providers:
+  gemini:
+    api_key: "your-gemini-api-key"
+  openai:
+    api_key: "your-openai-api-key"
+    # Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
+    base_url: "https://api.openai.com"
 ```
 
-Restart Invoke after editing `api_keys.yaml` so the new values are picked up.
+There is one entry per provider, named by the provider's ID. This works for every provider in the catalog, including ones you add yourself.
+
+You can also set keys in the environment. Use the provider's ID (any case) between the double underscores:
+
+```bash
+INVOKEAI_EXTERNAL_PROVIDERS__GEMINI__API_KEY="your-gemini-api-key"
+INVOKEAI_EXTERNAL_PROVIDERS__OPENAI__BASE_URL="https://api.openai.com"
+```
+
+Where the same setting is given more than once, the first of these wins:
+
+1. The environment variable `INVOKEAI_EXTERNAL_PROVIDERS__<ID>__API_KEY` (or `__BASE_URL`).
+2. The earlier environment variable `INVOKEAI_EXTERNAL_<ID>_API_KEY` (or `_BASE_URL`).
+3. `external_providers` in `api_keys.yaml`.
+4. The earlier top-level fields `external_<id>_api_key` and `external_<id>_base_url` in `api_keys.yaml`.
+5. The same fields in `invokeai.yaml`.
+
+The earlier fields keep working. The first time an administrator saves or clears a key in the app, Invoke rewrites `api_keys.yaml` in the format above, moves the earlier fields of both files into it, and removes them from `invokeai.yaml`. A value that comes from the environment is never written to the file.
+
+Restart Invoke after editing `api_keys.yaml` by hand so the new values are picked up.
+
+A base URL must be an absolute `https://` URL without a query, fragment, user name or password. `http://` is accepted only for servers on your own machine or network: `localhost` and other loopback addresses, private and link-local addresses (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `169.254.x`, `fc00::/7`, `fe80::/10`), names without a dot, and names ending in `.lan`, `.local`, `.internal` or `.home.arpa`. Anything on the public internet needs `https://`. The app shows the reason when it refuses a base URL. A base URL that is already stored (from an earlier release, the environment or a hand-edited file) and breaks the rule is logged at startup, shown on the provider's key card, and refused when a request would use it.
+
+A provider's key is only ever sent to the origin (scheme, host and port) of its base URL. If a provider's response points to a result or status URL on another host, Invoke fetches it without the key.
+
+A provider whose file says `"auth": "none"` needs no key. It counts as configured as it is, and its models are added automatically.
+
+A key stored for a provider whose file is gone (deleted or broken) has no key card in the app. To clear it, remove its entry from `api_keys.yaml` by hand.
+
+!!! warning "Going back to Invoke 7.0"
+    Keys saved with this version are written in the new format, which Invoke 7.0 does not read. After a downgrade to 7.0, enter your keys again. If you then save a key in 7.0, it rewrites `api_keys.yaml` in the old format, and the new entries are gone.
 
 !!! warning "Keep your keys private"
     `api_keys.yaml` contains secrets. Do not commit it to version control and do not share it with other users of your machine.
+
+## The External Models Folder
+
+The providers and their models are described by JSON files in the `external_models` folder of your Invoke root directory. Invoke ships one file per provider and keeps them current:
+
+- A file you never touched is updated when a newer Invoke ships a newer version of it, or when you apply an update from the [online catalog](#updates-from-the-online-catalog). Every official file carries a `revision`, and only a higher revision replaces it, so a file updated online is never taken back by an older shipped one.
+- A file you edited is left alone. The Model Manager shows it, with the option **Overwrite with update**, when an update is available; **Overwrite with update** replaces it with the newer file. An edited file is listed as **Modified**, and **Restore** brings back the newest version. It keeps its official rank: your own files can still override its models.
+- A file you deleted stays deleted. The Model Manager lists it as removed, and **Restore** brings it back.
+- A file that a newer Invoke no longer ships is removed if you never touched it. If you edited it, it stays as one of your own files.
+
+Invoke records which files it wrote, with their revisions, in `.invoke-manifest.json` in the same folder, and the last result of an online check in `.invoke-online-index.json`. Leave both alone. If the manifest is lost, files that match the shipped ones count as unchanged and any other file counts as modified, so nothing you edited is overwritten. Official files you had deleted come back, because without the manifest Invoke cannot tell a deletion from a file that was never copied.
+
+The **External models catalog** section of **API Keys** lists every file with its status and, for a file with problems, the place in the JSON and the reason. A broken file or model never stops the others from loading. Changes you make in the folder by hand take effect the next time Invoke starts; **Restore** and **Overwrite with update** take effect at once. If Invoke cannot write to the folder, the official files that are missing from it load from the shipped copy, read-only, and the Model Manager says so.
+
+### Updates from the online catalog
+
+Between Invoke releases, new models and fixes reach you through the online catalog, a public repository of the same provider files (`invoke-ai/external-models`). Invoke never contacts it on its own unless you ask: in the Model Manager, open **API Keys** and press **Check for updates** in the **External models catalog** section. The check reads the catalog's index only and changes nothing. Its result is kept, so the list still shows the available updates after a restart. To check in the background each time Invoke starts, set `external_models_check_on_startup: true` in `invokeai.yaml`; that also only checks.
+
+Each file in the list has a status:
+
+| Status | Meaning | Actions |
+| --- | --- | --- |
+| Current | Nothing newer exists. | none |
+| Update available | An untouched official file has a newer revision. | **Update** |
+| Modified | You edited an official file; nothing newer exists. | **Restore** to go back to the newest official version, from this Invoke release or the online catalog |
+| Modified, update available | You edited it, and a newer revision exists. | **Overwrite with update** replaces your edits |
+| Needs a newer Invoke | The online file uses a format or features of a newer Invoke, and the list shows the version. | none; update Invoke |
+| New | The catalog has a file you do not have, for example a new provider. | **Add** |
+| Removed | You deleted an official file. | **Restore** |
+| No longer online | A file that came from the catalog, which the catalog no longer lists. | **Remove** |
+| Broken | The file has load errors. | **Overwrite with update** or **Restore**; either replaces it with the newest shipped or online version, even at the same revision |
+| Own file | One of your own files. | none; Invoke never changes it |
+
+An update can come with a newer Invoke, which ships a newer version of the file (it needs no online check), or from the online catalog; the badge in the list shows which. When both have one, the higher revision wins, and the shipped file when they are equal.
+
+**Update all** applies every untouched official file that has an update. It does not add new files and does not touch files you edited; add and overwrite files one by one. Before a file is written, Invoke downloads it, checks it against the SHA-256 in the index, and loads it once on its own with the same rules as the folder, so a file that does not validate never reaches the folder. An invalid file is reported and the others are still applied. Each file is written whole or not at all. After an update the catalog reloads at once, and models of providers that have a key are installed as at startup, except the ones you deleted on purpose.
+
+**Remove** deletes the file but leaves the rest alone: models you installed from that provider stay in the library and show **Definition missing**, and a key stored for it stays in `api_keys.yaml`. An edited file stays as one of your own files.
+
+Rules the online catalog cannot change:
+
+- A file keeps the provider it defines. A file named `gemini.json` that suddenly defines another provider is refused.
+- A new file cannot take the ID of a provider Invoke ships, one added earlier, or one of your own files defines.
+- A file whose revision is not higher than yours is only applied when you restore it or overwrite it yourself.
+
+Invoke reads the catalog from `external_models_catalog_url` (default `https://raw.githubusercontent.com/invoke-ai/external-models/main/`). It must be an `https://` URL, or `http://` for `localhost`. The requests carry no keys or credentials, and a redirect to another host is refused.
+
+### Adding your own models and providers
+
+Every other `*.json` file in the folder is yours; Invoke never writes to it. Name your additions after the provider, for example `gemini-mine.json`, so they are easy to find. A file with only models for a provider that another file defines names that provider once at the top:
+
+```json
+{
+  "schema_version": 1,
+  "provider_id": "gemini",
+  "models": [
+    {
+      "provider_model_id": "gemini-4-flash-image",
+      "name": "Gemini 4 Flash Image",
+      "description": "A model Invoke does not list yet.",
+      "capabilities": { "modes": ["txt2img"], "supports_seed": true },
+      "options": "gemini_image"
+    }
+  ]
+}
+```
+
+A file can also define a whole provider, for example a local OpenAI-compatible server that needs no key:
+
+```json
+{
+  "schema_version": 1,
+  "provider": {
+    "id": "my-server",
+    "name": "My server",
+    "protocol": "openai_images",
+    "base_url": "http://localhost:8080",
+    "auth": "none"
+  },
+  "models": []
+}
+```
+
+[Adding an external provider](/contributing/external-providers/) describes every field. These rules apply to files in the folder:
+
+- If one of your models has the same provider and model ID as an official one, yours replaces it, and the model shows **Overridden by** your file.
+- If two of your files define the same model, neither loads, and both files show the error. If both were meant to replace an official model, the official one stays in place.
+- If two files define the same provider, the one Invoke ships keeps it, and the other file shows an error naming both. Of two of your files, the first by file name keeps it. Provider IDs that differ only in case, `-` or `_` (such as `my-llm` and `my_llm`) count as the same provider, because they share one key.
+- The IDs of the providers Invoke ships (such as `gemini`) are reserved for the official files, whatever state those files are in: a file of yours that defines one gets an error, so a stored key can never be sent to a provider you did not enter it for. To change a shipped provider, edit its official file; a file of your own cannot redefine it. The key stored for a shipped provider goes to whatever base URL its official file (for example `gemini.json`) sets, so only edit or replace that file with content you trust.
+- A model for a provider no file defines shows an error, and the rest of the file loads.
+
+### Models that lose their definition
+
+An installed external model is matched to its entry in the folder by its provider ID and model ID. If no entry defines it any more (you deleted the file, or the entry has an error), the model stays in the library but is marked **Definition missing**. It is locked: it is not offered when you generate, and a run that reaches it fails with a clear error before anything is sent to the provider. Restoring the file or fixing the entry unlocks it. A model that needs a newer Invoke is locked the same way.
+
+### Deleted models stay deleted
+
+Invoke adds the models of every provider with a key at startup and whenever you save a key. A model you delete is remembered, so it does not come back. To get it back, install it again from the starter models. Clearing a provider's key removes its models without remembering them, so they return when you set the key again.
 
 ## Installing External Models
 

@@ -1265,6 +1265,39 @@
       "required": false,
       "type": "typing.Optional[str]",
       "validation": {}
+    },
+    {
+      "category": "EXTERNAL PROVIDERS",
+      "default": {},
+      "description": "Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.",
+      "env_var": "INVOKEAI_EXTERNAL_PROVIDERS",
+      "literal_values": [],
+      "name": "external_providers",
+      "required": false,
+      "type": "dict[str, invokeai.app.services.config.external_api_keys.ExternalProviderCredentials]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL PROVIDERS",
+      "default": "https://raw.githubusercontent.com/invoke-ai/external-models/main/",
+      "description": "Base URL of the online catalog of external models (an `index.json` and a `providers/` folder). `https://`, or `http://` for localhost.",
+      "env_var": "INVOKEAI_EXTERNAL_MODELS_CATALOG_URL",
+      "literal_values": [],
+      "name": "external_models_catalog_url",
+      "required": false,
+      "type": "<class 'str'>",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL PROVIDERS",
+      "default": false,
+      "description": "Check the online catalog for updates in the background when Invoke starts. Updates are only applied when an administrator asks for them.",
+      "env_var": "INVOKEAI_EXTERNAL_MODELS_CHECK_ON_STARTUP",
+      "literal_values": [],
+      "name": "external_models_check_on_startup",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
     }
   ]
 }

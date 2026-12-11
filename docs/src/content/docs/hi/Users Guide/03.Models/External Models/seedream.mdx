@@ -16,16 +16,17 @@ Invoke BytePlus Ark API के ज़रिए BytePlus के **Seedream** इ�
 
 ## कॉन्फ़िगरेशन
 
-अपनी key को अपनी Invoke root डायरेक्टरी में `api_keys.yaml` में जोड़ें:
+अपनी कुंजी मॉडल मैनेजर में **API कुंजियाँ** के अंतर्गत दर्ज करें, या उसे अपनी Invoke रूट डायरेक्टरी की `api_keys.yaml` में जोड़ें:
 
 ```yaml
-external_seedream_api_key: "your-seedream-api-key"
-
-# Optional — change only if you need a different regional endpoint
-external_seedream_base_url: "https://ark.ap-southeast.bytepluses.com"
+external_providers:
+  seedream:
+    api_key: "your-seedream-api-key"
+    # Optional — change only if you need a different regional endpoint
+    base_url: "https://ark.ap-southeast.bytepluses.com"
 ```
 
-बदलाव लागू करने के लिए Invoke को रीस्टार्ट करें।
+फ़ाइल को हाथ से संपादित करने के बाद Invoke को रीस्टार्ट करें। [बाहरी मॉडल का उपयोग](/users-guide/models/external-models/introduction/) में एनवायरनमेंट वेरिएबल और सेटिंग्स लागू होने का क्रम बताया गया है।
 
 ## उपलब्ध Models
 

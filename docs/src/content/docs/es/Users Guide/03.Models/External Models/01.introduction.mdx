@@ -15,26 +15,155 @@ Los modelos externos aparecen en el selector de modelos junto a los modelos inst
 - [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
 - [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
 - [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
-- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max / Edit Max, Wan 2.6 T2I
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max, Wan 2.6 T2I
 
-## Configuración de las claves de API
+## Configurar las claves de API
 
-Las credenciales de los proveedores externos se guardan en un archivo `api_keys.yaml` dedicado, junto a `invokeai.yaml` en tu directorio raíz de Invoke.
+Un administrador puede introducir la clave de un proveedor en el Gestor de modelos (**Claves de API**). Las claves se guardan en un archivo `api_keys.yaml` propio, junto a `invokeai.yaml`, en el directorio raíz de Invoke; también puede editarlo a mano:
 
 ```yaml
 # api_keys.yaml
-external_gemini_api_key: "your-gemini-api-key"
-external_openai_api_key: "your-openai-api-key"
-
-# Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
-external_gemini_base_url: "https://generativelanguage.googleapis.com"
-external_openai_base_url: "https://api.openai.com"
+external_providers:
+  gemini:
+    api_key: "your-gemini-api-key"
+  openai:
+    api_key: "your-openai-api-key"
+    # Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
+    base_url: "https://api.openai.com"
 ```
 
-Reinicia Invoke después de editar `api_keys.yaml` para que se apliquen los nuevos valores.
+Hay una entrada por proveedor, con el ID del proveedor como nombre. Esto funciona para todos los proveedores del catálogo, también para los que añada usted mismo.
 
-!!! warning "Mantén tus claves en privado"
-    `api_keys.yaml` contiene secretos. No lo subas al control de versiones ni lo compartas con otros usuarios de tu equipo.
+También puede definir las claves en el entorno. Use el ID del proveedor (en mayúsculas o minúsculas) entre los guiones bajos dobles:
+
+```bash
+INVOKEAI_EXTERNAL_PROVIDERS__GEMINI__API_KEY="your-gemini-api-key"
+INVOKEAI_EXTERNAL_PROVIDERS__OPENAI__BASE_URL="https://api.openai.com"
+```
+
+Si el mismo ajuste se indica más de una vez, gana la primera de estas fuentes:
+
+1. La variable de entorno `INVOKEAI_EXTERNAL_PROVIDERS__<ID>__API_KEY` (o `__BASE_URL`).
+2. La variable de entorno anterior `INVOKEAI_EXTERNAL_<ID>_API_KEY` (o `_BASE_URL`).
+3. `external_providers` en `api_keys.yaml`.
+4. Los campos anteriores `external_<id>_api_key` y `external_<id>_base_url` del nivel superior de `api_keys.yaml`.
+5. Los mismos campos en `invokeai.yaml`.
+
+Los campos anteriores siguen funcionando. La primera vez que un administrador guarda o borra una clave en la aplicación, Invoke reescribe `api_keys.yaml` con el formato de arriba, traslada a él los campos anteriores de ambos archivos y los elimina de `invokeai.yaml`. Un valor que procede del entorno nunca se escribe en el archivo.
+
+Reinicie Invoke después de editar `api_keys.yaml` a mano para que se apliquen los nuevos valores.
+
+Una URL base debe ser una URL `https://` absoluta, sin consulta, fragmento, nombre de usuario ni contraseña. `http://` solo se acepta para servidores de su propia máquina o red: `localhost` y otras direcciones de bucle local, direcciones privadas y de enlace local (`10.x`, `172.16.x` a `172.31.x`, `192.168.x`, `169.254.x`, `fc00::/7`, `fe80::/10`), nombres sin punto y nombres que terminan en `.lan`, `.local`, `.internal` o `.home.arpa`. Todo lo que esté en Internet público necesita `https://`. La aplicación indica el motivo cuando rechaza una URL base. Una URL base ya guardada (de una versión anterior, del entorno o de un archivo editado a mano) que incumple la regla se registra al iniciar, se muestra en la tarjeta de clave del proveedor y se rechaza cuando una solicitud iría a usarla.
+
+La clave de un proveedor solo se envía al origen (esquema, host y puerto) de su URL base. Si la respuesta de un proveedor apunta a una URL de resultado o de estado en otro host, Invoke la solicita sin la clave.
+
+Un proveedor cuyo archivo indica `"auth": "none"` no necesita clave. Cuenta como configurado tal cual, y sus modelos se añaden automáticamente.
+
+Una clave guardada para un proveedor cuyo archivo ya no existe (borrado o defectuoso) no tiene tarjeta de clave en la aplicación. Para borrarla, elimine su entrada de `api_keys.yaml` a mano.
+
+!!! warning "Volver a Invoke 7.0"
+    Las claves guardadas con esta versión están en el formato nuevo, que Invoke 7.0 no lee. Tras volver a la 7.0, introduzca sus claves de nuevo. Si entonces guarda una clave en la 7.0, esta reescribe `api_keys.yaml` con el formato antiguo y las entradas nuevas desaparecen.
+
+!!! warning "Mantenga sus claves en privado"
+    `api_keys.yaml` contiene secretos. No lo suba al control de versiones ni lo comparta con otros usuarios de su equipo.
+
+## La carpeta de modelos externos
+
+Los proveedores y sus modelos se describen en archivos JSON de la carpeta `external_models` del directorio raíz de Invoke. Invoke incluye un archivo por proveedor y los mantiene al día:
+
+- Un archivo que nunca ha tocado se actualiza cuando un Invoke más reciente incluye una versión más nueva, o cuando aplica una actualización del [catálogo en línea](#updates-from-the-online-catalog). Cada archivo oficial lleva una `revision`, y solo una revisión superior lo sustituye, así que un archivo actualizado en línea nunca es revertido por uno incluido más antiguo.
+- Un archivo que ha editado se deja como está. El Gestor de modelos lo muestra, con la opción **Sobrescribir con la actualización**, cuando hay una actualización disponible; **Sobrescribir con la actualización** lo sustituye por el archivo más nuevo. Un archivo editado aparece como **Modificado**, y **Restaurar** recupera la versión más reciente. Conserva su rango oficial: sus propios archivos pueden seguir sobrescribiendo sus modelos.
+- Un archivo que ha borrado sigue borrado. El Gestor de modelos lo muestra como eliminado, y **Restaurar** lo recupera.
+- Un archivo que un Invoke más reciente ya no incluye se elimina si nunca lo tocó. Si lo editó, se conserva como uno de sus archivos propios.
+
+Invoke anota qué archivos ha escrito, con sus revisiones, en `.invoke-manifest.json`, en la misma carpeta, y el último resultado de una comprobación en línea en `.invoke-online-index.json`. No toque ninguno de los dos. Si se pierde el manifiesto, los archivos que coinciden con los incluidos cuentan como sin cambios y cualquier otro cuenta como modificado, de modo que no se sobrescribe nada de lo que editó. Los archivos oficiales que había borrado vuelven, porque sin el manifiesto Invoke no puede distinguir un borrado de un archivo que nunca se copió.
+
+La sección **Catálogo de modelos externos** de **Claves de API** lista cada archivo con su estado y, si tiene problemas, el lugar en el JSON y el motivo. Un archivo o un modelo defectuoso nunca impide que se carguen los demás. Los cambios que haga a mano en la carpeta surten efecto en el siguiente inicio de Invoke; **Restaurar** y **Sobrescribir con la actualización** surten efecto de inmediato. Si Invoke no puede escribir en la carpeta, los archivos oficiales que faltan en ella se cargan de la copia incluida, en solo lectura, y el Gestor de modelos lo indica.
+
+### Actualizaciones del catálogo en línea
+
+Entre versiones de Invoke, los modelos nuevos y las correcciones le llegan a través del catálogo en línea, un repositorio público con los mismos archivos de proveedor (`invoke-ai/external-models`). Invoke nunca lo contacta por su cuenta, solo cuando usted lo pide: en el Gestor de modelos, abra **Claves de API** y pulse **Buscar actualizaciones** en la sección **Catálogo de modelos externos**. La comprobación solo lee el índice del catálogo y no cambia nada. Su resultado se conserva, de modo que la lista sigue mostrando las actualizaciones disponibles tras reiniciar. Para comprobarlo en segundo plano cada vez que Invoke arranca, establezca `external_models_check_on_startup: true` en `invokeai.yaml`; eso también solo comprueba.
+
+Cada archivo de la lista tiene un estado:
+
+| Estado | Significado | Acciones |
+| --- | --- | --- |
+| Actual | No hay nada más nuevo. | ninguna |
+| Actualización disponible | Un archivo oficial sin cambios tiene una revisión más nueva. | **Actualizar** |
+| Modificado | Ha editado un archivo oficial; no hay nada más nuevo. | **Restaurar** para volver a la versión oficial más reciente, de esta versión de Invoke o del catálogo en línea |
+| Modificado, actualización disponible | Lo ha editado y existe una revisión más nueva. | **Sobrescribir con la actualización** sustituye sus cambios |
+| Requiere un Invoke más reciente | El archivo en línea usa un formato o funciones de un Invoke más reciente; la lista indica la versión. | ninguna; actualice Invoke |
+| Nuevo | El catálogo tiene un archivo que usted no tiene, por ejemplo un proveedor nuevo. | **Añadir** |
+| Eliminado | Ha borrado un archivo oficial. | **Restaurar** |
+| Ya no está en línea | Un archivo que vino del catálogo y que este ya no lista. | **Quitar** |
+| Defectuoso | El archivo tiene errores de carga. | **Sobrescribir con la actualización** o **Restaurar**; ambas lo sustituyen por la versión incluida o en línea más reciente, incluso con la misma revisión |
+| Archivo propio | Uno de sus propios archivos. | ninguna; Invoke nunca lo cambia |
+
+Una actualización puede venir con un Invoke más reciente, que incluye una versión más nueva del archivo (no necesita comprobación en línea), o del catálogo en línea; la insignia de la lista indica de dónde. Si ambos tienen una, gana la revisión más alta, y el archivo incluido si son iguales.
+
+**Actualizar todo** aplica cada archivo oficial sin cambios que tenga una actualización. No añade archivos nuevos ni toca los que ha editado; añada y sobrescriba esos archivos uno a uno. Antes de escribir un archivo, Invoke lo descarga, lo comprueba con el SHA-256 del índice y lo carga una vez por separado con las mismas reglas que la carpeta, de modo que un archivo que no valida nunca llega a la carpeta. Un archivo no válido se notifica y los demás se aplican igualmente. Cada archivo se escribe entero o no se escribe. Tras una actualización el catálogo se recarga de inmediato y los modelos de los proveedores con clave se instalan como al arrancar, salvo los que borró a propósito.
+
+**Quitar** borra el archivo y deja lo demás: los modelos que instaló de ese proveedor siguen en la biblioteca y muestran **Definición ausente**, y una clave guardada para él sigue en `api_keys.yaml`. Un archivo editado se conserva como uno de sus archivos propios.
+
+Reglas que el catálogo en línea no puede cambiar:
+
+- Un archivo conserva el proveedor que define. Un archivo llamado `gemini.json` que de pronto define otro proveedor se rechaza.
+- Un archivo nuevo no puede usar el ID de un proveedor que Invoke incluye, uno añadido antes o uno que defina un archivo propio suyo.
+- Un archivo cuya revisión no es superior a la suya solo se aplica si usted lo restaura o lo sobrescribe.
+
+Invoke lee el catálogo de `external_models_catalog_url` (por defecto `https://raw.githubusercontent.com/invoke-ai/external-models/main/`). Debe ser una URL `https://`, o `http://` para `localhost`. Las solicitudes no llevan claves ni credenciales, y se rechaza una redirección a otro host.
+
+### Añadir sus propios modelos y proveedores
+
+Cualquier otro archivo `*.json` de la carpeta es suyo; Invoke nunca escribe en él. Ponga a sus añadidos el nombre del proveedor, por ejemplo `gemini-mine.json`, para encontrarlos fácilmente. Un archivo con solo modelos para un proveedor que define otro archivo nombra a ese proveedor una vez al principio:
+
+```json
+{
+  "schema_version": 1,
+  "provider_id": "gemini",
+  "models": [
+    {
+      "provider_model_id": "gemini-4-flash-image",
+      "name": "Gemini 4 Flash Image",
+      "description": "A model Invoke does not list yet.",
+      "capabilities": { "modes": ["txt2img"], "supports_seed": true },
+      "options": "gemini_image"
+    }
+  ]
+}
+```
+
+Un archivo también puede definir un proveedor completo, por ejemplo un servidor local compatible con OpenAI que no necesita clave:
+
+```json
+{
+  "schema_version": 1,
+  "provider": {
+    "id": "my-server",
+    "name": "My server",
+    "protocol": "openai_images",
+    "base_url": "http://localhost:8080",
+    "auth": "none"
+  },
+  "models": []
+}
+```
+
+[Añadir un proveedor externo](/contributing/external-providers/) describe cada campo. Estas reglas se aplican a los archivos de la carpeta:
+
+- Si uno de sus modelos tiene el mismo ID de proveedor y de modelo que uno oficial, el suyo lo sustituye, y el modelo muestra **Sobrescrito por** su archivo.
+- Si dos de sus archivos definen el mismo modelo, no se carga ninguno y ambos archivos muestran el error. Si ambos pretendían sustituir un modelo oficial, el oficial se mantiene.
+- Si dos archivos definen el mismo proveedor, lo conserva el que incluye Invoke, y el otro archivo muestra un error que nombra a los dos. Entre dos archivos suyos, lo conserva el primero por nombre de archivo. Los ID de proveedor que solo se diferencian en mayúsculas, `-` o `_` (como `my-llm` y `my_llm`) cuentan como el mismo proveedor, porque comparten una clave.
+- Los ID de los proveedores que incluye Invoke (como `gemini`) están reservados para los archivos oficiales, sea cual sea su estado: un archivo suyo que defina uno recibe un error, de modo que una clave guardada nunca se envía a un proveedor para el que no la introdujo. Para cambiar un proveedor incluido, edite su archivo oficial; un archivo propio no puede redefinirlo. La clave guardada para un proveedor incluido va a la URL base que fije su archivo oficial (por ejemplo `gemini.json`), así que edite o sustituya ese archivo solo con contenido de confianza.
+- Un modelo de un proveedor que ningún archivo define muestra un error, y el resto del archivo se carga.
+
+### Modelos que pierden su definición
+
+Un modelo externo instalado se asocia a su entrada de la carpeta mediante su ID de proveedor y su ID de modelo. Si ya ninguna entrada lo define (borró el archivo o la entrada tiene un error), el modelo se queda en la biblioteca pero se marca como **Falta la definición**. Está bloqueado: no se ofrece al generar, y una ejecución que lo alcance falla con un error claro antes de enviar nada al proveedor. Restaurar el archivo o corregir la entrada lo desbloquea. Un modelo que necesita un Invoke más reciente se bloquea del mismo modo.
+
+### Los modelos borrados siguen borrados
+
+Invoke añade los modelos de cada proveedor con clave al iniciarse y cada vez que guarda una clave. Un modelo que borra queda anotado, así que no vuelve. Para recuperarlo, instálelo de nuevo desde los modelos iniciales. Al borrar la clave de un proveedor, sus modelos se eliminan sin anotarlos y vuelven cuando vuelve a definir la clave.
 
 ## Instalación de modelos externos
 

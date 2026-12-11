@@ -176,52 +176,36 @@ describe('normalizeGenerateSettings', () => {
     expect(normalized?.vaePrecision).toBe('fp32');
   });
 
-  it('keeps valid hosted-provider options and drops the rest back to provider defaults', () => {
-    const kept = normalizeGenerateSettings({
+  it('migrates the flat external option keys older documents stored, but never next to an option map', () => {
+    const flat = {
       ...legacyStoredValues,
       externalImageSize: '2K',
       geminiTemperature: 0.5,
-      geminiThinkingLevel: 'minimal',
       openaiBackground: 'opaque',
-      openaiInputFidelity: 'high',
-      openaiQuality: 'medium',
+      openaiQuality: 'high',
       seedreamOptimizePrompt: true,
-      seedreamWatermark: true,
-    });
+    };
 
-    expect(kept).toMatchObject({
+    expect(normalizeGenerateSettings(flat)).toMatchObject({
       externalImageSize: '2K',
-      geminiTemperature: 0.5,
-      geminiThinkingLevel: 'minimal',
-      openaiBackground: 'opaque',
-      openaiInputFidelity: 'high',
-      openaiQuality: 'medium',
-      seedreamOptimizePrompt: true,
-      seedreamWatermark: true,
+      externalOptions: { background: 'opaque', optimize_prompt: true, quality: 'high', temperature: 0.5 },
+    });
+    // A reset or model switch writes the map while the stored values still carry the legacy keys.
+    expect(normalizeGenerateSettings({ ...flat, externalOptions: {} })?.externalOptions).toEqual({});
+    expect(normalizeGenerateSettings({ ...flat, externalOptions: { quality: 'low' } })?.externalOptions).toEqual({
+      quality: 'low',
     });
 
     const dropped = normalizeGenerateSettings({
       ...legacyStoredValues,
       externalImageSize: '',
-      geminiTemperature: 2.5,
-      geminiThinkingLevel: 'max',
-      openaiBackground: 'clear',
-      openaiInputFidelity: 'medium',
-      openaiQuality: 'ultra',
-      seedreamOptimizePrompt: 'yes',
+      geminiTemperature: '0.5',
       seedreamWatermark: 1,
     });
 
-    expect(dropped).toMatchObject({
-      externalImageSize: null,
-      geminiTemperature: null,
-      geminiThinkingLevel: null,
-      openaiBackground: 'auto',
-      openaiInputFidelity: null,
-      openaiQuality: 'auto',
-      seedreamOptimizePrompt: false,
-      seedreamWatermark: false,
-    });
+    expect(dropped).toMatchObject({ externalImageSize: null });
+    expect(dropped?.externalOptions).toEqual({});
+    expect(dropped).not.toHaveProperty('openaiQuality');
   });
 
   it('bounds the model-family tuning fields and defaults the rest', () => {

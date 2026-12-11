@@ -16,3 +16,14 @@ def test_a_database_without_a_jwt_secret_is_reported(database: Database) -> None
 
     with pytest.raises(RuntimeError, match="JWT secret not found"):
         AppSettingsService(database).get_jwt_secret()
+
+
+def test_a_setting_is_stored_replaced_and_read_back(database: Database) -> None:
+    service = AppSettingsService(database)
+
+    assert service.get("some.key") is None
+    service.set("some.key", "one")
+    service.set("some.key", "two")
+
+    assert service.get("some.key") == "two"
+    assert len(service.get_jwt_secret()) == 64

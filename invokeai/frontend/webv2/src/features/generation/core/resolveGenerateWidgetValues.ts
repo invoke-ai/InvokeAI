@@ -1,4 +1,4 @@
-import { hasArchitectureCapabilities } from '@features/models/architectures';
+import { hasArchitectureCapabilities, isLockedExternalModel } from '@features/models/architectures';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 
 import type { GenerationModelCatalogItem } from './contracts';
@@ -11,6 +11,7 @@ import {
   getModelDefaultFills,
   isArchitectureDescribed,
   isGenerateModelSelectable,
+  isSupportedGenerateModel,
   pickFallbackGenerateModel,
 } from './baseGenerationPolicies';
 import { syncPromptTemplateWithCatalog } from './promptTemplates';
@@ -94,9 +95,15 @@ export const resolveGenerateWidgetValues = ({
   // picks another or it returns. Reinstalling gives it a new key but the same file hash, so it is found again by hash
   // (and its type, base and variant). Only values with no runnable choice (first run, an unknown family) take the
   // default.
+  // A stored hosted model that became locked stays chosen so the card shows it rather than swapping silently; the server refuses to run it with a clear error.
+  const resolvableModels = models
+    .filter(
+      (model) => isGenerateModelSelectable(model) || (isSupportedGenerateModel(model) && isLockedExternalModel(model))
+    )
+    .filter(isArchitectureDescribed);
   const chosenModel =
-    supportedModels.find((model) => model.key === normalizedSettings?.modelKey) ??
-    (storedModel ? supportedModels.find((model) => isSameModelFile(model, storedModel)) : undefined) ??
+    resolvableModels.find((model) => model.key === normalizedSettings?.modelKey) ??
+    (storedModel ? resolvableModels.find((model) => isSameModelFile(model, storedModel)) : undefined) ??
     (storedModel &&
     storedModel.key === normalizedSettings?.modelKey &&
     isGenerateModelSelectable(storedModel) &&

@@ -23,10 +23,10 @@ export const projectHasWidgetType = (project: WidgetHostProject, widgetTypeId: s
 };
 
 // Documents are immutable per identity; only an edited workflow is rescanned.
-const savedWorkflowCallScans = new WeakMap<object, boolean>();
+const hostedNodeTypeScans = new WeakMap<object, boolean>();
 
-const documentCallsSavedWorkflow = (document: { nodes: readonly unknown[] }): boolean => {
-  let calls = savedWorkflowCallScans.get(document);
+const documentHasHostedNode = (document: { nodes: readonly unknown[] }): boolean => {
+  let calls = hostedNodeTypeScans.get(document);
 
   if (calls === undefined) {
     calls = document.nodes.some((node) => {
@@ -35,18 +35,21 @@ const documentCallsSavedWorkflow = (document: { nodes: readonly unknown[] }): bo
       }
 
       const candidate = node as { type?: unknown; data?: { type?: unknown } };
-      return candidate.type === 'invocation' && candidate.data?.type === 'call_saved_workflow';
+      return (
+        candidate.type === 'invocation' &&
+        (candidate.data?.type === 'call_saved_workflow' || candidate.data?.type === 'external_image_generation')
+      );
     });
-    savedWorkflowCallScans.set(document, calls);
+    hostedNodeTypeScans.set(document, calls);
   }
 
   return calls;
 };
 
-/** Saved-workflow calls reconcile against live library records even while the editor is closed. */
+/** Saved-workflow calls and generic external nodes reconcile against live records even while the editor is closed. */
 export const projectNeedsWorkflowHost = (project: WidgetHostProject): boolean =>
   projectHasWidgetType(project, 'workflow') ||
-  (project.workflows?.entries.some((entry) => documentCallsSavedWorkflow(entry.document)) ?? false);
+  (project.workflows?.entries.some((entry) => documentHasHostedNode(entry.document)) ?? false);
 
 const WidgetHost = ({ widget }: { widget: ReturnType<typeof getWidgetHosts>[number] }) => {
   const Host = use(widget.host!.load());

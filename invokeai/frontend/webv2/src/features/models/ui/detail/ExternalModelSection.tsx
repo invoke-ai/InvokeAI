@@ -11,6 +11,7 @@ import {
   createListCollection,
   Grid,
   HStack,
+  Icon,
   Input,
   NumberInput,
   Spinner,
@@ -53,6 +54,7 @@ import { Button } from '@platform/ui/Button';
 import { Field, FieldLabel } from '@platform/ui/Field';
 import { Panel } from '@platform/ui/Panel';
 import { Select } from '@platform/ui/Select';
+import { InfoIcon, TriangleAlertIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -62,7 +64,7 @@ import { DraftConflictNotice, UnsavedChangesLabel } from './ModelDraftNotices';
 /**
  * Edits the hosted-provider record: which provider and model ID requests route to, the modes and inputs the model
  * advertises, its limits, and the size/count the provider is asked for by default. A record the starter catalog manages
- * stays read-only: the backend overlays the catalog entry matched by `source` on every response, so a changed route
+ * stays read-only: the backend overlays the catalog entry with the record's provider and model IDs on every response, so a changed route
  * would keep the original entry's capabilities. Unsaved values live in the model's retained draft;
  * `externalModelFields` owns the record mapping and validation.
  */
@@ -100,6 +102,51 @@ const DEFAULT_FIELDS: readonly { key: OptionalNumberKey; labelKey: string }[] = 
   { key: 'defaultHeight', labelKey: 'models.externalFields.defaultHeight' },
   { key: 'defaultNumImages', labelKey: 'models.externalFields.defaultNumImages' },
 ];
+
+/** Why the catalog does not define this record as the official file does, or not at all. */
+const ExternalDefinitionNotices = ({ model }: { model: ExternalModelSettingsModel }) => {
+  const { t } = useTranslation();
+  const notices: { isLock: boolean; text: string }[] = [];
+
+  if (model.overridden_by) {
+    notices.push({ isLock: false, text: t('models.externalLock.overriddenBy', { file: model.overridden_by }) });
+  }
+
+  if (model.definition_missing) {
+    notices.push({
+      isLock: true,
+      text: model.definition_error
+        ? t('models.externalLock.definitionMissingWithError', { error: model.definition_error })
+        : t('models.externalLock.definitionMissingDetail'),
+    });
+  }
+
+  if (model.locked_version) {
+    notices.push({
+      isLock: true,
+      text: t('models.externalLock.requiresVersionDetail', { version: model.locked_version }),
+    });
+  }
+
+  return notices.length === 0 ? null : (
+    <Stack gap="1" role="status">
+      {notices.map(({ isLock, text }) => (
+        <HStack key={text} align="start" gap="1.5">
+          <Icon
+            as={isLock ? TriangleAlertIcon : InfoIcon}
+            boxSize="3"
+            color={isLock ? 'fg.warning' : 'fg.muted'}
+            flexShrink={0}
+            mt="0.5"
+          />
+          <Text color="fg.muted" fontSize="xs">
+            {text}
+          </Text>
+        </HStack>
+      ))}
+    </Stack>
+  );
+};
 
 const ReadOnlyValue = ({ label, value }: { label: string; value: string }) => (
   <Stack gap="0.5">
@@ -325,6 +372,7 @@ export const ExternalModelSection = ({
         </HStack>
       </HStack>
       {hasModelDraftConflict(saved, draft) ? <DraftConflictNotice /> : null}
+      <ExternalDefinitionNotices model={model} />
       {starters === null ? (
         <Panel gap="2" p="2.5" tone="surface">
           {/* The status region stays mounted so a retry's "loading" is announced as a change; the alert mounts afresh
