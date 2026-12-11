@@ -123,6 +123,10 @@ Invoke's open-source development is funded by its sponsors. If Invoke is valuabl
 
 [Blacksmith](https://www.blacksmith.sh/) runs Invoke's continuous integration on its virtual machines.
 
+<a href="https://nvidia.com/en-us/"><img src="https://nvidianews.nvidia.com/file?fid=692f50553d6332b453bbc5c2" align="middle" alt="NVIDIA Logo">NVIDIA</a>
+
+NVIDIA has provided the development team with hardware for development and testing.
+
 **Studio Tier ($250/mo)**
 
 <a href="https://everxcloud.ai/en"><img src="https://everxcloud.ai/_next/image?url=%2Flogo-evx-v3-horizontal%402x.webp&w=224&q=60&dpl=dpl_DDfSPsvvSHNTbHkDgFkyPiAq2Xq3" align="middle" alt="EverXLogo">EverXCloud</a>
