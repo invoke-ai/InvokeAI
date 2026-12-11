@@ -8,7 +8,6 @@ import weakref
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import wraps
-from itertools import chain
 from logging import Logger
 from typing import Any, Callable, Collection, Dict, Generator, Iterable, List, NamedTuple, Optional, Protocol
 
@@ -3392,29 +3391,44 @@ class ModelCache:
                     key for key in keys if self._cached_models[key].cached_model.get_cpu_state_dict() is not None
                 ]
                 deferred_cpu: list[str] = []
-                candidates = chain(
-                    ((key, stage) for stage in (_UNLOAD_SHORTFALL, _UNLOAD_REST) for key in shadowed),
-                    ((key, _DROP_IDLE) for key in keys),
-                    ((key, _REVISIT_CPU) for key in deferred_cpu),
-                )
                 remaining_pool_bytes: int | None = None
                 remaining_device_bytes = 0
                 pool_ceiling_is_sound: bool | None = None
-                for key, stage in candidates:
-                    cache_entry = self._cached_models.get(key)
-                    if cache_entry is None:
-                        continue
-                    # We do not fully trust the count of bytes freed, so this measures again each time.
-                    vram_bytes_shortfall = shortfall()
-                    if vram_bytes_shortfall <= 0:
-                        break
-                    if cache_entry.is_locked or cache_entry.in_first_use_window:
-                        # TODO(ryand): In the future, we may want to partially unload locked models, but this requires
-                        # careful handling of model patches (e.g. LoRA).
-                        continue
-                    assert host_room is not None and device_room is not None
-                    has_ram_copy = cache_entry.cached_model.get_cpu_state_dict() is not None
-                    if has_ram_copy and stage in (_UNLOAD_SHORTFALL, _UNLOAD_REST):
+
+                def account_release(epoch: int, freed: int) -> None:
+                    """Account one offload's release of the bytes it freed: a ran trim clears the
+                    request's pending credit, a deferred one is credited to the request for the rest
+                    of the request, a refused one is counted for this call only."""
+                    nonlocal vram_bytes_refused
+                    if freed <= 0 or not empty_cache_per_offload:
+                        return
+                    outcome = TorchDevice.empty_cache()
+                    if outcome is EmptyCacheOutcome.RAN:
+                        released()
+                    elif outcome is EmptyCacheOutcome.DEFERRED:
+                        ledger.defer(freed, epoch)
+                    else:
+                        vram_bytes_refused += freed
+
+                def unload_shadowed(stage: int) -> bool:
+                    """Unload the shadowed entries' device weights, smallest first, until the measured
+                    shortfall is met: `_UNLOAD_SHORTFALL` asks each entry for the shortfall, and
+                    `_UNLOAD_REST` takes everything the entry still holds on the device. Returns whether
+                    the shortfall is met and the walk can stop."""
+                    nonlocal vram_bytes_freed
+                    for key in shadowed:
+                        cache_entry = self._cached_models.get(key)
+                        if cache_entry is None:
+                            continue
+                        # We do not fully trust the count of bytes freed, so this measures again each time.
+                        vram_bytes_shortfall = shortfall()
+                        if vram_bytes_shortfall <= 0:
+                            return True
+                        if cache_entry.is_locked or cache_entry.in_first_use_window:
+                            # TODO(ryand): In the future, we may want to partially unload locked models, but this requires
+                            # careful handling of model patches (e.g. LoRA).
+                            continue
+                        assert host_room is not None and device_room is not None
                         # The cache already owns a complete CPU shadow, so the device copy is redundant:
                         # unload the device weights in place and keep the entry cached, live handles or
                         # not - a drop would force a rebuild from disk for weights the cache still holds.
@@ -3438,82 +3452,101 @@ class ModelCache:
                             self._logger.debug(
                                 f"Unloaded {cache_entry.key} from VRAM to free {(cache_entry_bytes_freed / MB):.0f} MB."
                             )
-                            if empty_cache_per_offload:
-                                outcome = TorchDevice.empty_cache()
-                                if outcome is EmptyCacheOutcome.RAN:
-                                    released()
-                                elif outcome is EmptyCacheOutcome.DEFERRED:
-                                    ledger.defer(cache_entry_bytes_freed, epoch)
-                                else:
-                                    vram_bytes_refused += cache_entry_bytes_freed
+                            account_release(epoch, cache_entry_bytes_freed)
                         vram_bytes_freed += cache_entry_bytes_freed
-                        continue
-                    # Detaching a live handle frees nothing and makes the next lookup rebuild a
-                    # model the handle still owns. Explicit invalidation can still detach it.
-                    if cache_entry.live_handles:
-                        continue
-                    entry_pool_bytes, cache_entry_bytes_freed = self._integrated_eviction_bytes(cache_entry)
-                    if all_or_nothing:
-                        if pool_ceiling_is_sound is None:
-                            eligible_keys = [
-                                entry.key
-                                for entry in self._cached_models.values()
-                                if not entry.is_locked and not entry.in_first_use_window and not entry.live_handles
-                            ]
-                            pool_ceiling_is_sound = all(
-                                self._has_sound_host_eviction_ceiling(self._cached_models[eligible_key])
-                                for eligible_key in eligible_keys
-                            )
-                            remaining_pool_bytes, remaining_device_bytes = self._integrated_eviction_ceiling(
-                                self._cached_models[eligible_key] for eligible_key in eligible_keys
-                            )
-                        required_device_room = vram_bytes_required - remaining_device_bytes
-                        # An entry without a sound host-size estimate makes the host ceiling unreliable, but the
-                        # device ceiling remains useful: if every eligible device byte still cannot satisfy the
-                        # request, keep the cache intact.
-                        missing = required_device_room - device_room
-                        if pool_ceiling_is_sound:
-                            assert remaining_pool_bytes is not None
-                            missing = max(vram_bytes_shortfall - remaining_pool_bytes, missing)
-                        # A device entry can be the last live block in a native segment. Only its
-                        # inactive splits are missing from the measured physical budget. A segment
-                        # release cannot grow the cap. The caller measures again after the drop.
-                        if missing > 0 and (
-                            remaining_device_bytes <= 0
-                            or empty_cache_per_offload
-                            or (capped and required_device_room > self._get_vram_cap_room(working_mem_bytes))
-                            or missing > self._inactive_cuda_split_bytes()
-                        ):
-                            break
-                        if cache_entry_bytes_freed == 0 and device_room < vram_bytes_required:
-                            # Only device-resident drops can cover this side of the request. If
-                            # those leave host/commit short, these CPU weights can still cover it.
-                            if stage == _DROP_IDLE:
-                                deferred_cpu.append(key)
+                    return False
+
+                def drop_entries(stage_keys: list[str], stage: int) -> bool:
+                    """Drop whole entries, smallest first, until the measured shortfall is met.
+                    `_DROP_IDLE` walks every key and defers a CPU-only entry to revisit once when
+                    only the host side can still cover the request; `_REVISIT_CPU` re-examines those
+                    deferrals. Returns whether the walk stops: the shortfall is met, or the
+                    all-or-nothing ceiling shows every eligible drop still cannot cover the request."""
+                    nonlocal vram_bytes_freed, models_cleared, integrated_bytes_freed
+                    nonlocal remaining_pool_bytes, remaining_device_bytes, pool_ceiling_is_sound
+                    for key in stage_keys:
+                        cache_entry = self._cached_models.get(key)
+                        if cache_entry is None:
                             continue
-                        # A mapped weight may return fewer pages than its size. Recheck the next
-                        # measured shortfall against only the entries we can still drop.
-                        if pool_ceiling_is_sound:
-                            assert remaining_pool_bytes is not None
-                            remaining_pool_bytes -= entry_pool_bytes
-                        remaining_device_bytes -= cache_entry_bytes_freed
-                    if cache_entry_bytes_freed == 0 and device_room <= host_room:
-                        # Only the cap or CUDA pool is short; a CPU-only entry cannot increase either.
-                        continue
-                    epoch = TorchDevice.release_epoch()
-                    self._delete_cache_entry(cache_entry)
-                    del cache_entry
-                    models_cleared += 1
-                    integrated_bytes_freed += entry_pool_bytes
-                    if cache_entry_bytes_freed > 0 and empty_cache_per_offload:
-                        outcome = TorchDevice.empty_cache()
-                        if outcome is EmptyCacheOutcome.RAN:
-                            released()
-                        elif outcome is EmptyCacheOutcome.DEFERRED:
-                            ledger.defer(cache_entry_bytes_freed, epoch)
-                        else:
-                            vram_bytes_refused += cache_entry_bytes_freed
-                    vram_bytes_freed += cache_entry_bytes_freed
+                        # We do not fully trust the count of bytes freed, so this measures again each time.
+                        vram_bytes_shortfall = shortfall()
+                        if vram_bytes_shortfall <= 0:
+                            return True
+                        if cache_entry.is_locked or cache_entry.in_first_use_window:
+                            # TODO(ryand): In the future, we may want to partially unload locked models, but this requires
+                            # careful handling of model patches (e.g. LoRA).
+                            continue
+                        assert host_room is not None and device_room is not None
+                        # Detaching a live handle frees nothing and makes the next lookup rebuild a
+                        # model the handle still owns. Explicit invalidation can still detach it.
+                        if cache_entry.live_handles:
+                            continue
+                        entry_pool_bytes, cache_entry_bytes_freed = self._integrated_eviction_bytes(cache_entry)
+                        if all_or_nothing:
+                            if pool_ceiling_is_sound is None:
+                                eligible_keys = [
+                                    entry.key
+                                    for entry in self._cached_models.values()
+                                    if not entry.is_locked and not entry.in_first_use_window and not entry.live_handles
+                                ]
+                                pool_ceiling_is_sound = all(
+                                    self._has_sound_host_eviction_ceiling(self._cached_models[eligible_key])
+                                    for eligible_key in eligible_keys
+                                )
+                                remaining_pool_bytes, remaining_device_bytes = self._integrated_eviction_ceiling(
+                                    self._cached_models[eligible_key] for eligible_key in eligible_keys
+                                )
+                            required_device_room = vram_bytes_required - remaining_device_bytes
+                            # An entry without a sound host-size estimate makes the host ceiling unreliable, but the
+                            # device ceiling remains useful: if every eligible device byte still cannot satisfy the
+                            # request, keep the cache intact.
+                            missing = required_device_room - device_room
+                            if pool_ceiling_is_sound:
+                                assert remaining_pool_bytes is not None
+                                missing = max(vram_bytes_shortfall - remaining_pool_bytes, missing)
+                            # A device entry can be the last live block in a native segment. Only its
+                            # inactive splits are missing from the measured physical budget. A segment
+                            # release cannot grow the cap. The caller measures again after the drop.
+                            if missing > 0 and (
+                                remaining_device_bytes <= 0
+                                or empty_cache_per_offload
+                                or (capped and required_device_room > self._get_vram_cap_room(working_mem_bytes))
+                                or missing > self._inactive_cuda_split_bytes()
+                            ):
+                                return True
+                            if cache_entry_bytes_freed == 0 and device_room < vram_bytes_required:
+                                # Only device-resident drops can cover this side of the request. If
+                                # those leave host/commit short, these CPU weights can still cover it.
+                                if stage == _DROP_IDLE:
+                                    deferred_cpu.append(key)
+                                continue
+                            # A mapped weight may return fewer pages than its size. Recheck the next
+                            # measured shortfall against only the entries we can still drop.
+                            if pool_ceiling_is_sound:
+                                assert remaining_pool_bytes is not None
+                                remaining_pool_bytes -= entry_pool_bytes
+                            remaining_device_bytes -= cache_entry_bytes_freed
+                        if cache_entry_bytes_freed == 0 and device_room <= host_room:
+                            # Only the cap or CUDA pool is short; a CPU-only entry cannot increase either.
+                            continue
+                        epoch = TorchDevice.release_epoch()
+                        self._delete_cache_entry(cache_entry)
+                        del cache_entry
+                        models_cleared += 1
+                        integrated_bytes_freed += entry_pool_bytes
+                        account_release(epoch, cache_entry_bytes_freed)
+                        vram_bytes_freed += cache_entry_bytes_freed
+                    return False
+
+                # Stage order: unload the shadowed shortfall, then the device bytes the shadows still
+                # hold, then drop whole idle entries, then revisit the deferred CPU candidates once.
+                room_met = unload_shadowed(_UNLOAD_SHORTFALL)
+                if not room_met:
+                    room_met = unload_shadowed(_UNLOAD_REST)
+                if not room_met:
+                    room_met = drop_entries(keys, _DROP_IDLE)
+                if not room_met:
+                    drop_entries(deferred_cpu, _REVISIT_CPU)
 
             offload_integrated_entries()
         else:

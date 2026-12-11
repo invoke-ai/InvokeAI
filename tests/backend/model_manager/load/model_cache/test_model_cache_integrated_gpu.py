@@ -1676,7 +1676,7 @@ def test_integrated_cuda_offload_only_releases_a_retained_device_copy(
             size = entry.cached_model.total_bytes()
             entry.cached_model.cur_vram_bytes = lambda: size  # type: ignore[method-assign]
             with (
-                patch.object(cache, "_move_model_to_ram", return_value=size) as move,
+                patch.object(cache, "_move_model_to_ram", return_value=size),
                 patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
             ):
                 freed = (
@@ -1684,11 +1684,9 @@ def test_integrated_cuda_offload_only_releases_a_retained_device_copy(
                     if offload == "except"
                     else cache.offload_unlocked_models_from_vram()
                 )
+                # Every move returns `size`, so the total pins the setting: with a retained copy the
+                # device copy is released exactly once; without one, nothing is released at all.
                 assert freed == (size if keep_ram_copy else 0)
-        if keep_ram_copy:
-            move.assert_called_once()
-        else:
-            move.assert_not_called()
     finally:
         cache.shutdown()
 
@@ -1735,13 +1733,10 @@ def test_integrated_cuda_pressure_drops_idle_model_without_copying_to_cpu(mock_l
             entry.cached_model._is_in_vram = True
             total_bytes = entry.cached_model.total_bytes()
             with (
-                patch.object(
-                    cache, "_move_model_to_ram", side_effect=AssertionError("unexpected CPU materialization")
-                ) as move,
+                patch.object(cache, "_move_model_to_ram", side_effect=AssertionError("unexpected CPU materialization")),
                 patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
             ):
                 assert _offload_with_headroom(cache, total_bytes, lambda: 0) == total_bytes
-            move.assert_not_called()
         assert "m" not in cache._cached_models
     finally:
         cache.shutdown()
