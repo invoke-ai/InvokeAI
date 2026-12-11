@@ -1,5 +1,5 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
-import { Alert, Box, HStack, Icon, Input, Stack, Text } from '@chakra-ui/react';
+import { Box, HStack, Icon, Input, Stack, Text } from '@chakra-ui/react';
 import { validateInstallSource } from '@features/nodes/core/installSource';
 import { useCustomNodesSelector } from '@features/nodes/data/nodesStore';
 import { updateNodesUi, useNodesUiSelector } from '@features/nodes/ui/nodesUiStore';
@@ -7,7 +7,7 @@ import { useNodePackInstall } from '@features/nodes/ui/shared/useNodePackInstall
 import { useNotify } from '@features/nodes/ui/useNodesNotify';
 import { canCopyText, copyText } from '@platform/browser/clipboard';
 import { Button, Field, IconButton, Scrollable } from '@platform/ui';
-import { ClipboardCopyIcon, FolderOpenIcon } from 'lucide-react';
+import { ClipboardCopyIcon, FolderOpenIcon, TriangleAlertIcon } from 'lucide-react';
 import { useMemo, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -61,10 +61,10 @@ export const AddNodesView = () => {
   return (
     <Scrollable h="full" label={t('nodes.addNodes')} minH="0" p="3">
       <Stack gap="4" maxW="44rem">
-        <Alert.Root borderRadius="sm" status="warning" variant="surface">
-          <Alert.Indicator />
-          <Alert.Title>{t('nodes.trustWarning')}</Alert.Title>
-        </Alert.Root>
+        <HStack align="start" gap="2">
+          <Icon aria-hidden as={TriangleAlertIcon} boxSize="3.5" color="fg.warning" flexShrink={0} mt="0.5" />
+          <Text>{t('nodes.trustWarning')}</Text>
+        </HStack>
         <Field error={fieldError} helpText={t('nodes.gitUrlHelp')} label={t('nodes.gitUrl')}>
           <HStack align="start" gap="2" w="full">
             <Input

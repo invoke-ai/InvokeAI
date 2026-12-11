@@ -143,7 +143,7 @@ export const ModelLibraryList = ({
             }
             icon={<Icon as={CircleAlert} />}
           >
-            <Button onClick={openAddModels} size="lg">
+            <Button onClick={openAddModels}>
               {t('models.addModels')}
               <Icon as={ArrowRightIcon} />
             </Button>

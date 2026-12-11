@@ -560,9 +560,6 @@ const FontLibrary = () => {
                   <Scrollable h="full" label={t('fonts.addFonts')} minH="0" p="3">
                     <Stack align="start" gap="4" maxW="xl">
                       <Stack gap="1">
-                        <Text as="h3" fontSize="lg" fontWeight="600">
-                          {t('fonts.upload')}
-                        </Text>
                         <Text color="fg.muted" fontSize="md">
                           {t('fonts.description')}
                         </Text>
@@ -687,7 +684,7 @@ const FontLibrary = () => {
                       {t('common.clearSearch')}
                     </Button>
                   ) : (
-                    <Button size="lg" onClick={() => openTab('add')}>
+                    <Button onClick={() => openTab('add')}>
                       {t('fonts.addFonts')}
                       <Icon as={ArrowRightIcon} />
                     </Button>

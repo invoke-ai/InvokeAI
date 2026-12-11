@@ -105,7 +105,7 @@ export const NodePackList = ({
               icon={<Icon as={PackageOpenIcon} />}
               title={t('nodes.noPacks')}
             >
-              <Button size="lg" onClick={() => openNodesManagerTab('add')}>
+              <Button onClick={() => openNodesManagerTab('add')}>
                 {t('nodes.addNodes')}
                 <Icon as={ArrowRightIcon} />
               </Button>
@@ -116,7 +116,7 @@ export const NodePackList = ({
               icon={<Icon as={SearchIcon} />}
               title={t('nodes.noPacksMatch')}
             >
-              <Button size="lg" variant="outline" onClick={() => openNodesManagerTab('add')}>
+              <Button variant="outline" onClick={() => openNodesManagerTab('add')}>
                 {t('nodes.addNodes')}
                 <Icon as={ArrowRightIcon} />
               </Button>
@@ -130,7 +130,7 @@ export const NodePackList = ({
             icon={<Icon as={TriangleAlertIcon} />}
             title={t('nodes.couldNotLoadPacks')}
           >
-            <Button size="lg" variant="outline" onClick={() => void refreshCustomNodePacks()}>
+            <Button variant="outline" onClick={() => void refreshCustomNodePacks()}>
               {t('common.retry')}
             </Button>
           </EmptyState>
