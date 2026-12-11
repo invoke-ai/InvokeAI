@@ -1,8 +1,9 @@
 import type { GalleryBoardOrderBy, GalleryOrderDir } from '@features/gallery/core/types';
 
-import { HStack, Icon, Input, InputGroup, Menu } from '@chakra-ui/react';
+import { HStack, Icon, Input, Menu } from '@chakra-ui/react';
 import { DEFAULT_GALLERY_SETTINGS } from '@features/gallery/core/settings';
 import { CloseButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
+import { InputShell } from '@platform/ui/InputShell';
 import { ArchiveIcon, CalendarIcon, CheckIcon, FolderIcon, SearchIcon, type LucideIcon } from 'lucide-react';
 import { useCallback, useMemo, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { GalleryFilterMenu } from './GalleryFilterMenu';
 import { useGalleryWidget } from './GalleryWidgetContext';
 
-const SEARCH_START_ELEMENT = <Icon as={SearchIcon} size="md" />;
+const SEARCH_START_ELEMENT = <Icon as={SearchIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />;
 
 export const GalleryBoardFilters = ({
   searchTerm,
@@ -77,27 +78,28 @@ export const GalleryBoardFilters = ({
   const clearSearchButton = useMemo(
     () =>
       searchTerm ? (
-        <CloseButton
-          {...INSET_BUTTON_PROPS}
-          aria-label={t('common.clearSearch')}
-          me="-2.5"
-          onClick={handleClearSearch}
-        />
+        <CloseButton {...INSET_BUTTON_PROPS} aria-label={t('common.clearSearch')} onClick={handleClearSearch} />
       ) : null,
     [searchTerm, handleClearSearch, t]
   );
 
   return (
     <HStack gap="1">
-      <InputGroup endElement={clearSearchButton} flex="1" minW="0" startElement={SEARCH_START_ELEMENT}>
+      <InputShell endElement={clearSearchButton} flex="1" startElement={SEARCH_START_ELEMENT}>
         <Input
           aria-label={t('widgets.gallery.searchOrCreateBoards')}
+          bg="transparent"
+          border="0"
+          borderRadius="0"
+          h="control.md"
+          minW="0"
+          px="0"
           placeholder={t('widgets.gallery.searchOrCreateBoards')}
           value={searchTerm}
           onChange={handleSearchChange}
           onKeyDown={handleSearchKeyDown}
         />
-      </InputGroup>
+      </InputShell>
       <GalleryFilterMenu isFiltered={isVisibilityFiltered} label={t('widgets.gallery.filterAndSortBoards')}>
         <Menu.ItemGroup>
           <Menu.ItemGroupLabel>{t('widgets.gallery.boardVisibility')}</Menu.ItemGroupLabel>

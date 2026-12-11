@@ -152,7 +152,7 @@ export const GalleryTileFrame = ({
           variant="solid"
           zIndex="1"
         >
-          <PlayIcon aria-hidden="true" fill="currentColor" />
+          <PlayIcon aria-hidden="true" fill="currentColor" size="1em" />
           {duration}
         </Badge>
       ) : null}
