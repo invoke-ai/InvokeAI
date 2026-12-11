@@ -173,7 +173,7 @@ export interface Tool {
   editsSelectedLayer?(ctx: ToolContext): boolean;
   /**
    * Asked before a primary press reaches the tool: where the gesture it starts writes raster-stack pixels, in place or
-   * as a new raster layer. The engine refuses it where a shown staged preview covers that. Absent or null means
+   * as a new raster layer. The engine refuses it where a shown staged candidate covers that. Absent or null means
    * nowhere; a press the tool refuses itself may answer null.
    */
   pressRasterWrite?(ctx: ToolContext, input: PointerInput): RasterWrite | null;

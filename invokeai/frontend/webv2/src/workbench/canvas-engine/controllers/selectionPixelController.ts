@@ -43,7 +43,7 @@ export interface SelectionPixelControllerOptions {
   readonly isGestureActive: () => boolean;
   /** The layer an open transform session previews, whose placement the selection would not match until it lands. */
   readonly getTransformSessionLayerId: () => string | null;
-  /** Reports and returns true when the shown staged preview covers `area`, where a raster-stack edit would go unseen. */
+  /** Reports and returns true when a shown staged candidate covers `area`, where a raster-stack edit would go unseen. */
   readonly refusesUnderStagedResult: (area: Rect) => boolean;
   readonly getFillColor: () => string;
   readonly deleteDerived: (layerId: string) => void;

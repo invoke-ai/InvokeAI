@@ -1,4 +1,4 @@
-import type { CanvasEditRefusal } from '@workbench/canvas-engine/capabilities';
+import type { CanvasEditRefusal, StagedPreviewInput } from '@workbench/canvas-engine/capabilities';
 import type {
   CanvasAdjustmentsContract,
   CanvasControlLayerContract,
@@ -9535,7 +9535,7 @@ describe('edit feedback on the surface', () => {
 
   describe('raster edits under a shown staged result', () => {
     const placement = { height: 40, opacity: 1, width: 40, x: 0, y: 0 };
-    const stagedEngine = async () => {
+    const stagedEngine = async (preview: StagedPreviewInput = { imageName: 'staged.png', placement }) => {
       const h = attachEngine({
         ...makeDoc(),
         selectedLayerId: 'paint',
@@ -9547,7 +9547,7 @@ describe('edit feedback on the surface', () => {
           },
         ]),
       });
-      h.engine.previews.setStagedPreview({ dataUrl: 'data:image/png;base64,AAAA', placement });
+      h.engine.previews.setStagedPreview(preview);
       await flushMicrotasks();
       h.overlay.fire('pointerenter', pointerAt(0, 0));
       return h;
@@ -9603,6 +9603,20 @@ describe('edit feedback on the surface', () => {
       expect(h.refusals).toEqual([{ status: 'staged-result' }, { status: 'staged-result' }]);
       expect(h.engine.history.getEntries().past).toEqual(steps);
       expect(h.engine.document.getDocument()).toBe(document);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('paints under a shown progress frame', async () => {
+      const h = await stagedEngine({ dataUrl: 'data:image/png;base64,AAAA', placement });
+      expect(h.engine.stores.stagingHidesOverlays.get()).toBe(true);
+      h.engine.tools.setTool('brush');
+
+      h.overlay.fire('pointerdown', pointerAt(20, 20));
+      h.overlay.fire('pointermove', pointerAt(30, 30));
+      h.overlay.fire('pointerup', pointerAt(30, 30, { buttons: 0 }));
+
+      expect(h.refusals).toEqual([]);
+      expect(h.engine.history.getEntries().past).toHaveLength(1);
       h.engine.lifecycle.dispose();
     });
   });

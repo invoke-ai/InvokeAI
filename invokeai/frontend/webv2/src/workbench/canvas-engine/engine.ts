@@ -890,12 +890,14 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     }
   };
   /**
-   * The shown staged preview draws above the raster stack, so a raster-stack edit it covers would change pixels the user
-   * cannot see: refuse and report it. A hidden (eye-toggled) result covers nothing.
+   * A shown candidate draws above the raster stack, so a raster-stack edit it covers would change pixels the user cannot
+   * see: refuse and report it. A hidden (eye-toggled) candidate covers nothing. A progress frame covers the stack too
+   * but refuses nothing: it cannot be accepted, discarded or hidden, and the next pass is painted while one runs. Reads
+   * what is on screen, not the latest request, whose decode may still be in flight.
    */
   const refusesUnderStagedResult = (covers: (shown: Rect) => boolean): boolean => {
     const staged = renderController.previews.getStaged();
-    if (!staged || renderController.previews.getSam()?.isolated || !covers(staged.placement)) {
+    if (staged?.kind !== 'candidate' || renderController.previews.getSam()?.isolated || !covers(staged.placement)) {
       return false;
     }
     reportEditRefusal({ status: 'staged-result' });

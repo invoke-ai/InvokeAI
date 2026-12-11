@@ -393,7 +393,7 @@ export interface CanvasNoTargetRefusal {
   readonly status: 'cutout-no-target' | 'erase-no-target' | 'selection-erase-no-target';
 }
 
-/** A raster-stack edit where the shown staged preview covers it, so the user could not see what it changed. */
+/** A raster-stack edit where a shown staged candidate covers it, so the user could not see what it changed. */
 export interface CanvasStagedResultRefusal {
   readonly status: 'staged-result';
 }
@@ -807,7 +807,10 @@ export type BooleanRasterOperation = 'intersect' | 'cutout' | 'cutaway' | 'exclu
 export interface StagedPreviewPlacement extends Rect {
   opacity: number;
 }
-/** Lands at document coordinates pinned at submission; `hidden` keeps the screen as if the candidate showed. */
+/**
+ * A finished candidate (`imageName`) or a progress frame of a result still generating (`dataUrl`). Lands at document
+ * coordinates pinned at submission; `hidden` keeps the screen as if the candidate showed.
+ */
 export type StagedPreviewInput =
   | { imageName: string; placement: StagedPreviewPlacement; hidden?: boolean }
   | { dataUrl: string; placement: StagedPreviewPlacement };
