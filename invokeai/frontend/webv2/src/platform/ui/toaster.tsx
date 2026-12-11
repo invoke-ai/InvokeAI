@@ -24,7 +24,8 @@ import { Button, IconButton } from './Button';
 import { Tooltip, useTooltipTriggerIds } from './Tooltip';
 
 const store = createToaster({
-  offsets: { bottom: '1rem', left: '1rem', right: '1rem', top: '1rem' },
+  // The bottom offset clears the workbench status bar.
+  offsets: { bottom: '2.5rem', left: '1rem', right: '1rem', top: '1rem' },
   overlap: true,
   placement: 'bottom-end',
   pauseOnPageIdle: true,
@@ -199,7 +200,11 @@ export const NoticeActions = ({ actions, ...props }: { actions: readonly ToastAc
 );
 
 /** Each action dismisses its toast before acting, so a button never acts twice or outlives its toast. */
-const ToastActions = ({ actions, toastId }: { actions: readonly ToastAction[]; toastId: string | undefined }) => {
+const ToastActions = ({
+  actions,
+  toastId,
+  ...props
+}: { actions: readonly ToastAction[]; toastId: string | undefined } & StackProps) => {
   const dismissing = useMemo(
     () =>
       actions.map((action) => ({
@@ -212,7 +217,7 @@ const ToastActions = ({ actions, toastId }: { actions: readonly ToastAction[]; t
     [actions, toastId]
   );
 
-  return <NoticeActions actions={dismissing} pt="1" />;
+  return <NoticeActions actions={dismissing} {...props} />;
 };
 
 /** Rendered by `ToastCloseTrigger`, whose own id would otherwise leave the tooltip without an anchor. */
@@ -255,6 +260,8 @@ export const AppToaster = () => {
         {(toast) => {
           const actions = getToastActions(toast.meta);
           const kind = TOAST_KINDS[toast.type ?? ''] ?? 'info';
+          // A title with one action fits a single line.
+          const isSingleLine = !toast.description && actions.length === 1;
 
           return (
             <ToastRoot maxW="calc(100vw - 2rem)" w="24rem">
@@ -266,15 +273,20 @@ export const AppToaster = () => {
                 <Stack flex="1" gap="0.5" minH="8" minW="0" justify="center">
                   {toast.title ? <ToastTitle>{toast.title}</ToastTitle> : null}
                   {toast.description ? <ToastDescription>{toast.description}</ToastDescription> : null}
-                  {actions.length > 0 ? <ToastActions actions={actions} toastId={toast.id} /> : null}
+                  {actions.length > 0 && !isSingleLine ? (
+                    <ToastActions actions={actions} pt="1" toastId={toast.id} />
+                  ) : null}
                 </Stack>
+                {isSingleLine ? <ToastActions actions={actions} alignSelf="center" toastId={toast.id} /> : null}
                 <ToastCloseTrigger asChild>
                   <ToastCloseButton
+                    alignSelf={isSingleLine ? 'center' : undefined}
                     aria-label={closeLabel}
                     color="fg.muted"
-                    // Into the card's padding, 4px from the corner, as the popover's rows hold theirs.
-                    me="-2"
-                    mt="-2"
+                    // Into the card's padding, 4px from the corner, as the popover's rows hold theirs. On one line it
+                    // centres with the action instead.
+                    me={isSingleLine ? '-1' : '-2'}
+                    mt={isSingleLine ? '0' : '-2'}
                     size="sm"
                     variant="ghost"
                   />

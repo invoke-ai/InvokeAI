@@ -195,8 +195,8 @@ export const toastSlotRecipe = defineSlotRecipe({
       '&[data-type=success]': NEUTRAL_TOAST,
       '&[data-type=warning]': NEUTRAL_TOAST,
     },
-    title: { ...chakraSlotRecipes.toast.base?.title, fontWeight: 'semibold', marginEnd: '0' },
-    description: { ...chakraSlotRecipes.toast.base?.description, color: 'fg.muted', opacity: 1 },
+    title: { ...chakraSlotRecipes.toast.base?.title, fontWeight: 'semibold', marginEnd: '0', textStyle: 'md' },
+    description: { ...chakraSlotRecipes.toast.base?.description, color: 'fg.muted', opacity: 1, textStyle: 'md' },
     // In the card's flow, so text never runs under it. Chakra merges its own recipe in, so an omitted `position` stays.
     closeTrigger: { position: 'static' },
   },
