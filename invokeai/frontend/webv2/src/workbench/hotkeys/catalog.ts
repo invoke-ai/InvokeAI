@@ -81,6 +81,9 @@ export const OPEN_COMMAND_PALETTE_HOTKEY: HotkeyDefinition = {
   title: 'Open Command Palette',
 };
 
+/** Mod for the platform's settings chord: Command on macOS, Control elsewhere. */
+export const OPEN_SETTINGS_HOTKEY = hotkey('app', 'openSettings', ['mod+,']);
+
 /** Set by `PromptTextarea` only while the model reads attention syntax; elsewhere Ctrl+Up/Down edits text. */
 const PROMPT_ATTENTION_TARGET_SELECTOR = 'textarea[data-prompt-attention-target="true"]:not([readonly])';
 
@@ -122,8 +125,7 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('app', 'invokeToOtherDestination', ['alt+mod+enter']),
   hotkey('app', 'invokeFront', ['mod+shift+enter']),
   hotkey('app', 'openProjectSwitcher', ['mod+p']),
-  // Use mod for the platform settings chord: Command on macOS, Control elsewhere.
-  hotkey('app', 'openSettings', ['mod+,']),
+  OPEN_SETTINGS_HOTKEY,
   hotkey('app', 'saveLayoutPreset', []),
   hotkey('app', 'selectComposePreset', ['alt+1']),
   hotkey('app', 'selectEditPreset', ['alt+2']),

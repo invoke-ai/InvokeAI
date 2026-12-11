@@ -9,6 +9,7 @@ import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { closeModelDetail } from '@features/models/ui/uiStore';
 import { auditAccessibility } from '@platform/browser/auditAccessibility.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { registerModalPresence } from '@platform/ui/modalPresence';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   createMemoryHistory,
@@ -19,6 +20,7 @@ import {
 } from '@tanstack/react-router';
 import { applyThemeToRoot } from '@theme/applyTheme';
 import { DEFAULT_THEME_ID, system } from '@theme/system';
+import { IS_MAC_OS } from '@workbench/hotkeys/keys';
 import { type ReactNode, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -222,6 +224,31 @@ describe('Launchpad shell', () => {
     await back.click();
     await expect.element(page.getByRole('heading', { name: 'models.title' })).toBeVisible();
     expect(document.activeElement).toBe(row('b'));
+  });
+
+  it('opens Preferences on the settings shortcut, and under a dialog only keeps the browser from taking it', async () => {
+    await render();
+    const pressSettingsShortcut = () => {
+      const event = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        code: 'Comma',
+        ctrlKey: !IS_MAC_OS,
+        key: ',',
+        metaKey: IS_MAC_OS,
+      });
+      document.body.dispatchEvent(event);
+      return event;
+    };
+    const preferences = rail().getByRole('link', { name: 'launchpad.sections.preferences' });
+
+    const releaseModal = registerModalPresence();
+    expect(pressSettingsShortcut().defaultPrevented).toBe(true);
+    releaseModal();
+    await expect.element(preferences).not.toHaveAttribute('aria-current', 'page');
+
+    expect(pressSettingsShortcut().defaultPrevented).toBe(true);
+    await expect.element(preferences).toHaveAttribute('aria-current', 'page');
   });
 
   it('names every icon in the rail and marks the current project', async () => {
