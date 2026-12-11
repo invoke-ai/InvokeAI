@@ -14,6 +14,9 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { createProjectedExternalStore } from '@platform/state/projectedExternalStore';
 import { shallowEqual } from '@platform/state/selectors';
 import { useWorkbenchFocus } from '@workbench/focusRegions';
+import { firstPartyHotkeyCatalog } from '@workbench/hotkeys/catalog';
+import { formatHotkeyLabel } from '@workbench/hotkeys/keys';
+import { applyCustomHotkeys } from '@workbench/hotkeys/resolve';
 import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
 import { getCachedAutoBoardId } from '@workbench/invocationPreparation';
 import { markWorkbenchPerf, measureWorkbenchPerf, timeWorkbenchPerf } from '@workbench/performanceMarks';
@@ -47,6 +50,17 @@ const selectWorkflowPreferences = (preferences: WorkbenchPreferences) => ({
   workflowSnapToGrid: preferences.workflowSnapToGrid,
   workflowValidateConnections: preferences.workflowValidateConnections,
 });
+
+const WORKFLOW_HOTKEYS = firstPartyHotkeyCatalog.filter((hotkey) => hotkey.category === 'workflows');
+
+/** The workflow commands' first effective bindings as the command palette labels them; unbound commands are absent. */
+const selectWorkflowShortcutLabels = (preferences: WorkbenchPreferences): Record<string, string> =>
+  Object.fromEntries(
+    WORKFLOW_HOTKEYS.flatMap((hotkey) => {
+      const key = applyCustomHotkeys(hotkey, preferences.customHotkeys).keys[0];
+      return key ? [[hotkey.id, formatHotkeyLabel(key)]] : [];
+    })
+  );
 
 /**
  * The active project's own persistence, read from the same sync service the conflict banner uses. "Saved" means the
@@ -191,6 +205,15 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
       }),
     []
   );
+  const shortcutLabels = useMemo(
+    () =>
+      createProjectedExternalStore({
+        source: { getSnapshot: getWorkbenchPreferences, subscribe: subscribeWorkbenchPreferences },
+        select: selectWorkflowShortcutLabels,
+        isEqual: shallowEqual,
+      }),
+    []
+  );
   const capabilities = useMemo(
     () =>
       createProjectedExternalStore({
@@ -246,6 +269,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
       persistence,
       preferences,
       project,
+      shortcutLabels,
       setLibraryPreferences: (patch) => {
         void patchWorkbenchPreferences(patch);
       },
@@ -270,6 +294,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
       preferences,
       project,
       queries,
+      shortcutLabels,
     ]
   );
 

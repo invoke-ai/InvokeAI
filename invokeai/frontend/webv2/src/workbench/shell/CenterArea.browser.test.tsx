@@ -440,6 +440,7 @@ describe('CenterArea with the workflow editor chrome at a narrow width', () => {
     const port = <T,>(value: T) => ({ getSnapshot: () => value, subscribe: () => () => {} });
     const adapter = {
       CommandShortcut: () => null,
+      shortcutLabels: { getSnapshot: () => ({}), subscribe: () => () => {} },
       commands: { redo: () => undefined, undo: () => undefined },
       getProjectGraph: () => document,
       persistence: port({ error: null, hasLocalRecovery: true, lastSavedAt: null, status: 'saved' }),

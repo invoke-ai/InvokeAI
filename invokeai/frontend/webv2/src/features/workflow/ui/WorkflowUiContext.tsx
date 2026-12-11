@@ -90,6 +90,8 @@ export interface WorkflowUiAdapter {
   CommandShortcut: ComponentType<{ commandId: string }>;
   capabilities: WorkflowReadPort<WorkflowCapabilities>;
   preferences: WorkflowReadPort<WorkflowPreferences>;
+  /** Each bound hotkey command's first effective binding, remaps included, as tooltip text (`Shift+A`, `⇧A`). */
+  shortcutLabels: WorkflowReadPort<Readonly<Record<string, string>>>;
   project: WorkflowReadPort<WorkflowProjectSnapshot>;
   persistence: WorkflowReadPort<WorkflowProjectPersistence>;
   commands: WorkflowCommands;
@@ -196,6 +198,16 @@ export const useWorkflowGraphPreview = (): WorkflowGraphPreviewPort => {
 };
 
 export const useWorkflowNotifications = () => useWorkflowUi().notifications;
+
+/** A hotkey command's first effective binding, remaps included, as tooltip text; null when unbound. */
+export const useWorkflowShortcutLabel = (commandId: string): string | null => {
+  const { shortcutLabels } = useWorkflowUi();
+  return useExternalStoreSelector(
+    shortcutLabels.subscribe,
+    shortcutLabels.getSnapshot,
+    (labels) => labels[commandId] ?? null
+  );
+};
 
 export const useOpenAddModels = (): ((query: string) => void) => useWorkflowUi().openAddModels;
 

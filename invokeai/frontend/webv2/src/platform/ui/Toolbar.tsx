@@ -51,5 +51,11 @@ export const ToolbarButton = ({
 );
 
 export const ToolbarSeparator = ({ direction = 'column' }: { direction?: 'column' | 'row' }) => (
-  <Separator borderColor="border.subtle" orientation={direction === 'column' ? 'horizontal' : 'vertical'} />
+  // Plus the toolbar's 2px gap, this sits as far from its neighbours as the buttons sit from the toolbar's edge.
+  <Separator
+    borderColor="border.subtle"
+    my={direction === 'column' ? '0.5' : undefined}
+    mx={direction === 'row' ? '0.5' : undefined}
+    orientation={direction === 'column' ? 'horizontal' : 'vertical'}
+  />
 );

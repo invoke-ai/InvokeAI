@@ -415,6 +415,7 @@ describe('WorkflowHeaderActions', () => {
     // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- intentionally minimal test adapter
     const adapter = {
       CommandShortcut: ({ commandId }: { commandId: string }) => <kbd>{commandId}</kbd>,
+      shortcutLabels: { getSnapshot: () => ({}), subscribe: () => () => {} },
       commands,
       getProjectGraph: () => graph,
       notifications: { error: vi.fn(), info: vi.fn(), success: vi.fn() },

@@ -159,6 +159,7 @@ const createAdapter = (
 
   return {
     CommandShortcut: () => null,
+    shortcutLabels: { getSnapshot: () => ({}), subscribe: () => () => {} },
     capabilities: { getSnapshot: () => ({ canUseCache: true }), subscribe },
     commands: {
       addWorkflow: vi.fn(),

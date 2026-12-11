@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 
 const toolbarMocks = vi.hoisted(() => ({
   exportWorkflowAsPng: vi.fn(),
@@ -21,6 +22,8 @@ const toolbarMocks = vi.hoisted(() => ({
   zoomIn: vi.fn(),
   zoomOut: vi.fn(),
   workflowName: 'Test workflow',
+  /** Effective bindings by command id; the app adapter resolves them from the hotkey catalog and remaps. */
+  shortcutLabels: {} as Record<string, string>,
 }));
 
 vi.mock('@features/workflow/ui/WorkflowUiContext', () => ({
@@ -32,6 +35,7 @@ vi.mock('@features/workflow/ui/WorkflowUiContext', () => ({
   useWorkflowPreferencesSelector: () => false,
   useWorkflowProjectSelector: (selector: (project: unknown) => unknown) =>
     selector({ activeWorkflow: { document: { name: toolbarMocks.workflowName } } }),
+  useWorkflowShortcutLabel: (commandId: string) => toolbarMocks.shortcutLabels[commandId] ?? null,
 }));
 vi.mock('@xyflow/react', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -74,6 +78,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   toolbarMocks.preflightWorkflowImageExport.mockReturnValue(null);
   toolbarMocks.workflowName = 'Test workflow';
+  toolbarMocks.shortcutLabels = {};
 });
 
 const render = async (
@@ -197,6 +202,26 @@ describe('editor toolbar', () => {
     expect(onUpdateNodes).toHaveBeenCalledOnce();
     // The button leaves with the last outdated node; focus is already on its neighbour.
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Fit view');
+  });
+
+  it('names each tool and the key that selects it over a help line, and no key while unbound', async () => {
+    toolbarMocks.shortcutLabels = { 'workflows.lassoTool': 'Shift+L', 'workflows.panTool': 'H' };
+    await render(1);
+    const tooltipText = () => document.querySelector('[role="tooltip"]')?.textContent ?? null;
+    const hoverTool = async (label: string) => {
+      const button = host!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+      await act(() => userEvent.unhover(button));
+      await act(() => userEvent.hover(button));
+    };
+
+    await hoverTool('Pan');
+    await expect.poll(tooltipText).toBe('Pan (H)Drag to move the viewport.');
+    await hoverTool('Lasso select');
+    await expect
+      .poll(tooltipText)
+      .toBe('Lasso select (Shift+L)Draw around nodes to select them. Middle or right drag pans.');
+    await hoverTool('Eraser');
+    await expect.poll(tooltipText).toBe('EraserClick nodes or edges to delete them. Middle or right drag pans.');
   });
 
   it('states node opacity the way the tool buttons state themselves', async () => {
