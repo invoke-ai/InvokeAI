@@ -152,13 +152,13 @@ describe('renderOverlay', () => {
     expect(target.callLog.filter((e) => e.op === 'strokeRect')).toHaveLength(0);
   });
 
-  it('draws the bbox in its own accent color over its casings (no document-outline color)', () => {
+  it('draws the bbox in its own color over its casings (no document-outline color)', () => {
     const backend = createTestStubRasterBackend();
     const target = backend.createSurface(200, 200);
     renderOverlay(target, baseState());
     const fillStyles = findSet(target.callLog, 'fillStyle');
     expect(fillStyles).toHaveLength(3);
-    expect(fillStyles.at(-1)).toBe('#3b82f6');
+    expect(fillStyles.at(-1)).toBe('#737373');
     expect(new Set(fillStyles).size).toBe(3);
   });
 

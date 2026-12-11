@@ -19,10 +19,11 @@ import { drawPolylineVertices, SHAPE_PREVIEW_COLOR, SHAPE_PREVIEW_DASH } from '.
 
 export const MIN_GRID_SPACING_PX = 8;
 
-const BBOX_COLOR = '#3b82f6';
+/** Neutral in every theme, between its casings: the frame marks where generation lands, not a selection. */
+const BBOX_COLOR = '#737373';
 const BBOX_DASH: readonly number[] = [4, 4];
-/** Accent hairline cased navy outside and white inside, so some band of every dash keeps about 3.8:1 contrast. */
-const BBOX_CASING_OUTSIDE = '#172554';
+/** Cased near-black outside and white inside, so some band of every dash keeps about 4.4:1 contrast. */
+const BBOX_CASING_OUTSIDE = '#0a0a0a';
 const BBOX_CASING_INSIDE = '#ffffff';
 /** CSS px; each edge fits a whole odd number of dashes and gaps, dashes at both corners. */
 const BBOX_FRAME_DASH_PX = 4;
