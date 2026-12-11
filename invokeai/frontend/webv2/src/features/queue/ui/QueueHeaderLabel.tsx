@@ -1,4 +1,4 @@
-import { Stack, Text } from '@chakra-ui/react';
+import { HStack, Text } from '@chakra-ui/react';
 import { useTranslation } from 'react-i18next';
 
 import { useQueueWidgetActivity } from './useQueueWidgetActivity';
@@ -8,33 +8,35 @@ export const QueueHeaderLabel = () => {
   const { t } = useTranslation();
   const { activity, inProgress, loadingModel, pending } = useQueueWidgetActivity();
   const isGenerating = activity === 'running' || activity === 'loading-model';
-  // What holds the work, when something does: the connection, the processor, or a model still loading.
-  const state =
+  // What holds the work leads the counts, which the narrow panel may truncate.
+  const blocker =
     activity === 'offline'
       ? t('widgets.queue.reconnecting')
       : activity === 'paused'
         ? t('widgets.queue.processorPaused')
-        : activity === 'loading-model'
-          ? t('widgets.queue.loadingModel', { model: loadingModel })
-          : null;
+        : null;
 
   return (
-    <Stack gap="0.5" minW="0">
-      <Text fontWeight="700" lineHeight="1.15">
+    <HStack align="baseline" gap="2" minW="0">
+      <Text flexShrink={0} fontWeight="700">
         {t('widgets.labels.queue')}
       </Text>
-      <Text color="fg.muted" fontSize="xs" fontVariantNumeric="tabular-nums" lineHeight="1.15" truncate mb="-1.5">
+      <Text color="fg.muted" fontSize="xs" fontVariantNumeric="tabular-nums" truncate>
+        {blocker ? (
+          <>
+            <Text as="span" color="fg.warning">
+              {blocker}
+            </Text>
+            {' · '}
+          </>
+        ) : null}
         <Text as="span" color={isGenerating ? 'accent.solid' : 'fg.muted'} fontWeight={isGenerating ? '600' : '400'}>
           {t('widgets.queue.generating', { count: inProgress })}
-        </Text>{' '}
-        · {t('widgets.queue.waiting', { count: pending })}
-        {state ? (
-          <Text as="span" color={activity === 'loading-model' ? 'fg.muted' : 'fg.warning'}>
-            {' '}
-            · {state}
-          </Text>
-        ) : null}
+        </Text>
+        {' · '}
+        {t('widgets.queue.waiting', { count: pending })}
+        {activity === 'loading-model' ? ` · ${t('widgets.queue.loadingModel', { model: loadingModel })}` : null}
       </Text>
-    </Stack>
+    </HStack>
   );
 };
