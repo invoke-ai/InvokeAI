@@ -19,7 +19,7 @@ import {
 } from '@chakra-ui/react';
 import { getModelBaseColorPalette, getModelBaseLabel, getModelBaseLongLabel } from '@features/models/core/baseIdentity';
 import { getModelPickerGroups, getQualifyingType, hasModelPickerCandidates } from '@features/models/core/library';
-import { getModelTypeLabel, getModelTypePluralLabel } from '@features/models/core/taxonomy';
+import { getModelTypeLabel, getModelTypePluralPhrase } from '@features/models/core/taxonomy';
 import { getModelImageUrl } from '@features/models/data/api';
 import { ensureModelsLoaded, useModelsSelector } from '@features/models/data/modelsStore';
 import { useModelsUi } from '@features/models/ui/ModelsUiContext';
@@ -253,9 +253,7 @@ export const ModelSelect = ({
   const hasMixedTypes = useMemo(() => new Set(candidates.map(effectiveType)).size > 1, [candidates, effectiveType]);
   const scopeLabel =
     scopeLabelOverride ??
-    (modelTypes.length === 1
-      ? getModelTypePluralLabel(modelTypes[0] ?? 'main').toLowerCase()
-      : t('models.scopeModels'));
+    (modelTypes.length === 1 ? getModelTypePluralPhrase(modelTypes[0] ?? 'main') : t('models.scopeModels'));
   const listLabel = t('models.scopeAvailable', { scope: scopeLabel });
   const emptyMessage = isAllExcluded
     ? t('models.scopeAllAdded', { scope: scopeLabel })

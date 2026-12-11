@@ -5,6 +5,7 @@ import {
   getModelSourceHref,
   getModelFormatLabel,
   getModelTypeLabel,
+  getModelTypePluralPhrase,
   getModelVariantLabel,
   getVariantOptionsFor,
   getUnrecordedModelFact,
@@ -24,6 +25,11 @@ describe('label fallbacks', () => {
     expect(getModelTypeLabel('pid_decoder')).toBe('PiD Decoder');
     expect(getModelFormatLabel('gguf_quantized')).toBe('GGUF');
     expect(getModelFormatLabel('sdnq_quantized')).toBe('SDNQ');
+  });
+
+  it('keeps acronyms and product names cased inside a sentence', () => {
+    expect(getModelTypePluralPhrase('vae')).toBe('VAEs');
+    expect(getModelTypePluralPhrase('main')).toBe('main models');
   });
 });
 
