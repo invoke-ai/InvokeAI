@@ -22,8 +22,8 @@ const toolbarMocks = vi.hoisted(() => ({
   zoomIn: vi.fn(),
   zoomOut: vi.fn(),
   workflowName: 'Test workflow',
-  /** Effective bindings by command id; the app adapter resolves them from the hotkey catalog and remaps. */
-  shortcutLabels: {} as Record<string, string>,
+  /** Keycaps by command id; the app's adapter resolves them from the hotkey catalog and remaps. */
+  shortcutKeys: {} as Record<string, string[]>,
 }));
 
 vi.mock('@features/workflow/ui/WorkflowUiContext', () => ({
@@ -35,7 +35,10 @@ vi.mock('@features/workflow/ui/WorkflowUiContext', () => ({
   useWorkflowPreferencesSelector: () => false,
   useWorkflowProjectSelector: (selector: (project: unknown) => unknown) =>
     selector({ activeWorkflow: { document: { name: toolbarMocks.workflowName } } }),
-  useWorkflowShortcutLabel: (commandId: string) => toolbarMocks.shortcutLabels[commandId] ?? null,
+  useWorkflowUi: () => ({
+    CommandShortcut: ({ commandId }: { commandId: string }) =>
+      toolbarMocks.shortcutKeys[commandId]?.map((key) => <kbd key={key}>{key}</kbd>) ?? null,
+  }),
 }));
 vi.mock('@xyflow/react', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -78,7 +81,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   toolbarMocks.preflightWorkflowImageExport.mockReturnValue(null);
   toolbarMocks.workflowName = 'Test workflow';
-  toolbarMocks.shortcutLabels = {};
+  toolbarMocks.shortcutKeys = {};
 });
 
 const render = async (
@@ -205,9 +208,18 @@ describe('editor toolbar', () => {
   });
 
   it('names each tool and the key that selects it over a help line, and no key while unbound', async () => {
-    toolbarMocks.shortcutLabels = { 'workflows.lassoTool': 'Shift+L', 'workflows.panTool': 'H' };
+    toolbarMocks.shortcutKeys = { 'workflows.lassoTool': ['Shift', 'L'], 'workflows.panTool': ['H'] };
     await render(1);
-    const tooltipText = () => document.querySelector('[role="tooltip"]')?.textContent ?? null;
+    /** The open tooltip as its text without the keycaps, then the keycaps. */
+    const tooltipContent = () => {
+      const tooltip = document.querySelector('[role="tooltip"]');
+      if (!tooltip) {
+        return null;
+      }
+      const text = tooltip.cloneNode(true) as Element;
+      text.querySelectorAll('kbd').forEach((kbd) => kbd.remove());
+      return { keys: [...tooltip.querySelectorAll('kbd')].map((kbd) => kbd.textContent), text: text.textContent };
+    };
     const hoverTool = async (label: string) => {
       const button = host!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
       await act(() => userEvent.unhover(button));
@@ -215,13 +227,17 @@ describe('editor toolbar', () => {
     };
 
     await hoverTool('Pan');
-    await expect.poll(tooltipText).toBe('Pan (H)Drag to move the viewport.');
+    await expect.poll(tooltipContent).toEqual({ keys: ['H'], text: 'PanDrag to move the viewport.' });
     await hoverTool('Lasso select');
-    await expect
-      .poll(tooltipText)
-      .toBe('Lasso select (Shift+L)Draw around nodes to select them. Middle or right drag pans.');
+    await expect.poll(tooltipContent).toEqual({
+      keys: ['Shift', 'L'],
+      text: 'Lasso selectDraw around nodes to select them. Middle or right drag pans.',
+    });
     await hoverTool('Eraser');
-    await expect.poll(tooltipText).toBe('EraserClick nodes or edges to delete them. Middle or right drag pans.');
+    await expect.poll(tooltipContent).toEqual({
+      keys: [],
+      text: 'EraserClick nodes or edges to delete them. Middle or right drag pans.',
+    });
   });
 
   it('states node opacity the way the tool buttons state themselves', async () => {

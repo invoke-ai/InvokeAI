@@ -6,11 +6,12 @@ import type {
 } from '@workbench/canvas-engine/api';
 import type { HotkeyDefinition } from '@workbench/hotkeys/types';
 
-import { Box, Stack, Text } from '@chakra-ui/react';
-import { Toolbar, ToolbarButton } from '@platform/ui/Toolbar';
+import { Box } from '@chakra-ui/react';
+import { Toolbar, ToolbarButton, ToolbarTooltip } from '@platform/ui/Toolbar';
 import { GradientIcon } from '@platform/ui/VendoredIcon';
 import { useExtensionHotkeyDefinitions } from '@workbench/hotkeys/extensionHotkeys';
-import { formatHotkeyLabel } from '@workbench/hotkeys/keys';
+import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
+import { formatHotkeyForPlatform } from '@workbench/hotkeys/keys';
 import { applyCustomHotkeys } from '@workbench/hotkeys/resolve';
 import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import {
@@ -46,25 +47,16 @@ interface ToolStripButtonProps {
   toolId: ToolId;
 }
 
-/** A tool's tooltip: its name with the key that selects it, and an optional help line. */
-const useToolTooltip = (label: string, hotkey: string | undefined, description?: string): ReactNode => {
-  const { t } = useTranslation();
-  const title = hotkey ? t('widgets.canvas.tools.withHotkey', { hotkey: formatHotkeyLabel(hotkey), label }) : label;
-  return useMemo(
-    () =>
-      description ? (
-        <Stack gap="0.5" maxW="16rem">
-          <Text>{title}</Text>
-          <Text color="fg.muted" fontSize="sm">
-            {description}
-          </Text>
-        </Stack>
-      ) : (
-        title
-      ),
-    [description, title]
+/** A tool's tooltip: its name with the key that selects it as keycaps, and an optional help line. */
+const useToolTooltip = (label: string, hotkey: string | undefined, description?: string): ReactNode =>
+  useMemo(
+    () => (
+      <ToolbarTooltip description={description} label={label}>
+        {hotkey ? <ShortcutKeycaps parts={formatHotkeyForPlatform(hotkey)} /> : null}
+      </ToolbarTooltip>
+    ),
+    [description, hotkey, label]
   );
-};
 
 /** One sticky tool button: active state comes from core stores; click drives the tool capability. */
 const ToolStripButton = ({ description, engine, hotkey, icon, label, toolId }: ToolStripButtonProps) => {

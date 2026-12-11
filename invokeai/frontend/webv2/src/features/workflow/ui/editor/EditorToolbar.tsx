@@ -1,11 +1,19 @@
-import { Box, Icon, Popover, Portal, Stack, Text } from '@chakra-ui/react';
+import { Box, Icon, Popover, Portal } from '@chakra-ui/react';
 import {
   useWorkflowNotifications,
   useWorkflowPreferencesSelector,
   useWorkflowProjectSelector,
-  useWorkflowShortcutLabel,
+  useWorkflowUi,
 } from '@features/workflow/ui/WorkflowUiContext';
-import { IconButton, PopoverContent, Toolbar, ToolbarButton, ToolbarSeparator, Tooltip } from '@platform/ui';
+import {
+  IconButton,
+  PopoverContent,
+  Toolbar,
+  ToolbarButton,
+  ToolbarSeparator,
+  ToolbarTooltip,
+  Tooltip,
+} from '@platform/ui';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { useReactFlow } from '@xyflow/react';
 import {
@@ -245,20 +253,15 @@ const EditorToolButton = ({
   label: string;
   onToolChange: (tool: EditorTool) => void;
 }) => {
-  const { t } = useTranslation();
-  const hotkey = useWorkflowShortcutLabel(hotkeyId);
+  const { CommandShortcut } = useWorkflowUi();
   const onClick = useCallback(() => onToolChange(id), [id, onToolChange]);
-  const title = hotkey ? t('widgets.workflow.toolbar.withHotkey', { hotkey, label }) : label;
   const tooltip = useMemo(
     () => (
-      <Stack gap="0.5" maxW="16rem">
-        <Text>{title}</Text>
-        <Text color="fg.muted" fontSize="sm">
-          {help}
-        </Text>
-      </Stack>
+      <ToolbarTooltip description={help} label={label}>
+        <CommandShortcut commandId={hotkeyId} />
+      </ToolbarTooltip>
     ),
-    [help, title]
+    [CommandShortcut, help, hotkeyId, label]
   );
 
   return <ToolbarButton icon={icon} isActive={isActive} label={label} tooltip={tooltip} onClick={onClick} />;

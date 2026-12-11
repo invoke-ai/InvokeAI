@@ -4930,7 +4930,6 @@
         "text": "Text",
         "transform": "Transform",
         "view": "Pan",
-        "withHotkey": "{{label}} ({{hotkey}})",
         "bboxHoldHelp": "Hold C to use it until you let go; tap C to stay on it."
       },
       "controlHint": {
@@ -5215,8 +5214,7 @@
         "redo": "Redo",
         "zoomIn": "Zoom in",
         "zoomOut": "Zoom out",
-        "undo": "Undo",
-        "withHotkey": "{{label}} ({{hotkey}})"
+        "undo": "Undo"
       },
       "type": "Type",
       "untitled": "Untitled Workflow",

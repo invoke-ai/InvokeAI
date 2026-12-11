@@ -14,7 +14,6 @@ import { NodeContextMenu, type NodeContextMenuState } from './NodeContextMenu';
 /** The App draws real keycaps; this names the command each hint is asked for. */
 const adapter = {
   CommandShortcut: ({ commandId }: { commandId: string }) => <kbd>{commandId}</kbd>,
-  shortcutLabels: { getSnapshot: () => ({}), subscribe: () => () => {} },
 } as unknown as WorkflowUiAdapter;
 
 describe('NodeContextMenu', () => {
