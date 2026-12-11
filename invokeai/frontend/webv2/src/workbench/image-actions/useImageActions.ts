@@ -37,6 +37,7 @@ import {
   invalidateGalleryBoardDestinations,
   patchGalleryItemCaches,
 } from '@features/gallery/queries';
+import { confirmGalleryImageStillMissing, isGalleryImageMissing } from '@features/gallery/utility';
 import { setPendingPromptTemplateDraft } from '@features/generation/react';
 import { getReferenceImageRoom, isVaeModelConfig, isSupportedGenerateModel } from '@features/generation/settings';
 import { ensureModelsLoaded, useModelsSelector } from '@features/models';
@@ -147,6 +148,8 @@ export interface ImageActions extends GalleryItemActions {
 const EMPTY_WIDGET_VALUES: Record<string, unknown> = {};
 /** Per stage (server, then closed projects), before asking instead: the user is waiting on a click. */
 const UNCONFIRMED_DELETION_CHECK_TIMEOUT_MS = 3_000;
+/** Images asked about at once before a deletion that includes "File not found" placeholders. */
+const MISSING_CHECK_CONCURRENCY = 4;
 const PENDING_CHECK_NOTICE_DELAY_MS = 400;
 
 /** Items being checked, asked about or deleted, per account, shared by every deleting surface. */
@@ -589,6 +592,47 @@ export const useImageActions = ({
         },
       });
     };
+    // True only while the server still says every one of these images' files is missing; otherwise it says why
+    // nothing is deleted. The marks of images it no longer says that of are cleared, so they reload.
+    const areStillMissing = async (names: readonly string[], returnFocus?: () => HTMLElement | null) => {
+      const releaseNotice = holdPendingCheckNotice(t('widgets.gallery.missingFile.checking'));
+      const answers: Awaited<ReturnType<typeof confirmGalleryImageStillMissing>>[] = [];
+
+      try {
+        for (let start = 0; start < names.length; start += MISSING_CHECK_CONCURRENCY) {
+          const round = await Promise.all(
+            names
+              .slice(start, start + MISSING_CHECK_CONCURRENCY)
+              .map((name) => confirmGalleryImageStillMissing(name, UNCONFIRMED_DELETION_CHECK_TIMEOUT_MS))
+          );
+
+          answers.push(...round);
+          // The deletion is refused anyway: the names not yet asked keep their marks.
+          if (round.some((answer) => answer !== 'missing')) {
+            break;
+          }
+        }
+      } finally {
+        releaseNotice();
+      }
+
+      const refusal = answers.includes('available') ? 'available' : answers.includes('unknown') ? 'unknown' : null;
+
+      if (refusal === null) {
+        return true;
+      }
+      toaster.create({
+        title: t(
+          refusal === 'available'
+            ? 'widgets.gallery.missingFile.availableAgain'
+            : 'widgets.gallery.missingFile.checkFailed'
+        ),
+        type: refusal === 'available' ? 'info' : 'warning',
+      });
+      // The placeholder that opened this may be gone: keep focus from dropping to the page.
+      returnFocus?.()?.focus({ preventScroll: true });
+      return false;
+    };
     const deleteItems: ImageActions['deleteItems'] = async (items, options) => {
       // Drop a repeated Delete for claimed items: running it again would delete twice and report a refused failure.
       const release = claimDeletion(items);
@@ -607,8 +651,22 @@ export const useImageActions = ({
         import('./mediaUsageReport').then(({ resolveMediaUsage }) => resolveMediaUsage(request, usageHost, { signal }));
       // Only one visible item may skip confirmation: a batch or off-screen delete always names what goes.
       const canSkipFutureConfirmations = items.length === 1 && options?.targetsOffScreen !== true;
+      // A mark can outlive the problem (a drive remounted) and the deletion removes the files too: images shown as
+      // "File not found" are asked about again as the dialog is confirmed, and nothing is deleted unless the server
+      // still says all of them are missing.
+      const markedNames = items.flatMap((item) =>
+        item.kind === 'image' && isGalleryImageMissing(item.name) ? [item.name] : []
+      );
+      const executeDeletion =
+        markedNames.length === 0
+          ? () => deleteItemsConfirmed(items)
+          : async () => {
+              if (await areStillMissing(markedNames, options?.returnFocus)) {
+                await deleteItemsConfirmed(items);
+              }
+            };
       const confirm = (usage?: GalleryMediaUsageReport) =>
-        requestDeletionConfirmation(items, () => deleteItemsConfirmed(items), {
+        requestDeletionConfirmation(items, executeDeletion, {
           canSkipFutureConfirmations,
           checkUsage,
           returnFocus: options?.returnFocus,
@@ -616,6 +674,20 @@ export const useImageActions = ({
         });
 
       try {
+        if (items.length === 1 && markedNames.length === 1) {
+          // From a "File not found" placeholder, however it was reached (button, menu, key): ask before the dialog
+          // too, and always ask the user.
+          if (!(await areStillMissing(markedNames, options?.returnFocus))) {
+            return;
+          }
+
+          return await requestDeletionConfirmation(items, executeDeletion, {
+            canSkipFutureConfirmations: false,
+            checkUsage,
+            returnFocus: options?.returnFocus,
+          });
+        }
+
         if (confirmImageDeletion || !canSkipFutureConfirmations) {
           return await confirm();
         }

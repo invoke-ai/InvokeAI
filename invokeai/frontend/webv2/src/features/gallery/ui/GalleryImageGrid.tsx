@@ -1,6 +1,11 @@
 import { Box, chakra, Flex, HStack, Icon, ScrollArea, Spinner, Stack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { getGalleryBoardLabel } from '@features/gallery/core/boardLabels';
-import { toGalleryItemKey, type GalleryItem, type GalleryItemKey } from '@features/gallery/core/items';
+import {
+  toGalleryItemKey,
+  toGalleryItemRef,
+  type GalleryItem,
+  type GalleryItemKey,
+} from '@features/gallery/core/items';
 import {
   getGalleryRevealRequest,
   getGallerySessionNavigationKey,
@@ -444,6 +449,7 @@ export const GalleryImageGrid = ({
     getItemLabel,
     ImageContextMenu,
     followedProgressSessionId,
+    openGalleryMaintenance,
     progressSessions,
   } = useGalleryUi();
   const { data: indexAvailability } = useQuery(imageIndexAvailabilityOptions());
@@ -1656,6 +1662,11 @@ export const GalleryImageGrid = ({
     (item: GalleryItem) => void itemActions.setItemsStarred([{ kind: item.kind, name: item.name }], !item.starred),
     [itemActions]
   );
+  const handleRemoveMissing = useCallback(
+    (item: GalleryItem) =>
+      void itemActions.deleteItems([toGalleryItemRef(item)], { returnFocus: getDialogReturnFocus() }),
+    [itemActions]
+  );
   const handleOpenItem = useCallback((item: GalleryItem) => itemActions.openItemInPreview(item), [itemActions]);
   const handleOpenItemInNewTab = useCallback((item: GalleryItem) => itemActions.openItemInNewTab(item), [itemActions]);
 
@@ -1694,6 +1705,8 @@ export const GalleryImageGrid = ({
           onFocusLost={restoreTileFocus}
           onOpen={handleOpenItem}
           onOpenInNewTab={middleClickOpensInNewTab ? handleOpenItemInNewTab : null}
+          onOpenMaintenance={openGalleryMaintenance ?? null}
+          onRemoveMissing={handleRemoveMissing}
           onToggleStarred={handleToggleStarred}
           selectionPage={selectionPage}
         />
@@ -1706,6 +1719,8 @@ export const GalleryImageGrid = ({
       getReadyItemLabel,
       handleOpenItem,
       handleOpenItemInNewTab,
+      handleRemoveMissing,
+      openGalleryMaintenance,
       handleThumbnailClick,
       handleThumbnailContextMenu,
       handleToggleStarred,

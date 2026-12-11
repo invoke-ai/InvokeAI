@@ -28,7 +28,9 @@ import {
 export interface GalleryItemActions {
   /**
    * `returnFocus` is resolved on close: the deletion can remove the opener. `targetsOffScreen` makes the deletion ask
-   * even with routine confirmations off, as any multi-item deletion does.
+   * even with routine confirmations off, as any multi-item deletion does. A single image the gallery shows as "File
+   * not found" is asked about again, deleted only while it is still missing, and always confirmed with the user,
+   * whatever the preference says, as the file may exist after all.
    */
   deleteItems(
     items: GalleryItemRef[],
@@ -155,6 +157,8 @@ export interface GalleryUiAdapter {
    * media surfaces read it alone, so adapter rebuilds do not re-render them.
    */
   openItemContextMenu(request: GalleryItemContextMenuRequest): void;
+  /** Opens the settings page that holds Gallery maintenance; null unless the caller is an administrator. */
+  openGalleryMaintenance?: (() => void) | null;
   projectId: string;
   projectName: string;
   /** The open project need not be among them. */
