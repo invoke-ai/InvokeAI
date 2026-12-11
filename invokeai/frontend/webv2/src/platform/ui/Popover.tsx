@@ -58,9 +58,9 @@ export const PopoverListTitle = ({ children, label }: { children?: ReactNode; la
   </HStack>
 );
 
-/** The search field and any notice about the list, 8px from the edges. */
+/** The search field and any notice about the list, 4px from the edges so they share the title's buttons' and rows' line. */
 export const PopoverListSearch = ({ children }: { children: ReactNode }) => (
-  <Stack gap="2" p="2">
+  <Stack gap="1" p="1">
     {children}
   </Stack>
 );
