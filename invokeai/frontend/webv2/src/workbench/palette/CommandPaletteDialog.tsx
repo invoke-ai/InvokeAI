@@ -25,7 +25,6 @@ import { getCommandPaletteReturnFocusElement } from './paletteStore';
 import { COMMAND_PALETTE_INPUT_ID, useCommandPaletteController } from './useCommandPaletteController';
 
 const INPUT_PLACEHOLDER_STYLE = { color: 'fg.subtle' };
-const INPUT_FOCUS_WITHIN_STYLE = { outlineColor: 'accent.focusRing' };
 const DATE_HINT_ID = 'command-palette-date-hint';
 const NO_PROVIDERS: PaletteSearchProvider[] = [];
 const NAV_HINT_KEYS = ['arrowup', 'arrowdown'];
@@ -227,16 +226,11 @@ const CommandPaletteContent = ({
               alignItems="center"
               borderBottomWidth="1px"
               borderColor="border.emphasized"
-              // Inside the content's 1px border, so the focus outline follows its rounded top corners.
-              borderTopRadius="calc({radii.lg} - 1px)"
               display="flex"
               flexShrink={0}
               gap="2.5"
               h="12"
-              outline="2px solid transparent"
-              outlineOffset="-2px"
               px="3"
-              _focusWithin={INPUT_FOCUS_WITHIN_STYLE}
             >
               <Command.Indicator color="fg.muted" display="flex" flexShrink={0}>
                 <Icon as={SearchIcon} boxSize="4" />
