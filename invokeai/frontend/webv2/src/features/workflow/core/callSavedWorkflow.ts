@@ -124,6 +124,27 @@ export const getSavedWorkflowDynamicFields = (
   return dynamicFields;
 };
 
+export type CallSavedWorkflowGate = 'loading' | 'required' | 'unavailable';
+
+/** What keeps a Call Saved Workflow node from running before its inputs are judged; null for other nodes. */
+export const getCallSavedWorkflowGate = (node: WorkflowInvocationNode): CallSavedWorkflowGate | null => {
+  if (node.data.type !== 'call_saved_workflow') {
+    return null;
+  }
+
+  const workflowId = node.data.inputs.workflow_id?.value;
+
+  if (typeof workflowId !== 'string' || workflowId.trim() === '') {
+    return 'required';
+  }
+
+  if (node.data.callSavedWorkflowStatus === 'loading' || node.data.callSavedWorkflowStatus === undefined) {
+    return 'loading';
+  }
+
+  return node.data.callSavedWorkflowStatus === 'error' ? 'unavailable' : null;
+};
+
 export const getSelectedSavedWorkflow = <T extends { workflow_id: string }>(
   workflowId: string | null | undefined,
   workflow: T | undefined

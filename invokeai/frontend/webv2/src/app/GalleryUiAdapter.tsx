@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 
 import { getGalleryAutoAddBoardId, getGallerySettings, isLegacyFollowAutoAdd } from '@features/gallery/contracts';
 import { GalleryUiProvider } from '@features/gallery/react';
-import { useAuthSession } from '@features/identity';
+import { useAuthSession, useCapabilities } from '@features/identity';
 import { removeDeletedQueueResultImages } from '@features/queue';
 import { queryClient } from '@platform/query/client';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -15,6 +15,7 @@ import { useWorkbenchFocus } from '@workbench/focusRegions';
 import { useProjectLibrarySelector } from '@workbench/projects/library';
 import { getProjectSyncSnapshot } from '@workbench/projects/syncStore';
 import { useExportLibraryProject } from '@workbench/projects/useProjectFileActions';
+import { openGalleryMaintenanceSettings } from '@workbench/settings/settingsDialogStore';
 import {
   areWorkbenchPreferencesReady,
   getWorkbenchPreferences,
@@ -82,6 +83,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
   const livePreview = useLivePreviewFollow();
   const boardSharing = useAuthSession().multiuserEnabled;
+  const { canManageAppConfig } = useCapabilities();
   const { gallery, notifications, widgets } = useWorkbenchCommands();
   const notify = useNotify();
   const { i18n, t } = useTranslation();
@@ -230,6 +232,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
         reportError: notifications.reportError,
         undoable: (title, notice) => notify.undoable(title, { ...notice, projectId }),
       },
+      openGalleryMaintenance: canManageAppConfig ? openGalleryMaintenanceSettings : null,
       openItemContextMenu,
       projectId,
       projectName,
@@ -252,6 +255,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       accountScope,
       antialiasProgressImages,
       boardSharing,
+      canManageAppConfig,
       exportProject,
       focusFloating,
       focusRegion,

@@ -827,7 +827,13 @@ export const planWorkflowBatch = (
     const size = items ? items.length : null;
 
     if (size === 0) {
-      reasons.push(createWorkflowIssue('batchEmpty', { node: name }, onBatchNode));
+      reasons.push(
+        createWorkflowIssue(
+          'batchEmpty',
+          { node: name },
+          incoming ? onBatchNode : { fieldName: collectionField, nodeId: batchNode.id }
+        )
+      );
     } else if (oversizedGenerator || (size !== null && size > WORKFLOW_BATCH_MAX_ITEMS)) {
       reasons.push(createWorkflowIssue('batchTooLarge', { max: WORKFLOW_BATCH_MAX_ITEMS, node: name }, onBatchNode));
     }

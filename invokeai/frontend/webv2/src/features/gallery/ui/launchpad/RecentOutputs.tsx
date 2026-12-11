@@ -1,8 +1,9 @@
 import type { GalleryImage } from '@features/gallery/core/types';
 
-import { Box, Flex, Image, SimpleGrid, Skeleton, Text } from '@chakra-ui/react';
+import { Box, Flex, SimpleGrid, Skeleton, Text } from '@chakra-ui/react';
 import { ALL_READABLE_BOARDS_ID, listPaletteImages } from '@features/gallery/data/backend';
 import { getGalleryImageThumbnailUrl } from '@features/gallery/data/imageUrls';
+import { GalleryThumbnailImage } from '@features/gallery/ui/useGalleryImageRecovery';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { useState } from 'react';
@@ -57,8 +58,10 @@ export const RecentOutputs = () => {
   );
 };
 
+const RECENT_OUTPUT_STYLE = { height: '100%', objectFit: 'cover', width: '100%' } as const;
+
 const RecentOutput = ({ image }: { image: GalleryImage }) => (
   <Box aspectRatio={1} bg="bg.muted" overflow="hidden" rounded="md">
-    <Image alt="" h="full" objectFit="cover" src={getGalleryImageThumbnailUrl(image.imageName)} w="full" />
+    <GalleryThumbnailImage alt="" style={RECENT_OUTPUT_STYLE} url={getGalleryImageThumbnailUrl(image.imageName)} />
   </Box>
 );

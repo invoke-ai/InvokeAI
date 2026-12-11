@@ -58,8 +58,15 @@ Windows ऐसे व्यवहार करता है जैसे NVIDIA 
   या browsers, भी Invoke की memory को बाहर धकेल सकते हैं: उन्हें बंद करें। अगर ऐसा होता रहता है, तो इमेज size कम करें,
   `max_cache_vram_gb` कम या `device_working_mem_gb` ज़्यादा सेट करें, और memory को वापस VRAM में लाने के लिए Invoke रीस्टार्ट करें।
 </SetupVariant>
-<SetupVariant gpu="intel arm64">
+<SetupVariant gpu="intel">
 इस GPU के लिए कुछ बदलने की ज़रूरत नहीं: नीचे की [सेटिंग्स](#settings) जैसी हैं वैसी ही लागू होती हैं।
+</SetupVariant>
+<SetupVariant os="windows" gpu="arm64">
+**RTX Spark (N1X): CUDA - Sysmem Fallback Policy को Driver Default पर ही रखें।**
+
+RTX Spark में unified LPDDR memory है। इसकी साझा GPU memory, discrete NVIDIA GPU की PCIe से जुड़ी system memory से अलग, GPU-local होती है। छोटे pages और memory contention के कारण साझा allocations फिर भी धीमे हो सकते हैं। NVIDIA allocation placement को अपने-आप प्रबंधित करता है।
+
+Fallback बंद करने की discrete-GPU सिफारिश RTX Spark पर सत्यापित नहीं हुई है। इस setting को न बदलें। NVIDIA की [RTX Spark Unified Memory Guide](https://docs.nvidia.com/rtx-spark/rtx-spark-porting-guide/latest/uma/umacuda.html) देखें।
 </SetupVariant>
 <SetupVariant os="linux" gpu="nvidia amd">
 इस GPU के लिए कुछ बदलने की ज़रूरत नहीं: नीचे की [सेटिंग्स](#settings) जैसी हैं वैसी ही लागू होती हैं।

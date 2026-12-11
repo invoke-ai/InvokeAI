@@ -45,7 +45,7 @@ const saveRecoveredArchive =
       return;
     }
     void downloadBlob(blob, fileName);
-    toaster.create({ description: fileName, title: i18next.t('widgets.gallery.recoveredDownload'), type: 'success' });
+    toaster.create({ description: fileName, title: i18next.t('widgets.gallery.recoveredDownload'), type: 'info' });
   };
 
 /** Saves archives prepared for an account while no tab was waiting for them, such as across a sign-in or reload. */

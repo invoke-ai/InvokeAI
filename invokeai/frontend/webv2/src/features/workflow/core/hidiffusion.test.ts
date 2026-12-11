@@ -83,7 +83,7 @@ it('rejects reversed direct ratios before enqueue but allows equality, auto and 
   });
   const snapshot = { status: 'loaded' as const, error: null, templates };
   const orderErrors = (document: typeof doc) =>
-    getProjectGraphReadiness(document, snapshot).reasons.filter(
+    getProjectGraphReadiness(document, snapshot, { hasAutoBoard: false }).reasons.filter(
       (reason) => 'workflowIssue' in reason && reason.workflowIssue.message.includes('T2 ratio')
     );
   expect(orderErrors(doc)).toHaveLength(1);

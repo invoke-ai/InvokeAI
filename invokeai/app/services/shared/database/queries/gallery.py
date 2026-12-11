@@ -91,7 +91,8 @@ class _Shape(NamedTuple):
     board: str
     # Whether the listing is limited to one account's items; else everything, as for an administrator.
     scoped: bool
-    search: bool
+    # The number of GLOB patterns of the search pattern (`LikePattern.globs`, 0: LIKE); None without a search.
+    search: Optional[int]
     created_date: bool
     created_from: bool
     created_to: bool
@@ -114,8 +115,10 @@ class Filters(NamedTuple):
     # One kind's items only; None for both.
     media_kind: Optional[Literal["image", "video"]] = None
 
-    def shape(self) -> _Shape:
-        return _Shape(
+    def bound(self, dialect_name: str) -> tuple[_Shape, dict[str, Any]]:
+        """The statements' shape for these filters and the values to bind to them."""
+        pattern = like_contains(self.search_term, dialect_name) if self.search_term else None
+        shape = _Shape(
             kinds=tuple(_HALVES) if self.media_kind is None else (self.media_kind,),
             origin=self.origin is not None,
             categories=None
@@ -125,21 +128,18 @@ class Filters(NamedTuple):
             starred=self.starred is not None,
             board="any" if self.board_id is None else self.board_id if self.board_id in ("none", "all") else "one",
             scoped=self.user_id is not None and not self.is_admin,
-            search=bool(self.search_term),
+            search=pattern.globs if pattern is not None else None,
             created_date=self.created_date is not None,
             created_from=self.created_from is not None,
             created_to=self.created_to is not None,
         )
-
-    def parameters(self) -> dict[str, Any]:
-        return {
+        return shape, {
             "origin": self.origin.value if self.origin is not None else None,
             "is_intermediate": self.is_intermediate,
             "starred": self.starred,
             "board_id": self.board_id,
             "user_id": self.user_id,
-            # Lowered here, as the legacy services did: SQLite's LIKE folds the case of ASCII letters only.
-            "pattern": like_contains(self.search_term.lower()) if self.search_term else None,
+            **(pattern.bind("pattern", shape.search) if pattern is not None else {}),
             "created_date": self.created_date,
             "created_date_before": day_after(self.created_date) if self.created_date is not None else None,
             "created_from": self.created_from,
@@ -207,10 +207,12 @@ def _conditions(kind: str, shape: _Shape, joined: bool) -> list[ColumnElement[bo
     elif shape.scoped:
         # Without a board, still only the account's own items, so that it cannot list every account's.
         conditions.append(own)
-    if shape.search:
-        pattern: ColumnElement[str] = bindparam("pattern")
+    if shape.search is not None:
         conditions.append(
-            or_(CaseInsensitiveLike(media.c.metadata, pattern), CaseInsensitiveLike(media.c.created_at, pattern))
+            or_(
+                CaseInsensitiveLike(media.c.metadata, "pattern", shape.search),
+                CaseInsensitiveLike(media.c.created_at, "pattern", shape.search),
+            )
         )
     return conditions
 
@@ -428,8 +430,7 @@ class GalleryQueries(QueryModule):
         self, conn: Connection, filters: Filters, *, offset: int, limit: int, starred_first: bool, descending: bool
     ) -> tuple[Sequence[Row[Any]], int]:
         """A page of items, with the columns of `_half` and `media_origin`, and how many match in all."""
-        shape = filters.shape()
-        parameters = filters.parameters()
+        shape, parameters = filters.bound(conn.dialect.name)
         rows = conn.execute(
             _page(shape, starred_first, descending), {**parameters, "limit": limit, "offset": offset}
         ).all()
@@ -438,15 +439,17 @@ class GalleryQueries(QueryModule):
     @read
     def names(self, conn: Connection, filters: Filters, *, starred_first: bool, descending: bool) -> Sequence[Row[Any]]:
         """(kind, name, starred) of every item that matches, in order."""
-        return conn.execute(_names(filters.shape(), starred_first, descending), filters.parameters()).all()
+        shape, parameters = filters.bound(conn.dialect.name)
+        return conn.execute(_names(shape, starred_first, descending), parameters).all()
 
     @read
     def location(
         self, conn: Connection, filters: Filters, *, kind: str, name: str, descending: bool
     ) -> Optional[Row[Any]]:
         """(kind, name, index, total) of the named item in the listing, or None when the filters leave it out."""
-        parameters = {**filters.parameters(), "location_kind": kind, "location_name": name}
-        return conn.execute(_location(filters.shape(), descending), parameters).first()
+        shape, parameters = filters.bound(conn.dialect.name)
+        parameters = {**parameters, "location_kind": kind, "location_name": name}
+        return conn.execute(_location(shape, descending), parameters).first()
 
     @read
     def date_counts(

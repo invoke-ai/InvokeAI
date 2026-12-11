@@ -1,6 +1,12 @@
 import type { FieldInputTemplate } from '@features/workflow/contracts';
 
 import { Input } from '@chakra-ui/react';
+import {
+  getWorkflowFieldNumericBounds,
+  getWorkflowFieldStep,
+  getWorkflowFieldStepIndexBounds,
+  toWorkflowFieldStepMultiple,
+} from '@features/workflow/utility';
 import { Slider } from '@platform/ui/Slider';
 import { SliderNumberField } from '@platform/ui/SliderNumberField';
 import {
@@ -29,12 +35,6 @@ const toFiniteNumber = (raw: string): number | undefined => {
 export const finiteNumberOrUndefined = (value: number | null | undefined): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-const positiveFiniteNumberOrUndefined = (value: number | null | undefined): number | undefined => {
-  const normalized = finiteNumberOrUndefined(value);
-
-  return normalized !== undefined && normalized > 0 ? normalized : undefined;
-};
-
 /**
  * Held while focused: rendering the committed value lets its echo, which can lag a keystroke in Canvas, rewrite the
  * input under the caret.
@@ -58,14 +58,30 @@ export interface NumericInputProps {
   id?: string;
   invalid?: boolean;
   onChange: (value: number | undefined) => void;
-  /** The arrow-key increment when the template declares no `multipleOf`. */
+  /** The arrow-key increment when the template accepts any value in range. */
   step?: number;
   template: NumericInputTemplate;
   value: unknown;
 }
 
-// Tenths, as in v6; a template's `multipleOf` or the host's `step` takes precedence.
-const FLOAT_STEP = '0.1';
+// Tenths, as in v6; the template's own step or the host's `step` takes precedence.
+const FLOAT_STEP = 0.1;
+
+/** Browsers count steps from `min`, so on a stepped field each end must itself be a multiple the template admits. */
+const getInputRange = (template: NumericInputTemplate, step: number | null) => {
+  if (step === null) {
+    const { highest, lowest } = getWorkflowFieldNumericBounds(template);
+
+    return { max: highest, min: lowest };
+  }
+
+  const { first, last } = getWorkflowFieldStepIndexBounds(template, step);
+
+  return {
+    max: last === null ? null : toWorkflowFieldStepMultiple(last, step),
+    min: first === null ? null : toWorkflowFieldStepMultiple(first, step),
+  };
+};
 
 const selectInputText = (event: MouseEvent<HTMLInputElement>) => event.currentTarget.select();
 
@@ -80,7 +96,6 @@ export const NumericInput = ({
   template,
   value,
 }: NumericInputProps) => {
-  const isInteger = template.type.name === 'IntegerField';
   const [draft, setDraft, clearDraft] = useFocusedDraft();
   // Set while a wheel event passes through: the blur it causes must not end the draft.
   const wheelRefocus = useRef(false);
@@ -88,9 +103,8 @@ export const NumericInput = ({
   // alone cannot tell the field apart from a cleared one.
   const [hasBadInput, setHasBadInput] = useState(false);
   const text = draft ?? (typeof value === 'number' && Number.isFinite(value) ? String(value) : '');
-  const min = finiteNumberOrUndefined(template.minimum) ?? finiteNumberOrUndefined(template.exclusiveMinimum);
-  const max = finiteNumberOrUndefined(template.maximum) ?? finiteNumberOrUndefined(template.exclusiveMaximum);
-  const multipleOf = positiveFiniteNumberOrUndefined(template.multipleOf);
+  const templateStep = getWorkflowFieldStep(template);
+  const { max, min } = getInputRange(template, templateStep);
   const onInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const { validity, value: nextText } = event.currentTarget;
@@ -152,12 +166,10 @@ export const NumericInput = ({
       className="nodrag"
       disabled={disabled}
       id={id ? `${id}-number-input` : undefined}
-      max={max !== undefined ? String(max) : undefined}
-      min={min !== undefined ? String(min) : undefined}
+      max={max ?? undefined}
+      min={min ?? undefined}
       fontVariantNumeric="tabular-nums"
-      step={
-        multipleOf !== undefined ? String(multipleOf) : step !== undefined ? String(step) : isInteger ? '1' : FLOAT_STEP
-      }
+      step={templateStep ?? step ?? FLOAT_STEP}
       type="number"
       value={text}
       w="full"
