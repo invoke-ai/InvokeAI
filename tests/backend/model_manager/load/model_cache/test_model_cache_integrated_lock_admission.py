@@ -259,6 +259,51 @@ def test_integrated_cuda_owned_move_is_funded_to_full_residency_while_mapped_sto
     )
 
 
+def test_integrated_cuda_funded_move_never_overshoots_the_callers_pacing_cap(mock_logger: MagicMock):
+    """One lock() call moves at most the caller's `max_move_bytes`, however many funded passes it runs.
+
+    The funding loop re-samples between passes, and a budget below the pacing cap makes each pass
+    budget-limited. If every pass is handed the full cap rather than what is left of the caller's
+    budget, a later pass pushes the total past the cap and the caller's per-call bound is loosened by
+    up to a whole pass. The owned (repaying) move keeps the pool sample high, so the loop would
+    otherwise keep funding passes past the cap.
+    """
+    with _integrated_cuda():
+        model = torch.nn.Sequential(_linear(1024), _linear(512), _linear(1024), _linear(256))
+        cache = _make_cache(mock_logger)
+        try:
+            cache.put("m", model)
+            entry = cache._cached_models["m"]
+            cached = entry.cached_model
+            assert isinstance(cached, CachedModelWithPartialLoad)
+            total = cached.total_bytes()
+
+            cap = 4 * MB
+            budget = 3 * MB  # below the cap: every pass is budget-limited, not cap-limited
+            assert budget < total
+            cache._get_vram_available = MagicMock(side_effect=lambda *_a, **_k: budget)  # type: ignore[method-assign]
+
+            def move(_entry, _budget, _max_bytes=None, working_mem_bytes=None):
+                landed = min(_budget, total - cached.cur_vram_bytes(), _max_bytes or total)
+                cached._cur_vram_bytes = (cached._cur_vram_bytes or 0) + landed
+                return landed, False
+
+            cache._move_model_to_vram = MagicMock(side_effect=move)  # type: ignore[method-assign]
+            cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
+
+            settled = cache.lock(entry, None, max_move_bytes=cap)
+
+            assert settled is False, "a model larger than the pacing cap must report truncated"
+            residency = cached.cur_vram_bytes()
+            assert residency <= cap, (
+                f"the funded move overshot the caller's {cap / MB:.2f}MB pacing cap: "
+                f"{residency / MB:.2f}MB landed inside one lock() call"
+            )
+            cache.unlock(entry)
+        finally:
+            cache.shutdown()
+
+
 def test_integrated_cuda_refuses_before_copying_non_persistent_buffers(mock_logger: MagicMock):
     with _integrated_cuda():
         model = torch.nn.Sequential(_linear(4))

@@ -2849,9 +2849,11 @@ class ModelCache:
             if max_move_bytes is not None and total_moved >= max_move_bytes:
                 truncated = True
                 break
-            moved, _ = self._move_model_to_vram(
-                cache_entry, budget, max_move_bytes, working_mem_bytes=working_mem_bytes
-            )
+            # Hand each pass only what is left of the caller's pacing budget. Every pass carrying the
+            # full cap would let a budget-limited early pass be followed by a cap-sized later one,
+            # pushing the total past max_move_bytes and loosening the caller's per-call bound.
+            pass_cap = max_move_bytes if max_move_bytes is None else max_move_bytes - total_moved
+            moved, _ = self._move_model_to_vram(cache_entry, budget, pass_cap, working_mem_bytes=working_mem_bytes)
             total_moved += moved
             if moved <= 0:
                 break
