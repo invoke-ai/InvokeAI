@@ -76,8 +76,8 @@ const DIMENSION_SLIDER_MAX = 2048;
 /** Vertical gap between the width and height rows; the lock bracket's geometry assumes it. */
 const DIMENSION_ROW_GAP = '2';
 
-/** Geometry assumes 28px rows, an 8px row gap, a 4px column gap, and a 24px lock button. */
-const LOCK_BRACKET_PATH = 'M0 14H12a4 4 0 0 1 4 4v28a4 4 0 0 1-4 4H0';
+/** Geometry assumes 28px rows, an 8px row gap, a 4px column gap, and a 24px lock button, which the line stops at. */
+const LOCK_BRACKET_PATH = 'M0 14H12a4 4 0 0 1 4 4v2M16 44v2a4 4 0 0 1-4 4H0';
 const LOCK_BRACKET_CSS = {
   alignItems: 'center',
   alignSelf: 'stretch',

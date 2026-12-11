@@ -82,7 +82,7 @@ const BundleChip = ({
   onSelect: () => void;
   subLabel: string;
 }) => (
-  <Button flexShrink={0} variant={isSelected ? 'solid' : 'subtle'} onClick={onSelect}>
+  <Button flexShrink={0} variant={isSelected ? 'subtle' : 'ghost'} onClick={onSelect}>
     <Icon as={isComplete ? CheckIcon : FolderIcon} boxSize="3" />
     {label}
     <Badge rounded="xs" variant="surface" ms="1" me="-1">

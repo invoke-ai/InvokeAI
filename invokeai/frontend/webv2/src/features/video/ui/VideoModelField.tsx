@@ -206,7 +206,7 @@ export const VideoModelField = ({
                       <Button
                         key={mode}
                         size="sm"
-                        variant={loadMode === mode ? 'solid' : 'outline'}
+                        variant={loadMode === mode ? 'subtle' : 'outline'}
                         aria-pressed={loadMode === mode}
                         onClick={() => setLoadMode(mode)}
                       >

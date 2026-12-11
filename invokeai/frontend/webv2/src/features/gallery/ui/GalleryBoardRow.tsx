@@ -1,7 +1,7 @@
 import type { GalleryItemKey } from '@features/gallery/core/items';
 import type { GalleryBoard } from '@features/gallery/core/types';
 
-import { Badge, Box, HStack, Icon, type SystemStyleObject } from '@chakra-ui/react';
+import { Badge, Box, HStack, Icon } from '@chakra-ui/react';
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { getGalleryBoardLabel } from '@features/gallery/core/boardLabels';
@@ -27,19 +27,6 @@ import {
   isGalleryItemDragData,
 } from './galleryDnd';
 import { getBoardCounts } from './galleryStateView';
-
-/**
- * On the selected row's accent fill, the ghost button's own foreground, hover tint and accent focus ring all vanish:
- * take the row's contrast colour and tint with it instead.
- */
-const SELECTED_ACTIONS_CSS: SystemStyleObject = {
-  ...INSET_BUTTON_PROPS.css,
-  // `bgColor`: the `bg` shorthand would reset the inset fill's clip.
-  _expanded: { bgColor: 'accent.contrast/15' },
-  _hover: { bgColor: 'accent.contrast/15' },
-  color: 'inherit',
-  focusRingColor: 'accent.contrast',
-};
 
 export const GalleryBoardRow = ({
   accessibleName,
@@ -192,11 +179,10 @@ export const GalleryBoardRow = ({
             aria-haspopup="menu"
             aria-label={t('widgets.gallery.boardActionsForBoard', { name: spokenLabel })}
             className="board-row-actions"
-            css={isSelected ? SELECTED_ACTIONS_CSS : INSET_BUTTON_PROPS.css}
+            {...INSET_BUTTON_PROPS}
             flexShrink={0}
             // Its menu anchors to this button, so it must not fade out beneath it.
             opacity={isMenuOpen ? 1 : 0}
-            size={INSET_BUTTON_PROPS.size}
             transition="opacity var(--wb-motion-duration-medium) ease"
             variant="ghost"
             onClick={handleActionsClick}
@@ -209,7 +195,7 @@ export const GalleryBoardRow = ({
           </IconButton>
         </Tooltip>
       ) : null,
-    [handleActionsClick, isMenuOpen, isSelected, onOpenMenu, spokenLabel, stopPropagation, t]
+    [handleActionsClick, isMenuOpen, onOpenMenu, spokenLabel, stopPropagation, t]
   );
 
   // The container, which outlives neither a move to another tier (the row remounts there) nor an archive or delete.
@@ -285,7 +271,7 @@ export const GalleryBoardRow = ({
               aria-label={t('widgets.gallery.autoAddTarget')}
               as={SquareArrowDownIcon}
               boxSize="3.5"
-              color={isSelected ? 'inherit' : 'accent.fg'}
+              color="accent.fg"
               flexShrink={0}
               role="img"
             />

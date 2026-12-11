@@ -97,7 +97,7 @@ export const ListItem = ({
   const checkIds = useMemo(() => ({ hiddenInput: checkInputId }), [checkInputId]);
   const { t } = useTranslation();
   const recipe = useSlotRecipe({ recipe: listItemSlotRecipe });
-  const tone = isActive ? 'accent' : isChecked ? 'selected' : 'none';
+  const tone = isActive ? 'active' : isChecked ? 'selected' : 'none';
   const styles = useMemo(() => recipe({ active: tone, density }), [density, recipe, tone]);
   const isInteractive = onPress !== undefined || onContextMenu !== undefined || itemKey !== undefined;
   const isStatic = !isInteractive && (actions === undefined || actions === null);

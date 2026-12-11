@@ -43,7 +43,7 @@ export const ToolbarButton = ({
     aria-pressed={isActive}
     tooltip={tooltip ?? label}
     tooltipPlacement={TOOLBAR_TOOLTIP_PLACEMENT}
-    variant={isActive ? 'solid' : 'ghost'}
+    variant={isActive ? 'subtle' : 'ghost'}
     {...buttonProps}
   >
     <Icon as={icon} boxSize="3.5" />

@@ -198,7 +198,7 @@ export const ToggleIconButton = ({
         aria-pressed={checked}
         color={checked ? undefined : 'fg.muted'}
         size="sm"
-        variant={checked ? 'solid' : 'ghost'}
+        variant={checked ? 'subtle' : 'ghost'}
         {...props}
         onClick={handleClick}
       >

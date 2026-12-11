@@ -19,12 +19,11 @@ const ROW_CONTAINER_CSS = {
   transition: 'background var(--wb-motion-duration-fast) ease',
 } as const;
 
-/** The active row is filled, matching `rowRecipe`'s own `active="accent"` variant. */
+/** The active row is filled, matching `rowRecipe`'s own `active="active"` variant. */
 const SELECTED_CONTAINER_CSS: SystemStyleObject = {
   ...ROW_CONTAINER_CSS,
-  '&:hover, &[data-menu-open]': { bg: 'accent.solid' },
-  bg: 'accent.solid',
-  color: 'accent.contrast',
+  '&:hover, &[data-menu-open]': { bg: 'bg.selected' },
+  bg: 'bg.selected',
 } as const;
 
 /** A row that can be dragged: touch scrolls the list until a hold arms the drag, which the row shows by losing colour. */

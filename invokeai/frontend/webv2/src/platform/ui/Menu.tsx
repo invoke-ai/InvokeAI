@@ -408,7 +408,7 @@ export const IconRadioMenu = <Value extends string>({
             data-active={isActive ? '' : undefined}
             flexShrink={0}
             size={size}
-            variant={isActive ? 'solid' : 'ghost'}
+            variant={isActive ? 'subtle' : 'ghost'}
             {...triggerAttributes}
           >
             {current ? <Icon as={current.icon} boxSize="3.5" /> : null}

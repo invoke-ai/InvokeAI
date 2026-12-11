@@ -148,6 +148,8 @@ const semanticColors = {
   'bg.inset': colorToken((theme) => theme.colors.inset),
   /** Matches the ghost/outline button hover (`gray.hoverTint/10`), so an open trigger and its option match. */
   'bg.hover': mix(hoverTint, 10, () => 'transparent'),
+  /** Matches the subtle button (`gray.hoverTint/22`), so a selected row, tab and toggle share one fill. */
+  'bg.selected': mix(hoverTint, 22, () => 'transparent'),
   'bg.error': mix(danger, 14, surface),
   'bg.success': mix(success, 14, surface),
   'bg.warning': mix(warning, 14, surface),

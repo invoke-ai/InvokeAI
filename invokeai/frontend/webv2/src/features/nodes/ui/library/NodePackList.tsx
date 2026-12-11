@@ -57,9 +57,7 @@ export const NodePackList = ({
     <ListItem
       {...rowProps}
       isMenuOpen={contextMenuTarget?.pack.name === pack.name}
-      leading={
-        <Icon as={BlocksIcon} boxSize="4" color={rowProps.isActive ? 'accent.contrast' : 'fg.subtle'} flexShrink={0} />
-      }
+      leading={<Icon as={BlocksIcon} boxSize="4" color="fg.subtle" flexShrink={0} />}
       title={pack.name}
       trailing={
         isProblemPack(pack) ? (
@@ -70,11 +68,7 @@ export const NodePackList = ({
             </Badge>
           </Tooltip>
         ) : (
-          <Badge
-            colorPalette={rowProps.isActive ? undefined : 'gray'}
-            fontSize="xs"
-            variant={rowProps.isActive ? 'solid' : 'surface'}
-          >
+          <Badge colorPalette="gray" fontSize="xs" variant="surface">
             {pack.nodeCount}
           </Badge>
         )

@@ -64,12 +64,11 @@ const ReferencePointCell = ({
     <IconButton
       aria-checked={checked}
       aria-label={label}
-      colorPalette={checked ? 'accent' : undefined}
       data-anchor={anchor}
       role="radio"
       tabIndex={checked ? 0 : -1}
       tooltip={label}
-      variant={checked ? 'solid' : 'ghost'}
+      variant={checked ? 'subtle' : 'ghost'}
       onClick={onClick}
     >
       <Box

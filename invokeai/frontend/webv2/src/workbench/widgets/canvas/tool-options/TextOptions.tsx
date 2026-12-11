@@ -191,7 +191,7 @@ const AlignButton = ({
       <IconButton
         aria-label={t(ALIGN_LABEL_KEYS[value])}
         aria-pressed={active}
-        variant={active ? 'solid' : 'ghost'}
+        variant={active ? 'subtle' : 'ghost'}
         onClick={onClick}
       >
         <Icon />

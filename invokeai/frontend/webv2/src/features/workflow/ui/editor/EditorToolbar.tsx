@@ -171,7 +171,7 @@ export const EditorToolbar = ({
               <IconButton
                 aria-label={t('widgets.workflow.toolbar.nodeOpacity')}
                 aria-pressed={nodeOpacity < 1}
-                variant={nodeOpacity < 1 ? 'solid' : 'ghost'}
+                variant={nodeOpacity < 1 ? 'subtle' : 'ghost'}
               >
                 <Icon as={BlendIcon} boxSize="3.5" />
               </IconButton>

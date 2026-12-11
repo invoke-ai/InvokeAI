@@ -391,7 +391,7 @@ const ModelDetailActions = ({
           {t('models.convertToDiffusers')}
         </Button>
       ) : null}
-      <Button variant={isEditing ? 'solid' : 'outline'} onClick={onToggleEditing}>
+      <Button variant={isEditing ? 'subtle' : 'outline'} onClick={onToggleEditing}>
         <Icon as={PencilIcon} boxSize="3" />
         {isEditing ? t('models.editing') : t('common.edit')}
       </Button>

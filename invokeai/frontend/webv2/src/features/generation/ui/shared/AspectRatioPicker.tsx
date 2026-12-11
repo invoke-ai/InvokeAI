@@ -782,7 +782,7 @@ export const AspectRatioLockButton = ({ isLocked, size = 'md', onToggle }: Aspec
 
   return (
     <Tooltip content={label}>
-      <IconButton aria-label={label} size={size} variant={isLocked ? 'solid' : 'outline'} onClick={onToggle}>
+      <IconButton aria-label={label} size={size} variant={isLocked ? 'subtle' : 'outline'} onClick={onToggle}>
         {isLocked ? <LockIcon /> : <LockOpenIcon />}
       </IconButton>
     </Tooltip>

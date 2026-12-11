@@ -831,6 +831,9 @@ export const scrollAreaSlotRecipe = defineSlotRecipe({
   },
 });
 
+/** Halfway to the foreground beats the rest border in every theme, high contrast included. */
+const CHECKBOX_STRONG_BORDER = 'color-mix(in oklab, {colors.border.emphasized}, {colors.fg})';
+
 /** A 6px invisible outset gives the 12px control a 24px target without reaching a neighbour 8px away. */
 export const checkboxSlotRecipe = defineSlotRecipe({
   ...chakraSlotRecipes.checkbox,
@@ -852,10 +855,7 @@ export const checkboxSlotRecipe = defineSlotRecipe({
         control: {
           ...chakraSlotRecipes.checkbox.variants?.variant?.solid?.control,
           _hover: {
-            // Halfway to the foreground beats the rest border in every theme, high contrast included.
-            '&[data-state=unchecked]:not([data-invalid])': {
-              borderColor: 'color-mix(in oklab, {colors.border.emphasized}, {colors.fg})',
-            },
+            '&[data-state=unchecked]:not([data-invalid])': { borderColor: CHECKBOX_STRONG_BORDER },
             '&:is([data-state=checked], [data-state=indeterminate]):not([data-invalid])': {
               bg: 'colorPalette.solid/90',
               borderColor: 'colorPalette.solid/90',
@@ -1093,17 +1093,16 @@ const rowSurface = {
   _disabled: { cursor: 'not-allowed', opacity: 0.5 },
 } as const;
 
-/** Emphasis levels: `accent` marks the one active row, `selected` marks checked rows. */
+/**
+ * Emphasis levels: `active` marks the one active row and `selected` marks checked rows; solid fills are for actions.
+ * `emphasized` is the active row's fill where muted text sits straight on it, since `active` costs that text contrast.
+ */
 const rowTones = {
   none: {},
   muted: { bg: 'bg.muted' },
   selected: { bg: 'bg.emphasized/60', [ROW_POINTED]: { bg: 'bg.emphasized/60' } },
   emphasized: { bg: 'bg.emphasized', [ROW_POINTED]: { bg: 'bg.emphasized' } },
-  accent: {
-    bg: 'accent.solid',
-    color: 'accent.contrast',
-    [ROW_POINTED]: { bg: 'accent.solid' },
-  },
+  active: { bg: 'bg.selected', [ROW_POINTED]: { bg: 'bg.selected' } },
 } as const;
 
 export const rowRecipe = defineRecipe({
@@ -1120,7 +1119,7 @@ export const rowRecipe = defineRecipe({
   defaultVariants: { active: 'none' },
 });
 
-/** The checkbox sits beside the primary button, never inside it; accent recolors muted text for the solid fill. */
+/** The checkbox sits beside the primary button, never inside it. */
 export const listItemSlotRecipe = defineSlotRecipe({
   slots: [
     'root',
@@ -1225,10 +1224,12 @@ export const listItemSlotRecipe = defineSlotRecipe({
     active: {
       none: {},
       selected: { root: rowTones.selected },
-      accent: {
-        root: rowTones.accent,
-        description: { color: 'accent.contrast', opacity: 0.85 },
-        trailing: { color: 'accent.contrast' },
+      // Muted text and the checkbox's rest border lose their contrast on the fill.
+      active: {
+        root: rowTones.active,
+        check: { '& [data-part=control][data-state=unchecked]': { borderColor: CHECKBOX_STRONG_BORDER } },
+        description: { color: 'fg/85' },
+        trailing: { color: 'fg/85' },
       },
     },
     density: {
