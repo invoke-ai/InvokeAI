@@ -511,6 +511,34 @@ def predict_nvfp4_install_size(
     )
 
 
+def predict_nvfp4_install_host_size(
+    model: torch.nn.Module,
+    payloads: Mapping[str, NVFP4Payload],
+    dtype: torch.dtype,
+    skip_patterns: Iterable[str] = (),
+) -> int:
+    """Peak extra host bytes for per-layer relayouts and decodes during install."""
+    patterns = tuple(skip_patterns)
+    completed_outputs = 0
+    peak = 0
+    for path, payload in payloads.items():
+        relayout_bytes = 0
+        if payload.modelopt_layout:
+            weight_bytes = payload.weight.nbytes
+            relayout_bytes = weight_bytes + payload.weight_scale.nbytes
+            peak = max(peak, completed_outputs + max(3 * weight_bytes, relayout_bytes))
+        if _stays_packed(model, path, payload, patterns):
+            completed_outputs += relayout_bytes
+            continue
+        output_bytes = payload.out_features * payload.in_features * dtype.itemsize
+        transient_bytes = NVFP4Linear(
+            payload.weight, payload.weight_scale, payload.weight_scale_2
+        ).dequant_transient_bytes(dtype)
+        peak = max(peak, completed_outputs + relayout_bytes + transient_bytes)
+        completed_outputs += output_bytes
+    return peak
+
+
 def install_nvfp4_layers(
     model: torch.nn.Module,
     sd: dict[str, Any],
@@ -537,6 +565,7 @@ def install_nvfp4_layers(
             sd[f"{path}.weight"] = dequantize_nvfp4_weight(
                 payload.weight, payload.weight_scale, payload.weight_scale_2, dtype
             )
+            del payload
             continue
         module = NVFP4Linear(payload.weight, payload.weight_scale, payload.weight_scale_2, bias=sd.get(f"{path}.bias"))
         # The strict load that follows checks keys against the new module, not the model's Linear, so a bias one of

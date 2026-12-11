@@ -52,6 +52,14 @@ class ImageFileStorageBase(ABC):
         """Evicts any cached image objects for the provided paths."""
         pass
 
+    def is_storage_available(self) -> bool:
+        """Whether the storage location itself is reachable, so a missing file reads as missing.
+
+        The default checks that the local image and thumbnail folders exist (an unplugged drive leaves them absent).
+        Backends without local folders override this.
+        """
+        return self.image_root.is_dir() and self.thumbnail_root.is_dir()
+
     def get_local_path(self, image_name: str, thumbnail: bool = False, image_subfolder: str = "") -> Optional[Path]:
         """Return a real local filesystem path for the file, or ``None``.
 

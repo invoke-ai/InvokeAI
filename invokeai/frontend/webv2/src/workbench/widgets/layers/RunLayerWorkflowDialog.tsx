@@ -20,6 +20,7 @@ import {
 } from '@features/workflow/graph';
 import { useInvocationTemplatesSnapshot, type InvocationTemplatesSnapshot } from '@features/workflow/react';
 import { createUuid } from '@platform/browser/randomUuid';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { socketHub } from '@platform/transport/socketHub';
 import { Button, CloseButton, Field, Select } from '@platform/ui';
@@ -257,17 +258,8 @@ export const RunLayerWorkflowDialog = ({
     onClose();
   }, [onClose, session]);
 
-  const contentRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node) {
-        return;
-      }
-      return () => {
-        session.cancel();
-      };
-    },
-    [session]
-  );
+  // Not a ref cleanup on `Dialog.Content`: Ark reattaches its content refs on every render, so that cancels a live run.
+  useMountEffect(() => () => session.cancel());
 
   const handleOpenChange = useCallback(
     ({ open }: { open: boolean }) => {
@@ -476,7 +468,7 @@ export const RunLayerWorkflowDialog = ({
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
-          <Dialog.Content ref={contentRef}>
+          <Dialog.Content>
             <chakra.form onSubmit={handleSubmit}>
               <Dialog.Header>
                 <Dialog.Title>{t('widgets.layers.runWorkflow.title')}</Dialog.Title>

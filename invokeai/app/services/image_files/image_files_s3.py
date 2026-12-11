@@ -176,6 +176,10 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
         """Synthetic ``s3://`` root for thumbnails (identification only). See :meth:`image_root`."""
         return Path(f"s3://{self._bucket}/{_THUMBNAILS_PREFIX.rstrip('/')}")
 
+    def is_storage_available(self) -> bool:
+        """Always True: a bucket has no folders to unmount, so a missing object is reported as missing."""
+        return True
+
     def evict_cache_paths(self, paths: list[Path]) -> None:
         """No-op: this backend keeps no in-memory image cache to evict.
 

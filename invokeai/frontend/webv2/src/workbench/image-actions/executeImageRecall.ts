@@ -650,7 +650,7 @@ export const executeImageRecall = async ({
           })
         : null;
     commands.notifications.add({
-      kind: 'success',
+      kind: clearedMessage ? 'info' : 'success',
       message: [
         canvasApplied
           ? t('widgets.gallery.itemActions.recall.canvasRecalled')

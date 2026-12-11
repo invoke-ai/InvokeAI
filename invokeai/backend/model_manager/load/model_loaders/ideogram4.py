@@ -49,11 +49,13 @@ from invokeai.backend.quantization.fp8_scaled import (
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
+    safetensors_backend,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import reject_int8_layers_a_plain_fold_cannot_decode
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, log_unexpected_keys
 
 
@@ -68,6 +70,16 @@ def _load_local_state_dict(folder: Path, basename: str) -> dict[str, torch.Tenso
             sd.update(load_file(folder / shard))
         return sd
     return load_file(folder / f"{basename}.safetensors")
+
+
+def _fp8_dense_cast_bytes(sd: dict[str, torch.Tensor], compute_dtype: torch.dtype) -> int:
+    return sum(
+        tensor.nelement() * (torch.float32.itemsize if key.endswith(".weight_scale") else compute_dtype.itemsize)
+        for key, tensor in sd.items()
+        if tensor.is_floating_point()
+        and tensor.dtype != torch.float8_e4m3fn
+        and tensor.dtype != (torch.float32 if key.endswith(".weight_scale") else compute_dtype)
+    )
 
 
 def _verify_encoder_fully_materialized(model: torch.nn.Module, *, context: str) -> None:
@@ -174,9 +186,10 @@ class Ideogram4DiffusersModel(ModelLoader):
         reject_int8_layers_a_plain_fold_cannot_decode(sd, f"Ideogram 4 transformer {folder.name}")
         reject_scale_spellings_this_path_drops(sd, f"Ideogram 4 transformer {folder.name}")
 
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
-
         if is_bnb4bit_state_dict(sd):
+            reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
+            # These NF4 tensors are already packed; assign=True does not create another host copy.
+            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
             # Here rather than at the top: bitsandbytes is not installed on macOS, and importing it
             # up front failed every load through this method there, fp8 and unquantized included.
             from invokeai.backend.quantization.bnb_nf4 import quantize_model_nf4
@@ -191,15 +204,36 @@ class Ideogram4DiffusersModel(ModelLoader):
             return model
 
         if is_fp8_state_dict(sd):
+            reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
+            additional_bytes = _fp8_dense_cast_bytes(sd, compute_dtype)
+            raw_fp8_tensors = {
+                key: tensor
+                for key, tensor in sd.items()
+                if tensor.dtype == torch.float8_e4m3fn and not (key.endswith(".weight") and f"{key}_scale" in sd)
+            }
+            additional_bytes += sum(tensor.nelement() * compute_dtype.itemsize for tensor in raw_fp8_tensors.values())
+            require_ram_headroom(
+                self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
+            )
             # Weight-only fp8 (e4m3): dequantizes to compute dtype at forward time; runs on any device.
-            model = Ideogram4Transformer(Ideogram4Config())
-            model.to(compute_dtype)
-            swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
-            load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype)
+            with accelerate.init_empty_weights():
+                model = Ideogram4Transformer(Ideogram4Config())
+                # RoPE buffers are absent from the checkpoint and need the compute dtype before assignment.
+                model.to(dtype=compute_dtype)
+            with accelerate.init_empty_weights(include_buffers=True):
+                swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
+            for key in raw_fp8_tensors:
+                sd[key] = sd[key].to(dtype=compute_dtype)
+            load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype, assign=True)
             model.eval()
             return model
 
         # Unquantized fallback.
+        reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
+        _, additional_bytes = state_dict_cast_bytes(sd, compute_dtype, in_place=False)
+        require_ram_headroom(
+            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
+        )
         with accelerate.init_empty_weights():
             model = Ideogram4Transformer(Ideogram4Config())
         load_state_dict_ignoring_extras(model, sd, source="Ideogram 4 transformer", assign=True)
@@ -251,7 +285,21 @@ class Ideogram4DiffusersModel(ModelLoader):
             # unaffected: its sidecars are `.absmax` and `.quant_state.*`, which name no scale.
             reject_quantized_side_channel(sd, f"Ideogram 4 text encoder {encoder_path.name}")
 
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
+        reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
+        is_bnb_nf4 = "quantization_config" in raw_cfg and bool(raw_cfg["quantization_config"].get("load_in_4bit"))
+        if is_bnb_nf4:
+            # These NF4 tensors are already packed; assign=True does not create another host copy.
+            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
+        elif keeps_fp8:
+            additional_bytes = _fp8_dense_cast_bytes(sd, compute_dtype)
+            require_ram_headroom(
+                self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
+            )
+        else:
+            _, additional_bytes = state_dict_cast_bytes(sd, compute_dtype, in_place=False)
+            require_ram_headroom(
+                self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
+            )
 
         if keeps_fp8:
             # Weight-only fp8 (e4m3): build the empty architecture, swap the quantized Linears for
@@ -261,16 +309,14 @@ class Ideogram4DiffusersModel(ModelLoader):
             # assign=True fills the meta params directly.
             with accelerate.init_empty_weights():
                 model: torch.nn.Module = AutoModel.from_config(cfg)
-                # `required=False`: the architecture comes from the folder's config.json, so an
-                # encoder without a vision tower is a shape this loader may legitimately meet.
-                drop_qwen3vl_visual_tower(model, required=False)
+            # The folder's config can describe an encoder without a vision tower.
+            drop_qwen3vl_visual_tower(model, required=False)
+            with accelerate.init_empty_weights(include_buffers=True):
                 swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
             load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype, assign=True, strict=False)
             _verify_encoder_fully_materialized(model, context="Ideogram 4 fp8 text encoder")
             model.eval()
             return model
-
-        is_bnb_nf4 = "quantization_config" in raw_cfg and bool(raw_cfg["quantization_config"].get("load_in_4bit"))
 
         with accelerate.init_empty_weights():
             model = AutoModel.from_config(cfg)
@@ -360,6 +406,7 @@ class Ideogram4CheckpointModel(ModelLoader):
         from invokeai.backend.ideogram4.modeling_ideogram4 import Ideogram4Config, Ideogram4Transformer
 
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
         _keep, model_dtype = self._storage_format(config, SubModelType.Transformer)
 
         sd: dict[str, torch.Tensor] = load_safetensors_checkpoint(model_path)
@@ -375,6 +422,7 @@ class Ideogram4CheckpointModel(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=True,
+            reserve=self._ram_cache.make_room,
         )
         # Two consumers want scaled fp8 kept and either is enough: the fp8 matmul, and FP8 Storage asked of this
         # model. Folding for storage alone would leave the layerwise cast to re-encode the result as *unscaled* fp8.
@@ -395,6 +443,7 @@ class Ideogram4CheckpointModel(ModelLoader):
             # `input_proj` and `t_embedding` must not stay quantized in either scheme: the model derives its
             # activation dtype from their weights (see `Ideogram4Transformer._skip_layerwise_casting_patterns`).
             skip_patterns=_model_declared_skip_patterns(model),
+            source_tensors_mapped=source_tensors_mapped,
         )
 
         if installed.int8_marked:

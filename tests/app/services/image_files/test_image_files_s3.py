@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
@@ -13,6 +14,7 @@ from invokeai.app.services.image_files.image_files_common import (
     ImageFileSaveException,
 )
 from invokeai.app.services.image_files.image_files_s3 import S3CompatibleImageFileStorage
+from invokeai.app.services.images.images_default import ImageService
 from invokeai.app.util.thumbnails import get_thumbnail_name
 
 
@@ -547,3 +549,25 @@ def test_resolved_inputs_round_trip() -> None:
     storage, _ = _make_storage()
     storage.save(_solid_png(), "img.png", resolved_inputs='{"inputs": []}')
     assert storage.get_resolved_inputs("img.png") == '{"inputs": []}'
+
+
+def test_storage_is_always_available() -> None:
+    storage, _ = _make_storage()
+    assert storage.is_storage_available()
+
+
+@pytest.mark.parametrize("thumbnail", [False, True])
+def test_served_path_reports_a_missing_original_as_missing_not_unavailable(thumbnail: bool) -> None:
+    storage, fake = _make_storage()
+    storage.save(_solid_png(), "img.png")
+    records = MagicMock()
+    records.get.return_value = SimpleNamespace(image_subfolder="")
+    service = ImageService()
+    service.start(SimpleNamespace(services=SimpleNamespace(image_records=records, image_files=storage)))  # type: ignore[arg-type]
+
+    assert service.get_served_path("img.png", thumbnail=thumbnail)
+
+    del fake.store["images/img.png"]
+    assert f"thumbnails/{get_thumbnail_name('img.png')}" in fake.store
+    with pytest.raises(ImageFileNotFoundException):
+        service.get_served_path("img.png", thumbnail=thumbnail)

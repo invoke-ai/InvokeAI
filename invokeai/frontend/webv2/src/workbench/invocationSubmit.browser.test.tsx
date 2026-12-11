@@ -93,7 +93,7 @@ const buildGenerateProject = () => {
 /** Submits a plain Generate run bound for the gallery; `dispatched` records the moment the reducer took it. */
 const submitGenerate = () => {
   const project = buildGenerateProject();
-  const route = resolveInvocationRoute(project, 'global', {
+  const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', {
     destination: 'gallery',
     destinationLocked: false,
     sourceId: 'generate',

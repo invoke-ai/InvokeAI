@@ -55,7 +55,7 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
     reject_float8_weights,
     reject_formats_declared_in_the_header,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -80,6 +80,7 @@ from invokeai.backend.quantization.int8_convrot import (
 from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _TRANSFORMER_SUPPORTED_NOTE = (
@@ -174,6 +175,12 @@ def _is_bundled_component(key: str) -> bool:
     return layout.strip_transformer_prefix(key).startswith(cc.TRANSFORMER_FOREIGN_PREFIXES)
 
 
+def _safetensors_payload_size(path: Path, key_filter: Callable[[str], bool]) -> int:
+    """Size only the connector tensors in a safetensors file without reading their payloads."""
+    header = read_safetensors_header(path)
+    return safetensors_payload_bytes(path, {key: entry for key, entry in header.items() if key_filter(key)})
+
+
 def _diffusers_transformer_key_map(official_keys: Iterable[str]) -> dict[str, str]:
     """Official -> diffusers name for every bare transformer key, quantization side channels included.
 
@@ -244,8 +251,12 @@ class _LTX2ComponentLoading:
     _logger: Any
 
     def _reserve_for_cast(self, sd: dict[str, torch.Tensor], dtype: torch.dtype) -> None:
-        """Reserve what the cast to ``dtype`` will leave resident, before any tensor widens."""
-        self._ram_cache.make_room(predict_cast_state_dict_size(sd, dtype, keep_fp8=False))
+        """Reserve the cast output and its temporary copies before any tensor widens."""
+        reserved_bytes = predict_cast_state_dict_size(sd, dtype, keep_fp8=False)
+        _, host_bytes_needed = state_dict_cast_bytes(sd, dtype, in_place=False)
+        require_ram_headroom(
+            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=host_bytes_needed), host_bytes_needed
+        )
 
     def _build_dense(
         self, factory: Callable[[], torch.nn.Module], sd: dict[str, torch.Tensor], what: str, dtype: torch.dtype
@@ -377,6 +388,7 @@ class _LTX2ComponentLoading:
             load=load,
             logger=self._logger,
             skip_patterns=_model_declared_skip_patterns(model),
+            source_tensors_mapped=True,
         )
         if installed.int8_marked:
             self._logger.info(
@@ -413,7 +425,18 @@ class LTX2FolderModel(_LTX2ComponentLoading, ModelLoader):
         if not isinstance(config, Main_Diffusers_LTX2_Config) or submodel_type not in _SUBMODEL_ROLES:
             return 0
         files = {config.components.get(role) for role in _SUBMODEL_ROLES[submodel_type]} - {None}
-        return sum((model_path / name).stat().st_size for name in files if (model_path / name).is_file())
+        total = 0
+        for name in files:
+            path = model_path / name
+            if not path.is_file():
+                continue
+            if submodel_type is SubModelType.Connectors:
+                total += _safetensors_payload_size(
+                    path, lambda key: layout.strip_transformer_prefix(key).startswith(_CONNECTOR_KEY_PREFIXES)
+                )
+            else:
+                total += path.stat().st_size
+        return total
 
     def _load_model(
         self,
@@ -674,6 +697,7 @@ class LTX2Gemma4EncoderModel(ModelLoader):
             load=lambda state_dict: _assign_gemma4_tower(model, state_dict, what),
             logger=self._logger,
             skip_patterns=(),
+            source_tensors_mapped=True,
         )
         return model
 

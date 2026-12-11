@@ -2,6 +2,7 @@ import type { GalleryImage, GalleryItem, GalleryItemKey, GalleryItemRef } from '
 import type * as GalleryMediaUsageModule from '@features/gallery/mediaUsage';
 import type { GalleryMediaUsageReport } from '@features/gallery/mediaUsage';
 import type * as GalleryQueriesModule from '@features/gallery/queries';
+import type * as GalleryUtilityModule from '@features/gallery/utility';
 import type * as QueueUtilityModule from '@features/queue/utility';
 import type { InvocationTemplatesSnapshot } from '@features/workflow/contracts';
 import type * as WorkflowReact from '@features/workflow/react';
@@ -28,6 +29,8 @@ const mocks = vi.hoisted(() => ({
   createCanvasFromImages: vi.fn((..._args: unknown[]): Promise<CreateCanvasFromImagesResult> =>
     Promise.resolve({ projectId: null, status: 'empty' })
   ),
+  confirmStillMissing: vi.fn((..._args: unknown[]) => Promise.resolve<'available' | 'missing' | 'unknown'>('missing')),
+  isMissing: vi.fn((..._args: unknown[]) => false),
   createProject: vi.fn(),
   deleteImages: vi.fn(),
   downloadArchive: vi.fn(),
@@ -152,6 +155,12 @@ vi.mock('@features/gallery/queries', async (importOriginal) => ({
   invalidateGalleryBoardDestinations: (...args: unknown[]) => mocks.invalidateGalleryBoardDestinations(...args),
   invalidateGalleryItems: (...args: unknown[]) => mocks.invalidateGalleryItems(...args),
   patchGalleryItemCaches: (...args: unknown[]) => mocks.patchGalleryItemCaches(...args),
+}));
+
+vi.mock('@features/gallery/utility', async (importOriginal) => ({
+  ...(await importOriginal<typeof GalleryUtilityModule>()),
+  confirmGalleryImageStillMissing: (...args: unknown[]) => mocks.confirmStillMissing(...args),
+  isGalleryImageMissing: (...args: unknown[]) => mocks.isMissing(...args),
 }));
 
 vi.mock('@features/models', () => ({
@@ -381,6 +390,8 @@ const usageReport = (overrides: Partial<GalleryMediaUsageReport> = {}): GalleryM
 beforeEach(() => {
   vi.clearAllMocks();
   preferences.confirmImageDeletion = false;
+  mocks.confirmStillMissing.mockResolvedValue('missing');
+  mocks.isMissing.mockReturnValue(false);
   mocks.resolveMediaUsage.mockResolvedValue(usageReport());
   mocks.requestDeletionConfirmation.mockImplementation(
     (_itemRefs: readonly GalleryItemRef[], executeDeletion: () => Promise<void>) => executeDeletion()
@@ -1197,6 +1208,193 @@ describe('mixed item mutation outcomes', () => {
       returnFocus: undefined,
     });
     expect(mocks.itemDelete).not.toHaveBeenCalled();
+  });
+
+  describe('deleting an image from a "File not found" placeholder', () => {
+    const refs = [{ kind: 'image' as const, name: 'gone.png' }];
+
+    beforeEach(() => {
+      mocks.isMissing.mockImplementation((name) => name === 'gone.png');
+    });
+
+    it('asks, never offering to stop asking, even with routine confirmations off, once the server still says it is missing', async () => {
+      mocks.requestDeletionConfirmation.mockImplementation(() => Promise.resolve());
+
+      await act(async () => {
+        await getItemActions().deleteItems(refs);
+      });
+
+      expect(mocks.confirmStillMissing).toHaveBeenCalledExactlyOnceWith('gone.png', 3000);
+      expect(mocks.requestDeletionConfirmation).toHaveBeenCalledWith(refs, expect.any(Function), {
+        canSkipFutureConfirmations: false,
+        checkUsage: expect.any(Function),
+        returnFocus: undefined,
+      });
+      expect(mocks.resolveMediaUsage).not.toHaveBeenCalled();
+      expect(mocks.itemDelete).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['available', 'widgets.gallery.missingFile.availableAgain'],
+      ['unknown', 'widgets.gallery.missingFile.checkFailed'],
+    ] as const)('neither asks nor deletes, and says why, when the check answers %s', async (answer, titleKey) => {
+      const createToast = vi.spyOn(toaster, 'create');
+      mocks.confirmStillMissing.mockResolvedValue(answer);
+
+      await act(async () => {
+        await getItemActions().deleteItems(refs);
+      });
+
+      expect(mocks.requestDeletionConfirmation).not.toHaveBeenCalled();
+      expect(mocks.itemDelete).not.toHaveBeenCalled();
+      expect(createToast).toHaveBeenCalledWith(expect.objectContaining({ title: titleKey }));
+      createToast.mockRestore();
+    });
+
+    describe('as part of a batch', () => {
+      const batch = [
+        { kind: 'image' as const, name: 'gone.png' },
+        { kind: 'image' as const, name: 'also-gone.png' },
+        { kind: 'image' as const, name: 'here.png' },
+        { kind: 'video' as const, name: 'clip.mp4' },
+      ];
+      const succeeded = batch;
+      let confirmDeletion: (() => Promise<void>) | null = null;
+
+      beforeEach(() => {
+        confirmDeletion = null;
+        mocks.isMissing.mockImplementation((name) => name === 'gone.png' || name === 'also-gone.png');
+        mocks.requestDeletionConfirmation.mockImplementation((_itemRefs, execute: () => Promise<void>) => {
+          confirmDeletion = execute;
+          return Promise.resolve();
+        });
+        mocks.itemDelete.mockResolvedValue({ affectedBoardIds: ['none'], failed: [], succeeded });
+      });
+
+      it('asks only about the marked images as the dialog is confirmed, and deletes when all are still missing', async () => {
+        await act(async () => {
+          await getItemActions().deleteItems(batch);
+        });
+        expect(mocks.confirmStillMissing).not.toHaveBeenCalled();
+
+        await act(async () => {
+          await confirmDeletion?.();
+        });
+
+        expect(mocks.confirmStillMissing.mock.calls).toEqual([
+          ['gone.png', 3000],
+          ['also-gone.png', 3000],
+        ]);
+        expect(mocks.itemDelete).toHaveBeenCalledWith(batch, expect.any(AbortSignal));
+      });
+
+      it('deletes nothing, says why and restores focus when one of them is back', async () => {
+        const createToast = vi.spyOn(toaster, 'create');
+        const focus = vi.fn();
+        await act(async () => {
+          await getItemActions().deleteItems(batch, { returnFocus: () => ({ focus }) as unknown as HTMLElement });
+        });
+        mocks.confirmStillMissing.mockImplementation((name) =>
+          Promise.resolve(name === 'also-gone.png' ? 'available' : 'missing')
+        );
+
+        await act(async () => {
+          await confirmDeletion?.();
+        });
+
+        // Every marked name was asked, so the ones that are back lose their marks.
+        expect(mocks.confirmStillMissing).toHaveBeenCalledTimes(2);
+        expect(mocks.itemDelete).not.toHaveBeenCalled();
+        expect(createToast).toHaveBeenCalledWith(
+          expect.objectContaining({ title: 'widgets.gallery.missingFile.availableAgain' })
+        );
+        expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+        createToast.mockRestore();
+      });
+
+      it('stops asking after the first round of four that refuses', async () => {
+        const many = Array.from({ length: 9 }, (_, index) => ({
+          kind: 'image' as const,
+          name: `gone-${String(index)}.png`,
+        }));
+        mocks.isMissing.mockReturnValue(true);
+        await act(async () => {
+          await getItemActions().deleteItems(many);
+        });
+        mocks.confirmStillMissing.mockImplementation((name) =>
+          Promise.resolve(name === 'gone-1.png' ? 'unknown' : 'missing')
+        );
+
+        await act(async () => {
+          await confirmDeletion?.();
+        });
+
+        expect(mocks.confirmStillMissing.mock.calls.map(([name]) => name)).toEqual([
+          'gone-0.png',
+          'gone-1.png',
+          'gone-2.png',
+          'gone-3.png',
+        ]);
+        expect(mocks.itemDelete).not.toHaveBeenCalled();
+      });
+
+      it('leaves a batch without marked images untouched', async () => {
+        mocks.isMissing.mockReturnValue(false);
+        await act(async () => {
+          await getItemActions().deleteItems(batch);
+        });
+        await act(async () => {
+          await confirmDeletion?.();
+        });
+
+        expect(mocks.confirmStillMissing).not.toHaveBeenCalled();
+        expect(mocks.itemDelete).toHaveBeenCalled();
+      });
+    });
+
+    it('restores focus when the check before the dialog refuses', async () => {
+      const focus = vi.fn();
+      mocks.confirmStillMissing.mockResolvedValue('unknown');
+
+      await act(async () => {
+        await getItemActions().deleteItems(refs, { returnFocus: () => ({ focus }) as unknown as HTMLElement });
+      });
+
+      expect(mocks.requestDeletionConfirmation).not.toHaveBeenCalled();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    });
+
+    it('asks the server again as the dialog is confirmed, and deletes only while the file is still missing', async () => {
+      let confirmDeletion: (() => Promise<void>) | null = null;
+      let closeDialog = () => {};
+      mocks.requestDeletionConfirmation.mockImplementation((_itemRefs, execute: () => Promise<void>) => {
+        confirmDeletion = execute;
+        return new Promise<void>((resolve) => {
+          closeDialog = resolve;
+        });
+      });
+      mocks.itemDelete.mockResolvedValue({ affectedBoardIds: ['none'], failed: [], succeeded: refs });
+      let deletion: Promise<void> = Promise.resolve();
+      await act(async () => {
+        deletion = getItemActions().deleteItems(refs);
+        await vi.waitFor(() => expect(confirmDeletion).not.toBeNull());
+      });
+
+      // The drive came back while the dialog was open.
+      mocks.confirmStillMissing.mockResolvedValue('available');
+      await act(async () => {
+        await confirmDeletion?.();
+      });
+      expect(mocks.itemDelete).not.toHaveBeenCalled();
+
+      mocks.confirmStillMissing.mockResolvedValue('missing');
+      await act(async () => {
+        await confirmDeletion?.();
+      });
+      expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal));
+      closeDialog();
+      await deletion;
+    });
   });
 
   it('reports a move to another board with an Undo that returns each item to the board it came from', async () => {

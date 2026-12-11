@@ -1067,6 +1067,8 @@ class TestImageReadAuth:
         _save_image(mock_invoker, "owned-image", user1.user_id)
         media_path = tmp_path / ("image.webp" if thumbnail else "image.png")
         media_path.write_bytes(b"media")
+        get_served_path = MagicMock(return_value=str(media_path))
+        monkeypatch.setattr(mock_invoker.services.images, "get_served_path", get_served_path)
         get_local_path = MagicMock(return_value=media_path)
         monkeypatch.setattr(mock_invoker.services.images, "get_local_path", get_local_path)
         client.cookies.clear()
@@ -1080,6 +1082,10 @@ class TestImageReadAuth:
 
         assert r.status_code == status.HTTP_200_OK
         assert r.headers["cache-control"] == "private, no-store"
+        if thumbnail:
+            get_served_path.assert_called_once_with("owned-image", thumbnail=True)
+        else:
+            get_served_path.assert_called_once_with("owned-image")
         get_local_path.assert_called_once_with("owned-image", thumbnail)
 
     def test_non_owner_cannot_load_private_image_media(
@@ -1093,13 +1099,13 @@ class TestImageReadAuth:
         user1 = mock_invoker.services.users.get_by_email("user1@test.com")
         assert user1 is not None
         _save_image(mock_invoker, "private-image", user1.user_id)
-        get_path = MagicMock()
-        monkeypatch.setattr(mock_invoker.services.images, "get_path", get_path)
+        get_served_path = MagicMock()
+        monkeypatch.setattr(mock_invoker.services.images, "get_served_path", get_served_path)
 
         r = client.get("/api/v1/images/i/private-image/full", headers=_auth(user2_token))
 
         assert r.status_code == status.HTTP_403_FORBIDDEN
-        get_path.assert_not_called()
+        get_served_path.assert_not_called()
 
     def test_get_image_urls_requires_auth(self, enable_multiuser: Any, client: TestClient):
         r = client.get("/api/v1/images/i/some-image/urls")

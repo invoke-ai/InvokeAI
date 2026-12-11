@@ -35,11 +35,18 @@ from invokeai.app.api.routers._access import (
     partition_image_action,
     redact_project_ids,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE
+from invokeai.app.api.routers._limits import (
+    MAX_COPY_BATCH_SIZE,
+    MAX_IMAGE_BATCH_SIZE,
+    MAX_SEARCH_TEXT_LENGTH,
+)
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
-from invokeai.app.services.image_files.image_files_common import ImageFileNotFoundException
+from invokeai.app.services.image_files.image_files_common import (
+    ImageFileNotFoundException,
+    ImageStorageUnavailableException,
+)
 from invokeai.app.services.image_records.image_records_common import (
     ImageCategory,
     ImageNamesResult,
@@ -62,6 +69,9 @@ from invokeai.app.util.controlnet_utils import heuristic_resize_fast
 from invokeai.backend.image_util.util import np_to_pil, pil_to_np
 
 images_router = APIRouter(prefix="/v1/images", tags=["images"])
+
+# Missing-file answers describe the current state of the disk and must never be reused by a cache.
+_NO_STORE = {"Cache-Control": "no-store"}
 
 
 # images are immutable; set a high max-age
@@ -117,6 +127,26 @@ def _image_response_headers(filename: Optional[str]) -> dict[str, str]:
 def _set_content_length_header(headers: dict[str, str], content_length: Optional[int]) -> None:
     if content_length is not None:
         headers["Content-Length"] = str(content_length)
+
+
+async def _assert_original_file_present(image_name: str, *, thumbnail: bool) -> None:
+    """Answers 410 when the record's original file is missing and 503 when the storage is unavailable or busy."""
+    images = ApiDependencies.invoker.services.images
+
+    def _check() -> None:
+        if thumbnail:
+            images.get_served_path(image_name, thumbnail=True)
+        else:
+            images.get_served_path(image_name)
+
+    try:
+        await run_in_threadpool(_check)
+    except ImageFileNotFoundException:
+        raise HTTPException(status_code=410, detail="Image file missing", headers=_NO_STORE)
+    except ImageStorageUnavailableException:
+        raise HTTPException(status_code=503, detail="Image storage unavailable", headers=_NO_STORE)
+    except ImageRecordNotFoundException:
+        raise HTTPException(status_code=404)
 
 
 async def _serve_image(image_name: str, *, thumbnail: bool, media_type: str, filename: Optional[str]) -> Response:
@@ -525,6 +555,10 @@ def get_image_workflow(
             "content": {"image/png": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 @images_router.head(
@@ -537,6 +571,10 @@ def get_image_workflow(
             "content": {"image/png": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 async def get_image_full(
@@ -547,11 +585,12 @@ async def get_image_full(
     """Gets a full-resolution image file.
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-    Returns 409 while image storage maintenance is active.
+    Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+    when the image storage folder itself is unavailable.
     """
     await run_in_threadpool(_assert_image_read_access, image_name, current_user)
     await run_in_threadpool(assert_image_move_maintenance_inactive)
-
+    await _assert_original_file_present(image_name, thumbnail=False)
     try:
         if request.method == "HEAD":
             return await _serve_image_head(image_name, thumbnail=False, media_type="image/png", filename=image_name)
@@ -570,6 +609,10 @@ async def get_image_full(
             "content": {"image/webp": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 async def get_image_thumbnail(
@@ -579,11 +622,12 @@ async def get_image_thumbnail(
     """Gets a thumbnail image file.
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-    Returns 409 while image storage maintenance is active.
+    Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+    when the image storage folder itself is unavailable.
     """
     await run_in_threadpool(_assert_image_read_access, image_name, current_user)
     await run_in_threadpool(assert_image_move_maintenance_inactive)
-
+    await _assert_original_file_present(image_name, thumbnail=True)
     try:
         return await _serve_image(image_name, thumbnail=True, media_type="image/webp", filename=None)
     except (ImageFileNotFoundException, ImageRecordNotFoundException):
@@ -639,7 +683,9 @@ def list_image_dtos(
     limit: int = Query(default=10, ge=0, le=MAX_PAGE_SIZE, description="The number of images per page"),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred images first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
     ),
@@ -1007,7 +1053,9 @@ def get_image_names(
     ),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred images first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
     ),
