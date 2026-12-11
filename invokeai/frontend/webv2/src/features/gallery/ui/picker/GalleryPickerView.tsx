@@ -566,7 +566,7 @@ export const GalleryPickerView = ({
           </IconButton>
         </Tooltip>
       </HStack>
-      <Box borderBottomWidth="1px" borderColor="border.subtle" pb="2" pt="1.5" px="2">
+      <Box borderBottomWidth="1px" borderColor="border.subtle" pb="1.5" pt="1" px="2">
         <GallerySearchField
           ref={attachSearchInput}
           ariaLabel={searchLabel}
