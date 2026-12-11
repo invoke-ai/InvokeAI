@@ -269,7 +269,7 @@ const LayerRowComponent = ({
   const tone = primary
     ? childSelected
       ? 'muted'
-      : 'emphasized'
+      : 'active'
     : selected
       ? 'selected'
       : ancestorOfPrimary

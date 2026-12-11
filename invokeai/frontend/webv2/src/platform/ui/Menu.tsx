@@ -189,7 +189,7 @@ export const MenuActionItem = ({
   const labelId = useId();
   const hintId = useId();
   const content = (
-    <HStack alignItems={hint ? 'flex-start' : 'center'} gap={hint ? '2.5' : '2'} minW="0" w="full">
+    <HStack alignItems={hint ? 'flex-start' : 'center'} gap="2" minW="0" w="full">
       {icon ? (
         <Icon
           as={icon}

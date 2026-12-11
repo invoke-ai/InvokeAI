@@ -37,7 +37,7 @@ const FILLS: readonly { id: string; active?: RowProps['active']; pointed?: boole
   { id: 'rest' },
   { id: 'hover', pointed: true },
   { id: 'selected', active: 'selected' },
-  { id: 'primary', active: 'emphasized' },
+  { id: 'primary', active: 'active' },
   { id: 'muted', active: 'muted' },
 ];
 

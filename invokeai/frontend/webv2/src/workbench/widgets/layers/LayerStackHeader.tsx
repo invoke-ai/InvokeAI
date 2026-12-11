@@ -24,6 +24,15 @@ const STACK_HINTS: Record<LayerStackKind, FeatureHintId> = {
   vector: 'layerStackVector',
 };
 
+/** Trimmed to the capitals, so they centre on the row's icons; clipped sideways only, so accents still draw. */
+const CAPITALS_CSS = {
+  minW: '0',
+  overflow: 'clip visible',
+  textBox: 'trim-both cap alphabetic',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+} as const;
+
 interface LayerStackHeaderProps {
   collapsed: boolean;
   commands: LayerRowCommands;
@@ -135,20 +144,20 @@ const LayerStackHeaderComponent = ({
           />
         </IconButton>
         {/* The title shrinks to its text so the hint follows it; the end padding keeps the hint off the actions. */}
-        <Flex
-          align="center"
-          flex="1"
-          fontSize="xs"
-          fontWeight="700"
-          minW="0"
-          pe="5"
-          // Capitals centred as a line box render a pixel above the row's icons.
-          position="relative"
-          top="1px"
-        >
+        <Flex align="center" flex="1" fontSize="xs" gap="1.5" minW="0" pe="5">
           <FeatureHint hint={hintId}>
-            <Text color="fg.muted" textTransform="uppercase" truncate userSelect="none">
-              {t(`widgets.layers.groups.${stack}`)} ({leafCount})
+            <Text css={CAPITALS_CSS} color="fg.muted" fontWeight="700" textTransform="uppercase" userSelect="none">
+              {t(`widgets.layers.groups.${stack}`)}
+            </Text>
+            <Text
+              css={CAPITALS_CSS}
+              color="fg.subtle"
+              flexShrink={0}
+              fontVariantNumeric="tabular-nums"
+              ms="1.5"
+              userSelect="none"
+            >
+              {leafCount}
             </Text>
           </FeatureHint>
         </Flex>

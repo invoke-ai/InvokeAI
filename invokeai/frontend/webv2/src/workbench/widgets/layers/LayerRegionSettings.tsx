@@ -94,8 +94,9 @@ export const LayerRegionSettings = ({ engine, layer }: LayerRegionSettingsProps)
   return (
     <Stack gap="2">
       <HStack gap="2">
-        <Field flexShrink="0" label={t('widgets.layers.maskFill.color')}>
+        <Field flexShrink="0" label={t('widgets.layers.maskFill.color')} w="auto">
           <ColorPicker
+            isControlHeight
             aria-label={t('widgets.layers.maskFill.color')}
             value={fill.color}
             onSampleColor={sampleColor}

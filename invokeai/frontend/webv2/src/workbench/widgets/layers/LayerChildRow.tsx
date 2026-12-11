@@ -265,7 +265,7 @@ const LayerChildRowComponent = ({
       onFocus={handleFocus}
       onKeyDown={handleKeyDown}
     >
-      <LayerRowSurface active={selected ? 'emphasized' : undefined} depth={child.depth}>
+      <LayerRowSurface active={selected ? 'active' : undefined} depth={child.depth}>
         <Box
           alignItems="center"
           bg="bg.muted"
