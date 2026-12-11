@@ -329,7 +329,7 @@ describe('tool strip family slots', () => {
       const select = (await button('Marquee select').element()) as HTMLElement;
       await openByContextMenu(select);
       const lasso = (await page.getByRole('menuitemradio', { name: /^Lasso select/ }).element()) as HTMLElement;
-      expect(lasso.textContent).toBe('Lasso selectk');
+      expect(lasso.textContent).toBe('Lasso selectK');
 
       const windowKeys: string[] = [];
       const recordKey = (event: KeyboardEvent) => windowKeys.push(event.key);

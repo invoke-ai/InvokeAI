@@ -45,8 +45,8 @@ const SILENT_RESULT_ANNOUNCEMENTS = { loading: '', noResults: '', resultsCount: 
 const FooterHint = ({ children, keys, shrink = false }: { children: string; keys: string[]; shrink?: boolean }) => (
   <HStack flexShrink={shrink ? 1 : 0} gap="1" minW="0">
     {keys.map((key) => (
-      <Kbd key={key} flexShrink={0} textTransform="lowercase">
-        <ShortcutKeyGlyph fallback={key} part={key} />
+      <Kbd key={key} flexShrink={0}>
+        <ShortcutKeyGlyph part={key} />
       </Kbd>
     ))}
     <Text truncate>{children}</Text>

@@ -714,7 +714,7 @@ const ReferenceImageRowBase = ({
                   icon={PencilIcon}
                   label={t('widgets.generate.referenceImageMenu.rename')}
                   // F2 reads the same on every platform, so it needs none of the workbench's key formatting.
-                  shortcut={<Kbd textTransform="lowercase">F2</Kbd>}
+                  shortcut={<Kbd>F2</Kbd>}
                   value="rename"
                   onSelect={renameFromMenu}
                 />

@@ -49,15 +49,15 @@ const keycaps = async (commandId: string) => {
 
 describe('WorkflowCommandShortcut', () => {
   it("shows a workflow command's default binding in the platform's modifier names", async () => {
-    expect(await keycaps('workflows.copySelection')).toEqual(IS_MAC_OS ? ['Command', 'c'] : ['ctrl', 'c']);
-    expect(await keycaps('workflows.deleteSelection')).toEqual(['delete']);
+    expect(await keycaps('workflows.copySelection')).toEqual(IS_MAC_OS ? ['Command', 'C'] : ['Ctrl', 'C']);
+    expect(await keycaps('workflows.deleteSelection')).toEqual(['Delete']);
   });
 
   it('follows a remapped binding and shows nothing for an unbound command', async () => {
     testPreferences.customHotkeys = { 'workflows.copySelection': [], 'workflows.pasteSelection': ['mod+shift+b'] };
 
     expect(await keycaps('workflows.pasteSelection')).toEqual(
-      IS_MAC_OS ? ['Command', 'Shift', 'b'] : ['ctrl', 'shift', 'b']
+      IS_MAC_OS ? ['Command', 'Shift', 'B'] : ['Ctrl', 'Shift', 'B']
     );
     expect(await keycaps('workflows.copySelection')).toEqual([]);
   });

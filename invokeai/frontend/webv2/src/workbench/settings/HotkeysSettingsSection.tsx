@@ -537,8 +537,8 @@ const HotkeyChip = ({
     <Button type="button" onClick={onEdit} variant="outline">
       {formatHotkeyForPlatform(hotkey).map((part, index, parts) => (
         <Fragment key={`${part}:${index}`}>
-          <Kbd textTransform="lowercase">
-            <ShortcutKeyGlyph fallback={part} part={part} />
+          <Kbd>
+            <ShortcutKeyGlyph part={part} />
           </Kbd>
           {index < parts.length - 1 ? (
             <Text color="fg.muted" fontSize="xs">
