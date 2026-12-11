@@ -3382,7 +3382,6 @@ class ModelCache:
         if integrated_cuda:
 
             def offload_integrated_entries() -> None:
-                nonlocal vram_bytes_freed, models_cleared, integrated_bytes_freed, vram_bytes_refused
                 # Keep only keys, so an eviction releases its model before the next memory sample.
                 # A shadow makes device weights cheap to unload. Try those moves before dropping any
                 # model that would have to be read from disk again.
