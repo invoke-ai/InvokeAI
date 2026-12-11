@@ -105,13 +105,6 @@ const unmount = async (): Promise<void> => {
   root = null;
 };
 
-const afterFrames = async (count: number): Promise<void> => {
-  for (let frame = 0; frame < count; frame += 1) {
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => resolve());
-    });
-  }
-};
 const layer = (id = 'r1'): CanvasLayerContract => getDocumentLayer(stub.document(), id)!;
 const trigger = () => page.getByRole('combobox', { name: 'Blend mode' });
 const option = (name: string) => page.getByRole('option', { exact: true, name });
@@ -297,115 +290,56 @@ describe('blend mode preview', () => {
   });
 });
 
-describe('opacity input', () => {
-  const opacityInput = () => page.getByRole('spinbutton', { exact: true, name: 'Opacity' });
-  const sliderTrigger = () => page.getByRole('button', { exact: true, name: 'Opacity slider' });
+describe('opacity scrubber', () => {
   const slider = () => page.getByRole('slider', { exact: true, name: 'Opacity' });
-
-  const openSlider = async () => {
-    await userEvent.click(sliderTrigger());
-    await expect.element(slider()).toBeVisible();
-    const control = document.querySelector<HTMLElement>('[data-scope="slider"][data-part="control"]')!;
-    const { height, left, top, width } = control.getBoundingClientRect();
-    const pointer = (type: string, fraction: number) =>
-      new PointerEvent(type, {
-        bubbles: true,
-        button: 0,
-        buttons: type === 'pointerup' ? 0 : 1,
-        clientX: left + width * fraction,
-        clientY: top + height / 2,
-        isPrimary: true,
-        pointerId: 1,
-        pointerType: 'mouse',
-      });
-    return { control, pointer };
+  const frame = () => document.querySelector<HTMLElement>('[data-scope="scrubber"]')!;
+  const pointer = (target: EventTarget, type: string, fraction: number) => {
+    const { left, width } = frame().getBoundingClientRect();
+    return act(() =>
+      target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, button: 0, buttons: 1, clientX: left + width * fraction, pointerId: 1 })
+      )
+    );
   };
 
   it('records a held arrow key as one step from where it started', async () => {
     await mount();
     await act(async () => {
-      (opacityInput().element() as HTMLInputElement).focus();
-      await userEvent.keyboard('{ArrowDown>4/}');
+      (slider().element() as HTMLElement).focus();
+      await userEvent.keyboard('{ArrowLeft>3/}');
     });
 
-    expect(layer().opacity).toBeCloseTo(0.96, 5);
+    expect(layer().opacity).toBeCloseTo(0.97, 5);
     expect(commits()).toHaveLength(1);
-    expect(commits()[0]!.forward).toMatchObject({ id: 'r1', patch: { opacity: 0.96 } });
+    expect(commits()[0]!.forward).toMatchObject({ id: 'r1', patch: { opacity: 0.97 } });
     expect(commits()[0]!.inverse).toMatchObject({ id: 'r1', patch: { opacity: 1 } });
   });
 
-  it('previews a typed value and records it once on Enter', async () => {
+  it('records a typed value once', async () => {
     await mount();
-    await userEvent.tripleClick(opacityInput());
-    await userEvent.keyboard('45');
+    await act(() => document.querySelector<HTMLButtonElement>('button[data-part="value"]')!.click());
+    await act(() => userEvent.keyboard('45{Enter}'));
 
     expect(layer().opacity).toBeCloseTo(0.45, 5);
-    expect(commits()).toHaveLength(0);
-
-    await userEvent.keyboard('{Enter}');
-
     expect(commits()).toHaveLength(1);
     expect(commits()[0]!.forward).toMatchObject({ patch: { opacity: 0.45 } });
     expect(commits()[0]!.inverse).toMatchObject({ patch: { opacity: 1 } });
   });
 
-  it('keeps a typed value pending while the caret moves, and records only the final value', async () => {
+  it('previews each step of a drag and records the result once when the pointer lifts', async () => {
     await mount();
-    const input = opacityInput().element() as HTMLInputElement;
-    // Zag restores the caret one frame after each value change, so a caret move made sooner is undone. Let each
-    // keystroke settle before moving the caret, as a person typing would.
-    const typeSettled = async (text: string) => {
-      await userEvent.keyboard(text);
-      await act(() => afterFrames(2));
-    };
-    await userEvent.tripleClick(opacityInput());
-    await typeSettled('5');
-    await typeSettled('{ArrowLeft}');
-    expect(input.selectionStart).toBe(0);
-    await typeSettled('2');
-    await expect.element(opacityInput()).toHaveValue('25');
-    await typeSettled('{ArrowRight}');
-    expect(input.selectionStart).toBe(2);
 
-    expect(layer().opacity).toBeCloseTo(0.25, 5);
-    expect(commits()).toHaveLength(0);
-
-    await userEvent.keyboard('{Enter}');
-
-    expect(commits()).toHaveLength(1);
-    expect(commits()[0]!.forward).toMatchObject({ id: 'r1', patch: { opacity: 0.25 } });
-    expect(commits()[0]!.inverse).toMatchObject({ id: 'r1', patch: { opacity: 1 } });
-  });
-
-  it('records a still-pending edit when the row unmounts', async () => {
-    await mount();
-    await userEvent.tripleClick(opacityInput());
-    await userEvent.keyboard('30');
-    expect(commits()).toHaveLength(0);
-
-    await unmount();
-
-    expect(commits()).toHaveLength(1);
-    expect(commits()[0]!.forward).toMatchObject({ id: 'r1', patch: { opacity: 0.3 } });
-  });
-
-  it('previews each step of a slider drag and records the result once when the pointer lifts', async () => {
-    await mount();
-    const { control, pointer } = await openSlider();
-
-    await act(() => control.dispatchEvent(pointer('pointerdown', 0.8)));
+    await pointer(frame(), 'pointerdown', 0.8);
     const seen = [layer().opacity];
     for (const fraction of [0.7, 0.6, 0.5]) {
-      await act(() => document.dispatchEvent(pointer('pointermove', fraction)));
+      await pointer(window, 'pointermove', fraction);
       seen.push(layer().opacity);
     }
 
     expect(new Set(seen.map((value) => value.toFixed(2))).size).toBe(4);
-    expect(layer().opacity).toBeCloseTo(0.5, 1);
-    await expect.element(opacityInput()).toHaveValue(String(Math.round(layer().opacity * 100)));
     expect(commits()).toHaveLength(0);
 
-    await act(() => document.dispatchEvent(pointer('pointerup', 0.5)));
+    await pointer(window, 'pointerup', 0.5);
 
     expect(commits()).toHaveLength(1);
     expect(commits()[0]!.forward).toMatchObject({ id: 'r1', patch: { opacity: layer().opacity } });
@@ -413,63 +347,30 @@ describe('opacity input', () => {
     expect(stub.history.entries().past).toEqual(['Opacity']);
   });
 
-  it('records a drag once when Escape closes the slider mid-drag, ignoring the moves that follow', async () => {
+  it('records a drag still in progress when the row unmounts', async () => {
     await mount();
-    const { control, pointer } = await openSlider();
+    await pointer(frame(), 'pointerdown', 0.8);
+    await pointer(window, 'pointermove', 0.5);
+    const atUnmount = layer().opacity;
+    expect(commits()).toHaveLength(0);
 
-    await act(() => control.dispatchEvent(pointer('pointerdown', 0.8)));
-    await act(() => document.dispatchEvent(pointer('pointermove', 0.6)));
-    const atClose = layer().opacity;
-    expect(atClose).toBeCloseTo(0.6, 1);
-
-    await userEvent.keyboard('{Escape}');
-    await act(() => document.dispatchEvent(pointer('pointermove', 0.3)));
-    await act(() => document.dispatchEvent(pointer('pointerup', 0.3)));
-    await expect.poll(() => slider().query()).toBeNull();
-
-    expect(layer().opacity).toBe(atClose);
-    expect(commits()).toHaveLength(1);
-    expect(commits()[0]!.forward).toMatchObject({ id: 'r1', patch: { opacity: atClose } });
     await unmount();
+
     expect(commits()).toHaveLength(1);
-    expect(stub.history.entries().past).toEqual(['Opacity']);
+    expect(commits()[0]!.forward).toMatchObject({ id: 'r1', patch: { opacity: atUnmount } });
   });
 
-  it('opens the slider from the keyboard, records a held key once, and returns focus on Escape', async () => {
-    await mount();
-    await act(async () => {
-      (sliderTrigger().element() as HTMLElement).focus();
-      await userEvent.keyboard('{Enter}');
-    });
-    await expect.element(slider()).toHaveFocus();
-
-    await userEvent.keyboard('{ArrowLeft>3/}');
-
-    expect(layer().opacity).toBeCloseTo(0.97, 5);
-    expect(commits()).toHaveLength(1);
-    expect(commits()[0]!.forward).toMatchObject({ id: 'r1', patch: { opacity: 0.97 } });
-    await expect.element(slider()).toHaveAttribute('aria-valuetext', '97%');
-
-    await userEvent.keyboard('{Escape}');
-
-    await expect.poll(() => slider().query()).toBeNull();
-    await expect.element(sliderTrigger()).toHaveFocus();
-    expect(commits()).toHaveLength(1);
-  });
-
-  it('disables every control without an editable selection', async () => {
+  it('disables the scrubber without an editable selection', async () => {
     createStub(null);
     await mount();
 
     await expect.element(trigger()).toBeDisabled();
-    await expect.element(opacityInput()).toBeDisabled();
-    await expect.element(sliderTrigger()).toBeDisabled();
+    await expect.element(slider()).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('disables the field and the slider trigger while canvas editing is locked', async () => {
+  it('disables the scrubber while canvas editing is locked', async () => {
     await mount(280, true);
 
-    await expect.element(opacityInput()).toBeDisabled();
-    await expect.element(sliderTrigger()).toBeDisabled();
+    await expect.element(slider()).toHaveAttribute('aria-disabled', 'true');
   });
 });
