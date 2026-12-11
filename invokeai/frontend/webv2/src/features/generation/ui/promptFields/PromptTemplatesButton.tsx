@@ -11,6 +11,7 @@ import { PromptTemplatesPanel } from '@features/generation/ui/promptFields/Promp
 import { useOnPendingPromptTemplateDraft } from '@features/generation/ui/promptTemplateDraftStore';
 import { isPromptTemplateMissing, usePromptTemplates } from '@features/generation/ui/usePromptTemplates';
 import { IconButton } from '@platform/ui/Button';
+import { usePendingDeleteController } from '@platform/ui/list/ListItem';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { PopoverContent } from '@platform/ui/Popover';
 import { Tooltip } from '@platform/ui/Tooltip';
@@ -19,9 +20,13 @@ import { useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const POPOVER_POSITIONING_BOTTOM_END = { placement: 'bottom-end' } as const;
+const getTemplateKey = (template: PromptTemplateRecord) => template.id;
 
-/** `chosen`: the user applied or cleared a template here. `synced`: an edit or deletion in the catalog carried over. */
-export type PromptTemplateChange = 'chosen' | 'synced';
+/**
+ * `chosen`: the user applied or cleared a template here. `synced`: an edit in the catalog carried over. `deleted`: the
+ * template passed was deleted here, so it stops applying if it still does, decided from what applies now.
+ */
+export type PromptTemplateChange = 'chosen' | 'synced' | 'deleted';
 
 interface PromptTemplatesButtonProps {
   activeTemplate: PromptTemplateSnapshot | null;
@@ -58,6 +63,8 @@ export const PromptTemplatesButton = ({
   const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
   // Enable the catalog query only for an open panel or applied template; any enabled observer triggers fetching.
   const catalog = usePromptTemplates({ isEnabled: isOpen || activeTemplate !== null });
+  // Outlives the panel, so a delete keeps its Undo window through the editor or a close.
+  const templateDeletes = usePendingDeleteController({ getKey: getTemplateKey });
   const popoverIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
   const { finalFocusEl, keepFocusAfterWrite } = useFocusAfterPromptWrite(promptEditor);
   // A draft handed over from the gallery opens the editor straight away.
@@ -104,8 +111,10 @@ export const PromptTemplatesButton = ({
     [keepFocusAfterWrite, onViewModeChange]
   );
 
-  /** Deleting the applied template stops it applying, but the panel stays open. */
-  const detachTemplate = useCallback(() => onApply(null, 'synced'), [onApply]);
+  const detachTemplate = useCallback(
+    (template: PromptTemplateRecord) => onApply(toPromptTemplateSnapshot(template), 'deleted'),
+    [onApply]
+  );
 
   const startCreate = useCallback(() => setEditorTarget({ record: null }), []);
   const startEdit = useCallback((record: PromptTemplateRecord) => setEditorTarget({ record }), []);
@@ -208,6 +217,7 @@ export const PromptTemplatesButton = ({
                   isActiveTemplateMissing={isMissing}
                   isViewMode={isViewMode}
                   catalog={catalog}
+                  deleteController={templateDeletes}
                   onApply={applyAndClose}
                   onDetach={detachTemplate}
                   onCreate={startCreate}

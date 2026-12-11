@@ -132,8 +132,8 @@ const PresetRow = ({ isOverridden, preset }: { isOverridden: boolean; preset: La
             <IconButton
               {...INSET_BUTTON_PROPS}
               aria-label={t('topbar.presets.deleteNamed', { name: preset.label })}
-              color="fg.error"
-              tooltip={t('topbar.presets.delete')}
+              colorPalette="red"
+              tooltip={t('topbar.presets.deleteNamed', { name: preset.label })}
               variant="ghost"
               onClick={deletePreset}
             >

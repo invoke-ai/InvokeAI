@@ -190,6 +190,13 @@ export const GalleryBoardsPanel = () => {
     },
     [focusBoardList]
   );
+  const getBoardActionsButton = useCallback(
+    (boardId: string) =>
+      boardsViewportRef.current?.querySelector<HTMLElement>(
+        `[data-board-row="${CSS.escape(boardId)}"] .board-row-actions`
+      ) ?? null,
+    []
+  );
   // A move or archive takes the row away with the menu's focus target; focus then goes to the row wherever it now is.
   const relocatingBoardIdRef = useRef<string | null>(null);
   const handleBoardRelocated = useCallback((boardId: string) => {
@@ -211,19 +218,14 @@ export const GalleryBoardsPanel = () => {
     }
 
     // The menu has no trigger of its own, so focus returns to the row's ⋮.
-    const actionsButton =
-      menuBoardId === null
-        ? null
-        : boardsViewportRef.current?.querySelector<HTMLElement>(
-            `[data-board-row="${CSS.escape(menuBoardId)}"] .board-row-actions`
-          );
+    const actionsButton = menuBoardId === null ? null : getBoardActionsButton(menuBoardId);
 
     if (actionsButton) {
       actionsButton.focus();
     } else if (menuBoardId !== null) {
       focusBoardRow(menuBoardId);
     }
-  }, [boardMenuTarget, focusBoardRow]);
+  }, [boardMenuTarget, focusBoardRow, getBoardActionsButton]);
 
   // A board that refuses results sends them to the inbox, whose row says so.
   const destination = useGalleryDestination(gallery);
@@ -441,6 +443,7 @@ export const GalleryBoardsPanel = () => {
         </ScrollArea.Scrollbar>
       </ScrollArea.Root>
       <GalleryBoardMenu
+        getFocusReturn={getBoardActionsButton}
         target={boardMenuTarget}
         onBoardRelocated={handleBoardRelocated}
         onClose={handleBoardMenuClose}

@@ -224,6 +224,8 @@ interface LayerMenuProps {
   beforeDangerItems?: ReactNode;
   /** Adds the legacy layer and Canvas group labels on the canvas surface. */
   showGroupLabels?: boolean;
+  /** Renames in place where the layer has a row (the layers panel); without it Rename opens a dialog. */
+  onRename?: (layerId: string) => void;
 }
 
 /** Per-layer actions shared by panel and canvas menus; dialogs live outside the closing menu portal. */
@@ -241,6 +243,7 @@ const LayerMenu = ({
   onDialogExitComplete,
   beforeDangerItems,
   showGroupLabels,
+  onRename,
 }: LayerMenuProps) => {
   const commitPrepared = usePreparedCommit(engine);
   const { t } = useTranslation();
@@ -553,7 +556,10 @@ const LayerMenu = ({
     [patchBase, t]
   );
 
-  const openRename = useCallback(() => setDialogKind('rename'), [setDialogKind]);
+  const openRename = useCallback(
+    () => (onRename ? onRename(layer.id) : setDialogKind('rename')),
+    [layer.id, onRename, setDialogKind]
+  );
   const closeDialog = useCallback(() => setDialogKind(null), [setDialogKind]);
   const openRunWorkflow = useCallback(() => setDialogKind('run-workflow'), [setDialogKind]);
   // Each close remounts the run dialog, closed, so the next open starts from a fresh form.
@@ -1114,12 +1120,14 @@ export const CanvasLayerContextMenu = ({
   target,
   showGroupLabels,
   onClose,
+  onRename,
 }: {
   beforeDangerItems?: ReactNode;
   engine: LayerContextMenuEngine | null;
   target: CanvasLayerContextMenuTarget | null;
   showGroupLabels?: boolean;
   onClose: () => void;
+  onRename?: (layerId: string) => void;
 }) => {
   // The layer a sibling dialog is anchored to.
   const [dialogState, setDialogState] = useState<(LayerMenuDialogState & { isOpen: boolean }) | null>(null);
@@ -1187,6 +1195,7 @@ export const CanvasLayerContextMenu = ({
       onOpenChange={handleOpenChange}
       onDialogExitComplete={handleDialogExitComplete}
       onDialogKindChange={handleDialogKindChange}
+      onRename={onRename}
     />
   );
 };

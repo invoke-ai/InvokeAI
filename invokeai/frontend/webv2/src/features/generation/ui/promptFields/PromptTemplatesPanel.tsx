@@ -1,11 +1,11 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-jsx-as-prop */
 import type { PromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
 import type { PromptTemplateRecord } from '@features/generation/data/promptTemplates';
 import type { PromptTemplateCatalog } from '@features/generation/ui/usePromptTemplates';
 import type { ChangeEvent } from 'react';
 
-import { Box, HStack, Icon, Input, Stack, Text } from '@chakra-ui/react';
+import { Box, HStack, Input, Stack, Text } from '@chakra-ui/react';
 import { searchCatalog } from '@features/generation/core/catalogSearch';
-import { PROMPT_TEMPLATE_PLACEHOLDER } from '@features/generation/core/promptTemplates';
 import { toPromptTemplateSnapshot } from '@features/generation/data/promptTemplates';
 import { useGenerationUi } from '@features/generation/ui/GenerationUiContext';
 import { PromptTemplateImage } from '@features/generation/ui/promptFields/PromptTemplateImage';
@@ -16,32 +16,25 @@ import {
   isAccountScopeCurrent,
 } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { Button, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
-import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
+import { Button } from '@platform/ui/Button';
+import {
+  ListItem,
+  ListItemUndo,
+  type PendingDeleteController,
+  type PendingDeletes,
+  usePendingDeletes,
+} from '@platform/ui/list/ListItem';
+import { ListStack } from '@platform/ui/list/ListStack';
 import { LoadError } from '@platform/ui/LoadError';
 import { PopoverFooter, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
-import { Row } from '@platform/ui/Row';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
-import {
-  CheckIcon,
-  DownloadIcon,
-  EyeIcon,
-  ImageIcon,
-  MergeIcon,
-  PencilIcon,
-  PlusIcon,
-  TrashIcon,
-  UploadIcon,
-  XIcon,
-} from 'lucide-react';
+import { DownloadIcon, EyeIcon, ImageIcon, MergeIcon, PencilIcon, PlusIcon, UploadIcon, XIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const THUMBNAIL_SIZE = '7';
 const LIST_CONTENT_PROPS = { p: '1' } as const;
-// Use a distinct hover fill on bg.muted surfaces.
-const TEMPLATE_ROW_HOVER_PROPS = { bg: 'bg.hover' };
 const TEMPLATE_THUMBNAIL_FALLBACK = (
   <Box
     alignItems="center"
@@ -60,14 +53,16 @@ const TEMPLATE_THUMBNAIL_FALLBACK = (
 interface PromptTemplatesPanelProps {
   catalog: PromptTemplateCatalog;
   activeTemplate: PromptTemplateSnapshot | null;
+  /** Owned by the popover, so a delete keeps its Undo window while the editor or nothing is open. */
+  deleteController: PendingDeleteController<PromptTemplateRecord>;
   /** The applied template is no longer in the catalog — deleted elsewhere. */
   isActiveTemplateMissing: boolean;
   isViewMode?: boolean;
   onApply: (template: PromptTemplateSnapshot | null) => void;
   onMerge: () => void;
   onViewModeChange?: (viewMode: boolean) => void;
-  /** Detach a deleted active template without closing the manager. */
-  onDetach: () => void;
+  /** A delete committed: the template stops applying if it still does, keeping the prompt it gave. */
+  onDetach: (template: PromptTemplateRecord) => void;
   onEdit: (template: PromptTemplateRecord) => void;
   onCreate: () => void;
 }
@@ -80,6 +75,7 @@ const getTemplateProse = (template: PromptTemplateRecord): readonly string[] => 
 export const PromptTemplatesPanel = ({
   activeTemplate,
   catalog,
+  deleteController,
   isActiveTemplateMissing,
   isViewMode = false,
   onApply,
@@ -93,7 +89,6 @@ export const PromptTemplatesPanel = ({
   const { capabilities, notifications } = useGenerationUi();
   const canManagePromptTemplates = capabilities.canManagePromptTemplates;
   const [searchTerm, setSearchTerm] = useState('');
-  const [pendingDelete, setPendingDelete] = useState<PromptTemplateRecord | null>(null);
 
   const personalTemplates = useMemo(
     () => searchCatalog(catalog.personalTemplates, searchTerm, getTemplateProse),
@@ -115,28 +110,24 @@ export const PromptTemplatesPanel = ({
   );
 
   const clearActiveTemplate = useCallback(() => onApply(null), [onApply]);
-  const closeDeleteDialog = useCallback(() => setPendingDelete(null), []);
 
-  /** Report errors through notifications because confirmation closes on failure. */
-  const confirmDelete = useCallback(async () => {
-    if (!pendingDelete) {
-      return;
-    }
-
-    try {
-      await catalog.remove(pendingDelete);
-
-      if (activeTemplate?.id === pendingDelete.id) {
-        onDetach();
-      }
-    } catch (caught) {
+  const commitDelete = useCallback(
+    async (template: PromptTemplateRecord) => {
+      await catalog.remove(template);
+      onDetach(template);
+    },
+    [catalog, onDetach]
+  );
+  const reportDeleteError = useCallback(
+    (caught: unknown) =>
       notifications.reportError({
         area: 'delete-prompt-template',
         message: getApiErrorMessage(caught, t('widgets.generate.promptTemplates.couldNotDelete')),
         namespace: 'generation',
-      });
-    }
-  }, [activeTemplate, catalog, notifications, onDetach, pendingDelete, t]);
+      }),
+    [notifications, t]
+  );
+  const deletes = usePendingDeletes(deleteController, { commit: commitDelete, onError: reportDeleteError });
 
   return (
     <Stack gap="0">
@@ -200,10 +191,10 @@ export const PromptTemplatesPanel = ({
           <Stack gap="2">
             <TemplateGroup
               activeTemplateId={activeTemplate?.id ?? null}
+              deletes={deletes}
               label={t('widgets.generate.promptTemplates.yourTemplates')}
               templates={personalTemplates}
               onApply={onApply}
-              onDelete={setPendingDelete}
               onEdit={onEdit}
             />
             <TemplateGroup
@@ -227,15 +218,6 @@ export const PromptTemplatesPanel = ({
           <PromptTemplateTransferActions catalog={catalog} />
         </PopoverFooter>
       ) : null}
-
-      <ConfirmDialog
-        body={t('widgets.generate.promptTemplates.deleteBody', { name: pendingDelete?.name ?? '' })}
-        confirmLabel={t('common.delete')}
-        isOpen={pendingDelete !== null}
-        title={t('widgets.generate.promptTemplates.deleteTitle')}
-        onClose={closeDeleteDialog}
-        onConfirm={confirmDelete}
-      />
     </Stack>
   );
 };
@@ -400,19 +382,20 @@ const PanelMessage = ({ children }: { children: string }) => (
   </HStack>
 );
 
+/** Read-only groups (shared, default) pass no `deletes` or `onEdit`, so their rows offer neither. */
 const TemplateGroup = ({
   activeTemplateId,
+  deletes,
   label,
   onApply,
-  onDelete,
   onEdit,
   templates,
 }: {
   activeTemplateId: string | null;
   label: string;
   templates: PromptTemplateRecord[];
+  deletes?: PendingDeletes<PromptTemplateRecord>;
   onApply: (template: PromptTemplateSnapshot) => void;
-  onDelete?: (template: PromptTemplateRecord) => void;
   onEdit?: (template: PromptTemplateRecord) => void;
 }) => {
   if (templates.length === 0) {
@@ -424,93 +407,33 @@ const TemplateGroup = ({
       <Text color="fg.subtle" fontSize="xs" fontWeight="700" px="2" textTransform="uppercase">
         {label}
       </Text>
-      {templates.map((template) => (
-        <TemplateRow
-          key={template.id}
-          isActive={template.id === activeTemplateId}
-          template={template}
-          onApply={onApply}
-          onDelete={onDelete}
-          onEdit={onEdit}
-        />
-      ))}
+      <ListStack label={label}>
+        {templates.map((template) => {
+          return deletes?.status(template.id) ? (
+            <ListItemUndo
+              key={template.id}
+              deletes={deletes}
+              itemKey={template.id}
+              leading={<TemplateThumbnail template={template} />}
+              title={template.name}
+            />
+          ) : (
+            <ListItem
+              key={template.id}
+              isActive={template.id === activeTemplateId}
+              itemKey={template.id}
+              leading={<TemplateThumbnail template={template} />}
+              marksActive
+              title={template.name}
+              titleTruncate="end"
+              onDelete={deletes ? (row) => deletes.remove(template, row) : undefined}
+              onEdit={onEdit ? () => onEdit(template) : undefined}
+              onPress={() => onApply(toPromptTemplateSnapshot(template))}
+            />
+          );
+        })}
+      </ListStack>
     </Stack>
-  );
-};
-
-const TemplateRow = ({
-  isActive,
-  onApply,
-  onDelete,
-  onEdit,
-  template,
-}: {
-  isActive: boolean;
-  template: PromptTemplateRecord;
-  onApply: (template: PromptTemplateSnapshot) => void;
-  onDelete?: (template: PromptTemplateRecord) => void;
-  onEdit?: (template: PromptTemplateRecord) => void;
-}) => {
-  const { t } = useTranslation();
-  const handleApply = useCallback(() => onApply(toPromptTemplateSnapshot(template)), [onApply, template]);
-  const handleEdit = useCallback(() => onEdit?.(template), [onEdit, template]);
-  const handleDelete = useCallback(() => onDelete?.(template), [onDelete, template]);
-  const summary = template.positivePrompt || PROMPT_TEMPLATE_PLACEHOLDER;
-
-  return (
-    <HStack align="center" gap="0.5">
-      <Row
-        aria-current={isActive || undefined}
-        asChild
-        flex="1"
-        h="auto"
-        justifyContent="start"
-        minW="0"
-        px="2"
-        py="1.5"
-        rounded="sm"
-        _hover={TEMPLATE_ROW_HOVER_PROPS}
-      >
-        <button type="button" onClick={handleApply}>
-          <TemplateThumbnail template={template} />
-          <Stack flex="1" gap="0" minW="0" textAlign="start">
-            <Text as="span" fontSize="md" fontWeight={isActive ? '600' : '400'} truncate>
-              {template.name}
-            </Text>
-            <Text as="span" color="fg.muted" fontFamily="mono" fontSize="xs" truncate>
-              {summary}
-            </Text>
-          </Stack>
-
-          {isActive ? <Icon as={CheckIcon} boxSize="3.5" color="accent.fg" flexShrink={0} /> : null}
-        </button>
-      </Row>
-      {onEdit ? (
-        <Tooltip content={t('common.edit')}>
-          <IconButton
-            {...INSET_BUTTON_PROPS}
-            aria-label={`${t('common.edit')}: ${template.name}`}
-            variant="ghost"
-            onClick={handleEdit}
-          >
-            <PencilIcon />
-          </IconButton>
-        </Tooltip>
-      ) : null}
-      {onDelete ? (
-        <Tooltip content={t('common.delete')}>
-          <IconButton
-            {...INSET_BUTTON_PROPS}
-            aria-label={`${t('common.delete')}: ${template.name}`}
-            colorPalette="red"
-            variant="ghost"
-            onClick={handleDelete}
-          >
-            <TrashIcon />
-          </IconButton>
-        </Tooltip>
-      ) : null}
-    </HStack>
   );
 };
 

@@ -177,6 +177,10 @@ const LayerRowComponent = ({
   );
   const handleContextMenu = useCallback(
     (event: MouseEvent<HTMLElement>) => {
+      // The rename field keeps the browser's own menu, for paste and spelling.
+      if (event.target === nameInput.current) {
+        return;
+      }
       event.preventDefault();
       if (!selected) {
         commands.select(row.id, { additive: false, range: false });

@@ -288,6 +288,7 @@ export const PromptTemplateEditor = ({
             ? t('widgets.generate.promptTemplates.editTemplate')
             : t('widgets.generate.promptTemplates.newTemplate')
         }
+        onBack={onCancel}
       />
 
       <Field

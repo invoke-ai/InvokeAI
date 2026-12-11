@@ -5,7 +5,6 @@ import type { StoredAspectRatioPreset } from '@workbench/settings/contracts';
 import { ChakraProvider } from '@chakra-ui/react';
 import { AspectRatioPicker } from '@features/generation/components';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
-import { AppToaster, toaster } from '@platform/ui/toaster';
 import { system } from '@theme/system';
 import { getWorkbenchPreferences, patchWorkbenchPreferences } from '@workbench/settings/store';
 import i18next from 'i18next';
@@ -35,7 +34,6 @@ let host: HTMLDivElement | null = null;
 
 beforeAll(async () => {
   const translation = await fetch('/locales/en.json').then((response) => response.json());
-  // The global instance: the Undo toast reads its button label from it.
   await i18next.use(initReactI18next).init({ initAsync: false, lng: 'en', resources: { en: { translation } } });
 });
 
@@ -44,7 +42,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(() => toaster.remove());
   await act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -89,7 +86,6 @@ const render = async (stored: StoredAspectRatioPreset[]) => {
       <I18nextProvider i18n={i18next}>
         <ChakraProvider value={system}>
           <Picker portRef={port} />
-          <AppToaster />
         </ChakraProvider>
       </I18nextProvider>
     )
@@ -107,19 +103,17 @@ const ratios = (count: number) =>
   Array.from({ length: count }, (_, index) => preset(`p${index}`, `Ratio ${index}`, 2, 1));
 
 describe('useAspectRatioPresets', () => {
-  it('deletes a saved ratio with an Undo that puts it back where it was', async () => {
+  it('deletes a saved ratio from the account preference once its Undo window closes with the picker', async () => {
     const stored = [preset('a', 'Banner', 12, 5), preset('b', 'Cinema', 2.39, 1), preset('c', 'Tall', 2, 3)];
     await render(stored);
 
-    await userEvent.click(page.getByRole('button', { name: 'Delete ratio Cinema (2.39:1)' }));
+    await userEvent.click(page.getByRole('button', { name: 'Delete: Cinema' }));
+    await expect.element(page.getByRole('button', { name: 'Undo: Cinema' })).toHaveFocus();
+    expect(getWorkbenchPreferences().aspectRatioPresets).toEqual(stored);
 
-    await expect.poll(rowNames).toEqual(['Banner', 'Tall']);
-    expect(getWorkbenchPreferences().aspectRatioPresets).toEqual([stored[0], stored[2]]);
+    await userEvent.keyboard('{Escape}');
 
-    await expect.element(page.getByText('Deleted ratio Cinema')).toBeVisible();
-    await userEvent.click(page.getByRole('button', { name: 'Undo' }));
-
-    await expect.poll(() => getWorkbenchPreferences().aspectRatioPresets).toEqual(stored);
+    await expect.poll(() => getWorkbenchPreferences().aspectRatioPresets).toEqual([stored[0], stored[2]]);
   });
 
   it('adds and edits through the account preference, keeping entries only a newer build can use', async () => {
@@ -131,7 +125,7 @@ describe('useAspectRatioPresets', () => {
 
     await userEvent.click(page.getByRole('button', { name: 'Add ratio' }));
     await userEvent.keyboard('Same{Enter}');
-    await userEvent.click(page.getByRole('button', { name: 'Edit ratio Banner (12:5)' }));
+    await userEvent.click(page.getByRole('button', { name: 'Edit: Banner' }));
     await userEvent.clear(page.getByRole('textbox', { name: 'Ratio name' }));
     await userEvent.keyboard('Header{Enter}');
 
@@ -163,26 +157,6 @@ describe('useAspectRatioPresets', () => {
     expect(port.current!.save({ height: 1, label: 'More', width: 3 })).toBeNull();
     expect(getWorkbenchPreferences().aspectRatioPresets).toHaveLength(50);
     expect(getWorkbenchPreferences().aspectRatioPresets).toContainEqual(wide);
-  });
-
-  it('says why an Undo cannot bring a ratio back into a list that filled up again', async () => {
-    await render(ratios(50));
-
-    await userEvent.click(page.getByRole('button', { name: 'Delete ratio Ratio 0 (2:1)' }));
-    await userEvent.click(page.getByRole('button', { name: 'Add ratio' }));
-    await userEvent.keyboard('Refill{Enter}');
-    await expect.poll(() => getWorkbenchPreferences().aspectRatioPresets).toHaveLength(50);
-
-    await userEvent.click(page.getByRole('button', { name: 'Undo' }));
-
-    const notice = page.getByText("Couldn't bring back ratio Ratio 0");
-    await expect.element(notice).toBeVisible();
-    expect(notice.element().closest('[data-scope="toast"][data-part="root"]')?.textContent).toContain(
-      'Your ratios list is full.'
-    );
-    const kept = getWorkbenchPreferences().aspectRatioPresets;
-    expect(kept).toHaveLength(50);
-    expect(kept.map(({ id }) => id)).not.toContain('p0');
   });
 
   it('leaves the stored list alone when the ratio being edited is already gone', async () => {

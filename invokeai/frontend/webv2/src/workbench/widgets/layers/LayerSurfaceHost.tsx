@@ -102,7 +102,12 @@ export const LayerSurfaceHost = ({
   }
   return (
     <>
-      <CanvasLayerContextMenu engine={engine} target={menuTarget} onClose={handleMenuClose} />
+      <CanvasLayerContextMenu
+        engine={engine}
+        target={menuTarget}
+        onClose={handleMenuClose}
+        onRename={commands.startRename}
+      />
       {surface?.kind === 'menu' && node?.type === 'group' && engine ? (
         <LayerGroupContextMenu
           key={node.id}
@@ -112,6 +117,7 @@ export const LayerSurfaceHost = ({
           group={node}
           stack={engine.document.model()?.getEntry(node.id)?.stack ?? 'raster'}
           onClose={onClose}
+          onRename={commands.startRename}
         />
       ) : null}
     </>

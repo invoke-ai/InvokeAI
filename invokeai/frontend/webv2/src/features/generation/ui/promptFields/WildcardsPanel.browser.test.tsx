@@ -146,27 +146,22 @@ describe('a failed wildcard read', () => {
 });
 
 describe('deleting a wildcard', () => {
-  const clickDelete = async () => {
-    const trash = host!.querySelector<HTMLButtonElement>('button[aria-label="common.delete"]');
+  it('deletes without asking once the panel closes, keeping an Undo until then', async () => {
+    const remove = vi.fn(() => Promise.resolve());
+    await renderPanel(true, { ...catalog, remove });
 
     await act(async () => {
-      await userEvent.click(trash!);
-    });
-  };
-  const dialogButton = (label: string) =>
-    [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')].find(
-      (button) => button.textContent === label
-    );
-
-  it('deletes once confirmed', async () => {
-    await renderPanel();
-    await clickDelete();
-
-    await act(async () => {
-      await userEvent.click(dialogButton('common.delete')!);
+      await userEvent.click(host!.querySelector<HTMLButtonElement>('button[aria-label="common.delete: __colors__"]')!);
     });
 
-    expect(catalog.remove).toHaveBeenCalledWith('w1');
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('common.undo: __colors__');
+    expect(remove).not.toHaveBeenCalled();
+
+    await act(() => root?.unmount());
+    root = null;
+
+    expect(remove).toHaveBeenCalledExactlyOnceWith('w1');
   });
 });
 

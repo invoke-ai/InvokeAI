@@ -1,28 +1,31 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop */
 import type { GenerateSettings } from '@features/generation/core/types';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, RefObject } from 'react';
 
-import { Checkbox, HStack, Icon, Input, InputGroup, Popover, Portal, Separator, Stack, Text } from '@chakra-ui/react';
+import { Box, Checkbox, HStack, Icon, Input, InputGroup, Popover, Portal, Text } from '@chakra-ui/react';
 import {
   getGenerateModelSelectionResult,
   isSupportedGenerateModel,
 } from '@features/generation/core/baseGenerationPolicies';
 import { GENERATE_TOOL_MODEL_PICK_KEYS, normalizeGenerateSettings } from '@features/generation/core/settings';
 import { resolveGenerateWidgetValues } from '@features/generation/settings';
-import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
+import { Button, IconButton } from '@platform/ui/Button';
 import {
-  Button,
-  IconButton,
-  PopoverContent,
-  PopoverListHeader,
-  PopoverListSearch,
-  PopoverListTitle,
-  RenameDialog,
-  Row,
-  Scrollable,
-  Tooltip,
-} from '@platform/ui';
-import { BookmarkIcon, CheckIcon, PencilIcon, PlusIcon, SaveIcon, SearchIcon, Trash2Icon } from 'lucide-react';
+  focusListRow,
+  ListItem,
+  ListItemEditForm,
+  ListItemUndo,
+  type PendingDeleteController,
+  usePendingDeleteController,
+  usePendingDeletes,
+} from '@platform/ui/list/ListItem';
+import { ListStack } from '@platform/ui/list/ListStack';
+import { PopoverContent, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
+import { Scrollable } from '@platform/ui/Scrollable';
+import { Tooltip } from '@platform/ui/Tooltip';
+import { BookmarkIcon, PlusIcon, SaveIcon, SearchIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import type { GeneratePresetRecord } from './GenerationUiContext';
@@ -35,14 +38,13 @@ import { describeModelSwitchChanges } from './modelSelectionNotice';
 
 const POPOVER_POSITIONING = { placement: 'bottom-end' } as const;
 const SEARCH_START_ELEMENT = <Icon as={SearchIcon} boxSize="3" color="fg.subtle" />;
-// The rows sit on the popover's `bg.muted` surface; hover one surface step up.
-const PRESET_ROW_HOVER_PROPS = { bg: 'bg.hover' };
+const PRESET_ICON = <Icon as={BookmarkIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />;
 const LIST_CONTENT_PROPS = { p: '1' } as const;
-const PRESET_ROW_SEPARATOR = <Separator borderColor="border.subtle" />;
 /** Below this many presets, a search box is more furniture than help. */
 const SEARCH_VISIBLE_MIN_PRESETS = 6;
 
-type PresetDialogSubject = { mode: 'save' } | { mode: 'rename'; preset: GeneratePresetRecord };
+/** The preset edited in place of its row; null while a new one is composed from the current settings. */
+type PresetEditorSubject = { preset: GeneratePresetRecord | null };
 
 /** What "include prompts" covers: the prompt text and the template applied to it, with their panel arrangement. */
 const PRESET_PROMPT_KEYS = [
@@ -129,68 +131,171 @@ const getPresetValues = (settings: GenerateSettings, includePrompts: boolean): R
   return values;
 };
 
-const PresetRow = ({
-  isActive,
+/** Puts the caret in the form's name field as it opens. */
+const focusOnMount = (element: HTMLElement | null) => element?.focus();
+
+/** In place of a preset's row, its name; at the top of the list, a new preset's name and whether it keeps the prompts. */
+const PresetForm = ({
+  includePrompts: initialIncludePrompts,
   preset,
-  onApply,
-  onDelete,
-  onRename,
+  onCancel,
+  onSubmit,
 }: {
-  /** The current settings still equal this preset's snapshot. */
-  isActive: boolean;
-  preset: GeneratePresetRecord;
-  onApply: (preset: GeneratePresetRecord) => void;
-  onDelete: (preset: GeneratePresetRecord) => void;
-  onRename: (preset: GeneratePresetRecord) => void;
+  includePrompts: boolean;
+  preset: GeneratePresetRecord | null;
+  onCancel: () => void;
+  onSubmit: (label: string, includePrompts: boolean) => void;
 }) => {
   const { t } = useTranslation();
-  const handleApply = useCallback(() => onApply(preset), [onApply, preset]);
-  const handleRename = useCallback(() => onRename(preset), [onRename, preset]);
-  const handleDelete = useCallback(() => onDelete(preset), [onDelete, preset]);
+  const [label, setLabel] = useState(preset?.label ?? '');
+  const [includePrompts, setIncludePrompts] = useState(initialIncludePrompts);
+  const handleSubmit = useCallback(() => {
+    if (label.trim()) {
+      onSubmit(label.trim(), includePrompts);
+    }
+  }, [includePrompts, label, onSubmit]);
+  const handleLabelChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => setLabel(event.currentTarget.value),
+    []
+  );
+  const handleIncludePromptsChange = useCallback(
+    (event: { checked: boolean | 'indeterminate' }) => setIncludePrompts(event.checked === true),
+    []
+  );
+
+  // Only a new preset chooses whether to keep the prompts; a rename leaves what it saved.
+  const includePromptsField = useMemo(
+    () =>
+      preset ? null : (
+        <Checkbox.Root checked={includePrompts} ps="1" size="sm" onCheckedChange={handleIncludePromptsChange}>
+          <Checkbox.HiddenInput />
+          <Checkbox.Control>
+            <Checkbox.Indicator />
+          </Checkbox.Control>
+          <Checkbox.Label>{t('widgets.generate.presetIncludePrompts')}</Checkbox.Label>
+        </Checkbox.Root>
+      ),
+    [handleIncludePromptsChange, includePrompts, preset, t]
+  );
 
   return (
-    <HStack gap="0.5">
-      <Row
-        aria-current={isActive || undefined}
-        asChild
+    <ListItemEditForm
+      below={includePromptsField}
+      isSubmitDisabled={!label.trim()}
+      label={preset ? `${t('common.edit')}: ${preset.label}` : t('widgets.generate.savePresetTitle')}
+      layout="inline"
+      submitLabel={preset ? t('common.save') : t('widgets.generate.savePresetAction')}
+      onCancel={onCancel}
+      onSubmit={handleSubmit}
+    >
+      <Input
+        ref={focusOnMount}
+        aria-label={t('widgets.generate.presetName')}
+        autoComplete="off"
+        placeholder={t('widgets.generate.presetName')}
         flex="1"
-        h="7"
-        justifyContent="start"
         minW="0"
-        px="2"
-        rounded="sm"
-        _hover={PRESET_ROW_HOVER_PROPS}
-      >
-        <button type="button" onClick={handleApply}>
-          <Icon as={BookmarkIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />
-          <Text flex="1" fontSize="md" fontWeight={isActive ? '600' : undefined} minW="0" textAlign="start" truncate>
-            {preset.label}
-          </Text>
+        size="sm"
+        value={label}
+        onChange={handleLabelChange}
+      />
+    </ListItemEditForm>
+  );
+};
 
-          {isActive ? <Icon as={CheckIcon} boxSize="3.5" color="accent.fg" flexShrink={0} /> : null}
-        </button>
-      </Row>
-      <Tooltip content={t('common.rename')}>
-        <IconButton
-          aria-label={t('widgets.generate.renamePresetNamed', { name: preset.label })}
-          variant="ghost"
-          onClick={handleRename}
-        >
-          <PencilIcon />
-        </IconButton>
-      </Tooltip>
-      <Tooltip content={t('common.delete')}>
-        <IconButton
-          aria-label={t('widgets.generate.deletePresetNamed', { name: preset.label })}
-          colorPalette="red"
-          data-preset-delete={preset.id}
-          variant="ghost"
-          onClick={handleDelete}
-        >
-          <Trash2Icon />
-        </IconButton>
-      </Tooltip>
-    </HStack>
+const getPresetKey = (preset: GeneratePresetRecord) => preset.id;
+
+/** The presets as rows, edited in place; a delete waits out its Undo row, open or closed. */
+const PresetList = ({
+  activePresetId,
+  canUpdate,
+  deleteController,
+  editor,
+  includePrompts,
+  listRef,
+  presets,
+  onApply,
+  onCancelEdit,
+  onEdit,
+  onRemove,
+  onSubmitEdit,
+  onUpdate,
+}: {
+  activePresetId: string | null;
+  canUpdate: boolean;
+  deleteController: PendingDeleteController<GeneratePresetRecord>;
+  editor: PresetEditorSubject | null;
+  includePrompts: boolean;
+  listRef: RefObject<HTMLDivElement | null>;
+  presets: readonly GeneratePresetRecord[];
+  onApply: (preset: GeneratePresetRecord) => void;
+  onCancelEdit: () => void;
+  onEdit: (preset: GeneratePresetRecord) => void;
+  onRemove: (preset: GeneratePresetRecord) => void;
+  onSubmitEdit: (label: string, includePrompts: boolean) => void;
+  onUpdate: (preset: GeneratePresetRecord) => void;
+}) => {
+  const { t } = useTranslation();
+  // The active preset is derived from the settings, which a delete leaves alone: Undo brings it back as active.
+  const deletes = usePendingDeletes(deleteController, { commit: onRemove });
+  const formFor = (preset: GeneratePresetRecord | null) => (
+    <PresetForm
+      key={preset?.id ?? 'new'}
+      includePrompts={includePrompts}
+      preset={preset}
+      onCancel={onCancelEdit}
+      onSubmit={onSubmitEdit}
+    />
+  );
+
+  return (
+    <Scrollable contentProps={LIST_CONTENT_PROPS} maxH="16rem">
+      <Box ref={listRef}>
+        <ListStack label={t('widgets.generate.presets')}>
+          {editor?.preset === null ? formFor(null) : null}
+          {presets.map((preset) => {
+            if (editor?.preset?.id === preset.id) {
+              return formFor(preset);
+            }
+
+            const status = deletes.status(preset.id);
+
+            return status ? (
+              <ListItemUndo
+                key={preset.id}
+                deletes={deletes}
+                density="compact"
+                itemKey={preset.id}
+                leading={PRESET_ICON}
+                title={preset.label}
+              />
+            ) : (
+              <ListItem
+                key={preset.id}
+                density="compact"
+                extraActions={[
+                  {
+                    disabled: !canUpdate,
+                    icon: SaveIcon,
+                    label: t('widgets.generate.updatePresetFromCurrent'),
+                    onSelect: () => onUpdate(preset),
+                    value: 'update',
+                  },
+                ]}
+                isActive={preset.id === activePresetId}
+                itemKey={preset.id}
+                leading={PRESET_ICON}
+                marksActive
+                title={preset.label}
+                onDelete={(row) => deletes.remove(preset, row)}
+                onEdit={() => onEdit(preset)}
+                onPress={() => onApply(preset)}
+              />
+            );
+          })}
+        </ListStack>
+      </Box>
+    </Scrollable>
   );
 };
 
@@ -200,14 +305,14 @@ export const GeneratePresetsPopover = () => {
   const ui = useGenerationUi();
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [dialogSubject, setDialogSubject] = useState<PresetDialogSubject | null>(null);
-  const dialog = useExitRetainedValue(dialogSubject);
+  const listRef = useRef<HTMLDivElement>(null);
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const [editor, setEditor] = useState<PresetEditorSubject | null>(null);
+  // Outlives the popover, so a delete keeps its Undo window through a close or a search with no matches.
+  const presetDeletes = usePendingDeleteController({ getKey: getPresetKey });
   // Tooltip and Popover must share the trigger ID to preserve anchoring.
   const triggerId = useId();
   const triggerIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
-  // The popover that opened a dialog may have closed; focus returns to its trigger, not the page.
-  const getTriggerElement = useCallback(() => document.getElementById(triggerId), [triggerId]);
 
   const models = ui.models.catalog;
   const projectId = ui.project.activeProjectId;
@@ -264,6 +369,7 @@ export const GeneratePresetsPopover = () => {
 
     if (!event.open) {
       setSearchTerm('');
+      setEditor(null);
     }
   }, []);
   const handleSearchChange = useCallback(
@@ -324,24 +430,22 @@ export const GeneratePresetsPopover = () => {
     [i18n.resolvedLanguage, loaded, models, projectId, supportedModels, t, ui]
   );
 
-  const [includePrompts, setIncludePrompts] = useState(ui.presets.includePrompts);
-  const openSaveDialog = useCallback(() => {
-    setIncludePrompts(ui.presets.includePrompts);
-    setDialogSubject({ mode: 'save' });
-  }, [ui.presets.includePrompts]);
-  const handleIncludePromptsChange = useCallback(
-    (event: { checked: boolean | 'indeterminate' }) => setIncludePrompts(event.checked === true),
-    []
-  );
-  const openRenameDialog = useCallback(
-    (preset: GeneratePresetRecord) => setDialogSubject({ mode: 'rename', preset }),
-    []
-  );
-  const closeDialog = useCallback(() => setDialogSubject(null), []);
-  const handleDialogSubmit = useCallback(
-    (label: string) => {
-      if (dialogSubject?.mode === 'rename') {
-        ui.presets.rename(dialogSubject.preset.id, label);
+  const openNewPreset = useCallback(() => setEditor({ preset: null }), []);
+  const openEditor = useCallback((preset: GeneratePresetRecord) => setEditor({ preset }), []);
+  /** Back to the rows, focus on the one the form was for, else on Save preset: the row mounts in the same commit. */
+  const closeEditor = useCallback((presetId: string | null) => {
+    flushSync(() => setEditor(null));
+
+    if (presetId === null || !focusListRow(listRef.current, presetId)) {
+      saveButtonRef.current?.focus();
+    }
+  }, []);
+  const cancelEditor = useCallback(() => closeEditor(editor?.preset?.id ?? null), [closeEditor, editor]);
+  const submitEditor = useCallback(
+    (label: string, includePrompts: boolean) => {
+      if (editor?.preset) {
+        ui.presets.rename(editor.preset.id, label);
+        closeEditor(editor.preset.id);
         return;
       }
 
@@ -360,188 +464,142 @@ export const GeneratePresetsPopover = () => {
       if (includePrompts !== ui.presets.includePrompts) {
         ui.presets.setIncludePrompts(includePrompts);
       }
+
+      closeEditor(saved.id);
     },
-    [dialogSubject, includePrompts, projectId, ui.generateValues, ui.presets]
+    [closeEditor, editor, projectId, ui.generateValues, ui.presets]
   );
 
-  // Keeps the preset's choice about prompts; undoable like a delete.
+  // Keeps the preset's choice about prompts, with an Undo.
+  const updatePreset = useCallback(
+    (preset: GeneratePresetRecord) => {
+      flushGenerateDrafts();
+      const snapshot = normalizeGenerateSettings(ui.generateValues.getSnapshot());
+
+      if (!snapshot) {
+        return;
+      }
+
+      const { id, label, values: previous } = preset;
+      const { update } = ui.presets;
+
+      update(id, getPresetValues(snapshot, 'positivePrompt' in previous));
+      ui.notifications.undoable(t('widgets.generate.presetUpdated', { name: label }), {
+        onUndo: () => update(id, previous),
+        // A later update's Undo withdraws this one, which would discard it.
+        supersedes: `generate-preset-update:${id}`,
+      });
+    },
+    [t, ui.generateValues, ui.notifications, ui.presets]
+  );
   const updateLoadedPreset = useCallback(() => {
-    if (!loadedPreset) {
-      return;
+    if (loadedPreset) {
+      updatePreset(loadedPreset);
     }
-
-    flushGenerateDrafts();
-    const snapshot = normalizeGenerateSettings(ui.generateValues.getSnapshot());
-
-    if (!snapshot) {
-      return;
-    }
-
-    const { id, label, values: previous } = loadedPreset;
-    const { update } = ui.presets;
-
-    update(id, getPresetValues(snapshot, 'positivePrompt' in previous));
-    ui.notifications.undoable(t('widgets.generate.presetUpdated', { name: label }), {
-      onUndo: () => update(id, previous),
-      // A later update's Undo withdraws this one, which would discard it.
-      supersedes: `generate-preset-update:${id}`,
-    });
-  }, [loadedPreset, t, ui.generateValues, ui.notifications, ui.presets]);
+  }, [loadedPreset, updatePreset]);
   const updateLabel = loadedPreset
     ? t('widgets.generate.updatePresetNamed', { name: loadedPreset.label })
     : t('widgets.generate.updatePreset');
-
-  // Deleting is undoable, so it asks nothing. The active preset is derived from the settings, which a delete leaves
-  // alone: Undo brings the preset back as active if the settings still match it.
-  const deletePreset = useCallback(
-    (preset: GeneratePresetRecord) => {
-      const index = ui.presets.presets.findIndex((candidate) => candidate.id === preset.id);
-      const { restore } = ui.presets;
-      // Focus moves before the row leaves, to the next row's delete button (the previous one's after the last row), so
-      // deleting several presets needs no Tab back from the top; with no row left, to the popover itself.
-      const shownIndex = filteredPresets.findIndex((candidate) => candidate.id === preset.id);
-      const neighbour = filteredPresets[shownIndex + 1] ?? filteredPresets[shownIndex - 1];
-      const content = contentRef.current;
-      const neighbourDelete = neighbour
-        ? content?.querySelector<HTMLElement>(`[data-preset-delete="${CSS.escape(neighbour.id)}"]`)
-        : null;
-
-      (neighbourDelete ?? content)?.focus();
-      ui.presets.remove(preset.id);
-      ui.notifications.undoable(t('widgets.generate.presetDeleted', { name: preset.label }), {
-        onUndo: () => restore(preset, index),
-      });
-    },
-    [filteredPresets, t, ui.notifications, ui.presets]
-  );
+  const removePreset = useCallback((preset: GeneratePresetRecord) => ui.presets.remove(preset.id), [ui.presets]);
 
   const presetsLabel = t('widgets.generate.presets');
   // Tooltip and accessible name carry the visible preset label (label-in-name).
   const triggerLabel = activePreset ? `${presetsLabel} · ${activePreset.label}` : presetsLabel;
 
   return (
-    <>
-      <Popover.Root
-        ids={triggerIds}
-        lazyMount
-        open={isOpen}
-        positioning={POPOVER_POSITIONING}
-        unmountOnExit
-        onOpenChange={handleOpenChange}
-      >
-        <Tooltip content={triggerLabel} ids={triggerIds}>
-          <Popover.Trigger asChild>
-            <IconButton
-              aria-label={triggerLabel}
-              color="fg.muted"
-              px={activePreset ? '1' : '0'}
-              size="sm"
-              variant="ghost"
-              w={activePreset ? 'auto' : '6'}
-            >
-              <Icon as={BookmarkIcon} boxSize="3.5" />
-              {activePreset ? (
-                <Text as="span" fontSize="xs" maxW="8rem" truncate>
-                  {activePreset.label}
+    <Popover.Root
+      ids={triggerIds}
+      lazyMount
+      open={isOpen}
+      positioning={POPOVER_POSITIONING}
+      unmountOnExit
+      onOpenChange={handleOpenChange}
+    >
+      <Tooltip content={triggerLabel} ids={triggerIds}>
+        <Popover.Trigger asChild>
+          <IconButton
+            aria-label={triggerLabel}
+            color="fg.muted"
+            px={activePreset ? '1' : '0'}
+            size="sm"
+            variant="ghost"
+            w={activePreset ? 'auto' : '6'}
+          >
+            <Icon as={BookmarkIcon} boxSize="3.5" />
+            {activePreset ? (
+              <Text as="span" fontSize="xs" maxW="8rem" truncate>
+                {activePreset.label}
+              </Text>
+            ) : null}
+          </IconButton>
+        </Popover.Trigger>
+      </Tooltip>
+      <Portal>
+        <Popover.Positioner>
+          <PopoverContent w="22rem">
+            <Popover.Body p="0">
+              <PopoverListHeader>
+                <PopoverListTitle label={presetsLabel}>
+                  <HStack gap="0.5">
+                    <Tooltip content={updateLabel}>
+                      <IconButton
+                        aria-label={updateLabel}
+                        disabled={!canUpdate}
+                        size="sm"
+                        variant="ghost"
+                        onClick={updateLoadedPreset}
+                      >
+                        <SaveIcon />
+                      </IconButton>
+                    </Tooltip>
+                    <Button ref={saveButtonRef} disabled={!canSave} size="sm" variant="ghost" onClick={openNewPreset}>
+                      <PlusIcon />
+                      {t('widgets.generate.savePresetTitle')}
+                    </Button>
+                  </HStack>
+                </PopoverListTitle>
+                {presets.length >= SEARCH_VISIBLE_MIN_PRESETS ? (
+                  <PopoverListSearch>
+                    <InputGroup startElement={SEARCH_START_ELEMENT}>
+                      <Input
+                        aria-label={t('widgets.generate.searchPresets')}
+                        placeholder={t('widgets.generate.searchPresets')}
+                        value={searchTerm}
+                        onChange={handleSearchChange}
+                      />
+                    </InputGroup>
+                  </PopoverListSearch>
+                ) : null}
+              </PopoverListHeader>
+              {presets.length === 0 && editor === null ? (
+                <Text color="fg.subtle" fontSize="md" p="3">
+                  {t('widgets.generate.presetsEmpty')}
                 </Text>
-              ) : null}
-            </IconButton>
-          </Popover.Trigger>
-        </Tooltip>
-        <Portal>
-          <Popover.Positioner>
-            <PopoverContent ref={contentRef} w="22rem">
-              <Popover.Body p="0">
-                <PopoverListHeader>
-                  <PopoverListTitle label={presetsLabel}>
-                    <HStack gap="0.5">
-                      <Tooltip content={updateLabel}>
-                        <IconButton
-                          aria-label={updateLabel}
-                          disabled={!canUpdate}
-                          size="sm"
-                          variant="ghost"
-                          onClick={updateLoadedPreset}
-                        >
-                          <SaveIcon />
-                        </IconButton>
-                      </Tooltip>
-                      <Button disabled={!canSave} size="sm" variant="ghost" onClick={openSaveDialog}>
-                        <PlusIcon />
-                        {t('widgets.generate.savePresetTitle')}
-                      </Button>
-                    </HStack>
-                  </PopoverListTitle>
-                  {presets.length >= SEARCH_VISIBLE_MIN_PRESETS ? (
-                    <PopoverListSearch>
-                      <InputGroup startElement={SEARCH_START_ELEMENT}>
-                        <Input
-                          aria-label={t('widgets.generate.searchPresets')}
-                          placeholder={t('widgets.generate.searchPresets')}
-                          value={searchTerm}
-                          onChange={handleSearchChange}
-                        />
-                      </InputGroup>
-                    </PopoverListSearch>
-                  ) : null}
-                </PopoverListHeader>
-                {presets.length === 0 ? (
-                  <Text color="fg.subtle" fontSize="md" p="3">
-                    {t('widgets.generate.presetsEmpty')}
-                  </Text>
-                ) : filteredPresets.length === 0 ? (
-                  <Text color="fg.subtle" fontSize="md" p="3">
-                    {t('widgets.generate.presetsNoMatches')}
-                  </Text>
-                ) : (
-                  <Scrollable contentProps={LIST_CONTENT_PROPS} maxH="16rem">
-                    <Stack gap="0.5" separator={PRESET_ROW_SEPARATOR}>
-                      {filteredPresets.map((preset) => (
-                        <PresetRow
-                          key={preset.id}
-                          isActive={preset.id === activePreset?.id}
-                          preset={preset}
-                          onApply={applyPreset}
-                          onDelete={deletePreset}
-                          onRename={openRenameDialog}
-                        />
-                      ))}
-                    </Stack>
-                  </Scrollable>
-                )}
-              </Popover.Body>
-            </PopoverContent>
-          </Popover.Positioner>
-        </Portal>
-      </Popover.Root>
-      {dialog.value ? (
-        <RenameDialog
-          key={dialog.generation}
-          finalFocusEl={getTriggerElement}
-          initialName={dialog.value.mode === 'rename' ? dialog.value.preset.label : ''}
-          isOpen={dialog.isOpen}
-          label={t('widgets.generate.presetName')}
-          submitLabel={dialog.value.mode === 'rename' ? t('common.rename') : t('widgets.generate.savePresetAction')}
-          title={
-            dialog.value.mode === 'rename'
-              ? t('widgets.generate.renamePresetTitle')
-              : t('widgets.generate.savePresetTitle')
-          }
-          onClose={closeDialog}
-          onExitComplete={dialog.release}
-          onSubmit={handleDialogSubmit}
-        >
-          {dialog.value.mode === 'save' ? (
-            <Checkbox.Root checked={includePrompts} size="sm" onCheckedChange={handleIncludePromptsChange}>
-              <Checkbox.HiddenInput />
-              <Checkbox.Control>
-                <Checkbox.Indicator />
-              </Checkbox.Control>
-              <Checkbox.Label>{t('widgets.generate.presetIncludePrompts')}</Checkbox.Label>
-            </Checkbox.Root>
-          ) : null}
-        </RenameDialog>
-      ) : null}
-    </>
+              ) : filteredPresets.length === 0 && editor?.preset !== null ? (
+                <Text color="fg.subtle" fontSize="md" p="3">
+                  {t('widgets.generate.presetsNoMatches')}
+                </Text>
+              ) : (
+                <PresetList
+                  activePresetId={activePreset?.id ?? null}
+                  canUpdate={canSave}
+                  deleteController={presetDeletes}
+                  editor={editor}
+                  includePrompts={ui.presets.includePrompts}
+                  listRef={listRef}
+                  presets={filteredPresets}
+                  onApply={applyPreset}
+                  onCancelEdit={cancelEditor}
+                  onEdit={openEditor}
+                  onRemove={removePreset}
+                  onSubmitEdit={submitEditor}
+                  onUpdate={updatePreset}
+                />
+              )}
+            </Popover.Body>
+          </PopoverContent>
+        </Popover.Positioner>
+      </Portal>
+    </Popover.Root>
   );
 };

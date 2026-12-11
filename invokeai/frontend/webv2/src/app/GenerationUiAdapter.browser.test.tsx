@@ -337,30 +337,30 @@ describe('Generation adapter upload board', () => {
   });
 });
 
-describe('Generation adapter presets', () => {
-  const preset = (id: string) => ({ id, label: id, values: { steps: 12 } });
-  const savedIds = () => getWorkbenchPreferences().generatePresets.map((saved) => saved.id);
+describe('Generation adapter rebalance presets', () => {
+  const preset = (id: string) => ({ id, label: id, multiplier: 1, weights: '1,1' });
+  const savedIds = () => getWorkbenchPreferences().krea2RebalancePresets.map((saved) => saved.id);
 
-  afterEach(() => patchWorkbenchPreferences({ generatePresets: [] }));
+  afterEach(() => patchWorkbenchPreferences({ krea2RebalancePresets: [] }));
 
   it('restores a deleted preset at its old position, appends past the end, and ignores one still saved', async () => {
-    await patchWorkbenchPreferences({ generatePresets: [preset('a'), preset('c')] });
+    await patchWorkbenchPreferences({ krea2RebalancePresets: [preset('a'), preset('c')] });
     await render(null);
 
-    act(() => adapter.presets.restore(preset('b'), 1));
+    act(() => adapter.rebalancePresets.restore(preset('b'), 1));
     expect(savedIds()).toEqual(['a', 'b', 'c']);
 
     // Still saved (an Undo after it came back another way): nothing moves or doubles.
-    act(() => adapter.presets.restore({ ...preset('b'), label: 'stale' }, 0));
-    expect(getWorkbenchPreferences().generatePresets.map((saved) => saved.label)).toEqual(['a', 'b', 'c']);
+    act(() => adapter.rebalancePresets.restore({ ...preset('b'), label: 'stale' }, 0));
+    expect(getWorkbenchPreferences().krea2RebalancePresets.map((saved) => saved.label)).toEqual(['a', 'b', 'c']);
 
     // Presets deleted since leave its old index past the end.
-    act(() => adapter.presets.restore(preset('d'), 9));
+    act(() => adapter.rebalancePresets.restore(preset('d'), 9));
     expect(savedIds()).toEqual(['a', 'b', 'c', 'd']);
 
     // Labels are not keys: a preset saved since under the same name keeps it, and the deleted one comes back too.
-    act(() => adapter.presets.restore({ ...preset('e'), label: 'a' }, 1));
-    expect(getWorkbenchPreferences().generatePresets.map((saved) => `${saved.id}:${saved.label}`)).toEqual([
+    act(() => adapter.rebalancePresets.restore({ ...preset('e'), label: 'a' }, 1));
+    expect(getWorkbenchPreferences().krea2RebalancePresets.map((saved) => `${saved.id}:${saved.label}`)).toEqual([
       'a:a',
       'e:a',
       'b:b',

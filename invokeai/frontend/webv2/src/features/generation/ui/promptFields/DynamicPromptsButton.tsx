@@ -1,3 +1,4 @@
+import type { WildcardRecord } from '@features/generation/data/wildcards';
 import type { DynamicPromptsFieldConfig } from '@features/generation/ui/promptFields/DynamicPromptsPanel';
 import type { PromptEditor } from '@features/generation/ui/promptFields/promptEditor';
 import type { DynamicPromptsExpansion } from '@features/generation/ui/useDynamicPrompts';
@@ -7,6 +8,7 @@ import { DynamicPromptsPanel } from '@features/generation/ui/promptFields/Dynami
 import { useFocusAfterPromptWrite } from '@features/generation/ui/promptFields/promptEditor';
 import { useWildcards } from '@features/generation/ui/useWildcards';
 import { IconButton } from '@platform/ui/Button';
+import { usePendingDeleteController } from '@platform/ui/list/ListItem';
 import { PopoverContent } from '@platform/ui/Popover';
 import { SegmentTabs, segmentTabsPanelId, segmentTabsTabId } from '@platform/ui/SegmentTabs';
 import { Tooltip } from '@platform/ui/Tooltip';
@@ -20,6 +22,7 @@ const POPOVER_POSITIONING_BOTTOM_END = { placement: 'bottom-end' } as const;
 const loadWildcardsPanel = () => import('@features/generation/ui/promptFields/WildcardsPanel');
 const WildcardsPanel = lazy(() => loadWildcardsPanel().then((module) => ({ default: module.WildcardsPanel })));
 const TABULAR_NUMS = { fontVariantNumeric: 'tabular-nums' } as const;
+const getWildcardKey = (wildcard: WildcardRecord) => wildcard.id;
 
 interface DynamicPromptsButtonProps {
   config: DynamicPromptsFieldConfig;
@@ -51,6 +54,8 @@ export const DynamicPromptsButton = ({
   const [isOpen, setIsOpen] = useState(false);
   const [tab, setTab] = useState<'preview' | 'wildcards'>('preview');
   const catalog = useWildcards();
+  // Outlives the Wildcards tab, so a delete keeps its Undo window on the Preview tab or with the popover closed.
+  const wildcardDeletes = usePendingDeleteController({ getKey: getWildcardKey });
   const popoverIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
   const { finalFocusEl, keepFocusAfterWrite } = useFocusAfterPromptWrite(promptEditor);
 
@@ -163,6 +168,7 @@ export const DynamicPromptsButton = ({
                     <Suspense fallback={null}>
                       <WildcardsPanel
                         catalog={catalog}
+                        deleteController={wildcardDeletes}
                         showSyntaxHighlighting={showSyntaxHighlighting}
                         onInsert={handleInsert}
                       />

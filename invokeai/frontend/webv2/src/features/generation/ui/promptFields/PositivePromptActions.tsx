@@ -69,7 +69,7 @@ import {
   HistoryIcon,
   PencilSparklesIcon,
   PlusIcon,
-  TrashIcon,
+  Trash2Icon,
   FileTextSparklesIcon,
 } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
@@ -1102,7 +1102,7 @@ const PositivePromptHistoryButton = ({
                         onChange={onChangeSearchTerm}
                       />
                       <Button disabled={promptHistory.length === 0} variant="ghost" onClick={clearHistory}>
-                        <Icon as={TrashIcon} boxSize="3" />
+                        <Icon as={Trash2Icon} boxSize="3" />
                         {t('common.clear')}
                       </Button>
                     </HStack>
@@ -1195,7 +1195,7 @@ const PromptHistoryItemRow = ({
           variant="ghost"
           onClick={handleDelete}
         >
-          <Icon as={TrashIcon} boxSize="3.5" />
+          <Icon as={Trash2Icon} boxSize="3.5" />
         </IconButton>
       </Tooltip>
     </HStack>

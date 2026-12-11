@@ -14,7 +14,6 @@ import {
   PauseIcon,
   PlayIcon,
   Trash2Icon,
-  TrashIcon,
   XIcon,
   type LucideIcon,
 } from 'lucide-react';
@@ -259,7 +258,7 @@ export const getQueueActionDescriptors = ({
       destructive: true,
       disabled: !isConnected || (history ? history.total === 0 : !counts.hasHistory),
       group: 'clear',
-      icon: TrashIcon,
+      icon: Trash2Icon,
       id: 'clear-queue',
       label: clearQueueLabel,
     },

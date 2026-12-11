@@ -10,7 +10,7 @@ import i18next from 'i18next';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
 import { GeneratePresetsPopover } from './GeneratePresetsPopover';
@@ -25,7 +25,6 @@ await i18n.use(initReactI18next).init({
         widgets: {
           generate: {
             presetApplied: 'Applied preset {{name}}',
-            presetDeleted: 'Deleted preset {{name}}',
             presetIncludePrompts: 'Include prompts',
             savePresetAction: 'Save',
             savePresetTitle: 'Save preset',
@@ -59,19 +58,7 @@ const ADAPTER = {
   settings: { patchGenerateSettings: vi.fn() },
 } as unknown as GenerationUiAdapter;
 
-const modalDialog = () => document.querySelector('[data-scope="dialog"][data-part="content"]');
-const renameInput = () => modalDialog()?.querySelector<HTMLInputElement>('input[name="renameValue"]');
-const renameButtons = () => document.querySelectorAll<HTMLElement>('[aria-label="widgets.generate.renamePresetNamed"]');
-
-const openRename = async (index: number) => {
-  if (renameButtons().length === 0) {
-    await act(() => userEvent.click(document.querySelector<HTMLElement>('[aria-label="widgets.generate.presets"]')!));
-    await expect.poll(() => renameButtons().length).toBeGreaterThan(index);
-  }
-
-  await act(() => renameButtons()[index]!.click());
-  await expect.poll(() => modalDialog()?.getAttribute('data-state')).toBe('open');
-};
+const nameInput = () => document.querySelector<HTMLInputElement>('input[aria-label="widgets.generate.presetName"]');
 
 const renderAdapter = async (adapter: GenerationUiAdapter) => {
   await act(() =>
@@ -233,18 +220,18 @@ describe('GeneratePresetsPopover', () => {
     } as unknown as GenerationUiAdapter;
     await renderAdapter(adapter);
     await openPresets();
-    await act(() =>
-      userEvent.click([...document.querySelectorAll('button')].find((b) => b.textContent === 'Save preset')!)
-    );
-    await expect.poll(() => modalDialog()?.getAttribute('data-state')).toBe('open');
+    const saveButton = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Save preset')!;
+    await act(() => userEvent.click(saveButton()));
+    const form = () => document.querySelector<HTMLFormElement>('form[aria-label="Save preset"]');
+    await expect.poll(() => document.activeElement).toBe(nameInput());
 
-    const includePrompts = modalDialog()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const includePrompts = form()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(includePrompts.checked).toBe(true);
     await act(() =>
-      userEvent.click(modalDialog()!.querySelector<HTMLElement>('[data-scope="checkbox"][data-part="control"]')!)
+      userEvent.click(form()!.querySelector<HTMLElement>('[data-scope="checkbox"][data-part="control"]')!)
     );
     expect(includePrompts.checked).toBe(false);
-    await act(() => userEvent.type(renameInput()!, 'Settings only{Enter}'));
+    await act(() => userEvent.type(nameInput()!, 'Settings only{Enter}'));
 
     expect(save).toHaveBeenCalledOnce();
     const [label, presetValues] = save.mock.calls[0]! as [string, Record<string, unknown>];
@@ -252,15 +239,15 @@ describe('GeneratePresetsPopover', () => {
     expect(presetValues).not.toHaveProperty('positivePrompt');
     expect(presetValues).toMatchObject({ steps: 12 });
     expect(setIncludePrompts).toHaveBeenCalledExactlyOnceWith(false);
-    await expect.poll(() => document.activeElement?.getAttribute('aria-label')).toBe('widgets.generate.presets');
+    expect(form()).toBeNull();
+    // This adapter's list does not grow, so there is no new row to focus: Save preset takes it back.
+    expect(document.activeElement).toBe(saveButton());
 
     values.current = { ...saved, model, positivePrompt: 'a lighthouse', steps: 30 };
     await renderAdapter({
       ...adapter,
       presets: { ...adapter.presets, presets: [{ id: 'saved', label: 'Settings only', values: presetValues }] },
     } as unknown as GenerationUiAdapter);
-    await expect.poll(() => modalDialog()).toBeNull();
-    await openPresets();
     await clickPreset('Settings only');
 
     expect(patchGenerateSettings).toHaveBeenCalledWith(
@@ -393,7 +380,7 @@ describe('GeneratePresetsPopover', () => {
     expect(update).toHaveBeenCalledExactlyOnceWith('a', expect.objectContaining({ steps: 13 }));
   });
 
-  it('deletes a preset at once, and its Undo puts it back where it was, active again while the settings match', async () => {
+  it('deletes a preset behind an Undo that keeps it active, and removes it once the popover closes', async () => {
     const portrait = { ...getDefaultGenerateSettings(model), steps: 12 };
     const stored = {
       current: [
@@ -415,70 +402,62 @@ describe('GeneratePresetsPopover', () => {
           remove: (id: string) => {
             stored.current = stored.current.filter((preset) => preset.id !== id);
           },
-          restore: (preset: GeneratePresetRecord, index: number) => {
-            stored.current = [...stored.current.slice(0, index), preset, ...stored.current.slice(index)];
-          },
         },
       }) as unknown as GenerationUiAdapter;
     const trigger = () => document.querySelector<HTMLElement>('[aria-label^="widgets.generate.presets"]')!;
     const triggerLabel = () => trigger().getAttribute('aria-label');
     const rowLabels = () =>
-      [...document.querySelectorAll('[data-scope="popover"][data-part="content"] button[type="button"]')]
+      [...document.querySelectorAll('[data-scope="popover"][data-part="content"] [data-list-primary]')]
         .map((button) => button.textContent)
         .filter((label) => label === 'Landscape' || label === 'Portrait' || label === 'Square');
+    const byLabel = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
     await renderAdapter(buildAdapter());
-    expect(triggerLabel()).toBe('widgets.generate.presets · Portrait');
     await act(() => userEvent.click(trigger()));
 
-    const deleteButtons = () => [
-      ...document.querySelectorAll<HTMLElement>('[aria-label="widgets.generate.deletePresetNamed"]'),
-    ];
-    const deleteRow = async (index: number) => {
-      await act(() => userEvent.click(deleteButtons()[index]!));
-      await renderAdapter(buildAdapter());
-    };
-    const [, , squareDelete] = deleteButtons();
-    await deleteRow(1);
+    await act(() => userEvent.click(byLabel('common.delete: Portrait')));
 
-    expect(modalDialog()).toBeNull();
     expect(rowLabels()).toEqual(['Landscape', 'Square']);
-    expect(document.activeElement).toBe(squareDelete);
-    expect(triggerLabel()).toBe('widgets.generate.presets');
-    expect(undoable).toHaveBeenCalledExactlyOnceWith('Deleted preset Portrait', { onUndo: expect.any(Function) });
+    expect(document.activeElement).toBe(byLabel('common.undo: Portrait'));
+    expect(stored.current).toHaveLength(3);
+    expect(triggerLabel()).toBe('widgets.generate.presets · Portrait');
+    expect(undoable).not.toHaveBeenCalled();
 
-    await act(() => undoable.mock.calls[0]![1].onUndo());
-    await renderAdapter(buildAdapter());
+    await act(() => userEvent.keyboard('{Enter}'));
 
     expect(rowLabels()).toEqual(['Landscape', 'Portrait', 'Square']);
-    expect(triggerLabel()).toBe('widgets.generate.presets · Portrait');
+    expect(document.activeElement?.textContent).toBe('Portrait');
 
-    const [landscapeDelete] = deleteButtons();
-    await deleteRow(2);
-    await deleteRow(1);
-    expect(rowLabels()).toEqual(['Landscape']);
-    expect(document.activeElement).toBe(landscapeDelete);
+    await act(() => userEvent.keyboard('{Delete}'));
+    await act(() => userEvent.keyboard('{Escape}'));
+    // The list commits as it unmounts, after the close animation.
+    await expect.poll(() => stored.current.map((preset) => preset.label)).toEqual(['Landscape', 'Square']);
+    await renderAdapter(buildAdapter());
 
-    await deleteRow(0);
-    expect(rowLabels()).toEqual([]);
-    expect(document.activeElement).toBe(document.querySelector('[data-scope="popover"][data-part="content"]'));
+    expect(triggerLabel()).toBe('widgets.generate.presets');
   });
 
-  it('starts a rename reopened during the exit animation from the newly chosen preset', async () => {
-    // The reopen has to land while the closed dialog is still animating out; on a loaded machine a real-length exit
-    // animation can end before the Escape press even returns, so it is held for the whole test.
-    const holdExit = document.createElement('style');
-    holdExit.textContent =
-      '[data-scope="dialog"][data-part="content"][data-state="closed"] { animation-duration: 3600s !important; }';
-    document.head.append(holdExit);
-    onTestFinished(() => holdExit.remove());
+  it('renames a preset in place of its row, and focus returns to the row', async () => {
+    const rename = vi.mocked(ADAPTER.presets.rename);
+    rename.mockClear();
+    await openPresets();
+    const row = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-list-primary]')].find((b) => b.textContent === 'Landscape')!;
 
-    await openRename(0);
-    await act(() => userEvent.type(renameInput()!, ' draft'));
-    await act(() => userEvent.keyboard('{Escape}'));
-    expect(modalDialog()?.getAttribute('data-state')).toBe('closed');
+    await act(() => row().focus());
+    await act(() => userEvent.keyboard('{F2}'));
+    await expect.poll(() => document.activeElement).toBe(nameInput());
+    expect(nameInput()!.value).toBe('Landscape');
 
-    await openRename(1);
+    await act(() => userEvent.type(nameInput()!, ' wide{Escape}'));
+    expect(nameInput()).toBeNull();
+    expect(document.activeElement).toBe(row());
+    expect(rename).not.toHaveBeenCalled();
 
-    expect(renameInput()?.value).toBe('Landscape');
+    await act(() => userEvent.keyboard('{F2}'));
+    await act(() => userEvent.type(nameInput()!, ' wide{Enter}'));
+
+    expect(rename).toHaveBeenCalledExactlyOnceWith('preset-2', 'Landscape wide');
+    expect(nameInput()).toBeNull();
+    expect(document.activeElement).toBe(row());
   });
 });

@@ -398,6 +398,27 @@ describe('GalleryBoardsPanel', () => {
     await vi.waitFor(() => expect(expanded()).toEqual([]));
   });
 
+  it('returns focus to the board’s menu button once its rename dialog closes', async () => {
+    await renderPanel();
+    const menuButton = document.querySelector<HTMLElement>('[data-board-row="mine-member"] .board-row-actions')!;
+    act(() => menuButton.click());
+    const rename = await vi.waitFor(() => {
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (element) => element.textContent === 'widgets.gallery.renameBoard'
+      );
+      expect(item).toBeDefined();
+      return item!;
+    });
+
+    act(() => rename.click());
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector('[role="dialog"] input[name="renameValue"]'))
+    );
+    await act(() => userEvent.keyboard('{Escape}'));
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(menuButton));
+  });
+
   describe('focus after a board moves', () => {
     it('follows a board archived from its menu into the Archived group', async () => {
       await renderPanel(galleryWithFacadesIn('p1'));

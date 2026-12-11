@@ -10,7 +10,11 @@ import { shallowEqual, useExternalStoreSelector } from '@platform/state/selector
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { getDocumentIndex } from '@workbench/canvas-engine/api';
-import { layerContract, stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
+import {
+  groupContract,
+  layerContract,
+  stacksFrom,
+} from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { createCanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
 import { setLayerPanelFilter } from '@workbench/layerPanelState';
@@ -154,13 +158,40 @@ const expectNoAddLayerMenu = async () => {
 };
 
 describe('layers panel context menus', () => {
-  beforeEach(() => mountPanel());
+  beforeEach(() =>
+    mountPanel({
+      layers: [
+        layerContract('art', 'raster', { name: 'Art' }),
+        groupContract('folder', [layerContract('sketch', 'raster', { name: 'Sketch' })], { name: 'Folder' }),
+      ],
+    })
+  );
 
-  it("leaves a right-click in a layer menu's rename dialog to the browser", async () => {
+  it.each([
+    ['art', 'Art'],
+    ['folder', 'Folder'],
+  ])("renames %s in its row from the menu's Rename, then returns focus to the row", async (id, name) => {
+    const row = page.getByRole('treeitem', { exact: true, name });
+    await userEvent.click(row, { button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename layer', exact: true }).click();
+
+    const field = row.getByRole('textbox', { name: 'Rename layer' });
+    await expect.element(field).toHaveFocus();
+    await expect.element(field).toHaveValue(name);
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+
+    await userEvent.keyboard('Renamed{Enter}');
+
+    const renamed = page.getByRole('treeitem', { exact: true, name: 'Renamed' });
+    await expect.element(renamed).toHaveFocus();
+    expect(harness.engine!.document.model()!.getNode(id)?.name).toBe('Renamed');
+  });
+
+  it("leaves a right-click in a row's rename field to the browser", async () => {
     await userEvent.click(page.getByRole('treeitem', { name: /Art/ }), { button: 'right' });
     await page.getByRole('menuitem', { name: 'Rename layer', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Rename layer' });
-    await expect.element(dialog).toBeVisible();
+    const field = page.getByRole('textbox', { name: 'Rename layer' });
+    await expect.element(field).toHaveFocus();
 
     const seen: { prevented: boolean | null } = { prevented: null };
     const record = (event: Event) => {
@@ -168,14 +199,15 @@ describe('layers panel context menus', () => {
     };
     window.addEventListener('contextmenu', record);
     try {
-      await userEvent.click(dialog.getByRole('textbox'), { button: 'right' });
+      await userEvent.click(field, { button: 'right' });
     } finally {
       window.removeEventListener('contextmenu', record);
     }
 
     expect(seen.prevented).toBe(false);
     await expectNoAddLayerMenu();
-    await expect.element(dialog).toBeVisible();
+    expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull();
+    await expect.element(field).toHaveFocus();
   });
 
   it("keeps a right-click on an open layer menu's item inside that menu", async () => {

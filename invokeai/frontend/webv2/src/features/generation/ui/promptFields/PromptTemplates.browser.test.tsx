@@ -313,11 +313,10 @@ describe('the prompt templates panel', () => {
     expect(row.contains(remove)).toBe(false);
   });
 
-  it('ends long template names and prompts inside the row, before its actions', async () => {
+  it('ends long template names inside the row, before its actions', async () => {
     const longTemplate: PromptTemplateRecord = {
       ...userTemplate,
       name: 'A very long template name that keeps going well past the width of the popover',
-      positivePrompt: `{prompt}, ${'cinematic still, 35mm film, shallow depth of field, '.repeat(6)}`,
     };
 
     await render(
@@ -335,27 +334,24 @@ describe('the prompt templates panel', () => {
 
     const row = buttonWithText(longTemplate.name);
     const edit = host!.querySelector<HTMLButtonElement>(`button[aria-label="Edit: ${longTemplate.name}"]`)!;
-    const [title, summary] = [...row.querySelectorAll('span')].filter(
-      (span) => span.textContent === longTemplate.name || span.textContent === longTemplate.positivePrompt
-    );
-    const rowBounds = row.getBoundingClientRect();
+    const titleSpans = [...row.querySelectorAll('span')].filter((span) => span.textContent === longTemplate.name);
+    const title = titleSpans[0]!;
+    const clipped = titleSpans.some((span) => span.scrollWidth > span.clientWidth);
 
-    for (const span of [title!, summary!]) {
-      expect(span.scrollWidth).toBeGreaterThan(span.clientWidth);
-      expect(span.getBoundingClientRect().right).toBeLessThanOrEqual(rowBounds.right);
-    }
-    expect(edit.getBoundingClientRect().left).toBeGreaterThanOrEqual(summary!.getBoundingClientRect().right);
+    expect(clipped).toBe(true);
+    expect(edit.getBoundingClientRect().left).toBeGreaterThanOrEqual(title.getBoundingClientRect().right);
   });
 
-  it('detaches rather than clears when the applied template is deleted', async () => {
+  it('detaches rather than clears when the applied template is deleted, once the delete commits', async () => {
     const onApply = vi.fn();
     const onDetach = vi.fn();
+    const remove = vi.fn(() => Promise.resolve());
 
     await render(
       <PromptTemplatesPanel
         activeTemplate={userTemplate}
         isActiveTemplateMissing={false}
-        catalog={createCatalog()}
+        catalog={createCatalog({ remove })}
         onApply={onApply}
         onCreate={vi.fn()}
         onDetach={onDetach}
@@ -367,15 +363,47 @@ describe('the prompt templates panel', () => {
     await act(async () => {
       await userEvent.click(host!.querySelector<HTMLButtonElement>('button[aria-label="Delete: Cinematic"]')!);
     });
-    const dialog = document.querySelector('[role="alertdialog"]')!;
-    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Delete')!;
+
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+
+    await act(() => root?.unmount());
+    root = null;
+
+    await vi.waitFor(() => expect(onDetach).toHaveBeenCalledOnce());
+    expect(remove).toHaveBeenCalledExactlyOnceWith(userTemplate);
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it('leaves a template applied after deleting the previous one attached when that delete commits', async () => {
+    const onDetach = vi.fn();
+    const remove = vi.fn(() => Promise.resolve());
+
+    await render(
+      <PromptTemplatesPanel
+        activeTemplate={userTemplate}
+        isActiveTemplateMissing={false}
+        catalog={createCatalog({ remove })}
+        onApply={vi.fn()}
+        onCreate={vi.fn()}
+        onDetach={onDetach}
+        onEdit={vi.fn()}
+        onMerge={vi.fn()}
+      />
+    );
 
     await act(async () => {
-      await userEvent.click(confirm);
+      await userEvent.click(host!.querySelector<HTMLButtonElement>('button[aria-label="Delete: Cinematic"]')!);
     });
+    // Applying another template closes the popover in the same render that unmounts the panel.
+    await act(async () => {
+      await userEvent.click(buttonWithText(sharedTemplate.name));
+    });
+    await act(() => root?.unmount());
+    root = null;
 
-    expect(onDetach).toHaveBeenCalled();
-    expect(onApply).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+    expect(onDetach).not.toHaveBeenCalled();
   });
 
   it('finds fuzzy template names', async () => {
