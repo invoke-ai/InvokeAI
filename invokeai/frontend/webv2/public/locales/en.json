@@ -857,7 +857,6 @@
   },
   "fonts": {
     "title": "Fonts",
-    "description": "Browse fonts available to this Invoke workspace and add your own files.",
     "filterLabel": "Font library scope",
     "filterMenu": "Filter fonts",
     "library": "Font library",
@@ -926,8 +925,7 @@
     "backToList": "Back to fonts",
     "details": "Details",
     "selectFont": "Select a font",
-    "selectFontDescription": "Choose a font from your library to preview it and view its details.",
-    "uploadDescription": "Upload TTF, OTF, WOFF or WOFF2 files. My fonts are private to your account; shared fonts are available to everyone on this server.",
+    "uploadDescription": "TTF, OTF, WOFF or WOFF2. My fonts are private to you; shared fonts are available to everyone on this server.",
     "axesTitle": "Variation axes",
     "axisDefault": "Default {{value}}",
     "instancesTitle": "Named instances"
@@ -1081,13 +1079,13 @@
     "guidance": {
       "heading": "Guidance",
       "paragraphs": [
-        "Controls how much the prompt influences the generation process.",
-        "High guidance values can result in over-saturation and high or low guidance may result in distorted generation results. Guidance only applies to FLUX DEV models."
+        "Controls how strongly the prompt steers the generation.",
+        "High values can over-saturate or distort the result; low values drift from the prompt."
       ]
     },
     "height": {
       "heading": "Height",
-      "paragraphs": ["Height of the generated image. Must be a multiple of 8."]
+      "paragraphs": ["Height of the generated image, snapped to the size step the model requires."]
     },
     "dypePreset": {
       "heading": "DyPE (High-Resolution)",
@@ -1112,10 +1110,8 @@
     "krea2ReferenceMode": {
       "heading": "Reference Mode",
       "paragraphs": [
-        "Style transfers one reference's look (palette, texture, rendering) while the prompt keeps driving the content. It needs no LoRA.",
-        "Edit is for Krea-2 edit LoRAs, such as the pose and depth LoRAs: the model reads up to three enabled references in card order and the prompt describes what to make of them. Without such a LoRA in Concepts the model copies the references. Edit references cannot be combined with a style reference or with regional guidance.",
-        "A single reference starts as Style. For an edit LoRA that takes one reference, such as a pose skeleton, switch it to Edit. Adding a second image turns a Style reference still at its default strength into Edit as well.",
-        "Some edit LoRAs, such as pose LoRAs trained with isolated references, also need Reference K/V cache under Advanced. Check the LoRA's model card."
+        "Style transfers one reference's look (palette, texture, rendering) while the prompt drives the content. It needs no LoRA.",
+        "Edit is for Krea-2 edit LoRAs such as pose or depth: the model reads up to three enabled references in card order, and the prompt says what to make of them. Without an edit LoRA in Concepts it copies the references. Edit can't be combined with a style reference or regional guidance, and some edit LoRAs also need Reference K/V cache under Advanced; check the LoRA's model card."
       ]
     },
     "krea2ReferenceKvCache": {
@@ -1260,10 +1256,9 @@
     "pidMode": {
       "heading": "PiD Decode (Super-Resolution Decoder)",
       "paragraphs": [
-        "PiD replaces the standard VAE decode with NVIDIA's Pixel Diffusion Decoder, a diffusion-based 4x super-resolution decoder. It requires a PiD decoder model and a Gemma-2 caption encoder.",
-        "Fit: generate at your chosen resolution, PiD decodes it 4x, then downscales back to that size - extra detail at the same output size, and it composites onto the canvas (works for Image to Image too).",
-        "Native (4x): your dimensions are the 4x target. Generation runs at a quarter of them (e.g. 512 -> 2048) and PiD's full 4x output is used directly. The PiD decoders are trained for 2K output (512px sources), with 2K-to-4K variants for 4K.",
-        "Because PiD's diffusion decode reconstructs detail, you can usually lower the generation Steps to save time. 'Scale Before Processing' must be set to None while PiD is enabled."
+        "Replaces the VAE decode with NVIDIA's Pixel Diffusion Decoder, a 4× super-resolution decode. It needs a PiD decoder model and a Gemma-2 caption encoder.",
+        "Fit generates at your size, decodes 4× and scales back down, adding detail at the same output size; it also works for Image to Image and the Canvas. Native treats your size as the 4× target and generates at a quarter of it.",
+        "You can usually lower Steps. Scale Before Processing must be None while PiD is on."
       ]
     },
     "positivePrompt": {
@@ -1415,7 +1410,7 @@
     },
     "width": {
       "heading": "Width",
-      "paragraphs": ["Width of the generated image. Must be a multiple of 8."]
+      "paragraphs": ["Width of the generated image, snapped to the size step the model requires."]
     },
     "refinerModel": {
       "heading": "Refiner model",
@@ -1448,6 +1443,60 @@
       "heading": "Aesthetic score",
       "paragraphs": [
         "The refiner was trained with an aesthetic rating from 1 to 10. The positive score steers the result toward images rated that highly; the negative score steers it away from images rated that low."
+      ]
+    },
+    "flux3PromptUpsampler": {
+      "heading": "Prompt upsampler",
+      "paragraphs": [
+        "Expands your prompt into a detailed caption, reading reference images and regions.",
+        "It runs a 9B model, chosen under Components, for every new prompt."
+      ]
+    },
+    "ideogram4Mu": {
+      "heading": "Mu",
+      "paragraphs": [
+        "Timestep shift. Higher values spend more of the schedule at high noise.",
+        "Off uses the sampler preset’s value."
+      ]
+    },
+    "mossImageSkipLayers": {
+      "heading": "Skip layers (negative branch)",
+      "paragraphs": [
+        "Transformer blocks the negative pass skips. Used only with CFG above 1, which runs the negative pass."
+      ]
+    },
+    "videoHybridStartBlock": {
+      "heading": "Ref2VA AdaLN from block",
+      "paragraphs": [
+        "Blocks from here through 49 keep this Ref2VA model's AdaLN projections; earlier blocks use the FL2VA base.",
+        "Lower values follow references more closely, at more of Ref2VA's quality cost. 25 is the recommended balance."
+      ]
+    },
+    "videoModality": {
+      "heading": "Modality guidance",
+      "paragraphs": [
+        "How tightly the picture and its soundtrack are held to each other.",
+        "1 turns it off and saves a forward pass per step."
+      ]
+    },
+    "videoReferences": {
+      "heading": "References",
+      "paragraphs": [
+        "Up to 3 videos and 9 images condition the generation. A video can contribute its picture, its soundtrack, or both.",
+        "Refer to them in the prompt as <Picture 1>, <Video 1>, <Audio 1> and so on."
+      ]
+    },
+    "videoStg": {
+      "heading": "STG",
+      "paragraphs": [
+        "Spatio-temporal guidance sharpens motion by steering away from a pass that skips one attention block.",
+        "0 turns it off and saves a forward pass per step."
+      ]
+    },
+    "videoTargetResolution": {
+      "heading": "Target resolution",
+      "paragraphs": [
+        "Two-stage presets generate at half size, then upscale and refine. The refine pass runs at 4× the tokens, so it dominates render time."
       ]
     }
   },
@@ -1570,7 +1619,7 @@
       "width": "Width"
     },
     "defaultComponents": "Default Components",
-    "defaultComponentsHelp": "Filled in when you switch to this model; a component that already fits stays. Apply model defaults and Reset everything to defaults use them over your picks.",
+    "defaultComponentsHelp": "Filled in when you switch to this model, unless the current component already fits. Apply model defaults uses them regardless.",
     "defaultComponentsNone": "No default",
     "missingModelKey": "Missing model: {{key}}",
     "defaultSettings": "Default Settings",
@@ -1763,11 +1812,11 @@
     "emptyCacheConfirmBody": "Unloads all models from RAM and VRAM. The next generation reloads them from disk.",
     "emptyCacheConfirmTitle": "Empty model cache?",
     "providerId": "Provider",
-    "providerIdHelp": "Every registered provider, configured or not, plus this record's saved provider. Configure the provider's API key before generating.",
+    "providerIdHelp": "Set the provider's API key before generating.",
     "providerModelId": "Provider Model ID",
     "providerModelIdHelp": "The model name the provider expects in requests.",
     "externalProvider": "External Provider",
-    "externalProviderHelp": "Where requests for this model go, what the provider accepts, and the size and count it is asked for by default.",
+    "externalProviderHelp": "Where this model's requests go and what they ask for by default.",
     "saveExternalSettings": "Save Provider Settings",
     "externalSettingsSaved": "Provider settings saved",
     "failedToSaveExternalSettings": "Failed to save provider settings.",
@@ -1845,7 +1894,7 @@
     "runOnCpu": "Run on CPU",
     "runOnCpuHelp": "Run this encoder on CPU only to reduce VRAM usage. This may be slower.",
     "runTaeOnCpu": "Decode previews on CPU",
-    "runTaeOnCpuHelp": "When Tiny AutoEncoder previews are enabled, decode them on the CPU so they also work when the generation model fills the VRAM. Each preview takes longer on the CPU, so previews update less often.",
+    "runTaeOnCpuHelp": "Decode previews on the CPU so they still work when the model fills VRAM. Previews update less often.",
     "runVaeOnCpu": "Run on CPU",
     "runVaeOnCpuHelp": "Run this VAE on CPU only to reduce VRAM usage. This may be slower.",
     "saveDefaults": "Save Defaults",
@@ -1884,7 +1933,6 @@
     "selectAll": "Select all",
     "selectAllCount": "Select all ({{count}})",
     "selectModel": "Select a model",
-    "selectModelDescription": "Pick a model from the library to view details, edit metadata, set per-model defaults, and manage trigger phrases.",
     "selectedCount_one": "{{count}} selected",
     "selectedCount_other": "{{count}} selected",
     "settingsExported": "Settings exported",
@@ -2356,7 +2404,6 @@
       "path": "Path"
     },
     "sortBy": "Sort By",
-    "selectPackDescription": "Choose a pack from the library to see its path, manage it, and preview every node it adds.",
     "trustWarning": "Custom nodes execute Python code. Only install packs from authors you trust.",
     "tryDifferentSearch": "Try a different search.",
     "uninstall": "Uninstall",
@@ -2670,7 +2717,7 @@
       },
       "notifyOnSuccess": {
         "label": "Notify when actions succeed",
-        "description": "Show a toast when an action completes. Errors and warnings always show, and in a project the notification center still lists every notice, Undo included."
+        "description": "Show a toast when an action completes. Errors and warnings always show."
       },
       "preferNumericAttentionStyle": {
         "label": "Prefer numeric attention style",
@@ -2686,19 +2733,19 @@
       },
       "useCpuNoise": {
         "label": "Use CPU noise",
-        "description": "Use CPU noise for deterministic, legacy-compatible outputs. Applies to every generation in this project, Canvas and Upscale included."
+        "description": "Use CPU noise for deterministic, legacy-compatible results."
       },
       "useNsfwChecker": {
         "label": "NSFW checker",
-        "description": "Blur results the checker flags as explicit before they are saved. Applies to every Generate and Canvas generation in this project."
+        "description": "Blur results the checker flags as explicit before they're saved."
       },
       "useWatermark": {
         "label": "Invisible watermark",
-        "description": "Stamp an invisible watermark into every result. Applies to every Generate and Canvas generation in this project."
+        "description": "Stamp an invisible watermark into every result."
       },
       "confirmImageDeletion": {
         "label": "Confirm image deletion",
-        "description": "Ask before permanently deleting a single image or video you can see. Deleting several items, an item off screen, or media the project still uses always asks."
+        "description": "Ask before deleting a single visible item. Bulk, off-screen and in-use deletes always ask."
       },
       "antialiasProgressImages": {
         "label": "Antialias progress images",
@@ -2766,7 +2813,7 @@
       },
       "language": {
         "label": "Language",
-        "description": "Unavailable and incomplete translations display English content. Your language choice is kept.",
+        "description": "Missing translations show in English.",
         "incomplete": "{{label}} — Incomplete; English content",
         "unavailable": "{{label}} — Unavailable; English content"
       },
@@ -2798,7 +2845,7 @@
       },
       "startupDestination": {
         "label": "On startup, open",
-        "description": "What opening Invoke shows. The most recent project restores your open tabs, or opens the project you edited last. Links to a specific page still open that page."
+        "description": "What Invoke opens to. Links to a specific page still open that page."
       },
       "queueJobsScope": {
         "label": "Show jobs from",
@@ -3143,7 +3190,6 @@
       "activeOfTotal": "{{active}}/{{total}} active",
       "activeSteps": "Active steps",
       "activeStepsShort": "Steps",
-      "addConceptsHelp": "Add LoRAs/concepts here to blend them into this generation.",
       "addPromptTrigger": "Add prompt trigger",
       "addReferenceImage": "Add reference image",
       "advanced": "Advanced",
@@ -3357,7 +3403,6 @@
       "ideogram4ColorPalette": "Color palette",
       "ideogram4GuidanceScale": "Guidance",
       "ideogram4Mu": "Mu",
-      "ideogram4MuHelp": "Timestep shift. Higher values spend more of the schedule at high noise. The sampler preset sets it unless overridden; 0 uses the preset value.",
       "ideogram4PresetDerived": "Set by the sampler preset unless overridden.",
       "ideogram4SamplerPreset": "Sampler preset",
       "ideogram4Steps": "Steps",
@@ -3370,7 +3415,6 @@
       "krea2RebalanceAxisDeep": "deep",
       "krea2RebalanceAxisShallow": "shallow",
       "krea2RebalanceGain": "Gain",
-      "krea2RebalanceHelp": "Scales conditioning toward the prompt before denoising.",
       "krea2RebalancePreset": "Rebalance preset",
       "krea2RebalancePresetActions": "Preset actions",
       "krea2RebalancePresetCustom": "Custom",
@@ -3387,7 +3431,7 @@
       "krea2RebalanceWeightsHelp": "{{count}} comma-separated numbers, one per tap.",
       "krea2RebalanceWeightsInvalid": "Enter exactly {{count}} comma-separated numbers.",
       "mossImageSkipLayers": "Skip layers (negative branch)",
-      "mossImageSkipLayersHelp": "Transformer blocks the negative pass skips, comma-separated from 0 to {{max}}. Default: {{defaultLayers}}. Empty skips none.",
+      "mossImageSkipLayersHelp": "Comma-separated, 0–{{max}}. Default {{defaultLayers}}; empty skips none.",
       "mossImageSkipLayersCfgOff": "Takes effect with CFG above 1, which runs the negative pass.",
       "mossImageSkipLayersInvalid": "Enter comma-separated whole numbers from 0 to {{max}}.",
       "dypePreset": "DyPE",
@@ -3399,7 +3443,6 @@
       "dypeScale": "DyPE scale (λs)",
       "dypeExponent": "DyPE exponent (λt)",
       "encoderQuantization": "Encoder quantization",
-      "encoderQuantizationHelp": "Quantizes the Qwen VL encoder on load to save VRAM, but reloads it from disk for every generation.",
       "encoderQuantizationNone": "None (bf16)",
       "encoderQuantizationInt8": "8-bit (int8)",
       "encoderQuantizationNf4": "4-bit (nf4)",
@@ -3411,10 +3454,7 @@
       "canvasReferenceImageBudgetHint": "When the frame contains visible content, it uses one image slot. Remove a reference image to stay within this model’s limit.",
       "styleStrength": "Style strength",
       "timestepShift": "Shift",
-      "timestepShiftHelp": "Auto derives the schedule shift from the image size.",
-      "qwenImageShiftHelp": "Auto derives the schedule shift from the image size; Lightning LoRAs expect 3.",
       "seedVariance": "Seed variance",
-      "seedVarianceHelp": "Perturbs conditioning so nearby seeds diverge more.",
       "seedVarianceRandomize": "Randomized channels",
       "seedVarianceStrength": "Variance strength",
       "llmTaskGenerating": "Generating",
@@ -3698,9 +3738,6 @@
       "pidFit": "Fit to size",
       "pidNative": "Native 4x",
       "pidSteps": "PiD steps",
-      "pidHelp": "Replaces the VAE decode with a 4x super-resolution decode.",
-      "pidFitHelp": "Generates at the requested size, then decodes 4x and scales back down.",
-      "pidNativeHelp": "The requested size is the 4x target; generation runs at a quarter of it.",
       "providerSize": "Provider size",
       "providerSizeCanvasCropHelp": "The Canvas generates {{width}}×{{height}}, then fits it to the frame: text to image is cropped at the edges, edits are resized.",
       "providerSizeCanvasCropTextHelp": "The Canvas generates {{width}}×{{height}}, then crops it to the frame.",
@@ -3758,7 +3795,6 @@
       "animaInpaintAdapterEnabled": "Use inpaint adapter",
       "animaInpaintAdapterOffHelp": "Off: inpainting runs without the adapter. Your selection is kept.",
       "flux3PromptUpsampler": "Prompt upsampler",
-      "flux3PromptUpsamplerHelp": "Expands the prompt into a detailed caption, reading reference images and regions; pick its 9B model under Components.",
       "switchedModel": "Switched to {{name}}",
       "modelMissingPlaceholder": "{{name}} (not installed)",
       "chooseAnotherModel": "Choose another model",
@@ -3885,7 +3921,7 @@
       "stopWaiting": "Stop waiting",
       "undoStale": "Nothing to undo: those settings changed since.",
       "linkedToCanvasFrame": "Linked to the canvas frame",
-      "linkedToCanvasFrameHelp": "Width, height and the aspect lock follow the canvas frame. Changing them resizes the frame around its center, and canvas undo puts it back."
+      "linkedToCanvasFrameHelp": "Size and aspect lock follow the canvas frame. Changing them resizes the frame around its center."
     },
     "upscale": {
       "concepts": "Concepts",
@@ -3896,7 +3932,6 @@
       "controlNetChanged": "Tile ControlNet changed to {{name}}.",
       "controlNetCleared": "The incompatible Tile ControlNet was cleared.",
       "creativity": "Creativity",
-      "creativityHelp": "Higher values invent more detail and increase prompt influence.",
       "detailGuidance": "Detail guidance",
       "enableNegativePrompt": "Enable negative prompt",
       "generation": "Generation",
@@ -3935,7 +3970,6 @@
       "ready": "Ready",
       "readyDescription": "The upscale graph is ready to queue.",
       "scale": "Scale",
-      "scaleHelp": "Output dimensions are the source dimensions multiplied by this value.",
       "mode": "Mode",
       "modeRefine": "Refine",
       "modeModelOnly": "Model only",
@@ -3958,15 +3992,13 @@
       "selectTileControlNet": "Select a Tile or Union ControlNet…",
       "settingsAdjusted": "Adjusted incompatible settings",
       "shared": "Shared",
-      "sharedPromptDescription": "This is the project prompt shared with Generate. For upscaling, describe medium, texture, and style rather than new scene content.",
+      "sharedPromptDescription": "Shared with Generate. Describe medium, texture and style, not new content.",
       "sourceAndTreatment": "Source & treatment",
       "spandrelModel": "Spandrel model",
-      "spandrelModelHelp": "The first-pass upscaler. Choose a model suited to photography, illustration, or linework.",
       "spandrelModelRequired": "Select a Spandrel image-to-image model.",
       "spandrelModelNotInstalled": "No Spandrel image-to-image model is installed.",
       "steps": "Steps",
       "structure": "Structure",
-      "structureHelp": "Higher values preserve the source composition more strictly.",
       "clipEmbed": "CLIP Embed",
       "clipEmbedRequired": "This model needs a CLIP Embed model selected.",
       "selectClipEmbed": "Select a CLIP Embed model",
@@ -3992,15 +4024,12 @@
       "negativePromptCfgGated": "Used only when CFG is greater than 1.",
       "vaeRequired": "This model needs a VAE selected.",
       "tileControlNet": "Tile ControlNet",
-      "tileControlNetHelp": "Guides detail generation with the source image and must match the main model architecture.",
       "tileControlNetRequired": "Select a compatible Tile or Union ControlNet.",
       "tileControlNetNotInstalled": "No compatible Tile or Union ControlNet is installed.",
-      "tileControlNetOptionalHelp": "Optional. Holds the result to the source image; Structure sets how firmly.",
+      "tileControlNetOptionalHelp": "Optional.",
       "selectOptionalTileControlNet": "None (Creativity alone anchors the pass)",
       "tileOverlap": "Tile overlap",
-      "tileOverlapHelp": "More overlap reduces seams but increases processing and memory use.",
       "tileSize": "Tile size",
-      "tileSizeHelp": "Larger tiles may improve continuity but require more VRAM.",
       "upscale": "Upscale",
       "vae": "VAE",
       "vaeCleared": "The incompatible VAE was cleared.",
@@ -4921,9 +4950,9 @@
         "gradient": "Gradient",
         "label": "Tools",
         "lasso": "Lasso select",
-        "lassoHelp": "Draw a freehand or polygon outline to select pixels on the active layer. Fill, erase, or move them to a new layer. Doesn't change the generation frame.",
+        "lassoHelp": "Select pixels on the active layer with a freehand or polygon outline, then fill, erase or lift them onto a new layer.",
         "marquee": "Marquee select",
-        "marqueeHelp": "Drag a rectangle or ellipse to select pixels on the active layer. Fill, erase, or move them to a new layer. Doesn't change the generation frame.",
+        "marqueeHelp": "Select pixels on the active layer with a rectangle or ellipse, then fill, erase or lift them onto a new layer.",
         "move": "Move",
         "sam": "Select object",
         "shape": "Shape",
@@ -5815,7 +5844,7 @@
         "outputWhite": "Output white point",
         "hue": "Hue",
         "invert": "Invert",
-        "invertHint": "Inverts the layer’s colors. This adjustment has no options.",
+        "invertHint": "No options.",
         "noise": "Noise",
         "noiseAmount": "Amount",
         "noiseDistribution": "Distribution",
@@ -6159,7 +6188,7 @@
         "noise": "Noise",
         "regenerateRegion": "Regenerate region",
         "removeRegion": "Remove regenerate region",
-        "regionHint": "Shows this layer's content as a live inpaint mask: everything on the layer, now and as you keep editing it, marks its area to regenerate while enabled.",
+        "regionHint": "Uses this layer's content as a live inpaint mask while enabled.",
         "noiseHelp": "Adds noise inside the masked area before generation.",
         "removeDenoise": "Remove denoise limit",
         "removeNoise": "Remove noise",
@@ -6914,7 +6943,7 @@
       "h3ClearModeInputs": "Clear mode-specific inputs first",
       "h3ClearModeInputsDescription": "Remove reference media, frames, initial video, and hybrid quality base before switching modes.",
       "targetResolution": "Target Resolution",
-      "twoStageHelp": "Two passes: generates at {{baseWidth}}×{{baseHeight}}, then upscales and refines to {{width}}×{{height}}. The refine pass runs at 4× the tokens, so it dominates the render time.",
+      "twoStageHelp": "Renders at {{baseWidth}}×{{baseHeight}}, then refines to {{width}}×{{height}}.",
       "dimensionSource": {
         "aspect-ratio": "from the aspect-ratio preset",
         "first-frame": "from the first frame",
@@ -6976,7 +7005,6 @@
       "noLoras": "No concepts added. Compatible LoRAs adjust style and motion.",
       "selectComponent": "Select a component model…",
       "hybridStartBlock": "Ref2VA AdaLN from block",
-      "hybridStartBlockHelp": "Blocks from here through 49 keep this Ref2VA model’s AdaLN projections; earlier blocks use the FL2VA base. Lower values follow references more closely at more of Ref2VA’s quality cost; 25 is the recommended balance.",
       "acceleratorBroken": "Accelerator turned off",
       "acceleratorBrokenDescription": "One of its LoRAs was removed or disabled, so steps and CFG were restored to the model's defaults.",
       "acceleratorSwitched": "{{label}} now running on a different LoRA",
@@ -7025,18 +7053,17 @@
         "nothingApplied": "Nothing recalled",
         "nothingAppliedDescription": "None of the recalled settings apply to the Video panel's model."
       },
-      "referenceExtendHelp": "The generated video is appended to this clip at its End Frame, and samples the last ~5 seconds before the cutpoint to achieve video continuity.",
+      "referenceExtendHelp": "The new video continues this clip from its End Frame, using the ~5 seconds before it for continuity.",
       "referenceImageCapRace": "All {{max}} image reference slots filled while this one was loading, so it was not added.",
       "referenceImageCost": "{{width}}×{{height}} · {{rows}} rows per step",
       "referenceVideoCapRace": "All {{max}} video or audio reference slots filled while this one was loading, so it was not added.",
       "referenceFromInitialVideo": "Initial video",
       "references": "References",
-      "referencesHelp": "Add up to 3 videos and 9 images to condition the generation. A video reference can contribute its image track, its soundtrack, or both. In the text prompt, refer to the conditionings as <Picture 1>, <Video 1>, <Audio 1> and so forth.",
       "removeReference": "Remove reference",
       "staleReferences": "References are set but the selected model cannot use them.",
       "staleConditioningClip": "A conditioning clip is set, but this model cannot generate from one.",
       "conditioningClip": "Conditioning Clip",
-      "conditioningClipHelp": "Drop a clip to generate the other half of it: a picture for its soundtrack, or a soundtrack for its picture. A soundtrack can be combined with a First Frame and Last Frame.",
+      "conditioningClipHelp": "Drop a clip to generate its missing half: a picture for its soundtrack, or a soundtrack for its picture.",
       "conditioningClipBlocked": "Clear the Initial Video and References to use a conditioning clip.",
       "twoStageConditioningBlocked": "A conditioning clip cannot run a two-stage resolution. Pick a single-stage one.",
       "conditioningRole": "Use from this clip",
@@ -7059,9 +7086,7 @@
       "audioCfg": "Audio CFG",
       "audioCfgHelp": "How hard the soundtrack follows the prompt. LTX-2 guides audio far harder than picture.",
       "stg": "STG",
-      "stgHelp": "Spatio-temporal guidance sharpens motion by steering away from a pass with one attention block skipped. 0 turns it off and saves a forward per step.",
       "modality": "Modality guidance",
-      "modalityHelp": "How tightly the picture and its soundtrack are held to each other. 1 turns it off and saves a forward per step.",
       "stepsFixed": "This checkpoint samples a fixed schedule of {{steps}} steps."
     },
     "diagnostics": {
@@ -7531,7 +7556,7 @@
   },
   "intermediates": {
     "title": "Intermediates",
-    "description": "Temporary images and videos that generation leaves behind. Delete the ones nothing needs to reclaim disk space.",
+    "description": "Temporary files left by generation. Delete unused ones to free space.",
     "refresh": "Refresh",
     "searchLabel": "Search projects",
     "searchPlaceholder": "Search projects…",

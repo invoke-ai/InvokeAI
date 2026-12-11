@@ -111,12 +111,6 @@ export const GenerateAdvancedFields = ({
   const modelBase = selectedModel?.base;
   const modelDefaults = selectedModel ? getDefaultGenerateSettings(selectedModel) : null;
   const policy = getGenerationUiPolicy(selectedModel);
-  const pidHelpText =
-    settings.pidMode === 'fit'
-      ? t('widgets.generate.pidFitHelp')
-      : settings.pidMode === 'native'
-        ? t('widgets.generate.pidNativeHelp')
-        : t('widgets.generate.pidHelp');
   const pidModeCollection = useMemo(
     () =>
       createListCollection({
@@ -463,7 +457,7 @@ export const GenerateAdvancedFields = ({
             // Immediately, as a pick does: native mode changes the valid dimension grid.
             onReset={modelDefaults ? () => onCommitImmediate({ pidMode: modelDefaults.pidMode }) : undefined}
           >
-            <Field hint="pidMode" label={t('widgets.generate.pid')} labelPlacement="inside" helpText={pidHelpText}>
+            <Field hint="pidMode" label={t('widgets.generate.pid')} labelPlacement="inside">
               <Select
                 aria-label={t('widgets.generate.pid')}
                 collection={pidModeCollection}
@@ -516,12 +510,7 @@ export const GenerateAdvancedFields = ({
               : undefined
           }
         >
-          <Field
-            hint="encoderQuantization"
-            label={t('widgets.generate.encoderQuantization')}
-            labelPlacement="inside"
-            helpText={t('widgets.generate.encoderQuantizationHelp')}
-          >
+          <Field hint="encoderQuantization" label={t('widgets.generate.encoderQuantization')} labelPlacement="inside">
             <Select
               aria-label={t('widgets.generate.encoderQuantization')}
               collection={encoderQuantizationCollection}

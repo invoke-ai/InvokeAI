@@ -44,7 +44,6 @@ await i18n.use(initReactI18next).init({
             referenceDetailMatch: 'Match generation size',
             referenceDetailMax: 'Max detail',
             initialVideoBlocked: 'blocked',
-            referencesHelp: 'help',
             removeReference: 'Remove reference',
             sampleLength: 'Sample Length',
             trim: 'Trim',

@@ -84,9 +84,6 @@ const DetailTab = ({ modelKey }: { modelKey: string | null }) => {
           <Text color="fg.muted" fontSize="lg" fontWeight="600">
             {t('models.selectModel')}
           </Text>
-          <Text color="fg.subtle" fontSize="md" maxW="22rem" textAlign="center">
-            {t('models.selectModelDescription')}
-          </Text>
         </Flex>
       ) : (
         <Scrollable h="full" label={t('models.details')} minH="0" p="3" viewportRef={detailRef}>

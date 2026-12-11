@@ -806,7 +806,11 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
                   </IconButton>
                 </HStack>
               </Field>
-              <Field helpText={twoStageHelpText} label={t('widgets.video.targetResolution')}>
+              <Field
+                helpText={twoStageHelpText}
+                hint="videoTargetResolution"
+                label={t('widgets.video.targetResolution')}
+              >
                 <Select
                   collection={targetResolutionCollection}
                   value={targetResolutionValue}
@@ -944,7 +948,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
                 {policy.ui.stgVisible ? (
                   <ScrubberField
                     defaultValue={policy.defaults.stgScale ?? undefined}
-                    helpText={t('widgets.video.stgHelp')}
+                    hint="videoStg"
                     inputMax={10}
                     label={t('widgets.video.stg')}
                     max={3}
@@ -957,7 +961,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
                 {policy.ui.modalityVisible ? (
                   <ScrubberField
                     defaultValue={policy.defaults.modalityScale ?? undefined}
-                    helpText={t('widgets.video.modalityHelp')}
+                    hint="videoModality"
                     inputMax={10}
                     label={t('widgets.video.modality')}
                     max={5}

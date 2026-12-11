@@ -477,6 +477,6 @@ describe('Upscale Model only with an upscaler of unknown native scale', () => {
     await renderWithLegacyUpscaler('refine');
 
     expect(host.textContent).not.toContain(NATIVE_SCALE_UNKNOWN);
-    expect(upscalerDescription()).toBe('widgets.upscale.spandrelModelHelp');
+    expect(upscalerDescription()).toBe('');
   });
 });

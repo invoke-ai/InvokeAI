@@ -533,14 +533,9 @@ const FontLibrary = () => {
             {chosenTab === 'add' ? (
               <Scrollable h="full" label={t('fonts.addFonts')} minH="0" p="3">
                 <Stack align="start" gap="4" maxW="xl">
-                  <Stack gap="1">
-                    <Text color="fg.muted" fontSize="md">
-                      {t('fonts.description')}
-                    </Text>
-                    <Text color="fg.muted" fontSize="md">
-                      {t('fonts.uploadDescription')}
-                    </Text>
-                  </Stack>
+                  <Text color="fg.muted" fontSize="md">
+                    {t('fonts.uploadDescription')}
+                  </Text>
                   {canManageSharedFonts ? (
                     <SegmentedControl
                       ariaLabel={t('fonts.uploadScopeLabel')}
@@ -565,9 +560,6 @@ const FontLibrary = () => {
                 <Icon as={FileTypeIcon} boxSize="8" color="fg.subtle" />
                 <Text color="fg.muted" fontSize="lg" fontWeight="600">
                   {t('fonts.selectFont')}
-                </Text>
-                <Text color="fg.muted" maxW="22rem" textAlign="center">
-                  {t('fonts.selectFontDescription')}
                 </Text>
               </Flex>
             )}

@@ -101,7 +101,7 @@ const HybridStartBlockRow = memo(function HybridStartBlockRow({
   return (
     <ScrubberField
       defaultValue={MINIMAX_H3_HYBRID_BLOCK_RANGE.defaultStart}
-      helpText={t('widgets.video.hybridStartBlockHelp')}
+      hint="videoHybridStartBlock"
       label={t('widgets.video.hybridStartBlock')}
       max={MINIMAX_H3_HYBRID_BLOCK_RANGE.max}
       min={MINIMAX_H3_HYBRID_BLOCK_RANGE.min}

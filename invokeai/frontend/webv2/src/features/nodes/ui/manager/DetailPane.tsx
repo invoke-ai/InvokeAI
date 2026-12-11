@@ -59,9 +59,6 @@ const DetailTab = ({ activePack }: { activePack: NodePackInfo | null }) => {
           <Text color="fg.muted" fontSize="lg" fontWeight="600">
             {t('nodes.selectPack')}
           </Text>
-          <Text color="fg.muted" fontSize="md" maxW="22rem" textAlign="center">
-            {t('nodes.selectPackDescription')}
-          </Text>
         </Flex>
       )}
       <UninstallPackDialog

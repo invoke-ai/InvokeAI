@@ -757,13 +757,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
                   ? t('widgets.upscale.spandrelModelNotInstalled')
                   : t('widgets.upscale.spandrelModelRequired')
             }
-            helpText={
-              !values.upscaleModel
-                ? undefined
-                : isNativeScaleUnknown
-                  ? t('widgets.upscale.nativeScaleUnknown')
-                  : t('widgets.upscale.spandrelModelHelp')
-            }
+            helpText={values.upscaleModel && isNativeScaleUnknown ? t('widgets.upscale.nativeScaleUnknown') : undefined}
             hint="upscaleModel"
             label={t('widgets.upscale.spandrelModel')}
           >
@@ -782,7 +776,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
           <ScrubberField
             error={errors.scale}
             formatValue={formatScale}
-            helpText={t('widgets.upscale.scaleHelp')}
             hint="upscaleScale"
             label={t('widgets.upscale.scale')}
             marks={SCALE_MARKS}
@@ -822,7 +815,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
           {isRefine ? (
             <ScrubberField
               error={errors.creativity}
-              helpText={t('widgets.upscale.creativityHelp')}
               hint="creativity"
               label={t('widgets.upscale.creativity')}
               marks={CREATIVITY_MARKS}
@@ -836,7 +828,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
           {isRefine && showStructure && (
             <ScrubberField
               error={errors.structure}
-              helpText={t('widgets.upscale.structureHelp')}
               hint="structure"
               label={t('widgets.upscale.structure')}
               marks={STRUCTURE_MARKS}
@@ -982,7 +973,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
                       ? t('widgets.upscale.tileControlNetNotInstalled')
                       : t('widgets.upscale.tileControlNetRequired')
                 }
-                helpText={values.tileControlnetModel ? t('widgets.upscale.tileControlNetHelp') : undefined}
                 hint="tileControlNet"
                 label={t('widgets.upscale.tileControlNet')}
               >
@@ -1026,7 +1016,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
             ))}
             <ScrubberField
               error={errors.tileSize}
-              helpText={t('widgets.upscale.tileSizeHelp')}
               hint="tileSize"
               label={t('widgets.upscale.tileSize')}
               marks={TILE_SIZE_MARKS}
@@ -1038,7 +1027,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
             />
             <ScrubberField
               error={errors.tileOverlap}
-              helpText={t('widgets.upscale.tileOverlapHelp')}
               hint="tileOverlap"
               label={t('widgets.upscale.tileOverlap')}
               marks={TILE_OVERLAP_MARKS}

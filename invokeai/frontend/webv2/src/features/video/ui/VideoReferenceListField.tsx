@@ -721,7 +721,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         />
       ))}
 
-      <Field helpText={t('widgets.video.referencesHelp')} label={t('widgets.video.addReference')}>
+      <Field hint="videoReferences" label={t('widgets.video.addReference')}>
         <DropZone
           ref={setNodeRef}
           {...(isInert ? DROP_ZONE_DISABLED_PROPS : {})}

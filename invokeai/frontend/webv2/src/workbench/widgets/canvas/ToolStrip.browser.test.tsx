@@ -361,9 +361,9 @@ describe('tool strip family slots', () => {
     return { keys: [...tooltip.querySelectorAll('kbd')].map((kbd) => kbd.textContent), text: text.textContent };
   };
   const MARQUEE_HELP =
-    "Drag a rectangle or ellipse to select pixels on the active layer. Fill, erase, or move them to a new layer. Doesn't change the generation frame.";
+    'Select pixels on the active layer with a rectangle or ellipse, then fill, erase or lift them onto a new layer.';
   const LASSO_HELP =
-    "Draw a freehand or polygon outline to select pixels on the active layer. Fill, erase, or move them to a new layer. Doesn't change the generation frame.";
+    'Select pixels on the active layer with a freehand or polygon outline, then fill, erase or lift them onto a new layer.';
 
   it('titles the selection slot with the current tool’s effective key and its help line, remaps included', async () => {
     accountLifecycle.activate('tool-strip-test');
