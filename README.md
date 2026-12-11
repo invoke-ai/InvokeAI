@@ -123,13 +123,18 @@ Invoke's open-source development is funded by its sponsors. If Invoke is valuabl
 
 [Blacksmith](https://www.blacksmith.sh/) runs Invoke's continuous integration on its virtual machines.
 
-**Power users ($50/mo)**
+**Studio Tier ($250/mo)**
+
+<a href="https://everxcloud.ai/en"><img src="https://everxcloud.ai/_next/image?url=%2Flogo-evx-v3-horizontal%402x.webp&w=224&q=60&dpl=dpl_DDfSPsvvSHNTbHkDgFkyPiAq2Xq3" align="middle" alt="EverXLogo">EverXCloud</a>
+
+**Power Users Tier ($50/mo)**
 
 <a href="https://github.com/mickr777"><img src="https://github.com/mickr777.png?size=64" width="32" height="32" align="middle" alt=""> mickr777</a> &nbsp;
 <a href="https://github.com/Astroburner"><img src="https://github.com/Astroburner.png?size=64" width="32" height="32" align="middle" alt=""> Astroburner</a> &nbsp;
 and 2 anonymous donors
 
-**Backers ($15/mo)**
+
+**Backers Tier ($15/mo)**
 
 <a href="https://github.com/apokolypsse"><img src="https://github.com/apokolypsse.png?size=64" width="32" height="32" align="middle" alt=""> apokolypsse</a> &nbsp;
 <a href="https://github.com/Romeotechguy"><img src="https://github.com/Romeotechguy.png?size=64" width="32" height="32" align="middle" alt=""> Romeotechguy</a> &nbsp;
