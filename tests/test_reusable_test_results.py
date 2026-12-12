@@ -50,6 +50,8 @@ PULL_CREATED = "2026-12-09T00:00:00Z"
 LINUX = "py3.12: linux-cpu"
 WINDOWS = "py3.12: windows-cpu"
 FFMPEG = "py3.12: windows-ffmpeg"
+MYSQL = "py3.12: linux-mysql"
+MARIADB = "py3.12: linux-mariadb"
 JOBS = [LINUX, WINDOWS]
 LINUX_URL = f"https://github.com/{REPO}/actions/runs/1/job/11"
 WINDOWS_URL = f"https://github.com/{REPO}/actions/runs/1/job/12"
@@ -148,8 +150,7 @@ def pr_world() -> dict:
 def push_world() -> dict:
     """The push of M to main: the queue tested linux itself and reused windows from the pull request."""
     world = pr_world()
-    del world[QUEUE_RUNS_BY_BRANCH]
-    world[QUEUE_RUNS_BY_SHA] = runs(queue_run(2, QUEUE))
+    world[QUEUE_RUNS_BY_SHA] = world[QUEUE_RUNS_BY_BRANCH] = runs(queue_run(2, QUEUE))
     world[jobs_path(2)] = {
         "jobs": [
             job(LINUX, QUEUE_LINUX_URL, tested=QUEUE, completed=T1),
@@ -450,7 +451,7 @@ def test_stacked_queue_entry_reuses_nothing(monkeypatch, tmp_path):
     assert lookup(monkeypatch, tmp_path, world, f"refs/heads/{branch}") == {}
 
 
-@pytest.mark.parametrize("jobs", ["", "not json", '{"py3.12: linux-cpu": 1}', "[1]"])
+@pytest.mark.parametrize("jobs", ["", "not json", '{"py3.12: linux-cpu": 1}', "[1]", "[[1]]"])
 def test_malformed_job_list_reuses_nothing(monkeypatch, tmp_path, jobs):
     assert lookup(monkeypatch, tmp_path, pr_world(), BRANCH, jobs=jobs) == {}
 
@@ -461,6 +462,24 @@ def test_push_reuses_the_queue_pass_and_the_pull_request_pass_the_queue_reused(m
 
 def test_push_runs_a_job_the_queue_failed_after_the_pull_request_passed_it(monkeypatch, tmp_path):
     world = push_world()
+    world[jobs_path(2)] = {
+        "jobs": [job(LINUX, QUEUE_LINUX_URL, tested=QUEUE, conclusion="failure", step="failure", completed=T1)]
+    }
+    assert lookup(monkeypatch, tmp_path, world, None) == ONLY_WINDOWS
+
+
+def test_push_runs_a_job_whose_earlier_queue_attempt_failed_after_the_queue_reused_it(monkeypatch, tmp_path):
+    world = push_world()
+    failed = job(WINDOWS, "https://github.com/x/8", tested=ATTEMPT, conclusion="failure", step="failure", completed=T1)
+    world[QUEUE_RUNS_BY_BRANCH] = runs(queue_run(2, QUEUE), queue_run(8, ATTEMPT))
+    world[commit_path(ATTEMPT)] = commit(TREE, MAIN)
+    world[jobs_path(8)] = {"jobs": [failed]}
+    assert lookup(monkeypatch, tmp_path, world, None) == {LINUX: QUEUE_LINUX_URL}
+
+
+def test_push_counts_its_own_merge_group_run_when_the_branch_listing_omits_it(monkeypatch, tmp_path):
+    world = push_world()
+    world[QUEUE_RUNS_BY_BRANCH] = runs()
     world[jobs_path(2)] = {
         "jobs": [job(LINUX, QUEUE_LINUX_URL, tested=QUEUE, conclusion="failure", step="failure", completed=T1)]
     }
@@ -503,6 +522,24 @@ def test_summary_links_reused_jobs_and_names_the_others(monkeypatch, tmp_path):
     assert f'- "{LINUX}": tests run' in summary
 
 
+GROUPED = json.dumps([[MYSQL, MARIADB]])
+
+
+def test_grouped_jobs_are_reused_when_all_of_them_pass(monkeypatch, tmp_path):
+    world = pr_world()
+    world[jobs_path(1)] = {"jobs": [job(MYSQL, LINUX_URL), job(MARIADB, WINDOWS_URL)]}
+    assert lookup(monkeypatch, tmp_path, world, BRANCH, jobs=GROUPED) == {MYSQL: LINUX_URL, MARIADB: WINDOWS_URL}
+
+
+def test_grouped_jobs_all_run_and_none_is_reported_reused_when_one_must_run(monkeypatch, tmp_path):
+    world = pr_world()
+    world[jobs_path(1)] = {"jobs": [job(MYSQL, LINUX_URL)]}
+    assert lookup(monkeypatch, tmp_path, world, BRANCH, jobs=GROUPED) == {}
+    summary = (tmp_path / "summary.md").read_text()
+    assert f'- "{MYSQL}": tests run: it is reused only together with "{MARIADB}"' in summary
+    assert f'- "{MARIADB}": tests run: no trusted run tested this content' in summary
+
+
 def expand_job_names(job: dict) -> set[str]:
     """Every name a job's `name` template takes over its matrix."""
     matrix = job["strategy"]["matrix"]
@@ -521,7 +558,10 @@ def test_every_reusable_job_publishes_evidence_of_the_commit_it_checks_out():
         job_id: job for job_id, job in jobs.items() if any(s.get("name") == evidence_step for s in job["steps"])
     }
     published_names = set().union(*(expand_job_names(job) for job in publishing.values()))
-    assert set(json.loads(lookup_step["env"]["JOBS"])) <= published_names
+    groups = [{entry} if isinstance(entry, str) else set(entry) for entry in json.loads(lookup_step["env"]["JOBS"])]
+    assert set().union(*groups) <= published_names
+    # One job-level `if` skips the whole database matrix, so its jobs are reused only together.
+    assert expand_job_names(jobs["external-database"]) in groups
     for job in publishing.values():
         checkouts = [step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
         assert len(checkouts) == 1

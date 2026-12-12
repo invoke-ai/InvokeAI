@@ -83,7 +83,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW: python-tests.yml
           # The paid lanes and the database jobs. windows-ffmpeg and the ARM64 jobs run on free runners and always run.
-          JOBS: '["py3.12: linux-cpu", "py3.12: macos-default", "py3.12: windows-cpu", "py3.12: linux-mysql", "py3.12: linux-mariadb"]'
+          # The nested list is reused only as a whole: `external-database-changes` skips both database jobs or neither.
+          JOBS: '["py3.12: linux-cpu", "py3.12: macos-default", "py3.12: windows-cpu", ["py3.12: linux-mysql", "py3.12: linux-mariadb"]]'
           # Empty on a push: the script takes the branch from the merge-group run of the same commit.
           QUEUE_BRANCH: ${{ github.event.merge_group.head_ref }}
         run: python3 scripts/reusable_test_results.py
@@ -426,7 +427,8 @@ jobs:
     name: 'external database: change detection'
     needs: reusable-results
     # Skipped when both server jobs can be reused (they are one matrix, so a job-level `if` cannot take them one by
-    # one). The two names must match the `external-database` job name template; a drift only makes the job run.
+    # one; `JOBS` groups them, so the lookup reports the same). The two names must match the `external-database` job
+    # name template; a drift only makes the job run.
     # A skipped or failed lookup job tests as usual (see `external-database`).
     if: "${{ !cancelled() && !(fromJSON(needs.reusable-results.outputs.verified || '{}')['py3.12: linux-mysql'] && fromJSON(needs.reusable-results.outputs.verified || '{}')['py3.12: linux-mariadb']) }}"
     runs-on: blacksmith-4vcpu-ubuntu-2404

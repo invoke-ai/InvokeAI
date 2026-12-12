@@ -4,16 +4,17 @@ An execution of a job on commit X is a job with a step named `run pytest on X` t
 passed when that step and the job both succeeded. For queue commit M (tree T, single parent B), executions count
 from trusted runs only:
 
-- merge-group runs, where X must be the run's head commit: on a push, the runs of M; in a merge group, the runs of
-  the same queue branch (earlier attempts on the same base), when X is M or has tree T and parents [B];
+- merge-group runs of M's queue branch, where X must be the run's head commit: X is M, or an earlier attempt on
+  the same base with tree T and parents [B]. A push names no queue branch, so the runs of M name it;
 - pull_request runs of the queued pull request, bound to it as in `bound_head`, when X has tree T and parents
   [B, H].
 
-Per job, the latest execution decides: reused only if it passed at most MAX_AGE ago. Any lookup error reuses
-nothing, so every job runs its tests.
+Per job, the latest execution decides: reused only if it passed at most MAX_AGE ago. Jobs the workflow can only
+skip together are reused only together. Any lookup error reuses nothing, so every job runs its tests.
 
-Environment: GITHUB_REPOSITORY, GITHUB_SHA (M), WORKFLOW (file name), JOBS (JSON array of reusable job names),
-QUEUE_BRANCH (merge group only), GH_TOKEN, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY. Writes
+Environment: GITHUB_REPOSITORY, GITHUB_SHA (M), WORKFLOW (file name), JOBS (JSON array of reusable job names; a
+nested array names jobs reused only together), QUEUE_BRANCH (merge group only), GH_TOKEN, GITHUB_OUTPUT,
+GITHUB_STEP_SUMMARY. Writes
 `verified=<JSON object of job name to job URL>` to GITHUB_OUTPUT and always exits 0. Standard library only: it
 runs on the runner's system python3.
 """
@@ -123,24 +124,27 @@ class Lookup:
 
     def trusted_executions(self, sha: str, queue_branch: str) -> list[Execution]:
         if queue_branch:
-            branch = queue_branch.removeprefix("refs/heads/")
-            queue_runs = [
-                r
-                for r in self.runs(event="merge_group", branch=branch)
-                if r["event"] == "merge_group" and r["head_branch"] == branch
-            ]
-            branches = [branch]
+            own = []
+            branches = [queue_branch.removeprefix("refs/heads/")]
         else:
-            queue_runs = [
+            own = [
                 r
                 for r in self.runs(event="merge_group", head_sha=sha)
                 if r["event"] == "merge_group" and r["head_sha"] == sha
             ]
-            branches = list(dict.fromkeys(r["head_branch"] for r in queue_runs))
-        # A step name is the workflow's own claim; a merge-group run's head commit is GitHub's.
-        claims = [e for r in queue_runs for e in self.executions(r) if e.commit == r["head_sha"]]
-        trusted = [e for e in claims if e.commit == sha]
+            branches = list(dict.fromkeys(r["head_branch"] for r in own))
+        trusted = []
         for branch in branches:
+            # Every run of the branch, on a push too: an earlier attempt on the same content can fail after the
+            # queue's lookup. `own` stays in case the listing by branch omits a run.
+            queue_runs = {
+                r["id"]: r
+                for r in [*own, *self.runs(event="merge_group", branch=branch)]
+                if r["event"] == "merge_group" and r["head_branch"] == branch
+            }.values()
+            # A step name is the workflow's own claim; a merge-group run's head commit is GitHub's.
+            claims = [e for r in queue_runs for e in self.executions(r) if e.commit == r["head_sha"]]
+            trusted += [e for e in claims if e.commit == sha]
             try:
                 trusted += self.same_base(sha, branch, [e for e in claims if e.commit != sha])
             except Rejected as error:
@@ -204,10 +208,10 @@ class Lookup:
         return head["sha"], head["repo"]["id"], head["ref"], timestamp(pull["created_at"])
 
 
-def decide(jobs: list[str], executions: list[Execution], now: datetime) -> dict[str, tuple[str | None, str]]:
-    """Per job: the URL to reuse (or None) and the reason."""
-    decisions = {}
-    for name in jobs:
+def decide(groups: list[list[str]], executions: list[Execution], now: datetime) -> dict[str, tuple[str | None, str]]:
+    """Per job: the URL to reuse (or None) and the reason. A group is reused only as a whole."""
+    decisions: dict[str, tuple[str | None, str]] = {}
+    for name in (name for group in groups for name in group):
         mine = [e for e in executions if e.name == name]
         if not mine:
             decisions[name] = None, "no trusted run tested this content"
@@ -220,6 +224,11 @@ def decide(jobs: list[str], executions: list[Execution], now: datetime) -> dict[
             decisions[name] = None, f"the latest pass is older than {MAX_AGE.days} days: {latest.url}"
         else:
             decisions[name] = latest.url, f"reused, tested in {latest.url}"
+    for group in groups:
+        if running := [json.dumps(name) for name in group if not decisions[name][0]]:
+            for name in group:
+                if decisions[name][0]:
+                    decisions[name] = None, f"it is reused only together with {', '.join(running)}"
     return decisions
 
 
@@ -237,13 +246,15 @@ def main(get=http_get, now: datetime | None = None) -> int:
     decisions = {}
     try:
         jobs = json.loads(os.environ["JOBS"])
-        if not isinstance(jobs, list) or not all(isinstance(name, str) for name in jobs):
-            raise ValueError(f"JOBS is {jobs!r}, not a list of job names")
+        groups = [[entry] if isinstance(entry, str) else entry for entry in jobs] if isinstance(jobs, list) else None
+        if groups is None or not all(isinstance(g, list) and all(isinstance(n, str) for n in g) for g in groups):
+            raise ValueError(f"JOBS is {jobs!r}, not a list of job names and lists of job names")
         sha = os.environ["GITHUB_SHA"]
         if not SHA_RE.fullmatch(sha):
             raise ValueError(f"GITHUB_SHA is {sha!r}")
-        lookup = Lookup(get, os.environ["GITHUB_REPOSITORY"], os.environ["WORKFLOW"], set(jobs), now)
-        decisions = decide(jobs, lookup.trusted_executions(sha, os.environ.get("QUEUE_BRANCH", "")), now)
+        names = {name for group in groups for name in group}
+        lookup = Lookup(get, os.environ["GITHUB_REPOSITORY"], os.environ["WORKFLOW"], names, now)
+        decisions = decide(groups, lookup.trusted_executions(sha, os.environ.get("QUEUE_BRANCH", "")), now)
     except Exception as error:  # noqa: BLE001 - any failure must only make the tests run
         print(f"lookup failed, every job runs its tests: {error!r}")
     lines = [
