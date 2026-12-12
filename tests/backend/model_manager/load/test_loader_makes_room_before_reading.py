@@ -180,7 +180,7 @@ def cold_loader(monkeypatch, tmp_path):
 
     def build(loader_cls, headroom):
         monkeypatch.setattr(
-            "invokeai.backend.model_manager.load.model_cache.model_cache._host_memory_available", lambda: headroom
+            "invokeai.backend.model_manager.load.model_cache.memory_manager._host_memory_available", lambda: headroom
         )
         return loader_cls(config, logger, cache)
 

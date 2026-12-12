@@ -53,7 +53,7 @@ class _FakeVram:
         self.unloads: list[int] = []  # The bytes every move to RAM was asked for.
 
     def attach(self, cache: ModelCache) -> None:
-        cache._get_vram_available = lambda working_mem_bytes=None, honor_cap=True: self.available  # type: ignore
+        cache.memory_manager._get_vram_available = lambda working_mem_bytes=None, honor_cap=True: self.available  # type: ignore
         cache._offload_unlocked_models = lambda *args, **kwargs: 0  # type: ignore
         cache._move_model_to_vram = self._move_to_vram  # type: ignore
         cache._move_model_to_ram = self._move_to_ram  # type: ignore
@@ -78,10 +78,10 @@ def cache(monkeypatch: pytest.MonkeyPatch):
     # class: on an integrated CUDA box the model wraps differently and the 1MB move slack disappears,
     # so these pinned budgets only hold on non-integrated hosts. Pin the class to dedicated (the
     # integrated raise path is its own test in test_model_cache_integrated_gpu.py).
-    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache import memory_manager
 
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _device: True)
     cache = ModelCache(
         execution_device_working_mem_gb=0.0,
         enable_partial_loading=True,
@@ -116,12 +116,12 @@ def _record(cache: ModelCache):
 def integrated_lock(cache, fake_streaming, monkeypatch):
     """Four 8 MiB CPU layers. The cache cap leaves no room for resident weights but permits streaming."""
     cache._execution_device = torch.device("cuda:0")
-    monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 0)
-    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+    monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", lambda: 0)
+    monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
     record = _record(cache)
-    cache._execution_device_working_mem_gb = 9 / 1024
-    cache._reserve_vram_gb = 2 / 1024
-    cache._max_vram_cache_size_gb = 19 / 1024
+    cache.memory_manager._execution_device_working_mem_gb = 9 / 1024
+    cache.memory_manager._reserve_vram_gb = 2 / 1024
+    cache.memory_manager._max_vram_cache_size_gb = 19 / 1024
     monkeypatch.setattr(weight_streaming, "STREAM_BUDGET_BYTES", RESERVE)
     loaded = LoadedModelWithoutConfig(record, cache)
     yield loaded
@@ -203,9 +203,9 @@ def test_a_hold_must_fit_streaming_alongside_unmovable_required_weights(cache, f
     model.register_parameter("required", torch.nn.Parameter(torch.ones(2 * MB // 4)))
     cache.put("m", model, execution_device=torch.device("meta"))
     loaded = LoadedModelWithoutConfig(cache.get("m"), cache)
-    cache._max_vram_cache_size_gb = 15 / 1024
-    monkeypatch.setattr(cache, "_get_vram_in_use", lambda: loaded.resident_weight_bytes)
-    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+    cache.memory_manager._max_vram_cache_size_gb = 15 / 1024
+    monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", lambda: loaded.resident_weight_bytes)
+    monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
     with loaded.model_on_device():
         assert loaded.resident_weight_bytes == 10 * MB
         assert registry.wants_anything_on(loaded.compute_device)
@@ -249,7 +249,7 @@ def test_trim_of_a_fully_resident_lock_keeps_its_working_reserve(
     _, runtime = fake_streaming
     patch_integrated_cuda(monkeypatch, host_available=128 * MB)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
-    cache._max_vram_cache_size_gb = None
+    cache.memory_manager._max_vram_cache_size_gb = None
 
     def load_all(record, budget, max_bytes, *, working_mem_bytes):
         # Stand in for the CUDA destination only. The trim restores the real CPU shadow.

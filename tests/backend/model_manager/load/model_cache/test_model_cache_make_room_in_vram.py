@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice, device_has_dedicated_vram
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
@@ -45,7 +45,7 @@ def cache(mock_logger):
 class _FakeVram:
     """Simulates the execution device's physically free VRAM as the cache offloads models.
 
-    `ModelCache._get_physical_vram_available` needs a real accelerator, so the CPU-only tests below replace it with
+    `MemoryManager._get_physical_vram_available` needs a real accelerator, so the CPU-only tests below replace it with
     this bookkeeping: `available` grows by whatever `_move_model_to_ram` reports freed.
     """
 
@@ -93,10 +93,10 @@ def gpu_accounting_cache(mock_logger, monkeypatch: pytest.MonkeyPatch):
     `_FakeVram` reports freed memory immediately, as the real measurement does through the allocator's
     reserved-but-unallocated pool.
     """
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: False)
     # Device-class pin: the faked CUDA device behaves as dedicated VRAM on any host, but a test that switches the
     # execution device to a shared-memory one (MPS) must still see it as shared, as every real MPS is.
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda device: device.type in ("cuda", "xpu"))
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda device: device.type in ("cuda", "xpu"))
     cache = _make_gpu_accounting_cache(mock_logger)
     yield cache
     cache._execution_device = torch.device("cpu")
@@ -124,7 +124,7 @@ def test_offload_runs_under_the_cache_lock(gpu_accounting_cache: ModelCache):
 
     with (
         patch.object(cache, "_offload_unlocked_models", side_effect=offload),
-        patch.object(cache, "_get_physical_vram_available", return_value=0),
+        patch.object(cache.memory_manager, "_get_physical_vram_available", return_value=0),
     ):
         cache.make_room_in_vram(30 * MB)
 
@@ -141,7 +141,9 @@ def test_offloads_unlocked_models_until_the_request_is_satisfied(gpu_accounting_
     vram = _FakeVram(available=5 * MB)
 
     with (
-        patch.object(cache, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available),
+        patch.object(
+            cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
+        ),
         patch.object(cache, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
     ):
         available = cache.make_room_in_vram(30 * MB)
@@ -160,7 +162,9 @@ def test_locked_models_are_never_offloaded(gpu_accounting_cache: ModelCache):
     vram = _FakeVram(available=0)
 
     with (
-        patch.object(cache, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available),
+        patch.object(
+            cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
+        ),
         patch.object(cache, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
     ):
         available = cache.make_room_in_vram(100 * MB)
@@ -175,7 +179,9 @@ def test_no_op_when_enough_vram_is_already_free(gpu_accounting_cache: ModelCache
     vram = _FakeVram(available=50 * MB)
 
     with (
-        patch.object(cache, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available),
+        patch.object(
+            cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
+        ),
         patch.object(cache, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
     ):
         available = cache.make_room_in_vram(30 * MB)
@@ -204,7 +210,9 @@ def test_reports_the_availability_re_measured_after_the_offloads_empty_cache(gpu
         return EmptyCacheOutcome.RAN
 
     with (
-        patch.object(cache, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available),
+        patch.object(
+            cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
+        ),
         patch.object(cache, "_move_model_to_ram", side_effect=move_model_to_ram),
         patch.object(TorchDevice, "empty_cache", side_effect=empty_cache),
     ):
@@ -218,18 +226,22 @@ def test_the_cache_vram_cap_does_not_apply_to_an_out_of_cache_load(mock_logger, 
     """`max_vram_cache_size_gb` caps what the *cache* may occupy. An out-of-cache model is not subject to it, so
     the request is judged against physically free VRAM: with plenty of room on the card nothing is offloaded, and
     the (negative, here) capped budget is not what gets reported back."""
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _device: True)
     cache = _make_gpu_accounting_cache(mock_logger, max_vram_cache_size_gb=0.5)
     try:
         _put(cache, "resident", 40 * MB)
         vram = _FakeVram(available=50 * MB)
         with (
-            patch.object(cache, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available),
+            patch.object(
+                cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
+            ),
             patch.object(cache, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
-            patch.object(cache, "_get_vram_in_use", return_value=40 * MB),
+            patch.object(cache.memory_manager, "_get_vram_in_use", return_value=40 * MB),
         ):
-            assert cache._get_vram_available(None) < 0  # the capped budget: cap (0.5 GB) - working mem (1 GB) - use
+            assert (
+                cache.memory_manager._get_vram_available(None) < 0
+            )  # the capped budget: cap (0.5 GB) - working mem (1 GB) - use
             available = cache.make_room_in_vram(30 * MB)
 
         assert vram.moved == []
@@ -272,7 +284,7 @@ def test_gpu_make_room_in_vram_actually_moves_weights_off_the_device(partial: bo
 
         # The answer is the re-measured physical availability (which cannot meet a request of twice the card).
         assert available < 2 * total
-        assert available == pytest.approx(cache._get_physical_vram_available(), abs=256 * MB)
+        assert available == pytest.approx(cache.memory_manager._get_physical_vram_available(), abs=256 * MB)
         assert all(p.device.type == "cpu" for p in idle.parameters())
         assert all(p.device.type == "cuda" for p in in_use.parameters())
         # Same policy as lock(): the entry is offloaded, not evicted, so the next use re-streams weights.
@@ -308,7 +320,9 @@ class _SteppedOffload:
 
     def make_room(self, cache: ModelCache, vram_bytes_needed: int) -> int:
         with (
-            patch.object(cache, "_get_physical_vram_available", side_effect=self.get_physical_vram_available),
+            patch.object(
+                cache.memory_manager, "_get_physical_vram_available", side_effect=self.get_physical_vram_available
+            ),
             patch.object(cache, "_move_model_to_ram", side_effect=self.move_model_to_ram),
             patch.object(cache._cached_models["big"].cached_model, "cur_vram_bytes", side_effect=self.cur_vram_bytes),
         ):

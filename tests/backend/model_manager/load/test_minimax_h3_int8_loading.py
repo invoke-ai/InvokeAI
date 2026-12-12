@@ -22,7 +22,7 @@ from safetensors.torch import save_file
 
 from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3AttnProcessor
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_MiniMaxH3_Config
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import (
     MiniMaxH3CheckpointModel,
@@ -162,7 +162,7 @@ def test_pruned_single_file_admits_curve_table_cast_before_allocation(tmp_path, 
         shared_cpu_weights=None,
     )
     monkeypatch.setattr(cache, "host_admission_applies", lambda: True)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: host_bytes_needed - int(not fits))
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: host_bytes_needed - int(not fits))
 
     # Keep the actual converter and retain its returned mapping to observe the loader's in-place cast.
     converted: list[dict[str, torch.Tensor]] = []

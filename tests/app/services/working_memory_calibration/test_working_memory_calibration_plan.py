@@ -585,7 +585,7 @@ def test_a_device_that_shares_system_memory_sizes_for_the_ram_the_host_has_avail
     # Beside each case's working memory the lock still has room for the VAE, as the cache budgets it.
     for case in plan.cases:
         reservation = calibration_reservation(_sd_16gb(case.estimator, case.height, case.width, case.line[7:]))
-        assert cache._get_vram_available(reservation) >= VAE_WEIGHTS_ALLOWANCE_BYTES
+        assert cache.memory_manager._get_vram_available(reservation) >= VAE_WEIGHTS_ALLOWANCE_BYTES
 
 
 def test_the_largest_size_is_capped_at_what_generate_accepts() -> None:

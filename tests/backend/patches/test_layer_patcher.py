@@ -6,7 +6,7 @@ from typing import Callable, Iterable
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -731,7 +731,7 @@ def test_sidecar_transfer_holds_integrated_admission_after_the_model_read_lock(m
         with cuda_device_allocation_lock(torch.device("cuda:0")):
             admission_acquired.set()
 
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
     patcher = threading.Thread(target=apply_patch)
     allocator = threading.Thread(target=allocate)
     try:
@@ -884,7 +884,7 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(monkeypatch
 
     # The restore gate reads layer_patcher's own import and the allocation lock reads the cache
     # module's: pin both to the integrated configuration this test exercises.
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: True)
     patcher = threading.Thread(target=apply_patch)
     mover = threading.Thread(target=move_cached_model)
@@ -921,7 +921,7 @@ def test_sidecar_restoration_error_releases_locks_and_cache_pin(monkeypatch):
     patch = ModelPatchRaw(
         {"linear_layer_1": LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)}
     )
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
 
     real_restore = LayerPatcher.restore_tensors
 
@@ -993,7 +993,7 @@ def test_restoration_waits_on_model_construction_only_on_integrated_cuda(monkeyp
             assert release_write.wait(timeout=5), "construction was not released"
 
     monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     patcher = threading.Thread(target=apply_patch)
     constructor = threading.Thread(target=construct_model)
     try:

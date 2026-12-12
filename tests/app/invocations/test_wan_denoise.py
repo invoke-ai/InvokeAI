@@ -349,10 +349,10 @@ class TestWanDenoiseShapes:
             reserve_vram_gb=1,
         )
         monkeypatch.setattr(
-            "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda", lambda _: True
+            "invokeai.backend.model_manager.load.model_cache.memory_manager.device_is_integrated_cuda", lambda _: True
         )
         monkeypatch.setattr(TorchDevice, "integrated_cuda_memory_limits", lambda _, **kwargs: (host_free, sys.maxsize))
-        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+        monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
 
         forward_estimate = MagicMock(reservation_bytes=3 * gib)
         monkeypatch.setattr(
@@ -368,7 +368,7 @@ class TestWanDenoiseShapes:
         trim = MagicMock(return_value=0)
         monkeypatch.setattr(loaded, "hold_resident_bytes", trim)
         monkeypatch.setattr(loaded, "unload_from_vram", lambda _: None)
-        monkeypatch.setattr(cache, "_get_vram_in_use", lambda: cached_model.cur_vram_bytes())
+        monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", lambda: cached_model.cur_vram_bytes())
 
         loras_loaded = False
 
@@ -406,7 +406,7 @@ class TestWanDenoiseShapes:
                 # 32 GiB remain after the cold loads. A 12 GiB cap bounds that budget, and 1 GiB is reserved.
                 reserve = (9 if cap_gib else 29) * gib
                 on_device.assert_called_with(working_mem_bytes=reserve)
-                assert cache._get_vram_available(reserve) == 2 * gib
+                assert cache.memory_manager._get_vram_available(reserve) == 2 * gib
                 swapper.get(_ExpertSwapper.LOW)
                 if low_headroom_gib == 2:
                     # 1 GiB remains after the loads. The lock must still make room for the 3 GiB forward.
@@ -415,7 +415,7 @@ class TestWanDenoiseShapes:
                     # The warm expert needs just 1 GiB more to reach 2 GiB; it already counts against the cap.
                     reserve = (9 if cap_gib else 8) * gib
                     on_device.assert_called_with(working_mem_bytes=reserve)
-                    assert cache._get_vram_available(reserve) == gib
+                    assert cache.memory_manager._get_vram_available(reserve) == gib
                 assert trim.call_count == 2
         finally:
             swapper.close()

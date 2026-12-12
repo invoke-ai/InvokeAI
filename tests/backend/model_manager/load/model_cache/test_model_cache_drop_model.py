@@ -179,7 +179,7 @@ def test_make_room_returns_clear_result_and_updates_current_cache_usage(cache: M
         cache.lock(record, None)
         cache.unlock(record)
     cache.stats = CacheStats()
-    before_bytes = cache._get_ram_in_use()
+    before_bytes = cache.memory_manager._get_ram_in_use()
 
     result = cache.make_room(1000 * 2**30)
 

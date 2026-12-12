@@ -23,7 +23,7 @@ import torch
 
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     HostMemoryAdmissionError,
@@ -256,12 +256,12 @@ class CacheOnFakeDevice:
         # Calibration locks use the fake cache's explicit lock path below; keep their pre-lock whole-cache sweep out
         # of these tests so the existing window baselines remain about the scripted fake allocations.
         self.cache.offload_unlocked_models_from_vram = lambda keep_cache_keys=(): 0  # type: ignore[method-assign]
-        self.cache._get_vram_available = lambda working_mem_bytes, honor_cap=True: 8 * GIB  # type: ignore[method-assign]
+        self.cache.memory_manager._get_vram_available = lambda working_mem_bytes, honor_cap=True: 8 * GIB  # type: ignore[method-assign]
         self.cache._release_allocator_blocks_for_reserve = (
             lambda working_mem_bytes, ledger=None, force=False: False  # type: ignore[method-assign]
         )
         self.cache.lock = self._lock  # type: ignore[method-assign]
-        self.cache._get_vram_in_use = lambda: device.allocated  # type: ignore[method-assign]
+        self.cache.memory_manager._get_vram_in_use = lambda: device.allocated  # type: ignore[method-assign]
         self.offloads: dict[str, list[str]] = {}
         self._on_device: dict[str, weakref.finalize] = {}
 
@@ -343,8 +343,8 @@ def device(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDevice]:
 def model_cache(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> Iterator[CacheOnFakeDevice]:
     # The cache's drops and offloads run a full `gc.collect()`; frozen, the worker's earlier heap is not walked.
     gc.freeze()
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: False)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     # The fake CUDA cache must not reach the real allocator backend either: offload policy probes it, and CPU-only
     # torch builds (macOS, Windows CPU CI) have no such symbol at all. Scripted native, as in the model-cache
@@ -655,7 +655,7 @@ def test_fake_cache_does_not_query_cuda_topology_or_allocator(
     monkeypatch.setattr(torch.cuda, "current_device", forbidden)
     monkeypatch.setattr(torch.cuda, "get_device_properties", forbidden)
     monkeypatch.setattr(devices, "device_is_integrated", lambda _: False)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _: False)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _: False)
     empty_cache_calls: list[int] = []
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: empty_cache_calls.append(1))
 

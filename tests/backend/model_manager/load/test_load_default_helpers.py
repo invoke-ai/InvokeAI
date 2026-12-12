@@ -14,6 +14,7 @@ from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_FLUX_Config
 from invokeai.backend.model_manager.load.load_default import put_in_eval_mode, resolve_submodel_path
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.model_cache import CacheClearResult
 from invokeai.backend.model_manager.taxonomy import FluxVariantType, ModelFormat, ModelType, SubModelType
@@ -403,7 +404,7 @@ def test_cpu_path_load_succeeds_when_host_headroom_is_low(tmp_path: Path, monkey
     )
     cache._logger.logger.getEffectiveLevel.return_value = 20
     host_available = MagicMock(return_value=0)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", host_available)
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device("cpu")
@@ -476,8 +477,8 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
     cache._execution_device = torch.device("cuda:0")
     cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
     host_available = MagicMock(return_value=2 * gib)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", host_available)
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device("cuda:0")
@@ -554,8 +555,8 @@ def _byte_level_cold_loader(
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
     cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: headroom_bytes)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: headroom_bytes)
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device("cuda:0")
@@ -684,8 +685,8 @@ def test_cold_load_estimates_host_bytes_only_where_host_admission_applies(
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
     host_available = MagicMock(return_value=2 * gib)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", host_available)
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device("cuda:0")

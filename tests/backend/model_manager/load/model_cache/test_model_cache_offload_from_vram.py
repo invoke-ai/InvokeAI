@@ -13,7 +13,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCac
 from invokeai.backend.util.devices import EmptyCacheOutcome
 
 MB = 2**20
-MODULE = "invokeai.backend.model_manager.load.model_cache.model_cache"
+MODULE = "invokeai.backend.model_manager.load.model_cache.memory_manager"
 
 
 @pytest.fixture

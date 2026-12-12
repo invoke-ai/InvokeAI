@@ -23,7 +23,7 @@ def test_make_room_in_vram_delegates_to_the_threads_ram_cache():
 
 def test_make_room_retains_weights_during_concurrent_construction(offload_race, monkeypatch):
     def offload(cache):
-        monkeypatch.setattr(cache, "_get_physical_vram_available", lambda *_: 0)
+        monkeypatch.setattr(cache.memory_manager, "_get_physical_vram_available", lambda *_: 0)
         services = SimpleNamespace(model_manager=SimpleNamespace(load=SimpleNamespace(ram_cache=cache)))
         return ModelsInterface(services=services, data=None, util=None).make_room_in_vram(16)
 

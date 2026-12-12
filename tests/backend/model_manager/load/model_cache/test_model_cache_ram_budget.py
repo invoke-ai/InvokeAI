@@ -15,13 +15,14 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 import torch
 
-from invokeai.app.services.model_manager.model_manager_default import _calc_global_ram_budget_bytes
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_policy import calc_global_ram_budget
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     GB,
     MIN_RAM_CACHE_BYTES,
@@ -168,7 +169,7 @@ def test_nonmatching_admission_reserves_full_size(mock_logger, case):
 
 def test_partial_loading_matching_admission_keeps_peer(mock_logger, monkeypatch):
     # Exercise the partial wrapper without selecting an accelerator.
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _: True)
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _: True)
     store = SharedCpuWeightsStore()
     budget = RamBudget(max_bytes=356, shared_store=store)
     source = _make_cache(store, budget, mock_logger, partial=True)
@@ -2232,9 +2233,13 @@ def test_dropped_cache_releases_shared_weights_on_collection(mock_logger):
     assert store.refcount("m") == 1
     assert budget.total_in_use() == S
 
+    # Holding the per-device policy must not strand the cache or its weights.
+    memory = cache.memory_manager
     cache_ref = weakref.ref(cache)
     del cache
     assert _collect_until(lambda: cache_ref() is None)
+    with pytest.raises(ReferenceError):
+        memory._get_ram_in_use()
     assert store.refcount("m") == 0
     assert store.total_bytes_in_use() == 0
     assert budget.total_in_use() == 0
@@ -2541,7 +2546,7 @@ def test_get_vram_in_use_queries_this_caches_execution_device(mock_logger):
             logger=mock_logger,
         )
         try:
-            assert cache._get_vram_in_use() == 42
+            assert cache.memory_manager._get_vram_in_use() == 42
             mock_alloc.assert_called_with(torch.device("cuda:1"))
         finally:
             cache.shutdown()
@@ -2563,8 +2568,8 @@ def test_max_vram_cache_reserves_per_operation_working_memory(mock_logger):
         logger=mock_logger,
     )
     try:
-        with patch.object(cache, "_get_vram_in_use", return_value=2 * GB):
-            assert cache._get_vram_available(working_mem_bytes=5 * GB) == 9 * GB
+        with patch.object(cache.memory_manager, "_get_vram_in_use", return_value=2 * GB):
+            assert cache.memory_manager._get_vram_available(working_mem_bytes=5 * GB) == 9 * GB
     finally:
         cache.shutdown()
 
@@ -2618,7 +2623,7 @@ def _mock_total_ram(total_bytes: int):
     vm = MagicMock()
     vm.total = total_bytes
     return patch(
-        "invokeai.backend.model_manager.load.model_cache.model_cache.psutil.virtual_memory",
+        "invokeai.backend.model_manager.load.model_cache.memory_manager.psutil.virtual_memory",
         return_value=vm,
     )
 
@@ -2658,20 +2663,20 @@ def test_integrated_only_global_budget_does_not_sum_shared_pools():
         MagicMock(execution_device="cuda:1", local_ram_cache_size_bytes=7 * GB),
     ]
     with patch(
-        "invokeai.app.services.model_manager.model_manager_default.device_is_integrated_cuda", return_value=True
+        "invokeai.backend.model_manager.load.model_cache.memory_policy.device_is_integrated_cuda", return_value=True
     ):
-        assert _calc_global_ram_budget_bytes(caches, None, 46 * GB) == 7 * GB
+        assert calc_global_ram_budget(caches, None, 46 * GB).max_bytes == 7 * GB
 
 
 def test_global_budget_keeps_explicit_cap_and_mixed_devices_conservative():
     integrated = MagicMock(execution_device="cuda:0", local_ram_cache_size_bytes=7 * GB)
     dedicated = MagicMock(execution_device="cuda:1", local_ram_cache_size_bytes=20 * GB)
     with patch(
-        "invokeai.app.services.model_manager.model_manager_default.device_is_integrated_cuda",
+        "invokeai.backend.model_manager.load.model_cache.memory_policy.device_is_integrated_cuda",
         side_effect=lambda device: device == "cuda:0",
     ):
-        assert _calc_global_ram_budget_bytes([integrated, dedicated], None, 10 * GB) == 10 * GB
-        assert _calc_global_ram_budget_bytes([integrated, dedicated], 5.0, 10 * GB) == 5 * GB
+        assert calc_global_ram_budget([integrated, dedicated], None, 10 * GB).max_bytes == 10 * GB
+        assert calc_global_ram_budget([integrated, dedicated], 5.0, 10 * GB).max_bytes == 5 * GB
 
 
 def test_cache_stats_reflect_shared_global_budget(mock_logger):
