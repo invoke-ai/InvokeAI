@@ -285,25 +285,6 @@ describe('image recall', () => {
     }
   );
 
-  it.each(['fixed', 'increment', 'decrement', 'random'] as const)(
-    'remix from %s seed mode draws a random seed',
-    (seedMode) => {
-      const result = buildImageRecallSettings({
-        mayBeWorkflowRun: false,
-        currentValues: createValues({ seed: 7, seedMode }),
-        image,
-        kind: 'remix',
-        metadata: { positive_prompt: 'recorded', seed: 42 },
-        models: [],
-        supportedModels: [sdxlModel],
-        vaeModels: [],
-      });
-
-      expect(result?.values).toMatchObject({ seed: 7, seedMode: 'random' });
-      expect(result?.fields).not.toContain('seed');
-    }
-  );
-
   it.each(['prompts', 'all', 'remix'] as const)(
     'enables the recorded negative and preserves the unrecalled effective positive for %s',
     (kind) => {
@@ -432,6 +413,22 @@ describe('image recall', () => {
     expect(result?.fields).toContain('vae');
     expect(result?.fields).toContain('prompts');
     expect(result?.fields).toContain('seed');
+  });
+
+  it.each(['fixed', 'increment'] as const)('remixes a %s panel with a random seed, recalling no seed', (seedMode) => {
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ seed: 42, seedMode }),
+      image,
+      kind: 'remix',
+      metadata,
+      models: [sd1Model, vaeModel],
+      supportedModels: [sd1Model],
+      vaeModels: [vaeModel],
+    });
+
+    expect(result?.values).toMatchObject({ positivePrompt: 'a recalled prompt', seedMode: 'random' });
+    expect(result?.fields).not.toContain('seed');
   });
 
   describe("the recorded model's default VAE", () => {

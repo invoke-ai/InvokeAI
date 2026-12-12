@@ -132,7 +132,7 @@ export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promis
       imageName: uploaded.imageName,
       input: options.input,
       output: options.output,
-      seeds: planWorkflowSeeds(options.document, options.templatesSnapshot.templates),
+      seeds: planWorkflowSeeds(options.document, options.templatesSnapshot.templates, { hasAutoBoard: false }),
       templatesSnapshot: options.templatesSnapshot,
     });
     canceled = stopped(signal, exported.guard, deps.isGuardCurrent);
