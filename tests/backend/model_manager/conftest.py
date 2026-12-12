@@ -56,7 +56,6 @@ def stable_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
     device selection, like every other headroom fixture.
     """
     from invokeai.backend.model_manager.load.model_cache import memory_manager
-    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
     from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import (
         weight_streaming as weight_streaming_module,
     )
@@ -68,4 +67,4 @@ def stable_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
     def memory_limits(device, *, after_pending_pins=None):
         return (healthy if after_pending_pins is None else after_pending_pins(lambda: healthy)), healthy
 
-    monkeypatch.setattr(model_cache_module.TorchDevice, "integrated_cuda_memory_limits", staticmethod(memory_limits))
+    monkeypatch.setattr(memory_manager.TorchDevice, "integrated_cuda_memory_limits", staticmethod(memory_limits))

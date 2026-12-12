@@ -123,7 +123,7 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache.put("idle", torch.nn.Linear(1, 1))
     cache._execution_device = torch.device(device)
-    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    cache.memory_manager._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
     # Hermetic ceiling: on a worker that ran real-CUDA tests first, allocator blocks make the request
     # plausibly satisfiable by eviction (by design) and the up-front refusal would not fire.
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda _device: 0)
@@ -188,7 +188,7 @@ def _integrated_path_load(monkeypatch: pytest.MonkeyPatch, headroom_bytes: int):
     )
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
-    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    cache.memory_manager._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
     monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: headroom_bytes)
     return cache, ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)

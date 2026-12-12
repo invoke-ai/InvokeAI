@@ -6,7 +6,6 @@ Later passes can use whatever headroom the pool reports after the preceding move
 """
 
 import logging
-import sys
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
@@ -19,6 +18,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
     CachedModelWithPartialLoad,
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import MB, ModelCache
+from invokeai.backend.util import devices
 from tests.backend.model_manager.conftest import patch_integrated_cuda
 
 
@@ -30,10 +30,10 @@ def mock_logger():
 
 
 @contextmanager
-def _integrated_cuda():
+def _integrated_cuda(platform: str = "linux"):
     """Scope the shared integrated-CUDA patches to the test body."""
     with pytest.MonkeyPatch.context() as monkeypatch:
-        patch_integrated_cuda(monkeypatch)
+        patch_integrated_cuda(monkeypatch, platform=platform)
         yield
 
 
@@ -105,7 +105,7 @@ def test_integrated_cuda_lock_of_a_no_ram_copy_entry_never_oversells_the_shared_
                 return landed, False
 
             cache._move_model_to_vram = MagicMock(side_effect=mapped_move)  # type: ignore[method-assign]
-            cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
+            cache.memory_manager._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
             assert cache.lock(entry, None)
 
@@ -126,8 +126,7 @@ def test_integrated_cuda_lock_asks_for_the_full_move_and_evicts_an_idle_neighbou
     The neighbour is an ordinary unowned, unlocked admission (its first-use grace retired) with its
     weights resident; the move itself stands in for the driver-less device.
     """
-    monkeypatch.setattr(memory_manager.sys, "platform", platform)
-    with _integrated_cuda():
+    with _integrated_cuda(platform):
         neighbour = _linear(1024)  # ~4.2MB resident in the pool already
         model = torch.nn.Sequential(
             _linear(1024),  # ~4.2MB, the largest single module
@@ -144,15 +143,19 @@ def test_integrated_cuda_lock_asks_for_the_full_move_and_evicts_an_idle_neighbou
 
             cache.put("m", model)
 
-            # Free covers the largest in-flight module but not the whole move: only the uncredited,
-            # full-size ask finds a shortfall here and reaches the eviction. Both platforms' offload
-            # measurements read this host/device pair.
-            cache.memory_manager._integrated_cuda_budget_limits = MagicMock(return_value=(int(4.5 * MB), sys.maxsize))  # type: ignore[method-assign]
+            # Only the Linux host or the Windows CUDA pool is tight. Sampling the other
+            # platform's limit would leave the neighbour resident.
+            tight = int(4.5 * MB)
+            host, cuda = (tight, 8 * MB) if platform == "linux" else (8 * MB, tight)
+            monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: host)
+            monkeypatch.setattr(devices, "_windows_commit_available", lambda: 8 * MB)
+            monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
             cache._move_model_to_vram = MagicMock(return_value=(0, False))  # type: ignore[method-assign]
-            cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
+            cache.memory_manager._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
             entry = cache._cached_models["m"]
-            assert cache.lock(entry, None)
+            with patch.object(devices.TorchDevice, "cuda_mem_get_info", return_value=(cuda, 8 * MB)):
+                assert cache.lock(entry, None)
 
             assert "n" not in cache._cached_models, "the full-size eviction ask left the idle neighbour resident"
             assert "m" in cache._cached_models

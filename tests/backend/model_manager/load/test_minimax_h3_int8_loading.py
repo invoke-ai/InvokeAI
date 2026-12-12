@@ -161,7 +161,7 @@ def test_pruned_single_file_admits_curve_table_cast_before_allocation(tmp_path, 
         logger=logging.getLogger(__name__),
         shared_cpu_weights=None,
     )
-    monkeypatch.setattr(cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
     monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: host_bytes_needed - int(not fits))
 
     # Keep the actual converter and retain its returned mapping to observe the loader's in-place cast.

@@ -457,7 +457,9 @@ def test_make_room_separates_cache_capacity_from_additional_host_bytes(monkeypat
     cache = _make_cache()
     try:
         _assume_integrated_cuda(cache, monkeypatch)
-        monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: False)
+        monkeypatch.setattr(
+            cache.memory_manager, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: False
+        )
         cache.memory_manager.local_ram_cache_size_bytes = 4 * GB
         monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: 2 * GB)
 
@@ -477,7 +479,7 @@ def test_make_room_accounts_for_pending_weight_pin_reservation(fake_streaming, m
     registry, _ = fake_streaming
     cache = _make_cache()
     _assume_integrated_cuda(cache, monkeypatch)
-    monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cache.memory_manager, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: None)
     storage = torch.empty(1 * 2**20, dtype=torch.uint8).untyped_storage()
     entered, proceed = threading.Event(), threading.Event()
     monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
@@ -510,7 +512,7 @@ def test_make_room_samples_host_headroom_atomically_with_pin_reservation(
     registry, _ = fake_streaming
     cache = _make_cache()
     _assume_integrated_cuda(cache, monkeypatch)
-    monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cache.memory_manager, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: None)
     storage = torch.empty(1 * 2**20, dtype=torch.uint8).untyped_storage()
     fault_entered, fault_proceed, update_done = threading.Event(), threading.Event(), threading.Event()
     monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
@@ -625,7 +627,9 @@ def test_make_room_refuses_when_locked_models_leave_host_headroom_short(
         cache.put("live", DummyModule())
         record = cache.get("live")
         record.lock()
-        monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: False)
+        monkeypatch.setattr(
+            cache.memory_manager, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: False
+        )
         monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: 12 * GB)
 
         result = cache.make_room(25 * GB)
@@ -795,9 +799,9 @@ def test_make_room_does_not_credit_integrated_cuda_eviction_when_host_sample_sta
         monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _device: False)
         monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: 12 * GB)
         monkeypatch.setattr(
-            model_cache_module.TorchDevice,
+            memory_manager.TorchDevice,
             "empty_cache",
-            lambda: model_cache_module.EmptyCacheOutcome.DEFERRED,
+            lambda: memory_manager.EmptyCacheOutcome.DEFERRED,
         )
 
         result = cache.make_room(25 * GB)

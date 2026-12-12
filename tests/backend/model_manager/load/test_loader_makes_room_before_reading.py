@@ -175,7 +175,7 @@ def cold_loader(monkeypatch, tmp_path):
         logger=logger,
         shared_cpu_weights=None,
     )
-    monkeypatch.setattr(cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
     config = InvokeAIAppConfig(use_memory_db=True, models_dir=tmp_path)
 
     def build(loader_cls, headroom):

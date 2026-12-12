@@ -123,7 +123,7 @@ def test_offload_runs_under_the_cache_lock(gpu_accounting_cache: ModelCache):
         return 0
 
     with (
-        patch.object(cache, "_offload_unlocked_models", side_effect=offload),
+        patch.object(cache.memory_manager, "_offload_unlocked_models", side_effect=offload),
         patch.object(cache.memory_manager, "_get_physical_vram_available", return_value=0),
     ):
         cache.make_room_in_vram(30 * MB)
@@ -144,7 +144,7 @@ def test_offloads_unlocked_models_until_the_request_is_satisfied(gpu_accounting_
         patch.object(
             cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
         ),
-        patch.object(cache, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
+        patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
     ):
         available = cache.make_room_in_vram(30 * MB)
 
@@ -165,7 +165,7 @@ def test_locked_models_are_never_offloaded(gpu_accounting_cache: ModelCache):
         patch.object(
             cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
         ),
-        patch.object(cache, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
+        patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
     ):
         available = cache.make_room_in_vram(100 * MB)
 
@@ -182,7 +182,7 @@ def test_no_op_when_enough_vram_is_already_free(gpu_accounting_cache: ModelCache
         patch.object(
             cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
         ),
-        patch.object(cache, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
+        patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
     ):
         available = cache.make_room_in_vram(30 * MB)
 
@@ -213,7 +213,7 @@ def test_reports_the_availability_re_measured_after_the_offloads_empty_cache(gpu
         patch.object(
             cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
         ),
-        patch.object(cache, "_move_model_to_ram", side_effect=move_model_to_ram),
+        patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=move_model_to_ram),
         patch.object(TorchDevice, "empty_cache", side_effect=empty_cache),
     ):
         available = cache.make_room_in_vram(10 * MB)
@@ -236,7 +236,7 @@ def test_the_cache_vram_cap_does_not_apply_to_an_out_of_cache_load(mock_logger, 
             patch.object(
                 cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
             ),
-            patch.object(cache, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
+            patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
             patch.object(cache.memory_manager, "_get_vram_in_use", return_value=40 * MB),
         ):
             assert (
@@ -323,7 +323,7 @@ class _SteppedOffload:
             patch.object(
                 cache.memory_manager, "_get_physical_vram_available", side_effect=self.get_physical_vram_available
             ),
-            patch.object(cache, "_move_model_to_ram", side_effect=self.move_model_to_ram),
+            patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=self.move_model_to_ram),
             patch.object(cache._cached_models["big"].cached_model, "cur_vram_bytes", side_effect=self.cur_vram_bytes),
         ):
             return cache.make_room_in_vram(vram_bytes_needed)

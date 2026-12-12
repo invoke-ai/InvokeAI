@@ -350,7 +350,7 @@ def test_matching_loader_pins_canonical_until_admission(adoption_pair, monkeypat
             evict_last_peer()
             raise RuntimeError("cache reservation failed")
 
-        monkeypatch.setattr(dest._ram_cache, "_make_room_internal", fail_reservation)
+        monkeypatch.setattr(dest._ram_cache.memory_manager, "make_room", fail_reservation)
         with pytest.raises(RuntimeError, match="cache reservation failed"):
             dest._load_and_cache(config)
         with pytest.raises(IndexError):

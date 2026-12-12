@@ -3655,13 +3655,13 @@ def test_cached_model_keys_returns_without_waiting_for_reconcile_work(mock_logge
         budget.add_non_shared(S)
         cache_b._budget_reconcile_pending.set()
 
-        real_collect = model_cache_module.gc.collect
+        real_collect = memory_manager.gc.collect
 
         def blocking_collect(*args, **kwargs):
             assert release_gc.wait(timeout=10)
             return real_collect(*args, **kwargs)
 
-        monkeypatch.setattr(model_cache_module.gc, "collect", blocking_collect)
+        monkeypatch.setattr(memory_manager.gc, "collect", blocking_collect)
 
         result = []
         lookup = threading.Thread(target=lambda: result.append(cache_b.cached_model_keys()))

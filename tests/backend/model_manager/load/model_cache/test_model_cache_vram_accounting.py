@@ -200,7 +200,7 @@ def test_integrated_cuda_reserve_decision_uses_host_headroom(monkeypatch: pytest
         monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
         monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, force=False: calls.append(force)))
 
-        cache._release_allocator_blocks_for_reserve(9 * GB)
+        cache.memory_manager._release_allocator_blocks_for_reserve(9 * GB)
         assert calls == []
     finally:
         cache._execution_device = torch.device("cpu")
@@ -491,7 +491,7 @@ def test_offloading_under_expandable_segments_stops_once_enough_is_free(
     monkeypatch.setattr(backend, "memory_allocated", lambda d: device["allocated"])
     monkeypatch.setattr(backend, "memory_reserved", lambda d: device["allocated"] + device["unmappable"])
     monkeypatch.setattr(TorchDevice, "empty_cache", empty_cache)
-    monkeypatch.setattr(cache, "_move_model_to_ram", MagicMock(side_effect=move_to_ram))
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_ram", MagicMock(side_effect=move_to_ram))
     for key in "ABC":
         entry = MagicMock(key=key, is_locked=False)
         entry.cached_model.total_bytes.return_value = 4 * GB
@@ -499,7 +499,7 @@ def test_offloading_under_expandable_segments_stops_once_enough_is_free(
 
     # 2 GB needed + 1 GB working memory: one 4 GB model is enough. Every move returns 4 GB and the
     # total freed is their sum, so the total pins that exactly one entry was unloaded.
-    assert cache._offload_unlocked_models(2 * GB) == 4 * GB
+    assert cache.memory_manager._offload_unlocked_models(2 * GB) == 4 * GB
 
 
 class TestReserveRelease:
@@ -540,7 +540,7 @@ class TestReserveRelease:
         monkeypatch.setattr(
             TorchDevice, "empty_cache", classmethod(lambda cls, force=False: calls.append(force) or True)
         )
-        cache._release_allocator_blocks_for_reserve(None if working_mb is None else working_mb * MB)
+        cache.memory_manager._release_allocator_blocks_for_reserve(None if working_mb is None else working_mb * MB)
         return calls
 
     def test_a_short_reserve_with_releasable_blocks_is_released_past_a_busy_peer(self, monkeypatch):
@@ -582,7 +582,7 @@ class TestReserveRelease:
             TorchDevice, "empty_cache", classmethod(lambda cls, force=False: calls.append(force) or True)
         )
 
-        cache._release_allocator_blocks_for_reserve(4 * GB)
+        cache.memory_manager._release_allocator_blocks_for_reserve(4 * GB)
 
         assert calls == [True]
 
@@ -720,7 +720,7 @@ def _resident_models(
             pool.fragmented += freed
         return freed
 
-    monkeypatch.setattr(cache, "_move_model_to_ram", move_to_ram)
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_ram", move_to_ram)
     cache._cached_models.update(models)  # type: ignore[arg-type]
     return models
 
@@ -756,7 +756,9 @@ def test_a_release_logs_what_the_driver_got_back_and_offloads_weights_when_the_p
     models = _resident_models(monkeypatch, cache, pool, {"idle": 4 * GB})
 
     with caplog.at_level(logging.DEBUG, logger="pool_release"):
-        cache._release_allocator_blocks_for_reserve(5 * GB)  # 2 GB driver-free; 10 GB of the pool's gap look free
+        cache.memory_manager._release_allocator_blocks_for_reserve(
+            5 * GB
+        )  # 2 GB driver-free; 10 GB of the pool's gap look free
 
     # 3 GB driver-free after the trim, 2 GB short of the reserve: the unlocked weights go back to the driver.
     assert models["idle"].on_device == 0
@@ -771,7 +773,7 @@ def test_the_offload_after_a_release_measures_the_driver_not_the_cache_cap(monke
     cache = _pool_cache(max_vram_cache_size_gb=20.0)  # the capped budget: 20 - 5 working - 12 in use, with room left
     models = _resident_models(monkeypatch, cache, pool, {"idle": 4 * GB})
 
-    cache._release_allocator_blocks_for_reserve(5 * GB)
+    cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
 
     assert models["idle"].on_device == 0
     assert pool.driver_free == 7 * GB
@@ -819,7 +821,7 @@ def test_on_windows_the_reserve_release_of_an_async_pool_runs_at_most_one_trim_p
     cache = _pool_cache()
     resident = _resident_models(monkeypatch, cache, pool, models)
 
-    cache._release_allocator_blocks_for_reserve(5 * GB)
+    cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
 
     assert [model.on_device for model in resident.values()] == on_device_after
     assert pool.driver_free == driver_free_after
@@ -843,7 +845,7 @@ def test_on_windows_a_reserve_trim_the_backend_refuses_raises(monkeypatch: pytes
     _resident_models(monkeypatch, cache, pool, {"idle": 4 * GB})
 
     with pytest.raises(torch.OutOfMemoryError, match="while trimming the pool"):
-        cache._release_allocator_blocks_for_reserve(5 * GB)
+        cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
 
     assert pool.trims[-1] is True
 
@@ -863,9 +865,9 @@ def test_a_reserve_release_the_backend_refuses_offloads_nothing_and_raises_on_wi
 
     if platform == "win32":
         with pytest.raises(torch.OutOfMemoryError, match="while trimming the pool"):
-            cache._release_allocator_blocks_for_reserve(5 * GB)
+            cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
     else:
-        cache._release_allocator_blocks_for_reserve(5 * GB)
+        cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
 
     assert models["idle"].on_device == 4 * GB
     assert pool.trims == ([False, True] if platform == "win32" else [False])
@@ -883,17 +885,17 @@ def test_on_windows_a_reserve_still_short_after_refused_offload_trims_ends_in_th
     )
     cache = _pool_cache()
     _resident_models(monkeypatch, cache, pool, {"idle": 4 * GB})
-    move_to_ram = cache._move_model_to_ram
+    move_to_ram = cache.memory_manager._move_model_to_ram
 
     def peer_idles_and_the_context_breaks(*args, **kwargs):
         GENERATION_DEVICE_POOL._device_locks["cuda:1"].release()
         pool.refuse = True
         return move_to_ram(*args, **kwargs)
 
-    monkeypatch.setattr(cache, "_move_model_to_ram", peer_idles_and_the_context_breaks)
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_ram", peer_idles_and_the_context_breaks)
 
     with pytest.raises(torch.OutOfMemoryError, match="while trimming the pool"):
-        cache._release_allocator_blocks_for_reserve(5 * GB)
+        cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
 
     assert pool.trims == [False, False, True]
 
@@ -912,7 +914,9 @@ def test_on_windows_the_reserve_release_forces_its_own_trim_after_the_lock_spent
     cache = _pool_cache()
     resident = _resident_models(monkeypatch, cache, pool, models)
 
-    cache._release_allocator_blocks_for_reserve(5 * GB, model_cache_module.OffloadLedger(peer_trim_left=False))
+    cache.memory_manager._release_allocator_blocks_for_reserve(
+        5 * GB, model_cache_module.OffloadLedger(peer_trim_left=False)
+    )
 
     assert pool.trims.count(True) == 1
     assert pool.driver_free >= 5 * GB or not models
@@ -937,7 +941,7 @@ def test_on_windows_a_reserve_trim_the_backend_refuses_raises_for_a_lock_whose_l
     _resident_models(monkeypatch, cache, pool, {"idle": 4 * GB})
 
     with pytest.raises(torch.OutOfMemoryError, match="while trimming the pool"):
-        cache._release_allocator_blocks_for_reserve(5 * GB, model_cache_module.OffloadLedger())
+        cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB, model_cache_module.OffloadLedger())
 
 
 @pytest.mark.parametrize("models", [{"idle": 4 * GB}, {}], ids=["weights-to-offload", "nothing-to-offload"])
@@ -958,7 +962,7 @@ def test_on_windows_a_reserve_short_by_a_sliver_after_a_deferred_trim_is_left_al
     cache = _pool_cache()
     resident = _resident_models(monkeypatch, cache, pool, models)
 
-    cache._release_allocator_blocks_for_reserve(5 * GB)
+    cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
 
     assert pool.trims == [False]
     assert [model.on_device for model in resident.values()] == list(models.values())
@@ -977,7 +981,7 @@ def test_off_windows_a_release_deferred_by_a_busy_peer_changes_nothing(monkeypat
     cache = _pool_cache()
     models = _resident_models(monkeypatch, cache, pool, {"idle": 4 * GB})
 
-    cache._release_allocator_blocks_for_reserve(5 * GB)
+    cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
 
     assert pool.trims == [False]
     assert models["idle"].on_device == 4 * GB
@@ -988,7 +992,7 @@ def test_a_native_allocator_that_is_still_short_after_the_trim_offloads_nothing(
     cache = _pool_cache()
     models = _resident_models(monkeypatch, cache, pool, {"idle": 4 * GB})
 
-    cache._release_allocator_blocks_for_reserve(5 * GB)
+    cache.memory_manager._release_allocator_blocks_for_reserve(5 * GB)
 
     assert pool.driver_free == 4 * GB
     assert models["idle"].on_device == 4 * GB
@@ -1003,7 +1007,7 @@ def test_a_trim_deferred_by_a_busy_peer_credits_the_offloaded_weights_once(monke
     models = _resident_models(monkeypatch, cache, pool, {"a": 4 * GB, "b": 4 * GB, "c": 4 * GB})
     assert cache.memory_manager._get_vram_available(None) == 1 * GB
 
-    cache._offload_unlocked_models(7 * GB)
+    cache.memory_manager._offload_unlocked_models(7 * GB)
 
     assert [m.on_device for m in models.values()] == [0, 0, 4 * GB]
 
@@ -1015,7 +1019,7 @@ def test_a_trim_after_each_offload_shows_what_the_driver_got_back(monkeypatch: p
     cache = _pool_cache()
     models = _resident_models(monkeypatch, cache, pool, {"a": 4 * GB, "b": 5 * GB}, fragmenting={"a"})
 
-    cache._offload_unlocked_models(14 * GB)  # 11 GB available
+    cache.memory_manager._offload_unlocked_models(14 * GB)  # 11 GB available
 
     assert [m.on_device for m in models.values()] == [0, 0]
     assert pool.trims == [False, False]
@@ -1041,7 +1045,7 @@ def test_the_pool_is_trimmed_once_before_a_model_is_offloaded_for_a_shortfall_it
     models = _resident_models(monkeypatch, cache, pool, {"a": 2 * GB, "b": 4 * GB})
     required = cache.memory_manager._get_vram_available(None) + 5 * GB
 
-    cache._offload_unlocked_models(required)
+    cache.memory_manager._offload_unlocked_models(required)
 
     assert {key: model.on_device for key, model in models.items()} == on_device_after
     assert pool.trims == trims
@@ -1054,7 +1058,7 @@ def test_the_pool_is_not_trimmed_before_an_offload_for_fewer_unused_bytes_than_t
     pool = _Pool(monkeypatch, backend="cudaMallocAsync", reserved=12 * GB + unused, allocated=12 * GB, fragmented=0)
     cache = _pool_cache()
 
-    cache._offload_unlocked_models(cache.memory_manager._get_vram_available(None) + GB)
+    cache.memory_manager._offload_unlocked_models(cache.memory_manager._get_vram_available(None) + GB)
 
     assert pool.trims == trims
 
@@ -1098,7 +1102,7 @@ def test_the_one_trim_past_a_busy_peer_goes_to_the_pre_trim_when_the_pool_alone_
     cache = _pool_cache()
     models = _resident_models(monkeypatch, cache, pool, {} if idle_on_device_after is None else {"idle": 4 * GB})
 
-    cache._offload_unlocked_models(cache.memory_manager._get_vram_available(None) + shortfall)
+    cache.memory_manager._offload_unlocked_models(cache.memory_manager._get_vram_available(None) + shortfall)
 
     if idle_on_device_after is not None:
         assert models["idle"].on_device == idle_on_device_after
@@ -1112,7 +1116,7 @@ def test_a_request_that_spent_its_trim_past_a_busy_peer_does_not_force_the_pre_t
     cache = _pool_cache()
     _resident_models(monkeypatch, cache, pool, {"idle": 4 * GB})
 
-    cache._offload_unlocked_models(
+    cache.memory_manager._offload_unlocked_models(
         cache.memory_manager._get_vram_available(None) + 5 * GB,
         ledger=model_cache_module.OffloadLedger(peer_trim_left=False),
     )
@@ -1131,7 +1135,7 @@ def test_a_trim_past_a_busy_peer_that_returns_less_than_believed_is_followed_up_
     cache = _pool_cache()
     models = _resident_models(monkeypatch, cache, pool, {"a": 2 * GB, "b": 4 * GB}, fragmenting={"a"})
 
-    cache._offload_unlocked_models(3 * GB)
+    cache.memory_manager._offload_unlocked_models(3 * GB)
 
     assert [m.on_device for m in models.values()] == [0, 0]
     assert pool.trims == [False, True, False]
@@ -1147,7 +1151,7 @@ def test_a_capped_budget_is_not_trimmed_for_and_does_not_count_deferred_trims(mo
     models = _resident_models(monkeypatch, cache, pool, {"a": 4 * GB, "b": 4 * GB, "c": 4 * GB})
     assert cache.memory_manager._get_vram_available(None) == 1 * GB
 
-    cache._offload_unlocked_models(7 * GB)
+    cache.memory_manager._offload_unlocked_models(7 * GB)
 
     assert [m.on_device for m in models.values()] == [0, 0, 4 * GB]
     assert pool.trims == [False, False]  # one per offload; none before the first
@@ -1302,7 +1306,7 @@ def test_a_trim_the_backend_refuses_does_not_wipe_the_credit_of_earlier_deferred
     pool = _Pool(monkeypatch, backend="cudaMallocAsync", reserved=22 * GB, allocated=22 * GB, fragmented=0, busy="peer")
     cache = _pool_cache()
     models = _resident_models(monkeypatch, cache, pool, {"a": 4 * GB, "b": 4 * GB, "c": 4 * GB})
-    move_to_ram = cache._move_model_to_ram
+    move_to_ram = cache.memory_manager._move_model_to_ram
 
     def peer_idles_and_the_context_breaks(entry, *args, **kwargs):
         if entry.key == "b":
@@ -1310,9 +1314,9 @@ def test_a_trim_the_backend_refuses_does_not_wipe_the_credit_of_earlier_deferred
             pool.refuse = True
         return move_to_ram(entry, *args, **kwargs)
 
-    monkeypatch.setattr(cache, "_move_model_to_ram", peer_idles_and_the_context_breaks)
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_ram", peer_idles_and_the_context_breaks)
 
-    cache._offload_unlocked_models(7 * GB, pretrim=False)
+    cache.memory_manager._offload_unlocked_models(7 * GB, pretrim=False)
 
     assert [model.on_device for model in models.values()] == [0, 0, 4 * GB]
 
@@ -1325,7 +1329,7 @@ def test_a_release_that_runs_while_a_model_moves_out_settles_the_credit_for_its_
     pool = _Pool(monkeypatch, backend="cudaMallocAsync", reserved=22 * GB, allocated=22 * GB, fragmented=0, busy="own")
     cache = _pool_cache()
     models = _resident_models(monkeypatch, cache, pool, {"a": 4 * GB, "b": 4 * GB})
-    move_to_ram = cache._move_model_to_ram
+    move_to_ram = cache.memory_manager._move_model_to_ram
     busy = GENERATION_DEVICE_POOL._device_locks["cuda:0"]
 
     def flush_during_the_move(entry, *args, **kwargs):
@@ -1336,9 +1340,9 @@ def test_a_release_that_runs_while_a_model_moves_out_settles_the_credit_for_its_
             busy.acquire()
         return move_to_ram(entry, *args, **kwargs)
 
-    monkeypatch.setattr(cache, "_move_model_to_ram", flush_during_the_move)
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_ram", flush_during_the_move)
 
-    cache._offload_unlocked_models(4 * GB, pretrim=False)
+    cache.memory_manager._offload_unlocked_models(4 * GB, pretrim=False)
 
     assert [model.on_device for model in models.values()] == [0, 0]
 
@@ -1428,7 +1432,7 @@ def test_deferred_weights_count_only_while_the_pool_still_holds_them_for_the_req
     models = _resident_models(monkeypatch, cache, pool, {"a": 4 * GB, "b": 4 * GB})
     ledger = model_cache_module.OffloadLedger()
 
-    cache._offload_unlocked_models(4 * GB, ledger=ledger)  # 1 GB available: `a` goes, its trim defers
+    cache.memory_manager._offload_unlocked_models(4 * GB, ledger=ledger)  # 1 GB available: `a` goes, its trim defers
     assert [model.on_device for model in models.values()] == [0, 4 * GB]
 
     if returned_by != "the-load":
@@ -1440,7 +1444,7 @@ def test_deferred_weights_count_only_while_the_pool_still_holds_them_for_the_req
     else:
         pool.allocated += 4 * GB  # the load's weights, allocated from the pool's unused bytes
 
-    cache._offload_unlocked_models(4 * GB, pretrim=False, ledger=ledger)
+    cache.memory_manager._offload_unlocked_models(4 * GB, pretrim=False, ledger=ledger)
 
     assert [model.on_device for model in models.values()] == [0, 0]
 

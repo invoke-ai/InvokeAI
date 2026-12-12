@@ -257,7 +257,7 @@ class CacheOnFakeDevice:
         # of these tests so the existing window baselines remain about the scripted fake allocations.
         self.cache.offload_unlocked_models_from_vram = lambda keep_cache_keys=(): 0  # type: ignore[method-assign]
         self.cache.memory_manager._get_vram_available = lambda working_mem_bytes, honor_cap=True: 8 * GIB  # type: ignore[method-assign]
-        self.cache._release_allocator_blocks_for_reserve = (
+        self.cache.memory_manager._release_allocator_blocks_for_reserve = (
             lambda working_mem_bytes, ledger=None, force=False: False  # type: ignore[method-assign]
         )
         self.cache.lock = self._lock  # type: ignore[method-assign]
@@ -537,7 +537,7 @@ def test_a_calibration_sweep_keeps_host_refused_peer_and_measures_target(
     model_cache.admit("refused")
     model_cache.admit("movable")
     del model_cache.cache.offload_unlocked_models_from_vram
-    move_model_to_ram = model_cache.cache._move_model_to_ram
+    move_model_to_ram = model_cache.cache.memory_manager._move_model_to_ram
 
     def move(record: CacheRecord, vram_bytes: int) -> int:
         if record.key == "refused":
@@ -551,7 +551,7 @@ def test_a_calibration_sweep_keeps_host_refused_peer_and_measures_target(
             model_cache._on_device.pop(record.key).detach()
         return freed
 
-    model_cache.cache._move_model_to_ram = move  # type: ignore[method-assign]
+    model_cache.cache.memory_manager._move_model_to_ram = move  # type: ignore[method-assign]
     target = model_cache.model("target", total_bytes=160 * MIB)
 
     with _scope() as scope:

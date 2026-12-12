@@ -732,7 +732,7 @@ class TestQuantizedEncoderLoad:
                 patch.object(models, "get_config", return_value=SimpleNamespace()),
                 patch.object(models, "get_absolute_path", return_value=model_root),
                 patch.object(cache.memory_manager, "_get_physical_vram_available", side_effect=physical_available),
-                patch.object(cache, "_offload_unlocked_models", side_effect=offload_unlocked),
+                patch.object(cache.memory_manager, "_offload_unlocked_models", side_effect=offload_unlocked),
                 patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
                 patch(
                     "invokeai.backend.model_manager.load.model_cache.memory_manager.device_is_integrated_cuda",
@@ -827,7 +827,7 @@ class TestQuantizedEncoderLoad:
                 patch.object(models, "get_config", return_value=SimpleNamespace()),
                 patch.object(models, "get_absolute_path", return_value=model_root),
                 patch.object(cache.memory_manager, "_get_physical_vram_available", side_effect=physical_available),
-                patch.object(cache, "_offload_unlocked_models", side_effect=offload_unlocked),
+                patch.object(cache.memory_manager, "_offload_unlocked_models", side_effect=offload_unlocked),
                 patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
                 patch(
                     "invokeai.backend.model_manager.load.model_cache.memory_manager.device_is_integrated_cuda",
