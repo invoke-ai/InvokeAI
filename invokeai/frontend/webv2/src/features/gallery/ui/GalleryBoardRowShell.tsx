@@ -49,6 +49,7 @@ export const GalleryBoardRowShell = ({
   isMenuOpen = false,
   isSelected = false,
   label,
+  labelColor,
   labelWeight,
   subtitle,
   ref,
@@ -69,6 +70,7 @@ export const GalleryBoardRowShell = ({
   isMenuOpen?: boolean;
   isSelected?: boolean;
   label: string;
+  labelColor?: string;
   labelWeight?: string;
   subtitle?: ReactNode;
   ref?: Ref<HTMLDivElement>;
@@ -104,6 +106,7 @@ export const GalleryBoardRowShell = ({
           <Stack align="stretch" flex="1" gap="0" minW="0" textAlign="start">
             {/* Sized here, not inherited: popover content (the Gallery picker) sets a larger text style. */}
             <MiddleTruncate
+              color={labelColor}
               fontSize="md"
               fontWeight={labelWeight ?? (isSelected ? '600' : '500')}
               minW="0"

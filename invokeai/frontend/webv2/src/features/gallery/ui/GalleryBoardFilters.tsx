@@ -1,10 +1,10 @@
 import type { GalleryBoardOrderBy, GalleryOrderDir } from '@features/gallery/core/types';
 
-import { HStack, Icon, Input, Menu } from '@chakra-ui/react';
+import { chakra, HStack, Icon, Input, Menu, useSlotRecipe } from '@chakra-ui/react';
 import { DEFAULT_GALLERY_SETTINGS } from '@features/gallery/core/settings';
 import { CloseButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { InputShell } from '@platform/ui/InputShell';
-import { SearchIcon } from 'lucide-react';
+import { CheckIcon, SearchIcon } from 'lucide-react';
 import { useCallback, useMemo, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -154,7 +154,10 @@ export const GalleryBoardFilters = ({
   );
 };
 
-/** Independent toggles: the check sits in the same gutter as the sort choices' radio indicator. */
+/**
+ * Independent toggles, drawn as checkboxes so an off toggle does not read as a plain label beside the sort choices,
+ * which show a mark only on the chosen one. The box is decoration: the item itself is the menuitemcheckbox.
+ */
 const BoardVisibilityItem = ({
   isChecked,
   label,
@@ -165,9 +168,28 @@ const BoardVisibilityItem = ({
   label: string;
   onSelect: () => void;
   value: string;
-}) => (
-  <Menu.CheckboxItem checked={isChecked} closeOnSelect={false} value={value} onCheckedChange={onSelect}>
-    <Menu.ItemIndicator />
-    <Menu.ItemText>{label}</Menu.ItemText>
-  </Menu.CheckboxItem>
-);
+}) => {
+  const styles = useSlotRecipe({ key: 'checkbox' })({ size: 'sm' });
+
+  return (
+    <Menu.CheckboxItem checked={isChecked} closeOnSelect={false} value={value} onCheckedChange={onSelect}>
+      {/* In the gutter the sort choices' indicator uses, so every label lines up. */}
+      <chakra.span
+        alignItems="center"
+        aria-hidden="true"
+        boxSize="4"
+        display="flex"
+        insetStart="2"
+        justifyContent="center"
+        position="absolute"
+        top="50%"
+        transform="translateY(-50%)"
+      >
+        <chakra.span colorPalette="accent" css={styles.control} data-state={isChecked ? 'checked' : 'unchecked'}>
+          {isChecked ? <Icon as={CheckIcon} boxSize="full" strokeWidth="3" /> : null}
+        </chakra.span>
+      </chakra.span>
+      <Menu.ItemText>{label}</Menu.ItemText>
+    </Menu.CheckboxItem>
+  );
+};

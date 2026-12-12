@@ -271,11 +271,15 @@ export const GalleryBoardsPanel = () => {
     ) : (
       content
     );
-  const renderHint = (text: string) =>
+  // Stands in for an empty section until its first board exists; a search shows its own create row instead.
+  const renderNewBoardRow = (tier: CreateTier) =>
     trimmedSearchTerm ? null : (
-      <Text color="fg.muted" fontSize="xs" pe="2" ps="2" py="1">
-        {text}
-      </Text>
+      <GalleryBoardRowShell
+        cover={CREATE_ROW_COVER}
+        label={t(tier === 'project' ? 'widgets.gallery.newProjectBoard' : 'widgets.gallery.newLibraryBoard')}
+        labelColor="fg.muted"
+        onSelect={tier === 'project' ? handleAddProjectBoard : handleAddLibraryBoard}
+      />
     );
   const projectBoards = isBoardListUnavailable ? [] : groups.projectBoards;
   const libraryBoards = isBoardListUnavailable ? [] : groups.libraryBoards;
@@ -316,7 +320,7 @@ export const GalleryBoardsPanel = () => {
                 {projectBoards.map((board) => renderRow(board))}
                 {renderCreateRow('project')}
                 {isBoardListSettled && projectBoards.every((board) => board.isInbox)
-                  ? renderHint(t('widgets.gallery.projectBoardsHint'))
+                  ? renderNewBoardRow('project')
                   : null}
               </GalleryBoardSection>
             )}
@@ -335,7 +339,7 @@ export const GalleryBoardsPanel = () => {
                 {libraryBoards.map((board) => renderRow(board))}
                 {renderCreateRow('library')}
                 {isBoardListSettled && libraryBoards.every((board) => board.kind === 'uncategorized')
-                  ? renderHint(t('widgets.gallery.libraryBoardsHint'))
+                  ? renderNewBoardRow('library')
                   : null}
               </GalleryBoardSection>
             )}

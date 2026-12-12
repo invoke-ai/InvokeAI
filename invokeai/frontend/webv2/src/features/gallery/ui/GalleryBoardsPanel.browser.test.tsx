@@ -35,8 +35,7 @@ vi.mock('react-i18next', () => ({
         'widgets.gallery.createBoardNamedIn': `Create board "${String(values?.name)}" in ${String(values?.destination)}`,
         'widgets.gallery.inbox': 'Inbox',
         'widgets.gallery.inboxOf': `${String(values?.project)} / Inbox`,
-        'widgets.gallery.libraryBoardsHint': 'Boards here are available in every project.',
-        'widgets.gallery.projectBoardsHint': 'Boards you create here belong to this project.',
+        'widgets.gallery.newProjectBoard': 'New project board',
         'widgets.gallery.uncategorized': 'Uncategorized',
       };
 
@@ -318,6 +317,17 @@ describe('GalleryBoardsPanel', () => {
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
 
     await click(getAddButton('widgets.gallery.createBoardInProject'));
+    expect((await getCreateDialog()).querySelector('h2')?.textContent).toBe('Create board in Mahogany House');
+  });
+
+  it('offers a new-board row in a project with only its Inbox', async () => {
+    await renderPanel({ ...createGallery(), boards: boards.filter((board) => board.id !== 'mine-member') });
+
+    const sections = getRowsBySection();
+    expect(sections['Mahogany House']).toEqual(['Inbox', 'New project board']);
+    expect(sections.Library).toEqual(['Uncategorized', 'dogs', 'Cats']);
+
+    await click(getBoardRows().find((row) => row.textContent === 'New project board')!);
     expect((await getCreateDialog()).querySelector('h2')?.textContent).toBe('Create board in Mahogany House');
   });
 
