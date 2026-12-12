@@ -1,7 +1,7 @@
 ---
 title: Model Format Support
 description: Which file formats and quantizations InvokeAI loads for every model family, text encoder, VAE and adapter.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -241,6 +241,24 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   built-in preview decoder), `taehv1_5` and the "super" TAEHV decoders. They install as unknown models.
 - A Diffusers `AutoencoderTiny` folder (for example the `madebyollin/taesdxl` repository as a whole) installs as a
   VAE and is not used for previews. Install the single file instead.
+
+## Upscalers
+
+| Upscaler | Diffusers | Single file (bf16) | int8 | GGUF | TorchAO FP8 |
+|---|---|---|---|---|---|
+| Kandinsky ImageSR 2.0 | ✓ | – | ✓ | ✓ | R |
+
+- Kandinsky ImageSR runs in the **Kandinsky ImageSR Upscale** workflow node. The Diffusers folder brings its own
+  FLUX.1 VAE; the GGUF and INT8 builds hold only the transformer and need a FLUX.1 VAE connected to the node. The
+  transformer runs in bf16 whatever `precision` is set to, since its baked tables only run that way.
+- The single files are recognized by the transformer config they embed (`kandinsky-imagesr.transformer_config`; a
+  GGUF also declares `general.architecture` `kandinsky-imagesr`) and must hold exactly the transformer it describes. A
+  GGUF of that architecture whose config is missing or invalid, or a file whose config or tensors do not fit, is
+  refused (**R**). A safetensors file without the embedded config is not recognized.
+- **int8** means the published INT8 ConvRot build (`int8_tensorwise`); other quantization markers, int4 included, are
+  refused (**R**). **GGUF** covers the llama.cpp types; ComfyUI-GGUF's `Q8_CR` and `Q4_CR` are refused (**R**).
+- Only the baked releases load: a transformer whose config is not baked (`baked_visual_modulation` false or absent)
+  is refused (**R**), and so is a TorchAO-quantized one, with a message naming the quantization.
 
 ## LoRAs and adapters
 
