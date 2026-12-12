@@ -417,7 +417,7 @@ describe('GeneratePresetsPopover', () => {
     await act(() => userEvent.click(byLabel('common.delete: Portrait')));
 
     expect(rowLabels()).toEqual(['Landscape', 'Square']);
-    expect(document.activeElement).toBe(byLabel('common.undo: Portrait'));
+    expect(document.activeElement).toBe(byLabel('common.list.undoDelete'));
     expect(stored.current).toHaveLength(3);
     expect(triggerLabel()).toBe('widgets.generate.presets · Portrait');
     expect(undoable).not.toHaveBeenCalled();
@@ -429,8 +429,12 @@ describe('GeneratePresetsPopover', () => {
 
     await act(() => userEvent.keyboard('{Delete}'));
     await act(() => userEvent.keyboard('{Escape}'));
-    // The list commits as it unmounts, after the close animation.
-    await expect.poll(() => stored.current.map((preset) => preset.label)).toEqual(['Landscape', 'Square']);
+    // Closed, the popover keeps the Undo window running, so nothing is deleted yet.
+    expect(stored.current).toHaveLength(3);
+
+    await act(() => root?.unmount());
+    expect(stored.current.map((preset) => preset.label)).toEqual(['Landscape', 'Square']);
+    root = createRoot(host!);
     await renderAdapter(buildAdapter());
 
     expect(triggerLabel()).toBe('widgets.generate.presets');

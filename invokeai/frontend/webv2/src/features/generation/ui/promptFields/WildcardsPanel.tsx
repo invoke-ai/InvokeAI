@@ -22,12 +22,7 @@ import { Button, IconButton } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Field } from '@platform/ui/Field';
 import { getListContentHeight, List } from '@platform/ui/list/List';
-import {
-  ListItem,
-  ListItemUndo,
-  type PendingDeleteController,
-  usePendingDeletes,
-} from '@platform/ui/list/ListItem';
+import { ListItem, ListItemUndo, type PendingDeleteController, usePendingDeletes } from '@platform/ui/list/ListItem';
 import { ListSelectionBar } from '@platform/ui/list/ListSelectionBar';
 import { LoadError } from '@platform/ui/LoadError';
 import { PopoverFooter, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
@@ -224,7 +219,10 @@ export const WildcardsPanel = ({
     setSelectedIds(NO_SELECTION);
     // The Clear selection button leaves with the selection; keep focus in the panel. With nothing listed, select all
     // turns disabled once the selection is gone, so the search field takes focus instead.
-    (selectableFiltered.length === 0 ? (searchInputRef.current ?? newWildcardRef.current) : getSelectionFocusTarget())?.focus();
+    (selectableFiltered.length === 0
+      ? (searchInputRef.current ?? newWildcardRef.current)
+      : getSelectionFocusTarget()
+    )?.focus();
   }, [getSelectionFocusTarget, selectableFiltered.length]);
 
   /** Keeps what was not deleted selected, so a retry acts on exactly that. */
@@ -359,7 +357,9 @@ export const WildcardsPanel = ({
         <Box ref={selectionBarRef}>
           <ListSelectionBar
             // No visible matches means indeterminate, not all selected; clicking clears the hidden selection.
-            checked={hasSelection ? (hasUnselectedFiltered || selectableFiltered.length === 0 ? 'indeterminate' : true) : false}
+            checked={
+              hasSelection ? (hasUnselectedFiltered || selectableFiltered.length === 0 ? 'indeterminate' : true) : false
+            }
             isDisabled={selectableFiltered.length === 0 && !hasSelection}
             label={t('widgets.generate.dynamicPrompts.selectAllWildcards')}
             summary={

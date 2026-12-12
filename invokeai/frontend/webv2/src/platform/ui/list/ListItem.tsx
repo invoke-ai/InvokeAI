@@ -314,7 +314,10 @@ const ListItemRow = ({
         // A list that closed meanwhile has nothing to focus, so a Dialog's `finalFocusEl` falls back.
         const byKey = key === null || !list?.isConnected ? null : list.querySelector<HTMLElement>(PRIMARY_IN_ROW(key));
 
-        return byKey ?? (viewport?.isConnected ? viewport.querySelector<HTMLElement>(`${PRIMARY_SELECTOR}[tabindex="0"]`) : null);
+        return (
+          byKey ??
+          (viewport?.isConnected ? viewport.querySelector<HTMLElement>(`${PRIMARY_SELECTOR}[tabindex="0"]`) : null)
+        );
       };
 
       onContextMenu({
@@ -696,7 +699,7 @@ const createPendingDeletes = <T,>({
 
   return {
     flush: () => {
-      for (const key of [...entries.keys()]) {
+      for (const key of entries.keys()) {
         run(key);
       }
     },
@@ -767,7 +770,10 @@ const createPendingDeletes = <T,>({
   };
 };
 
-/** Pending deletes owned by the calling component; unmounting it ends every window at once. */
+/**
+ * Pending deletes owned by the calling component; unmounting it ends every window at once. So does hiding it in an
+ * `Activity` (a docked panel's other tab, a shaded floating window), which runs the same cleanup.
+ */
 export const usePendingDeleteController = <T,>(options: PendingDeleteOptions<T>): PendingDeleteController<T> => {
   const [controller] = useState(() => createPendingDeletes(options));
 

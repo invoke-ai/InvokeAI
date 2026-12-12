@@ -1,10 +1,13 @@
+import type { WildcardRecord } from '@features/generation/data/wildcards';
 import type { WildcardCatalog } from '@features/generation/ui/useWildcards';
+import type { ComponentProps } from 'react';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { WildcardsPanel } from '@features/generation/ui/promptFields/WildcardsPanel';
 import { WILDCARD_COLLECTION_FORMATS } from '@features/generation/ui/wildcardFiles';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
+import { usePendingDeleteController } from '@platform/ui/list/ListItem';
 import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -39,6 +42,13 @@ const catalog: WildcardCatalog = {
 
 const emptyCatalog: WildcardCatalog = { ...catalog, wildcards: [] };
 
+const getWildcardKey = (wildcard: WildcardRecord) => wildcard.id;
+
+/** Owns the pending deletes, as the Dynamic Prompts button does, so they outlive the panel. */
+const Panel = (props: Omit<ComponentProps<typeof WildcardsPanel>, 'deleteController'>) => (
+  <WildcardsPanel {...props} deleteController={usePendingDeleteController({ getKey: getWildcardKey })} />
+);
+
 const renderPanel = async (
   showSyntaxHighlighting = true,
   panelCatalog: WildcardCatalog = catalog,
@@ -52,7 +62,7 @@ const renderPanel = async (
   await act(() => {
     root?.render(
       <ChakraProvider value={system}>
-        <WildcardsPanel catalog={panelCatalog} showSyntaxHighlighting={showSyntaxHighlighting} onInsert={onInsert} />
+        <Panel catalog={panelCatalog} showSyntaxHighlighting={showSyntaxHighlighting} onInsert={onInsert} />
       </ChakraProvider>
     );
   });
@@ -155,7 +165,7 @@ describe('deleting a wildcard', () => {
     });
 
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('common.undo: __colors__');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('common.list.undoDelete');
     expect(remove).not.toHaveBeenCalled();
 
     await act(() => root?.unmount());
@@ -222,7 +232,7 @@ describe('selecting several wildcards', () => {
     const removeMany = vi.fn((ids: readonly string[]) => {
       root?.render(
         <ChakraProvider value={system}>
-          <WildcardsPanel catalog={emptyCatalog} showSyntaxHighlighting onInsert={vi.fn()} />
+          <Panel catalog={emptyCatalog} showSyntaxHighlighting onInsert={vi.fn()} />
         </ChakraProvider>
       );
       return Promise.resolve([...ids]);

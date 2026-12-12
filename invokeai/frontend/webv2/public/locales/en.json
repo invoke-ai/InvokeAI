@@ -217,7 +217,8 @@
       "reorderMoved": "{{name}} moved to position {{position}} of {{count}}.",
       "reorderPickedUp": "Picked up {{name}} at position {{position}} of {{count}}.",
       "reorderRole": "sortable",
-      "selectItem": "Select {{name}}"
+      "selectItem": "Select {{name}}",
+      "undoDelete": "Undo delete: {{name}}"
     },
     "configure": "Configure",
     "copy": "Copy",

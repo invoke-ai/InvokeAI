@@ -287,20 +287,27 @@ describe('AspectRatioPicker saved ratios', () => {
     await expect.element(page.getByRole('button', { name: 'Scope, 2.4:1, 1536×640' })).toHaveFocus();
   });
 
-  it('deletes a row without asking, behind an Undo, and removes it for good once the picker closes', async () => {
+  it('deletes a row without asking, behind an Undo that outlives the picker, and removes it for good after', async () => {
     const { onChange, removed } = await render();
 
     await openPicker();
     await userEvent.click(page.getByRole('button', { name: 'Delete: Cinema' }));
 
-    await expect.element(page.getByRole('button', { name: 'Undo: Cinema' })).toHaveFocus();
+    await expect.element(page.getByRole('button', { name: 'Undo delete: Cinema' })).toHaveFocus();
     expect(removed).toEqual([]);
     expect(onChange).not.toHaveBeenCalled();
     expect(isOpen()).toBe(true);
 
     await userEvent.keyboard('{Escape}');
     await expect.poll(isOpen).toBe(false);
-    // The list commits as it unmounts, after the close animation.
-    await expect.poll(() => removed).toEqual(['cinema']);
+    expect(removed).toEqual([]);
+
+    // The Undo window runs on behind the closed picker, which shows the Undo again when it reopens.
+    await openPicker();
+    await expect.element(page.getByRole('button', { name: 'Undo delete: Cinema' })).toBeVisible();
+
+    await act(() => root?.unmount());
+    root = null;
+    expect(removed).toEqual(['cinema']);
   });
 });

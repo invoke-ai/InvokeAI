@@ -103,17 +103,20 @@ const ratios = (count: number) =>
   Array.from({ length: count }, (_, index) => preset(`p${index}`, `Ratio ${index}`, 2, 1));
 
 describe('useAspectRatioPresets', () => {
-  it('deletes a saved ratio from the account preference once its Undo window closes with the picker', async () => {
+  it('deletes a saved ratio from the account preference once its Undo window ends, the picker closed or not', async () => {
     const stored = [preset('a', 'Banner', 12, 5), preset('b', 'Cinema', 2.39, 1), preset('c', 'Tall', 2, 3)];
     await render(stored);
 
     await userEvent.click(page.getByRole('button', { name: 'Delete: Cinema' }));
-    await expect.element(page.getByRole('button', { name: 'Undo: Cinema' })).toHaveFocus();
+    await expect.element(page.getByRole('button', { name: 'Undo delete: Cinema' })).toHaveFocus();
     expect(getWorkbenchPreferences().aspectRatioPresets).toEqual(stored);
 
     await userEvent.keyboard('{Escape}');
+    expect(getWorkbenchPreferences().aspectRatioPresets).toEqual(stored);
 
-    await expect.poll(() => getWorkbenchPreferences().aspectRatioPresets).toEqual([stored[0], stored[2]]);
+    await act(() => root?.unmount());
+    root = null;
+    expect(getWorkbenchPreferences().aspectRatioPresets).toEqual([stored[0], stored[2]]);
   });
 
   it('adds and edits through the account preference, keeping entries only a newer build can use', async () => {

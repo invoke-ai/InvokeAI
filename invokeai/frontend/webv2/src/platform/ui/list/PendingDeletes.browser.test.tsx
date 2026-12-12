@@ -2,15 +2,26 @@
 import { ChakraProvider } from '@chakra-ui/react';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { system } from '@theme/system';
-import { act, useState } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
-import { ListItem, ListItemUndo } from './ListItem';
-import { ListStack, usePendingDeletes } from './ListStack';
+import {
+  ListItem,
+  ListItemUndo,
+  type PendingDeleteController,
+  type PendingDeleteRows,
+  usePendingDeleteController,
+  usePendingDeletes,
+} from './ListItem';
+import { ListStack } from './ListStack';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { name?: string }) => (options?.name ? `${key}: ${options.name}` : key),
+  }),
+}));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -18,6 +29,8 @@ interface Item {
   id: string;
   name: string;
 }
+
+const NO_DELETES: PendingDeleteRows = { hold: () => undefined, status: () => 'undoable', undo: () => undefined };
 
 const THUMB = <span style={{ display: 'block', flexShrink: 0, height: 36, width: 36 }} />;
 
@@ -27,49 +40,43 @@ const ITEMS: Item[] = [
 ];
 
 let host: HTMLDivElement;
+let outside: HTMLButtonElement;
 let root: Root;
 
 beforeEach(() => {
   accountLifecycle.activate('pending-deletes');
   host = document.createElement('div');
   host.style.cssText = 'width:320px;';
-  document.body.append(host);
+  outside = document.createElement('button');
+  outside.textContent = 'Outside';
+  document.body.append(host, outside);
   root = createRoot(host);
 });
 
 afterEach(async () => {
   await act(() => root.unmount());
   host.remove();
+  outside.remove();
   accountLifecycle.invalidate();
 });
 
-const Rows = ({
-  commit,
-  durationMs,
-  onEdit,
-  onError,
-}: {
+const getKey = (item: Item) => item.id;
+
+interface RowsProps {
   commit: (item: Item) => Promise<unknown> | void;
-  durationMs: number;
+  controller: PendingDeleteController<Item>;
   onEdit: (item: Item) => void;
   onError: (error: unknown, item: Item) => void;
-}) => {
-  const [getKey] = useState(() => (item: Item) => item.id);
-  const deletes = usePendingDeletes({ commit, durationMs, getKey, onError });
+}
+
+const Rows = ({ commit, controller, onEdit, onError }: RowsProps) => {
+  const deletes = usePendingDeletes(controller, { commit, onError });
 
   return (
     <ListStack label="Items">
-      {ITEMS.map((item) => {
-        const status = deletes.status(item.id);
-
-        return status ? (
-          <ListItemUndo
-            key={item.id}
-            isCommitting={status === 'committing'}
-            itemKey={item.id}
-            title={item.name}
-            onUndo={(row) => deletes.undo(item.id, row)}
-          />
+      {ITEMS.map((item) =>
+        deletes.status(item.id) ? (
+          <ListItemUndo key={item.id} deletes={deletes} itemKey={item.id} title={item.name} />
         ) : (
           <ListItem
             key={item.id}
@@ -79,27 +86,40 @@ const Rows = ({
             onEdit={() => onEdit(item)}
             onPress={() => undefined}
           />
-        );
-      })}
+        )
+      )}
     </ListStack>
   );
+};
+
+/** The controller's owner, as a popover's trigger is: the list inside it can close and reopen. */
+const Owner = ({
+  durationMs,
+  isOpen,
+  ...rows
+}: Omit<RowsProps, 'controller'> & { durationMs: number; isOpen: boolean }) => {
+  const controller = usePendingDeleteController({ durationMs, getKey });
+
+  return isOpen ? <Rows controller={controller} {...rows} /> : null;
 };
 
 const render = async ({
   commit = vi.fn(),
   durationMs = 60_000,
+  isOpen = true,
   onEdit = vi.fn(),
   onError = vi.fn(),
 }: {
   commit?: (item: Item) => Promise<unknown> | void;
   durationMs?: number;
+  isOpen?: boolean;
   onEdit?: (item: Item) => void;
   onError?: (error: unknown, item: Item) => void;
 } = {}) => {
   await act(() =>
     root.render(
       <ChakraProvider value={system}>
-        <Rows commit={commit} durationMs={durationMs} onEdit={onEdit} onError={onError} />
+        <Owner commit={commit} durationMs={durationMs} isOpen={isOpen} onEdit={onEdit} onError={onError} />
       </ChakraProvider>
     )
   );
@@ -109,10 +129,15 @@ const button = (name: string) =>
   [...host.querySelectorAll<HTMLButtonElement>('button')].find(
     (candidate) => candidate.getAttribute('aria-label') === name || candidate.textContent === name
   );
+/** Moves the pointer and focus off the Undo row, which holds its window open while it has either. */
+const leaveUndo = async () => {
+  await userEvent.hover(outside);
+  outside.focus();
+};
 const rowPrimary = (id: string) => host.querySelector<HTMLElement>(`[data-list-row="${id}"] [data-list-primary]`)!;
-const undoOf = (name: string) => button(`common.undo: ${name}`);
+const undoOf = (name: string) => button(`common.list.undoDelete: ${name}`);
 
-describe('usePendingDeletes', () => {
+describe('pending deletes', () => {
   it('hides a deleted row behind its Undo at once, and Undo restores it without deleting, focus following', async () => {
     const commit = vi.fn();
     await render({ commit });
@@ -135,6 +160,7 @@ describe('usePendingDeletes', () => {
     await render({ commit, durationMs: 20 });
 
     await userEvent.click(button('common.delete: Banner')!);
+    await leaveUndo();
 
     await vi.waitFor(() => expect(commit).toHaveBeenCalledOnce());
     expect(commit).toHaveBeenCalledWith(ITEMS[1]);
@@ -146,7 +172,46 @@ describe('usePendingDeletes', () => {
     expect(commit).toHaveBeenCalledOnce();
   });
 
-  it('commits pending deletes when the list unmounts', async () => {
+  it('keeps the Undo window through a closed list, showing the Undo again when it reopens', async () => {
+    const commit = vi.fn();
+    await render({ commit });
+
+    await userEvent.click(button('common.delete: Poster')!);
+    await render({ commit, isOpen: false });
+    await render({ commit });
+
+    expect(undoOf('Poster')).toBeDefined();
+    expect(button('Poster')).toBeUndefined();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('commits a window that ends while the list is closed', async () => {
+    const commit = vi.fn(() => Promise.resolve());
+    await render({ commit, durationMs: 20 });
+
+    await userEvent.click(button('common.delete: Poster')!);
+    await render({ commit, durationMs: 20, isOpen: false });
+
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledExactlyOnceWith(ITEMS[0]));
+  });
+
+  it('holds the window while its Undo has focus, running out once focus leaves', async () => {
+    const commit = vi.fn(() => Promise.resolve());
+    await render({ commit, durationMs: 20 });
+
+    await userEvent.click(button('common.delete: Poster')!);
+    await userEvent.hover(outside);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 60);
+    });
+    expect(document.activeElement).toBe(undoOf('Poster'));
+    expect(commit).not.toHaveBeenCalled();
+
+    outside.focus();
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledExactlyOnceWith(ITEMS[0]));
+  });
+
+  it('commits pending deletes when their owner unmounts', async () => {
     const commit = vi.fn();
     await render({ commit });
 
@@ -175,6 +240,7 @@ describe('usePendingDeletes', () => {
     await render({ commit: () => Promise.reject(failure), durationMs: 20, onError });
 
     await userEvent.click(button('common.delete: Poster')!);
+    await leaveUndo();
 
     await vi.waitFor(() => expect(onError).toHaveBeenCalledExactlyOnceWith(failure, ITEMS[0]));
     await vi.waitFor(() => expect(button('Poster')).toBeDefined());
@@ -219,7 +285,7 @@ describe('usePendingDeletes', () => {
         <ChakraProvider value={system}>
           <ListStack label="Items">
             <ListItem itemKey="a" leading={THUMB} title="Poster" onPress={() => undefined} />
-            <ListItemUndo itemKey="b" leading={THUMB} title={longName} onUndo={() => undefined} />
+            <ListItemUndo deletes={NO_DELETES} itemKey="b" leading={THUMB} title={longName} />
           </ListStack>
         </ChakraProvider>
       )
