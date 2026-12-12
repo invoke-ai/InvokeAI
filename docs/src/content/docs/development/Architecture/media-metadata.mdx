@@ -100,7 +100,7 @@ The current value is `CORE_METADATA_VERSION` in `invokeai/app/invocations/metada
 
 | Key | Type |
 |---|---|
-| `generation_mode` | string. Video values: `wan_t2v`, `wan_i2v`, `wan_interpolate`, `wan_extend_video`, `minimax_h3_t2v`, `minimax_h3_i2v`, `minimax_h3_lf2v`, `minimax_h3_flf2v`, `minimax_h3_extend_video`, `minimax_h3_ref2v`. A record is video metadata iff this is one of them. |
+| `generation_mode` | string. Video values: `wan_t2v`, `wan_i2v`, `wan_interpolate`, `wan_extend_video`, `minimax_h3_t2v`, `minimax_h3_i2v`, `minimax_h3_lf2v`, `minimax_h3_flf2v`, `minimax_h3_extend_video`, `minimax_h3_ref2v`, `ltx2_t2v`, `ltx2_i2v`, `ltx2_lf2v`, `ltx2_flf2v`, `ltx2_extend_video`, `ltx2_a2v`, `ltx2_v2a`. A record is video metadata iff this is one of them. |
 | `positive_prompt`, `negative_prompt` | string; `negative_prompt` is absent for MiniMax H3, which has no CFG |
 | `positive_prompts`, `negative_prompts` | `string[]`: complete list of prompts when multiple conditionings are collected, e.g. via `Collect` node |
 | `positive_style_prompt`, `negative_style_prompt` | `string`: SDXL style prompts |
@@ -127,23 +127,33 @@ recall does with each, are listed in `IMAGE_RECALL_CONTRACT`
 
 ### Video profile
 
+The video builders read explicit component selections from the compiled graph's loader nodes through
+`RECORDED_COMPONENT_FIELDS`. MiniMax H3 also uses a conditional rule. For a single-file transformer, its loader's
+`model` is the component source and `transformer_model` is the main transformer or the FL2VA hybrid base.
+
 | Key | Type | Notes |
 |---|---|---|
-| `num_frames` | integer | |
+| `num_frames` | integer | With LTX-2 Auto duration, this is the length chosen at run time. Recall restores that length with Auto duration off. |
 | `fps` | integer | The delivered frame rate. MiniMax H3 records its fixed 24. |
 | `first_frame_image`, `last_frame_image` | `ImageRef` | In extend mode the first frame is the one *extracted* from the source clip, so recall ignores it when `source_video` is set. |
 | `source_video` | `VideoRef` | The clip an extension continues |
 | `source_video_start_frame`, `source_video_end_frame` | integer | Inclusive trim bounds of the source clip |
 | `wan_guidance_scale_low_noise` | number | The low-noise expert's CFG when it differed from `cfg_scale` |
-| `wan_t5_encoder_model` | `ModelIdentifier` | Standalone UMT5-XXL used with a single-file Wan main |
+| `wan_t5_encoder_model` | `ModelIdentifier` | Standalone UMT5-XXL encoder selected for Wan |
 | `wan_transformer_low_noise` | `ModelIdentifier` | Standalone low-noise expert used with a single-file Wan main |
 | `wan_component_source` | `ModelIdentifier` | Wan Diffusers install that supplied VAE and encoder to a single-file main |
 | `minimax_h3_transformer_model` | `ModelIdentifier` | Legacy: single-file transformer recorded as an override of a Diffusers `model` |
 | `minimax_h3_text_encoder_model` | `ModelIdentifier` | Standalone Qwen3-VL text encoder |
 | `minimax_h3_component_source` | `ModelIdentifier` | H3 Diffusers install that supplied VAEs and tokenizer to a single-file transformer |
-| `minimax_h3_hybrid_base_model` | `ModelIdentifier` | The FL2VA transformer overlaid on a Ref2VA main |
-| `minimax_h3_hybrid_start_block` | integer | First block taken from the hybrid base |
+| `minimax_h3_hybrid_base_model` | `ModelIdentifier` | The FL2VA base transformer that receives the Ref2VA AdaLN overlay |
+| `minimax_h3_hybrid_start_block` | integer | First block whose AdaLN projection comes from the Ref2VA overlay |
 | `minimax_h3_references` | `H3Reference[]` | Ref2VA references in conditioning order |
+| `ltx2_text_encoder_model` | `ModelIdentifier` | The Gemma-4 text encoder every LTX-2 run loads |
+| `ltx2_component_source` | `ModelIdentifier` | LTX-2 Diffusers install that supplied the other components to a single-file transformer |
+| `ltx2_audio_cfg_scale`, `ltx2_stg_scale`, `ltx2_modality_scale` | number | The guidance the run used, recorded where the model exposes it |
+| `ltx2_context_frames` | integer | Source frames an extension reproduces and crossfades |
+| `ltx2_two_stage`, `ltx2_base_width`, `ltx2_base_height` | boolean, integer | Informational: a two-stage run's half-size base pass |
+| `ltx2_conditioning_role`, `ltx2_conditioning_video` | string, `VideoRef` | The clip conditioning audio-to-video (`audio`) or video-to-audio (`video`) |
 | `media_origin` | string | Set by the upload route, not the graph: `audio_upload` marks an audio file wrapped into a video |
 
 ### Aliases read for pre-1.0 records
@@ -195,7 +205,8 @@ same key names from an external process, with models given by name.
    the graph builder, and read it in the recall mappers. In the image profile a component model is not stamped
    by hand: `addMetadata` reads it from the loader nodes the builder has added, through `RECORDED_COMPONENT_FIELDS`
    (`invokeai/frontend/webv2/src/features/generation/core/graphBuilder.ts`), so a new loader field
-   needs an entry there. The video profile still lists its components by hand.
+   needs an entry there. The video profile reads its components the same way, so a new video loader field needs an
+   entry there too, or a rule like MiniMax H3's in `invokeai/frontend/webv2/src/features/video/core/graph.ts`.
 3. Give the key an entry in the recall contract of each profile that writes it:
    `IMAGE_RECALL_CONTRACT` (`invokeai/frontend/webv2/src/workbench/image-actions/imageRecallContract.test.ts`)
    and its video twin, `videoRecallContract.test.ts` beside it. A contract test fails for a key without an
@@ -205,7 +216,10 @@ same key names from an external process, with models given by name.
    regenerated.
    The write side has its own gate beside the recall contracts, `invokeai/frontend/webv2/src/workbench/image-actions/imageRecordWriteGate.test.ts`: a
    `GenerateSettings` key that changes the compiled graph, in Generate or in any Canvas mode, must change the
-   record, so a setting that reaches inference unrecorded fails before recall can miss it.
+   record, so a setting that reaches inference unrecorded fails before recall can miss it. Its video twin,
+   `videoRecordWriteGate.test.ts`, holds every `VideoSettings` key to the same rule over the video coverage matrix,
+   auto duration and single-file component sources included; a change deliberately left out of the record needs an
+   entry with its reason in that gate's exception list.
 4. Bump `CORE_METADATA_VERSION`'s minor component. Bump the major only for a rename, removal or
    type change, and add the old spelling to the readers' alias table.
 5. A field `CoreMetadataInvocation` declares is a new input, so bump the `core_metadata` node's own version in its
