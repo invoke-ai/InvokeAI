@@ -764,12 +764,17 @@ describe('image recall contract', () => {
         continue;
       }
 
-      // Remix is Recall All without the settings only Recall All applies: the seed.
+      // Remix is Recall All without the settings only Recall All applies, the seed, and with the seed mode random: from a
+      // fixed panel, since the baseline's is random already.
       const allOnly = settingsUnder(testCase, 'all').filter(
         (setting) => !settingsUnder(testCase, 'remix').includes(setting)
       );
       const expectations: [ImageRecallKind, GenerateWidgetValues | null, GenerateWidgetValues][] = [
-        ['remix', recall(testCase, 'remix')?.values ?? null, { ...all, ...pick(baseline, allOnly) }],
+        [
+          'remix',
+          recall(testCase, 'remix', { currentValues: { ...baseline, seedMode: 'fixed' } })?.values ?? null,
+          { ...all, ...pick(baseline, allOnly), seedMode: 'random' },
+        ],
         [
           'prompts',
           recall(testCase, 'prompts')?.values ?? null,

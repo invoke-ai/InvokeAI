@@ -437,6 +437,14 @@ export const createShapeTool = ({
       return mode === 'cutout' ? cutoutCursor : 'crosshair';
     },
     id: 'shape',
+    pressRasterWrite: (ctx, input) => {
+      // A polygon's later presses continue the shape its first press started.
+      if (selectsVector(ctx) || (session?.kind === 'polyline' && ctx.stores.shapeOptions.get().kind === 'polygon')) {
+        return null;
+      }
+      const target = resolveTarget(ctx, modeOf(input.modifiers, isMacOs), 'skip');
+      return target.kind === 'layer' || (target.kind === 'pixels' && target.leaf.stack === 'raster') ? 'press' : null;
+    },
     hasSession: () => session !== null || (getVectorTool()?.hasSession?.() ?? false),
     onDocumentChanged: (ctx) => getVectorTool()?.onDocumentChanged?.(ctx),
     onModifierKey: (ctx, code, pressed) => {

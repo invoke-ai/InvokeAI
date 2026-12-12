@@ -29,7 +29,9 @@ import { areWidgetsLoaded } from './widgetRegistry';
 import { getProjectWidgetValues } from './widgetState';
 import {
   createInitialWorkbenchState,
+  getAutoSwitchHolds,
   __workbenchReducerInternal,
+  type AutoSwitchHolds,
   type __WorkbenchReducerActionInternal,
 } from './workbenchState';
 
@@ -721,6 +723,8 @@ export interface WorkbenchInternalAdapters {
 
 export interface WorkbenchSnapshot {
   activeProject: Project;
+  /** The active project's Auto-switch holds; transient, like the state they come from. */
+  activeAutoSwitchHolds: AutoSwitchHolds;
   account: WorkbenchState['account'];
   autosave: WorkbenchState['autosave'];
   backendConnection: WorkbenchState['backendConnection'];
@@ -759,6 +763,7 @@ const getActiveProject = (state: WorkbenchState): Project =>
 
 const createSnapshot = (state: WorkbenchState, hasHydrated: boolean): WorkbenchSnapshot => ({
   account: state.account,
+  activeAutoSwitchHolds: getAutoSwitchHolds(state, getActiveProject(state).id),
   activeProject: getActiveProject(state),
   autosave: state.autosave,
   backendConnection: state.backendConnection,

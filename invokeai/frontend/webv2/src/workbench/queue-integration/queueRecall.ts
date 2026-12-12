@@ -5,6 +5,7 @@ import type { ImageRecallCapabilities, ImageRecallKind } from '@workbench/image-
 
 import { extractGenerationMeta, extractNamedGenerationMeta, isWebv2QueueItemOrigin } from '@features/queue/contracts';
 import { cloneVideoWidgetValues } from '@features/video';
+import { withRemixSeedMode } from '@workbench/image-actions';
 
 /** Partial recall merges current values; all/remix restores the submission snapshot. */
 
@@ -184,7 +185,7 @@ export const buildQueueRecallValues = (
   }
 
   if (kind === 'remix') {
-    return snapshot ? withCurrentToolModelPicks({ ...snapshot, seedMode: 'random' }, current) : null;
+    return snapshot ? withCurrentToolModelPicks(withRemixSeedMode(snapshot), current) : null;
   }
 
   if (!current) {
@@ -244,7 +245,7 @@ export const buildVideoQueueRecallPatch = (
       return null;
     }
     const values = cloneVideoWidgetValues(snapshot);
-    return kind === 'remix' ? { ...values, seedMode: 'random' } : values;
+    return kind === 'remix' ? withRemixSeedMode(values) : values;
   }
   if (kind === 'prompts') {
     if (snapshot) {
