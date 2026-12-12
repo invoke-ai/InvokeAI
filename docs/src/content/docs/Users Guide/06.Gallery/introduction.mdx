@@ -86,7 +86,7 @@ Type into **Search items** to find media whose generation metadata contains the 
 
 To limit results by date, add a date token. The **?** button in the search field shows the syntax:
 
-<Image src={searchHelp} alt="The Search syntax help, listing the from:, to: and date: tokens with examples." width={420} />
+<Image src={searchHelp} alt="Search syntax help with examples of date and semantic filters. The search field contains semantic:&quot;wizard holding a torch&quot; from:7d." width={420} />
 
 * `from:` — on or after a day, e.g. `from:2026-07-14`
 * `to:` — on or before a day, e.g. `to:yesterday`
@@ -98,14 +98,17 @@ Days can be written as `YYYY-MM-DD`, `today`, `yesterday`, or relative to today:
 
 When image indexing is turned on, the Gallery can also search by what media *shows*, whatever the prompt said: find "sunset on the beach" even in images that were never prompted with those words. This **semantic search** uses the same index as the [Image Map](/users-guide/image-map/introduction/). To start indexing, install the `DFN2B-CLIP-ViT-L-14-39B` model from the starter models; no restart is needed. See [Activating the Image Map](/users-guide/image-map/introduction/#activating-the-image-map). When indexing is turned off, the semantic search button is not shown.
 
-<Image src={semanticSearch} alt="A semantic search for &quot;a wizard holding a torch&quot;, with the most similar images first." width={420} />
+In **Search items**, type `semantic:dog` for a single word or use double quotes for a phrase, as in `semantic:"dog on a beach"`. The sparkle button inserts `semantic:""` or selects your description for editing. Results update when you pause typing. Press **Enter** to search immediately.
 
-* **Search by text.** Click the sparkle button at the right end of the search field (**Search semantically**). The field changes to **Describe what to find…**; describe what you are looking for. Any text already in the field is used straight away.
-* **Search by image.** Drag an image onto the search field: a thumbnail from the Gallery, an image from the Preview, an image file from your computer, or an image from another browser tab. The Gallery then shows the media most similar to it, labelled **Similar to …**.
+<Image src={semanticSearch} alt="Gallery results for semantic:&quot;wizard holding a torch&quot; from:7d, with a wizard holding a torch first." width={420} />
 
-Results are ranked by similarity, most similar first, up to 500 items from the selected board, or from every board with [All boards](#searching-all-boards). Videos are included unless the media type filter hides them. The Media and Uploads tabs, the sort order, the starred filter and date tokens do not apply to ranked results.
+Try `watercolor semantic:"dog on a beach" from:7d`. The Gallery finds media from the past week with `watercolor` in its metadata and ranks it by similarity to “dog on a beach”. **Starred only** and the media type filter also apply.
 
-To leave semantic search, click the **✕** in the search field, click the sparkle button again (**Exit semantic search**), or switch tabs. If the index model is not installed, the Gallery says so when you try to search. Archived boards are not indexed.
+Delete the `semantic:` filter or switch tabs to keep just the metadata and date terms. Click **✕** to clear the whole search field.
+
+To **search by image**, drag a Gallery thumbnail, a Preview image, a local file or an image from another browser tab onto the search field. This replaces the text search with **Similar to …**.
+
+The Gallery shows up to 500 matches in order of similarity from the selected board or [All boards](#searching-all-boards). The Media and Uploads tabs and the usual sort order do not affect this ranking. Archived boards are excluded. If the index model is missing, the Gallery tells you when you search.
 
 ### Searching all boards
 

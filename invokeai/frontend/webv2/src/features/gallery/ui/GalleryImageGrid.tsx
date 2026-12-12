@@ -18,7 +18,7 @@ import {
   type GalleryNavigationPlace,
   type GalleryRevealRequest,
 } from '@features/gallery/core/selection';
-import { gallerySemanticReferenceKey } from '@features/gallery/core/semanticImageQuery';
+import { canFilterGalleryStars, gallerySemanticReferenceKey } from '@features/gallery/core/semanticImageQuery';
 import { isDateBoardId } from '@features/gallery/data/backend';
 import {
   GALLERY_PAGE_SIZE,
@@ -2019,7 +2019,7 @@ export const GalleryImageGrid = ({
                     <Text>
                       {listing.status === 'loading'
                         ? t('widgets.gallery.loadingBackendGallery')
-                        : gallery.starredOnly && gallery.semanticImageQuery === null
+                        : gallery.starredOnly && canFilterGalleryStars(gallery.semanticImageQuery)
                           ? t('widgets.gallery.noStarredItemsMatch')
                           : t('widgets.gallery.noImagesMatch')}
                     </Text>

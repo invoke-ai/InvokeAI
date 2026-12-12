@@ -34,6 +34,47 @@ export const gallerySemanticReferenceKey = (reference: GallerySemanticReference 
   }
 };
 
+export const canFilterGalleryStars = (reference: GallerySemanticReference | null): boolean =>
+  reference === null || reference.kind === 'text';
+
+export interface SemanticToken {
+  start: number;
+  end: number;
+  valueStart: number;
+  valueEnd: number;
+}
+
+const SEMANTIC_TOKEN = /(?<!\S)semantic:(?:"((?:[^"\\]|\\.)*)"?|(\S*))/gi;
+
+/** Keep date-looking words in a description out of the date grammar, even before the closing quote is typed. */
+export const parseSemanticTokens = (value: string) => {
+  const tokens: SemanticToken[] = [];
+  const descriptions: string[] = [];
+  let searchTerm = '';
+  let cursor = 0;
+
+  for (const match of value.matchAll(SEMANTIC_TOKEN)) {
+    const [, quoted, bare] = match;
+    const raw = quoted ?? bare ?? '';
+    const description = raw.replace(/\\(["\\])/g, '$1').trim();
+    const valueStart = match.index + 'semantic:'.length + (quoted !== undefined ? 1 : 0);
+    const end = match.index + match[0].length;
+
+    tokens.push({ start: match.index, end, valueStart, valueEnd: valueStart + raw.length });
+    if (description) {
+      descriptions.push(description);
+    }
+    searchTerm += value.slice(cursor, match.index);
+    cursor = end;
+  }
+
+  return {
+    query: descriptions.join(' '),
+    searchTerm: tokens.length ? (searchTerm + value.slice(cursor)).trim() : value,
+    tokens,
+  };
+};
+
 export const toGallerySemanticTextReference = (text: string): GallerySemanticReference | null => {
   const query = text.trim();
 

@@ -15,6 +15,8 @@ import {
 import {
   getGalleryCompareImage,
   getGalleryPage,
+  getGallerySearchTerm,
+  getGalleryStarredOnly,
   getGallerySelectedImageQuery,
   getGallerySemanticImageQuery,
   getGalleryListingBoardId,
@@ -310,6 +312,8 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
     galleryBoardId,
     galleryMediaKind: toGalleryMediaKind(gallerySettings.mediaFilter) ?? null,
     galleryPage: getGalleryPage(galleryValues),
+    gallerySearchTerm: getGallerySearchTerm(galleryValues),
+    galleryStarredOnly: getGalleryStarredOnly(galleryValues),
     galleryPaginationMode: gallerySettings.paginationMode,
     selectedItemKey,
     semanticQuery: gallerySemanticQuery,

@@ -63,7 +63,6 @@ const adapter: GalleryUiAdapter = {
     setPageInfo: noop,
     setSearchTerm: noop,
     setStarredOnly: noop,
-    setSemanticSearchMode: noop,
     setSemanticSearchText: noop,
     commitSemanticSearch: noop,
     clearSearch: noop,
@@ -93,7 +92,6 @@ const actions = {
   setSearchScope: vi.fn(),
   setSearchTerm: vi.fn(),
   setSemanticImageQuery: vi.fn(),
-  setSemanticSearchMode: vi.fn(),
   setSemanticSearchText: vi.fn(),
 };
 
@@ -141,7 +139,7 @@ const Harness = ({ initial }: { initial: Partial<HarnessGallery> }) => {
           },
           setSearchTerm: (searchTerm: string) => {
             actions.setSearchTerm(searchTerm);
-            setGallery((current) => ({ ...current, searchTerm }));
+            setGallery((current) => ({ ...current, searchTerm, semanticSearchText: null, semanticImageQuery: null }));
           },
           setSemanticSearchText: (semanticSearchText: string) => {
             actions.setSemanticSearchText(semanticSearchText);
@@ -201,7 +199,7 @@ const renderSearch = async (
   }
 };
 
-const getToggle = () =>
+const getSemanticButton = () =>
   host?.querySelector<HTMLButtonElement>('button[aria-label="widgets.gallery.semanticSearchAriaLabel"]') ?? null;
 
 const getInput = (): HTMLInputElement => {
@@ -253,124 +251,93 @@ describe('GalleryItemSearch help', () => {
     const examples = Array.from(document.querySelectorAll('code')).map((element) => element.textContent);
 
     expect(examples).toContain('from:7d');
+    expect(examples).toContain('semantic:dog');
+    expect(examples).toContain('semantic:"red fox"');
     expect(examples).not.toContain('7d');
   });
 });
 
-describe('GalleryItemSearch semantic mode', () => {
-  it('offers no toggle when indexing is not configured', async () => {
+describe('GalleryItemSearch semantic filters', () => {
+  it('offers no shortcut when indexing is not configured', async () => {
     await renderSearch({}, { modelName: null, state: 'disabled' });
 
-    expect(getToggle()).toBeNull();
+    expect(getSemanticButton()).toBeNull();
   });
 
-  it('offers the toggle when indexing is configured, even without the model installed', async () => {
-    await renderSearch({}, { modelName: 'clip', state: 'model_missing' });
+  it('inserts a description beside existing filters with the caret inside, then selects it for editing', async () => {
+    await renderSearch({ searchTerm: 'from:7d' });
 
-    expect(getToggle()).not.toBeNull();
-    expect(getToggle()?.getAttribute('aria-pressed')).toBe('false');
-  });
+    await act(() => getSemanticButton()?.click());
 
-  it('keeps the toggle reachable for a field already in semantic mode while availability is unknown', async () => {
-    await renderSearch({ semanticSearchText: 'sunset' }, 'unresolved');
-
-    expect(getToggle()?.getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('enters semantic mode from the toggle and hands the field focus', async () => {
-    await renderSearch();
-
-    await act(() => getToggle()?.click());
-
-    expect(actions.setSemanticSearchMode).toHaveBeenCalledWith(true);
-    expect(document.activeElement).toBe(getInput());
+    const input = getInput();
+    expect(input.value).toBe('from:7d semantic:""');
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(input.value.length - 1);
+    expect(input.selectionEnd).toBe(input.selectionStart);
     expect(notificationsAdd).not.toHaveBeenCalled();
+
+    await typeInto('from:7d semantic:"red fox"');
+    await act(() => getSemanticButton()?.click());
+    expect(input.value.slice(input.selectionStart!, input.selectionEnd!)).toBe('red fox');
+    expect(input.value).toBe('from:7d semantic:"red fox"');
   });
 
-  it('tells the user which model to install when the toggle is pressed without one', async () => {
+  it('explains a missing model with the button and under the field, and still permits a search', async () => {
     await renderSearch({}, { modelName: 'DFN2B-CLIP', state: 'model_missing' });
+    await act(() => getSemanticButton()?.click());
 
-    await act(() => getToggle()?.click());
-
-    expect(actions.setSemanticSearchMode).toHaveBeenCalledWith(true);
     expect(notificationsAdd).toHaveBeenCalledWith({
       kind: 'info',
       message: 'widgets.gallery.semanticSearchInstallModel:DFN2B-CLIP',
       title: 'widgets.gallery.semanticSearchModelMissingTitle',
     });
+    const hint = host?.querySelector('[role="status"]');
+    expect(hint?.textContent).toBe('widgets.gallery.semanticSearchModelMissing:DFN2B-CLIP');
+    expect(getInput().getAttribute('aria-describedby')).toBe(hint?.id);
+    await typeInto('semantic:dog');
+    await act(() => getInput().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    expect(actions.commitSemanticSearch).toHaveBeenCalledWith('semantic:dog');
   });
 
-  it('marks the field, keeps the typed text live, and ranks it only after a typing pause', async () => {
-    await renderSearch({ semanticSearchText: '' });
+  it('keeps mixed input live and commits the entire search only after the typing pause', async () => {
+    await renderSearch();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
-    expect(getInput().closest('[data-mode]')?.getAttribute('data-mode')).toBe('semantic');
-    expect(getInput().getAttribute('aria-label')).toBe('widgets.gallery.semanticSearchAriaLabel');
-    expect(getToggle()?.getAttribute('aria-pressed')).toBe('true');
-    // The metadata grammar help does not apply to a description.
-    expect(host?.querySelector('button[aria-label="widgets.gallery.searchHelpTitle"]')).toBeNull();
+    await typeInto('semantic:su');
+    await typeInto('semantic:sun date:today');
 
-    await typeInto('su');
-    await typeInto('sun');
-
-    expect(actions.setSemanticSearchText.mock.calls).toEqual([['su'], ['sun']]);
+    expect(getInput().value).toBe('semantic:sun date:today');
+    expect(host?.querySelector('button[aria-label="widgets.gallery.searchHelpTitle"]')).not.toBeNull();
     expect(actions.setSearchTerm).not.toHaveBeenCalled();
-    expect(actions.commitSemanticSearch).not.toHaveBeenCalled();
-
     await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS - 1));
-
     expect(actions.commitSemanticSearch).not.toHaveBeenCalled();
-
     await act(() => vi.advanceTimersByTime(1));
-
-    // One commit, for the text the pause ended on.
-    expect(actions.commitSemanticSearch.mock.calls).toEqual([['sun']]);
+    expect(actions.commitSemanticSearch.mock.calls).toEqual([['semantic:sun date:today']]);
   });
 
   it('commits at once on Enter and drops the pending timer', async () => {
-    await renderSearch({ semanticSearchText: 'sun' });
+    await renderSearch();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-    await typeInto('sunset');
-
-    expect(getInput().value).toBe('sunset');
-
+    await typeInto('semantic:"red fox" from:7d');
     await act(() => getInput().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
-
-    expect(actions.commitSemanticSearch.mock.calls).toEqual([['sunset']]);
-
+    expect(actions.commitSemanticSearch.mock.calls).toEqual([['semantic:"red fox" from:7d']]);
     await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS));
-
     expect(actions.commitSemanticSearch).toHaveBeenCalledOnce();
   });
 
-  it('leaves semantic mode from the toggle and clears everything from the clear button', async () => {
-    await renderSearch({ semanticSearchText: 'sunset' });
-
-    await act(() => getToggle()?.click());
-
-    expect(actions.setSemanticSearchMode).toHaveBeenCalledWith(false);
-
-    await act(() =>
-      host?.querySelector<HTMLButtonElement>('button[aria-label="widgets.gallery.clearSemanticSearch"]')?.click()
-    );
-
-    expect(actions.clearSearch).toHaveBeenCalledOnce();
-  });
-
-  it('explains a missing model under the field, and still ranks the text so nothing is left to reconcile', async () => {
-    await renderSearch({ semanticSearchText: '' }, { modelName: 'DFN2B-CLIP', state: 'model_missing' });
+  it('cancels a pending ranking on removing the token or clearing the field', async () => {
+    await renderSearch();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
-    const hint = host?.querySelector('[role="status"]');
-
-    expect(hint?.textContent).toBe('widgets.gallery.semanticSearchModelMissing:DFN2B-CLIP');
-    expect(getInput().getAttribute('aria-describedby')).toBe(hint?.id);
-
-    await typeInto('sun');
+    await typeInto('semantic:dog date:today');
+    await typeInto('date:today');
+    expect(actions.setSearchTerm).toHaveBeenCalledWith('date:today');
     await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS));
-
-    expect(actions.commitSemanticSearch.mock.calls).toEqual([['sun']]);
+    await typeInto('semantic:dog');
+    await act(() => host?.querySelector<HTMLButtonElement>('button[aria-label="common.clearSearch"]')?.click());
+    await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS));
+    expect(getInput().value).toBe('');
+    expect(actions.commitSemanticSearch).not.toHaveBeenCalled();
   });
 
   // A semantic search in an archived board finds nothing, so the field says why; a cluster lists its members and a
@@ -411,58 +378,21 @@ describe('GalleryItemSearch semantic mode', () => {
     expect(host?.querySelector('[role="status"]')?.textContent ?? null).toBe(hint);
   });
 
-  it('renders a reference as a chip with the toggle beside it, and a text ranking as the field', async () => {
+  it('keeps image references in a chip', async () => {
     await renderSearch({ semanticImageQuery: { imageName: 'ref.png', kind: 'image' } });
-
     expect(host?.querySelector('input')).toBeNull();
     expect(host?.textContent).toContain('widgets.gallery.semanticSimilarTo');
-    expect(getToggle()?.getAttribute('aria-pressed')).toBe('false');
-
-    await act(() => getToggle()?.click());
-
-    expect(actions.setSemanticSearchMode).toHaveBeenCalledWith(true);
   });
 
-  it('renders a text ranking saved before the mode existed as a chip', async () => {
-    await renderSearch({ semanticImageQuery: { kind: 'text', query: 'old' }, semanticSearchText: null });
-
-    expect(host?.querySelector('input')).toBeNull();
-    expect(host?.textContent).toContain('widgets.gallery.semanticTextSearch');
-  });
-
-  it('renders a text ranking in semantic mode as the field, not a chip', async () => {
-    await renderSearch({ semanticImageQuery: { kind: 'text', query: 'sun' }, semanticSearchText: 'sun' });
-
-    expect(getInput().value).toBe('sun');
-    expect(host?.textContent).not.toContain('widgets.gallery.semanticTextSearch');
-  });
-
-  it('drops a pending commit when the mode is left', async () => {
-    await renderSearch({ semanticSearchText: '' });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-    await typeInto('sun');
-    await act(() => getToggle()?.click());
-    await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS));
-
-    expect(actions.setSemanticSearchMode).toHaveBeenCalledWith(false);
-    expect(actions.commitSemanticSearch).not.toHaveBeenCalled();
-  });
-
-  it('searches metadata as before outside semantic mode', async () => {
-    await renderSearch({ searchTerm: 'cat' });
-
-    expect(getInput().closest('[data-mode]')?.getAttribute('data-mode')).toBe('metadata');
-
-    await typeInto('cats');
-
-    expect(actions.setSearchTerm).toHaveBeenCalledWith('cats');
-    expect(actions.setSemanticSearchText).not.toHaveBeenCalled();
-
-    await act(() => host?.querySelector<HTMLButtonElement>('button[aria-label="common.clearSearch"]')?.click());
-
-    expect(actions.clearSearch).toHaveBeenCalledOnce();
-  });
+  it.each(['red fox', null])(
+    'shows a saved text ranking with draft %s as an editable token',
+    async (semanticSearchText) => {
+      await renderSearch({ semanticImageQuery: { kind: 'text', query: 'red fox' }, semanticSearchText }, 'unresolved');
+      expect(getInput().value).toBe('semantic:"red fox"');
+      await typeInto('semantic:dog');
+      expect(getInput().value).toBe('semantic:dog');
+    }
+  );
 });
 
 describe('GalleryItemSearch scope', () => {

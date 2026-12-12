@@ -1,13 +1,14 @@
 import type { GallerySemanticReference } from '@features/gallery/core/semanticImageQuery';
 
 import { Box, HStack, Icon, Stack, Text } from '@chakra-ui/react';
-import { semanticReferenceFromDataTransfer } from '@features/gallery/core/semanticImageQuery';
+import { parseSemanticTokens, semanticReferenceFromDataTransfer } from '@features/gallery/core/semanticImageQuery';
 import { imageIndexAvailabilityOptions } from '@features/gallery/data/queries';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { describeDateRange, findInvalidDateToken, formatIsoDate, parseDateTokens } from '@platform/search/dateTokens';
-import { CloseButton, ToggleIconButton } from '@platform/ui/Button';
+import { CloseButton, IconButton, ToggleIconButton } from '@platform/ui/Button';
 import { InputShell } from '@platform/ui/InputShell';
+import { Tooltip } from '@platform/ui/Tooltip';
 import { useQuery } from '@tanstack/react-query';
 import { ImageIcon, LibraryBigIcon, MapIcon, SparklesIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -24,10 +25,10 @@ const SEARCH_HINT_ID = 'gallery-search-hint';
 /** Each semantic commit embeds and reranks on the server. */
 export const SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS = 300;
 
-const getSemanticReferenceTitle = (reference: GallerySemanticReference): string => {
+type ReferenceChip = Exclude<GallerySemanticReference, { kind: 'text' }>;
+
+const getSemanticReferenceTitle = (reference: ReferenceChip): string => {
   switch (reference.kind) {
-    case 'text':
-      return reference.query;
     case 'image':
       return reference.imageName;
     case 'url':
@@ -39,10 +40,8 @@ const getSemanticReferenceTitle = (reference: GallerySemanticReference): string 
   }
 };
 
-const getSemanticReferenceName = (reference: GallerySemanticReference): string => {
+const getSemanticReferenceName = (reference: ReferenceChip): string => {
   switch (reference.kind) {
-    case 'text':
-      return reference.query;
     case 'image':
       return reference.imageName;
     case 'file':
@@ -66,11 +65,21 @@ export const GalleryItemSearch = () => {
   const { actions, gallery } = useGalleryWidget();
   const { notifications } = useGalleryUi();
   const { data: indexAvailability } = useQuery(imageIndexAvailabilityOptions());
-  const isSemanticMode = gallery.semanticSearchText !== null;
-  const semanticText = gallery.semanticSearchText ?? '';
-  // A persisted mode keeps the toggle reachable so users can exit.
+  const { searchTerm, semanticImageQuery, semanticSearchText } = gallery;
+  const reference = semanticImageQuery?.kind === 'text' ? null : semanticImageQuery;
   const isIndexConfigured = indexAvailability !== undefined && indexAvailability.state !== 'disabled';
-  const showSemanticToggle = isIndexConfigured || isSemanticMode;
+  const input = useMemo(() => {
+    // Saved text rankings may have only the description, without the token syntax.
+    const text = semanticSearchText ?? (semanticImageQuery?.kind === 'text' ? semanticImageQuery.query : null);
+    if (text === null || !text.trim()) {
+      return searchTerm;
+    }
+
+    return parseSemanticTokens(text).tokens.length ? text : `semantic:${JSON.stringify(text)}`;
+  }, [searchTerm, semanticImageQuery, semanticSearchText]);
+  const parsed = useMemo(() => parseSemanticTokens(input), [input]);
+  const semanticToken = parsed.tokens[0];
+  const dateParse = useMemo(() => parseDateTokens(parsed.searchTerm), [parsed.searchTerm]);
 
   // A timer that outlives the field is cleared; one that outlives its text is refused by the reducer.
   const inputRef = useRef<HTMLInputElement>(null);
@@ -86,25 +95,25 @@ export const GalleryItemSearch = () => {
 
   const handleChange = useCallback(
     (value: string) => {
-      if (!isSemanticMode) {
+      cancelPendingCommit();
+      if (!parseSemanticTokens(value).tokens.length) {
         actions.setSearchTerm(value);
         return;
       }
 
       actions.setSemanticSearchText(value);
-      cancelPendingCommit();
       // Commit even without the model: listing errors explain the unavailable search.
       commitTimerRef.current = window.setTimeout(() => {
         commitTimerRef.current = null;
         actions.commitSemanticSearch(value);
       }, SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS);
     },
-    [actions, cancelPendingCommit, isSemanticMode]
+    [actions, cancelPendingCommit]
   );
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
-      if (!isSemanticMode || event.key !== 'Enter' || isImeComposing(event.nativeEvent)) {
+      if (!semanticToken || event.key !== 'Enter' || isImeComposing(event.nativeEvent)) {
         return;
       }
 
@@ -112,31 +121,34 @@ export const GalleryItemSearch = () => {
       cancelPendingCommit();
       actions.commitSemanticSearch(event.currentTarget.value);
     },
-    [actions, cancelPendingCommit, isSemanticMode]
+    [actions, cancelPendingCommit, semanticToken]
   );
 
-  const handleToggleSemanticMode = useCallback(
-    (enabled: boolean) => {
-      cancelPendingCommit();
-      // Rendered before focus moves: a name change on a focused element is not read out again.
-      flushSync(() => actions.setSemanticSearchMode(enabled));
+  const handleSemanticFilter = useCallback(() => {
+    const next = semanticToken ? input : `${input}${input && !/\s$/.test(input) ? ' ' : ''}semantic:""`;
+    if (!semanticToken) {
+      flushSync(() => {
+        if (reference) {
+          actions.setSemanticImageQuery(null);
+        }
+        handleChange(next);
+      });
+    }
 
-      if (!enabled) {
-        return;
-      }
+    inputRef.current?.focus();
+    inputRef.current?.setSelectionRange(
+      semanticToken?.valueStart ?? next.length - 1,
+      semanticToken?.valueEnd ?? next.length - 1
+    );
 
-      inputRef.current?.focus();
-
-      if (indexAvailability?.state === 'model_missing') {
-        notifications.add({
-          kind: 'info',
-          message: t('widgets.gallery.semanticSearchInstallModel', { model: indexAvailability.modelName ?? '' }),
-          title: t('widgets.gallery.semanticSearchModelMissingTitle'),
-        });
-      }
-    },
-    [actions, cancelPendingCommit, indexAvailability, notifications, t]
-  );
+    if (indexAvailability?.state === 'model_missing') {
+      notifications.add({
+        kind: 'info',
+        message: t('widgets.gallery.semanticSearchInstallModel', { model: indexAvailability.modelName ?? '' }),
+        title: t('widgets.gallery.semanticSearchModelMissingTitle'),
+      });
+    }
+  }, [actions, handleChange, indexAvailability, input, notifications, reference, semanticToken, t]);
 
   const handleClearSearch = useCallback(() => {
     cancelPendingCommit();
@@ -216,25 +228,16 @@ export const GalleryItemSearch = () => {
   const isDropTargetActive = isItemDragOver || isNativeDropOver;
 
   // Out of flow so it cannot enlarge or misalign the search row.
-  const invalidHint = useMemo(() => {
-    if (isSemanticMode) {
-      return null;
-    }
-
-    const parse = parseDateTokens(gallery.searchTerm);
-    const invalid = findInvalidDateToken(gallery.searchTerm, parse);
-
-    return invalid ? t('widgets.gallery.dateFilterInvalid', { value: invalid.raw }) : null;
-  }, [gallery.searchTerm, isSemanticMode, t]);
+  const invalid = findInvalidDateToken(parsed.searchTerm, dateParse);
+  const invalidHint = invalid ? t('widgets.gallery.dateFilterInvalid', { value: invalid.raw }) : null;
 
   // The index leaves archived boards out, so a ranked search there can only come back empty; clusters are exempt.
-  const isRankedSearch =
-    isSemanticMode || (gallery.semanticImageQuery !== null && gallery.semanticImageQuery.kind !== 'cluster');
+  const isRankedSearch = semanticToken || (reference !== null && reference.kind !== 'cluster');
   const isArchivedBoard =
     gallery.searchScope === 'board' &&
     gallery.boards.some((board) => board.id === gallery.selectedBoardId && board.archived);
   const semanticHint =
-    isSemanticMode && indexAvailability?.state === 'model_missing'
+    semanticToken && indexAvailability?.state === 'model_missing'
       ? t('widgets.gallery.semanticSearchModelMissing', { model: indexAvailability.modelName ?? '' })
       : isRankedSearch && isArchivedBoard
         ? t('widgets.gallery.semanticSearchArchivedBoard')
@@ -244,8 +247,7 @@ export const GalleryItemSearch = () => {
 
   // The chips show the filter text; assistive tech gets the resolved range.
   const appliedRange = useMemo(() => {
-    const parse = parseDateTokens(gallery.searchTerm);
-    const shape = parse.range ? describeDateRange(parse.range) : null;
+    const shape = dateParse.range ? describeDateRange(dateParse.range) : null;
 
     if (!shape) {
       return null;
@@ -266,52 +268,38 @@ export const GalleryItemSearch = () => {
       case 'through':
         return t('widgets.gallery.dateFilterThrough', { date: formatIsoDate(shape.date, locale) });
     }
-  }, [gallery.searchTerm, i18n.language, t]);
+  }, [dateParse.range, i18n.language, t]);
 
-  // One name in both states; the pressed state says which.
-  const semanticToggle = useMemo(
-    () =>
-      showSemanticToggle ? (
-        <ToggleIconButton
-          checked={isSemanticMode}
-          color={isSemanticMode ? 'fg.warning' : 'fg.muted'}
-          icon={SparklesIcon}
-          label={t('widgets.gallery.semanticSearchAriaLabel')}
-          tooltip={isSemanticMode ? t('widgets.gallery.exitSemanticSearch') : t('widgets.gallery.searchSemantically')}
-          variant="ghost"
-          onCheckedChange={handleToggleSemanticMode}
-        />
-      ) : null,
-    [handleToggleSemanticMode, isSemanticMode, showSemanticToggle, t]
-  );
-
-  const chipToggles = useMemo(
+  const searchControls = useMemo(
     () => (
       <>
         {scopeToggle}
-        {semanticToggle}
+        {isIndexConfigured ? (
+          <Tooltip content={t('widgets.gallery.searchSemantically')}>
+            <IconButton
+              aria-label={t('widgets.gallery.semanticSearchAriaLabel')}
+              color="fg.muted"
+              variant="ghost"
+              onClick={handleSemanticFilter}
+            >
+              <Icon as={SparklesIcon} />
+            </IconButton>
+          </Tooltip>
+        ) : null}
       </>
     ),
-    [scopeToggle, semanticToggle]
+    [handleSemanticFilter, isIndexConfigured, scopeToggle, t]
   );
 
   const endElement = useMemo(
     () => (
       <HStack flexShrink={0} gap="0">
-        {scopeToggle}
-        {semanticToggle}
-        {isSemanticMode || gallery.searchTerm ? (
-          <CloseButton
-            aria-label={isSemanticMode ? t('widgets.gallery.clearSemanticSearch') : t('common.clearSearch')}
-            size="sm"
-            onClick={handleClearSearch}
-          />
-        ) : null}
-        {/* The help documents metadata grammar. */}
-        {isSemanticMode ? null : <GallerySearchHelp />}
+        {searchControls}
+        {input ? <CloseButton aria-label={t('common.clearSearch')} size="sm" onClick={handleClearSearch} /> : null}
+        <GallerySearchHelp semantic />
       </HStack>
     ),
-    [gallery.searchTerm, handleClearSearch, isSemanticMode, scopeToggle, semanticToggle, t]
+    [handleClearSearch, input, searchControls, t]
   );
 
   return (
@@ -328,29 +316,18 @@ export const GalleryItemSearch = () => {
       onDrop={handleNativeDrop}
     >
       <Stack gap="1" minW="0">
-        {/* Image/file/cluster chips replace semantic text mode. */}
-        {!isSemanticMode && gallery.semanticImageQuery ? (
-          <GallerySemanticChip
-            reference={gallery.semanticImageQuery}
-            toggle={chipToggles}
-            onClear={handleClearSemantic}
-          />
+        {reference ? (
+          <GallerySemanticChip reference={reference} toggle={searchControls} onClear={handleClearSemantic} />
         ) : (
           <GallerySearchField
             ref={inputRef}
-            ariaLabel={
-              isSemanticMode ? t('widgets.gallery.semanticSearchAriaLabel') : t('widgets.gallery.searchImagesAriaLabel')
-            }
+            ariaLabel={t('widgets.gallery.searchImagesAriaLabel')}
             describedById={hint ? SEARCH_HINT_ID : undefined}
             endElement={endElement}
             isInvalid={invalidHint !== null}
-            mode={isSemanticMode ? 'semantic' : 'metadata'}
-            placeholder={
-              isSemanticMode
-                ? t('widgets.gallery.semanticSearchPlaceholder')
-                : t('widgets.gallery.searchImagesPlaceholder')
-            }
-            value={isSemanticMode ? semanticText : gallery.searchTerm}
+            placeholder={t('widgets.gallery.searchImagesPlaceholder')}
+            semanticTokens={parsed.tokens}
+            value={input}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
           />
@@ -386,11 +363,10 @@ const GallerySemanticChip = ({
   toggle,
 }: {
   onClear: () => void;
-  reference: GallerySemanticReference;
+  reference: ReferenceChip;
   toggle: ReactNode;
 }) => {
   const { t } = useTranslation();
-  const isText = reference.kind === 'text';
   const isCluster = reference.kind === 'cluster';
   const name = getSemanticReferenceName(reference) || t('widgets.gallery.semanticWebImage');
   const endElement = useMemo(
@@ -398,40 +374,23 @@ const GallerySemanticChip = ({
       <HStack flexShrink={0} gap="0">
         {toggle}
         <CloseButton
-          aria-label={
-            isText
-              ? t('widgets.gallery.clearSemanticSearch')
-              : isCluster
-                ? t('widgets.gallery.clearClusterSearch')
-                : t('widgets.gallery.clearImageSearch')
-          }
+          aria-label={isCluster ? t('widgets.gallery.clearClusterSearch') : t('widgets.gallery.clearImageSearch')}
           size="sm"
           onClick={onClear}
         />
       </HStack>
     ),
-    [isCluster, isText, onClear, t, toggle]
+    [isCluster, onClear, t, toggle]
   );
   const kindIcon = useMemo(
-    () => (
-      <Icon
-        as={isText ? SparklesIcon : isCluster ? MapIcon : ImageIcon}
-        boxSize="3.5"
-        color="fg.subtle"
-        flexShrink={0}
-      />
-    ),
-    [isCluster, isText]
+    () => <Icon as={isCluster ? MapIcon : ImageIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />,
+    [isCluster]
   );
 
   return (
     <InputShell endElement={endElement} startElement={kindIcon} title={getSemanticReferenceTitle(reference)}>
       <Text color="fg.muted" flex="1" fontSize="md" minW="0" truncate>
-        {isText
-          ? t('widgets.gallery.semanticTextSearch', { name })
-          : isCluster
-            ? t('widgets.gallery.semanticCluster', { name })
-            : t('widgets.gallery.semanticSimilarTo', { name })}
+        {isCluster ? t('widgets.gallery.semanticCluster', { name }) : t('widgets.gallery.semanticSimilarTo', { name })}
       </Text>
     </InputShell>
   );

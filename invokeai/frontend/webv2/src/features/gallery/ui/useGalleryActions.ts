@@ -416,11 +416,10 @@ export const useGalleryActions = ({
       // Clearing the search returns its scope to the selected board; the gallery values' writer keeps that rule.
       setSearchTerm: gallery.setSearchTerm,
       setStarredOnly: gallery.setStarredOnly,
-      setSemanticSearchMode: gallery.setSemanticSearchMode,
       setSemanticSearchText: gallery.setSemanticSearchText,
       commitSemanticSearch: gallery.commitSemanticSearch,
       clearSearch: gallery.clearSearch,
-      // Store references in widget values, reset pagination, and clear replaced text/mode so hidden filters cannot
+      // Store references in widget values, reset pagination, and clear replaced text so hidden filters cannot
       // affect listing or Preview navigation.
       setSemanticImageQuery: (reference) => {
         widgets.patchGalleryValues({

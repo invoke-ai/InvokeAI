@@ -8902,6 +8902,81 @@
               "title": "Created Date"
             },
             "description": "Restrict results to items created on this ISO date, as the date-based virtual boards list them."
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive start date (YYYY-MM-DD) for results.",
+              "title": "Created From"
+            },
+            "description": "Inclusive start date (YYYY-MM-DD) for results."
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive end date (YYYY-MM-DD) for results.",
+              "title": "Created To"
+            },
+            "description": "Inclusive end date (YYYY-MM-DD) for results."
+          },
+          {
+            "name": "search_term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Gallery text filter applied before ranking.",
+              "title": "Search Term"
+            },
+            "description": "Gallery text filter applied before ranking."
+          },
+          {
+            "name": "starred",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Restrict results to starred or unstarred items.",
+              "title": "Starred"
+            },
+            "description": "Restrict results to starred or unstarred items."
           }
         ],
         "responses": {
