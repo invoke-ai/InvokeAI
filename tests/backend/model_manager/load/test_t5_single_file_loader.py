@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.load.model_loaders.flux import T5EncoderSing
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.quantized_payloads import comfy_quant_marker
 from tests.fixtures.safetensors_files import record_reads
 
@@ -115,7 +116,7 @@ def _write_scaled_fp8(reference: T5EncoderModel, path: Path) -> dict[str, torch.
 @pytest.fixture
 def loader() -> T5EncoderSingleFileLoader:
     loader = object.__new__(T5EncoderSingleFileLoader)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._logger = InvokeAILogger.get_logger("test")
     loader._torch_device = torch.device("cpu")
     return loader
@@ -201,7 +202,7 @@ def test_keeping_fp8_reserves_less_than_folding(
     reserved = {}
     for keep in (False, True):
         _keep_fp8(monkeypatch, keep)
-        loader._ram_cache = MagicMock()
+        loader._ram_cache = admission_cache()
         loader.__dict__.pop("_storage_format_decisions", None)  # a real load gets a fresh loader
         _load_encoder(loader, path)
         loader._ram_cache.make_room.assert_called_once()
@@ -232,7 +233,7 @@ def test_a_stray_int8_marker_beside_a_float_weight_changes_nothing(
 
     loaded = {}
     for path in (plain, marked):
-        loader._ram_cache = MagicMock()
+        loader._ram_cache = admission_cache()
         loaded[path] = (_load_encoder(loader, path).state_dict(), loader._ram_cache.make_room.call_args.args[0])
 
     (plain_sd, plain_reserved), (marked_sd, marked_reserved) = loaded[plain], loaded[marked]

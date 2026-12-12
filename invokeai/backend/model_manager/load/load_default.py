@@ -3,6 +3,7 @@
 import copy
 import itertools
 import re
+import traceback
 from contextlib import nullcontext
 from dataclasses import dataclass
 from logging import Logger
@@ -35,7 +36,7 @@ from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
-from invokeai.backend.util.ram import model_load_oom_boundary, reserve_host_room
+from invokeai.backend.util.ram import model_load_oom_boundary
 
 # Probe results keyed by concrete device (e.g. "xpu:1"). float8 support is build/driver
 # dependent, so it is a per-device property: a discrete Arc may be paired with an integrated
@@ -338,6 +339,7 @@ class ModelLoader(ModelLoaderBase):
         cache_record, first_use_claim = self._load_and_cache(model_config, submodel_type)
         return LoadedModel(
             config=model_config,
+            model_path=model_path,
             cache_record=cache_record,
             cache=self._ram_cache,
             first_use_claim=first_use_claim,
@@ -566,11 +568,11 @@ class ModelLoader(ModelLoaderBase):
                 log_mem = self._app_config.log_memory_usage
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
                 model_path = Path(config.path)
-                size_fs, host_bytes_needed = self._get_load_size_estimates(config, model_path, submodel_type)
-                # make_room() sizes host admission by the model itself when the loader-specific peak
-                # is unknown; pass the effective figure so the refusal message reports the same size.
-                host_need = size_fs if host_bytes_needed is None else host_bytes_needed
-                reserve_host_room(self._ram_cache.make_room, size_fs, host_need)
+                self._ram_cache.memory_manager.admit_load(
+                    lambda include_host: self._get_load_size_estimates(
+                        config, model_path, submodel_type, include_host=include_host
+                    )
+                )
                 ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
                 with skip_torch_weight_init():
                     loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
@@ -595,14 +597,23 @@ class ModelLoader(ModelLoaderBase):
                     execution_device=execution_device,
                     claim_admission=True,
                 )
+                del loaded_model
+            del adopted_model
             # Retrieve immediately, and hold the admission claim across the retrieval: the claim
             # shields the new record until this frame's own claim takes over, so nothing — a peer's
             # reconcile, another model's make-room, the cache's shutdown() — can evict the model
             # this loader is still holding, and a load that dies in between releases the shield by
             # dropping the claim rather than leaving a flag standing that nothing can clear.
-            cache_record, first_use_claim = self._ram_cache.get_with_first_use_claim(
-                key=cache_key, stats_name=stats_name
-            )
+            try:
+                cache_record, first_use_claim = self._ram_cache.get_with_first_use_claim(
+                    key=cache_key, stats_name=stats_name
+                )
+            except BaseException as exc:
+                # Drop the lookup frames' references to the record before abandoning the claim
+                # triggers stale-entry cleanup. Keep the traceback locations for error reporting.
+                traceback.clear_frames(exc.__traceback__)
+                admission_claim = None
+                raise
             if admission_claim is not None:
                 admission_claim.release()
 
@@ -614,19 +625,19 @@ class ModelLoader(ModelLoaderBase):
             return cache_record, first_use_claim
 
     def _get_load_size_estimates(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+        self,
+        config: AnyModelConfig,
+        model_path: Path,
+        submodel_type: Optional[SubModelType] = None,
+        *,
+        include_host: bool,
     ) -> tuple[int, int | None]:
         """Return cache and host estimates together so loaders can share metadata reads."""
         tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
         if tokenizer is not None:
-            return tokenizer.estimates(include_host=self._ram_cache.host_admission_applies())
+            return tokenizer.estimates(include_host=include_host)
         size_fs = self.get_size_fs(config, model_path, submodel_type)
-        # Only integrated CUDA needs this estimate. Mistral and FLUX loaders may read checkpoint headers.
-        host_bytes_needed = (
-            self._get_host_bytes_needed(config, model_path, submodel_type)
-            if self._ram_cache.host_admission_applies()
-            else None
-        )
+        host_bytes_needed = self._get_host_bytes_needed(config, model_path, submodel_type) if include_host else None
         return size_fs, host_bytes_needed
 
     def _tokenizer_sizing(

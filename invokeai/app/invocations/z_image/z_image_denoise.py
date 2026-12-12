@@ -58,6 +58,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ZImage
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import get_model_compute_dtype
 from invokeai.backend.util.sage_attention import sage_attention_scope
+from invokeai.backend.working_memory import probe
 from invokeai.backend.z_image.denoise_working_memory import estimate_z_image_denoise_working_memory
 from invokeai.backend.z_image.extensions.regional_prompting_extension import ZImageRegionalPromptingExtension
 from invokeai.backend.z_image.text_conditioning import ZImageTextConditioning
@@ -544,8 +545,11 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
                 # co-lock, whose weights go into the window's offset rather than its demand. The loader cast it to the
                 # device's bfloat16-safe dtype, `inference_dtype` here; it casts what crosses into its chain and the
                 # hints back (`ZImageFunControl._block_runner` / `add_hint`), so nothing cache-managed is cast.
+                _, control_reservation = probe.lock_reservation(
+                    working_memory.reservation_bytes, control_info.compute_device
+                )
                 (_, control) = exit_stack.enter_context(
-                    control_info.model_on_device(working_mem_bytes=working_memory.reservation_bytes)
+                    control_info.model_on_device(working_mem_bytes=control_reservation)
                 )
                 assert isinstance(control, ZImageFunControl)
                 control_hooks = exit_stack.enter_context(

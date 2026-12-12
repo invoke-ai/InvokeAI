@@ -33,6 +33,7 @@ from invokeai.backend.qwen3_5.qwen3_5_encoder import (
     Qwen35Encoder,
     qwen3_5_text_config_from_config_json,
 )
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.model_roles import text_llm_file
 from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
 
@@ -92,7 +93,7 @@ def loader(monkeypatch: pytest.MonkeyPatch) -> Qwen35EncoderCheckpointLoader:
         loader_module.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32)
     )
     loader = object.__new__(Qwen35EncoderCheckpointLoader)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._logger = logging.getLogger(__name__)
     loader._torch_device = torch.device("cpu")
     return loader

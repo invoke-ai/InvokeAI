@@ -63,16 +63,25 @@ _QWEN3_5_MODEL_TYPES = frozenset({"qwen3_5", "qwen3_5_text"})
 _DEQUANTIZED_ON_LOAD = ("lm_head",)
 
 
+def text_llm_tokenizer_sizing(config: AnyModelConfig | None, model_path: Path | None) -> TokenizerSizing:
+    """Use the same vocabulary and parser allowance for cold loads and request-local copies."""
+    if isinstance(config, TextLLM_Checkpoint_Config):
+        from invokeai.backend.qwen3_5.qwen3_5_encoder import _TOKENIZER_DIR
+
+        return TokenizerSizing(_TOKENIZER_DIR, QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+    # No tokenizer family in the generic config: use the largest measured local-family allowance
+    # (Gemma4 at 436.79 MiB through the generic TextLLM parser).
+    return TokenizerSizing(model_path, GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+
+
 class _TextLLMLoader(ModelLoader):
     """What both TextLLM containers share: tokenizer and processor sizes, and the compute dtype."""
 
     def _tokenizer_sizing(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
     ) -> TokenizerSizing | None:
-        # No tokenizer family in the generic config: use the largest measured local-family allowance
-        # (Gemma4 at 436.79 MiB through the generic TextLLM parser).
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return TokenizerSizing(model_path, GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+            return text_llm_tokenizer_sizing(config, model_path)
         return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _without_mtp_head(self, names: dict[str, str], what: str) -> dict[str, str]:
@@ -134,15 +143,6 @@ class TextLLMCheckpointLoader(_TextLLMLoader):
     """Loads a single-file Qwen3.5 vision-language model, and serves its own instances of the vendored Qwen3.5
     tokenizer and processor."""
 
-    def _tokenizer_sizing(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
-    ) -> TokenizerSizing | None:
-        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            from invokeai.backend.qwen3_5.qwen3_5_encoder import _TOKENIZER_DIR
-
-            return TokenizerSizing(_TOKENIZER_DIR, QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
-        return super()._tokenizer_sizing(config, model_path, submodel_type)
-
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -158,7 +158,7 @@ class TextLLMCheckpointLoader(_TextLLMLoader):
                 model = qwen3_5_vl_from_state_dict(
                     load_safetensors_checkpoint(path, select=lambda names: self._without_mtp_head(names, what)),
                     self._compute_dtype(config.cpu_only, avoid_float16=True),
-                    reserve=self._ram_cache.make_room,
+                    reserve=self._ram_cache.memory_manager.admit_construction,
                     what=what,
                     logger=self._logger,
                     source_tensors_mapped=safetensors_backend(path) == "mmap",
@@ -209,7 +209,7 @@ def qwen3_5_vl_from_state_dict(
     Args:
         sd: The file's tensors. Consumed: the model takes them over.
         dtype: The compute dtype for every tensor that does not stay int8.
-        reserve: The cache's `make_room`, asked once before anything is widened.
+        reserve: The construction admission callback, called once before anything is widened.
         what: Names the checkpoint in errors and log lines.
         logger: For the dropped and kept counts.
         source_tensors_mapped: Whether the state dict came from a file-backed safetensors mapping. The production

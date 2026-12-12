@@ -56,7 +56,7 @@ from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_gg
 from invokeai.backend.quantization.int8_convrot import reject_int8_layers_a_plain_fold_cannot_decode
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
+from invokeai.backend.util.ram import state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, log_unexpected_keys
 
 
@@ -176,10 +176,9 @@ class Ideogram4DiffusersModel(ModelLoader):
 
         sd = _load_local_state_dict(folder, "diffusion_pytorch_model")
 
-        # Both refusals ahead of the reservation: `make_room` evicts to make space, so a refusal
-        # below it would flush other resident models for a load that cannot finish. Neither can fire
-        # on the nf4 build -- its sidecars are `.absmax` and `.quant_state.*`, and its weights are
-        # uint8 rather than int8.
+        # Reject unsupported formats before admission can evict other models for a load that
+        # cannot finish. Neither check fires on NF4 builds, which use `.absmax` and `.quant_state.*`
+        # sidecars and uint8 weights.
         #
         # int8 first, for the reason `Ideogram4CheckpointModel._load_model` gives at its own probe:
         # an int8 layer ships a `.weight_scale` too, and `is_fp8_state_dict` is satisfied by that
@@ -197,7 +196,7 @@ class Ideogram4DiffusersModel(ModelLoader):
         if is_bnb4bit_state_dict(sd):
             reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
             # These NF4 tensors are already packed; assign=True does not create another host copy.
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
+            self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=0)
             # Here rather than at the top: bitsandbytes is not installed on macOS, and importing it
             # up front failed every load through this method there, fp8 and unquantized included.
             from invokeai.backend.quantization.bnb_nf4 import quantize_model_nf4
@@ -220,7 +219,7 @@ class Ideogram4DiffusersModel(ModelLoader):
                 if tensor.dtype == torch.float8_e4m3fn and not (key.endswith(".weight") and f"{key}_scale" in sd)
             }
             additional_bytes += sum(tensor.nelement() * compute_dtype.itemsize for tensor in raw_fp8_tensors.values())
-            reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
+            self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=additional_bytes)
             # Weight-only fp8 (e4m3): dequantizes to compute dtype at forward time; runs on any device.
             with accelerate.init_empty_weights():
                 model = Ideogram4Transformer(Ideogram4Config())
@@ -237,7 +236,7 @@ class Ideogram4DiffusersModel(ModelLoader):
         # Unquantized fallback.
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         _, additional_bytes = state_dict_cast_bytes(sd, compute_dtype, in_place=False)
-        reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=additional_bytes)
         with accelerate.init_empty_weights():
             model = Ideogram4Transformer(Ideogram4Config())
         load_state_dict_ignoring_extras(model, sd, source="Ideogram 4 transformer", assign=True)
@@ -293,13 +292,12 @@ class Ideogram4DiffusersModel(ModelLoader):
         is_bnb_nf4 = "quantization_config" in raw_cfg and bool(raw_cfg["quantization_config"].get("load_in_4bit"))
         if is_bnb_nf4:
             # These NF4 tensors are already packed; assign=True does not create another host copy.
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
+            additional_bytes = 0
         elif keeps_fp8:
             additional_bytes = _fp8_dense_cast_bytes(sd, compute_dtype)
-            reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
         else:
             _, additional_bytes = state_dict_cast_bytes(sd, compute_dtype, in_place=False)
-            reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=additional_bytes)
 
         if keeps_fp8:
             # Weight-only fp8 (e4m3): build the empty architecture, swap the quantized Linears for
@@ -422,7 +420,7 @@ class Ideogram4CheckpointModel(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=True,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
         # Two consumers want scaled fp8 kept and either is enough: the fp8 matmul, and FP8 Storage asked of this
         # model. Folding for storage alone would leave the layerwise cast to re-encode the result as *unscaled* fp8.
@@ -435,7 +433,7 @@ class Ideogram4CheckpointModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             # Strict: the released files are key-for-key this model, so a missing or extra key means a
             # different checkpoint, not a benign naming difference.
             load=lambda state_dict: model.load_state_dict(state_dict, strict=True, assign=True),
@@ -531,7 +529,9 @@ class Ideogram4GGUFModel(ModelLoader):
         with accelerate.init_empty_weights():
             model: torch.nn.Module = Ideogram4Transformer(Ideogram4Config())
 
-        dequantized = unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        dequantized = unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
 
         # Strict, as for the safetensors files: every published GGUF is key-for-key this model.
         model.load_state_dict(sd, strict=True, assign=True)

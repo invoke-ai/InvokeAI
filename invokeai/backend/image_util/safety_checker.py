@@ -1,14 +1,11 @@
-"""
-This module defines a singleton object, "safety_checker" that
-wraps the safety_checker model. It respects the global "nsfw_checker"
-configuration variable, that allows the checker to be supressed.
-"""
+"""NSFW detection using the invoking worker's model cache."""
 
 import os
 import shutil
 import tempfile
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from diffusers.pipelines.stable_diffusion.safety_checker import StableDiffusionSafetyChecker
@@ -19,8 +16,13 @@ from transformers import AutoImageProcessor
 import invokeai.backend.util.logging as logger
 from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.silence_warnings import SilenceWarnings
+from invokeai.backend.util.ram import reraise_allocation_failure
+
+if TYPE_CHECKING:
+    from invokeai.app.services.shared.invocation_context import ModelsInterface
+    from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 
 repo_id = "CompVis/stable-diffusion-safety-checker"
 CHECKER_PATH = "core/convert/stable-diffusion-safety-checker"
@@ -31,61 +33,65 @@ CHECKER_PATH = "core/convert/stable-diffusion-safety-checker"
 _INIT_LOCK = threading.Lock()
 
 
-class SafetyChecker:
-    """
-    Wrapper around SafetyChecker model.
-    """
+class _CheckerUnavailable(Exception):
+    """Checker initialization failed, distinct from cancellation or a refusal by the model manager."""
 
+
+class SafetyChecker:
     feature_extractor = None
+    # Only callers without an invocation context use the standalone checker.
     safety_checker = None
+    _fallback_path: Path | None = None
 
     @classmethod
-    def _load_safety_checker(cls):
-        if cls.safety_checker is not None and cls.feature_extractor is not None:
-            return
-
-        # Serialize the whole lazy init. Without this, two session workers both fall
-        # through the check above and race in three ways: they duplicate the download
-        # and the construction, they run save_pretrained() into the same directory
-        # concurrently, and — because the first thread's mkdir + feature-extractor save
-        # makes model_path exist before the weights land — the second can take the
-        # "already downloaded" branch below, fail on the missing weights, and leave
-        # safety_checker as None, which has_nsfw_concept() reports as "not NSFW".
+    def _load_safety_checker(cls, models: "ModelsInterface | None" = None) -> "LoadedModelWithoutConfig | None":
+        # Serialize installation across workers, including the first save, but never hold
+        # MODEL_LOAD_LOCK during the download or while persisting the weights.
         with _INIT_LOCK:
-            # Re-check now that we hold the lock: another worker may have finished
-            # while we waited. (Same double-checked pattern as ModelLoader._load_and_cache
-            # and ModelLoadService.load_remote_model.)
-            if cls.safety_checker is not None and cls.feature_extractor is not None:
-                return
-
+            if models is None and cls.safety_checker is not None and cls.feature_extractor is not None:
+                return None
             try:
                 model_path = get_config().models_path / CHECKER_PATH
-                if model_path.exists():
-                    cls.feature_extractor = AutoImageProcessor.from_pretrained(model_path)
-                    # Torch module construction is not thread-safe process-wide (see
-                    # _ModelLoadReadWriteLock); serialize with the model-load machinery.
-                    with MODEL_LOAD_LOCK.write_lock():
-                        cls.safety_checker = StableDiffusionSafetyChecker.from_pretrained(model_path)
-                else:
-                    # Download before constructing: from_pretrained(repo_id) would
-                    # otherwise hold the process-wide load lock across a multi-GB
-                    # network transfer, stalling every other model load.
-                    download_path = snapshot_download(repo_id)
-                    feature_extractor = AutoImageProcessor.from_pretrained(download_path)
-                    # Torch module construction is not thread-safe process-wide (see
-                    # _ModelLoadReadWriteLock); serialize with the model-load machinery.
-                    with MODEL_LOAD_LOCK.write_lock():
-                        safety_checker = StableDiffusionSafetyChecker.from_pretrained(download_path)
-                    # Publish the in-memory objects before persisting them: failing to
-                    # cache the checker on disk must not leave this run without one.
-                    cls.feature_extractor = feature_extractor
-                    cls.safety_checker = safety_checker
-                    try:
-                        cls._persist_checker(feature_extractor, safety_checker, model_path)
-                    except Exception as e:
-                        logger.warning(f"Could not cache NSFW checker to {model_path}: {str(e)}")
+                source = model_path if model_path.exists() else cls._fallback_path or Path(snapshot_download(repo_id))
+                processor = cls.feature_extractor or AutoImageProcessor.from_pretrained(source)
             except Exception as e:
-                logger.warning(f"Could not load NSFW checker: {str(e)}")
+                reraise_allocation_failure(e)
+                logger.warning(f"Could not load NSFW checker: {e}")
+                return None
+
+            def build_checker(_: Path) -> StableDiffusionSafetyChecker:
+                try:
+                    return StableDiffusionSafetyChecker.from_pretrained(source)
+                except Exception as e:
+                    reraise_allocation_failure(e)
+                    raise _CheckerUnavailable(str(e)) from e
+
+            try:
+                if models is None:
+                    with MODEL_LOAD_LOCK.write_lock():
+                        checker = build_checker(source)
+                    cls.safety_checker = checker
+                    loaded = None
+                else:
+                    # Key the first load by its final path, but admit the actual snapshot before it is installed.
+                    loaded = models.load_local_model(
+                        model_path,
+                        loader=build_checker,
+                        estimate_host_bytes=lambda _: calc_model_size_by_fs(source),
+                    )
+                    checker = loaded.model
+            except _CheckerUnavailable as e:
+                logger.warning(f"Could not load NSFW checker: {e}")
+                return None
+            cls.feature_extractor = processor
+            if source != model_path and cls._fallback_path is None:
+                try:
+                    cls._persist_checker(processor, checker, model_path)
+                except Exception as e:
+                    # Reuse the downloaded snapshot if this install cannot persist a copy.
+                    cls._fallback_path = source
+                    logger.warning(f"Could not cache NSFW checker to {model_path}: {e}")
+            return loaded
 
     @classmethod
     def _persist_checker(cls, feature_extractor, safety_checker, model_path: Path) -> None:
@@ -113,23 +119,35 @@ class SafetyChecker:
             raise
 
     @classmethod
-    def has_nsfw_concept(cls, image: Image.Image) -> bool:
-        cls._load_safety_checker()
-        if cls.safety_checker is None or cls.feature_extractor is None:
-            return False
-        device = TorchDevice.choose_torch_device()
+    def has_nsfw_concept(cls, image: Image.Image, *, models: "ModelsInterface | None" = None) -> bool:
+        loaded = cls._load_safety_checker(models)
+        if models is not None:
+            if loaded is None:
+                return False
+            with loaded as checker:
+                return cls._check(image, checker, loaded.compute_device)
+
+        # Legacy callers share a movable model. Keep its placement stable through the forward.
+        with _INIT_LOCK:
+            if cls.safety_checker is None or cls.feature_extractor is None:
+                return False
+            device = TorchDevice.choose_torch_device()
+            with MODEL_LOAD_LOCK.read_lock():
+                cls.safety_checker.to(device)
+            return cls._check(image, cls.safety_checker, device)
+
+    @classmethod
+    def _check(cls, image: Image.Image, checker, device) -> bool:
         features = cls.feature_extractor([image], return_tensors="pt")
         features.to(device)
-        cls.safety_checker.to(device)
-        x_image = np.array(image).astype(np.float32) / 255.0
+        x_image = np.array(image, dtype=np.float32) / 255.0
         x_image = x_image[None].transpose(0, 3, 1, 2)
-        with SilenceWarnings():
-            checked_image, has_nsfw_concept = cls.safety_checker(images=x_image, clip_input=features.pixel_values)
+        _, has_nsfw_concept = checker(images=x_image, clip_input=features.pixel_values)
         return has_nsfw_concept[0]
 
     @classmethod
-    def blur_if_nsfw(cls, image: Image.Image) -> Image.Image:
-        if cls.has_nsfw_concept(image):
+    def blur_if_nsfw(cls, image: Image.Image, *, models: "ModelsInterface | None" = None) -> Image.Image:
+        if cls.has_nsfw_concept(image, models=models):
             logger.warning("A potentially NSFW image has been detected. Image will be blurred.")
             blurry_image = image.filter(filter=ImageFilter.GaussianBlur(radius=32))
             caution = cls._get_caution_img()

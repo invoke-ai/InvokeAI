@@ -31,7 +31,7 @@ from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
 from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
-from tests.fixtures.loader_seams import Seam, prepare
+from tests.fixtures.loader_seams import Seam, admission_cache, prepare
 from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_convrot
 from tests.fixtures.safetensors_files import served_checkpoint
 
@@ -156,7 +156,7 @@ def test_the_transformer_keeps_nvfp4_packed_and_scaled_fp8_only_where_something_
     checkpoint = tmp_path / "qwen_image_nvfp4.safetensors"
     _write_mmap_probe(checkpoint)
     loader = object.__new__(QwenImageCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     # The storage cast allocates an fp8 copy per weight; the loaded state dict must no longer hold the originals.
@@ -275,7 +275,7 @@ def test_the_encoder_keeps_marker_named_nvfp4_layers_packed_under_their_transfor
     checkpoint = tmp_path / "qwen_2.5_vl_7b_nvfp4.safetensors"
     _write_mmap_probe(checkpoint)
     loader = object.__new__(QwenVLEncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device, loader._logger = torch.device("cpu"), MagicMock()
     q_bias = state_dict["model.layers.0.self_attn.q_proj.bias"]
 

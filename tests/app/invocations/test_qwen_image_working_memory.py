@@ -252,7 +252,7 @@ class TestQwenImageWorkingMemory:
                 "invokeai.app.invocations.qwen_image_latents_to_image.SeamlessExt.static_patch_model",
                 return_value=nullcontext(),
             ),
-            patch("invokeai.app.invocations.qwen_image_latents_to_image.TorchDevice.empty_cache"),
+            patch("invokeai.backend.util.devices.TorchDevice.empty_cache"),
         ):
             invocation = QwenImageLatentsToImageInvocation.model_construct(
                 latents=MagicMock(latents_name="test_latents"),
@@ -301,7 +301,7 @@ class TestQwenImageWorkingMemory:
                 return_value=nullcontext(),
             ) as patch_seamless,
             patch(
-                "invokeai.app.invocations.vae.qwen_image_latents_to_image.TorchDevice.choose_torch_device",
+                "invokeai.backend.util.devices.TorchDevice.choose_torch_device",
                 return_value=torch.device("cpu"),
             ),
         ):

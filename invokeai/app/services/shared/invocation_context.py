@@ -1,9 +1,10 @@
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Callable, Optional, Union
 
+import torch
 from dynamicprompts.wildcards import WildcardManager
 from PIL.Image import Image
 from pydantic.networks import AnyHttpUrl
@@ -39,6 +40,7 @@ from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import serves_as, view_as
 from invokeai.backend.model_manager.load.load_base import LoadedModel, LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_cache.uncached_construction import UncachedConstruction
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import ConditioningFieldData
@@ -630,6 +632,14 @@ class ModelsInterface(InvocationContextInterface):
         super().__init__(services, data)
         self._util = util
 
+    @property
+    def execution_device(self) -> torch.device:
+        """The selected cache's default device for loaders that must bind a session during construction.
+
+        Use the loaded handle's `compute_device` for model inputs, as individual models can override this default.
+        """
+        return self._services.model_manager.load.ram_cache.execution_device
+
     def _resolve(self, identifier: Union[str, "ModelIdentifierField"]) -> AnyModelConfig:
         """The record an identifier names, or its view in the role the identifier asks for.
 
@@ -737,6 +747,26 @@ class ModelsInterface(InvocationContextInterface):
         key = identifier if isinstance(identifier, str) else identifier.key
         with MODEL_LOAD_LOCK.read_lock():
             return self._services.model_manager.load.ram_cache.offload_model_from_vram(key)
+
+    def temporary_host_allocation(self, estimate: Callable[[], int]) -> AbstractContextManager[None]:
+        """Admit a temporary CPU allocation on this worker before acquiring a model handle.
+
+        Only shared host pools evaluate the estimate. Exit the scope before loading a model
+        so the construction lock is released.
+        """
+        return self._services.model_manager.load.ram_cache.memory_manager.temporary_host_allocation(estimate)
+
+    def uncached_construction(self, *, estimated_bytes: int, description: str) -> UncachedConstruction:
+        """Prepare a model that must be built directly on this worker's device outside the cache.
+
+        Call `check_before_read()` before reading the checkpoint, build under `construct()`, and
+        call `release()` after dropping the model and any partial allocations on failure.
+        """
+        return self._services.model_manager.load.ram_cache.memory_manager.uncached_construction(
+            estimated_bytes=estimated_bytes,
+            description=description,
+            warn=self._services.logger.warning,
+        )
 
     def make_room_in_vram(self, vram_bytes_needed: int) -> int:
         """Offload unlocked cached models from VRAM until `vram_bytes_needed` bytes are free on this thread's

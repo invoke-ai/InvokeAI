@@ -33,6 +33,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, Qw
 from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.block_scale_tiles import block_scale_grid
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.quantized_payloads import comfy_quant_marker
 
 FP8 = torch.float8_e4m3fn
@@ -170,7 +171,7 @@ def _decide(
 
 def _loader() -> Qwen3EncoderCheckpointLoader:
     loader = object.__new__(Qwen3EncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     # What `ModelLoader.__init__` reads, on the device `_decide` set.
     loader._torch_device, loader._logger = z_image.TorchDevice.choose_torch_device(), MagicMock()
     return loader

@@ -11,11 +11,10 @@ from contextvars import ContextVar
 from functools import lru_cache, wraps
 from typing import Any, Callable
 
-import psutil
 import torch
 from torch.nn.attention import SDPBackend
 
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.memory_capacity import raw_free_bytes
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.sdpa_scope import (
@@ -27,31 +26,13 @@ from invokeai.backend.util.sdpa_scope import (
 )
 
 
-def auto_detect_slice_size(latents: torch.Tensor) -> str:
-    bytes_per_element_needed_for_baddbmm_duplication = latents.element_size() + 4
-    max_size_required_for_baddbmm = (
-        16
-        * latents.size(dim=2)
-        * latents.size(dim=3)
-        * latents.size(dim=2)
-        * latents.size(dim=3)
-        * bytes_per_element_needed_for_baddbmm_duplication
-    )
-    if latents.device.type in {"cpu", "mps"}:
-        mem_free = psutil.virtual_memory().free
-    elif latents.device.type == "cuda":
-        mem_free, _ = torch.cuda.mem_get_info(latents.device)
-    elif latents.device.type == "xpu":
-        mem_free, _ = TorchDevice.xpu_mem_get_info(latents.device)
-    else:
-        raise ValueError(f"unrecognized device {latents.device}")
-
-    if max_size_required_for_baddbmm > (mem_free * 3.0 / 4.0):
-        return "max"
-    elif torch.backends.mps.is_available():
-        return "max"
-    else:
-        return "balanced"
+def auto_detect_slice_size(latents: torch.Tensor, *, device: torch.device | None = None) -> str:
+    """Choose slicing for the attention device, which can differ from the current latent storage."""
+    positions = latents.size(dim=2) * latents.size(dim=3)
+    # Sixteen attention matrices plus the four-byte temporary per element used by baddbmm.
+    needed = 16 * positions * positions * (latents.element_size() + 4)
+    free = raw_free_bytes(device if device is not None else latents.device)
+    return "max" if needed > free * 3.0 / 4.0 or torch.backends.mps.is_available() else "balanced"
 
 
 # SDPA computes attention one of two ways: a fused kernel (flash / memory-efficient / cuDNN) that

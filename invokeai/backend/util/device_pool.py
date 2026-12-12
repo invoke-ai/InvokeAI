@@ -39,7 +39,7 @@ that ``ernie_image_text_encoder`` can stay offloadable.
 
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import Callable, Optional
 
 import torch
@@ -121,7 +121,7 @@ class _GenerationDevicePool:
         if lock is not None:
             lock.release()
 
-    def try_borrow(self, exclude: torch.device) -> Optional[torch.device]:
+    def try_borrow(self, exclude: torch.device, *, release_with: ExitStack | None = None) -> Optional[torch.device]:
         """Try to take exclusive use of an idle GPU other than ``exclude`` (non-blocking).
 
         Returns the borrowed device (whose lock the caller now holds and must release via
@@ -136,9 +136,13 @@ class _GenerationDevicePool:
         """
         if exclude.type not in _OFFLOAD_DEVICE_TYPES:
             return None
-        return self._try_acquire(exclude.type, exclude_key=str(TorchDevice.normalize(exclude)), off_queue=False)
+        return self._try_acquire(
+            exclude.type, exclude_key=str(TorchDevice.normalize(exclude)), off_queue=False, release_with=release_with
+        )
 
-    def try_borrow_off_queue(self, device_type: str) -> Optional[torch.device]:
+    def try_borrow_off_queue(
+        self, device_type: str, *, release_with: ExitStack | None = None
+    ) -> Optional[torch.device]:
         """Try to take an idle GPU of ``device_type`` for work outside the session queue (non-blocking).
 
         Same contract and selection order as :meth:`try_borrow`, with one extra refusal that keeps the
@@ -146,13 +150,15 @@ class _GenerationDevicePool:
         a GPU if that would leave every GPU of the type lent to off-queue work, so the queue always
         has one to start on. A single-GPU install therefore never borrows, and keeps running
         off-queue work unlocked beside sessions as it always has, rather than making the next session
-        wait for it.
+        wait for it. An optional ``release_with`` stack owns the borrowed lock until it closes.
         """
         if device_type not in _OFFLOAD_DEVICE_TYPES:
             return None
-        return self._try_acquire(device_type, exclude_key=None, off_queue=True)
+        return self._try_acquire(device_type, exclude_key=None, off_queue=True, release_with=release_with)
 
-    def _try_acquire(self, device_type: str, exclude_key: Optional[str], off_queue: bool) -> Optional[torch.device]:
+    def _try_acquire(
+        self, device_type: str, exclude_key: Optional[str], off_queue: bool, release_with: ExitStack | None = None
+    ) -> Optional[torch.device]:
         # The whole selection runs under the registry lock so the off-queue refusals are checked and the
         # claim recorded atomically. Every acquire here is non-blocking, and acquire_session never holds
         # the registry lock while it blocks, so this cannot deadlock.
@@ -161,11 +167,21 @@ class _GenerationDevicePool:
             if off_queue and len(self._lent_off_queue.intersection(same_type)) + 1 >= len(same_type):
                 return None
             for key in same_type:
-                if key != exclude_key and self._device_locks[key].acquire(blocking=False):
-                    self._lent.add(key)
-                    if off_queue:
-                        self._lent_off_queue.add(key)
-                    return torch.device(key)
+                lock = self._device_locks[key]
+                if key != exclude_key and lock.acquire(blocking=False):
+                    try:
+                        borrowed = torch.device(key)
+                        self._lent.add(key)
+                        if off_queue:
+                            self._lent_off_queue.add(key)
+                        if release_with is not None:
+                            release_with.callback(self.release_borrow, borrowed, original_lock=lock)
+                        return borrowed
+                    except BaseException:
+                        self._lent.discard(key)
+                        self._lent_off_queue.discard(key)
+                        lock.release()
+                        raise
         return None
 
     def is_lent(self, device: Optional[torch.device]) -> bool:
@@ -188,11 +204,15 @@ class _GenerationDevicePool:
         with self._registry_lock:
             return str(TorchDevice.normalize(device)) in self._lent_off_queue
 
-    def release_borrow(self, device: torch.device) -> None:
+    def release_borrow(self, device: torch.device, *, original_lock: Optional[threading.Lock] = None) -> None:
         """Release a device taken by :meth:`try_borrow` or :meth:`try_borrow_off_queue`."""
         key = str(TorchDevice.normalize(device))
         with self._registry_lock:
             lock = self._device_locks.get(key)
+            # A late worker can outlive the pool registration. Leave the replacement and its listeners alone.
+            if original_lock is not None and original_lock is not lock:
+                original_lock.release()
+                return
             self._lent.discard(key)
             self._lent_off_queue.discard(key)
             listener = self._on_release
@@ -261,7 +281,7 @@ def _torch_current_device(device_type: str) -> Optional[torch.device]:
 
 @contextmanager
 def idle_device_borrowed(
-    exclude: Optional[torch.device] = None, purpose: Optional[str] = None
+    exclude: Optional[torch.device] = None, purpose: Optional[str] = None, *, release_with: ExitStack | None = None
 ) -> Iterator[Optional[torch.device]]:
     """Pin the calling thread to an idle generation GPU for the duration of the block.
 
@@ -281,14 +301,17 @@ def idle_device_borrowed(
 
     ``purpose`` names the work for a debug log of where it ran (the session processor logs its own).
 
+    An optional ``release_with`` stack can keep the borrow locked until a generation worker exits.
     On exit the thread's previous pins are restored -- or cleared, for a thread that had none. That
     matters for pooled threads (``asyncio.to_thread``): a pin left behind would silently steer
     unrelated later work on that thread to this GPU.
     """
     if exclude is not None:
-        borrowed = GENERATION_DEVICE_POOL.try_borrow(exclude=exclude)
+        borrowed = GENERATION_DEVICE_POOL.try_borrow(exclude=exclude, release_with=release_with)
     else:
-        borrowed = GENERATION_DEVICE_POOL.try_borrow_off_queue(TorchDevice.choose_torch_device().type)
+        borrowed = GENERATION_DEVICE_POOL.try_borrow_off_queue(
+            TorchDevice.choose_torch_device().type, release_with=release_with
+        )
     if purpose is not None:
         InvokeAILogger.get_logger(__name__).debug(
             f"{purpose} on idle device {borrowed}"
@@ -316,4 +339,5 @@ def idle_device_borrowed(
             if previous_torch_device is not None:
                 set_torch_current_device(previous_torch_device)
     finally:
-        GENERATION_DEVICE_POOL.release_borrow(borrowed)
+        if release_with is None:
+            GENERATION_DEVICE_POOL.release_borrow(borrowed)

@@ -162,8 +162,9 @@ class ErnieImageDenoiseInvocation(BaseInvocation, WithMetadata):
             dtype=dtype,
         )
         if lora_bytes:
-            floor = int(context.config.get().device_working_mem_gb * 2**30)
-            working_mem_bytes = max(working_mem_bytes, floor) + lora_bytes
+            working_mem_bytes = transformer_info.working_memory_with_extra(
+                lora_bytes, working_mem_bytes=working_mem_bytes
+            )
 
         with ExitStack() as exit_stack:
             (cached_weights, transformer) = exit_stack.enter_context(

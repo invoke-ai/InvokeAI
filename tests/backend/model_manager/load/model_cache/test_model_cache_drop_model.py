@@ -11,6 +11,7 @@ Also covers:
 """
 
 import logging
+import weakref
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +19,7 @@ import torch
 
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 
 
 @pytest.fixture
@@ -61,6 +63,29 @@ def test_drop_model_removes_all_submodel_entries(cache: ModelCache):
     # Unrelated model is left alone.
     assert "other_model" in cache._cached_models
     assert "other_model:unet" in cache._cached_models
+
+
+def test_drop_model_releases_every_unprotected_model_before_trim(cache: ModelCache, monkeypatch: pytest.MonkeyPatch):
+    cache.put("model:held", torch.nn.Linear(4, 4))
+    held = cache.get("model:held")
+    cache.lock_in_ram(held)
+    try:
+        refs = []
+        for key in ("model", "model:last"):
+            cache.put(key, torch.nn.Linear(4, 4))
+            refs.append(weakref.ref(cache.get(key).cached_model.model))
+        alive_at_trim = []
+
+        def trim() -> EmptyCacheOutcome:
+            alive_at_trim.append([ref() is not None for ref in refs])
+            return EmptyCacheOutcome.RAN
+
+        monkeypatch.setattr(TorchDevice, "empty_cache", trim)
+        assert cache.drop_model("model") == 2
+        assert alive_at_trim == [[False, False]]
+        assert held.is_stale and held.is_locked
+    finally:
+        cache.unlock(held, ram_only=True)
 
 
 def test_drop_model_marks_locked_entries_stale_without_evicting(cache: ModelCache):
@@ -169,33 +194,33 @@ def test_drop_model_updates_stats_and_fires_callbacks(cache: ModelCache):
     assert kwargs["bytes_freed"] > 0
 
 
-def test_make_room_returns_clear_result_and_updates_current_cache_usage(cache: ModelCache):
+def test_clear_unlocked_reports_only_local_evictions_and_updates_current_cache_usage(cache: ModelCache):
     cache.put("model-a", torch.nn.Linear(4, 4))
     cache.put("model-b", torch.nn.Linear(4, 4))
-    # Release the admission grace the way a real loader does — make_room spares entries still
-    # awaiting their first lock (the loader's handle keeps them alive; evicting frees nothing).
-    for key in ("model-a", "model-b"):
-        record = cache.get(key)
-        cache.lock(record, None)
-        cache.unlock(record)
+    events = []
+    cache.on_cache_models_cleared(lambda **event: events.append((event["models_cleared"], event["bytes_requested"])))
     cache.stats = CacheStats()
-    before_bytes = cache._get_ram_in_use()
+    before_bytes = cache.memory_manager._get_ram_in_use()
 
-    result = cache.make_room(1000 * 2**30)
+    result = cache.clear_unlocked()
 
+    assert events == [(2, 0)]
     assert result.models_cleared == 2
     assert result.bytes_freed == before_bytes
     assert cache.stats.in_cache == 0
     assert cache.stats.cache_used == 0
 
 
-def test_make_room_reports_noop_when_all_models_are_locked(cache: ModelCache):
+def test_clear_unlocked_reports_noop_when_all_models_are_locked(cache: ModelCache, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(TorchDevice, "empty_cache", lambda: pytest.fail("no eviction to trim"))
     cache.put("model-a", torch.nn.Linear(4, 4))
     entry = cache._cached_models["model-a"]
-    entry.lock()
+    cache.lock_in_ram(entry)
     cache.stats = CacheStats()
-
-    result = cache.make_room(1000 * 2**30)
+    try:
+        result = cache.clear_unlocked()
+    finally:
+        cache.unlock(entry, ram_only=True)
 
     assert result.models_cleared == 0
     assert result.bytes_freed == 0

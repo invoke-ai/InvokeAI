@@ -1,17 +1,17 @@
 """Implementation of model loader service."""
 
 import threading
+import traceback
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Type
 
-from picklescan.scanner import scan_file_path
 from safetensors.torch import load_file as safetensors_load_file
-from torch import load as torch_load
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.model_load.checkpoint import load_torch_checkpoint
 from invokeai.app.services.model_load.model_load_base import ModelLoadServiceBase
 from invokeai.app.services.model_load.model_load_common import distinct_caches, load_settings_changed
 from invokeai.app.services.model_records import UnknownModelException
@@ -32,7 +32,7 @@ from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
 from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.ram import model_load_oom_boundary, reserve_host_room
+from invokeai.backend.util.ram import model_load_oom_boundary
 
 
 @dataclass
@@ -394,28 +394,6 @@ class ModelLoadService(ModelLoadServiceBase):
         except IndexError:
             pass
 
-        def torch_load_file(checkpoint: Path) -> AnyModel:
-            scan_result = scan_file_path(checkpoint)
-            if scan_result.infected_files != 0:
-                if self._app_config.unsafe_disable_picklescan:
-                    self._logger.warning(
-                        f"Model at {checkpoint} is potentially infected by malware, but picklescan is disabled. "
-                        "Proceeding with caution."
-                    )
-                else:
-                    raise Exception(f"The model at {checkpoint} is potentially infected by malware. Aborting load.")
-            if scan_result.scan_err:
-                if self._app_config.unsafe_disable_picklescan:
-                    self._logger.warning(
-                        f"Error scanning model at {checkpoint} for malware, but picklescan is disabled. "
-                        "Proceeding with caution."
-                    )
-                else:
-                    raise Exception(f"Error scanning model at {checkpoint} for malware. Aborting load.")
-
-            result = torch_load(checkpoint, map_location="cpu")
-            return result
-
         def diffusers_load_directory(directory: Path) -> AnyModel:
             load_class = GenericDiffusersLoader(
                 app_config=self._app_config,
@@ -428,7 +406,7 @@ class ModelLoadService(ModelLoadServiceBase):
         loader = loader or (
             diffusers_load_directory
             if model_path.is_dir()
-            else torch_load_file
+            else (lambda path: load_torch_checkpoint(path, self._app_config, self._logger.warning))
             if model_path.suffix.endswith((".ckpt", ".pt", ".pth", ".bin"))
             else lambda path: safetensors_load_file(path, device="cpu")
         )
@@ -445,21 +423,21 @@ class ModelLoadService(ModelLoadServiceBase):
                 )
             except IndexError:
                 pass
-            # Host admission only, and only where the cache applies it (integrated CUDA — see
-            # ModelCache.host_admission_applies): elsewhere the walk and the ceiling ask are
-            # host-only estimation the cache would discard, so skip the block entirely. The file
-            # size is a construction estimate, not a cache-cap request: sized here, a large file
-            # would evict idle models that the smaller built model never needed room for (and
-            # would still evict when construction then fails), so cap eviction stays in put(),
-            # sized by the model that was actually built.
-            if ram_cache.host_admission_applies():
-                path_bytes = (estimate_host_bytes or _estimate_path_size)(model_path)
-                reserve_host_room(ram_cache.make_room, 0, path_bytes)
-            raw_model = loader(model_path)
-            # The admission claim shields the record until this retrieval's own claim takes over
-            # (see ModelCache.put), so nothing can evict the model still held in raw_model here.
-            admission_claim = ram_cache.put(key=cache_key, model=raw_model, claim_admission=True)
-            cache_record, first_use_claim = ram_cache.get_with_first_use_claim(key=cache_key)
+            # The path estimate covers construction. Leave cap eviction to put(), which knows
+            # the actual size of the built model and only runs if construction succeeds.
+            ram_cache.memory_manager.admit_load(
+                lambda _: (0, (estimate_host_bytes or _estimate_path_size)(model_path)), host_only=True
+            )
+            # The admission claim shields the record until this retrieval's own claim takes over.
+            admission_claim = ram_cache.put(key=cache_key, model=loader(model_path), claim_admission=True)
+            try:
+                cache_record, first_use_claim = ram_cache.get_with_first_use_claim(key=cache_key)
+            except BaseException as exc:
+                # Drop the lookup frames' references to the record before abandoning the claim
+                # triggers stale-entry cleanup. Keep the traceback locations for error reporting.
+                traceback.clear_frames(exc.__traceback__)
+                admission_claim = None
+                raise
             if admission_claim is not None:
                 admission_claim.release()
             return LoadedModelWithoutConfig(cache_record=cache_record, cache=ram_cache, first_use_claim=first_use_claim)

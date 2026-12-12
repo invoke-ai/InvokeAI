@@ -120,7 +120,7 @@ def test_cache_keeps_encoder_dtypes_separate_and_reuses_the_tokenizer(
 ) -> None:
     path, _ = written
     loader = make_loader("cuda:0")
-    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: False)
+    monkeypatch.setattr(loader.ram_cache.memory_manager, "host_admission_applies", lambda: False)
     accelerated = _config(path)
     cpu = _config(path, cpu_only=True)
 
@@ -284,7 +284,7 @@ def test_tokenizer_reserves_no_device_bytes(written, make_loader, bfloat16_host,
     path, _ = written
     loader = make_loader("cuda:0")
     reserve = Mock(wraps=loader.ram_cache.make_room)
-    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: False)
+    monkeypatch.setattr(loader.ram_cache.memory_manager, "host_admission_applies", lambda: False)
     monkeypatch.setattr(loader.ram_cache, "make_room", reserve)
 
     with loader.load_model(_config(path), SubModelType.Tokenizer).model_in_ram() as tokenizer:
@@ -298,7 +298,7 @@ def test_gguf_tokenizer_host_peak_is_reserved_before_construction(written, make_
     required_host_bytes = WAN_T5_GGUF_TOKENIZER_HOST_BYTES
     refusal = Mock(ram_headroom_satisfied=False)
     reserve = Mock(return_value=refusal)
-    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(loader.ram_cache.memory_manager, "host_admission_applies", lambda: True)
     monkeypatch.setattr(loader.ram_cache, "make_room", reserve)
     construct = Mock(side_effect=AssertionError("tokenizer construction must wait for host admission"))
     monkeypatch.setattr(loader, "_load_model", construct)

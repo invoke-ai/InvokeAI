@@ -52,7 +52,7 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.model_manager.util.qwen3_vl import normalize_qwen3vl_rope_config
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
+from invokeai.backend.util.ram import state_dict_cast_bytes
 
 _H3_SUPPORTED_NOTE = "Only unquantized and Comfy 'int8_tensorwise' (int8/int8-convrot) single files are supported."
 
@@ -262,7 +262,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
 
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         additional_bytes = _pruned_cast_host_bytes(sd, config.pruned, source_tensors_mapped=True)
-        reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=additional_bytes)
 
         # The AdaLN-curve projections are stored f16 but run float32 (see the pruned class). So does
         # the curve table they read: the class declares it float32 and `_curve_temb` lerps it with a
@@ -396,7 +396,7 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         sd, quant_markers = convert_minimax_h3_text_encoder_checkpoint(sd)
 
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-        self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=0)
 
         layer_prefix = "model.language_model.layers."
         num_layers = 1 + max(int(k.removeprefix(layer_prefix).split(".")[0]) for k in sd if k.startswith(layer_prefix))

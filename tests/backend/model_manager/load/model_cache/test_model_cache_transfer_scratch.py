@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
-from invokeai.backend.model_manager.load.model_cache import model_cache
+from invokeai.backend.model_manager.load.model_cache import memory_manager, model_cache
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -34,9 +34,9 @@ def cache(monkeypatch):
         logger=logger,
     )
     patch_integrated_cuda(monkeypatch, cache=cache, host_available=128 * MB)
-    monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 0)
-    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
-    monkeypatch.setattr(weight_transfer, "sys", model_cache.sys)
+    monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", lambda: 0)
+    monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
+    monkeypatch.setattr(weight_transfer, "sys", memory_manager.sys)
     monkeypatch.setattr(weight_transfer, "device_is_integrated_cuda", lambda _: True)
     # External CPU storage whose backing could not be classified must take the bounded path.
     monkeypatch.setattr(weight_transfer, "_anonymous_ranges", lambda: [])
@@ -65,7 +65,7 @@ def test_transfer_scratch_must_fit_before_the_first_move_and_on_retry(cache, mon
     # Only the streamed layer may stay on CPU. All three paths can need 4 MiB of blocking scratch.
     required = 0 if kind == "streamed" else 6 * MB
     room = 2 * MB + required + 4 * MB - 1
-    monkeypatch.setattr(model_cache, "_host_memory_available", lambda: room)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: room)
     with pytest.raises(torch.OutOfMemoryError):
         cache.lock(entry, 2 * MB)
     assert not entry.is_locked
@@ -83,7 +83,7 @@ def test_device_cap_cannot_block_streaming_when_host_can_fund_scratch(cache):
     cache.put("model", model, execution_device=META)
     entry = cache.get("model")
     # The 2 MiB working reserve exceeds the 1 MiB cache cap, but host RAM covers it and the 4 MiB scratch.
-    cache._max_vram_cache_size_gb = 1 / 1024
+    cache.memory_manager._max_vram_cache_size_gb = 1 / 1024
     assert cache.lock(entry, 2 * MB)
     try:
         assert model[0].weight.device.type == "cpu"
@@ -94,8 +94,8 @@ def test_device_cap_cannot_block_streaming_when_host_can_fund_scratch(cache):
 def test_allocator_credit_cannot_fund_cpu_scratch(cache, monkeypatch):
     cache.put("model", torch.nn.Sequential(_external_layer()), execution_device=META)
     entry = cache.get("model")
-    monkeypatch.setattr(model_cache, "_host_memory_available", lambda: 4 * MB - 1)
-    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 32 * MB)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: 4 * MB - 1)
+    monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 32 * MB)
     with pytest.raises(torch.OutOfMemoryError):
         cache.lock(entry, None)
     assert not entry.is_locked
@@ -109,9 +109,9 @@ def test_idle_cpu_peer_can_fund_scratch_that_allocator_credit_cannot(cache, monk
     cache.put("model", model, execution_device=META)
     entry = cache.get("model")
     # A 6 MiB destination fits the reusable blocks. The last 1 MiB of scratch needs actual host pages.
-    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 32 * MB)
+    monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 32 * MB)
     monkeypatch.setattr(
-        model_cache, "_host_memory_available", lambda: (3 if "peer" in cache._cached_models else 4) * MB
+        memory_manager, "_host_memory_available", lambda: (3 if "peer" in cache._cached_models else 4) * MB
     )
     assert cache.lock(entry, None)
     try:
@@ -132,7 +132,7 @@ def test_optional_streaming_cannot_displace_required_weights_or_blocking_scratch
     def available():
         return 12 * MB - sum(p.nbytes for p in model.parameters() if p.is_meta)
 
-    monkeypatch.setattr(model_cache, "_host_memory_available", available)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", available)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", available)
     with LoadedModelWithoutConfig(cache.get("model"), cache).model_on_device(working_mem_bytes=2 * MB):
         assert model.required.is_meta
@@ -151,13 +151,13 @@ def test_scratch_can_require_offloading_an_idle_peer_without_using_the_device_ca
     model = torch.nn.Sequential(_external_layer())
     cache.put("model", model, execution_device=META)
     # The cache cap fits both layers. The 4 MiB CPU buffer leaves the shared pool one byte short.
-    cache._max_vram_cache_size_gb = 7 / 1024
+    cache.memory_manager._max_vram_cache_size_gb = 7 / 1024
 
     def resident():
         return sum(p.nbytes for layer in (peer, model) for p in layer.parameters() if p.is_meta)
 
-    monkeypatch.setattr(cache, "_get_vram_in_use", resident)
-    monkeypatch.setattr(model_cache, "_host_memory_available", lambda: 11 * MB - 1 - resident())
+    monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", resident)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: 11 * MB - 1 - resident())
     entry = cache.get("model")
     assert cache.lock(entry, None)
     try:
@@ -175,7 +175,7 @@ def test_scratch_stays_available_between_moves_and_is_released_at_full_residency
     # One byte short of the second layer plus scratch. Every visible destination consumes its own bytes.
     room = 2 * MB + 12 * MB + 4 * MB - 1
     monkeypatch.setattr(
-        model_cache, "_host_memory_available", lambda: room - sum(p.nbytes for p in model.parameters() if p.is_meta)
+        memory_manager, "_host_memory_available", lambda: room - sum(p.nbytes for p in model.parameters() if p.is_meta)
     )
     settled = cache.lock(entry, 2 * MB, max_move_bytes=6 * MB if paced else None)
     try:
@@ -201,12 +201,12 @@ def test_new_pins_leave_one_scratch_buffer_for_synchronous_fallback(
 ):
     _, runtime = fake_streaming
     monkeypatch.setattr(weight_streaming, "STREAM_BUDGET_BYTES", 5 * MB)
-    monkeypatch.setattr(weight_streaming, "sys", model_cache.sys)
+    monkeypatch.setattr(weight_streaming, "sys", memory_manager.sys)
     cache.put("model", torch.nn.Sequential(_external_layer(), _external_layer()))
     # 2 MiB working, 5 in flight, 4 scratch, 6 for a pin. The cache cap limits only device residency.
-    cache._max_vram_cache_size_gb = 11 / 1024
+    cache.memory_manager._max_vram_cache_size_gb = 11 / 1024
     room = 17 * MB - shortfall
-    monkeypatch.setattr(model_cache, "_host_memory_available", lambda: room)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: room)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: room)
     entry = cache.get("model")
     with LoadedModelWithoutConfig(entry, cache).model_on_device(working_mem_bytes=2 * MB):
@@ -219,7 +219,7 @@ def test_adopted_shadow_determines_scratch_and_failed_classification_releases_it
     cache.put("model", torch.nn.Sequential(torch.nn.Linear(6 * MB // 4, 1, bias=False)), execution_device=META)
     entry = cache.get("model")
     assert entry.cached_model.get_cpu_state_dict() is canonical
-    monkeypatch.setattr(model_cache, "_host_memory_available", lambda: 4 * MB - 1)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: 4 * MB - 1)
     with pytest.raises(torch.OutOfMemoryError):
         cache.lock(entry, None)
 

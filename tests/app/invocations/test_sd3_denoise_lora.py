@@ -7,7 +7,7 @@ working-memory request run a tiny transformer on the CPU, in float32.
 """
 
 import json
-from contextlib import contextmanager
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -34,6 +34,7 @@ from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from tests.backend.model_manager.load.sd3_gguf_fixture import write_sd3_gguf
+from tests.fixtures.loaded_model import recording_model
 from tests.fixtures.loader_seams import Seam, prepare
 
 _SD35_MEDIUM_CONFIG = {
@@ -285,7 +286,7 @@ def _run(
     while_patched,
     requested: list | None = None,
 ):
-    """Run the node up to its loop with a mocked cache; return the working memory it asked the cache for.
+    """Run the node up to its loop and return the working memory it asked its worker cache for.
 
     `requested` collects every lock taken on the transformer, also when the node raises before its loop.
     """
@@ -307,17 +308,10 @@ def _run(
     monkeypatch.setattr(sd3_denoise, "tqdm", tqdm)
     requested = [] if requested is None else requested
 
-    @contextmanager
-    def on_device(working_mem_bytes=None):
-        requested.append(working_mem_bytes)
-        yield None, model
-
-    transformer_info = SimpleNamespace(model=model, model_on_device=on_device)
-    lora_info = SimpleNamespace(model=patch, model_in_ram=lambda: contextmanager(lambda: (yield patch))())
+    lora_info = SimpleNamespace(model=patch, model_in_ram=lambda: nullcontext(patch))
     context = MagicMock()
-    context.models.load.side_effect = lambda identifier: transformer_info if identifier.key == "main" else lora_info
     context.models.get_config.side_effect = lambda identifier: SimpleNamespace(format=model_format, variant=None)
-    context.config.get.return_value = SimpleNamespace(device_working_mem_gb=3.0)
+    context.config.get.return_value = SimpleNamespace(device_working_mem_gb=0.25)
     lora = LoRAField(lora=_identifier("lora", ModelType.LoRA), weight=1.0)
     invocation = SD3DenoiseInvocation.model_construct(
         transformer=TransformerField(transformer=_identifier("main", ModelType.Main), loras=[lora]),
@@ -335,9 +329,12 @@ def _run(
         denoise_mask=None,
     )
 
-    with pytest.raises(_StopBeforeDenoising):
-        invocation.invoke(context)
-    return requested[0]
+    with recording_model(model, requested, floor_gb=3.0) as transformer_info:
+        context.models.load.side_effect = lambda identifier: transformer_info if identifier.key == "main" else lora_info
+        with pytest.raises(_StopBeforeDenoising):
+            invocation.invoke(context)
+    (reservation,) = requested
+    return reservation
 
 
 @pytest.mark.parametrize("fp8", [False, True], ids=["patched-in-place", "fp8-sidecar"])

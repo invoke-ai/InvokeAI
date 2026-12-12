@@ -29,7 +29,7 @@ from tests.backend.flux3.flux3_fixture import (
     to_native,
     write_flux3_gguf,
 )
-from tests.fixtures.loader_seams import Seam, prepare
+from tests.fixtures.loader_seams import Seam, admission_cache, prepare
 
 FLOW_MAP = pytest.mark.parametrize("flow_map", [True, False], ids=["klein", "base"])
 
@@ -90,7 +90,7 @@ def test_gguf_adaln_conversion_is_admitted_before_decode_and_concat(
     loader = object.__new__(Flux3GGUFCheckpointModel)
     loader._torch_device = torch.device("cpu")
     loader._torch_dtype = torch.float32
-    loader._ram_cache = SimpleNamespace(make_room=make_room)
+    loader._ram_cache = admission_cache(make_room)
     loader._logger = MagicMock()
     config = Main_GGUF_Flux3_Config.model_construct(path=str(path), name="flux3", variant=_variant(True))
     converted = False

@@ -23,7 +23,7 @@ import torch
 
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     HostMemoryAdmissionError,
@@ -174,14 +174,13 @@ class FakeCachedModel:
 
 class FakeCache:
     """A model cache on a `FakeDevice`: a lock puts the model's weights there, through a staging buffer of
-    `staging_bytes`, after offloading the models named in `offloads`; `partial` caps a model's residency."""
+    `staging_bytes`, after offloading the models named in `offloads`."""
 
     def __init__(self, device: FakeDevice, staging_bytes: int = 0):
         self.device = device
         self.staging_bytes = staging_bytes
         self.reserved: list[Optional[int]] = []
         self.offloads: dict[str, list[CacheRecord]] = {}
-        self.partial: dict[str, int] = {}
         self.records: dict[str, CacheRecord] = {}
         self.in_use_at_lock: list[int] = []
         """What the device had allocated when each lock began."""
@@ -203,6 +202,8 @@ class FakeCache:
         working_mem_bytes: Optional[int],
         max_move_bytes: Optional[int] = None,
         offload_ledger: Optional[OffloadLedger] = None,
+        *,
+        max_resident_bytes: Optional[int] = None,
     ) -> bool:
         self.reserved.append(working_mem_bytes)
         self.in_use_at_lock.append(self.device.allocated)
@@ -211,7 +212,7 @@ class FakeCache:
             victim.cached_model.resident = 0
         model = record.cached_model
         if model.compute_device.type != "cpu":
-            target = self.partial.get(record.key, model.total)
+            target = model.total if max_resident_bytes is None else min(max_resident_bytes, model.total)
             if model.resident < target:
                 self.device.alloc(self.staging_bytes)
                 self.device.alloc(target - model.resident)
@@ -223,7 +224,7 @@ class FakeCache:
     def lock_in_ram(self, record: CacheRecord) -> None:
         self._locks[record.key] = self._locks.get(record.key, 0) + 1
 
-    def unlock(self, record: CacheRecord) -> None:
+    def unlock(self, record: CacheRecord, *, ram_only: bool = False) -> None:
         self._locks[record.key] -= 1
 
     def locks_held(self) -> int:
@@ -256,12 +257,12 @@ class CacheOnFakeDevice:
         # Calibration locks use the fake cache's explicit lock path below; keep their pre-lock whole-cache sweep out
         # of these tests so the existing window baselines remain about the scripted fake allocations.
         self.cache.offload_unlocked_models_from_vram = lambda keep_cache_keys=(): 0  # type: ignore[method-assign]
-        self.cache._get_vram_available = lambda working_mem_bytes, honor_cap=True: 8 * GIB  # type: ignore[method-assign]
-        self.cache._release_allocator_blocks_for_reserve = (
+        self.cache.memory_manager._get_vram_available = lambda working_mem_bytes, honor_cap=True: 8 * GIB  # type: ignore[method-assign]
+        self.cache.memory_manager._release_allocator_blocks_for_reserve = (
             lambda working_mem_bytes, ledger=None, force=False: False  # type: ignore[method-assign]
         )
         self.cache.lock = self._lock  # type: ignore[method-assign]
-        self.cache._get_vram_in_use = lambda: device.allocated  # type: ignore[method-assign]
+        self.cache.memory_manager._get_vram_in_use = lambda: device.allocated  # type: ignore[method-assign]
         self.offloads: dict[str, list[str]] = {}
         self._on_device: dict[str, weakref.finalize] = {}
 
@@ -343,8 +344,8 @@ def device(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDevice]:
 def model_cache(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> Iterator[CacheOnFakeDevice]:
     # The cache's drops and offloads run a full `gc.collect()`; frozen, the worker's earlier heap is not walked.
     gc.freeze()
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: False)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     # The fake CUDA cache must not reach the real allocator backend either: offload policy probes it, and CPU-only
     # torch builds (macOS, Windows CPU CI) have no such symbol at all. Scripted native, as in the model-cache
@@ -537,7 +538,7 @@ def test_a_calibration_sweep_keeps_host_refused_peer_and_measures_target(
     model_cache.admit("refused")
     model_cache.admit("movable")
     del model_cache.cache.offload_unlocked_models_from_vram
-    move_model_to_ram = model_cache.cache._move_model_to_ram
+    move_model_to_ram = model_cache.cache.memory_manager._move_model_to_ram
 
     def move(record: CacheRecord, vram_bytes: int) -> int:
         if record.key == "refused":
@@ -551,7 +552,7 @@ def test_a_calibration_sweep_keeps_host_refused_peer_and_measures_target(
             model_cache._on_device.pop(record.key).detach()
         return freed
 
-    model_cache.cache._move_model_to_ram = move  # type: ignore[method-assign]
+    model_cache.cache.memory_manager._move_model_to_ram = move  # type: ignore[method-assign]
     target = model_cache.model("target", total_bytes=160 * MIB)
 
     with _scope() as scope:
@@ -655,7 +656,7 @@ def test_fake_cache_does_not_query_cuda_topology_or_allocator(
     monkeypatch.setattr(torch.cuda, "current_device", forbidden)
     monkeypatch.setattr(torch.cuda, "get_device_properties", forbidden)
     monkeypatch.setattr(devices, "device_is_integrated", lambda _: False)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _: False)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _: False)
     empty_cache_calls: list[int] = []
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: empty_cache_calls.append(1))
 
@@ -1501,13 +1502,18 @@ def test_a_window_closed_by_an_error_is_invalid_and_the_error_propagates(
 def test_a_partly_resident_model_is_measured_but_not_fit_eligible(device: FakeDevice):
     """Streamed weights are working memory the estimate does not price."""
     cache = FakeCache(device)
-    cache.partial["transformer"] = 3 * GIB
+    estimate = _estimate(4 * GIB)
+    transformer = _model(cache, "transformer", total_bytes=4 * GIB)
 
     with _scope() as scope:
-        with _model(cache, "transformer", total_bytes=4 * GIB).model_on_device(working_memory=_estimate()):
+        with transformer.model_on_device(working_memory=estimate, max_resident_bytes=3 * GIB):
             pass
 
+    assert cache.locks_held() == 0
+    assert cache.reserved == [6 * GIB]
     (window,) = scope.windows
+    assert (window.reservation_bytes, window.reservation_applied_bytes) == (4 * GIB, 6 * GIB)
+    assert window.features == estimate.features and window.terms == estimate.terms
     assert (window.valid, window.fit_eligible, window.reasons) == (True, False, ["partial_residency"])
     assert window.resident_fraction == 0.75
 

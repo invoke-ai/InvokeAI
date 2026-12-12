@@ -1,8 +1,11 @@
 """Tests for the TextLLMPipeline class."""
 
 import importlib
+import logging
 import queue
 import threading
+import weakref
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -20,6 +23,11 @@ from transformers import (
 )
 
 from invokeai.backend import text_llm_pipeline
+from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
+from invokeai.backend.model_manager.load.load_base import LoadedModel, LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache import memory_manager
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, CacheClearResult, ModelCache
+from invokeai.backend.model_manager.load.model_loaders.text_llm import TextLLMCheckpointLoader, TextLLMModelLoader
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.qwen3_5.qwen3_5_vl import build_qwen3_5_vl_processor
 from invokeai.backend.text_llm_pipeline import (
@@ -652,18 +660,120 @@ def test_pipeline_refuses_an_image_without_a_processor():
         pipeline.run(prompt="a cat", image=Image.new("RGB", (8, 8)))
 
 
-def test_cached_tokenizer_and_processor_are_isolated_per_request(qwen3_5_processor: ProcessorMixin) -> None:
+@pytest.fixture
+def text_cache():
+    cache = ModelCache(
+        execution_device="cpu",
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=False,
+        shared_cpu_weights=None,
+    )
+    try:
+        yield cache
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("with_processor", [False, True])
+@pytest.mark.parametrize("admitted", [False, True], ids=["refusal", "copy_failure"])
+def test_request_copy_pins_a_warm_entry_and_releases_it_even_when_the_error_is_retained(
+    text_cache, qwen3_5_processor, tmp_path, monkeypatch, with_processor, admitted
+):
+    if with_processor:
+        loader_type = TextLLMCheckpointLoader
+        config = TextLLM_Checkpoint_Config.model_construct(path="model.safetensors", name="warm-vlm")
+        (tmp_path / config.path).touch()
+        original = qwen3_5_processor
+    else:
+        loader_type = TextLLMModelLoader
+        config = TextLLM_Diffusers_Config.model_construct(path="folder", name="warm-llm")
+        folder = tmp_path / config.path
+        folder.mkdir()
+        (folder / "tokenizer.json").write_bytes(b"assets")
+        original = qwen3_5_processor.tokenizer
+
+    text_cache.put("warm", original)
+    record = text_cache.get("warm")
+    loader = loader_type(SimpleNamespace(models_path=tmp_path), logging.getLogger(__name__), text_cache)
+    monkeypatch.setattr(loader, "_load_and_cache", lambda *_: text_cache.get_with_first_use_claim("warm"))
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _: True)
+
+    def load(submodel):
+        return loader.load_model(config, submodel)
+
+    requests = []
+    partial_copies = []
+
+    def make_room(cache_bytes, *, host_bytes_needed):
+        assert record.is_locked and not record.in_first_use_window
+        assert len(record.live_handles) == 1
+        assert MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
+        requests.append((cache_bytes, host_bytes_needed))
+        return CacheClearResult(0, 0, False, ram_headroom_satisfied=admitted)
+
+    def copy_failed(value):
+        assert value is original and record.is_locked
+        assert MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
+        assert not text_cache._lock._is_owned()
+        scratch = torch.empty(1)
+        partial_copies.append(weakref.ref(scratch))
+        raise RuntimeError("copy failed")
+
+    monkeypatch.setattr(text_cache, "make_room", make_room)
+    monkeypatch.setattr(text_llm_pipeline, "copy", SimpleNamespace(deepcopy=copy_failed))
+    error_type = RuntimeError if admitted else torch.OutOfMemoryError
+    message = "copy failed" if admitted else f"'{config.name}'.*host memory"
+    with pytest.raises(error_type, match=message) as retained:
+        load_text_llm_tokenizer_and_processor(load, with_processor=with_processor)
+    assert type(retained.value) is error_type
+    assert not record.is_locked and not MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
+    assert not record.live_handles
+    assert text_cache.evict_unlocked_for_peer(lambda: False) == 1
+    assert len(partial_copies) == int(admitted) and all(ref() is None for ref in partial_copies)
+    [(cache_bytes, host_bytes)] = requests
+    assert cache_bytes == 0
+    if with_processor:
+        # Vendored Qwen vocabulary plus its measured parser allowance.
+        assert 220 * 2**20 < host_bytes < 450 * 2**20
+    else:
+        assert host_bytes == 450 * 2**20 + len(b"assets")
+
+
+def test_request_copy_oom_without_a_config_still_reports_the_component(text_cache, qwen3_5_processor, monkeypatch):
+    def load(_):
+        return LoadedModelWithoutConfig(text_cache.get("bare"), text_cache)
+
+    scratch_refs = []
+
+    def fail_copy(_):
+        scratch = torch.empty(1)
+        scratch_refs.append(weakref.ref(scratch))
+        raise MemoryError("copy exhausted host memory")
+
+    text_cache.put("bare", qwen3_5_processor.tokenizer)
+    monkeypatch.setattr(text_llm_pipeline, "copy", SimpleNamespace(deepcopy=fail_copy))
+    with pytest.raises(torch.OutOfMemoryError, match="TextLLM tokenizer.*copy exhausted host memory") as retained:
+        load_text_llm_tokenizer_and_processor(load, with_processor=False)
+    assert type(retained.value) is torch.OutOfMemoryError
+    assert isinstance(retained.value.__cause__, MemoryError)
+    assert text_cache.evict_unlocked_for_peer(lambda: False) == 1
+    assert scratch_refs[0]() is None
+
+
+def test_cached_tokenizer_and_processor_are_isolated_per_request(qwen3_5_processor: ProcessorMixin, text_cache) -> None:
     """The model cache serves one processor to every request; concurrent requests must not share its tokenizer.
 
     Padding is switched on and off on a fast tokenizer's Rust backend, which rejects overlapping use with
     "Already borrowed" -- as when one request processes an image (padding on) while another counts progress tokens
     (padding off).
     """
-    cached = MagicMock(model=qwen3_5_processor)
-    cached_tokenizer = MagicMock(model=qwen3_5_processor.tokenizer)
+    text_cache.put(SubModelType.Processor.value, qwen3_5_processor)
+    text_cache.put(SubModelType.Tokenizer.value, qwen3_5_processor.tokenizer)
 
-    def load(submodel: SubModelType) -> MagicMock:
-        return cached if submodel == SubModelType.Processor else cached_tokenizer
+    def load(submodel: SubModelType) -> LoadedModel:
+        record, claim = text_cache.get_with_first_use_claim(submodel.value)
+        return LoadedModel(None, record, text_cache, claim)
 
     errors: list[Exception] = []
     handed_out: list[object] = []

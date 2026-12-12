@@ -17,9 +17,9 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
 from invokeai.backend.stable_diffusion.vae_tiling import patch_vae_tiling_params
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import (
     SD_VAE_TILE_OVERLAP_FACTOR,
     estimate_vae_working_memory_sd15_sdxl,
@@ -101,7 +101,7 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 )
 
             # clear memory as vae decode can request a lot
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             with torch.inference_mode(), tiling_context:
                 # copied from diffusers pipeline
@@ -113,7 +113,7 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
 
                 image = VaeImageProcessor.numpy_to_pil(np_image)[0]
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = context.images.save(image=image)
 

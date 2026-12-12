@@ -4,10 +4,10 @@ Base class for model loading in InvokeAI.
 
 import time
 from abc import ABC, abstractmethod
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from logging import Logger
 from pathlib import Path
-from typing import Any, Dict, Generator, Optional, Tuple
+from typing import Any, Callable, Dict, Generator, Optional, Tuple
 from weakref import finalize
 
 import torch
@@ -18,6 +18,7 @@ from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRe
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_manager import CompanionResidencyTarget, MemoryManager
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     MODEL_LOAD_LOCK,
     VRAM_MOVE_PASS_BYTES,
@@ -153,14 +154,20 @@ class LoadedModelWithoutConfig:
             if release_hold is not None:
                 release_hold(self._cache_record, hold_epoch)
 
-    def _lock_paced(self, working_mem_bytes: Optional[int]) -> None:
+    def _lock_paced(
+        self,
+        working_mem_bytes: Optional[int],
+        *,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
+        exclusive: bool = False,
+    ) -> None:
         """Move the model into VRAM in bounded passes, yielding the global load lock between them.
 
         Each pass holds the MODEL_LOAD_LOCK read lock across its slice of the VRAM load (the move
         runs load_state_dict(assign=True), which calls register_parameter, so it must not overlap
         a concurrent model construction that has the global register_parameter -> meta patch
-        active), acquired before the cache's own lock to keep the documented lock order. Nothing
-        is held between passes, so a construction (write lock) queued on any worker runs in the
+        active), acquired before the cache's own lock to keep the documented lock order. Only the
+        pin survives between passes, so a construction (write lock) queued on any worker runs in the
         gap instead of waiting out the entire multi-GB stream — the write-preferring lock
         guarantees the queued construction wins that gap. A failed pass behaves exactly like a
         failed lock(): the cache has already unpinned the entry, so no unlock is owed here.
@@ -177,36 +184,51 @@ class LoadedModelWithoutConfig:
         """
         stream_started_at = time.time()
         offload_ledger = OffloadLedger()
-        with MODEL_LOAD_LOCK.read_lock():
-            with cuda_device_allocation_lock(self.compute_device):
+        # Keep existing cache implementations' call signatures when no special placement is requested.
+        residency = {} if max_resident_bytes is None else {"max_resident_bytes": max_resident_bytes}
+        initial = {**residency, "exclusive": True} if exclusive else residency
+        owns_pin = False
+        try:
+            with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(self.compute_device):
                 settled = self._cache.lock(
                     self._cache_record,
                     working_mem_bytes,
                     max_move_bytes=VRAM_MOVE_PASS_BYTES,
                     offload_ledger=offload_ledger,
+                    **initial,
                 )
-        # Termination backstop: pathological interleavings (another thread's budget disagreeing
-        # with ours can unload what a pass just loaded) could in principle re-truncate forever.
-        # After comfortably more passes than the model's size can honestly require, run one final
-        # uncapped pass — with no cap, a pass can never report itself truncated, so it settles.
-        remaining_capped_passes = self._cache_record.cached_model.total_bytes() // VRAM_MOVE_PASS_BYTES + 8
-        while not settled:
-            remaining_capped_passes -= 1
-            with MODEL_LOAD_LOCK.read_lock():
-                with cuda_device_allocation_lock(self.compute_device):
+                owns_pin = True
+            # A competing load can repeatedly undo a pass. Eventually drop the pacing cap to guarantee termination.
+            remaining_capped_passes = self._cache_record.cached_model.total_bytes() // VRAM_MOVE_PASS_BYTES + 8
+            while not settled:
+                remaining_capped_passes -= 1
+                with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(self.compute_device):
+                    # The cache unpins on failure inside a pass. We own cleanup between passes, including readmission.
+                    owns_pin = False
                     settled = self._cache.continue_lock(
                         self._cache_record,
                         working_mem_bytes,
                         max_move_bytes=VRAM_MOVE_PASS_BYTES if remaining_capped_passes > 0 else None,
                         stream_started_at=stream_started_at,
                         offload_ledger=offload_ledger,
+                        **residency,
                     )
-            if remaining_capped_passes <= 0:
-                # The uncapped pass settles by construction; guard against a regression in that
-                # invariant turning this loop into a spin.
-                assert settled, "uncapped continue_lock pass did not settle"
+                    owns_pin = True
+                if remaining_capped_passes <= 0:
+                    assert settled, "uncapped continue_lock pass did not settle"
+        except BaseException:
+            if owns_pin:
+                self._cache.unlock(self._cache_record)
+            raise
 
-    def _lock_on_device(self, working_mem_bytes: Optional[int], *, offload_others: bool = False) -> None:
+    def _lock_on_device(
+        self,
+        working_mem_bytes: Optional[int],
+        *,
+        offload_others: bool = False,
+        exclusive: bool = False,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
+    ) -> None:
         """Lock the model onto its compute device and repair its required tensors there. Nothing stays locked if this
         raises.
 
@@ -235,7 +257,7 @@ class LoadedModelWithoutConfig:
                 # construction. Device-allocation admission is taken inside the decorated cache method.
                 with MODEL_LOAD_LOCK.read_lock():
                     self._cache.offload_unlocked_models_from_vram(keep_cache_keys=(self._cache_record.key,))
-            self._lock_paced(working_mem_bytes)
+            self._lock_paced(working_mem_bytes, max_resident_bytes=max_resident_bytes, exclusive=exclusive)
             locked = True
             self._end_first_use_window()
             self.repair_required_tensors_on_device()
@@ -252,8 +274,11 @@ class LoadedModelWithoutConfig:
             if observed:
                 probe.lock_settled(self._cache, self._cache_record, locked)
 
-    def _unlock(self) -> None:
-        self._cache.unlock(self._cache_record)
+    def _unlock(self, *, ram_only: bool = False) -> None:
+        if ram_only:
+            self._cache.unlock(self._cache_record, ram_only=True)
+        else:
+            self._cache.unlock(self._cache_record)
         if probe.armed:
             probe.unlocked(self._cache, self._cache_record)
         cached_model = self._cache_record.cached_model
@@ -269,7 +294,12 @@ class LoadedModelWithoutConfig:
 
     @contextmanager
     def model_on_device(
-        self, working_mem_bytes: Optional[int] = None, *, working_memory: Optional[WorkingMemoryEstimate] = None
+        self,
+        working_mem_bytes: Optional[int] = None,
+        *,
+        working_memory: Optional[WorkingMemoryEstimate] = None,
+        exclusive: bool = False,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> Generator[Tuple[Optional[Dict[str, torch.Tensor]], AnyModel], None, None]:
         """Return a tuple consisting of the model's state dict (if it exists) and the locked model on execution device.
 
@@ -281,6 +311,12 @@ class LoadedModelWithoutConfig:
             unlocked model on the device to RAM, reserves calibration headroom on top, and the probe measures the
             operation from the settled lock until the unlock. Host-memory admission refusal may leave a peer resident;
             unexpected transfer failures still propagate.
+        :param exclusive: Refuse overlapping use of this model while the lock is held.
+        :param max_resident_bytes: Best-effort ceiling for this model's resident weights and streaming copies in
+            flight, independent of working memory. Negative values count as zero. Pass the plan returned by
+            `companion_residency_target()` in place of a byte count to also reclaim idle weights for system
+            headroom. Required weights and existing holders take priority, and models without
+            partial loading still load in full.
         """
         if isinstance(working_mem_bytes, WorkingMemoryEstimate):
             raise TypeError(
@@ -299,7 +335,12 @@ class LoadedModelWithoutConfig:
             if calibration is not None:
                 message += f"; the calibration lock reserves {working_mem_bytes / 2**20:.0f} MB"
             InvokeAILogger.get_logger(__name__).debug(message)
-        self._lock_on_device(working_mem_bytes, offload_others=calibration is not None)
+        self._lock_on_device(
+            working_mem_bytes,
+            offload_others=calibration is not None,
+            max_resident_bytes=max_resident_bytes,
+            exclusive=exclusive,
+        )
         window = None
         try:
             if calibration is not None:
@@ -316,10 +357,28 @@ class LoadedModelWithoutConfig:
                 window.close(None)
             self._unlock()
 
+    def model_for_generation(
+        self, resources: ExitStack
+    ) -> AbstractContextManager[Tuple[Optional[Dict[str, torch.Tensor]], AnyModel]]:
+        """Prepare a worker-owned lock. Even a failed thread start or a refused lock ends this handle's claim."""
+
+        def abandon_before_lock() -> None:
+            if self._first_use_claim is not None or self._first_use_finalizer is not None:
+                self._end_first_use_window()
+                # Without an unlock, a stale record has no other synchronous eviction trigger.
+                self._cache.retire_abandoned_record(self._cache_record)
+
+        resources.callback(abandon_before_lock)
+        return self.model_on_device(exclusive=True)
+
     @property
     def model(self) -> AnyModel:
         """Return the model without locking it."""
         return self._cache_record.cached_model.model
+
+    def temporary_host_allocation(self, estimate: Callable[[], int]) -> AbstractContextManager[None]:
+        """Use this model's cache to admit a request-local allocation, such as a tokenizer copy."""
+        return self._cache.memory_manager.temporary_host_allocation(estimate)
 
     @contextmanager
     def model_in_ram(self) -> Generator[AnyModel, None, None]:
@@ -331,7 +390,7 @@ class LoadedModelWithoutConfig:
             self._end_first_use_window()
             yield self.model
         finally:
-            self._unlock()
+            self._unlock(ram_only=True)
 
     @property
     def compute_device(self) -> torch.device:
@@ -391,8 +450,62 @@ class LoadedModelWithoutConfig:
                 vram_bytes_to_free,
                 keep_required_weights_in_vram=keep_required_weights_in_vram,
             )
-        self._pin_streamed_weights_of_a_trimmed_lock(freed)
+        if freed:
+            self._pin_streamed_weights_of_a_trimmed_lock(freed)
         return freed
+
+    def working_memory_with_extra(self, extra_bytes: int, *, working_mem_bytes: int | None = None) -> int:
+        """Reserve additional live allocations above the working-memory floor for this model."""
+        return self._cache.memory_manager.working_memory_with_extra(extra_bytes, working_mem_bytes=working_mem_bytes)
+
+    def prepare_full_residency(self, working_mem_bytes: int) -> bool:
+        """Make room for an optional full load before locking it.
+
+        This measures physical room. Check `is_fully_resident` inside the subsequent
+        `model_on_device` block, since capacity can change and the cache cap still applies.
+        """
+        if self.compute_device.type == "cpu":
+            return True
+        with MODEL_LOAD_LOCK.read_lock():
+            return self._cache.prepare_full_residency(self._cache_record, working_mem_bytes)
+
+    @property
+    def is_fully_resident(self) -> bool:
+        """Whether the model can run without fetching weights from a different device."""
+        return self.compute_device.type == "cpu" or self.resident_weight_bytes >= self.weight_bytes
+
+    def residency_target(self, preferred_bytes: int) -> int | None:
+        """Return the preferred weight limit when applicable to this model's compute device."""
+        return MemoryManager.residency_target(self.compute_device, preferred_bytes)
+
+    def companion_residency_target(
+        self, *, companion_bytes: int, working_mem_bytes: int, leave_free_bytes: int, minimum_bytes: int
+    ) -> CompanionResidencyTarget | None:
+        """Plan placement while another model of `companion_bytes` remains in use.
+        Pass the result unchanged to `model_on_device(max_resident_bytes=...)`.
+        """
+        return self._cache.companion_residency_target(
+            self._cache_record,
+            companion_bytes=companion_bytes,
+            working_mem_bytes=working_mem_bytes,
+            leave_free_bytes=leave_free_bytes,
+            minimum_bytes=minimum_bytes,
+        )
+
+    @staticmethod
+    def prepare_for_switch(outgoing: "LoadedModelWithoutConfig | None") -> None:
+        """Release an outgoing model after its context exits and before acquiring the next handle.
+
+        The first load also needs space left in the allocator by the previous operation.
+        """
+        if outgoing is not None:
+            outgoing._release_for_switch()
+            del outgoing
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
+
+    def _release_for_switch(self) -> None:
+        with MODEL_LOAD_LOCK.read_lock():
+            self._cache.release_for_switch(self._cache_record)
 
     def working_mem_for_residency(self, max_resident_bytes: int) -> int:
         """Size a pre-lock working-memory request for a target weight residency under this cache's current budget."""
@@ -403,20 +516,23 @@ class LoadedModelWithoutConfig:
         copies in flight when what it moved to RAM streams (`async_weight_streaming`). Returns the bytes moved. For a
         node that holds a second model of the same size at the same time: prefer this to sizing an `unload_from_vram`
         request from `resident_weight_bytes`, which does not know that reserve."""
-        with MODEL_LOAD_LOCK.read_lock():
-            with cuda_device_allocation_lock(self.compute_device):
-                freed = self._cache.hold_model_residency(self._cache_record, max_resident_bytes)
-                if not freed and self._cache_record.is_locked and device_is_integrated_cuda(self.compute_device):
-                    cached_model = self._cache_record.cached_model
-                    if isinstance(cached_model, CachedModelWithPartialLoad):
-                        cached_model.pin_streamed_weights(withdraw_only=True)
+        with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(self.compute_device):
+            freed = self._cache.hold_model_residency(self._cache_record, max_resident_bytes)
+            # Withdraw unfunded copies before releasing shared-pool admission. Dedicated pins can wait on a slow
+            # registration, so keep even their withdrawal outside the model-load lock.
+            if not freed and device_is_integrated_cuda(self.compute_device):
+                self._pin_streamed_weights_of_a_trimmed_lock(freed)
+                return freed
         self._pin_streamed_weights_of_a_trimmed_lock(freed)
         return freed
 
     def _pin_streamed_weights_of_a_trimmed_lock(self, freed: int) -> None:
         cached_model = self._cache_record.cached_model
-        if freed and self._cache_record.is_locked and isinstance(cached_model, CachedModelWithPartialLoad):
-            self._pin_streamed_weights(cached_model)
+        if self._cache_record.is_locked and isinstance(cached_model, CachedModelWithPartialLoad):
+            if freed:
+                self._pin_streamed_weights(cached_model)
+            else:
+                cached_model.pin_streamed_weights(withdraw_only=True)
 
     def _pin_streamed_weights(self, cached_model: CachedModelWithPartialLoad) -> None:
         """Pin without global locks except on integrated CUDA, where model-load precedes admission."""
@@ -436,9 +552,13 @@ class LoadedModel(LoadedModelWithoutConfig):
         cache_record: CacheRecord,
         cache: ModelCache,
         first_use_claim: Optional[FirstUseClaim] = None,
+        *,
+        model_path: Path | None = None,
     ):
         super().__init__(cache_record=cache_record, cache=cache, first_use_claim=first_use_claim)
         self.config = config
+        # On a cache hit config.path can still be relative to the loader's models directory.
+        self.model_path = model_path
 
 
 class StaleModelConfigError(RuntimeError):

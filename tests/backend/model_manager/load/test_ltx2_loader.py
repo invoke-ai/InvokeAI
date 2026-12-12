@@ -38,7 +38,7 @@ from tests.backend.model_manager.load.ltx2_transformer_fixture import (
     official_name,
     tiny_transformer_checkpoint,
 )
-from tests.fixtures.loader_seams import Seam, prepare
+from tests.fixtures.loader_seams import Seam, admission_cache, prepare
 from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors
 
 COMPUTE_DTYPE = torch.bfloat16
@@ -201,7 +201,7 @@ def test_undeclared_float8_weights_are_refused_by_name(monkeypatch, tmp_path) ->
 
 def _folder_loader(reserved: list[int] | None = None) -> LTX2FolderModel:
     loader = object.__new__(LTX2FolderModel)
-    loader._ram_cache = SimpleNamespace(
+    loader._ram_cache = admission_cache(
         make_room=lambda n, **_kwargs: reserved.append(n) if reserved is not None else None
     )
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None)
@@ -237,7 +237,7 @@ def test_mapped_bf16_components_reserve_the_distinct_fp32_output(
 
     reservations: list[tuple[tuple[int, ...], dict[str, int]]] = []
     loader = object.__new__(loader_type)
-    loader._ram_cache = SimpleNamespace(make_room=lambda *args, **kwargs: reservations.append((args, kwargs)))
+    loader._ram_cache = admission_cache(make_room=lambda *args, **kwargs: reservations.append((args, kwargs)))
     loader._reserve_for_cast(sd, target_dtype)
 
     expected = 12 * target_dtype.itemsize
@@ -500,7 +500,7 @@ def test_the_text_tower_loads_from_the_file_with_its_int8_layer_packed(monkeypat
     _cpu(monkeypatch)
     loader = object.__new__(LTX2Gemma4EncoderModel)
     reserved: list[int] = []
-    loader._ram_cache = SimpleNamespace(make_room=lambda n, **_kwargs: reserved.append(n))
+    loader._ram_cache = admission_cache(make_room=lambda n, **_kwargs: reserved.append(n))
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None)
     config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(
         path=str(gemma_folder.root), subfolder="", weight_file="te.safetensors"
@@ -537,7 +537,7 @@ def _load_gemma(monkeypatch, root: Path) -> tuple[torch.nn.Module, list[int]]:
     _cpu(monkeypatch)
     loader = object.__new__(LTX2Gemma4EncoderModel)
     reserved: list[int] = []
-    loader._ram_cache = SimpleNamespace(make_room=lambda n, **_kwargs: reserved.append(n))
+    loader._ram_cache = admission_cache(make_room=lambda n, **_kwargs: reserved.append(n))
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None)
     config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(
         path=str(root), subfolder="", weight_file="te.safetensors"
@@ -695,7 +695,7 @@ def test_an_nvfp4_layer_missing_its_global_scale_is_refused_before_the_cache_is_
 
 def _duration_head_loader(reserved: list[int]) -> LTX2DurationHeadLoader:
     loader = object.__new__(LTX2DurationHeadLoader)
-    loader._ram_cache = SimpleNamespace(make_room=lambda n, **_kwargs: reserved.append(n))
+    loader._ram_cache = admission_cache(make_room=lambda n, **_kwargs: reserved.append(n))
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None, warning=lambda *_a, **_k: None)
     return loader
 

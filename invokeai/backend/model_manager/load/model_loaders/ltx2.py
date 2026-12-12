@@ -85,7 +85,7 @@ from invokeai.backend.quantization.int8_convrot import (
 from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
+from invokeai.backend.util.ram import state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _TRANSFORMER_SUPPORTED_NOTE = (
@@ -259,7 +259,7 @@ class _LTX2ComponentLoading:
         """Reserve the cast output and its temporary copies before any tensor widens."""
         reserved_bytes = predict_cast_state_dict_size(sd, dtype, keep_fp8=False)
         _, host_bytes_needed = state_dict_cast_bytes(sd, dtype, in_place=False)
-        reserve_host_room(self._ram_cache.make_room, reserved_bytes, host_bytes_needed)
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=host_bytes_needed)
 
     def _build_dense(
         self, factory: Callable[[], torch.nn.Module], sd: dict[str, torch.Tensor], what: str, dtype: torch.dtype
@@ -387,7 +387,7 @@ class _LTX2ComponentLoading:
             model,
             model_dtype,
             keep_fp8=False,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=self._logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -552,7 +552,9 @@ class LTX2GGUFModel(ModelLoader):
         bare.clear()
 
         model = _build_transformer(sd)
-        unpacked = unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
         load_state_dict_ignoring_extras(model, sd, source=what, assign=True, allow_missing=True)
         reject_incomplete_load(model, what=what)
         sd.clear()
@@ -706,7 +708,7 @@ class LTX2Gemma4EncoderModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=False,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=lambda state_dict: _assign_gemma4_tower(model, state_dict, what),
             logger=self._logger,
             skip_patterns=(),
@@ -756,17 +758,22 @@ class LTX2Gemma4EncoderGGUFModel(ModelLoader):
         return 0
 
     def _get_load_size_estimates(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+        self,
+        config: AnyModelConfig,
+        model_path: Path,
+        submodel_type: Optional[SubModelType] = None,
+        *,
+        include_host: bool,
     ) -> tuple[int, int | None]:
         if isinstance(config, Gemma4Encoder_GGUF_LTX2_Config) and submodel_type is SubModelType.Tokenizer:
             stored, extracted = _packed_gemma4_tokenizer_sizes(model_path)
-            if self._ram_cache.host_admission_applies():
+            if include_host:
                 # Reading copies mapped tensors; extraction owns both the packed tensors and a byte copy
                 # (I16: a uint8 tensor plus its bytes). Parsing then still owns the packed tensors alongside
                 # the extracted files and parser overhead. These stages do not overlap.
                 return stored, max(2 * stored, stored + extracted + GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
             return stored, None
-        return super()._get_load_size_estimates(config, model_path, submodel_type)
+        return super()._get_load_size_estimates(config, model_path, submodel_type, include_host=include_host)
 
     def _load_model(
         self,
@@ -812,7 +819,7 @@ class LTX2Gemma4EncoderGGUFModel(ModelLoader):
         _normalize_gemma4_tower_keys(sd)
         with accelerate.init_empty_weights():
             model = Gemma4TextModel(te_config)
-        unpacked = unpack_ggml_at_load(sd, model, (), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(sd, model, (), self._ram_cache.memory_manager.admit_construction)
         _assign_gemma4_tower(model, sd, what)
         sd.clear()
         self._logger.info(

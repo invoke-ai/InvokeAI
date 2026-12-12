@@ -330,8 +330,10 @@ def load_model(path: Path, variant: Variant, fp8_storage: bool) -> "torch.nn.Mod
 
     taxonomy_variant = QwenImageVariantType.Edit if variant == "edit" else QwenImageVariantType.Generate
     logger = InvokeAILogger.get_logger(LOGGER_NAME)
-    # Single-file loading reserves RAM through the model cache; a calibration run has no other model to make room from.
-    ram_cache: Any = SimpleNamespace(make_room=lambda _size, **_kwargs: None)
+    # Standalone calibration has no other cached models to evict during construction.
+    ram_cache: Any = SimpleNamespace(
+        memory_manager=SimpleNamespace(admit_construction=lambda cache_bytes, *, host_bytes_needed=None: None)
+    )
     if path.suffix.lower() == ".gguf":
         gguf_loader = QwenImageGGUFCheckpointModel(get_config(), logger, ram_cache)
         gguf_config = Main_GGUF_QwenImage_Config.model_construct(

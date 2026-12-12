@@ -59,6 +59,7 @@ from invokeai.backend.model_manager.configs.main import Main_Diffusers_LTX2_Conf
 from invokeai.backend.model_manager.taxonomy import BaseModelType, LTX2VariantType, ModelFormat, ModelType
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import LTX2ConditioningInfo
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.vae_working_memory import estimate_audio_working_memory_ltx2
 
 
 def _identifier(key: str = "transformer") -> ModelIdentifierField:
@@ -1186,6 +1187,30 @@ def _extend_with_audio(**kwargs) -> LTX2ExtendConditioningInvocation:
         vocoder=LTX2VocoderField(vocoder=_identifier("vocoder")),
         **kwargs,
     )
+
+
+@pytest.mark.parametrize(("extend", "latent_count"), [(False, 25), (True, 17)])
+def test_vocoder_keeps_the_audio_vaes_working_memory_free(
+    monkeypatch: pytest.MonkeyPatch, extend: bool, latent_count: int
+) -> None:
+    context = _ltx2_vae_context()
+    vae = context.models.load.return_value
+    vocoder = MagicMock()
+    vocoder.model_on_device.side_effect = _StopAtReservation
+    context.models.load.side_effect = lambda identifier: vocoder if identifier.key == "vocoder" else vae
+    # One second at 24 fps. The extension encodes only the last 17 frames.
+    module = ltx2_extend_conditioning if extend else ltx2_audio_conditioning
+    monkeypatch.setattr(module, "extract_audio_pcm", lambda *_a, **_k: (np.zeros((2, 16000)), 16000))
+
+    with pytest.raises(_StopAtReservation):
+        if extend:
+            _extend_with_audio(fps=24.0)._hold_soundtrack_opening(context, Path("clip.mp4"), 17, 24)
+        else:
+            _audio_conditioning(fps=24.0).invoke(context)
+
+    expected = estimate_audio_working_memory_ltx2(latent_count)
+    assert vae.model_on_device.call_args.kwargs["working_mem_bytes"] == expected
+    assert vocoder.model_on_device.call_args.kwargs.get("working_mem_bytes") == expected
 
 
 def test_an_extension_holds_the_closing_sound_of_the_clip_it_continues(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -40,12 +40,12 @@ class _LayerwiseLoader(ModelLoader):
         return self._apply_fp8_layerwise_casting(model, config, submodel_type)
 
 
-def _loader(cls, store, budget, device, tmp_path):
+def _loader(cls, store, budget, device, tmp_path, *, cache_device="cpu"):
     cache = ModelCache(
         execution_device_working_mem_gb=1.0,
         enable_partial_loading=False,
         keep_ram_copy_of_weights=True,
-        execution_device="cpu",
+        execution_device=cache_device,
         storage_device="cpu",
         logger=InvokeAILogger.get_logger("test"),
         shared_cpu_weights=store,
@@ -365,5 +365,34 @@ def test_single_file_prefetch_uses_the_same_variant_as_a_later_load(monkeypatch,
         assert model.proj.weight.dtype == FP8
         assert len(calls) == 1
         assert store.peek("pipeline:unet") is None
+    finally:
+        loader._ram_cache.shutdown()
+
+
+def test_single_file_prefetch_respects_cpu_only_for_the_text_encoder(monkeypatch, tmp_path):
+    from invokeai.backend.model_manager.configs.main import Main_Checkpoint_SD1_Config
+    from invokeai.backend.model_manager.load.model_loaders.stable_diffusion import (
+        StableDiffusionDiffusersModel,
+        StableDiffusionPipeline,
+    )
+    from invokeai.backend.model_manager.taxonomy import ModelVariantType
+
+    pipeline = MagicMock(return_value=SimpleNamespace(unet=_TinyModel(), text_encoder=_TinyModel(), vae=_TinyModel()))
+    monkeypatch.setattr(StableDiffusionPipeline, "from_single_file", pipeline)
+    store = SharedCpuWeightsStore()
+    loader = _loader(StableDiffusionDiffusersModel, store, RamBudget(10**9, store), "mps", tmp_path, cache_device="mps")
+    (tmp_path / "tiny.safetensors").touch()
+    config = Main_Checkpoint_SD1_Config.model_construct(
+        key="pipeline",
+        name="tiny",
+        path="tiny.safetensors",
+        variant=ModelVariantType.Normal,
+        default_settings=MainModelDefaultSettings(cpu_only=True),
+    )
+    try:
+        loader.load_model(config, SubModelType.UNet)
+        assert loader.load_model(config, SubModelType.TextEncoder).compute_device == torch.device("cpu")
+        assert loader.load_model(config, SubModelType.VAE).compute_device == torch.device("mps")
+        pipeline.assert_called_once()
     finally:
         loader._ram_cache.shutdown()

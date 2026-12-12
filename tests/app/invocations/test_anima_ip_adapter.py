@@ -525,7 +525,7 @@ def test_the_bundled_lora_admission_uses_selected_payload_before_reading(tmp_pat
     headroom = {"bytes": selected_bytes}
 
     cache = real_context._services.model_manager.load.ram_cache
-    monkeypatch.setattr(cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
 
     def make_room(_bytes_needed, *, host_bytes_needed):
         return SimpleNamespace(ram_headroom_satisfied=host_bytes_needed <= headroom["bytes"])

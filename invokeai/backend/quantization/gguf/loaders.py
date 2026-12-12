@@ -434,10 +434,9 @@ def unpack_ggml_at_load(
     dequantized on every forward -- for a 53248-wide BF16 projection, a measured 1.87 GB transient
     per call.
 
-    The cache reservation is absolute, because `make_room` makes that much room rather than adding to the
-    file-size reservation the framework made before the loader ran: everything that stays packed at
-    its packed size, everything replaced at its unpacked size, and one replacement in flight. Host admission
-    is incremental because the GGUF reader already copied packed tensors into RAM. BF16 is
+    The absolute cache reservation replaces the initial file-size reservation. It covers weights that
+    stay packed at their packed size, replacements at their unpacked size, and one replacement in flight.
+    Host admission is incremental because the GGUF reader already copied packed tensors into RAM. BF16 is
     reinterpreted rather than run through the GGML kernel, which widens through int32 and float32 on
     the way -- about 8 bytes per element. What is in flight beside a result is the packed original it
     replaces and, for a quantized tensor, the temporaries of one row slice (see `unpack_ggml_tensor`).

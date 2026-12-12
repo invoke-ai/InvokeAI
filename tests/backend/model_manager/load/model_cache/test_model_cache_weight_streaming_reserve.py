@@ -1,7 +1,7 @@
 """The cache's VRAM bookkeeping for `async_weight_streaming`, on the CPU.
 
 A streaming lock keeps `weight_streaming_reserve_bytes()` free for the copies in flight. The reserve arithmetic lives in
-`ModelCache._load_locked_model` and `hold_model_residency`, so these tests give the cache a fake GPU's free memory and a
+`MemoryManager.load_locked_model` and `hold_model_residency`, so these tests give the cache a fake GPU's free memory and a
 runtime that registers nothing for real. The registry itself is tested in `test_pinned_storage_registry.py`, the
 streaming on a GPU in `cached_model/test_async_weight_streaming.py`.
 """
@@ -14,7 +14,6 @@ import pytest
 import torch
 
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
-from invokeai.backend.model_manager.load.model_cache.cached_model import cached_model_with_partial_load
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -53,11 +52,11 @@ class _FakeVram:
         self.unloads: list[int] = []  # The bytes every move to RAM was asked for.
 
     def attach(self, cache: ModelCache) -> None:
-        cache._get_vram_available = lambda working_mem_bytes=None, honor_cap=True: self.available  # type: ignore
-        cache._offload_unlocked_models = lambda *args, **kwargs: 0  # type: ignore
-        cache._move_model_to_vram = self._move_to_vram  # type: ignore
-        cache._move_model_to_ram = self._move_to_ram  # type: ignore
-        cache._release_allocator_blocks_for_reserve = lambda working_mem_bytes, ledger=None: None  # type: ignore
+        cache.memory_manager._get_vram_available = lambda working_mem_bytes=None, honor_cap=True: self.available  # type: ignore
+        cache.memory_manager._offload_unlocked_models = lambda *args, **kwargs: 0  # type: ignore
+        cache.memory_manager._move_model_to_vram = self._move_to_vram  # type: ignore
+        cache.memory_manager._move_model_to_ram = self._move_to_ram  # type: ignore
+        cache.memory_manager._release_allocator_blocks_for_reserve = lambda working_mem_bytes, ledger=None: None  # type: ignore
 
     def _move_to_vram(self, cache_entry, vram_available, max_move_bytes=None, working_mem_bytes=None):
         self.loads.append(vram_available)
@@ -74,14 +73,14 @@ def cache(monkeypatch: pytest.MonkeyPatch):
     logger = MagicMock()
     logger.getEffectiveLevel.return_value = logging.INFO
     # The reserve arithmetic below is device-mocked, but put()'s wrapper choice and the integrated
-    # minimum-residency / move-budget branches in _load_locked_model read the machine's real device
+    # minimum-residency / move-budget branches in load_locked_model read the machine's real device
     # class: on an integrated CUDA box the model wraps differently and the 1MB move slack disappears,
     # so these pinned budgets only hold on non-integrated hosts. Pin the class to dedicated (the
     # integrated raise path is its own test in test_model_cache_integrated_gpu.py).
-    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache import memory_manager
 
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
-    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _device: True)
     cache = ModelCache(
         execution_device_working_mem_gb=0.0,
         enable_partial_loading=True,
@@ -116,12 +115,12 @@ def _record(cache: ModelCache):
 def integrated_lock(cache, fake_streaming, monkeypatch):
     """Four 8 MiB CPU layers. The cache cap leaves no room for resident weights but permits streaming."""
     cache._execution_device = torch.device("cuda:0")
-    monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 0)
-    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+    monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", lambda: 0)
+    monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
     record = _record(cache)
-    cache._execution_device_working_mem_gb = 9 / 1024
-    cache._reserve_vram_gb = 2 / 1024
-    cache._max_vram_cache_size_gb = 19 / 1024
+    cache.memory_manager._execution_device_working_mem_gb = 9 / 1024
+    cache.memory_manager._reserve_vram_gb = 2 / 1024
+    cache.memory_manager._max_vram_cache_size_gb = 19 / 1024
     monkeypatch.setattr(weight_streaming, "STREAM_BUDGET_BYTES", RESERVE)
     loaded = LoadedModelWithoutConfig(record, cache)
     yield loaded
@@ -195,7 +194,6 @@ def test_a_tighter_hold_with_no_resident_weights_stops_active_streaming(integrat
 def test_a_hold_must_fit_streaming_alongside_unmovable_required_weights(cache, fake_streaming, monkeypatch, shortfall):
     registry, _ = fake_streaming
     patch_integrated_cuda(monkeypatch, host_available=128 * MB)
-    monkeypatch.setattr(cached_model_with_partial_load, "device_is_integrated_cuda", lambda device: True)
     monkeypatch.setattr(weight_streaming, "STREAM_BUDGET_BYTES", RESERVE)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
     # The 15 MiB cap fits a 2 MiB mandatory weight, one 8 MiB optional layer, and 5 MiB of copies.
@@ -203,9 +201,9 @@ def test_a_hold_must_fit_streaming_alongside_unmovable_required_weights(cache, f
     model.register_parameter("required", torch.nn.Parameter(torch.ones(2 * MB // 4)))
     cache.put("m", model, execution_device=torch.device("meta"))
     loaded = LoadedModelWithoutConfig(cache.get("m"), cache)
-    cache._max_vram_cache_size_gb = 15 / 1024
-    monkeypatch.setattr(cache, "_get_vram_in_use", lambda: loaded.resident_weight_bytes)
-    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+    cache.memory_manager._max_vram_cache_size_gb = 15 / 1024
+    monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", lambda: loaded.resident_weight_bytes)
+    monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
     with loaded.model_on_device():
         assert loaded.resident_weight_bytes == 10 * MB
         assert registry.wants_anything_on(loaded.compute_device)
@@ -249,7 +247,7 @@ def test_trim_of_a_fully_resident_lock_keeps_its_working_reserve(
     _, runtime = fake_streaming
     patch_integrated_cuda(monkeypatch, host_available=128 * MB)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
-    cache._max_vram_cache_size_gb = None
+    cache.memory_manager._max_vram_cache_size_gb = None
 
     def load_all(record, budget, max_bytes, *, working_mem_bytes):
         # Stand in for the CUDA destination only. The trim restores the real CPU shadow.
@@ -259,7 +257,7 @@ def test_trim_of_a_fully_resident_lock_keeps_its_working_reserve(
         cached._cur_vram_bytes = cached.total_bytes()
         return cached.total_bytes(), False
 
-    monkeypatch.setattr(cache, "_move_model_to_vram", load_all)
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_vram", load_all)
     with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
         assert not runtime.registered
         # At 27 MiB the plan fits but a pin does not. At 19 MiB even the plan is one byte short.
@@ -297,7 +295,7 @@ def test_a_model_that_does_not_fit_loads_the_reserve_less(cache: ModelCache, res
     vram = _FakeVram(total // 2)
     vram.attach(cache)
 
-    cache._load_locked_model(record)
+    cache.memory_manager.load_locked_model(record)
 
     assert vram.loads == [total // 2 - reserve + MB]
     assert vram.unloads == []
@@ -309,7 +307,7 @@ def test_a_model_that_fits_fully_loads_without_the_reserve(cache: ModelCache, re
     vram = _FakeVram(total + 2 * MB)
     vram.attach(cache)
 
-    cache._load_locked_model(record)
+    cache.memory_manager.load_locked_model(record)
 
     # It streams nothing, so nothing is kept free for copies: a fully loaded model is much faster.
     assert vram.loads == [total + 2 * MB + MB]
@@ -321,7 +319,7 @@ def test_the_reserve_stays_out_of_the_budget_after_the_own_model_is_unloaded(cac
     vram = _FakeVram(reserve - short)  # The reserve alone leaves the budget `short` below zero.
     vram.attach(cache)
 
-    cache._load_locked_model(record)
+    cache.memory_manager.load_locked_model(record)
 
     # The model's own weights are trimmed by what is missing. Of the memory that frees, the reserve stays free, so the
     # budget that follows is empty; without the reserve in it, the model would load `reserve` more.

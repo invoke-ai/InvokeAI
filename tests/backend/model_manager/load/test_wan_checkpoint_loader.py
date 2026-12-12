@@ -31,7 +31,7 @@ from invokeai.backend.model_manager.load.model_loaders.wan import (
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, SubModelType, WanVariantType
 from invokeai.backend.quantization.fp8_scaled import is_scale_metadata_key, set_full_precision_hints_respected
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
-from tests.fixtures.loader_seams import assert_fp8_storage_declined, logged_info
+from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined, logged_info
 from tests.fixtures.quantized_payloads import (
     comfy_quant_marker,
     mxfp8_tensors,
@@ -105,7 +105,7 @@ def _recording_model() -> tuple[MagicMock, dict[str, torch.Tensor]]:
 
 def _make_loader() -> WanCheckpointModel:
     loader = object.__new__(WanCheckpointModel)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     return loader

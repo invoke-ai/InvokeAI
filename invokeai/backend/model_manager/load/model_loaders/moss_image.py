@@ -224,7 +224,7 @@ class _MossImageTransformerLoading(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=torchao_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
         dtype = self._decision(config, SubModelType.Transformer).dtype
 
@@ -243,7 +243,7 @@ class _MossImageTransformerLoading(ModelLoader):
             model,
             dtype,
             keep_fp8=torchao_fp8 and self._keep_fp8_weights(config, SubModelType.Transformer),
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=self._logger,
@@ -423,7 +423,9 @@ class MossImageGGUFModel(ModelLoader):
         # The released GGUFs hold it; a re-export that leaves it out is still complete.
         sd.setdefault("rope.bands", model.rope.bands)
 
-        unpacked = unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
         model.load_state_dict(sd, strict=True, assign=True)
         sd.clear()
         reject_incomplete_load(model, what=what)

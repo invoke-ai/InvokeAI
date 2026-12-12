@@ -7,8 +7,10 @@ from unittest.mock import Mock
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.model_cache import GB, ModelCache
+from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
 
@@ -122,7 +124,7 @@ def test_integrated_cuda_timeout_evicts_idle_model_despite_impossible_host_admis
         monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
         monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
         monkeypatch.setattr(torch.cuda, "memory_stats", lambda device: {})
-        assert not cache.make_room(1000 * GB).ram_headroom_satisfied
+        assert not cache.make_room(GB).ram_headroom_satisfied
         assert set(cache._cached_models) == {"idle", "held"}
 
         clock.expire()
@@ -130,3 +132,41 @@ def test_integrated_cuda_timeout_evicts_idle_model_despite_impossible_host_admis
         assert held.is_locked
     finally:
         cache.unlock(held)
+
+
+@pytest.mark.parametrize("cap_gib", [8, 1200])
+def test_timeout_clears_only_idle_records_on_its_own_device(
+    cache: ModelCache, clock: _Clock, monkeypatch: pytest.MonkeyPatch, cap_gib: int
+):
+    budget = RamBudget(max_bytes=cap_gib * GB, shared_store=None)
+    cache.set_ram_budget(budget)
+    peer = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=False,
+        execution_device="cpu",
+        ram_budget=budget,
+    )
+    try:
+        peer.put("peer", DummyModule(), prefetch=True)
+        cache.put("idle", DummyModule())
+        admission = cache.put("admitting", DummyModule(), claim_admission=True)
+        cache.put("warm", DummyModule())
+        warm, claim = cache.get_with_first_use_claim("warm")
+        cache.put("live", DummyModule())
+        patch_integrated_cuda(monkeypatch, host_available=0)
+        handle = LoadedModelWithoutConfig(cache.get("live"), cache)
+        with handle.model_in_ram():
+            pass
+
+        clock.expire()
+        assert set(cache._cached_models) == {"admitting", "warm", "live"}
+        assert set(peer._cached_models) == {"peer"}
+        assert cache.get("warm") is warm
+        assert admission is not None and claim is not None
+        admission.release()
+        claim.release()
+        with handle.model_in_ram() as model:
+            assert model is cache.get("live").cached_model.model
+    finally:
+        peer.shutdown()

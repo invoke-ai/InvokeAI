@@ -17,7 +17,7 @@ import accelerate
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
 )
@@ -85,7 +85,7 @@ def make_cache():
 def _put(cache: ModelCache, model: torch.nn.Module, partial_loading: bool):
     """Cache `model` and return its record: for partial loading on the meta stand-in for VRAM, else to run on the CPU."""
     if partial_loading:
-        with patch.object(model_cache_module, "device_has_dedicated_vram", return_value=True):
+        with patch.object(memory_manager, "device_has_dedicated_vram", return_value=True):
             cache.put("vae", model, execution_device=torch.device("meta"))
     else:
         cache.put("vae", model)
@@ -148,7 +148,7 @@ def test_the_last_unlock_returns_a_partially_resident_model_to_its_counted_state
     exists. The VRAM count then matches the resident weights."""
     cache = make_cache(keep_ram_copy)
     model = TiedWeightsModule().to(torch.float16)
-    with patch.object(model_cache_module, "device_has_dedicated_vram", return_value=True):
+    with patch.object(memory_manager, "device_has_dedicated_vram", return_value=True):
         cache.put("vae", model, execution_device=torch.device(device))
     record = cache.get("vae")
     cached_model = record.cached_model
@@ -331,9 +331,11 @@ def test_a_paced_lock_failing_after_the_holders_unlock_returns_the_cast(make_cac
     cache.lock_in_ram(record)
     model.to(dtype=torch.float32)
     # The stream's first pass stops at its cap, the next one fails.
-    monkeypatch.setattr(cache, "_load_locked_model", MagicMock(side_effect=[False, RuntimeError("stream failed")]))
+    monkeypatch.setattr(
+        cache.memory_manager, "load_locked_model", MagicMock(side_effect=[False, RuntimeError("stream failed")])
+    )
     assert cache.lock(record, None, max_move_bytes=1) is False
-    cache.unlock(record)
+    cache.unlock(record, ram_only=True)
     assert {t.dtype for t in model.state_dict().values()} == {torch.float32}
 
     with pytest.raises(RuntimeError, match="stream failed"):

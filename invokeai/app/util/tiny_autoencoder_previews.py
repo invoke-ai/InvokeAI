@@ -13,8 +13,6 @@ from invokeai.app.util.step_callback import preview_frame, render_linear_preview
 from invokeai.backend.architectures import LatentSpace, resolve_latent_space
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.tiny_autoencoder import named_tiny_autoencoder_space
-from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 from invokeai.backend.model_manager.starter_models import STARTER_MODELS, StarterModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.backend.tiny_autoencoder.decoder import TinyAutoencoderDecoder
@@ -231,45 +229,22 @@ class TinyAutoencoderPreviews:
             raise TypeError(f"expected a TinyAutoencoderDecoder, the loader returned {type(decoder).__name__}")
         # Reserved once, with the lock: a denoise keeps its size, so every later frame decodes the same.
         working_mem_bytes = decode_working_memory_bytes(decoder, sample, loaded.compute_device)
-        if not self._fits_in_vram(loaded, working_mem_bytes):
+        if not loaded.prepare_full_residency(working_mem_bytes):
             self._report_not_resident(config)
             return None
 
-        lock = ExitStack()
-        lock.enter_context(loaded.model_on_device(working_mem_bytes=working_mem_bytes))
-        if loaded.compute_device.type != "cpu" and loaded.resident_weight_bytes < loaded.weight_bytes:
-            # The cache's own budget (which `max_vram_cache_size_gb` caps) left the TAE partly in RAM. A CPU
-            # model reports no resident bytes at all: its lock does not move it.
-            lock.close()
-            self._disable()
-            self._report_not_resident(config)
-            return None
-        self._locks.push(lock)
-        return _HeldDecoder(decoder=decoder, device=loaded.compute_device)
+        # The physical check can pass even when the cache cap prevents full residency.
+        # Keep the lock provisional until validation succeeds, including on exceptions.
+        with ExitStack() as lock:
+            lock.enter_context(loaded.model_on_device(working_mem_bytes=working_mem_bytes))
+            if loaded.is_fully_resident:
+                held = _HeldDecoder(decoder=decoder, device=loaded.compute_device)
+                self._locks.push(lock.pop_all())
+                return held
 
-    def _fits_in_vram(self, loaded: LoadedModel, working_mem_bytes: int) -> bool:
-        """Whether locking `loaded` with `working_mem_bytes` reserved would make it fully resident, asked before
-        locking it.
-
-        `make_room_in_vram` offloads unlocked models by the policy a lock applies and keeps the reserve the
-        lock will keep, so a TAE that would not fit is refused without the lock's "VRAM budget short"
-        warning -- under partial loading, on every generation. It measures the device, not the cache's cap,
-        so `_resolve` checks residency again after locking.
-
-        The offload is a VRAM move, so it holds MODEL_LOAD_LOCK's read lock like every other: a construction on
-        another worker would otherwise strand the offloaded weights on `meta`. MODEL_LOAD_LOCK is acquired before
-        CUDA device-allocation admission and the cache's own lock, matching the cache and quantized-loader entry points;
-        only the offload is inside these locks -- `load_model` and the lock take them themselves.
-        """
-        if loaded.compute_device.type == "cpu":
-            return True
-        missing = loaded.weight_bytes - loaded.resident_weight_bytes
-        if missing <= 0:
-            return True
-        ram_cache = self._services.model_manager.load.ram_cache
-        with MODEL_LOAD_LOCK.read_lock():
-            available = ram_cache.make_room_in_vram(missing, working_mem_bytes=working_mem_bytes)
-        return available >= missing
+        self._disable()
+        self._report_not_resident(config)
+        return None
 
     def _report_missing(self, base_model: BaseModelType, space: LatentSpace) -> None:
         starters = tiny_autoencoder_starters(space)

@@ -36,6 +36,8 @@ class DepthAnythingPipeline(RawModel):
     def load_model(cls, model_path: pathlib.Path):
         """Load the model from the given path and return a DepthAnythingPipeline instance."""
 
-        depth_anything_pipeline = pipeline(model=str(model_path), task="depth-estimation", local_files_only=True)
+        depth_anything_pipeline = pipeline(
+            model=str(model_path), task="depth-estimation", device="cpu", local_files_only=True
+        )
         assert isinstance(depth_anything_pipeline, DepthEstimationPipeline)
         return cls(depth_anything_pipeline)

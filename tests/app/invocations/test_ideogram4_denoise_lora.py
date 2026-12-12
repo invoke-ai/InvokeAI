@@ -6,7 +6,7 @@ two single files (two cache records) and a Diffusers pair (one record holding bo
 back unpatched when the loop ends.
 """
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +14,7 @@ import torch
 
 from invokeai.app.invocations.ideogram4.ideogram4_denoise import Ideogram4DenoiseInvocation
 from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, TransformerField
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.ideogram4.modeling_ideogram4 import Ideogram4Config, Ideogram4Transformer
 from invokeai.backend.ideogram4.transformer_pair import Ideogram4TransformerPair
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
@@ -58,8 +59,10 @@ class _Loaded:
         self._calls = calls
         self._key = key
         self._cached_weights = cached_weights
-        self.compute_device = torch.device("cpu")
-        self.supports_partial_loading = False
+        self.weight_bytes = sum(p.nbytes for p in model.parameters()) if isinstance(model, torch.nn.Module) else 0
+
+    def companion_residency_target(self, **kwargs) -> int | None:
+        return None
 
     @contextmanager
     def model_on_device(self, working_mem_bytes: int = 0):
@@ -80,8 +83,6 @@ def _context(models: dict, formats: dict[str, ModelFormat], calls: list | None =
             ),
             get_config=lambda identifier: SimpleNamespace(format=formats[identifier.key]),
         ),
-        logger=SimpleNamespace(info=lambda *_: None, warning=lambda *_: None),
-        config=SimpleNamespace(get=lambda: SimpleNamespace(device_working_mem_gb=3.0, max_cache_vram_gb=None)),
     )
 
 
@@ -104,7 +105,8 @@ def _qkv(model: Ideogram4Transformer, x: torch.Tensor) -> torch.Tensor:
     return model.get_submodule(QKV)(x)
 
 
-def test_two_single_files_both_take_the_lora_and_give_it_back() -> None:
+@pytest.mark.parametrize("cancel", [False, True], ids=["complete", "cancel"])
+def test_two_single_files_both_take_the_lora_and_give_it_back(cancel: bool) -> None:
     """On the CPU the patcher applies every layer as a sidecar, so direct patching only shows on a GPU; what this
     pins is that both branches get the patch, scaled by the LoRA's weight, and lose it again."""
     model_format = ModelFormat.GGUFQuantized
@@ -114,13 +116,35 @@ def test_two_single_files_both_take_the_lora_and_give_it_back() -> None:
     invocation = Ideogram4DenoiseInvocation.model_construct(
         transformer=_field("cond", [_lora("lora", weight=0.5)]), unconditional_transformer=_field("uncond")
     )
-    context = _context(models, {"cond": model_format, "uncond": model_format, "lora": ModelFormat.LyCORIS})
     x = torch.randn(2, TINY.emb_dim)
 
-    with ExitStack() as stack:
+    class WarmBranch(_Loaded):
+        def companion_residency_target(self, **kwargs) -> int:
+            return self.weight_bytes // 2
+
+        @contextmanager
+        def model_on_device(self, working_mem_bytes: int = 0, *, max_resident_bytes: int | None = None):
+            # The manager can restore weights from the RAM copy at entry. Both branches must still be unpatched.
+            assert max_resident_bytes == self.weight_bytes // 2
+            for key in weights:
+                torch.testing.assert_close(_qkv(models[key], x), x @ weights[key].T)
+            yield None, self.model
+
+    handles = {key: _Loaded(model, [], key) for key, model in models.items()}
+    handles["uncond"] = WarmBranch(models["uncond"], [], "uncond")
+    context = SimpleNamespace(
+        models=SimpleNamespace(
+            load=lambda identifier: handles[identifier.key],
+            get_config=lambda identifier: SimpleNamespace(format=model_format),
+        )
+    )
+
+    with pytest.raises(CanceledException) if cancel else nullcontext(), ExitStack() as stack:
         conditional, unconditional = invocation._load_branches(context, stack, 0, lora_rows=ROWS)
         for branch, model in (("cond", conditional), ("uncond", unconditional)):
             torch.testing.assert_close(_qkv(model, x), x @ (weights[branch] + 0.5 * delta).T)
+        if cancel:
+            raise CanceledException
 
     for branch in ("cond", "uncond"):
         torch.testing.assert_close(_qkv(models[branch], x), x @ weights[branch].T)

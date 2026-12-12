@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, should_pretile_vae_decode
 
 TOTAL = 16 * 2**30
@@ -45,14 +46,18 @@ def test_1024px_stays_untiled_on_an_8gb_card_and_1536px_tiles_on_16gb():
 def test_an_integrated_cuda_decode_uses_current_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
     headroom = 8 * 2**30
     monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr("invokeai.backend.util.vae_working_memory.device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(
-        "invokeai.backend.util.vae_working_memory.TorchDevice.integrated_cuda_memory_free",
-        classmethod(lambda _cls, _device: headroom),
-    )
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: MagicMock(is_integrated=True))
+    monkeypatch.setattr(MemoryManager, "integrated_cuda_free", lambda _: headroom)
 
-    assert should_pretile_vae_decode(torch.device("cuda"), math.floor(0.9 * headroom)) is False
-    assert should_pretile_vae_decode(torch.device("cuda"), math.ceil(0.9 * headroom) + 1) is True
+    cuda = torch.device("cuda:1")
+    assert should_pretile_vae_decode(cuda, math.floor(0.9 * headroom)) is False
+    assert should_pretile_vae_decode(cuda, math.ceil(0.9 * headroom) + 1) is True
+
+
+def test_a_full_decode_is_limited_by_the_xpu_total_even_on_a_shared_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("invokeai.backend.util.devices.xpu_device_is_integrated", lambda _: True)
+    monkeypatch.setattr(torch.xpu, "get_device_properties", lambda _: MagicMock(total_memory=TOTAL))
+    assert should_pretile_vae_decode(torch.device("xpu:1"), TOTAL)
 
 
 def test_the_pretile_gate_uses_the_memory_the_device_will_keep_resident(monkeypatch):

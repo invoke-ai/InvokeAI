@@ -70,7 +70,7 @@ def _drive(
     transformer.config = SimpleNamespace(
         flow_map=variant is Flux3VariantType.Klein, num_attention_heads=24, attention_head_dim=128
     )
-    vae_info, transformer_info = model_info(MagicMock()), model_info(transformer)
+    vae_info, transformer_info = MagicMock(), model_info(transformer)
 
     context = MagicMock()
     context.models.get_config.return_value = SimpleNamespace(
@@ -112,7 +112,7 @@ def _drive(
 
     with (
         patch.object(flux3_denoise.TorchDevice, "choose_torch_device", return_value=torch.device("cpu")),
-        patch.object(flux3_denoise, "read_vae_bn_stats", return_value=(BN_MEAN, BN_STD)),
+        patch.object(flux3_denoise, "load_vae_bn_stats", return_value=(BN_MEAN, BN_STD)),
         patch.object(flux3_denoise, "get_noise_flux3", return_value=noise),
         patch.object(flux3_denoise, "denoise", recording_denoise),
         patch.object(flux3_denoise, "RectifiedFlowInpaintExtension", _RecordingInpaintExtension),

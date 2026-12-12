@@ -4,12 +4,13 @@ from typing import overload
 import gguf
 import torch
 
+from invokeai.backend.model_manager.memory_capacity import device_scratch_bytes
 from invokeai.backend.quantization.gguf.utils import (
     DEQUANTIZE_FUNCTIONS,
     TORCH_COMPATIBLE_QTYPES,
     dequantize,
 )
-from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram
+from invokeai.backend.util.devices import TorchDevice
 
 
 def dequantize_and_run(func, args, kwargs):
@@ -231,10 +232,9 @@ _DEQUANT_INTERMEDIATE_BYTES_WORST = 8.0
 
 # Per-forward intermediates, in bytes per weight element beyond the result, of a type with no device
 # kernel: NumPy decoding can retain float32 chunks alongside its full float32 output. They live in host
-# RAM, so they count only when the execution device shares it (CPU, MPS, integrated XPU) and are 0 on
-# dedicated VRAM. Keep the existing conservative shared-memory allowance separate from the device-kernel
-# fallback.
-_HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT = 8.0
+# RAM. Account for these separately from the device-kernel fallback so the memory manager can
+# charge them only when they compete with execution.
+_HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT = 8
 
 # Load time, not per forward: host RAM one dequantization of a whole tensor takes, in multiples of its result,
 # reserved in the RAM cache before decoding (SDNQ's included, for `model_manager/load/quantized_embedding.py`; per
@@ -284,8 +284,8 @@ def peak_ggml_linear_dequant_transient_bytes(model: torch.nn.Module) -> int:
             if host_intermediates is None:
                 # Streaming can leave weights on CPU; budget against the session's execution device.
                 device = TorchDevice.choose_torch_device()
-                host_intermediates = (
-                    0.0 if device_has_dedicated_vram(device) else _HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT
+                host_intermediates = device_scratch_bytes(
+                    device, host_bytes=_HOST_DEQUANT_INTERMEDIATE_BYTES_PER_ELEMENT
                 )
             intermediates = host_intermediates
         per_element = weight.compute_dtype.itemsize + intermediates

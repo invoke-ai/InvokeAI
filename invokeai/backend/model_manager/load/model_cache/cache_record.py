@@ -21,7 +21,9 @@ class CacheRecord:
     # Handles keep an evicted model alive; retain its RAM/shared-weight accounting until they die.
     live_handles: weakref.WeakSet = field(default_factory=weakref.WeakSet, repr=False)
     detached: bool = False
-    _locks: int = 0
+    _device_locks: int = 0
+    exclusive: bool = field(default=False, init=False)
+    _ram_locks: int = field(default=0, init=False)
     # Set by ModelCache.drop_model() when the entry was locked at invalidation time.
     # ModelCache.unlock() evicts the entry as soon as the last lock releases so a setting
     # change (e.g. fp8_storage toggled during an in-flight generation) takes effect on the
@@ -112,21 +114,33 @@ class CacheRecord:
     # bounded instead by the holds themselves, which are armed only while a worker is alive.
     abandonment_release_pending: bool = False
 
-    def lock(self) -> None:
-        """Lock this record."""
-        self._locks += 1
+    def lock(self, *, ram_only: bool = False) -> None:
+        """Both kinds prevent eviction. Only a device holder depends on the current placement."""
+        if ram_only:
+            self._ram_locks += 1
+        else:
+            self._device_locks += 1
 
-    def unlock(self) -> None:
-        """Unlock this record. An unlock without a lock to release raises and changes nothing, so the count stays
-        right for the next lock and for the cache's `locks_held`."""
-        if self._locks == 0:
+    def unlock(self, *, ram_only: bool = False) -> None:
+        """A bare unlock pairs with a device lock, or a RAM pin when there are only RAM pins.
+        Mixed holders identify RAM releases explicitly, so their exit order does not matter.
+        """
+        if not self.is_locked or (ram_only and not self._ram_locks):
             raise RuntimeError(f"Model cache entry {self.key} was unlocked more often than it was locked")
-        self._locks -= 1
+        if ram_only or not self._device_locks:
+            self._ram_locks -= 1
+        else:
+            self._device_locks -= 1
+            self.exclusive = False
 
     @property
     def is_locked(self) -> bool:
-        """Return true if record is locked."""
-        return self._locks > 0
+        return self._device_locks > 0 or self._ram_locks > 0
+
+    @property
+    def has_multiple_device_locks(self) -> bool:
+        """A second device holder may already be using the resident weights."""
+        return self._device_locks > 1
 
     @property
     def admission_in_flight(self) -> bool:
