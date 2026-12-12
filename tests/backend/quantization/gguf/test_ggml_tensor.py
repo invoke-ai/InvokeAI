@@ -224,6 +224,7 @@ def test_host_dequant_reservation_counts_only_result_and_packed_weight(compute_d
     [
         pytest.param("cpu", None, torch.float32, 8, id="cpu-fp32"),
         pytest.param("mps", None, torch.float16, 8, id="mps-fp16"),
+        pytest.param("cuda:1", True, torch.float16, 8, id="integrated-cuda-fp16"),
         pytest.param("xpu:2", True, torch.float32, 8, id="integrated-xpu-fp32"),
         pytest.param("xpu:2", False, torch.float16, 0, id="discrete-xpu-fp16"),
         pytest.param("xpu:2", None, torch.float16, 0, id="unknown-xpu-fp16"),
@@ -243,6 +244,7 @@ def test_host_dequant_reservation_follows_execution_memory_budget(
         return integrated
 
     monkeypatch.setattr(devices, "xpu_device_is_integrated", is_integrated)
+    monkeypatch.setattr(devices, "device_is_integrated_cuda", is_integrated)
     linear = _gguf_linear(256, 2, gguf.GGMLQuantizationType.IQ4_NL, compute_dtype)
     assert linear.weight.device.type == "cpu"
     # 512 logical elements and sixteen 18-byte IQ4_NL blocks; the weight owns the result dtype.

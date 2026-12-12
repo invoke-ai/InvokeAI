@@ -154,6 +154,23 @@ def test_canceled_targeted_lock_releases_the_first_use_hold_and_allows_reentry()
         cache.shutdown()
 
 
+def test_cpu_temporary_host_allocation_skips_estimate_and_writer():
+    cache = ModelCache(
+        execution_device="cpu",
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=False,
+        shared_cpu_weights=None,
+    )
+    try:
+        cache.put("m", torch.nn.Linear(4, 4))
+        loaded = LoadedModelWithoutConfig(cache.get("m"), cache)
+        with loaded.temporary_host_allocation(lambda: pytest.fail("unexpected host estimate")):
+            assert not MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
+    finally:
+        cache.shutdown()
+
+
 def test_an_estimate_passed_as_a_byte_count_says_where_it_goes():
     """The positional slot is `working_mem_bytes`; an estimate there would fail deep inside the cache instead."""
     cache = FakeCache()

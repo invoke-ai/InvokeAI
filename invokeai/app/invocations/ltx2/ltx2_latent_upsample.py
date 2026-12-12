@@ -14,6 +14,7 @@ from invokeai.app.invocations.model import LTX2LatentUpsamplerField, VAEField
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.ltx2.constants import LTX2_LATENT_CHANNELS, LTX2_SPATIAL_COMPRESSION, LTX2_TEMPORAL_COMPRESSION
 from invokeai.backend.ltx2.packing import denormalize_video_latents, normalize_video_latents
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.util.cancel_hooks import cancel_before_forward
 from invokeai.backend.util.devices import TorchDevice
@@ -119,7 +120,7 @@ class LTX2LatentUpsampleInvocation(BaseInvocation):
                     upsampled.to(dtype=torch.float32), latents_mean, latents_std, scaling_factor
                 )
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         _, _, latent_frames, latent_height, latent_width = normalized.shape
 
         return LTX2LatentUpsampleOutput(

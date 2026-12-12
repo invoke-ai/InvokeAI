@@ -459,7 +459,6 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
         # resident.
         working_mem_bytes: Optional[int] = dequant_bytes or None
         if lora_on_device:
-            floor = int(context.config.get().device_working_mem_gb * 2**30)
             lora_bytes = sum(spec[0].calc_size() for spec in lora_patch_specs)
             aggregates_with_weight = any(
                 not isinstance(layer, LoRALayer)
@@ -472,7 +471,7 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
                 if aggregates_with_weight
                 else max(_SIDECAR_TRANSIENT_BYTES, dequant_bytes)
             )
-            working_mem_bytes = floor + lora_bytes + transient
+            working_mem_bytes = transformer_info.working_memory_with_extra(lora_bytes + transient)
 
         with ExitStack() as exit_stack:
             (cached_weights, transformer) = exit_stack.enter_context(

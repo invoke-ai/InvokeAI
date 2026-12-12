@@ -1,4 +1,4 @@
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -747,6 +747,14 @@ class ModelsInterface(InvocationContextInterface):
         key = identifier if isinstance(identifier, str) else identifier.key
         with MODEL_LOAD_LOCK.read_lock():
             return self._services.model_manager.load.ram_cache.offload_model_from_vram(key)
+
+    def temporary_host_allocation(self, estimate: Callable[[], int]) -> AbstractContextManager[None]:
+        """Admit a temporary CPU allocation on this worker before acquiring a model handle.
+
+        Only shared host pools evaluate the estimate. Exit the scope before loading a model
+        so the construction lock is released.
+        """
+        return self._services.model_manager.load.ram_cache.memory_manager.temporary_host_allocation(estimate)
 
     def uncached_construction(self, *, estimated_bytes: int, description: str) -> UncachedConstruction:
         """Prepare a model that must be built directly on this worker's device outside the cache.

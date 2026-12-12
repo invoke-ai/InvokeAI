@@ -7,7 +7,7 @@ generation itself.
 
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import cache
 from types import SimpleNamespace
 from typing import Any
@@ -86,7 +86,9 @@ class _Harness:
             type=ModelType.TextLLM, name="pup", supports_images=True
         )
         self.context.models.load.side_effect = self._load
-        self.context.models.offload_from_vram.side_effect = lambda identifier: self.events.append("offload")
+        self.context.models.offload_from_vram.side_effect = lambda identifier: self.events.append(
+            f"offload:{identifier.key}"
+        )
         self.context.images.get_pil.side_effect = self._get_pil
         self.context.util.is_canceled.return_value = canceled
 
@@ -97,7 +99,8 @@ class _Harness:
     def _load(self, identifier: ModelIdentifierField, submodel_type: SubModelType | None = None) -> Any:
         loaded = MagicMock()
         if submodel_type is SubModelType.Processor:
-            loaded.model = self.processor
+            loaded.model_in_ram.return_value = nullcontext(self.processor)
+            loaded.temporary_host_allocation.return_value = nullcontext()
             self.events.append("processor")
         else:
             assert submodel_type is None
@@ -225,7 +228,7 @@ def test_the_upsampler_leaves_the_device_after_the_run_has_released_it() -> None
 
     assert harness.run(prompt="A sea.") == "A calm sea."
 
-    assert harness.events == ["processor", "lock", "unlock", "offload"]
+    assert harness.events == ["processor", "lock", "unlock", "offload:pup"]
 
 
 def test_the_upsampler_leaves_the_device_when_generation_fails() -> None:
@@ -234,7 +237,7 @@ def test_the_upsampler_leaves_the_device_when_generation_fails() -> None:
     with pytest.raises(RuntimeError, match="out of memory"):
         harness.run(prompt="A sea.")
 
-    assert harness.events[-2:] == ["unlock", "offload"]
+    assert harness.events[-2:] == ["unlock", "offload:pup"]
 
 
 def test_a_cancel_raises_canceled_and_offloads_without_a_caption() -> None:
@@ -243,4 +246,4 @@ def test_a_cancel_raises_canceled_and_offloads_without_a_caption() -> None:
     with pytest.raises(CanceledException):
         harness.run(prompt="A sea.")
 
-    assert harness.events[-2:] == ["unlock", "offload"]
+    assert harness.events[-2:] == ["unlock", "offload:pup"]

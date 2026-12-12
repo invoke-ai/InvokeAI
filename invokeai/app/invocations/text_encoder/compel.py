@@ -18,7 +18,7 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import CLIPField
 from invokeai.app.invocations.primitives import ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.app.util.ti_utils import generate_ti_list
+from invokeai.app.util.ti_utils import load_textual_inversions
 from invokeai.backend.model_patcher import ModelPatcher
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -74,9 +74,8 @@ class CompelInvocation(BaseInvocation):
         # loras = [(context.models.get(**lora.dict(exclude={"weight"})).context.model, lora.weight) for lora in self.clip.loras]
 
         text_encoder_info = context.models.load(self.clip.text_encoder)
-        ti_list = generate_ti_list(self.prompt, text_encoder_info.config.base, context)
-
         with (
+            load_textual_inversions(self.prompt, text_encoder_info.config.base, context) as ti_list,
             # apply all patches while the model is on the target device
             text_encoder_info.model_on_device() as (cached_weights, text_encoder),
             context.models.load(self.clip.tokenizer) as tokenizer,
@@ -178,9 +177,8 @@ class SDXLPromptInvocationBase:
 
         # loras = [(context.models.get(**lora.dict(exclude={"weight"})).context.model, lora.weight) for lora in self.clip.loras]
 
-        ti_list = generate_ti_list(prompt, text_encoder_info.config.base, context)
-
         with (
+            load_textual_inversions(prompt, text_encoder_info.config.base, context) as ti_list,
             # apply all patches while the model is on the target device
             text_encoder_info.model_on_device() as (cached_weights, text_encoder),
             context.models.load(clip_field.tokenizer) as tokenizer,

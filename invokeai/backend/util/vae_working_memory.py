@@ -10,9 +10,9 @@ from diffusers.models.autoencoders.autoencoder_kl_wan import AutoencoderKLWan
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 
 from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
-from invokeai.backend.util import wddm
+from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.vae_tiling_scope import diffusers_tile, scoped_vae_tile
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
@@ -37,45 +37,11 @@ def should_pretile_vae_decode(
     decode just runs very slowly. ``device`` is where the VAE runs: a ``cpu_only`` VAE (and MPS, sharing system
     memory) is never tiled on these grounds.
 
-    For integrated NVIDIA CUDA, the ceiling is current host headroom because CUDA's device total does not describe
-    available physical memory. On Windows with dedicated CUDA, the ceiling is the video-memory budget rather than the
-    card's nameplate total -- the budget is the point
-    past which Windows pages this process out. With one correction: a budget *below* what this process keeps resident is
-    Windows asking it to trim itself, and the cache does exactly that to honour the reservation, so the ceiling is then
-    that residency. Measured on an RX 9060 XT (16 GB): with Invoke holding 12 GiB and nothing else on the card the
-    budget read 7.62 GiB, and comparing against that tiled a 7.0 GiB decode that fits, changing output that had been
-    pixel-identical.
-
-    Residency, not ``CurrentUsage``: that also counts what Windows has already paged out, which a foreign process forces
-    exactly when the budget carries its pressure (next to an 8 GiB holder the budget stepped down to 7.58 GiB while our
-    ``CurrentUsage`` kept growing past our 7.70 GiB in VRAM). So the override is ``CurrentUsage`` minus this process's
-    paged bytes, and where either is unknown -- ``CurrentUsage`` beyond the card, or no counter reading -- the budget
-    alone decides (so a transient counter failure can tile a decode that the next run leaves untiled).
-
-    Known limit: the budget reacts to a foreign process only once this process grows into the memory it holds -- it
-    stays at 15.09 GiB next to an 8 GiB holder while Invoke holds little -- torch's free figure ignores other processes,
-    and the adapter-wide performance counter contradicts itself between processes (15.66 GiB read from the holding
-    process against 0.18 GiB from another, same instance, same instant). A decode sized before that point can still
-    page, and the end-of-session paging warning is what surfaces it.
+    Use the resident budget before committing to an untiled pass. Tiling a frame that would
+    fit can change its output, so the estimator and the configured fraction still decide here.
     """
-    if device.type == "cuda":
-        if device_is_integrated_cuda(device):
-            total_bytes = TorchDevice.integrated_cuda_memory_free(device)
-        else:
-            total_bytes = torch.cuda.get_device_properties(device).total_memory
-            local = wddm.local_video_memory(device)
-            if local is not None:
-                budget_bytes, usage_bytes = local
-                ceiling_bytes = budget_bytes
-                paged = wddm.paged_bytes(device) if usage_bytes is not None else None
-                if paged is not None:
-                    ceiling_bytes = max(budget_bytes, usage_bytes - paged)
-                total_bytes = min(total_bytes, ceiling_bytes)
-    elif device.type == "xpu":
-        total_bytes = torch.xpu.get_device_properties(device).total_memory
-    else:
-        return False
-    if full_decode_bytes <= vram_fraction * total_bytes:
+    total_bytes = execution_capacity_bytes(device, purpose="vae_pretile")
+    if total_bytes is None or full_decode_bytes <= vram_fraction * total_bytes:
         return False
     InvokeAILogger.get_logger(__name__).debug(
         f"Decoding in tiles: an untiled decode would need ~{full_decode_bytes / 2**30:.1f} GiB of working memory, more "

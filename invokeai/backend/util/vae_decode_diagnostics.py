@@ -125,22 +125,6 @@ def allocator_state_summary(device: torch.device) -> str:
         return f"device={device}, allocator stats unavailable ({type(e).__name__}), peer_generation_device_busy={peer_busy}"
 
 
-def force_real_empty_cache() -> None:
-    """Run the REAL ``torch.cuda.empty_cache``, bypassing the peer-aware skip.
-
-    ``install_peer_aware_empty_cache`` rebinds ``torch.cuda.empty_cache`` with a wrapper that
-    skips while any other generation device is mid-session. This helper reaches through the
-    wrapper (``functools.wraps`` preserves the original as ``__wrapped__``) for the one case
-    where the skip is the wrong trade: recovering a decode that is producing garbage, where a
-    single peer-convoying cache flush is strictly better than a black image. Callers must log
-    that they did this — a peer device's in-flight step will stall until this returns.
-    """
-    real = getattr(torch.cuda.empty_cache, "__wrapped__", torch.cuda.empty_cache)
-    # A real, process-global release satisfies any release a peer-aware skip deferred.
-    TorchDevice._empty_cache_deferred.clear()
-    real()
-
-
 def nonfinite_fraction(tensor: torch.Tensor) -> float:
     """Fraction of ``tensor``'s elements that are NaN/Inf."""
     if tensor.numel() == 0:

@@ -50,6 +50,62 @@ def _layers():
     return torch.nn.Sequential(*(torch.nn.Linear(512, 512, bias=False, dtype=torch.float32) for _ in range(4)))
 
 
+@pytest.mark.parametrize(("base", "expected"), [(None, 4), (MB, 4), (5 * MB, 6)])
+def test_extra_memory_is_above_the_working_floor_and_separate_from_the_system_reserve(cache, base, expected):
+    cache.memory_manager._execution_device_working_mem_gb = 3 / 1024
+    cache.memory_manager._reserve_vram_gb = 1 / 1024
+    cache.put("m", _layers(), execution_device=torch.device("meta"))
+    handle = LoadedModelWithoutConfig(cache.get("m"), cache)
+    working = handle.working_memory_with_extra(MB, working_mem_bytes=base)
+    assert working == expected * MB
+
+    # The device reserve is separate and is applied only once, at the lock.
+    cache.memory_manager._max_vram_cache_size_gb = (expected + 2) / 1024
+    with handle.model_on_device(working_mem_bytes=working, max_resident_bytes=3 * MB):
+        assert handle.resident_weight_bytes == MB
+
+
+def test_full_residency_preflight_counts_warm_weights_without_reclaiming_them(cache, monkeypatch):
+    cache.put("optional", _layers(), execution_device=torch.device("meta"))
+    entry = cache.get("optional")
+    handle = LoadedModelWithoutConfig(entry, cache)
+    with handle.model_on_device(max_resident_bytes=2 * MB):
+        assert not handle.is_fully_resident
+    monkeypatch.setattr(cache, "_execution_device", torch.device("meta"))
+
+    # The target is the only evictable model. Counting its own resident half as
+    # available would wrongly admit it with just three MiB of physical capacity.
+    capacity = 3 * MB
+
+    def available(device):
+        assert cache._lock._is_owned()
+        return capacity
+
+    monkeypatch.setattr(memory_manager.TorchDevice, "memory_available_to_process", available)
+    assert not handle.prepare_full_residency(working_mem_bytes=0)
+    assert handle.resident_weight_bytes == 2 * MB
+    assert cache.locks_held() == 0
+
+    capacity = 5 * MB
+    assert handle.prepare_full_residency(working_mem_bytes=MB)
+    with handle.model_on_device(working_mem_bytes=MB):
+        assert handle.is_fully_resident
+    capacity = 0
+    assert handle.prepare_full_residency(working_mem_bytes=MB)
+
+
+def test_full_residency_preflight_checks_physical_room_but_the_lock_applies_the_cache_cap(cache, monkeypatch):
+    cache.put("optional", _layers(), execution_device=torch.device("meta"))
+    handle = LoadedModelWithoutConfig(cache.get("optional"), cache)
+    monkeypatch.setattr(cache, "_execution_device", torch.device("meta"))
+    monkeypatch.setattr(memory_manager.TorchDevice, "memory_available_to_process", lambda _: 5 * MB)
+    cache.memory_manager._max_vram_cache_size_gb = 1 / 1024
+    assert handle.prepare_full_residency(working_mem_bytes=MB)
+    with handle.model_on_device(working_mem_bytes=MB):
+        assert not handle.is_fully_resident
+    assert cache.locks_held() == 0
+
+
 @pytest.mark.parametrize("warm", [False, True])
 def test_target_limits_admission_and_transfer_without_displacing_idle_weights(cache, warm):
     cache.put("idle", _layers(), execution_device=torch.device("meta"))

@@ -18,6 +18,7 @@ import torch
 
 from invokeai.app.invocations.ernie_image.ernie_image_denoise import ErnieImageDenoiseInvocation
 from invokeai.app.invocations.fields import LatentsField
+from tests.fixtures.loaded_model import recording_model
 
 
 def _invocation(*, denoising_start: float = 0.0, latents: LatentsField | None = None) -> ErnieImageDenoiseInvocation:
@@ -88,8 +89,8 @@ def test_add_noise_defaults_to_on() -> None:
     assert ErnieImageDenoiseInvocation.model_fields["add_noise"].default is True
 
 
-class _StopBeforeLoad(Exception):
-    """Raised out of the mocked cache so the node stops before it denoises."""
+class _StopBeforeDenoising(Exception):
+    """Stop once the model is locked and patched."""
 
 
 _GIB = 1024**3
@@ -143,42 +144,24 @@ def _lora(key: str, up: torch.Tensor | None = None, down: torch.Tensor | None = 
     return SimpleNamespace(lora=SimpleNamespace(key=key), weight=1.0), info
 
 
-def _run_node(monkeypatch, model: torch.nn.Module, model_format, loras=(), *, floor_gb=3.0, while_patched=None):
-    """Run the node against a mocked cache and return its `model_on_device()` mock.
-
-    Without `while_patched` the node stops at the transformer lock. With it, the lock hands over `model`, and
-    `while_patched(model)` runs where the node starts using the transformer -- with its LoRAs applied.
-    """
-    from contextlib import contextmanager
+def _requested_working_memory(
+    monkeypatch, model: torch.nn.Module, model_format, loras=(), *, floor_gb=3.0, while_patched=None
+) -> int:
+    """Record the real transformer lock and stop on the first use of the patched model."""
     from unittest.mock import MagicMock
 
     from invokeai.app.invocations.ernie_image import ernie_image_denoise
 
-    transformer_info = MagicMock()
-    transformer_info.model = model
-    if while_patched is None:
-        transformer_info.model_on_device = MagicMock(side_effect=_StopBeforeLoad)
-    else:
-
-        @contextmanager
-        def on_device(working_mem_bytes: int):
-            yield None, model
-
-        def pad_text(*args, **kwargs):
+    def pad_text(*args, **kwargs):
+        if while_patched is not None:
             while_patched(model)
-            raise _StopBeforeLoad
+        raise _StopBeforeDenoising
 
-        transformer_info.model_on_device = MagicMock(side_effect=on_device)
-        model.config = SimpleNamespace(text_in_dim=8, in_channels=128)
-        monkeypatch.setattr(
-            ernie_image_denoise, "sampling_utils", SimpleNamespace(pad_text=pad_text, VAE_SCALE_FACTOR=16)
-        )
-
-    loaded = {"transformer": transformer_info, **{field.lora.key: info for field, info in loras}}
+    model.config = SimpleNamespace(text_in_dim=8, in_channels=128)
+    monkeypatch.setattr(ernie_image_denoise, "sampling_utils", SimpleNamespace(pad_text=pad_text, VAE_SCALE_FACTOR=16))
     context = MagicMock()
-    context.models.load.side_effect = lambda identifier: loaded[identifier.key]
     context.models.get_config.return_value = SimpleNamespace(format=model_format)
-    context.config.get.return_value = SimpleNamespace(device_working_mem_gb=floor_gb)
+    context.config.get.return_value = SimpleNamespace(device_working_mem_gb=0.25)
     invocation = ErnieImageDenoiseInvocation.model_construct(
         transformer=SimpleNamespace(transformer=SimpleNamespace(key="transformer"), loras=[f for f, _ in loras]),
         positive_conditioning=SimpleNamespace(conditioning_name="pos"),
@@ -191,13 +174,14 @@ def _run_node(monkeypatch, model: torch.nn.Module, model_format, loras=(), *, fl
         lambda *args, **kwargs: SimpleNamespace(prompt_embeds=torch.zeros(_TEXT_TOKENS, 8)),
     )
 
-    with pytest.raises(_StopBeforeLoad):
-        invocation.invoke(context)
-    return transformer_info.model_on_device
-
-
-def _requested_working_memory(monkeypatch, model: torch.nn.Module, model_format, loras=(), **kwargs) -> int:
-    return _run_node(monkeypatch, model, model_format, loras, **kwargs).call_args.kwargs["working_mem_bytes"]
+    requests = []
+    with recording_model(model, requests, floor_gb=floor_gb) as transformer_info:
+        loaded = {"transformer": transformer_info, **{field.lora.key: info for field, info in loras}}
+        context.models.load.side_effect = lambda identifier: loaded[identifier.key]
+        with pytest.raises(_StopBeforeDenoising):
+            invocation.invoke(context)
+    (reservation,) = requests
+    return reservation
 
 
 def _dequant_transient(model: torch.nn.Module) -> int:
@@ -309,7 +293,9 @@ def test_the_node_applies_its_loras_while_denoising_and_removes_them_after(monke
     x = torch.randn(2, 64, generator=generator)
     seen: list[torch.Tensor] = []
 
-    _run_node(monkeypatch, model, fmt, [_lora("lora", up, down)], while_patched=lambda m: seen.append(m(x)))
+    _requested_working_memory(
+        monkeypatch, model, fmt, [_lora("lora", up, down)], while_patched=lambda m: seen.append(m(x))
+    )
 
     assert len(seen) == 1
     torch.testing.assert_close(seen[0], x @ (weight + up @ down).T, atol=1e-4, rtol=1e-4)

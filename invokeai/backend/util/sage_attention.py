@@ -34,7 +34,7 @@ from typing import Any
 
 import torch
 
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.memory_capacity import cuda_copies_fit
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.triton_kernels import (
@@ -237,22 +237,8 @@ def _ineligible(
 
 
 def _copies_fit(index: int, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor) -> bool:
-    """Whether SageAttention's quantized copies fit the device's free VRAM plus the blocks torch has cached unused.
-
-    Free space inside partly used segments (inactive splits) is left out: it cannot hold a large contiguous copy.
-    One driver query per eligible call, against kernels that take milliseconds; the allocator's statistics, a dict of
-    every counter built in Python, only where the driver's free memory alone does not hold the copies."""
     needed = _QUANTIZED_BYTES_PER_ELEMENT * (query.numel() + key.numel() + value.numel())
-    free, _ = TorchDevice.cuda_mem_get_info(torch.device("cuda", index))
-    if needed <= free:
-        return True
-    stats = torch.cuda.memory_stats(index)
-    cached = (
-        stats.get("reserved_bytes.all.current", 0)
-        - stats.get("allocated_bytes.all.current", 0)
-        - stats.get("inactive_split_bytes.all.current", 0)
-    )
-    return needed <= free + max(cached, 0)
+    return cuda_copies_fit(index, needed)
 
 
 def _check_first_result(

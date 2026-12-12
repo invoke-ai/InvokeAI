@@ -14,7 +14,7 @@ from fastapi.routing import APIRouter
 from fontTools.ttLib import TTFont
 from PIL import ImageFont
 from pydantic import BaseModel, Field
-from transformers import AutoProcessor, LlavaOnevisionForConditionalGeneration, LlavaOnevisionProcessor
+from transformers import LlavaOnevisionForConditionalGeneration, LlavaOnevisionProcessor
 
 from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
@@ -34,6 +34,7 @@ from invokeai.app.util.dynamicprompts import expand_dynamic_prompt
 from invokeai.app.util.misc import SEED_MAX, get_random_seed
 from invokeai.backend.llava_onevision_pipeline import LlavaOnevisionPipeline
 from invokeai.backend.model_manager.configs.roles import serves_as, view_as
+from invokeai.backend.model_manager.load.model_loaders.llava_onevision import load_llava_processor
 from invokeai.backend.model_manager.taxonomy import ModelType
 from invokeai.backend.text_llm_pipeline import (
     DEFAULT_SYSTEM_PROMPT,
@@ -482,7 +483,7 @@ def _run_expand_prompt(
 
         with torch.no_grad(), loaded_model.model_on_device() as (_, model):
             pipeline = TextLLMPipeline(model, tokenizer, processor)
-            model_device = next(model.parameters()).device
+            model_device = loaded_model.compute_device
 
             progress_callback = _make_progress_callback(events, task_id, user_id)
 
@@ -493,7 +494,7 @@ def _run_expand_prompt(
                 max_new_tokens=max_tokens,
                 seed=effective_seed,
                 device=model_device,
-                dtype=TorchDevice.choose_torch_dtype(),
+                dtype=TorchDevice.choose_torch_dtype(model_device),
                 progress_callback=progress_callback,
                 image=image,
             )
@@ -588,7 +589,11 @@ def _run_image_to_prompt(
 
     # Read before the borrow below, so neither disk read holds a GPU.
     image = ApiDependencies.invoker.services.images.get_pil_image(image_name).convert("RGB")
-    processor = AutoProcessor.from_pretrained(_resolve_model_path(model_config.path), local_files_only=True)
+    processor = load_llava_processor(
+        _resolve_model_path(model_config.path),
+        model_name=model_config.name,
+        temporary_host_allocation=model_manager.load.ram_cache.memory_manager.temporary_host_allocation,
+    )
     if not isinstance(processor, LlavaOnevisionProcessor):
         raise TypeError(f"Expected LlavaOnevisionProcessor, got {type(processor).__name__}")
 
@@ -605,15 +610,14 @@ def _run_image_to_prompt(
                 raise TypeError(f"Expected LlavaOnevisionForConditionalGeneration, got {type(model).__name__}")
 
             pipeline = LlavaOnevisionPipeline(model, processor)
-            model_device = next(model.parameters()).device
 
             progress_callback = _make_progress_callback(events, task_id, user_id)
 
             output = pipeline.run(
                 prompt=instruction,
                 images=[image],
-                device=model_device,
-                dtype=TorchDevice.choose_torch_dtype(),
+                device=loaded_model.compute_device,
+                dtype=model.dtype,
                 progress_callback=progress_callback,
             )
 

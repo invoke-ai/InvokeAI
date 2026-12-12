@@ -17,8 +17,8 @@ from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2, vae_compute_dtype
@@ -78,7 +78,7 @@ class Flux2VaeEncodeInvocation(BaseInvocation):
             )
             # The traceback pins the failed attempt's activations; see the FLUX.1 decode node.
             e.__traceback__ = None
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
             # 0, not the caller's `tile_size`: a node field may hold a size left over from a run where `tiled` was off.
             return Flux2VaeEncodeInvocation._encode_once(vae_info, image_tensor, True, 0)
 

@@ -339,6 +339,7 @@ class ModelLoader(ModelLoaderBase):
         cache_record, first_use_claim = self._load_and_cache(model_config, submodel_type)
         return LoadedModel(
             config=model_config,
+            model_path=model_path,
             cache_record=cache_record,
             cache=self._ram_cache,
             first_use_claim=first_use_claim,

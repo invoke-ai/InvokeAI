@@ -37,16 +37,17 @@ def _run_text_llm(
         lambda submodel: context.models.load(text_llm_model, submodel), with_processor=False
     )
 
-    with context.models.load(text_llm_model).model_on_device() as (_, model):
+    loaded = context.models.load(text_llm_model)
+    with loaded.model_on_device() as (_, model):
         pipeline = TextLLMPipeline(model, tokenizer)
-        model_device = next(model.parameters()).device
+        model_device = loaded.compute_device
         return pipeline.run(
             prompt=prompt,
             system_prompt=system_prompt,
             max_new_tokens=max_tokens,
             seed=seed,
             device=model_device,
-            dtype=TorchDevice.choose_torch_dtype(),
+            dtype=TorchDevice.choose_torch_dtype(model_device),
         )
 
 

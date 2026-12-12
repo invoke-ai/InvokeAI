@@ -14,7 +14,6 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LO
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
-from invokeai.backend.patches import layer_patcher as layer_patcher_module
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.dora_layer import FactorizedDoRALayer
@@ -885,7 +884,6 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(monkeypatch
     # The restore gate reads layer_patcher's own import and the allocation lock reads the cache
     # module's: pin both to the integrated configuration this test exercises.
     monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: True)
     patcher = threading.Thread(target=apply_patch)
     mover = threading.Thread(target=move_cached_model)
     allocator = threading.Thread(target=allocate)
@@ -992,7 +990,6 @@ def test_restoration_waits_on_model_construction_only_on_integrated_cuda(monkeyp
             write_held.set()
             assert release_write.wait(timeout=5), "construction was not released"
 
-    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     patcher = threading.Thread(target=apply_patch)
     constructor = threading.Thread(target=construct_model)

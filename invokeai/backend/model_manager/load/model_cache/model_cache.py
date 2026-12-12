@@ -530,6 +530,25 @@ def cuda_device_allocation_lock(device: torch.device) -> Generator[None, None, N
         yield
 
 
+@contextmanager
+def patch_transfer_lock(
+    device: torch.device | None, *, exclusive: bool, restoring: bool = False
+) -> Generator[None, None, None]:
+    """Exclude construction while applying patches, before taking device admission.
+
+    Restoration can skip the write-preferring load lock unless sharing the CUDA
+    memory pool with construction or restoring an explicitly exclusive patch.
+    """
+    if exclusive:
+        load_lock = MODEL_LOAD_LOCK.write_lock()
+    elif not restoring or (device is not None and memory_manager.device_is_integrated_cuda(device)):
+        load_lock = MODEL_LOAD_LOCK.read_lock()
+    else:
+        load_lock = nullcontext()
+    with load_lock, cuda_device_allocation_lock(device) if device is not None else nullcontext():
+        yield
+
+
 class ModelCache:
     """A cache for managing models in memory.
 
@@ -2668,6 +2687,11 @@ class ModelCache:
             )
             self.memory_manager.reclaim_unused_memory()
         return len(dropped)
+
+    @cuda_device_synchronized
+    def prepare_full_residency(self, entry: CacheRecord, working_mem_bytes: int) -> bool:
+        """Measure current residency and make room under one admission and cache lock."""
+        return self.memory_manager.prepare_full_residency(entry, working_mem_bytes)
 
     @cuda_device_synchronized
     def make_room_in_vram(self, vram_bytes_needed: int, working_mem_bytes: Optional[int] = None) -> int:

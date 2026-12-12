@@ -4,8 +4,9 @@ import gc
 import sys
 import time
 import weakref
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Collection, Iterable, Optional
+from typing import TYPE_CHECKING, Callable, Collection, Iterable, Iterator, Optional
 
 import psutil
 import torch
@@ -173,6 +174,10 @@ class MemoryManager:
         default = int(self._execution_device_working_mem_gb * GB)
         return max(working_mem_bytes or default, default)
 
+    def working_memory_with_extra(self, extra_bytes: int, *, working_mem_bytes: int | None = None) -> int:
+        """Add simultaneous allocations above both the operation estimate and the working-memory floor."""
+        return self._working_mem_reserve(working_mem_bytes) + extra_bytes
+
     def device_reserve_bytes(self, working_mem_bytes: int | None) -> int:
         """Headroom kept for the operation and the system, including when pinning host pages."""
         return self._working_mem_reserve(working_mem_bytes) + int(self._reserve_vram_gb * GB)
@@ -194,7 +199,7 @@ class MemoryManager:
         not replace the refusal with the sampler's own error. The cap is judged before the host
         figure is sampled for display, so a failure of that sample does not hide a binding cap.
         """
-        working_mem = self._working_mem_reserve(working_mem_bytes) + extra_reserve
+        working_mem = self.working_memory_with_extra(extra_reserve, working_mem_bytes=working_mem_bytes)
         held = f"{working_mem / MB:.2f}MB held back for working memory (`device_working_mem_gb`)"
         reserve_vram_bytes = int(self._reserve_vram_gb * GB)
         if reserve_vram_bytes > 0:
@@ -209,7 +214,7 @@ class MemoryManager:
         windows_cuda = sys.platform == "win32" and device_is_integrated_cuda(device)
         resource = "CUDA allocation headroom (including the Windows commit limit)" if windows_cuda else "host memory"
         try:
-            free = self._integrated_cuda_free(device) if windows_cuda else self.host_memory_available()
+            free = self.integrated_cuda_free(device) if windows_cuda else self.host_memory_available()
             detail = f"{free / MB:.2f}MB of {resource} is free, with {held}"
         except Exception:
             detail = f"{resource} could not be sampled, with {held}"
@@ -289,12 +294,13 @@ class MemoryManager:
     def _cuda_driver_free(self) -> int:
         device = self._cache.execution_device
         if device_is_integrated_cuda(device):
-            return self._integrated_cuda_free(device)
+            return self.integrated_cuda_free(device)
         free, _ = TorchDevice.cuda_mem_get_info(device)
         return free
 
     @staticmethod
-    def _integrated_cuda_free(device: torch.device) -> int:
+    def integrated_cuda_free(device: torch.device) -> int:
+        """Live shared-pool headroom after accounting for pending page locks."""
         return TorchDevice.integrated_cuda_memory_free(
             device, after_pending_pins=weight_streaming.PINNED_STORAGES.host_memory_available
         )
@@ -423,7 +429,7 @@ class MemoryManager:
         device = self._cache.execution_device
         live = 0 if device_has_dedicated_vram(device) else self._get_vram_in_use()
         if device_is_integrated_cuda(device):
-            available = self._integrated_cuda_free(device) + self._get_reclaimable_allocator_bytes()
+            available = self.integrated_cuda_free(device) + self._get_reclaimable_allocator_bytes()
         else:
             available = TorchDevice.memory_available_to_process(device) - live
         if self._max_vram_cache_size_gb is not None:
@@ -604,11 +610,14 @@ class MemoryManager:
         return cached_model.total_bytes() > 0 and isinstance(cached_model.model, torch.nn.Module)
 
     @staticmethod
-    def reclaim_unused_memory(*, collect_cycles: bool = True) -> None:
-        """Release unused allocator blocks, collecting unreachable tensors after eviction."""
+    def reclaim_unused_memory(*, collect_cycles: bool = True, force: bool = False) -> None:
+        """Release unused allocator blocks. Only force recovery when it must wait for busy peers."""
         if collect_cycles:
             gc.collect()
-        TorchDevice.empty_cache()
+        if force:
+            TorchDevice.empty_cache(force=True)
+        else:
+            TorchDevice.empty_cache()
 
     def shared_budget_satisfied(self) -> bool:
         budget = self._cache._ram_budget
@@ -673,6 +682,24 @@ class MemoryManager:
             return
         cache_bytes, host_bytes = estimate(include_host)
         self.admit_construction(cache_bytes, host_bytes_needed=host_bytes)
+
+    @contextmanager
+    def temporary_host_allocation(self, estimate: Callable[[], int]) -> Iterator[None]:
+        """Admit a transient allocation against shared host RAM without charging the cache.
+
+        Serialize the allocation with cold loads only on a shared pool, so a second load sees
+        the result in its headroom sample. Release the writer before using the new object.
+        """
+        if not self.host_admission_applies():
+            yield
+            return
+
+        from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+
+        peak = estimate()
+        with MODEL_LOAD_LOCK.write_lock():
+            self.admit_construction(0, host_bytes_needed=peak)
+            yield
 
     def admit_construction(self, cache_bytes: int, *, host_bytes_needed: int | None = None) -> None:
         """Check a construction phase immediately before it allocates.
@@ -1062,15 +1089,17 @@ class MemoryManager:
         )
         return released_free
 
-    def _has_offloadable_vram(self) -> bool:
+    def _has_offloadable_vram(self, protected: CacheRecord | None = None) -> bool:
         """Whether an offload or integrated whole-entry drop can release device memory."""
         cache = self._cache
         if any(
-            not entry.is_locked and entry.cached_model.cur_vram_bytes() > 0 for entry in cache._cached_models.values()
+            entry is not protected and not entry.is_locked and entry.cached_model.cur_vram_bytes() > 0
+            for entry in cache._cached_models.values()
         ):
             return True
         return device_is_integrated_cuda(cache.execution_device) and any(
-            not entry.is_locked
+            entry is not protected
+            and not entry.is_locked
             and not entry.in_first_use_window
             and not entry.live_handles
             and isinstance(entry.cached_model, CachedModelWithPartialLoad)
@@ -1135,10 +1164,11 @@ class MemoryManager:
         honor_cap: bool = True,
         host_scratch: int = 0,
         max_allocated_bytes: int | None = None,
+        protected: CacheRecord | None = None,
     ) -> int:
         """Best-effort offload of unlocked models from the execution_device until room is available or all eligible
         entries have been attempted. Host-memory admission refusal may leave an entry resident; unexpected transfer
-        failures propagate. Locked models are never offloaded.
+        failures propagate. Locked models and the record a full-residency check protects are never offloaded.
 
         `all_or_nothing`: the caller can use the room only if the whole request is met (a model that loads in full,
         an out-of-cache load). Idle entries are then dropped only if dropping them can meet it:
@@ -1265,7 +1295,7 @@ class MemoryManager:
                 and TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED
                 and unused_in_pool >= short
                 and ledger.peer_trim_left
-                and self._has_offloadable_vram()
+                and self._has_offloadable_vram(protected)
             ):
                 # A busy peer deferred it. With weights to offload, the request would free them and then spend its
                 # trim past the peer on them, and that trim would return these unused bytes too: spend it here
@@ -1329,7 +1359,7 @@ class MemoryManager:
                         vram_bytes_shortfall = shortfall()
                         if vram_bytes_shortfall <= 0:
                             return True
-                        if cache_entry.is_locked or cache_entry.in_first_use_window:
+                        if cache_entry is protected or cache_entry.is_locked or cache_entry.in_first_use_window:
                             # TODO(ryand): In the future, we may want to partially unload locked models, but this requires
                             # careful handling of model patches (e.g. LoRA).
                             continue
@@ -1377,7 +1407,7 @@ class MemoryManager:
                         vram_bytes_shortfall = shortfall()
                         if vram_bytes_shortfall <= 0:
                             return True
-                        if cache_entry.is_locked or cache_entry.in_first_use_window:
+                        if cache_entry is protected or cache_entry.is_locked or cache_entry.in_first_use_window:
                             # TODO(ryand): In the future, we may want to partially unload locked models, but this requires
                             # careful handling of model patches (e.g. LoRA).
                             continue
@@ -1392,7 +1422,10 @@ class MemoryManager:
                                 eligible_keys = [
                                     entry.key
                                     for entry in cache._cached_models.values()
-                                    if not entry.is_locked and not entry.in_first_use_window and not entry.live_handles
+                                    if entry is not protected
+                                    and not entry.is_locked
+                                    and not entry.in_first_use_window
+                                    and not entry.live_handles
                                 ]
                                 pool_ceiling_is_sound = all(
                                     self._has_sound_host_eviction_ceiling(cache._cached_models[eligible_key])
@@ -1460,7 +1493,7 @@ class MemoryManager:
                 vram_bytes_shortfall = shortfall()
                 if vram_bytes_shortfall <= 0:
                     break
-                if cache_entry.is_locked:
+                if cache_entry is protected or cache_entry.is_locked:
                     # TODO(ryand): In the future, we may want to partially unload locked models, but this requires
                     # careful handling of model patches (e.g. LoRA).
                     continue
@@ -1551,8 +1584,18 @@ class MemoryManager:
         cache._logger.debug("Trimmed the allocator pool past a busy peer device for the offloaded weights.")
         return True
 
-    def make_room_in_vram(self, vram_bytes_needed: int, working_mem_bytes: int | None = None) -> int:
-        """Free physical capacity for an out-of-cache allocation and report only measured room."""
+    def prepare_full_residency(self, entry: CacheRecord, working_mem_bytes: int) -> bool:
+        """Try to make physical room for all the missing weights of an optional model."""
+        model = entry.cached_model
+        missing = model.total_bytes() - model.cur_vram_bytes()
+        # A partially resident model cannot fund the rest of its own load by
+        # offloading the very weights we just counted as resident.
+        return missing <= 0 or self.make_room_in_vram(missing, working_mem_bytes, protected=entry) >= missing
+
+    def make_room_in_vram(
+        self, vram_bytes_needed: int, working_mem_bytes: int | None = None, *, protected: CacheRecord | None = None
+    ) -> int:
+        """Free physical capacity for a full load and report only measured room."""
         if self._cache.execution_device.type == "cpu":
             return 0
 
@@ -1561,6 +1604,7 @@ class MemoryManager:
             working_mem_bytes=working_mem_bytes,
             all_or_nothing=True,
             honor_cap=False,
+            protected=protected,
         )
         return self._get_physical_vram_available(working_mem_bytes)
 
@@ -2097,7 +2141,7 @@ class MemoryManager:
             return None
         integrated = device_is_integrated_cuda(device)
         if integrated:
-            capacity = model.cur_vram_bytes() + self._integrated_cuda_free(device)
+            capacity = model.cur_vram_bytes() + self.integrated_cuda_free(device)
         else:
             _, total = TorchDevice.cuda_mem_get_info(device)
             capacity = total - companion_bytes

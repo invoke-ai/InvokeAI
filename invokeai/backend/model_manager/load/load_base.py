@@ -4,10 +4,10 @@ Base class for model loading in InvokeAI.
 
 import time
 from abc import ABC, abstractmethod
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from logging import Logger
 from pathlib import Path
-from typing import Any, Dict, Generator, Optional, Tuple
+from typing import Any, Callable, Dict, Generator, Optional, Tuple
 from weakref import finalize
 
 import torch
@@ -351,6 +351,10 @@ class LoadedModelWithoutConfig:
         """Return the model without locking it."""
         return self._cache_record.cached_model.model
 
+    def temporary_host_allocation(self, estimate: Callable[[], int]) -> AbstractContextManager[None]:
+        """Use this model's cache to admit a request-local allocation, such as a tokenizer copy."""
+        return self._cache.memory_manager.temporary_host_allocation(estimate)
+
     @contextmanager
     def model_in_ram(self) -> Generator[AnyModel, None, None]:
         """Pin the model's cache record in RAM without moving the model to its execution device."""
@@ -424,6 +428,26 @@ class LoadedModelWithoutConfig:
         if freed:
             self._pin_streamed_weights_of_a_trimmed_lock(freed)
         return freed
+
+    def working_memory_with_extra(self, extra_bytes: int, *, working_mem_bytes: int | None = None) -> int:
+        """Reserve additional live allocations above the working-memory floor for this model."""
+        return self._cache.memory_manager.working_memory_with_extra(extra_bytes, working_mem_bytes=working_mem_bytes)
+
+    def prepare_full_residency(self, working_mem_bytes: int) -> bool:
+        """Make room for an optional full load before locking it.
+
+        This measures physical room. Check `is_fully_resident` inside the subsequent
+        `model_on_device` block, since capacity can change and the cache cap still applies.
+        """
+        if self.compute_device.type == "cpu":
+            return True
+        with MODEL_LOAD_LOCK.read_lock():
+            return self._cache.prepare_full_residency(self._cache_record, working_mem_bytes)
+
+    @property
+    def is_fully_resident(self) -> bool:
+        """Whether the model can run without fetching weights from a different device."""
+        return self.compute_device.type == "cpu" or self.resident_weight_bytes >= self.weight_bytes
 
     def residency_target(self, preferred_bytes: int) -> int | None:
         """Return the preferred weight limit when applicable to this model's compute device."""
@@ -503,9 +527,13 @@ class LoadedModel(LoadedModelWithoutConfig):
         cache_record: CacheRecord,
         cache: ModelCache,
         first_use_claim: Optional[FirstUseClaim] = None,
+        *,
+        model_path: Path | None = None,
     ):
         super().__init__(cache_record=cache_record, cache=cache, first_use_claim=first_use_claim)
         self.config = config
+        # On a cache hit config.path can still be relative to the loader's models directory.
+        self.model_path = model_path
 
 
 class StaleModelConfigError(RuntimeError):

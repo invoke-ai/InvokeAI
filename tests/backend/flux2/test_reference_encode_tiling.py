@@ -16,6 +16,8 @@ from PIL import Image
 
 import invokeai.backend.flux2.ref_image_extension as ref_image_extension
 from invokeai.backend.flux2.ref_image_extension import REF_ENCODE_TILE_SIZE, encode_reference_image
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate, WorkingMemoryTerm
 
 # Larger than one 512 px tile, so the tiled and untiled encodes differ.
@@ -50,7 +52,7 @@ def image() -> Image.Image:
 
 @pytest.fixture(autouse=True)
 def _cpu(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ref_image_extension.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
 
 
 def _direct_encode(vae: AutoencoderKLFlux2, image: Image.Image, tiled: bool) -> torch.Tensor:
@@ -114,7 +116,7 @@ def test_conditional_reference_encode_uses_the_cpu_vae_in_an_accelerator_session
     attention_probe = Mock(wraps=ref_image_extension.flux2_vae_attention_materializes)
     monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", attention_probe)
     monkeypatch.setattr(vae, "encode", encode)
-    monkeypatch.setattr(ref_image_extension.TorchDevice, "choose_torch_device", lambda: torch.device("meta"))
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("meta"))
 
     latents = _encode(vae, Image.new("RGB", (32, 32)), tiling="if_attention_materializes")
 
@@ -132,18 +134,24 @@ def test_tiled_reference_encode_prices_working_memory_on_the_cpu_vae(vae, monkey
         return real_estimate(**kwargs)
 
     monkeypatch.setattr(ref_image_extension, "estimate_vae_working_memory_flux2", estimate)
-    monkeypatch.setattr(ref_image_extension.TorchDevice, "choose_torch_device", lambda: torch.device("meta"))
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("meta"))
 
     _encode(vae, Image.new("RGB", (32, 32)))
 
 
 @pytest.mark.parametrize(
-    ("total_gb", "estimate_gb", "expected"),
-    [(24, 9.2, None), (8, 9.2, REF_ENCODE_TILE_SIZE), (8, 2.3, None)],
-    ids=["4mp-on-24gb", "4mp-on-8gb", "1mp-on-8gb"],
+    ("backend", "total_gb", "estimate_gb", "expected"),
+    [
+        ("cuda", 24, 9.2, None),
+        ("cuda", 8, 9.2, REF_ENCODE_TILE_SIZE),
+        ("cuda", 8, 2.3, None),
+        ("xpu", 8, 4.0, None),
+        ("xpu", 8, 4.1, REF_ENCODE_TILE_SIZE),
+    ],
+    ids=["4mp-on-24gb", "4mp-on-8gb", "1mp-on-8gb", "shared-xpu-at-half", "shared-xpu-over-half"],
 )
 def test_an_untiled_encode_is_taken_only_where_it_fits_the_card(
-    vae, monkeypatch: pytest.MonkeyPatch, total_gb: int, estimate_gb: float, expected: int | None
+    vae, monkeypatch: pytest.MonkeyPatch, backend: str, total_gb: int, estimate_gb: float, expected: int | None
 ) -> None:
     """Fused attention keeps an untiled encode linear in area, but a 4 MP one still outgrows an 8 GB card."""
     monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
@@ -155,21 +163,22 @@ def test_an_untiled_encode_is_taken_only_where_it_fits_the_card(
         source="test",
     )
     monkeypatch.setattr(ref_image_extension, "estimate_vae_working_memory_flux2", lambda **_: estimate)
+    monkeypatch.setattr("invokeai.backend.util.devices.xpu_device_is_integrated", lambda _: True)
     monkeypatch.setattr(
-        ref_image_extension.torch.cuda,
+        getattr(torch, backend),
         "get_device_properties",
-        lambda device: type("Props", (), {"total_memory": total_gb * 2**30})(),
+        lambda device: type("Props", (), {"total_memory": total_gb * 2**30, "is_integrated": False})(),
     )
     pixels = torch.zeros(1, 3, 64, 64)
 
     assert (
         ref_image_extension.reference_encode_tile_size(
-            pixels, vae, torch.device("cuda"), tiling="if_attention_materializes"
+            pixels, vae, torch.device(backend, 1), tiling="if_attention_materializes"
         )
         == expected
     )
     assert (
-        ref_image_extension.reference_encode_tile_size(pixels, vae, torch.device("cuda"), tiling="always")
+        ref_image_extension.reference_encode_tile_size(pixels, vae, torch.device(backend, 1), tiling="always")
         == REF_ENCODE_TILE_SIZE
     )
 
@@ -177,14 +186,11 @@ def test_an_untiled_encode_is_taken_only_where_it_fits_the_card(
 def test_an_integrated_cuda_encode_uses_current_host_headroom(vae, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
-    monkeypatch.setattr(ref_image_extension, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(MemoryManager, "integrated_cuda_free", lambda _: 8 * 2**30)
     monkeypatch.setattr(
-        ref_image_extension.TorchDevice, "integrated_cuda_memory_free", classmethod(lambda _cls, _device: 8 * 2**30)
-    )
-    monkeypatch.setattr(
-        ref_image_extension.torch.cuda,
+        torch.cuda,
         "get_device_properties",
-        lambda _device: type("Props", (), {"total_memory": 24 * 2**30})(),
+        lambda _: type("Props", (), {"total_memory": 24 * 2**30, "is_integrated": True})(),
     )
     estimate = WorkingMemoryEstimate(
         estimator="vae.flux2",
@@ -199,7 +205,7 @@ def test_an_integrated_cuda_encode_uses_current_host_headroom(vae, monkeypatch: 
     pixels = torch.zeros(1, 3, 64, 64)
     assert (
         ref_image_extension.reference_encode_tile_size(
-            pixels, vae, torch.device("cuda"), tiling="if_attention_materializes"
+            pixels, vae, torch.device("cuda:1"), tiling="if_attention_materializes"
         )
         == REF_ENCODE_TILE_SIZE
     )

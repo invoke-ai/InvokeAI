@@ -44,6 +44,7 @@ from invokeai.backend.quantization.dequantizing_linear import peak_dequant_trans
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
 from invokeai.backend.util import attention
 from invokeai.backend.util.attention import SDPA_MATH_BYTES_PER_SCORE_ELEMENT, sdpa_score_matrix_bytes
+from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory import spec as spec_module
 from invokeai.backend.working_memory.coefficients import resolve_coefficients, shipped_coefficients, shipped_data
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate, WorkingMemoryTerm
@@ -484,7 +485,7 @@ class TestNodeReservation:
         transformer_info.model = transformer
 
         control = None
-        control_info = MagicMock()
+        control_info = MagicMock(compute_device=DEVICE)
         order: list[str] = []
         if control_blocks is None:
             transformer_info.model_on_device = MagicMock(side_effect=_StopBeforeLoad)
@@ -642,6 +643,13 @@ class TestNodeReservation:
         assert (run.estimate["control_blocks"], run.estimate["has_attention_mask"]) == (15, False)
         assert run.reserved is ESTIMATE
         assert run.control_reserved == ESTIMATE.reservation_bytes
+
+    def test_control_preserves_calibration_headroom_without_opening_a_second_window(self):
+        with probe.calibration_scope(run_id="test", queue_item_id=1, node_id="test", node_type="z_image_denoise"):
+            run = self._run(control_blocks=15)
+
+        assert run.reserved is ESTIMATE
+        assert run.control_reserved == probe.calibration_reservation(ESTIMATE.reservation_bytes)
 
     def test_the_control_image_is_encoded_before_the_transformer_is_locked(self):
         """So the VAE does not have to fit beside a transformer the cache can no longer offload. The encode takes the

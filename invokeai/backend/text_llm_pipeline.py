@@ -3,6 +3,7 @@ import math
 import queue
 import threading
 import time
+import traceback
 from typing import TYPE_CHECKING, Any, Callable
 
 import torch
@@ -11,6 +12,7 @@ from transformers import PreTrainedModel, PreTrainedTokenizerBase, ProcessorMixi
 from transformers.generation.logits_process import LogitsProcessor
 
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.util.ram import model_load_oom_boundary
 
 if TYPE_CHECKING:
     from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
@@ -338,13 +340,42 @@ def load_text_llm_tokenizer_and_processor(
         load: Loads a submodel of the TextLLM, e.g. ``lambda submodel: context.models.load(model, submodel)``.
         with_processor: Whether the request conditions on an image, which needs the processor.
     """
+    component = SubModelType.Processor if with_processor else SubModelType.Tokenizer
+    info = load(component)
+    config = getattr(info, "config", None)
+    name = config.name if config is not None else f"TextLLM {component.value}"
+    with model_load_oom_boundary(name):
+        try:
+            return _copy_text_llm_component(info, with_processor=with_processor)
+        except BaseException as exc:
+            # The queue can retain this error. Drop the handle here and clear the source
+            # and partially copied objects from the completed frames before translating OOMs.
+            del info
+            traceback.clear_frames(exc.__traceback__)
+            raise
+
+
+def _copy_text_llm_component(
+    info: "LoadedModelWithoutConfig", *, with_processor: bool
+) -> tuple[PreTrainedTokenizerBase, ProcessorMixin | None]:
+    def copy_peak() -> int:
+        from invokeai.backend.model_manager.load.load_base import LoadedModel
+        from invokeai.backend.model_manager.load.model_loaders.text_llm import text_llm_tokenizer_sizing
+
+        config, path = (info.config, info.model_path) if isinstance(info, LoadedModel) else (None, None)
+        _, peak = text_llm_tokenizer_sizing(config, path).estimates(include_host=True)
+        assert peak is not None
+        return peak
+
+    with info.model_in_ram() as original, info.temporary_host_allocation(copy_peak):
+        private = copy.deepcopy(original)
     if with_processor:
-        processor = copy.deepcopy(load(SubModelType.Processor).model)
+        processor = private
         tokenizer = getattr(processor, "tokenizer", None)
         if not isinstance(processor, ProcessorMixin) or not isinstance(tokenizer, PreTrainedTokenizerBase):
             raise TypeError(f"Expected a processor with a tokenizer for this TextLLM, got {type(processor).__name__}.")
         return tokenizer, processor
-    tokenizer = copy.deepcopy(load(SubModelType.Tokenizer).model)
+    tokenizer = private
     if not isinstance(tokenizer, PreTrainedTokenizerBase):
         raise TypeError(f"Expected a tokenizer for this TextLLM, got {type(tokenizer).__name__}.")
     return tokenizer, None
