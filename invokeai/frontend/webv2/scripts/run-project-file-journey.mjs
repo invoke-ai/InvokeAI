@@ -318,7 +318,10 @@ const runRoundTrip = async ({ backend, browser, contexts, errors, tempDirectory 
 
   await exportPage.getByRole('button', { exact: true, name: 'Board actions for Inbox' }).click();
   await exportPage.getByRole('menuitem', { exact: true, name: 'Export project (.invk)' }).waitFor();
-  await exportPage.getByRole('menuitem', { name: /^Download (board|images)$/ }).waitFor();
+  await exportPage
+    .getByRole('menuitem', { name: /^Download / })
+    .and(exportPage.locator('[data-value="download-board"]'))
+    .waitFor();
   await exportPage.keyboard.press('Escape');
 
   const downloadPromise = exportPage.waitForEvent('download');
@@ -1279,17 +1282,21 @@ export const executeProjectFileJourney = async ({
         controller.abort(new Error('Project-file journey teardown started.'));
       }
 
-      const resourceCleanups = [
-        ...[...contexts].map((context, index) =>
+      // Closing the browser concurrently can drop a context while Playwright is still disposing it.
+      await Promise.all(
+        [...contexts].map((context, index) =>
           attemptCleanup(`browser context ${String(index + 1)}`, () => context.close())
-        ),
+        )
+      );
+      contexts.clear();
+
+      const resourceCleanups = [
         ...(browser === null ? [] : [attemptCleanup('browser', () => browser.close())]),
         ...(preview === null ? [] : [attemptCleanup('Vite preview', stopPreview)]),
         ...(backend === null ? [] : [attemptCleanup('mock backend', () => backend.close())]),
       ];
 
       await Promise.all(resourceCleanups);
-      contexts.clear();
 
       const pending = [...pendingOperations];
       if (pending.length > 0) {

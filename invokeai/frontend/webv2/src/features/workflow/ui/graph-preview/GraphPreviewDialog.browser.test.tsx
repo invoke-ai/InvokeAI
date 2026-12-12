@@ -18,6 +18,7 @@ import {
 } from '@features/workflow/ui/library/useWorkflowPublication';
 import { WorkflowGraphPreviewProvider, WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
 import { createProjectGraph } from '@features/workflow/utility';
+import { settleAnimations } from '@platform/browser/settleAnimations.testing';
 import { system } from '@theme/system';
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -459,12 +460,10 @@ describe('GraphPreviewDialog', () => {
   const nodeCard = () => stage()?.querySelector<HTMLElement>('[data-preview-node-card]') ?? null;
   const press = (key: string) => act(() => userEvent.keyboard(key));
 
-  const waitForGraph = () =>
-    act(async () => {
-      await vi.waitFor(() => expect(stage()?.querySelector('.react-flow__node')).not.toBeNull());
-    });
+  const waitForGraph = () => expect.poll(() => drawnNodeIds().length).toBeGreaterThan(0);
 
   const openCard = async (nodeId: string) => {
+    await settleAnimations(stage()!.closest('[role="dialog"]')!);
     await act(() => userEvent.click(previewNode(nodeId)!));
     await vi.waitFor(() => expect(nodeCard()?.dataset.previewNodeCard).toBe(nodeId), { timeout: 5000 });
   };
@@ -482,11 +481,7 @@ describe('GraphPreviewDialog', () => {
 
   const openMoreMenu = async () => {
     await act(() => document.querySelector<HTMLButtonElement>('[data-preview-more]')?.click());
-    await act(async () => {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 40);
-      });
-    });
+    await expect.poll(() => document.querySelector('[role="menu"][data-state="open"]')).not.toBeNull();
   };
 
   const findMenuItemWithText = (text: string) =>
@@ -624,7 +619,11 @@ describe('GraphPreviewDialog', () => {
 
   it('shows the compiled backend graph in the Graph view, serialized only once that view shows', async () => {
     const backendGraph = FIXTURE_GRAPH.backendGraph as Record<string, unknown>;
-    const toJSON = vi.fn(() => backendGraph);
+    const serialized = deferred<void>();
+    const toJSON = vi.fn(() => {
+      serialized.resolve();
+      return backendGraph;
+    });
 
     await renderDialog(withGraph({ ...FIXTURE_GRAPH, backendGraph: { toJSON } }));
     await waitForGraph();
@@ -633,11 +632,10 @@ describe('GraphPreviewDialog', () => {
 
     await selectTab('graph');
 
-    await vi.waitFor(() =>
-      expect(stage()?.querySelector('[data-preview-json] code')?.textContent).toBe(
-        JSON.stringify(backendGraph, null, 2)
-      )
-    );
+    await serialized.promise;
+    await expect
+      .poll(() => stage()?.querySelector('[data-preview-json] code')?.textContent)
+      .toBe(JSON.stringify(backendGraph, null, 2));
   });
 
   it('shows why a compiled source cannot compile, in the Nodes and Graph views alike', async () => {

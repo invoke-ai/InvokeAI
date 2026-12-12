@@ -3,7 +3,7 @@ import type { HotkeyDefinition } from '@workbench/hotkeys/types';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { isModalPresent } from '@platform/ui/modalPresence';
 import { OPEN_COMMAND_PALETTE_HOTKEY, OPEN_SETTINGS_HOTKEY } from '@workbench/hotkeys/catalog';
-import { acceptsHotkeyPress, MOD_KEY_LABEL, toTinykeysBinding } from '@workbench/hotkeys/keys';
+import { MOD_KEY_LABEL, toTinykeysBindings } from '@workbench/hotkeys/keys';
 import { applyCustomHotkeys } from '@workbench/hotkeys/resolve';
 import { useWorkbenchPreferences, useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { lazy, Suspense, useEffect, useEffectEvent } from 'react';
@@ -19,11 +19,7 @@ const useLaunchpadHotkey = (definition: HotkeyDefinition, onPress: () => void): 
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
   const { keys } = applyCustomHotkeys(definition, customHotkeys);
 
-  const handlePress = useEffectEvent((event: KeyboardEvent, key: string) => {
-    // The same checks as the editor's hotkey runtime, so a binding fires alike on both routes.
-    if (!acceptsHotkeyPress(event, key)) {
-      return;
-    }
+  const handlePress = useEffectEvent((event: KeyboardEvent) => {
     // Claimed even under a dialog, where the command waits: the browser's own meaning (its settings tab) never applies.
     event.preventDefault();
     if (definition.allowInModal || !isModalPresent(event)) {
@@ -36,9 +32,8 @@ const useLaunchpadHotkey = (definition: HotkeyDefinition, onPress: () => void): 
       return;
     }
 
-    const bindings = Object.fromEntries(
-      keys.map((key) => [toTinykeysBinding(key), (event: KeyboardEvent): void => handlePress(event, key)])
-    );
+    // The same matching as the editor's hotkey runtime, so a binding fires alike on both routes.
+    const bindings = toTinykeysBindings(keys, handlePress);
 
     return tinykeys(window, bindings, { ignore: () => false });
   }, [keys]);

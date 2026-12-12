@@ -1,4 +1,5 @@
 import { ChakraProvider } from '@chakra-ui/react';
+import { settleAnimations } from '@platform/browser/settleAnimations.testing';
 import { AppToaster, configureConfirmationToasts, createActionToast, toaster } from '@platform/ui/toaster';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -41,7 +42,7 @@ const toastNamed = (title: string): HTMLElement | null =>
 /** A toast slides in from past the edge: a pointer put on it earlier is left outside once it settles. */
 const settled = async (toast: HTMLElement) => {
   await expect.poll(() => toast.hasAttribute('data-mounted')).toBe(true);
-  await Promise.all(toast.getAnimations().map((animation) => animation.finished));
+  await settleAnimations(toast);
 };
 
 const isGone = (title: string) => toastNamed(title)?.getAttribute('data-state') !== 'open';
@@ -134,7 +135,7 @@ describe('AppToaster', () => {
 
     await expect.poll(() => oldest.hasAttribute('data-stack')).toBe(true);
     expect(document.activeElement).toBe(close);
-    expect(getComputedStyle(oldest).opacity).toBe('1');
+    await expect.poll(() => getComputedStyle(oldest).opacity).toBe('1');
     expect(getComputedStyle(oldest).overflowY).toBe('visible');
     expect(getComputedStyle(close.parentElement!).opacity).toBe('1');
 
@@ -182,6 +183,7 @@ describe('AppToaster', () => {
     await expect.poll(() => back.hasAttribute('data-stack')).toBe(true);
     expect(getComputedStyle(back).overflowY).toBe('visible');
 
+    await settleAnimations(back);
     await act(() => userEvent.click(retry));
 
     expect(onRetry).toHaveBeenCalledOnce();

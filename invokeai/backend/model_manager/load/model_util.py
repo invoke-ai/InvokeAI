@@ -2,7 +2,11 @@
 
 import json
 import logging
+import os
 import stat
+from collections.abc import Iterator
+from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Optional
 
@@ -22,14 +26,17 @@ from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.spandrel_image_to_image_model import SpandrelImageToImageModel
 from invokeai.backend.textual_inversion import TextualInversionModelRaw
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+from invokeai.backend.util.ram import reraise_allocation_failure
 
 # Cold construction peaks above baseline: Qwen3 119 MiB, Qwen3.5 213 MiB, Gemma-3 307 MiB.
 # Allowance excludes on-disk tokenizer/processor files, which are charged separately.
 TOKENIZER_RUNTIME_OVERHEAD_BYTES = 130 * 2**20
 QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 220 * 2**20
 GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 330 * 2**20
+# DeepBeepMeep/LTX-2 1798f80b: cold Gemma4 parser peak 437.62 MiB over baseline,
+# including 30.70 MiB of files. Generic TextLLM parses the same assets at 436.79 MiB.
+GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 450 * 2**20
 _TOKENIZER_FILENAMES = {
-    "tokenizer.json",
     "tokenizer.json.gz",
     "tokenizer.model",
     "spiece.model",
@@ -259,6 +266,17 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     return 0  # scheduler/feature_extractor/tokenizer - models without loading to gpu
 
 
+def iter_tokenizer_assets(directory: Path, pattern: str) -> Iterator[Path]:
+    """Probe an optional directory without letting Path.glob suppress ENOMEM."""
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if fnmatch(entry.name, pattern):
+                    yield Path(entry.path)
+    except OSError as e:
+        reraise_allocation_failure(e)
+
+
 def calc_tokenizer_size_by_fs(
     model_path: Path,
     subfolder: Optional[str] = None,
@@ -277,16 +295,34 @@ def calc_tokenizer_size_by_fs(
             for file in path.iterdir()
             if file.name in _TOKENIZER_FILENAMES or (file.name.startswith("tokenizer.") and file.name.endswith(".json"))
         ]
-        files.extend((path / "additional_chat_templates").glob("*.jinja"))
-    except OSError:
+    except OSError as e:
+        reraise_allocation_failure(e)
         return runtime_overhead_bytes
+    files.extend(iter_tokenizer_assets(path / "additional_chat_templates", "*.jinja"))
     size = runtime_overhead_bytes
     for file in files:
         try:
             info = file.stat()
             if stat.S_ISREG(info.st_mode):
                 size += info.st_size
-        except OSError:
+        except OSError as e:
+            reraise_allocation_failure(e)
             # Missing/stale files are the parser's concern, not an admission failure.
             continue
     return size
+
+
+@dataclass(frozen=True)
+class TokenizerSizing:
+    """Directory assets and the family's extra host bytes for cold construction.
+
+    No directory means no file bytes (a warm shared tokenizer, or an embedded vocabulary
+    with a host-only allowance). An empty or missing directory still incurs its allowance.
+    """
+
+    directory: Path | None
+    cold_overhead_bytes: int
+
+    def estimates(self, *, include_host: bool) -> tuple[int, int | None]:
+        size_fs = calc_tokenizer_size_by_fs(self.directory) if self.directory is not None else 0
+        return size_fs, size_fs + self.cold_overhead_bytes if include_host else None
