@@ -675,6 +675,7 @@ describe('WorkflowEditorView paste', () => {
   const chooseMenuItem = async (value: string) => {
     const item = await vi.waitFor(() => {
       const element = document.querySelector<HTMLElement>(`[role="menuitem"][data-value="${value}"]`);
+      expect(element).not.toBeNull();
       expect(element?.getAttribute('aria-disabled')).not.toBe('true');
       return element!;
     });
@@ -880,9 +881,7 @@ describe('WorkflowEditorView edges and minimap', () => {
       [...host.querySelectorAll('.react-flow__edge')].map((element) => element.getAttribute('data-id'));
     await expect.poll(drawn).toEqual(['e1']);
     const selectMergedEdge = async () => {
-      await act(() =>
-        userEvent.click(edgeElement('e1')!.querySelector('.react-flow__edge-interaction')!, { force: true })
-      );
+      await act(() => userEvent.click(edgeElement('e1')!.querySelector('.react-flow__edge-interaction')!));
       await expect.poll(() => edgeElement('e1')!.classList.contains('selected')).toBe(true);
     };
 
@@ -894,6 +893,8 @@ describe('WorkflowEditorView edges and minimap', () => {
     await act(() => commandHandlers.get('workflows.deleteSelection')!());
     expect(adapter.commands.editGraph).toHaveBeenCalledWith({ edgeIds: ['e1', 'e2'], type: 'removeEdges' });
     vi.mocked(adapter.commands.editGraph).mockClear();
+    // Clicking the merged line again must leave every underlying edge selected.
+    await selectMergedEdge();
     await act(() => userEvent.keyboard('{Delete}'));
     expect(adapter.commands.editGraph).toHaveBeenCalledWith({ edgeIds: ['e1', 'e2'], type: 'removeEdges' });
 
@@ -903,25 +904,6 @@ describe('WorkflowEditorView edges and minimap', () => {
     await act(() => project.setGraph(graph));
     await expect.poll(drawn).toEqual(['e1']);
     expect(host.querySelector('[data-collapsed-edge-count]')?.getAttribute('data-collapsed-edge-count')).toBe('2');
-  });
-
-  it('keeps a merged line selected when it is clicked again, so Delete still removes every edge it stands for', async () => {
-    const graph = {
-      ...createProjectGraph('collapsed-reclick'),
-      edges: [edge('e1', 'a', 'b'), edge('e2', 'a', 'b')],
-      nodes: [collapsed(addNode('a', 0, 0)), collapsed(addNode('b', 400, 160))],
-    };
-    const adapter = await renderEditor(root, createProjectStore(graph));
-    await expect.poll(() => edgeElement('e1')).not.toBeNull();
-    const clickMergedLine = () =>
-      act(() => userEvent.click(edgeElement('e1')!.querySelector('.react-flow__edge-interaction')!, { force: true }));
-
-    await clickMergedLine();
-    await clickMergedLine();
-    await expect.poll(() => edgeElement('e1')!.classList.contains('selected')).toBe(true);
-    await act(() => userEvent.keyboard('{Delete}'));
-
-    expect(adapter.commands.editGraph).toHaveBeenCalledWith({ edgeIds: ['e1', 'e2'], type: 'removeEdges' });
   });
 
   it('leaves a merged line’s edges agreeing after a box selection, so deleting takes all or none of them', async () => {

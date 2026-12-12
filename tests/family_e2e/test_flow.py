@@ -170,12 +170,30 @@ def setup(tmp_path: Path) -> tuple[Path, Path]:
     return manifest_path, data_dir
 
 
+def crash_during_first_measure(monkeypatch: pytest.MonkeyPatch, manifest: Path, run_dir: Path) -> None:
+    """Crash after the enqueue response and before the first poll, including the Windows launcher's exit."""
+    marker = manifest.parent / "code" / "crash-at-enqueue"
+    marker.write_text("2")
+    wait_for_item = runner.wait_for_item
+
+    def wait_after_crash(client, recorder, mark, item_id, timeout, tick):
+        if item_id == 2 and marker.exists():
+            launcher = runner.read_heartbeat(run_dir)["server_launcher"]
+            assert runner.is_alive(launcher)
+            marker.unlink()
+            deadline = time.monotonic() + 30
+            while runner.is_alive(launcher):
+                assert time.monotonic() < deadline, "fake server launcher did not exit"
+                time.sleep(0.01)
+        return wait_for_item(client, recorder, mark, item_id, timeout, tick)
+
+    monkeypatch.setattr(runner, "wait_for_item", wait_after_crash)
+
+
 def test_run_survives_a_server_crash_retries_foreign_load_and_resumes(
     setup: tuple[Path, Path], isolated_runner: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     manifest_path, data_dir = setup
-    # The first server dies in its second queue item, the first measure.
-    (manifest_path.parent / "code" / "crash-at-enqueue").write_text("2")
     gpu = FakeGpu()
     monkeypatch.setattr(client.InvokeClient, "enqueue", gpu.watch_enqueue(client.InvokeClient.enqueue))
     requests: list[dict] = []
@@ -186,6 +204,7 @@ def test_run_survives_a_server_crash_retries_foreign_load_and_resumes(
         return {"version": 1, "cases": [{"id": request["cases"][0]["id"], "batch": batch, "components": {}}]}
 
     run_dir = runner.new_run(manifest_path, [], [])
+    crash_during_first_measure(monkeypatch, manifest_path, run_dir)
     assert runner.run(run_dir, gpu_factory=lambda _: gpu.gpu(), export=export) == 0
 
     case = requests[0]["cases"][0]

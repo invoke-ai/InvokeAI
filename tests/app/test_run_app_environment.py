@@ -1,9 +1,15 @@
 """The console-script entry module: the process-wide environment defaults it pins before any heavy import, and the
 server's runtime, the startup steps that decide kernels and allocation, which the calibration scripts apply too."""
 
+import asyncio
 import importlib
 import logging
 import os
+import sys
+import threading
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -100,31 +106,36 @@ def test_the_server_runtime_applies_its_steps_in_the_servers_order(
     ]
 
 
-class _Started(Exception):
-    """Ends a server start once it is as far as a test needs."""
-
-
-def test_the_server_starts_with_the_runtime_it_gives_the_calibration_scripts(
-    runtime_steps: list[tuple], monkeypatch: pytest.MonkeyPatch
-):
-    import invokeai.app.run_app as run_app
+@pytest.fixture
+def server_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, runtime_steps: list[tuple]) -> InvokeAIAppConfig:
     from invokeai.app.services.config import config_default
     from invokeai.app.util import startup_utils
     from invokeai.backend.util.devices import TorchDevice
     from invokeai.frontend.cli.arg_parser import InvokeAIArgs
 
-    config = _config(pytorch_cuda_alloc_conf="backend:cudaMallocAsync")
+    config = _config(
+        pytorch_cuda_alloc_conf="backend:cudaMallocAsync", custom_nodes_dir=tmp_path, dev_reload=False, base_url=None
+    )
+    monkeypatch.setattr(InvokeAIArgs, "parse_args", staticmethod(lambda: None))
+    monkeypatch.setattr(config_default, "get_config", lambda: config)
+    monkeypatch.setattr(TorchDevice, "get_generation_devices_summary", classmethod(lambda cls, devices: "a GPU"))
+    monkeypatch.setattr(startup_utils, "find_open_port", lambda port: port)
+    return config
+
+
+class _Started(Exception):
+    """Ends a server start once it is as far as a test needs."""
+
+
+def test_the_server_starts_with_the_runtime_it_gives_the_calibration_scripts(
+    server_config: InvokeAIAppConfig, runtime_steps: list[tuple], monkeypatch: pytest.MonkeyPatch
+):
+    import invokeai.app.run_app as run_app
+    from invokeai.app.util import startup_utils
 
     def started() -> None:
         raise _Started
 
-    monkeypatch.setattr(InvokeAIArgs, "parse_args", staticmethod(lambda: None))  # pytest's arguments are not the app's
-    monkeypatch.setattr(config_default, "get_config", lambda: config)
-    # The server's own steps between the runtime's two parts, without asking a GPU or the network.
-    monkeypatch.setattr(TorchDevice, "get_generation_devices_summary", classmethod(lambda cls, devices: "a GPU"))
-    monkeypatch.setattr(startup_utils, "find_open_port", lambda port: port)
-    # The startup step after the runtime: the server is as far as this test needs. Should that step move, the app still
-    # does not come up.
     monkeypatch.setattr(startup_utils, "register_mime_types", started)
     monkeypatch.setattr(run_app, "get_app", started)
 
@@ -132,6 +143,44 @@ def test_the_server_starts_with_the_runtime_it_gives_the_calibration_scripts(
         run_app.run_app()
     server = list(runtime_steps)
     runtime_steps.clear()
-    run_app.apply_server_runtime(config, logging.getLogger(__name__))
+    run_app.apply_server_runtime(server_config, logging.getLogger(__name__))
 
     assert server == runtime_steps
+
+
+@pytest.mark.usefixtures("server_config")
+def test_interrupt_stops_services_cancels_tasks_and_joins_the_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+    from fastapi import FastAPI
+
+    import invokeai.app.run_app as run_app
+    from invokeai.app.api.dependencies import ApiDependencies
+    from invokeai.app.util import startup_utils
+    from invokeai.backend.util.logging import InvokeAILogger
+
+    monkeypatch.delenv("INVOKE_KREA2_SDPA_BACKEND", raising=False)
+    monkeypatch.setattr(startup_utils, "register_mime_types", lambda: None)
+    monkeypatch.setattr(startup_utils, "check_cudnn", lambda logger: None)
+    monkeypatch.setattr(startup_utils, "check_cuda_build_compatibility", lambda logger: None)
+    monkeypatch.setattr(uvicorn.Config, "configure_logging", lambda self: None)
+    monkeypatch.setattr(InvokeAILogger, "get_logger", lambda name="test", config=None: logging.Logger(name))
+    stopped = threading.Event()
+    monkeypatch.setattr(ApiDependencies, "shutdown", stopped.set)
+
+    async def serve(self) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(uvicorn.Server, "serve", serve)
+    with closing(asyncio.new_event_loop()) as loop:
+        # Importing api_app would create a second loop and register the real socket handlers.
+        app = SimpleNamespace(app=FastAPI(), loop=loop, SubPathASGIMiddleware=None)
+        monkeypatch.setitem(sys.modules, "invokeai.app.api_app", app)
+        pending = loop.create_task(asyncio.Event().wait())
+        worker = loop.run_until_complete(asyncio.to_thread(threading.current_thread))
+
+        run_app.run_app()
+
+        assert stopped.is_set()
+        assert pending.cancelled()
+        assert not worker.is_alive()
+        assert loop.is_closed()

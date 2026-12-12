@@ -149,7 +149,8 @@ held-edit scenario separately checks where the edit was durably held and that re
 requests, asset failures, live-document mutations and unrelated runtime/console errors remain critical. Queue reader
 cancellations during route re-entry are limited to its actual read interface: status, current, next and item IDs (GET),
 then bounded item hydration (`items_by_ids`, read-only POST). Queue status GET cancellation is also recognized at the
-shared observer because that owner's polling read retires during ordinary in-document switches. Only the concrete project-switch actions in
+shared observer because that owner's polling read retires during ordinary in-document switches. The performance and topbar journeys wait for Compose’s selected Inbox to show its empty upload target before switching away.
+The project name can appear before autosave assigns a board and Gallery finishes loading it. Only the concrete project-switch actions in
 `measureProjectSwitch` retire already pending same-origin `GET /api/v1/gallery/items/` request identities: Query cancels the
 old project's listing when its last observer leaves, including after HTTP 200 while the body is pending. These snapshots
 cover the switch to a temporary project and return to the original project; requests started during either action,
