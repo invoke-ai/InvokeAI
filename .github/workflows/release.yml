@@ -47,10 +47,12 @@ jobs:
       always_run: true
 
   python-tests:
-    # `actions: read` is for the called workflow's `merge-queue-results` job, which a called workflow cannot elevate.
+    # `actions: read` and `pull-requests: read` are for the called workflow's `reusable-results` job; a called workflow
+    # cannot elevate permissions.
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     uses: ./.github/workflows/python-tests.yml
     with:
       always_run: true
