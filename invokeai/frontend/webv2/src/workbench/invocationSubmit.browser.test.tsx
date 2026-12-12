@@ -200,6 +200,9 @@ describe('invalidating the gallery', () => {
 
     // No Generate, Video or paste surface observes a listing: nothing is read back.
     await invalidateGallery(queryClient);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(server.requests).toEqual([]);
 
     // The panel observes its own listing of live boards, invalidated above so it is read back on mount; after that, an

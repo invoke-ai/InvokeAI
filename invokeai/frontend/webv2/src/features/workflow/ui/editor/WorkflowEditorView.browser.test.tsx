@@ -12,7 +12,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commands, userEvent } from 'vitest/browser';
+import { userEvent } from 'vitest/browser';
 import '@xyflow/react/dist/style.css';
 
 import { clearWorkflowClipboard, copyNodesToClipboard } from './clipboard';
@@ -24,6 +24,26 @@ import { clearWorkflowViewports, getWorkflowViewport, getWorkflowViewportKey } f
 
 const templatesSnapshot = vi.hoisted(() => {
   const field = { batch: false, cardinality: 'SINGLE', name: 'IntegerField' } as const;
+  const integerInput = {
+    default: 0,
+    description: '',
+    exclusiveMaximum: null,
+    exclusiveMinimum: null,
+    fieldKind: 'input',
+    maximum: null,
+    minimum: null,
+    multipleOf: null,
+    options: null,
+    required: false,
+    type: field,
+    uiChoiceLabels: null,
+    uiComponent: null,
+    uiHidden: false,
+    uiModelBase: null,
+    uiModelFormat: null,
+    uiModelType: null,
+    uiOrder: null,
+  };
 
   return {
     status: 'loaded',
@@ -33,29 +53,8 @@ const templatesSnapshot = vi.hoisted(() => {
         classification: 'stable',
         description: '',
         inputs: {
-          a: {
-            default: 0,
-            description: '',
-            exclusiveMaximum: null,
-            exclusiveMinimum: null,
-            fieldKind: 'input',
-            input: 'any',
-            maximum: null,
-            minimum: null,
-            multipleOf: null,
-            name: 'a',
-            options: null,
-            required: false,
-            title: 'A',
-            type: field,
-            uiChoiceLabels: null,
-            uiComponent: null,
-            uiHidden: false,
-            uiModelBase: null,
-            uiModelFormat: null,
-            uiModelType: null,
-            uiOrder: null,
-          },
+          a: { ...integerInput, input: 'any', name: 'a', title: 'A' },
+          b: { ...integerInput, input: 'connection', name: 'b', title: 'B' },
         },
         nodePack: 'invokeai',
         outputType: 'integer_output',
@@ -78,12 +77,6 @@ vi.mock('@features/workflow/react', async (importOriginal) => ({
   useInvocationTemplatesSelector: (selector: (snapshot: unknown) => unknown) => selector(templatesSnapshot),
 }));
 
-declare module 'vitest/browser' {
-  interface BrowserCommands {
-    mouseDragPath: (points: readonly { x: number; y: number }[], frameWidth: number) => Promise<void>;
-  }
-}
-
 const exportMocks = vi.hoisted(() => ({ rasterize: vi.fn() }));
 vi.mock('./workflowImageRaster', () => ({ rasterizeWorkflowImage: exportMocks.rasterize }));
 vi.mock('@platform/browser/downloadBlob', () => ({ downloadBlob: vi.fn() }));
@@ -103,7 +96,7 @@ const INSTANCE_ID = 'workflow:center';
 
 const addNode = (id: string, x: number, y: number): WorkflowInvocationNode => ({
   data: {
-    inputs: { a: { label: '', name: 'a', value: 0 } },
+    inputs: { a: { label: '', name: 'a', value: 0 }, b: { label: '', name: 'b', value: 0 } },
     isIntermediate: true,
     isOpen: true,
     label: '',
@@ -244,6 +237,26 @@ const renderEditor = async (
 
   return adapter;
 };
+
+const boxSelectNodes = async (host: HTMLElement, firstId: string, lastId: string) => {
+  await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.boxSelect"]')!);
+  const pane = host.querySelector<HTMLElement>('.react-flow__pane')!;
+  const paneRect = pane.getBoundingClientRect();
+  const bounds = (id: string) =>
+    host.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!.getBoundingClientRect();
+  const first = bounds(firstId);
+  const last = bounds(lastId);
+  await userEvent.dragAndDrop(pane, pane, {
+    sourcePosition: { x: first.left - paneRect.left - 4, y: first.top - paneRect.top - 4 },
+    targetPosition: { x: last.left - paneRect.left + last.width / 2, y: last.bottom - paneRect.top + 4 },
+  });
+};
+
+const getSelectedNodes = () =>
+  getWorkflowFlowInstance()
+    ?.getNodes()
+    .filter((node) => node.selected)
+    .map(({ id }) => id);
 
 describe('WorkflowEditorView first open', () => {
   let host: HTMLDivElement;
@@ -441,11 +454,6 @@ describe('WorkflowEditorView fit selection', () => {
       );
     });
   };
-  const getSelectedNodes = () =>
-    getWorkflowFlowInstance()
-      ?.getNodes()
-      .filter((node) => node.selected)
-      .map(({ id }) => id);
 
   it.each([
     ['the selection rectangle', ['node-a', 'node-b']],
@@ -458,15 +466,7 @@ describe('WorkflowEditorView fit selection', () => {
       .not.toBeNull();
     expect(getFullyVisibleNodes()).toEqual(nodeIds);
 
-    await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.boxSelect"]')!);
-    const pane = host.querySelector<HTMLElement>('.react-flow__pane')!;
-    const paneRect = pane.getBoundingClientRect();
-    const first = getNode('node-a').getBoundingClientRect();
-    const last = getNode('node-b').getBoundingClientRect();
-    await userEvent.dragAndDrop(pane, pane, {
-      sourcePosition: { x: first.left - paneRect.left - 4, y: first.top - paneRect.top - 4 },
-      targetPosition: { x: last.right - paneRect.left + 4, y: last.bottom - paneRect.top + 4 },
-    });
+    await boxSelectNodes(host, 'node-a', 'node-b');
     await expect.poll(getSelectedNodes).toEqual(['node-a', 'node-b']);
 
     const element =
@@ -793,14 +793,16 @@ describe('WorkflowEditorView edges and minimap', () => {
     clearWorkflowViewports();
   });
 
-  const edge = (id: string, source: string, target: string) => ({
+  const edge = (id: string, source: string, target: string, targetHandle = 'a') => ({
     id,
     source,
     sourceHandle: 'value',
     target,
-    targetHandle: 'a',
+    targetHandle,
     type: 'default' as const,
   });
+  // XYFlow keys connections by their handle pair, so identical endpoints would shadow the drawn edge.
+  const mergedEdges = [edge('e1', 'a', 'b'), edge('e2', 'a', 'b', 'b')];
   const collapsed = (node: WorkflowInvocationNode): WorkflowInvocationNode => ({
     ...node,
     data: { ...node.data, isOpen: false },
@@ -872,7 +874,7 @@ describe('WorkflowEditorView edges and minimap', () => {
   it('selects and deletes every edge a collapsed edge stands for, and draws them again when they return', async () => {
     const graph = {
       ...createProjectGraph('collapsed-edges'),
-      edges: [edge('e1', 'a', 'b'), edge('e2', 'a', 'b')],
+      edges: mergedEdges,
       nodes: [collapsed(addNode('a', 0, 0)), collapsed(addNode('b', 400, 160))],
     };
     const project = createProjectStore(graph);
@@ -906,10 +908,10 @@ describe('WorkflowEditorView edges and minimap', () => {
     expect(host.querySelector('[data-collapsed-edge-count]')?.getAttribute('data-collapsed-edge-count')).toBe('2');
   });
 
-  it('leaves a merged line’s edges agreeing after a box selection, so deleting takes all or none of them', async () => {
+  it('selects and deletes both edges of a merged line when box-selecting its nodes', async () => {
     const graph = {
       ...createProjectGraph('collapsed-box'),
-      edges: [edge('e1', 'a', 'b'), edge('e2', 'a', 'b'), edge('cd', 'c', 'd')],
+      edges: [...mergedEdges, edge('cd', 'c', 'd')],
       nodes: [
         collapsed(addNode('a', 0, 0)),
         collapsed(addNode('b', 400, 160)),
@@ -918,30 +920,24 @@ describe('WorkflowEditorView edges and minimap', () => {
       ],
     };
     const adapter = await renderEditor(root, createProjectStore(graph));
-    await expect.poll(() => edgeElement('cd')).not.toBeNull();
-    const flowRect = host.querySelector<HTMLElement>('.react-flow')!.getBoundingClientRect();
-
-    // Shift-drag across the whole graph box-selects every node. (The selection's own rectangle then covers the merged
-    // line, so it takes no click until the selection is cleared; the click case is in flowAdapters.test.)
-    await userEvent.keyboard('{Shift>}');
-    await commands.mouseDragPath(
-      [
-        { x: flowRect.left + 2, y: flowRect.top + 2 },
-        { x: flowRect.left + 40, y: flowRect.top + 40 },
-        { x: flowRect.right - 2, y: flowRect.bottom - 2 },
-      ],
-      window.innerWidth
-    );
-    await userEvent.keyboard('{/Shift}');
     await expect
-      .poll(() => host.querySelector('.react-flow__node[data-id="a"]')!.classList.contains('selected'))
-      .toBe(true);
+      .poll(() => getWorkflowViewport(getWorkflowViewportKey(PROJECT_ID, graph.id, INSTANCE_ID)))
+      .not.toBeNull();
+
+    await expect.poll(() => edgeElement('e1')?.querySelector('[data-collapsed-edge-count="2"]')).toBeTruthy();
+    expect(edgeElement('e2')).toBeNull();
+    await boxSelectNodes(host, 'a', 'b');
+    await expect.poll(getSelectedNodes).toEqual(['a', 'b']);
+    expect(
+      getWorkflowFlowInstance()
+        ?.getEdges()
+        .filter((edge) => edge.selected)
+        .map(({ id }) => id)
+    ).toEqual(['e1', 'e2']);
 
     await act(() => commandHandlers.get('workflows.deleteSelection')!());
-    const removedEdges = vi
-      .mocked(adapter.commands.editGraph)
-      .mock.calls.flatMap(([action]) => (action.type === 'removeEdges' ? action.edgeIds : []));
-    expect(removedEdges.includes('e1')).toBe(removedEdges.includes('e2'));
+    expect(adapter.commands.editGraph).toHaveBeenCalledWith({ nodeIds: ['a', 'b'], type: 'removeNodes' });
+    expect(adapter.commands.editGraph).toHaveBeenCalledWith({ edgeIds: ['e1', 'e2'], type: 'removeEdges' });
   });
 
   it('lets only the open end of an edge from a collapsed node be dragged', async () => {

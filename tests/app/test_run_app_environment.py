@@ -10,6 +10,7 @@ import threading
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -166,8 +167,11 @@ def test_interrupt_stops_services_cancels_tasks_and_joins_the_executor(monkeypat
     monkeypatch.setattr(InvokeAILogger, "get_logger", lambda name="test", config=None: logging.Logger(name))
     stopped = threading.Event()
     monkeypatch.setattr(ApiDependencies, "shutdown", stopped.set)
+    release = asyncio.Event()
 
     async def serve(self) -> None:
+        # Without cancellation the waiter finishes on the next loop turn instead of hanging gather().
+        release.set()
         raise KeyboardInterrupt
 
     monkeypatch.setattr(uvicorn.Server, "serve", serve)
@@ -175,12 +179,16 @@ def test_interrupt_stops_services_cancels_tasks_and_joins_the_executor(monkeypat
         # Importing api_app would create a second loop and register the real socket handlers.
         app = SimpleNamespace(app=FastAPI(), loop=loop, SubPathASGIMiddleware=None)
         monkeypatch.setitem(sys.modules, "invokeai.app.api_app", app)
-        pending = loop.create_task(asyncio.Event().wait())
+        pending = loop.create_task(release.wait())
         worker = loop.run_until_complete(asyncio.to_thread(threading.current_thread))
+        # An idle worker can also exit during loop.close(), even if graceful shutdown was skipped.
+        shutdown_executor = AsyncMock(wraps=loop.shutdown_default_executor)
+        monkeypatch.setattr(loop, "shutdown_default_executor", shutdown_executor)
 
         run_app.run_app()
 
         assert stopped.is_set()
         assert pending.cancelled()
+        shutdown_executor.assert_awaited_once()
         assert not worker.is_alive()
         assert loop.is_closed()
