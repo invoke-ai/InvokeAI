@@ -799,7 +799,6 @@ class GalleryMaintenanceService:
                 original = self._record_path(image_name, subfolder)
                 thumbnail = self._record_path(image_name, subfolder, thumbnail=True)
                 generated_thumbnail_signature: _StatSignature | None = None
-                generated_thumbnail_digest = b""
                 try:
                     expected_original = self._decode_signature(encoded_original_signature)
                     if locations.get(image_name) != subfolder:
@@ -818,11 +817,6 @@ class GalleryMaintenanceService:
                     generated_thumbnail_signature = self._path_signature(thumbnail)
                     if generated_thumbnail_signature is None:
                         raise OSError("Generated thumbnail disappeared before validation")
-                    try:
-                        with open(thumbnail, "rb") as generated_file:
-                            generated_thumbnail_digest = hashlib.file_digest(generated_file, "sha256").digest()
-                    except OSError:
-                        pass  # Only the FAT rollback needs the digest; without it the rollback keeps the thumbnail.
                     if self._stat(original) != expected_original:
                         raise OSError("An image changed while its thumbnail was regenerated")
                     size = files.get_file_size_bytes(image_name, image_subfolder=subfolder)
@@ -832,9 +826,7 @@ class GalleryMaintenanceService:
                     self._logger.exception("Failed to regenerate a gallery thumbnail")
                     if generated_thumbnail_signature is not None:
                         try:
-                            self._remove_generated_thumbnail(
-                                thumbnail, generated_thumbnail_signature, generated_thumbnail_digest
-                            )
+                            self._remove_generated_thumbnail(thumbnail, generated_thumbnail_signature)
                             files.evict_cache_paths([thumbnail])
                         except Exception:
                             self._logger.exception("Could not remove an incomplete gallery thumbnail")
@@ -888,14 +880,10 @@ class GalleryMaintenanceService:
             GalleryMaintenanceService.__fsync_directory(source.parent)
             moved_stat = quarantined_source.lstat()
             moved_signature = GalleryMaintenanceService._signature(moved_stat)
-            # Rename may update ctime, so compare identity, type, size, and mtime. The full
-            # preview signature was checked immediately before the atomic same-directory move.
-            if moved_signature[:5] != expected[:5] and not (
-                # FAT/exFAT derive the file ID from the file's location (containing directory and
-                # entry offset), so moving into the quarantine directory changes st_ino. Accept that
-                # only when the quarantined bytes are exactly the bytes that were archived.
-                moved_signature[:1] + moved_signature[2:5] == expected[:1] + expected[2:5]
-                and GalleryMaintenanceService._same_bytes(quarantined_source, archived_digest.digest())
+            # The full preview signature was checked immediately before the atomic move into the
+            # quarantine subdirectory; the move may update ctime, so only the stable fields are compared.
+            if not GalleryMaintenanceService._moved_file_unchanged(
+                quarantined_source, moved_signature, expected, archived_digest.digest()
             ):
                 raise OSError("Source changed before archive completion")
             quarantined_source.unlink()
@@ -927,13 +915,32 @@ class GalleryMaintenanceService:
                     pass
 
     @staticmethod
-    def _same_bytes(path: Path, digest: bytes) -> bool:
-        with open(path, "rb") as file:
+    def _moved_file_unchanged(
+        moved: Path, moved_signature: _StatSignature, expected: _StatSignature, digest: bytes
+    ) -> bool:
+        """Whether a file moved into a quarantine subdirectory is still the file that was validated.
+
+        Device, mode, size, and mtime must match. The inode must match too, except that FAT/exFAT derive
+        the file ID from the file's location (containing directory and entry offset), so a move changes
+        it there. Then the moved bytes must hash to `digest`; an unchanged inode reads nothing.
+        """
+        if moved_signature[:1] + moved_signature[2:5] != expected[:1] + expected[2:5]:
+            return False
+        if moved_signature[1] == expected[1]:
+            return True
+        with open(moved, "rb") as file:
             return hashlib.file_digest(file, "sha256").digest() == digest
 
-    def _remove_generated_thumbnail(self, thumbnail: Path, expected: _StatSignature, expected_digest: bytes) -> None:
+    def _remove_generated_thumbnail(self, thumbnail: Path, expected: _StatSignature) -> None:
         if self._path_signature(thumbnail) != expected:
             return
+        # Hash the file this handle is bound to, before the move: a replacement that landed after the
+        # signature check has another identity and is left alone, and a read failure keeps the thumbnail.
+        with open(thumbnail, "rb") as file:
+            # fstat ctime can differ from the path signature on Windows, so only the stable fields compare.
+            if self._signature(os.fstat(file.fileno()))[:5] != expected[:5]:
+                return
+            expected_digest = hashlib.file_digest(file, "sha256").digest()
 
         quarantine_directory = Path(tempfile.mkdtemp(prefix=".thumbnail-rollback-", dir=thumbnail.parent))
         quarantined_thumbnail = quarantine_directory / thumbnail.name
@@ -945,14 +952,8 @@ class GalleryMaintenanceService:
             self.__fsync_directory(quarantine_directory)
             self.__fsync_directory(thumbnail.parent)
             moved_signature = self._path_signature(quarantined_thumbnail)
-            # Same location-derived file ID rule as _archive_file: accept an st_ino-only change
-            # only when the bytes are the ones that were generated.
-            if moved_signature is None or (
-                moved_signature[:5] != expected[:5]
-                and not (
-                    moved_signature[:1] + moved_signature[2:5] == expected[:1] + expected[2:5]
-                    and self._same_bytes(quarantined_thumbnail, expected_digest)
-                )
+            if moved_signature is None or not self._moved_file_unchanged(
+                quarantined_thumbnail, moved_signature, expected, expected_digest
             ):
                 self._restore_quarantined_thumbnail(quarantined_thumbnail, thumbnail)
                 thumbnail_quarantined = quarantined_thumbnail.exists()
