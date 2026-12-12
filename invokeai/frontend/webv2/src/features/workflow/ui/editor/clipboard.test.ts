@@ -72,6 +72,16 @@ describe('workflow clipboard', () => {
     expect(edges).toHaveLength(1);
   });
 
+  it('pastes and duplicates group members independently of their original frame', () => {
+    const doc = createDoc();
+    doc.nodes[0]!.visualGroup = { id: 'frame', label: 'References' };
+
+    copyNodesToClipboard(doc, ['node-a']);
+    expect(buildPasteElements().nodes[0]).not.toHaveProperty('visualGroup');
+    expect(buildDuplicateElements(doc, ['node-a']).nodes[0]).not.toHaveProperty('visualGroup');
+    expect(doc.nodes[0]?.visualGroup?.id).toBe('frame');
+  });
+
   it('pastes with fresh ids, remapped edges, and offset positions', () => {
     copyNodesToClipboard(createDoc(), ['node-a', 'node-b']);
 

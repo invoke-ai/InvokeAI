@@ -33,6 +33,12 @@ The picker's **Utility** group has three special nodes:
 * **Current Image** — shows the image being generated and the latest result, for keeping an eye on long workflows.
 * **Connector** — a small dot for rerouting connections (see below).
 
+#### Visual groups
+
+Select two or more ungrouped nodes using **Box select**, choose **Group selected nodes** in the editor toolbar, and give the group a name. Drag its title to move every member together. With the title focused, the arrow keys move the group in ten-unit steps.
+
+Each frame keeps its size when you move individual nodes. A node stays in its current group while any part of the card overlaps the frame. Drag the card completely outside and release it to detach it, or drop it completely inside another frame to switch groups. A free node joins the first frame created that fully contains it. Empty groups stay on the canvas so you can drag nodes back into them. Dragging a frame moves its members together even when it crosses another frame. Choose **Ungroup** beside the title to remove the frame and keep each node in place. Grouping, moving a group, and ungrouping each take one undo step. The group is saved with the workflow and its JSON export; the nodes and connections used for execution stay the same.
+
 #### Connectors
 
 Connectors tidy up the wiring of a large graph. They pass a value straight through and are removed before the workflow runs, so they cannot change what it does. To add one, right-click empty space in the editor and choose **Add connector**, then connect to and from it. You can wire a connector's output first and its input later; it only accepts a source whose type matches what it feeds. Deleting a connector joins its incoming connection directly to everything it fed.

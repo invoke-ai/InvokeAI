@@ -1,3 +1,5 @@
+import type { WorkflowVisualGroup } from '@features/workflow/contracts';
+
 import { Box } from '@chakra-ui/react';
 import { WorkflowImageExportProvider } from '@features/workflow/ui/nodeChrome';
 import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, type ReactFlowProps } from '@xyflow/react';
@@ -5,11 +7,17 @@ import { useId, useMemo, type RefObject } from 'react';
 
 import type { WorkflowFlowEdge, WorkflowFlowNode } from './flowAdapters';
 
+import { WorkflowGroupFrames } from './WorkflowGroupFrames';
+
 /** A separate flow store keeps export measurements and expanded nodes out of the editor. */
 export const WorkflowImageExportView = ({
   containerRef,
+  frames,
   ...props
-}: ReactFlowProps<WorkflowFlowNode, WorkflowFlowEdge> & { containerRef: RefObject<HTMLDivElement | null> }) => {
+}: ReactFlowProps<WorkflowFlowNode, WorkflowFlowEdge> & {
+  containerRef: RefObject<HTMLDivElement | null>;
+  frames?: WorkflowVisualGroup[];
+}) => {
   const gridId = useId();
   const nodes = useMemo(
     () => props.nodes?.map((node) => (node.selected ? { ...node, selected: false } : node)),
@@ -54,6 +62,7 @@ export const WorkflowImageExportView = ({
               size={1.5}
               variant={BackgroundVariant.Dots}
             />
+            {frames && <WorkflowGroupFrames frames={frames} />}
             {props.children}
           </ReactFlow>
         </WorkflowImageExportProvider>

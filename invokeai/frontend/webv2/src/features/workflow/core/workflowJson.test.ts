@@ -11,6 +11,7 @@ import {
   createProjectGraph,
   getFormChildren,
   projectGraphReducer,
+  readPersistedProjectGraph,
 } from './document';
 import validForLoop from './fixtures/for-loop-valid.json';
 import { validateForLoopGraph } from './forLoops';
@@ -203,6 +204,108 @@ describe('workflow JSON round-trip', () => {
 
     expect(serialized.nodes.some((node) => node.type === 'current_image')).toBe(false);
     expect(serialized.edges).toEqual([]);
+  });
+
+  it('round-trips visual membership while moving only the group and keeping execution unchanged', () => {
+    const nodes = [0, 200, 100].map((x) => buildInvocationNode(template, { x, y: 40 }));
+    const document = { ...createProjectGraph('scene'), nodes };
+    const [first, second, outside] = nodes;
+    const grouped = projectGraphReducer(document, {
+      type: 'groupNodes',
+      bounds: { x: 0, y: 40, width: 320, height: 100 },
+      groupId: 'frame',
+      label: 'Reference prep',
+      nodeIds: [first.id, second.id],
+    });
+    const restored = parseWorkflowJson(serializeWorkflowJson(grouped)).document;
+    expect(restored.nodes.map((node) => node.visualGroup?.label)).toEqual([
+      'Reference prep',
+      'Reference prep',
+      undefined,
+    ]);
+    expect(readPersistedProjectGraph(restored)).toBe(restored);
+    expect(
+      projectGraphReducer(grouped, {
+        type: 'groupNodes',
+        bounds: { x: 0, y: 40, width: 320, height: 100 },
+        groupId: 'nested',
+        label: 'Nested',
+        nodeIds: [second.id, outside.id],
+      })
+    ).toBe(grouped);
+    const moved = projectGraphReducer(restored, { type: 'moveGroup', groupId: 'frame', x: 32, y: -20 });
+    expect(moved.nodes.map((node) => node.position)).toEqual([
+      { x: 32, y: 20 },
+      { x: 232, y: 20 },
+      { x: 100, y: 40 },
+    ]);
+    const ungrouped = projectGraphReducer(moved, { type: 'ungroupNodes', groupId: 'frame' });
+    expect(ungrouped.nodes.map((node) => node.position)).toEqual(moved.nodes.map((node) => node.position));
+    expect(ungrouped.nodes.every((node) => !node.visualGroup)).toBe(true);
+    const compile = (doc: ProjectGraphState) => compileProjectGraph(doc, { [template.type]: template }).backendGraph;
+    expect(compile(moved).nodes).toEqual(compile(document).nodes);
+    expect(compile(moved).edges).toEqual(compile(document).edges);
+  });
+
+  it('drops using the full card and retains empty frames through project, library and embedded workflow reads', () => {
+    const frames = [
+      { id: 'a', label: 'References', x: 0, y: 0, width: 100, height: 100 },
+      { id: 'b', label: 'Compositing', x: 120, y: 0, width: 100, height: 100 },
+      { id: 'c', label: 'Grading', x: 130, y: 0, width: 100, height: 100 },
+    ];
+    const node = { ...buildInvocationNode(template, { x: 10, y: 10 }), visualGroup: { id: 'a', label: 'References' } };
+    const original = { ...createProjectGraph('drop'), nodes: [node], visualGroups: frames };
+    const drop = (doc: ProjectGraphState, x: number) =>
+      projectGraphReducer(doc, {
+        type: 'setNodePositions',
+        drag: true,
+        positions: { [node.id]: { x, y: 10, width: 20, height: 20 } },
+      });
+    const loose = { ...original, nodes: [buildInvocationNode(template, { x: 10, y: 10 })] };
+    const samePositionDrop = {
+      type: 'setNodePositions' as const,
+      drag: true,
+      positions: { [loose.nodes[0]!.id]: { x: 10, y: 10, width: 20, height: 20 } },
+    };
+    const adopted = projectGraphReducer(loose, samePositionDrop);
+    expect(adopted.nodes[0]?.visualGroup?.id).toBe('a');
+    expect(projectGraphReducer(adopted, samePositionDrop)).toBe(adopted);
+    const straddling = drop(original, 99);
+    expect(straddling.nodes[0]?.visualGroup?.id).toBe('a');
+    const onEdge = drop(straddling, 100);
+    expect(onEdge.nodes[0]?.visualGroup).toBeUndefined();
+    expect(drop(onEdge, 115).nodes[0]?.visualGroup).toBeUndefined();
+    const switched = drop(straddling, 130);
+    expect(switched.nodes[0]?.visualGroup?.id).toBe('b');
+    expect(switched.nodes[0]?.position.x).toBe(130);
+    expect(switched.visualGroups).toBe(frames);
+    const movedEmptyFrame = projectGraphReducer(switched, { type: 'moveGroup', groupId: 'a', x: 35, y: 5 });
+    expect(movedEmptyFrame.visualGroups?.[0]).toMatchObject({ x: 35, y: 5 });
+    expect(movedEmptyFrame.nodes[0]?.position.x).toBe(130);
+    const reentered = drop(movedEmptyFrame, 40);
+    expect(reentered.nodes[0]?.visualGroup?.id).toBe('a');
+
+    expect(readPersistedProjectGraph(switched)).toBe(switched);
+    for (const portable of [serializeWorkflowJson(switched), serializeWorkflowJsonForSubmission(switched)]) {
+      expect(portable.nodes).toHaveLength(1);
+      const restored = parseWorkflowJson(portable);
+      expect(restored.warnings).toEqual([]);
+      expect(restored.document.visualGroups).toEqual(frames);
+      expect(restored.document.nodes[0]?.visualGroup?.id).toBe('b');
+    }
+    const legacy = { ...original, visualGroups: undefined };
+    const restored = readPersistedProjectGraph(legacy)!;
+    expect(restored.visualGroups?.[0]).toMatchObject({ id: 'a', label: 'References', x: -6, y: -38 });
+    expect(readPersistedProjectGraph(restored)).toBe(restored);
+    expect(parseWorkflowJson(serializeWorkflowJson(legacy)).document.visualGroups).toEqual(restored.visualGroups);
+  });
+
+  it('ignores an invalid frame collection without discarding the authored workflow form', () => {
+    const exported = serializeWorkflowJson(createProjectGraph('form'));
+    const form = exported.form as Record<string, unknown>;
+    for (const visualGroups of [null, 'invalid']) {
+      expect(parseWorkflowJson({ ...exported, form: { ...form, visualGroups } }).document.form).toEqual(form);
+    }
   });
 
   it('preserves direct loop linkage when embedding a workflow for image recall', () => {

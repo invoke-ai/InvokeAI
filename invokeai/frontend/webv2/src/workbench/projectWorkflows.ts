@@ -227,6 +227,7 @@ export const isPlaceholderProjectWorkflow = (entry: ProjectWorkflowEntry): boole
     entry.source === undefined &&
     entry.lastRun === undefined &&
     document.nodes.length === 0 &&
+    !document.visualGroups?.length &&
     document.edges.length === 0 &&
     document.description === '' &&
     document.notes === '' &&

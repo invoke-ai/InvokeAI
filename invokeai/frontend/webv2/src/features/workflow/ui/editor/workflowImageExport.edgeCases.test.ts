@@ -393,6 +393,16 @@ describe('workflow image export edge cases', () => {
 
   it.each([
     {
+      content: 'an empty group away from the origin',
+      selector: '[data-workflow-visual-group]',
+      rect: { left: 700, top: 300, width: 400, height: 220 },
+      scroll: {},
+      origin: { left: 100, top: 100 },
+      bounds: { x: 0, y: 0, width: 0, height: 0 },
+      options: undefined,
+      expected: { x: 600, y: 200, width: 400, height: 220 },
+    },
+    {
       content: 'overflowing input labels',
       selector: '[data-node-input-field-title="true"]',
       rect: { left: 590, top: 220, width: 100, height: 20 },
