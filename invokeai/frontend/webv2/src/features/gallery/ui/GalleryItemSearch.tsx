@@ -19,7 +19,7 @@ import { GALLERY_SEMANTIC_SEARCH_DROP_ID, useGalleryImageDroppable } from './gal
 import { GallerySearchField } from './GallerySearchField';
 import { GallerySearchHelp } from './GallerySearchHelp';
 import { useGalleryUi } from './GalleryUiContext';
-import { useGalleryWidget } from './GalleryWidgetContext';
+import { useGalleryWidget, type GalleryWidgetContextValue } from './GalleryWidgetContext';
 
 const SEARCH_HINT_ID = 'gallery-search-hint';
 /** Each semantic commit embeds and reranks on the server. */
@@ -61,8 +61,13 @@ const getSemanticReferenceName = (reference: ReferenceChip): string => {
 };
 
 export const GalleryItemSearch = () => {
+  const { actions, gallery, projectId } = useGalleryWidget();
+
+  return <GalleryProjectSearch key={projectId} actions={actions} gallery={gallery} />;
+};
+
+const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextValue, 'actions' | 'gallery'>) => {
   const { i18n, t } = useTranslation();
-  const { actions, gallery } = useGalleryWidget();
   const { notifications } = useGalleryUi();
   const { data: indexAvailability } = useQuery(imageIndexAvailabilityOptions());
   const { searchTerm, semanticImageQuery, semanticSearchText } = gallery;
@@ -91,7 +96,27 @@ export const GalleryItemSearch = () => {
     }
   }, []);
 
-  useMountEffect(() => cancelPendingCommit);
+  const scheduleCommit = useCallback(
+    (value: string) => {
+      commitTimerRef.current = window.setTimeout(() => {
+        commitTimerRef.current = null;
+        if (inputRef.current?.value === value) {
+          actions.commitSemanticSearch(value);
+        }
+      }, SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS);
+    },
+    [actions]
+  );
+
+  useMountEffect(() => {
+    // Switching layout or project can unmount the field between typing and the commit.
+    const appliedQuery = semanticImageQuery?.kind === 'text' ? semanticImageQuery.query : '';
+    if (semanticSearchText === input && (parsed.query !== appliedQuery || parsed.searchTerm !== searchTerm)) {
+      scheduleCommit(input);
+    }
+
+    return cancelPendingCommit;
+  });
 
   const handleChange = useCallback(
     (value: string) => {
@@ -102,13 +127,9 @@ export const GalleryItemSearch = () => {
       }
 
       actions.setSemanticSearchText(value);
-      // Commit even without the model: listing errors explain the unavailable search.
-      commitTimerRef.current = window.setTimeout(() => {
-        commitTimerRef.current = null;
-        actions.commitSemanticSearch(value);
-      }, SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS);
+      scheduleCommit(value);
     },
-    [actions, cancelPendingCommit]
+    [actions, cancelPendingCommit, scheduleCommit]
   );
 
   const handleKeyDown = useCallback(

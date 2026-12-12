@@ -315,6 +315,33 @@ describe('GalleryItemSearch semantic filters', () => {
     expect(actions.commitSemanticSearch.mock.calls).toEqual([['semantic:sun date:today']]);
   });
 
+  it('resumes an interrupted date edit on remount without repeating an applied ranking', async () => {
+    const initial = {
+      searchTerm: 'from:7d',
+      semanticImageQuery: { kind: 'text', query: 'fox' },
+      semanticSearchText: 'semantic:fox from:7d',
+    } as const;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await renderSearch(initial, 'unresolved');
+    await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS));
+    expect(actions.commitSemanticSearch).not.toHaveBeenCalled();
+
+    const draft = 'semantic:fox date:today';
+    await typeInto(draft);
+    await act(() => root?.render(null));
+    await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS));
+    expect(actions.commitSemanticSearch).not.toHaveBeenCalled();
+
+    await renderSearch({ ...initial, semanticSearchText: draft }, 'unresolved');
+    expect(getInput().value).toBe(draft);
+    await act(() =>
+      getInput().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, isComposing: true, key: 'Enter' }))
+    );
+    expect(actions.commitSemanticSearch).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS));
+    expect(actions.commitSemanticSearch.mock.calls).toEqual([[draft]]);
+  });
+
   it('commits at once on Enter and drops the pending timer', async () => {
     await renderSearch();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

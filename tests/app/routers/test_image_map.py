@@ -1564,6 +1564,8 @@ def test_search_combines_gallery_filters_before_limiting_results(
     # A virtual board outside the requested range has no candidates, even without a board id.
     response = client.get("/api/v1/image_map/search", params={**params, "created_date": "2026-07-01"})
     assert response.json() == {"results": []}
+    response = client.get("/api/v1/image_map/search", params={**params, "media_kind": "video"})
+    assert response.json() == {"results": []}
     assert image_index_service.embedded_texts == ["a running dog"]
 
 

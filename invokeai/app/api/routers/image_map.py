@@ -368,6 +368,7 @@ def _search_scope(
     created_to: Optional[date] = None,
     search_term: Optional[str] = None,
     starred: Optional[bool] = None,
+    media_kind: Optional[MediaKind] = None,
 ) -> Optional[AbstractSet[str]]:
     """The item names a scoped search may return, or None when the search covers everything accessible.
 
@@ -393,6 +394,7 @@ def _search_scope(
         created_to=created_to.isoformat() if created_to else None,
         search_term=search_term,
         starred=starred,
+        media_kind=media_kind,
     )
     return frozenset(names.item_names)
 
@@ -668,6 +670,7 @@ async def search_image_map(
 
     user_id, is_admin = _scope(current_user)
     scope_user = None if is_admin else user_id
+    kinds = _served_kinds(include_videos, media_kind)
     # Resolved before embedding so an unreadable or empty scope costs no encoder pass.
     within = await asyncio.to_thread(
         _search_scope,
@@ -678,6 +681,7 @@ async def search_image_map(
         created_to=created_to,
         search_term=search_term,
         starred=starred,
+        media_kind=kinds[0] if len(kinds) == 1 else None,
     )
     if within is not None and not within:
         return ImageMapSearchResponse(results=[])
@@ -750,7 +754,7 @@ async def search_image_map(
         scope_user,
         query_embedding,
         limit,
-        _served_kinds(include_videos, media_kind),
+        kinds,
         within,
     )
     return ImageMapSearchResponse(
