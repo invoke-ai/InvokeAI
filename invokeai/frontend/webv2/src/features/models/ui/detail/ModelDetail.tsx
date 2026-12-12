@@ -382,6 +382,7 @@ const ModelDetailActions = ({
 }) => {
   const { t } = useTranslation();
   const [isActionBusy, setIsActionBusy] = useState(false);
+  const [isImportBusy, setIsImportBusy] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -401,7 +402,7 @@ const ModelDetailActions = ({
           <IconButton
             aria-label={t('models.actions')}
             data-model-actions-trigger=""
-            loading={isActionBusy}
+            loading={isActionBusy || isImportBusy}
             variant="ghost"
           >
             <Icon as={MoreHorizontalIcon} boxSize="4" />
@@ -422,7 +423,7 @@ const ModelDetailActions = ({
           </Menu.Positioner>
         </Portal>
       </Menu.Root>
-      <ModelSettingsImportInput modelKey={model.key} ref={importInputRef} />
+      <ModelSettingsImportInput modelKey={model.key} ref={importInputRef} onBusyChange={setIsImportBusy} />
     </HStack>
   );
 };

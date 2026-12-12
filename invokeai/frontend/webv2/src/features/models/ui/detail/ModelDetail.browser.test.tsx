@@ -221,17 +221,24 @@ describe('ModelDetail', () => {
   });
 
   it('applies a settings file picked from the actions menu after the menu has closed', async () => {
-    updateModel.mockImplementation((_key: string, changes: object) => Promise.resolve({ ...MAIN, ...changes }));
+    let finishUpdate: () => void = () => undefined;
+    updateModel.mockImplementation(
+      (_key: string, changes: object) =>
+        new Promise((resolve) => {
+          finishUpdate = () => resolve({ ...MAIN, ...changes });
+        })
+    );
     // The browser opens no real chooser in tests; record which input the menu item asks to open instead.
     const openPicker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
     await renderDetail(MAIN.key);
+    const trigger = () => host.querySelector<HTMLButtonElement>('[data-model-actions-trigger]');
     const findImportItem = () =>
       [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
         (item) => item.textContent === 'models.importSettings'
       );
 
     await act(async () => {
-      host.querySelector<HTMLElement>('[data-model-actions-trigger]')?.click();
+      trigger()?.click();
       await vi.waitFor(() => expect(findImportItem()).toBeDefined());
     });
     // Choosing the item closes the menu before the user has picked a file.
@@ -258,5 +265,9 @@ describe('ModelDetail', () => {
       { description: 'Imported', source_url: 'https://example.com/m' },
       expect.any(AbortSignal)
     );
+    // A second import while this one runs would be dropped silently, so the menu stays closed until it settles.
+    expect(trigger()?.disabled).toBe(true);
+    finishUpdate();
+    await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
   });
 });

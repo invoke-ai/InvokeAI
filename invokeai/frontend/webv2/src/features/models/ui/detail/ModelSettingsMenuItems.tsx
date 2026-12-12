@@ -71,8 +71,19 @@ export const ModelSettingsMenuItems = ({ modelKey, onImport }: { modelKey: strin
   );
 };
 
-/** Hidden file input that applies a picked settings file to the model; render it outside any menu. */
-export const ModelSettingsImportInput = ({ modelKey, ref }: { modelKey: string; ref: Ref<HTMLInputElement> }) => {
+/**
+ * Hidden file input that applies a picked settings file to the model; render it outside any menu. Callers show
+ * `onBusyChange` on the control that opens the picker: `run` drops an import started while one is still in flight.
+ */
+export const ModelSettingsImportInput = ({
+  modelKey,
+  onBusyChange,
+  ref,
+}: {
+  modelKey: string;
+  onBusyChange: (isBusy: boolean) => void;
+  ref: Ref<HTMLInputElement>;
+}) => {
   const { t } = useTranslation();
   const notify = useNotify();
   const { run } = useScopedAction();
@@ -147,6 +158,16 @@ export const ModelSettingsImportInput = ({ modelKey, ref }: { modelKey: string; 
       return;
     }
 
+    onBusyChange(true);
+
+    try {
+      await importFile(file);
+    } finally {
+      onBusyChange(false);
+    }
+  };
+
+  const importFile = async (file: File) => {
     let parsed: unknown;
 
     try {
