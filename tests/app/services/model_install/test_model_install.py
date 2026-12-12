@@ -4,6 +4,8 @@ Test the model installer
 
 import errno
 import gc
+import io
+import itertools
 import json
 import os
 import platform
@@ -6916,6 +6918,184 @@ def test_download_and_cache_model_reaps_only_day_old_orphans(
 
     assert sorted(p.name for p in cache_dir.iterdir()) == [".staging-fresh", _TI_FILE]
 
+    # A cache hit reaps too.
+    (old_staging / "x.downloading").parent.mkdir(exist_ok=True)
+    (old_staging / "x.downloading").write_bytes(b"x")
+    os.utime(old_staging / "x.downloading", (two_days_ago, two_days_ago))
+    os.utime(old_staging, (two_days_ago, two_days_ago))
+
+    path = mm2_installer.download_and_cache_model(url)
+
+    assert path.read_bytes() == data
+    assert sorted(p.name for p in cache_dir.iterdir()) == [".staging-fresh", _TI_FILE]
+
+
+class _NumberedPayloadAdapter(BaseAdapter):
+    """Serves a different payload to each request: `payloads[n]` to the n-th GET."""
+
+    def __init__(self, payloads: list[bytes]) -> None:
+        super().__init__()
+        self._payloads = payloads
+        self._count = 0
+        self._guard = threading.Lock()
+
+    def send(self, request, **kwargs):
+        with self._guard:
+            data = self._payloads[self._count % len(self._payloads)] if request.method == "GET" else self._payloads[0]
+            self._count += 1
+        response = Response()
+        response.status_code = 200
+        response.headers["Content-Length"] = str(len(data))
+        response.url = request.url
+        response.request = request
+        response.raw = io.BytesIO(data)
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def _second_installer(mm2_installer: ModelInstallService, mm2_session) -> ModelInstallService:
+    """Another service on the same cache directory: its own in-process lock, as a second server process has."""
+    return ModelInstallService(
+        app_config=mm2_installer.app_config,
+        record_store=MagicMock(),
+        download_queue=mm2_installer._download_queue,
+        session=mm2_session,
+    )
+
+
+def _publish_after(installer: ModelInstallService, event: threading.Event, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the installer, once its download is under way, until `event` is set; it then publishes after the others."""
+    download = installer._multifile_download
+
+    def _held(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        job = download(*args, **kwargs)
+        assert event.wait(timeout=30)
+        return job
+
+    monkeypatch.setattr(installer, "_multifile_download", _held)
+
+
+def _run_two_writers(
+    first: Callable[[], Path], second: Callable[[], Path], first_done: threading.Event
+) -> tuple[Path, Path]:
+    """Run `second` (held before publishing) and `first` in threads; return both results and the first's path."""
+    results: dict[str, Path] = {}
+    errors: list[BaseException] = []
+
+    def _run(name: str, fn: Callable[[], Path]) -> None:
+        try:
+            results[name] = fn()
+        except BaseException as excp:  # surfaced by the assertions below
+            errors.append(excp)
+        if name == "first":
+            first_done.set()
+
+    threads = [
+        threading.Thread(target=_run, args=("second", second)),
+        threading.Thread(target=_run, args=("first", first)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert errors == [] and not any(t.is_alive() for t in threads)
+    return results["first"], results["second"]
+
+
+def test_download_and_cache_model_keeps_the_first_published_file_when_a_second_download_finishes(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.test/asset.bin"
+    payloads = [b"first payload", b"second payload!"]
+    mm2_session.mount(url, _NumberedPayloadAdapter(payloads))
+    other = _second_installer(mm2_installer, mm2_session)
+    first_done = threading.Event()
+    _publish_after(other, first_done, monkeypatch)
+
+    published: list[bytes] = []
+
+    def _first() -> Path:
+        path = mm2_installer.download_and_cache_model(url)
+        published.append(path.read_bytes())
+        return path
+
+    first, second = _run_two_writers(_first, lambda: other.download_and_cache_model(url), first_done)
+
+    assert first == second
+    # The second download finished with a different payload, but the bytes the first writer got stay in place.
+    assert published[0] in payloads
+    assert first.read_bytes() == published[0]
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    assert [p.name for p in cache_dir.iterdir()] == ["asset.bin"]
+
+
+def test_download_and_cache_model_keeps_a_repo_published_by_another_writer_recovering_the_same_interruption(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Writer B finds the legacy entry unfinished when it checks before publishing, then writer A publishes.
+
+    Without a lock around B's check and move, B then sets aside A's finished repo and the path A returned changes
+    under it. Here A must wait for B's check to end, and B's repo, published first, stays as it is.
+    """
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    other = _second_installer(mm2_installer, mm2_session)
+    b_downloaded, b_checked, a_done = threading.Event(), threading.Event(), threading.Event()
+
+    # A starts downloading only once B has made its publish check.
+    a_download = mm2_installer._multifile_download
+
+    def _a_download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        assert b_checked.wait(timeout=30)
+        return a_download(*args, **kwargs)
+
+    monkeypatch.setattr(mm2_installer, "_multifile_download", _a_download)
+
+    b_download = other._multifile_download
+
+    def _b_download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        job = b_download(*args, **kwargs)
+        b_downloaded.set()
+        return job
+
+    monkeypatch.setattr(other, "_multifile_download", _b_download)
+
+    # B's first check after its download is the one before publishing. B pauses after it came back "unfinished",
+    # until A is done (bounded: with a lock A cannot finish before B releases it).
+    b_check = other._completed_cache_entry
+
+    def _paused_check(model_path: Path) -> Optional[Path]:
+        entry = b_check(model_path)
+        if entry is None and b_downloaded.is_set():
+            b_checked.set()
+            a_done.wait(timeout=3)
+        return entry
+
+    monkeypatch.setattr(other, "_completed_cache_entry", _paused_check)
+
+    def _identity(path: Path) -> dict[str, tuple[int, int]]:
+        return {
+            p.relative_to(path).as_posix(): (p.stat().st_ino, p.stat().st_mtime_ns)
+            for p in path.rglob("*")
+            if p.is_file()
+        }
+
+    snapshots: list[dict[str, tuple[int, int]]] = []
+
+    def _first() -> Path:
+        path = mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+        snapshots.append(_identity(path))
+        return path
+
+    first, second = _run_two_writers(_first, lambda: other.download_and_cache_model("stabilityai/sdxl-turbo"), a_done)
+
+    assert first == second == repo_dir
+    # The files A returned are the ones still there: nothing was moved away or replaced.
+    assert _identity(first) == snapshots[0]
+    _assert_complete_repo(first, cache_dir, diffusers_dir)
+
 
 _CACHE_WORKER = """
 import hashlib, sys
@@ -6945,7 +7125,8 @@ def test_download_and_cache_model_in_two_processes_sharing_a_cache_directory(tmp
     import sys
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    payload = os.urandom(64 * 1024)
+    payloads = [os.urandom(64 * 1024), os.urandom(64 * 1024)]
+    served = itertools.count()
     arrived = threading.Barrier(2, timeout=60)
 
     class _Handler(BaseHTTPRequestHandler):
@@ -6954,13 +7135,14 @@ def test_download_and_cache_model_in_two_processes_sharing_a_cache_directory(tmp
 
         def do_HEAD(self) -> None:
             self.send_response(200)
-            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Content-Length", str(len(payloads[0])))
             self.end_headers()
 
         def do_GET(self) -> None:
             # Hold both requests until each process has started its download, then trickle the body, so
             # the two downloads overlap however long the processes take to start.
             arrived.wait()
+            payload = payloads[next(served)]
             self.send_response(200)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
@@ -6993,9 +7175,12 @@ def test_download_and_cache_model_in_two_processes_sharing_a_cache_directory(tmp
         server.server_close()
 
     assert [proc.returncode for proc in procs] == [0, 0], outputs
-    expected = f"asset.bin:{hashlib.sha256(payload).hexdigest()}"
+    # Each process downloaded a different payload; both return whichever was published first, and it stays.
+    (entry_dir,) = [p for p in cache_dir.iterdir() if p.name != ".locks"]
+    published = (entry_dir / "asset.bin").read_bytes()
+    assert published in payloads
+    expected = f"asset.bin:{hashlib.sha256(published).hexdigest()}"
     assert [(tmp_path / f"out{i}.txt").read_text() for i in range(2)] == [expected, expected]
-    (entry_dir,) = cache_dir.iterdir()
     assert [p.name for p in entry_dir.iterdir()] == ["asset.bin"]
 
 
