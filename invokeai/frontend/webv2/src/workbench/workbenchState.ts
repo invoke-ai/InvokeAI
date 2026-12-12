@@ -97,6 +97,7 @@ import {
   getGalleryItemView,
   getGalleryView,
   settleGalleryValues,
+  withoutGalleryItemsLeavingView,
 } from '@features/gallery/contracts';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { describeError } from '@platform/logging/normalize';
@@ -175,6 +176,7 @@ import { getQueueSourceResultSelection, MAX_QUEUE_BATCH_ITEMS } from '@features/
 import {
   getAutoSwitchFollowedLive,
   getQueueItemSnapshotLabel,
+  isAutoSwitchFollowing,
   isSameSubmissionRetry,
   pickAutoSwitch,
   selectsLandedResult,
@@ -925,20 +927,21 @@ const createRunOutcomeNotification = (
   });
 };
 
-/** Adds queue feedback iff the reduction actually grew that project's queue. */
-const withEnqueueNotification = (
+/** When the reduction queued a run in that project: its notices, and the hold of the view its results go to ends. */
+const withEnqueuedRun = (
   state: WorkbenchState,
-  nextState: WorkbenchState,
+  submitted: WorkbenchState,
   projectId: string | null
 ): WorkbenchState => {
   const before = state.projects.find((project) => project.id === projectId);
-  const after = nextState.projects.find((project) => project.id === projectId);
+  const after = submitted.projects.find((project) => project.id === projectId);
 
   if (!before || !after || before.queue.items.length >= after.queue.items.length) {
-    return nextState;
+    return submitted;
   }
 
   const queueItem = after.queue.items[0];
+  const nextState = releaseAutoSwitchHoldForSubmission(submitted, after.id, queueItem.snapshot.destination);
 
   const metadataOmitted =
     queueItem?.snapshot.sourceId === 'workflow' &&
@@ -1184,12 +1187,14 @@ const getCanvasStagingCandidateSlotIndex = (
 };
 
 const resolveStagingSelectionIndexForSlots = ({
+  held,
   incomingImages,
   pendingImages,
   previousSelectedSlot,
   project,
   slotCount,
 }: {
+  held: boolean;
   incomingImages: CanvasStagingCandidateContract[];
   pendingImages: CanvasStagingCandidateContract[];
   previousSelectedSlot?: CanvasStagingSlot;
@@ -1202,7 +1207,7 @@ const resolveStagingSelectionIndexForSlots = ({
   const { autoSwitchMode } = project.canvas.stagingArea;
   const newestIncoming = incomingImages.at(-1);
 
-  if (newestIncoming && selectsLandedResult(autoSwitchMode, selectedSlot?.kind === 'candidate')) {
+  if (newestIncoming && selectsLandedResult(autoSwitchMode, held, selectedSlot?.kind === 'candidate')) {
     const newestSlotIndex = getCanvasStagingCandidateSlotIndex(project, pendingImages, newestIncoming);
 
     if (newestSlotIndex !== -1) {
@@ -1219,6 +1224,7 @@ const stageCanvasResultImages = (
   project: Project,
   queueItemId: string,
   images: GeneratedImageContract[],
+  held: boolean,
   sourceBackendItemIds?: readonly (number | undefined)[],
   previousSelectedSlot?: CanvasStagingSlot
 ): Project => {
@@ -1233,6 +1239,7 @@ const stageCanvasResultImages = (
     queueItemId,
     queueItem.snapshot.canvas.document,
     images,
+    held,
     sourceBackendItemIds,
     previousSelectedSlot
   );
@@ -1255,6 +1262,7 @@ const stageCanvasImages = (
   queueItemId: string,
   queueDocument: Pick<CanvasDocumentContractV3, 'bbox' | 'height' | 'width'>,
   images: GeneratedImageContract[],
+  held: boolean,
   sourceBackendItemIds?: readonly (number | undefined)[],
   previousSelectedSlot?: CanvasStagingSlot
 ): Project => {
@@ -1292,6 +1300,7 @@ const stageCanvasImages = (
         pendingImageIds: pendingImages.map((image) => image.imageName),
         pendingImages,
         selectedImageIndex: resolveStagingSelectionIndexForSlots({
+          held,
           incomingImages: newImages,
           pendingImages,
           previousSelectedSlot,
@@ -1304,11 +1313,16 @@ const stageCanvasImages = (
   };
 };
 
-const appendCanvasStagingCandidate = (project: Project, candidate: CanvasStagingCandidateContract): Project => {
+const appendCanvasStagingCandidate = (
+  project: Project,
+  candidate: CanvasStagingCandidateContract,
+  held: boolean
+): Project => {
   const appendedCandidate = normalizeStagingCandidate(candidate, project.canvas.document);
   const pendingImages = [...project.canvas.stagingArea.pendingImages, appendedCandidate];
   const slots = getCanvasStagingSlots(getCanvasWithPendingImages(project.canvas, pendingImages), project.queue.items);
   const selectedImageIndex = resolveStagingSelectionIndexForSlots({
+    held,
     incomingImages: [appendedCandidate],
     pendingImages,
     project,
@@ -1334,7 +1348,18 @@ const appendCanvasStagingCandidate = (project: Project, candidate: CanvasStaging
 
 type CanvasStagingFollow = NonNullable<WorkbenchState['canvasStagingFollow']>[string];
 
-const NO_STAGING_FOLLOW: CanvasStagingFollow = { framedSlotIds: [], pinnedSlotId: null };
+const NO_STAGING_FOLLOW: CanvasStagingFollow = { framedSlotIds: [], held: false, pinnedSlotId: null };
+
+export type AutoSwitchHolds = Readonly<Record<ResultDestination, boolean>>;
+
+/** Per destination: Preview follows a project's gallery results, its Canvas staging its canvas results. */
+export const getAutoSwitchHolds = (
+  state: Pick<WorkbenchState, 'canvasStagingFollow' | 'heldPreviewProjectIds'>,
+  projectId: string
+): AutoSwitchHolds => ({
+  canvas: state.canvasStagingFollow?.[projectId]?.held === true,
+  gallery: state.heldPreviewProjectIds?.includes(projectId) === true,
+});
 
 const updateCanvasStagingFollow = (
   state: WorkbenchState,
@@ -1372,7 +1397,8 @@ const recordCanvasStagingFrame = (
     : state;
 };
 
-const updateCanvasStagingPin = (
+/** A pick of a slot pins or holds as `pickAutoSwitch` says; a mode chosen from the menu releases both. */
+const updateCanvasStagingPick = (
   state: WorkbenchState,
   projectId: string,
   mutation: CanvasProjectMutation
@@ -1385,10 +1411,12 @@ const updateCanvasStagingPin = (
   }
 
   const slot = isPick ? getSelectedCanvasStagingSlot(project) : undefined;
-  const pinnedSlotId = slot ? pickStagedSlotAutoSwitch(slot).pinnedId : null;
+  const { held, pinnedId: pinnedSlotId } = slot
+    ? pickStagedSlotAutoSwitch(slot, project.canvas.stagingArea.autoSwitchMode)
+    : { held: false, pinnedId: null };
 
   return updateCanvasStagingFollow(state, projectId, (follow) =>
-    follow.pinnedSlotId === pinnedSlotId ? follow : { ...follow, pinnedSlotId }
+    follow.pinnedSlotId === pinnedSlotId && follow.held === held ? follow : { ...follow, held, pinnedSlotId }
   );
 };
 
@@ -1400,7 +1428,7 @@ const followCanvasStaging = (
 ): Project => {
   const { autoSwitchMode, selectedImageIndex } = project.canvas.stagingArea;
 
-  if (autoSwitchMode === 'off') {
+  if (!isAutoSwitchFollowing(autoSwitchMode, follow.held)) {
     return project;
   }
 
@@ -1409,7 +1437,7 @@ const followCanvasStaging = (
       ? [{ hasOwnFrame: follow.framedSlotIds.includes(slot.id), id: slot.id, state: 'running' as const }]
       : []
   );
-  const followed = getAutoSwitchFollowedLive(autoSwitchMode, lives, follow.pinnedSlotId);
+  const followed = getAutoSwitchFollowedLive(autoSwitchMode, follow.held, lives, follow.pinnedSlotId);
   const nextIndex = followed
     ? slots.findIndex((slot) => slot.id === followed.id)
     : slots[selectedImageIndex]?.kind === 'placeholder'
@@ -1436,7 +1464,7 @@ const pruneCanvasStagingFollow = (
 
   return framedSlotIds.length === follow.framedSlotIds.length && pinnedSlotId === follow.pinnedSlotId
     ? follow
-    : { framedSlotIds, pinnedSlotId };
+    : { ...follow, framedSlotIds, pinnedSlotId };
 };
 
 const reconcileCanvasStagingFollow = (previous: WorkbenchState, next: WorkbenchState): WorkbenchState => {
@@ -1468,7 +1496,7 @@ const reconcileCanvasStagingFollow = (previous: WorkbenchState, next: WorkbenchS
     const pruned = pruneCanvasStagingFollow(follow ?? NO_STAGING_FOLLOW, slots);
     const followed = followCanvasStaging(project, slots, pruned);
 
-    if (pruned.framedSlotIds.length > 0 || pruned.pinnedSlotId !== null) {
+    if (pruned.framedSlotIds.length > 0 || pruned.pinnedSlotId !== null || pruned.held) {
       follows[project.id] = pruned;
     }
     didChangeProjects ||= followed !== project;
@@ -1488,6 +1516,19 @@ const reconcileCanvasStagingFollow = (previous: WorkbenchState, next: WorkbenchS
         ...(didChangeFollows ? { canvasStagingFollow: follows } : {}),
       }
     : next;
+};
+
+/** Holds go with closed projects, as `canvasStagingFollow` entries do. */
+const pruneHeldPreviewProjects = (previous: WorkbenchState, next: WorkbenchState): WorkbenchState => {
+  if (next.projects === previous.projects || !next.heldPreviewProjectIds?.length) {
+    return next;
+  }
+
+  const heldPreviewProjectIds = next.heldPreviewProjectIds.filter((id) =>
+    next.projects.some((project) => project.id === id)
+  );
+
+  return heldPreviewProjectIds.length === next.heldPreviewProjectIds.length ? next : { ...next, heldPreviewProjectIds };
 };
 
 const getLatestCandidateSlotIndex = (project: Project, slots: readonly CanvasStagingSlot[]): number => {
@@ -3444,7 +3485,7 @@ const patchGalleryItemsAcrossProjects = (
           }
         : values.selectedImageQuery;
 
-    return didChange
+    const patchedValues = didChange
       ? {
           ...values,
           compareImage,
@@ -3453,6 +3494,14 @@ const patchGalleryItemsAcrossProjects = (
           ...(selectedImageMoved ? { selectedImagePage: 0, selectedImageQuery } : {}),
         }
       : values;
+    const withoutMoved =
+      changes.boardId === undefined
+        ? patchedValues
+        : withoutGalleryItemsLeavingView(patchedValues, itemKeys, { boardId: changes.boardId, kind: 'move' });
+
+    return changes.starred === undefined
+      ? withoutMoved
+      : withoutGalleryItemsLeavingView(withoutMoved, itemKeys, { kind: 'star', starred: changes.starred });
   });
 };
 
@@ -3514,7 +3563,7 @@ const removeGalleryItemsFromAllProjects = (
       const compareImage = values.compareImage;
       const selectedImageName = typeof values.selectedImageName === 'string' ? values.selectedImageName : null;
       const recentImages = getGalleryImages(values);
-      const selectedItemKeys = getPersistedSelectedGalleryItemKeys(values);
+      const withoutSelected = withoutGalleryItemsLeavingView(values, removedItemKeys, { kind: 'delete' });
       const selectedItem = getGalleryItemFromPersistedValue(values, selectedImage);
       const compareItem = getGalleryItemFromPersistedValue(values, compareImage);
       const selectedImageKey = selectedItem ? toGalleryItemKey(selectedItem) : null;
@@ -3523,7 +3572,6 @@ const removeGalleryItemsFromAllProjects = (
       const nextRecentImages = recentImages.filter(
         (image) => !removedItemKeys.has(toGalleryItemKey({ kind: 'image', name: image.imageName }))
       );
-      const nextSelectedItemKeys = selectedItemKeys.filter((key) => !removedItemKeys.has(key));
       const nextSelectedImage = selectedImageKey && removedItemKeys.has(selectedImageKey) ? null : selectedImage;
       const nextSelectedImageName = selectedNameKey && removedItemKeys.has(selectedNameKey) ? null : selectedImageName;
       const nextCompareImage =
@@ -3534,7 +3582,7 @@ const removeGalleryItemsFromAllProjects = (
 
       if (
         nextRecentImages.length === recentImages.length &&
-        nextSelectedItemKeys.length === selectedItemKeys.length &&
+        withoutSelected === values &&
         nextSelectedImage === selectedImage &&
         nextCompareImage === compareImage &&
         nextSelectedImageName === selectedImageName
@@ -3543,12 +3591,11 @@ const removeGalleryItemsFromAllProjects = (
       }
 
       return {
-        ...values,
+        ...withoutSelected,
         compareImage: nextCompareImage,
         recentImages: nextRecentImages,
         selectedImage: nextSelectedImage,
         selectedImageName: nextSelectedImageName,
-        selectedImageNames: nextSelectedItemKeys,
       };
     });
     const withoutUpscaleInput = updateProjectWidgetValues(withoutGalleryItems, 'upscale', (rawValues) => {
@@ -3650,22 +3697,61 @@ const reconcileDeletedGalleryBoard = (
   return didChangeQueue ? { ...withBoardReferencesCleared, projects } : withBoardReferencesCleared;
 };
 
-const updateGalleryValuesAndStopAutoSwitch = (
+/** A user's pick of a finished result holds Preview's Auto-switch (`pickAutoSwitch`); the setting stays. */
+const updateGalleryValuesAndHoldAutoSwitch = (
   state: WorkbenchState,
   getValues: (values: Record<string, unknown>) => Record<string, unknown>,
   projectId = state.activeProjectId
-): WorkbenchState =>
-  updateProjectById(state, projectId, (project) => {
-    const { mode } = pickAutoSwitch({ kind: 'result' });
+): WorkbenchState => {
+  const next = updateProjectById(state, projectId, (project) =>
+    updateProjectWidgetValues(project, 'gallery', getValues)
+  );
+  const project = next.projects.find((candidate) => candidate.id === projectId);
+  const held = project ? pickAutoSwitch(project.settings.viewerAutoSwitch, { kind: 'result' }).held : false;
 
-    return updateProjectWidgetValues(
-      project.settings.viewerAutoSwitch === mode
-        ? project
-        : { ...project, settings: { ...project.settings, viewerAutoSwitch: mode } },
-      'gallery',
-      getValues
-    );
-  });
+  return !held || getAutoSwitchHolds(next, projectId).gallery
+    ? next
+    : { ...next, heldPreviewProjectIds: [...(next.heldPreviewProjectIds ?? []), projectId] };
+};
+
+const releasePreviewHold = (state: WorkbenchState, projectId: string): WorkbenchState => {
+  const heldPreviewProjectIds = state.heldPreviewProjectIds?.filter((id) => id !== projectId) ?? [];
+
+  return heldPreviewProjectIds.length === (state.heldPreviewProjectIds?.length ?? 0)
+    ? state
+    : { ...state, heldPreviewProjectIds };
+};
+
+const isPreviewCompareArmed = (project: Project): boolean =>
+  getGalleryCompareState(getWidgetValues(project, 'gallery')) === 'armed';
+
+/** A mode chosen from the menu: Preview follows again, and a comparison waiting for its second image ends with it. */
+const resumePreviewAutoSwitch = (state: WorkbenchState, projectId: string): WorkbenchState =>
+  updateProjectById(releasePreviewHold(state, projectId), projectId, (project) =>
+    project.settings.viewerAutoSwitch !== 'off' && isPreviewCompareArmed(project)
+      ? updateProjectWidgetValues(project, 'gallery', (values) => ({ ...values, compareImage: null }))
+      : project
+  );
+
+/** The user's new work releases the hold of the view that shows its results; nothing else's work does. */
+const releaseAutoSwitchHoldForSubmission = (
+  state: WorkbenchState,
+  projectId: string,
+  destination: ResultDestination
+): WorkbenchState => {
+  const project = state.projects.find((candidate) => candidate.id === projectId);
+
+  if (!project || !getAutoSwitchHolds(state, projectId)[destination]) {
+    return state;
+  }
+
+  if (destination === 'canvas') {
+    return updateCanvasStagingFollow(state, projectId, (follow) => ({ ...follow, held: false }));
+  }
+
+  // A comparison waiting for its second image keeps waiting: the run is often the image to compare against.
+  return isPreviewCompareArmed(project) ? state : releasePreviewHold(state, projectId);
+};
 
 const updateQueueItem = (project: Project, queueItemId: string, getItem: (item: QueueItem) => QueueItem): Project => {
   let didChange = false;
@@ -3761,8 +3847,8 @@ const getQueueItemStatusAfterBackendCancellation = (
   return completedBackendItemIds.size > 0 || (item.resultImages?.length ?? 0) > 0 ? 'completed' : 'cancelled';
 };
 
-const shouldSelectGalleryResult = (project: Project, galleryValues: Record<string, unknown>): boolean =>
-  selectsLandedResult(project.settings.viewerAutoSwitch, typeof galleryValues.selectedImageName === 'string');
+const shouldSelectGalleryResult = (project: Project, galleryValues: Record<string, unknown>, held: boolean): boolean =>
+  selectsLandedResult(project.settings.viewerAutoSwitch, held, typeof galleryValues.selectedImageName === 'string');
 
 const getGalleryResultSelectionValues = (
   galleryValues: Record<string, unknown>,
@@ -3797,7 +3883,8 @@ const getGalleryResultSelectionValues = (
 const updateGalleryWithResultImages = (
   project: Project,
   images: GeneratedImageContract[],
-  defaults: ScopedDefaults
+  defaults: ScopedDefaults,
+  held: boolean
 ): Project => {
   if (images.length === 0) {
     return project;
@@ -3814,7 +3901,7 @@ const updateGalleryWithResultImages = (
     .filter((image) => !previousImageNames.has(image.imageName))
     .map((image) => normalizeGalleryImage(image, queueBoardIds.get(image.sourceQueueItemId)));
   const nextSelectedImage =
-    newImages[0] && shouldSelectGalleryResult(project, galleryValues) ? newImages[0] : undefined;
+    newImages[0] && shouldSelectGalleryResult(project, galleryValues, held) ? newImages[0] : undefined;
   return updateProjectWidgetValues(project, 'gallery', () => ({
     ...galleryValues,
     recentImages: getBoundedRecentImages([...newImages, ...previousImages]),
@@ -3830,6 +3917,7 @@ const routeGalleryResultVideos = (
   queueItemId: string,
   videos: readonly GeneratedVideoContract[],
   defaults: ScopedDefaults,
+  held: boolean,
   policyProject: Project = project
 ): Project => {
   const routedNames = new Set(project.queue.items.find((item) => item.id === queueItemId)?.resultVideoNames);
@@ -3844,7 +3932,7 @@ const routeGalleryResultVideos = (
     ...item,
     resultVideoNames: [...(item.resultVideoNames ?? []), ...newVideos.map((newVideo) => newVideo.videoName)],
   }));
-  if (!shouldSelectGalleryResult(policyProject, getWidgetValues(policyProject, 'gallery'))) {
+  if (!shouldSelectGalleryResult(policyProject, getWidgetValues(policyProject, 'gallery'), held)) {
     return nextProject;
   }
 
@@ -3862,7 +3950,8 @@ const routeQueueItemPartialResults = (
   backendItemId: number,
   images: GeneratedImageContract[],
   videos: readonly GeneratedVideoContract[],
-  defaults: ScopedDefaults
+  defaults: ScopedDefaults,
+  holds: AutoSwitchHolds
 ): Project => {
   const queueItem = project.queue.items.find((item) => item.id === queueItemId);
   const destination = queueItem?.snapshot.destination ?? project.invocation.destination;
@@ -3878,10 +3967,11 @@ const routeQueueItemPartialResults = (
   if (destination === 'gallery') {
     // A run's video is its primary output; it takes the selection over any images routed alongside it.
     return routeGalleryResultVideos(
-      updateGalleryWithResultImages(nextProject, images, defaults),
+      updateGalleryWithResultImages(nextProject, images, defaults, holds.gallery),
       queueItemId,
       videos,
       defaults,
+      holds.gallery,
       nextProject
     );
   }
@@ -3895,6 +3985,7 @@ const routeQueueItemPartialResults = (
       nextProject,
       queueItemId,
       images,
+      holds.canvas,
       images.map(() => backendItemId),
       previousSelectedSlot
     )
@@ -3942,7 +4033,8 @@ const routeQueueItemResults = (
   queueItemId: string,
   images: GeneratedImageContract[],
   videos: readonly GeneratedVideoContract[],
-  defaults: ScopedDefaults
+  defaults: ScopedDefaults,
+  holds: AutoSwitchHolds
 ): Project => {
   const queueItem = sourceProject.queue.items.find((item) => item.id === queueItemId);
   const project = recordWorkflowRunPreview(sourceProject, queueItem, images);
@@ -3959,10 +4051,11 @@ const routeQueueItemResults = (
 
   if (destination === 'gallery') {
     return routeGalleryResultVideos(
-      updateGalleryWithResultImages(nextProject, images, defaults),
+      updateGalleryWithResultImages(nextProject, images, defaults, holds.gallery),
       queueItemId,
       videos,
       defaults,
+      holds.gallery,
       nextProject
     );
   }
@@ -3980,7 +4073,14 @@ const routeQueueItemResults = (
     (backendItemId) => !queueItem.cancelledBackendItemIds?.includes(backendItemId)
   );
 
-  return stageCanvasResultImages(nextProject, queueItemId, images, sourceBackendItemIds, previousSelectedSlot);
+  return stageCanvasResultImages(
+    nextProject,
+    queueItemId,
+    images,
+    holds.canvas,
+    sourceBackendItemIds,
+    previousSelectedSlot
+  );
 };
 
 const enqueueCompiledSnapshot = (
@@ -4428,7 +4528,10 @@ export const __workbenchReducerInternal = (
   action: WorkbenchReducerAction,
   context: WorkbenchReducerContext
 ): WorkbenchState => {
-  const next = reconcileCanvasStagingFollow(state, reduceWorkbenchAction(state, action, context));
+  const next = pruneHeldPreviewProjects(
+    state,
+    reconcileCanvasStagingFollow(state, reduceWorkbenchAction(state, action, context))
+  );
   const describeStep = RECORDED_LAYOUT_ACTIONS[action.type];
 
   if (!describeStep || next === state || next.projects === state.projects) {
@@ -5548,7 +5651,7 @@ const reduceWorkbenchAction = (
         );
       }
 
-      return withEnqueueNotification(
+      return withEnqueuedRun(
         state,
         updateProjectById(state, action.projectId, (project) =>
           submitInvocationSnapshot(
@@ -5569,7 +5672,7 @@ const reduceWorkbenchAction = (
       );
     }
     case 'submitModelOnlyUpscale': {
-      return withEnqueueNotification(
+      return withEnqueuedRun(
         state,
         updateProjectById(state, action.projectId, (project) =>
           submitModelOnlyUpscale(project, state.scopedDefaults, action)
@@ -5665,7 +5768,8 @@ const reduceWorkbenchAction = (
           action.backendItemId,
           action.images,
           action.videos ?? [],
-          state.scopedDefaults
+          state.scopedDefaults,
+          getAutoSwitchHolds(state, action.projectId)
         )
       );
     }
@@ -5722,7 +5826,14 @@ const reduceWorkbenchAction = (
       }
 
       const nextState = updateProjectById(state, action.projectId, (project) =>
-        routeQueueItemResults(project, action.queueItemId, action.images, action.videos ?? [], state.scopedDefaults)
+        routeQueueItemResults(
+          project,
+          action.queueItemId,
+          action.images,
+          action.videos ?? [],
+          state.scopedDefaults,
+          getAutoSwitchHolds(state, action.projectId)
+        )
       );
 
       if (action.images.length === 0) {
@@ -5800,6 +5911,7 @@ const reduceWorkbenchAction = (
             action.queueItemId,
             getRetriedCanvasResultDocument(project, action.queueItemId),
             action.images,
+            getAutoSwitchHolds(state, action.projectId).canvas,
             action.images.map(() => action.backendItemId),
             getSelectedCanvasStagingSlot(project)
           )
@@ -5808,11 +5920,11 @@ const reduceWorkbenchAction = (
     }
     case 'appendCanvasStagingCandidate': {
       return updateProjectById(state, action.projectId, (project) =>
-        appendCanvasStagingCandidate(project, action.candidate)
+        appendCanvasStagingCandidate(project, action.candidate, getAutoSwitchHolds(state, action.projectId).canvas)
       );
     }
     case 'selectGalleryItem': {
-      return updateGalleryValuesAndStopAutoSwitch(
+      return updateGalleryValuesAndHoldAutoSwitch(
         state,
         (values) => {
           const selectedImagePage =
@@ -5859,7 +5971,7 @@ const reduceWorkbenchAction = (
       );
     }
     case 'toggleGalleryItemInSelection': {
-      return updateGalleryValuesAndStopAutoSwitch(
+      return updateGalleryValuesAndHoldAutoSwitch(
         state,
         (values) => {
           const itemKey = toGalleryItemKey(action.item);
@@ -5929,7 +6041,7 @@ const reduceWorkbenchAction = (
       );
     }
     case 'setGalleryMultiSelection': {
-      return updateGalleryValuesAndStopAutoSwitch(
+      return updateGalleryValuesAndHoldAutoSwitch(
         state,
         (values) => {
           const semanticKey = gallerySemanticReferenceKey(parseGallerySemanticReference(values.semanticImageQuery));
@@ -5965,7 +6077,7 @@ const reduceWorkbenchAction = (
       const updateValues = (values: Record<string, unknown>) => ({ ...values, compareImage: action.image });
 
       return action.image
-        ? updateGalleryValuesAndStopAutoSwitch(state, updateValues, action.projectId)
+        ? updateGalleryValuesAndHoldAutoSwitch(state, updateValues, action.projectId)
         : updateGalleryValues(state, updateValues, action.projectId);
     }
     case 'selectGalleryBoard': {
@@ -6183,7 +6295,7 @@ const reduceWorkbenchAction = (
           : updated;
       });
 
-      return updateCanvasStagingPin(nextState, action.projectId, action.mutation);
+      return updateCanvasStagingPick(nextState, action.projectId, action.mutation);
     }
     case 'commitCanvasEdit': {
       if (!isHighConfidenceCanvasEditIntent(action.intent)) {
@@ -6193,7 +6305,7 @@ const reduceWorkbenchAction = (
       return updateProjectById(state, action.projectId, (project) => applyAutoRouteForEdit(project, 'canvas', context));
     }
     case 'submitCanvasInvocationSnapshot': {
-      return withEnqueueNotification(
+      return withEnqueuedRun(
         state,
         updateProjectById(state, action.projectId, (project) =>
           enqueueCompiledSnapshot(
@@ -6576,28 +6688,21 @@ const reduceWorkbenchAction = (
       );
     }
     case 'setActiveProjectSettings': {
-      return updateProjectById(state, action.projectId ?? state.activeProjectId, (project) => {
+      const projectId = action.projectId ?? state.activeProjectId;
+      const nextState = updateProjectById(state, projectId, (project) => {
         const settings = normalizeProjectSettings({ ...project.settings, ...action.settings });
         // Both sides' keys: an `undefined` in the patch clears a pin, which leaves the key out of `settings`.
         const keys = new Set([...Object.keys(project.settings), ...Object.keys(settings)]) as Set<
           keyof ProjectSettings
         >;
 
-        if ([...keys].every((key) => areProjectSettingValuesEqual(project.settings[key], settings[key]))) {
-          return project;
-        }
-
-        // Turning Auto-switch back on ends a compare wait, so live frames cannot hide a later comparison.
-        const endsCompareWait =
-          project.settings.viewerAutoSwitch === 'off' &&
-          settings.viewerAutoSwitch !== 'off' &&
-          getGalleryCompareState(getWidgetValues(project, 'gallery')) === 'armed';
-        const nextProject = { ...project, settings };
-
-        return endsCompareWait
-          ? updateProjectWidgetValues(nextProject, 'gallery', (values) => ({ ...values, compareImage: null }))
-          : nextProject;
+        return [...keys].every((key) => areProjectSettingValuesEqual(project.settings[key], settings[key]))
+          ? project
+          : { ...project, settings };
       });
+
+      // Only a mode the user chooses writes Auto-switch, so choosing one, even the current one, resumes following.
+      return 'viewerAutoSwitch' in action.settings ? resumePreviewAutoSwitch(nextState, projectId) : nextState;
     }
     case 'setScopedDefaults': {
       return Object.is(state.scopedDefaults, action.scopedDefaults)

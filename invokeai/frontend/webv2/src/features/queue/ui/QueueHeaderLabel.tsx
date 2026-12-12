@@ -27,7 +27,7 @@ export const QueueHeaderLabel = () => {
         <Text as="span" color={isGenerating ? 'accent.solid' : 'fg.muted'} fontWeight={isGenerating ? '600' : '400'}>
           {t('widgets.queue.generating', { count: inProgress })}
         </Text>{' '}
-        · {t('widgets.queue.waiting', { count: pending })}
+        · {t('widgets.queue.queued', { count: pending })}
         {state ? (
           <Text as="span" color={activity === 'loading-model' ? 'fg.muted' : 'fg.warning'}>
             {' '}

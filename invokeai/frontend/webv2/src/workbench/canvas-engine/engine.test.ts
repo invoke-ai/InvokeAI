@@ -1,4 +1,4 @@
-import type { CanvasEditRefusal } from '@workbench/canvas-engine/capabilities';
+import type { CanvasEditRefusal, StagedPreviewInput } from '@workbench/canvas-engine/capabilities';
 import type {
   CanvasAdjustmentsContract,
   CanvasControlLayerContract,
@@ -9561,6 +9561,7 @@ describe('edit feedback on the surface', () => {
     const { dispatch, projectId, store } = createReducerBackedStore(document);
     const stubBackend = createTestStubRasterBackend();
     const surfaces: StubRasterSurface[] = [];
+    const bitmapStore = createSpyBitmapStore();
     const engine = createCanvasEngine({
       backend: {
         ...stubBackend,
@@ -9570,7 +9571,7 @@ describe('edit feedback on the surface', () => {
           return surface;
         },
       },
-      bitmapStore: createSpyBitmapStore(),
+      bitmapStore,
       imageResolver: () => Promise.resolve(new Blob()),
       projectId,
       store,
@@ -9583,7 +9584,7 @@ describe('edit feedback on the surface', () => {
       windowListeners
         .get(type)
         ?.forEach((listener) => listener({ code, key: code, preventDefault: () => {}, target: null, type }));
-    return { dispatch, engine, key, overlay, refusals, surfaces };
+    return { bitmapStore, dispatch, engine, key, overlay, refusals, surfaces };
   };
 
   it('says why a stroke on a locked layer did nothing, and shows not-allowed until the layer is unlocked', () => {
@@ -9606,6 +9607,109 @@ describe('edit feedback on the surface', () => {
     h.dispatch({ id: 'paint', patch: { isLocked: false }, type: 'updateCanvasLayer' });
     expect(h.engine.stores.cursor.get()).toBe('crosshair');
     h.engine.lifecycle.dispose();
+  });
+
+  describe('raster edits under a shown staged result', () => {
+    const placement = { height: 40, opacity: 1, width: 40, x: 0, y: 0 };
+    const stagedEngine = async (preview: StagedPreviewInput = { imageName: 'staged.png', placement }) => {
+      const h = attachEngine({
+        ...makeDoc(),
+        selectedLayerId: 'paint',
+        stacks: stacksFrom([
+          maskLayer('mask'),
+          {
+            ...(rasterLayer('paint') as CanvasRasterLayerContractV2),
+            source: { bitmap: null, type: 'paint' as const },
+          },
+        ]),
+      });
+      h.engine.previews.setStagedPreview(preview);
+      await flushMicrotasks();
+      h.overlay.fire('pointerenter', pointerAt(0, 0));
+      return h;
+    };
+
+    it('refuses raster writes the result covers, and paints outside it, on a mask or while the result is hidden', async () => {
+      const h = await stagedEngine();
+      h.engine.tools.setTool('brush');
+      const stroke = (from: number, to: number) => {
+        h.overlay.fire('pointerdown', pointerAt(from, from));
+        h.overlay.fire('pointermove', pointerAt(to, to));
+        h.overlay.fire('pointerup', pointerAt(to, to, { buttons: 0 }));
+      };
+      const document = h.engine.document.getDocument();
+
+      stroke(20, 60);
+      expect(h.refusals).toEqual([{ status: 'staged-result' }]);
+      expect(h.engine.history.getEntries().past).toEqual([]);
+      expect(h.engine.document.getDocument()).toBe(document);
+
+      stroke(60, 20);
+      expect(h.engine.history.getEntries().past).toHaveLength(1);
+
+      // A new gradient fills the bbox, so a drag from outside the result is refused too.
+      h.engine.tools.setTool('gradient');
+      stroke(60, 90);
+      expect(h.refusals).toHaveLength(2);
+      expect(getDocumentLeaves(h.engine.document.getDocument())).toHaveLength(2);
+
+      h.engine.tools.setTool('brush');
+      h.dispatch({ id: 'mask', type: 'setCanvasSelectedLayer' });
+      stroke(20, 30);
+      expect(h.engine.history.getEntries().past).toHaveLength(2);
+
+      h.dispatch({ id: 'paint', type: 'setCanvasSelectedLayer' });
+      h.engine.previews.setStagedPreview({ hidden: true, imageName: 'staged.png', placement });
+      stroke(20, 30);
+      expect(h.engine.history.getEntries().past).toHaveLength(3);
+      expect(h.refusals).toHaveLength(2);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('refuses Fill selection and Paste where the result covers them', async () => {
+      const h = await stagedEngine();
+      const document = h.engine.document.getDocument();
+      h.engine.selection.selectAll();
+      const steps = h.engine.history.getEntries().past;
+
+      h.engine.selection.fillSelection();
+      await expect(h.engine.selection.pasteImage({ height: 60, width: 60 } as ImageData)).resolves.toEqual({
+        status: 'staged-result',
+      });
+      expect(h.refusals).toEqual([{ status: 'staged-result' }, { status: 'staged-result' }]);
+      expect(h.engine.history.getEntries().past).toEqual(steps);
+      expect(h.engine.document.getDocument()).toBe(document);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('refuses a Paste whose result is shown while pending uploads settle', async () => {
+      const h = await stagedEngine({ hidden: true, imageName: 'staged.png', placement });
+      const flush = createDeferred<void>();
+      vi.mocked(h.bitmapStore.flushPendingUploads).mockReturnValueOnce(flush.promise);
+      const pasting = h.engine.selection.pasteImage({ height: 60, width: 60 } as ImageData);
+      h.engine.previews.setStagedPreview({ imageName: 'staged.png', placement });
+      await flushMicrotasks();
+      flush.resolve();
+
+      await expect(pasting).resolves.toEqual({ status: 'staged-result' });
+      expect(h.refusals).toEqual([{ status: 'staged-result' }]);
+      expect(getDocumentLeaves(h.engine.document.getDocument())).toHaveLength(2);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('paints under a shown progress frame', async () => {
+      const h = await stagedEngine({ dataUrl: 'data:image/png;base64,AAAA', placement });
+      expect(h.engine.stores.stagingHidesOverlays.get()).toBe(true);
+      h.engine.tools.setTool('brush');
+
+      h.overlay.fire('pointerdown', pointerAt(20, 20));
+      h.overlay.fire('pointermove', pointerAt(30, 30));
+      h.overlay.fire('pointerup', pointerAt(30, 30, { buttons: 0 }));
+
+      expect(h.refusals).toEqual([]);
+      expect(h.engine.history.getEntries().past).toHaveLength(1);
+      h.engine.lifecycle.dispose();
+    });
   });
 
   describe('shape tool through the pointer pipeline', () => {

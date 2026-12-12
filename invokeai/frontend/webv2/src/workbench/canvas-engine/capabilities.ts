@@ -393,12 +393,18 @@ export interface CanvasNoTargetRefusal {
   readonly status: 'cutout-no-target' | 'erase-no-target' | 'selection-erase-no-target';
 }
 
+/** A raster-stack edit where a shown staged candidate covers it, so the user could not see what it changed. */
+export interface CanvasStagedResultRefusal {
+  readonly status: 'staged-result';
+}
+
 /** Edits the user started with no caller to report a refusal to (a stroke, a shape). */
 export type CanvasEditRefusal =
   | SubsetOf<CanvasTransactionOutcome, 'busy' | 'gesture-active' | 'not-ready' | 'over-budget'>
   | AdjustmentRefusal
   | CanvasLayerEditRefusal
-  | CanvasNoTargetRefusal;
+  | CanvasNoTargetRefusal
+  | CanvasStagedResultRefusal;
 
 export type LayerThumbnailRequestResult =
   | 'ready'
@@ -465,7 +471,10 @@ export interface CanvasSelectionCapability {
   invertSelection(): void;
   /** Null if empty. The widget owns system clipboard writes. */
   exportSelectionBlob(): Promise<Blob | null>;
-  /** Settles pending paint uploads first, so placement sees the bounds a content composite export would. */
+  /**
+   * Settles pending paint uploads first, so placement sees the bounds a content composite export would. A
+   * `staged-result` refusal was already reported through `tools.onEditRefused`.
+   */
   pasteImage(pixels: ImageData): Promise<PasteImageResult>;
   liftSelectionToLayer(): NewRasterLayerResult;
   replaceSelectionFromImage(
@@ -480,7 +489,7 @@ export interface CanvasSelectionCapability {
 export type { NewRasterLayerResult };
 
 /** `stale`: the engine or its document moved on while uploads settled. */
-export type PasteImageResult = NewRasterLayerResult | { readonly status: 'stale' };
+export type PasteImageResult = NewRasterLayerResult | CanvasStagedResultRefusal | { readonly status: 'stale' };
 
 export type ReplaceSelectionFromImageResult =
   | { status: 'selected' }
@@ -804,7 +813,10 @@ export type BooleanRasterOperation = 'intersect' | 'cutout' | 'cutaway' | 'exclu
 export interface StagedPreviewPlacement extends Rect {
   opacity: number;
 }
-/** Lands at document coordinates pinned at submission; `hidden` keeps the screen as if the candidate showed. */
+/**
+ * A finished candidate (`imageName`) or a progress frame of a result still generating (`dataUrl`). Lands at document
+ * coordinates pinned at submission; `hidden` keeps the screen as if the candidate showed.
+ */
 export type StagedPreviewInput =
   | { imageName: string; placement: StagedPreviewPlacement; hidden?: boolean }
   | { dataUrl: string; placement: StagedPreviewPlacement };

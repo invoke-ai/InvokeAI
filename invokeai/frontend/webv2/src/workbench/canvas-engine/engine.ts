@@ -123,6 +123,7 @@ import {
   createCanvasMutationContext,
   type CanvasMutationContext,
 } from '@workbench/canvas-engine/controllers/mutationContext';
+import { pastedRect } from '@workbench/canvas-engine/controllers/newRasterLayerController';
 import { PaintLineEndController } from '@workbench/canvas-engine/controllers/paintLineEndController';
 import { PersistenceController } from '@workbench/canvas-engine/controllers/persistenceController';
 import { PsdExportController } from '@workbench/canvas-engine/controllers/psdExportController';
@@ -161,7 +162,7 @@ import {
 } from '@workbench/canvas-engine/exportRasterComposite';
 import { createPointerPipeline, type PointerPipeline } from '@workbench/canvas-engine/input/pointerPipeline';
 import { createWheelInput } from '@workbench/canvas-engine/input/wheel';
-import { isEmpty, union } from '@workbench/canvas-engine/math/rect';
+import { containsPoint, intersect, isEmpty, union } from '@workbench/canvas-engine/math/rect';
 import { hasSpatialAdjustments } from '@workbench/canvas-engine/render/adjustments';
 import { createColorSampler } from '@workbench/canvas-engine/render/colorSample';
 import {
@@ -888,6 +889,22 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       }
     }
   };
+  /**
+   * A shown candidate draws above the raster stack, so a raster-stack edit it covers would change pixels the user cannot
+   * see: refuse and report it. A hidden (eye-toggled) candidate covers nothing. A progress frame covers the stack too
+   * but refuses nothing: it cannot be accepted, discarded or hidden, and the next pass is painted while one runs. Reads
+   * what is on screen, not the latest request, whose decode may still be in flight.
+   */
+  const refusesUnderStagedResult = (covers: (shown: Rect) => boolean): boolean => {
+    const staged = renderController.previews.getStaged();
+    if (staged?.kind !== 'candidate' || renderController.previews.getSam()?.isolated || !covers(staged.placement)) {
+      return false;
+    }
+    reportEditRefusal({ status: 'staged-result' });
+    return true;
+  };
+  const refusesRasterEditUnderStagedResult = (area: Rect): boolean =>
+    refusesUnderStagedResult((shown) => intersect(shown, area) !== null);
   const strokeEdits = createStrokeEdits({
     applyImagePatch,
     commitPaintEdit: () => mutationPort.commitEdit({ kind: 'paint' }),
@@ -938,6 +955,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       isRasterCacheReady: (layer, document) => isLayerCacheReadyForOp(layer, document),
       isGestureActive: () => pipeline.isGestureActive(),
       getTransformSessionLayerId: () => stores.transformSession.get()?.layerId ?? null,
+      refusesUnderStagedResult: refusesRasterEditUnderStagedResult,
       layers: layerCache,
       markDirty: (layerId) => bitmapStore.markLayerDirty(layerId),
       notifyPainted: notifyLayerPainted,
@@ -1962,6 +1980,13 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     isReplaying: () => history.isReplaying(),
     maybeCommitModalSession: () => commitOpenTextSession(),
     onGestureChange,
+    refusesPress: (input) =>
+      refusesUnderStagedResult((shown) => {
+        const write = activeTool()?.pressRasterWrite?.(toolContext, input);
+        return write === 'press'
+          ? containsPoint(shown, input.documentPoint)
+          : !!write && intersect(shown, write) !== null;
+      }),
     setTool: (id, opts) => setTool(id, opts),
     updateCursor,
     viewport,
@@ -2529,6 +2554,14 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
 
   const pasteImage = async (pixels: ImageData): Promise<PasteImageResult> => {
+    const refusesPaste = (): boolean => {
+      const doc = mirror.getDocument();
+      return doc !== null && refusesRasterEditUnderStagedResult(pastedRect(doc, pixels));
+    };
+    // Decided before the float lands, so a refused paste changes nothing.
+    if (refusesPaste()) {
+      return { status: 'staged-result' };
+    }
     floatingSelection.commit();
     const documentGeneration = rasterController.getDocumentGeneration();
     const generation = lifecycleGeneration;
@@ -2544,6 +2577,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       rasterController.getDocumentGeneration() !== documentGeneration
     ) {
       return { status: 'stale' };
+    }
+    // Asked again: the placement or the staged result may have changed while uploads settled.
+    if (refusesPaste()) {
+      return { status: 'staged-result' };
     }
     return layerController.newRasterLayer.pasteImage(pixels, 'Pasted', 'Paste');
   };

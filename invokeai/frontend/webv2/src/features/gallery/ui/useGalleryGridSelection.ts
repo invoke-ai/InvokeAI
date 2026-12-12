@@ -15,7 +15,7 @@ import { useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
 
 import type { GalleryItemContextMenuTarget } from './GalleryUiContext';
 
-import { useGallerySelectionStarred, useGalleryWidget } from './GalleryWidgetContext';
+import { useGalleryActionSelection, useGallerySelectionStarred, useGalleryWidget } from './GalleryWidgetContext';
 
 const getGalleryItemRange = (
   orderedRefs: readonly GalleryItemRef[],
@@ -35,6 +35,10 @@ const getGalleryItemRange = (
   return orderedRefs.slice(start, end + 1);
 };
 
+// Compared only when a lookup lands, so a large selection costs nothing per render.
+const haveSameKeys = (left: readonly string[], right: readonly string[]): boolean =>
+  left === right || (left.length === right.length && left.every((key, index) => key === right[index]));
+
 /** Async range selection fetches past the loaded window; apply only if account, filter and anchor still match. */
 export const useGalleryGridSelection = ({
   getItemReturnFocus,
@@ -47,19 +51,18 @@ export const useGalleryGridSelection = ({
 } = {}) => {
   // `loadedItems` includes the strip, whose starred items the listing window may not hold; the context menu and
   // ctrl-toggle must resolve those too.
-  const { actions, filter, gallery, loadedItems, starredStrip } = useGalleryWidget();
+  const { actions, filter, gallery, loadedItems, selectAll, starredStrip } = useGalleryWidget();
   const queryClient = useQueryClient();
   const [contextMenuTarget, setContextMenuTarget] = useState<GalleryItemContextMenuTarget | null>(null);
 
   const selectedItemKeys = useMemo(() => new Set(gallery.selectedItemKeys), [gallery.selectedItemKeys]);
-  const selectedItemRefs = useMemo(() => gallery.selectedItemKeys.map(parseGalleryItemKey), [gallery.selectedItemKeys]);
+  const { itemRefs: actionSelectionRefs } = useGalleryActionSelection();
 
   const filterIdentity = useMemo(() => JSON.stringify(filter), [filter]);
-  const selectionIdentity = gallery.selectedItemKeys.join('\n');
   const rangeInteractionContextRef = useRef({
     filterIdentity,
     selectedItemKey: gallery.primarySelectedItemKey,
-    selectionIdentity,
+    selectedItemKeys: gallery.selectedItemKeys,
   });
 
   // Next-primary lookups end with the grid; a late result could otherwise toggle a selection changed elsewhere.
@@ -68,17 +71,20 @@ export const useGalleryGridSelection = ({
     nextPrimaryLookupsRef.current.forEach((controller) => controller.abort());
   });
 
-  const syncRangeInteractionContext = useCallback(
+  /** Callback ref for the grid: what async range, toggle and Select all runs check when they land, as committed. */
+  const syncCommittedSelection = useCallback(
     (node: HTMLDivElement | null) => {
       if (node) {
         rangeInteractionContextRef.current = {
           filterIdentity,
           selectedItemKey: gallery.primarySelectedItemKey,
-          selectionIdentity,
+          selectedItemKeys: gallery.selectedItemKeys,
         };
       }
+
+      selectAll.syncCommitted(node);
     },
-    [filterIdentity, gallery.primarySelectedItemKey, selectionIdentity]
+    [filterIdentity, gallery.primarySelectedItemKey, gallery.selectedItemKeys, selectAll]
   );
 
   const activeContextMenuTarget = useMemo(() => {
@@ -236,7 +242,7 @@ export const useGalleryGridSelection = ({
           isAccountScopeCurrent(owner) &&
           current.filterIdentity === capturedContext.filterIdentity &&
           current.selectedItemKey === capturedContext.selectedItemKey &&
-          current.selectionIdentity === capturedContext.selectionIdentity
+          haveSameKeys(current.selectedItemKeys, capturedContext.selectedItemKeys)
         ) {
           toggle(nextPrimaryItem);
         }
@@ -275,21 +281,6 @@ export const useGalleryGridSelection = ({
     [actions, selectItemRange, toggleItem]
   );
 
-  /**
-   * Falls back to the primary selection so hotkeys work before a multi-select, but only while a loaded page lists it:
-   * the item Preview keeps showing after a board or filter switch is not this view's to delete or star.
-   */
-  const actionSelectionRefs = useMemo(() => {
-    if (selectedItemRefs.length > 0) {
-      return selectedItemRefs;
-    }
-
-    const primaryKey = gallery.selectedItemKey;
-
-    return primaryKey && loadedItems.some((item) => toGalleryItemKey(item) === primaryKey)
-      ? [parseGalleryItemKey(primaryKey)]
-      : [];
-  }, [gallery.selectedItemKey, loadedItems, selectedItemRefs]);
   const shouldStarSelection = useGallerySelectionStarred(actionSelectionRefs, loadedItems);
 
   const handleThumbnailContextMenu = useCallback(
@@ -297,7 +288,7 @@ export const useGalleryGridSelection = ({
       const itemKey = toGalleryItemKey(item);
       const returnFocus = getItemReturnFocus?.(item);
 
-      if (selectedItemKeys.has(itemKey) && selectedItemKeys.size > 1) {
+      if (actionSelectionRefs.length > 1 && selectedItemKeys.has(itemKey)) {
         const selectionItems = [
           item,
           ...loadedItems.filter(
@@ -308,7 +299,7 @@ export const useGalleryGridSelection = ({
         // The menu sees only loaded items; the star answer also covers selected items no page holds.
         setContextMenuTarget({
           allStarred: !shouldStarSelection,
-          itemRefs: selectedItemRefs,
+          itemRefs: actionSelectionRefs,
           items: selectionItems,
           listingBoardId: gallery.listingBoardId,
           returnFocus,
@@ -320,20 +311,27 @@ export const useGalleryGridSelection = ({
 
       setContextMenuTarget({ itemRefs: [toGalleryItemRef(item)], items: [item], returnFocus, x, y });
     },
-    [getItemReturnFocus, gallery.listingBoardId, loadedItems, selectedItemKeys, selectedItemRefs, shouldStarSelection]
+    [
+      actionSelectionRefs,
+      getItemReturnFocus,
+      gallery.listingBoardId,
+      loadedItems,
+      selectedItemKeys,
+      shouldStarSelection,
+    ]
   );
 
   const getDragItems = useCallback(
     (item: GalleryItem): GalleryItemRef[] => {
       const itemKey = toGalleryItemKey(item);
 
-      if (selectedItemKeys.has(itemKey) && selectedItemKeys.size > 1) {
-        return selectedItemRefs;
+      if (actionSelectionRefs.length > 1 && selectedItemKeys.has(itemKey)) {
+        return actionSelectionRefs;
       }
 
       return [toGalleryItemRef(item)];
     },
-    [selectedItemKeys, selectedItemRefs]
+    [actionSelectionRefs, selectedItemKeys]
   );
 
   const handleCloseContextMenu = useCallback(() => setContextMenuTarget(null), []);
@@ -349,7 +347,7 @@ export const useGalleryGridSelection = ({
     selectedItemKeys,
     selectItemRange,
     shouldStarSelection,
-    syncRangeInteractionContext,
+    syncCommittedSelection,
     toggleItem,
   };
 };
