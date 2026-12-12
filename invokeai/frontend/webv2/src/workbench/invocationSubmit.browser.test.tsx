@@ -119,11 +119,6 @@ const submitGenerate = () => {
   return { dispatched, submission };
 };
 
-const settle = () =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, 0);
-  });
-
 let server: ReturnType<typeof createBoardsServer>;
 
 seedArchitectureCapabilities();
@@ -162,7 +157,7 @@ describe('board-listing reads before a submission', () => {
 
     // The stale listing's one background read lands for the next run; the fresh listing is left alone.
     server.release();
-    await settle();
+    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(server.listingReads()).toHaveLength(ageMs > 0 ? 1 : 0);
   });
 
@@ -170,10 +165,8 @@ describe('board-listing reads before a submission', () => {
     server.hold();
 
     const { dispatched, submission } = submitGenerate();
-    await settle();
-
+    await vi.waitFor(() => expect(server.listingReads()).toHaveLength(1));
     expect(dispatched).not.toHaveBeenCalled();
-    expect(server.listingReads()).toHaveLength(1);
 
     server.release();
     await submission;
@@ -207,18 +200,21 @@ describe('invalidating the gallery', () => {
 
     // No Generate, Video or paste surface observes a listing: nothing is read back.
     await invalidateGallery(queryClient);
-    await settle();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(server.requests).toEqual([]);
 
     // The panel observes its own listing of live boards, invalidated above so it is read back on mount; after that, an
     // invalidation reads back that one listing, not the one with archived boards.
     const stopObserving = new QueryObserver(queryClient, galleryBoardsOptions()).subscribe(() => undefined);
-    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
-    server.requests.length = 0;
-    await invalidateGallery(queryClient);
-    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
-    stopObserving();
-
-    expect(server.listingReads()).toEqual([expect.stringContaining('include_archived=false')]);
+    try {
+      await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      server.requests.length = 0;
+      await invalidateGallery(queryClient);
+      expect(server.listingReads()).toEqual([expect.stringContaining('include_archived=false')]);
+    } finally {
+      stopObserving();
+    }
   });
 });

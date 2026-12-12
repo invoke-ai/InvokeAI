@@ -415,6 +415,22 @@ describe('image recall', () => {
     expect(result?.fields).toContain('seed');
   });
 
+  it.each(['fixed', 'increment'] as const)('remixes a %s panel with a random seed, recalling no seed', (seedMode) => {
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ seed: 42, seedMode }),
+      image,
+      kind: 'remix',
+      metadata,
+      models: [sd1Model, vaeModel],
+      supportedModels: [sd1Model],
+      vaeModels: [vaeModel],
+    });
+
+    expect(result?.values).toMatchObject({ positivePrompt: 'a recalled prompt', seedMode: 'random' });
+    expect(result?.fields).not.toContain('seed');
+  });
+
   describe("the recorded model's default VAE", () => {
     const sdxlVae: VaeModelConfig = { base: 'sdxl', key: 'sdxl-vae', name: 'SDXL VAE', type: 'vae' };
     const recall = (current: GenerateWidgetValues, model: MainModelConfig, vaeModels: VaeModelConfig[]) =>

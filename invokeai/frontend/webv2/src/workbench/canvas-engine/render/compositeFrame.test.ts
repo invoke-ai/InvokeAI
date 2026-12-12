@@ -254,6 +254,7 @@ describe('the staged candidate', () => {
   it('lands at its pinned placement, never at the bbox', () => {
     harness.previews.publishStaged(harness.previews.nextStagedToken(), {
       height: 16,
+      kind: 'candidate',
       placement: { height: 2, opacity: 0.5, width: 3, x: 20, y: 30 },
       surface: surface(16, 16),
       width: 16,
@@ -379,6 +380,7 @@ describe('overlay stacks while a result is staged', () => {
   const publishPreview = () =>
     harness.previews.publishStaged(harness.previews.nextStagedToken(), {
       height: 8,
+      kind: 'candidate',
       placement: { height: 8, opacity: 1, width: 8, x: 0, y: 0 },
       surface: surface(8, 8),
       width: 8,

@@ -65,7 +65,7 @@ Der **Scheduler** ist der Algorithmus, der entscheidet, wie viel Rauschen bei je
 Der **Seed** legt das Ausgangsrauschen für das Bild fest. Dasselbe Modell mit demselben Prompt, Seed und denselben Einstellungen reproduziert dasselbe Bild. So können Sie jeweils eine Einstellung ändern und die Ergebnisse vergleichen.
 
 * **New seed** wählt einen zufälligen Seed.
-* **Seed mode** legt fest, wie Seeds gewählt werden: **Random** wählt bei jedem Druck auf Invoke einen neuen Start-Seed, **Fixed** verwendet den Seed im Feld erneut, und **Increment** und **Decrement** verwenden aufeinanderfolgende Seeds, die um eins hoch- oder heruntergezählt werden. Eine Zeile unter dem Feld zeigt die Seeds, die der nächste Batch verwenden wird.
+* **Seed mode** legt fest, wie Seeds gewählt werden: **Random** wählt bei jedem Druck auf Invoke einen neuen Start-Seed, **Fixed** verwendet den Seed im Feld erneut, und **Increment** und **Decrement** zählen innerhalb jedes Batches um eins hoch oder herunter und beginnen bei jedem Druck auf Invoke wieder beim Seed im Feld. Eine Zeile unter dem Feld zeigt die Seeds, die der nächste Batch verwenden wird.
 * **Recent seeds** zeigt Miniaturansichten der letzten Bilder. Klicken Sie auf eine, um ihren Seed wiederzuverwenden; der Modus wechselt zu Fixed.
 
 ### Modellspezifische Optionen
