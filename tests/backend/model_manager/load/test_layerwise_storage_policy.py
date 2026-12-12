@@ -230,6 +230,7 @@ def test_flux_fixed_bf16_shares_despite_different_global_dtypes(monkeypatch, tmp
 def test_fixed_bf16_constructors_share_one_canonical_copy_across_global_precisions(family, monkeypatch, tmp_path):
     cls, config, reads = _constructor_case(family, monkeypatch, tmp_path)
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_a: True)
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _d: torch.bfloat16))
     store = SharedCpuWeightsStore()
     budget = RamBudget(10**9, store)
     first_loader = device_loader(cls, store, budget, "cuda:0", tmp_path)
@@ -240,7 +241,7 @@ def test_fixed_bf16_constructors_share_one_canonical_copy_across_global_precisio
     try:
         first = _public_load(first_loader, config(), SubModelType.Transformer)
         second = _public_load(second_loader, config(), SubModelType.Transformer)
-        # Both constructors already force BF16 on V2: only identity/sharing should fail there.
+        # BF16-capable devices share the same dtype regardless of the global precision.
         assert first.norm.weight.dtype == second.norm.weight.dtype == torch.bfloat16
         assert getattr(first, FP8_COMPUTE_DTYPE_ATTR) == getattr(second, FP8_COMPUTE_DTYPE_ATTR) == torch.bfloat16
         assert first.proj.weight.data_ptr() == second.proj.weight.data_ptr()

@@ -139,6 +139,8 @@ def test_component_variants_follow_actual_dtype_and_keep_dtype_independent_compo
         assert len(set(keys(ErnieImageDiffusersModel, SubModelType.Tokenizer))) == 1
         assert len(set(keys(ErnieImageDiffusersModel, SubModelType.PromptEnhancerTokenizer))) == 1
         assert len(set(keys(Krea2DiffusersModel, SubModelType.Processor))) == 1
+        assert len(set(keys(WanDiffusersModel, SubModelType.Transformer))) == 2
+        assert len(set(keys(WanDiffusersModel, SubModelType.Transformer2))) == 2
         assert len(set(keys(WanDiffusersModel, SubModelType.VAE))) == 1
         assert len(set(keys(LTX2FolderModel, SubModelType.VAE))) == 2
         assert len(set(keys(LTX2FolderModel, SubModelType.AudioVAE))) == 1
