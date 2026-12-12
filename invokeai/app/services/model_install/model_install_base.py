@@ -271,10 +271,13 @@ class ModelInstallServiceBase(ABC):
 
         :param source: A string representing a URL or repo_id.
 
-        The model file will be downloaded into the system-wide model cache
-        (`models/.cache`) if it isn't already there. Note that the model cache
-        is periodically cleared of infrequently-used entries when the model
-        converter runs.
+        The model file will be downloaded into the download cache directory
+        (`download_cache_dir`, `models/.download_cache` by default), in a folder
+        named after the source, if it isn't already there. A finished download
+        is published with one rename, so a folder holds either nothing or a
+        complete entry, and it is never replaced or removed by later calls.
+        Concurrent calls, also from other processes sharing the directory,
+        download separately and the first to finish wins.
 
         Note that this doesn't automatically install or register the model, but is
         intended for use by nodes that need access to models that aren't directly
