@@ -1,6 +1,6 @@
 """The room a transformer's LoRAs need while it samples, beside its activations."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 import torch
 
@@ -91,6 +91,51 @@ def _weight_workspace_bytes(layer: BaseLayerPatch, weight_elements: int, dtype: 
     return matrix_bytes + factor_bytes, fp32
 
 
+def sidecar_module_update_bytes(
+    module: torch.nn.Module,
+    layers: Sequence[BaseLayerPatch],
+    *,
+    rows: int,
+    dtype: torch.dtype,
+    unsupported_workspace: tuple[int, int] | None = None,
+) -> int:
+    """Reserve one linear's update for its sidecar layers, excluding patch tensors and streamed weights.
+
+    Dense updates use the module's logical input and output widths, including for packed weights.
+    The activation estimate pays for the linear's ordinary output.
+
+    Unsupported layers raise KeyError by default. A caller that owns a model-specific dense patch may supply
+    its legacy bound as `unsupported_workspace` (workspace bytes, residual bytes per element). Each such
+    patch counts toward the shared live-residual limit, including a bias-only patch that returns a zero weight.
+    """
+    if not layers:
+        return 0
+    rank = 0
+    weight_elements = 0
+    dense = []
+    for layer in layers:
+        if isinstance(layer, LoRALayer):
+            rank = max(rank, layer.down.shape[0])
+        else:
+            weight_elements = module.out_features * module.in_features
+            try:
+                workspace = _weight_workspace_bytes(layer, weight_elements, dtype)
+            except KeyError:
+                if unsupported_workspace is None:
+                    raise
+                workspace = unsupported_workspace
+            dense.append(workspace)
+
+    output_bytes = rows * module.out_features * dtype.itemsize
+    update_bytes = output_bytes + rows * rank * dtype.itemsize
+    if dense:
+        residual_size = max(itemsize for _, itemsize in dense)
+        residuals = min(len(dense) - 1, 2)
+        update_bytes += max(workspace for workspace, _ in dense)
+        update_bytes += residuals * weight_elements * residual_size
+    return update_bytes
+
+
 def lora_sidecar_bytes(
     patches: Iterable[ModelPatchRaw],
     transformer: torch.nn.Module,
@@ -113,6 +158,11 @@ def lora_sidecar_bytes(
       the FP32 promotion of a half-precision base and factors. A running sum stays live from the second dense
       patch on the module, and the previous layer's residual can also stay live from the third.
 
+    The bound for the final dense matmul follows from the forward path. The workspace covers the live base
+    and aggregate (two compute-dtype weights), or, for promoted DoRA, the base, FP32 aggregate and cast back
+    to the compute dtype (two compute-dtype weights plus one FP32 weight). The in-place add needs one
+    sidecar output alongside the ordinary output already covered by activations.
+
     Modules run one after another, so only the largest such update counts. On GGUF, int8 and fp8 weights every layer
     is a sidecar, kept on the device: all the sidecars' tensors are counted, plus that update. Other formats merge, but
     the patcher wraps any layer partial loading leaves on the CPU, and that sidecar copies its tensors to the device
@@ -124,10 +174,7 @@ def lora_sidecar_bytes(
     if not patches:
         return 0
     modules = dict(transformer.named_modules())
-    # Per patched module: its resident patch elements, largest low rank, and dense workspaces.
-    elements: dict[str, int] = {}
-    ranks: dict[str, int] = {}
-    workspaces: dict[str, list[tuple[int, int]]] = {}
+    layers_by_path: dict[str, list[BaseLayerPatch]] = {}
     for patch in patches:
         for key, layer in patch.layers.items():
             if not key.startswith(prefix):
@@ -135,26 +182,13 @@ def lora_sidecar_bytes(
             path = key[len(prefix) :]
             if path not in modules:
                 continue
-            elements[path] = elements.get(path, 0) + _elements(layer)
-            if isinstance(layer, LoRALayer):
-                ranks[path] = max(ranks.get(path, 0), layer.down.shape[0])
-            else:
-                module = modules[path]
-                weight_elements = module.out_features * module.in_features
-                workspaces.setdefault(path, []).append(_weight_workspace_bytes(layer, weight_elements, dtype))
+            layers_by_path.setdefault(path, []).append(layer)
+    elements: dict[str, int] = {}
     updates: dict[str, int] = {}
-    for path in elements:
+    for path, layers in layers_by_path.items():
         module = modules[path]
-        dense = workspaces.get(path, [])
-        output_elements = per_sample_rows.get(path, rows) * (module.out_features + ranks.get(path, 0))
-        update_bytes = output_elements * dtype.itemsize
-        if dense:
-            update_bytes += max(workspace for workspace, _ in dense)
-            residuals = min(len(dense) - 1, 2)
-            if residuals:
-                residual_size = max(itemsize for _, itemsize in dense)
-                update_bytes += residuals * module.out_features * module.in_features * residual_size
-        updates[path] = update_bytes
+        elements[path] = sum(_elements(layer) for layer in layers)
+        updates[path] = sidecar_module_update_bytes(module, layers, rows=per_sample_rows.get(path, rows), dtype=dtype)
     if requires_sidecar_patching(transformer, model_format) or count_fp8_weights(transformer):
         return sum(elements.values()) * dtype.itemsize + max(updates.values(), default=0)
     return max((elements[path] * dtype.itemsize + updates[path] for path in elements), default=0)

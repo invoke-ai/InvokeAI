@@ -129,14 +129,14 @@ The analytic terms:
   peak rose ~1.6 GiB over the unstyled one, 0.5 GiB of it the cache. Not measured against the line.
 - The LoRA patches, at their files' size: a 0.03 GiB and a 0.21 GiB bf16 file of plain LoRA layers (`LoRALayer`) on the
   sidecar-patched GGUF Q4_K_M build added 0.02 and 0.22 GiB on the RTX 4090, at 1152x1536 and at 2048 px alike.
-- The sidecar residual of the other patch types (LoKr, LoHa, DoRA, full layers and the rest that are no `LoRALayer`),
-  wherever a layer is patched as a sidecar: a quantized or fp8-stored layer, or one partial loading leaves in RAM.
-  `autocast_linear_forward_sidecar_patches` hands them to `_aggregate_patch_parameters`, which per forward copies the
-  base weight to the device and dequantizes it again, and builds the full residual weight, cast to the input's dtype,
-  beside the base output. For the largest layer such a patch targets, the layer's streamed copy (unless resident), its
-  dequantization or fp8 cast transient, and its weight's elements at float32 plus the compute dtype. Derived from the
-  code path, not measured; once, since the layers run one after another. A packed nvfp4 weight counts half its logical
-  elements, so the residual reads low there; its dequantization transient covers that in practice.
+- For DoRA sidecars on the denoise blocks' linears, the reservation uses the unpacked weight dimensions and the
+  shared sidecar workspace estimate for the base, promoted weights and factors, live residuals and one sidecar
+  output. The activation estimate covers the ordinary linear output. The block DoRA bound is derived from the
+  code path and checked against small FP32 CPU forwards. The fallback for other dense sidecars
+  prices one float32 and one compute-dtype copy of the stored weight's shape, plus its dequantization or fp8 cast
+  transient. For packed NVFP4 and INT4 weights that shape has half the logical input width. The fallback still
+  applies to outer layers, whose row counts and lifetimes differ from the blocks'. #9966 remains open for outer DoRA
+  (including `time_mod_proj`). Only the largest layer's sidecar workspace counts.
 
 Known and not priced: on a dense bf16 or fp16 build a LoRA on a resident layer is patched directly, once, before the
 loop, which takes about 8 bytes per element of the largest patched layer (~1.7 GiB for `time_mod_proj`). It never
@@ -332,6 +332,7 @@ def estimate_krea2_denoise_working_memory(
     cached_references = reference_seq_len if cache_references else 0
     step_tokens = image_seq_len + text_seq_len + joint_references
     style_tokens = image_seq_len + style_text_seq_len if style_text_seq_len else 0
+    tokens = max(step_tokens, style_tokens, cached_references)
     style_reference_seq_len = image_seq_len if style_kv_bytes else 0
     # The largest score matrix any pass materializes, in elements: the step's queries over every key they see (the
     # cached references' and, in an injected block, the style reference's appended ones), the style reference's own
@@ -352,7 +353,7 @@ def estimate_krea2_denoise_working_memory(
         "style_text_tokens": style_text_seq_len,
         "reference_tokens": joint_references,
         "cached_reference_tokens": cached_references,
-        "tokens": max(step_tokens, style_tokens, cached_references),
+        "tokens": tokens,
         "dtype": dtype_name,
         "has_attention_mask": has_attention_mask,
         "cfg": cfg,
@@ -370,7 +371,12 @@ def estimate_krea2_denoise_working_memory(
         "peak_layer_bytes": _peak_layer_bytes(transformer, dtype, weights_resident),
         "model_dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
         "sidecar_residual_bytes": sidecar_residual_bytes(
-            transformer, patches, KREA2_LORA_TRANSFORMER_PREFIX, dtype, weights_resident
+            transformer,
+            patches,
+            KREA2_LORA_TRANSFORMER_PREFIX,
+            dtype,
+            weights_resident,
+            rows_for_path=lambda path: tokens if path.startswith("transformer_blocks.") else None,
         ),
         "regional_mask_bytes": regional_mask_bytes,
         "reference_kv_bytes": reference_kv_cache_bytes(
