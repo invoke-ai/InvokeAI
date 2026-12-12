@@ -2,6 +2,8 @@ from typing import TypeVar
 
 import torch
 
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
+
 T = TypeVar("T", torch.Tensor, None, torch.Tensor | None)
 
 
@@ -20,5 +22,5 @@ def cast_to_device(t: T, to_device: torch.device) -> T:
             streamed = stream_to_device(t, to_device)
             if streamed is not None:
                 return streamed
-        return t.to(to_device)
+        return copy_weight_to_device(t, to_device)
     return t

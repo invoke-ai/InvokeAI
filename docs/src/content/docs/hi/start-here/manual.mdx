@@ -117,7 +117,10 @@ import SetupSwitch from '@components/SetupSwitch.astro'
 
         उदाहरण के लिए, 30xx series या नए GPU के लिए `invokeai[cuda]`, या 16xx या 20xx series GPU के लिए `invokeai[cuda,xformers]`।
       </SetupVariant>
-      <SetupVariant gpu="amd intel none apple arm64" label="NVIDIA को छोड़कर हर सेटअप">
+      <SetupVariant os="windows" gpu="arm64">
+        RTX Spark के लिए, NVIDIA का pinned PyTorch 2.14/CUDA 13.4 build और matching Triton 3.8 इंस्टॉल करने के लिए `invokeai[cuda]` इस्तेमाल करें। Torch backend इस्तेमाल न करें; चरण 7 में NVIDIA index के विकल्प इस्तेमाल करें।
+      </SetupVariant>
+      <SetupVariant gpu="amd intel none apple" label="NVIDIA को छोड़कर हर सेटअप">
         `invokeai` को बिना extras के उपयोग करें। `cuda` extra केवल `--torch-backend=cu130` (Windows x64 या Linux x86_64 पर Nvidia GPU) के लिए है: यह PyTorch के CUDA 13 build को पिन करता है, जो कोई दूसरा backend नहीं देता। `xformers` extra केवल Nvidia 16xx या 20xx series GPUs के लिए है।
       </SetupVariant>
       </SetupSwitch>

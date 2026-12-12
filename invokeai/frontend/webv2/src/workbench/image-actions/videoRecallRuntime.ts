@@ -15,7 +15,6 @@ import type { PendingRecallEvent, RecallRevealContext, RecallRuntime } from './r
 import {
   appendReferenceVideo,
   applyVideoRecallMetadata,
-  getCurrentVideoValues,
   placeConditioningClip,
   placeInitialVideo,
   placeVideoImage,
@@ -174,12 +173,6 @@ export const createVideoRecallRuntime = ({
         requireGenerationMode: false,
         t,
       });
-
-      // A remix asks for a new take, which a fixed seed would not give; increment and decrement already vary it.
-      const current = applied && event.mode === 'remix' ? readVideoValues() : null;
-      if (current && getCurrentVideoValues({ models, videoValues: current }).seedMode === 'fixed') {
-        commands.widgets.patchValues('video', { seedMode: 'random' }, projectId);
-      }
     } else if (event.action === 'initial_video') {
       const placement = placeInitialVideo({ models, video: toPlaceableVideo(event.video), videoValues });
 
