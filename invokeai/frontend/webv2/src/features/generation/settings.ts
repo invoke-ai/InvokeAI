@@ -131,6 +131,7 @@ export {
   isFlux2Qwen3EncoderForModel,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
+  isFlux1MainUnsupportedByLoader,
   isSelfContainedSDNQFlux1Pipeline,
   isVaeAcceptedByBase,
   isVaeCompatibleWithGenerateModel,

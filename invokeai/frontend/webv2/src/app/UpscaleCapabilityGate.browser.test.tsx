@@ -311,7 +311,7 @@ describe('Upscale scheduler options from the served table', () => {
       })
     );
     // FLUX.1 runs the flow schedulers, whose Heun is the second-order one.
-    const flux = { base: 'flux', format: 'diffusers', hash: 'x', key: 'flux-dev', name: 'FLUX.1 dev', type: 'main' };
+    const flux = { base: 'flux', format: 'checkpoint', hash: 'x', key: 'flux-dev', name: 'FLUX.1 dev', type: 'main' };
     store.commands.widgets.patchValues('upscale', {
       ...createDefaultUpscaleWidgetValues(),
       model: flux as never,
