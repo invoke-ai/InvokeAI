@@ -148,6 +148,7 @@ afterEach(async () => {
 
 describe('notifications widget', () => {
   it('shows each notice in the current language with its repeats, age and the buttons its toast offered', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const failure = {
       actions: [
         { itemId: 41, kind: 'reveal-queue-item' },

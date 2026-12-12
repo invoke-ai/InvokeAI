@@ -40,6 +40,7 @@ const LazyGalleryMaintenance = lazy(() =>
 );
 
 export const ThemeSettings = () => {
+  const { t } = useTranslation();
   const themeId = useWorkbenchPreferenceSelector((preferences) => preferences.themeId);
   const selectTheme = useCallback((nextThemeId: WorkbenchThemeId) => {
     void patchWorkbenchPreferences({ themeId: nextThemeId });
@@ -48,17 +49,25 @@ export const ThemeSettings = () => {
   return (
     <SimpleGrid columns={THEME_GRID_COLUMNS} gap="3">
       {THEMES.map((theme) => (
-        <ThemeCard key={theme.id} selected={theme.id === themeId} theme={theme} onSelect={selectTheme} />
+        <ThemeCard
+          key={theme.id}
+          description={t(`settings.catalog.themeId.descriptions.${theme.id}`)}
+          selected={theme.id === themeId}
+          theme={theme}
+          onSelect={selectTheme}
+        />
       ))}
     </SimpleGrid>
   );
 };
 
 const ThemeCard = ({
+  description,
   onSelect,
   selected,
   theme,
 }: {
+  description: string;
   onSelect: (themeId: WorkbenchThemeId) => void;
   selected: boolean;
   theme: ThemeDefinition;
@@ -83,7 +92,7 @@ const ThemeCard = ({
             <Icon as={CheckIcon} boxSize="3" />
           </Box>
         </HStack>
-        <Text css={styles.description}>{theme.description}</Text>
+        <Text css={styles.description}>{description}</Text>
       </Box>
     </chakra.button>
   );
