@@ -311,12 +311,6 @@ export const MenuIconItem = ({
   unavailableReason,
   value,
 }: MenuIconItemProps) => {
-  const glyph = (
-    <Box alignItems="center" display="flex" h="full" justifyContent="center" w="full">
-      <Icon as={icon} boxSize="4" color={tone === 'danger' ? undefined : 'fg'} fill={iconFill ?? 'none'} />
-    </Box>
-  );
-
   return (
     <MenuItem
       aria-label={label}
@@ -324,14 +318,14 @@ export const MenuIconItem = ({
       disabled={disabled}
       flex="1"
       justifyContent="center"
+      position="relative"
       unavailableReason={unavailableReason}
       value={value}
       onSelect={onSelect}
     >
+      <Icon as={icon} boxSize="4" color={tone === 'danger' ? undefined : 'fg'} fill={iconFill ?? 'none'} />
       {/* The reason's tooltip names an unavailable item, so the hover label would only repeat it. */}
-      {unavailableReason ? (
-        glyph
-      ) : (
+      {unavailableReason ? null : (
         <Tooltip
           showArrow
           content={label}
@@ -339,7 +333,8 @@ export const MenuIconItem = ({
           openDelay={300}
           positioning={ICON_ITEM_TOOLTIP_POSITIONING_PROPS}
         >
-          {glyph}
+          {/* Covers the padding too, so the label shows wherever the item highlights. */}
+          <Box inset="0" position="absolute" />
         </Tooltip>
       )}
     </MenuItem>
