@@ -13,15 +13,17 @@ def test_tokenizer_size_counts_known_files_only(tmp_path: Path) -> None:
         "tokenizer.json": 4,
         "tokenizer.json.gz": 8,
         "preprocessor_config.json": 16,
-        "additional_chat_templates/x.jinja": 32,
         "tokenizer.1.json": 64,
         "model.safetensors": 128,
     }
     for name, size in files.items():
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"\0" * size)
+        (tmp_path / name).write_bytes(b"\0" * size)
 
+    assert calc_tokenizer_size_by_fs(tmp_path) == 95
+    templates = tmp_path / "additional_chat_templates"
+    templates.mkdir()
+    (templates / "x.jinja").write_bytes(b"\0" * 32)
+    (templates / "x.txt").write_bytes(b"\0" * 256)
     assert calc_tokenizer_size_by_fs(tmp_path) == 127
 
 

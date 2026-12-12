@@ -20,10 +20,13 @@ import torch
 from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict import (
     NF4_SERIALIZER_SCRATCH_BYTES,
 )
-from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
 
 
 def _build_model(device: torch.device, compress_statistics: bool) -> torch.nn.Module:
+    pytest.importorskip("bitsandbytes")
+
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
     torch.manual_seed(1)
     plain = torch.nn.Linear(64, 16)
     layer = InvokeLinearNF4(
@@ -58,6 +61,9 @@ def _reachable_data_ptrs(model: torch.nn.Module) -> set[int]:
 
 def _measure_one_state_dict(model: torch.nn.Module) -> int:
     """Total bytes one serialization allocates: host storage + device transient + Python objects."""
+    if tracemalloc.is_tracing():
+        pytest.skip("Measuring the serializer peak requires its own tracemalloc session")
+
     model.state_dict()  # warm up so lazy initialization is not charged to the measurement
     before = _reachable_data_ptrs(model)
     on_cuda = next(model.parameters()).device.type == "cuda"
@@ -66,10 +72,12 @@ def _measure_one_state_dict(model: torch.nn.Module) -> int:
         base = torch.cuda.memory_allocated()
         torch.cuda.reset_peak_memory_stats()
     tracemalloc.start()
-    tm_base = tracemalloc.get_traced_memory()[0]
-    state_dict = model.state_dict()
-    tm_peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
+    try:
+        tm_base = tracemalloc.get_traced_memory()[0]
+        state_dict = model.state_dict()
+        tm_peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
     host_storage = sum(
         tensor.untyped_storage().nbytes()
         for tensor in state_dict.values()

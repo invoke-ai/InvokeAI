@@ -2,8 +2,11 @@
 
 import json
 import logging
+import os
 import stat
+from collections.abc import Iterator
 from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Optional
 
@@ -263,6 +266,17 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     return 0  # scheduler/feature_extractor/tokenizer - models without loading to gpu
 
 
+def iter_tokenizer_assets(directory: Path, pattern: str) -> Iterator[Path]:
+    """Probe an optional directory without letting Path.glob suppress ENOMEM."""
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if fnmatch(entry.name, pattern):
+                    yield Path(entry.path)
+    except OSError as e:
+        reraise_allocation_failure(e)
+
+
 def calc_tokenizer_size_by_fs(
     model_path: Path,
     subfolder: Optional[str] = None,
@@ -281,10 +295,10 @@ def calc_tokenizer_size_by_fs(
             for file in path.iterdir()
             if file.name in _TOKENIZER_FILENAMES or (file.name.startswith("tokenizer.") and file.name.endswith(".json"))
         ]
-        files.extend((path / "additional_chat_templates").glob("*.jinja"))
     except OSError as e:
         reraise_allocation_failure(e)
         return runtime_overhead_bytes
+    files.extend(iter_tokenizer_assets(path / "additional_chat_templates", "*.jinja"))
     size = runtime_overhead_bytes
     for file in files:
         try:

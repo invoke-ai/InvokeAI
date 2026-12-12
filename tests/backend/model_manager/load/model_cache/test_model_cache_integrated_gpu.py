@@ -223,29 +223,29 @@ def test_integrated_cuda_partial_load_refuses_when_required_weights_do_not_fit_a
 ):
     """A minimum-weight shortfall raises before transfer and leaves the cache entry reusable."""
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True)
+    _ignore_device_counters(cache)
     try:
-        with _patch_integrated_cuda():
-            cache.put("m", DummyModule())
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", return_value=GB) as room,
+        ):
+            model = DummyModule()
+            cache.put("m", model, execution_device=torch.device("meta"))
             entry = _entry(cache, "m")
-            cache._offload_unlocked_models = MagicMock(return_value=0)  # type: ignore[method-assign]
-            cache._move_model_to_ram = MagicMock(return_value=0)  # type: ignore[method-assign]
-            cache._get_vram_available = MagicMock(return_value=0)  # type: ignore[method-assign]
-            move = MagicMock()
-            cache._move_model_to_vram = move  # type: ignore[method-assign]
 
             with pytest.raises(torch.OutOfMemoryError, match="minimum required weights"):
                 cache.lock(entry, None)
 
-            assert move.call_count == 0
+            assert all(t.device.type == "cpu" for t in itertools.chain(model.parameters(), model.buffers()))
             assert cache._cached_models["m"] is entry
             assert not entry.is_locked
 
-            move.return_value = (0, False)
-            cache._get_vram_available.return_value = entry.cached_model.total_bytes() + 2 * 2**20
-            cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
+            room.return_value = GB + sum(t.nbytes for t in itertools.chain(model.parameters(), model.buffers()))
             assert cache.lock(entry, None)
-            cache.unlock(entry)
-            assert move.call_count == 1
+            try:
+                assert all(t.is_meta for t in itertools.chain(model.parameters(), model.buffers()))
+            finally:
+                cache.unlock(entry)
     finally:
         cache.shutdown()
 
@@ -1008,7 +1008,7 @@ def test_integrated_cuda_make_room_skips_shadow_host_refusal_and_tries_next_entr
                 patch.object(
                     cache,
                     "_integrated_cuda_budget_limits",
-                    side_effect=lambda *_args: (48, 48) if second_unloaded else (0, 0),
+                    side_effect=lambda *_args, host_scratch=0: (48, 48) if second_unloaded else (0, 0),
                 ),
                 # Keep the public make_room path, while making aggregate eviction accounting orthogonal to this
                 # candidate-order regression.
@@ -1121,7 +1121,10 @@ def test_native_integrated_cuda_ram_capacity_honors_vram_cap(mock_logger: MagicM
 
 
 def _offload_with_headroom(cache: ModelCache, request: int, headroom) -> int:
-    def budget_limits(_working_mem_bytes: int | None, _capped: bool, trim_credit: int = 0) -> tuple[int, int]:
+    def budget_limits(
+        _working_mem_bytes: int | None, _capped: bool, trim_credit: int = 0, *, host_scratch: int = 0
+    ) -> tuple[int, int]:
+        assert host_scratch == 0
         return headroom() + trim_credit, sys.maxsize
 
     with (
@@ -1568,24 +1571,23 @@ class _ModuleWithRequiredBuffer(torch.nn.Module):
         self.register_buffer("scale", torch.ones(64))
 
 
-def test_integrated_cuda_min_weights_refusal_counts_the_streaming_reserve_as_held_back(mock_logger: MagicMock):
-    """A model that will run partially loaded with async streaming has its in-flight copies planned
-    for on top of the working memory. When that reserve is what leaves no room for the minimum
-    weights, the refusal's held-back figure includes it, so it adds up to the free figure."""
+def test_integrated_cuda_min_weights_refusal_excludes_unfunded_streaming_copies(mock_logger: MagicMock, fake_streaming):
+    """Even without asynchronous copies the mandatory buffer cannot fit. Name the actual working reserve."""
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, working_mem_gb=3.0)
     _ignore_device_counters(cache)
     try:
         with (
             _patch_integrated_cuda(),
-            patch.object(model_cache_module, "_host_memory_available", return_value=3 * GB + 2 * 2**20),
+            patch.object(model_cache_module, "_host_memory_available", return_value=3 * GB),
+            patch.object(weight_streaming, "STREAM_BUDGET_BYTES", 2 * MB),
         ):
             cache.put("m", _ModuleWithRequiredBuffer())
             entry = _entry(cache, "m")
-            entry.cached_model.weight_streaming_reserve_bytes = lambda: 2 * 2**20  # type: ignore[method-assign]
 
             with pytest.raises(
                 torch.OutOfMemoryError,
-                match=r"only 0\.00MB is usable: 3074\.00MB of host memory is free, with 3074\.00MB held back",
+                match=r"only 0\.00MB is usable: 3072\.00MB of host memory is free, with 3072\.00MB held back "
+                r"for working memory \(`device_working_mem_gb`\)",
             ):
                 cache.lock(entry, None)
     finally:
@@ -1984,8 +1986,8 @@ def test_integrated_cuda_offload_walks_smallest_entry_first_regardless_of_insert
             patch.object(
                 cache,
                 "_integrated_cuda_budget_limits",
-                side_effect=lambda _wm, _capped, trim_credit=0: (
-                    headroom(cache, pool_bytes) + trim_credit,
+                side_effect=lambda _wm, _capped, trim_credit=0, *, host_scratch=0: (
+                    headroom(cache, pool_bytes) + trim_credit - host_scratch,
                     sys.maxsize,
                 ),
             ),
@@ -2021,8 +2023,8 @@ def test_integrated_cuda_dropped_model_kept_across_samples_does_not_shield_the_n
             patch.object(
                 cache,
                 "_integrated_cuda_budget_limits",
-                side_effect=lambda _wm, _capped, trim_credit=0: (
-                    headroom(cache, pool_bytes) + trim_credit,
+                side_effect=lambda _wm, _capped, trim_credit=0, *, host_scratch=0: (
+                    headroom(cache, pool_bytes) + trim_credit - host_scratch,
                     sys.maxsize,
                 ),
             ),
@@ -3448,7 +3450,9 @@ def test_integrated_cuda_admission_counts_unique_buffers_released_by_a_whole_rec
                 else:
                     assert cache._has_offloadable_vram() == (buffer_device == "cuda:0")
                     with patch.object(
-                        cache, "_integrated_cuda_budget_limits", side_effect=lambda *_: (10 * mib, available)
+                        cache,
+                        "_integrated_cuda_budget_limits",
+                        side_effect=lambda *_, host_scratch=0: (10 * mib, available),
                     ):
                         cache._max_vram_cache_size_gb = 1.0
                         freed = cache._offload_unlocked_models(request_mib * mib, all_or_nothing=True)
@@ -3556,7 +3560,7 @@ def test_integrated_cuda_public_make_room_evicts_zero_accounted_tokenizer_before
                 patch.object(
                     cache,
                     "_integrated_cuda_budget_limits",
-                    side_effect=lambda *_args: (available_after_eviction(), 128),
+                    side_effect=lambda *_args, host_scratch=0: (available_after_eviction(), 128),
                 ),
                 patch.object(cache, "_get_physical_vram_available", side_effect=available_after_eviction),
                 MODEL_LOAD_LOCK.read_lock(),

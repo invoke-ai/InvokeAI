@@ -75,6 +75,7 @@ from invokeai.backend.quantization.int8_matmul import (
 )
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, reserve_host_room, state_dict_cast_bytes
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 logger = InvokeAILogger.get_logger(__name__)
 
@@ -368,7 +369,7 @@ class Int8ConvrotLinear(DequantizingLinear):
 
     The model cache wraps this module as ``CustomInt8ConvrotLinear`` (see
     ``AUTOCAST_MODULE_TYPE_MAPPING``), which enables sidecar LoRA patches and lets a partial
-    load leave some int8 buffers on the CPU — the per-call ``.to(device)`` then streams them
+    load leave some int8 buffers on the CPU — each forward then streams them
     (at half the bf16 byte count, being moved before they are widened) instead of failing outright. Fully-resident operation remains
     the intended regime (~20 GiB free VRAM for H3's pruned transformer); streamed layers pay a
     per-forward PCIe cost, and an unquantized model is still the better citizen on small cards.
@@ -408,7 +409,7 @@ class Int8ConvrotLinear(DequantizingLinear):
             self.bias = None
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        # `.to(device)` is a no-op in the intended fully-resident regime; under partial load
+        # The transfer is a no-op in the intended fully-resident regime. Under partial load
         # the model cache may leave these buffers on the CPU, in which case this call streams
         # the int8 weight to the compute device per forward (see the class docstring). The move
         # and the cast stay two steps: a single `.to(device=, dtype=)` from the CPU converts on
@@ -421,7 +422,7 @@ class Int8ConvrotLinear(DequantizingLinear):
         # fc1 in bf16) instead of tripling through an fp32 intermediate (~1.5 GiB). An fp32
         # compute dtype still gets the exact fp32 path for free.
         return _scale_and_derotate(
-            self.weight.to(device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
+            copy_weight_to_device(self.weight, device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
         )
 
     @property
@@ -473,7 +474,7 @@ def _scale_and_derotate(weight: torch.Tensor, scale: torch.Tensor, convrot: bool
     ``weight`` must be a fresh tensor the caller does not keep -- a widening cast always is -- because it is
     scaled in place: that keeps the peak at the derotation's two weight-sized tensors instead of adding a third.
     """
-    weight.mul_(as_column_scale(weight, scale).to(device=weight.device, dtype=weight.dtype))
+    weight.mul_(copy_weight_to_device(as_column_scale(weight, scale), weight.device, dtype=weight.dtype))
     if not convrot:
         return weight
     out_features, in_features = weight.shape
@@ -525,7 +526,10 @@ class Int4ConvrotLinear(DequantizingLinear):
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         # Unpacked on the compute device: under partial load only the packed half byte per element crosses the bus.
         return _scale_and_derotate(
-            unpack_int4_codes(self.weight.to(device), dtype), self.weight_scale, self.convrot, self.group_size
+            unpack_int4_codes(copy_weight_to_device(self.weight, device), dtype),
+            self.weight_scale,
+            self.convrot,
+            self.group_size,
         )
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:

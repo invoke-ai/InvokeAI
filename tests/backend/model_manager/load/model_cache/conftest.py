@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -55,6 +56,8 @@ def fake_streaming(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(weight_streaming, "_registration_self_test", lambda device=None: None)
     monkeypatch.setattr(weight_streaming, "can_stream_weights_to", lambda device, has_ram_copy: has_ram_copy)
     monkeypatch.setattr(weight_streaming, "_streamers", {})
+    # The driverless default has a single host pool. Windows cases supply their CUDA and commit limits.
+    monkeypatch.setattr(weight_streaming, "sys", SimpleNamespace(platform="linux"))
     # Registration selects the model's device, which does not exist here.
     monkeypatch.setattr(torch.cuda, "device", lambda device: nullcontext())
     return registry, runtime

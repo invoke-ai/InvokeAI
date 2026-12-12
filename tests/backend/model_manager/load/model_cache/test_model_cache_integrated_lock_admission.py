@@ -1,13 +1,8 @@
 """Integrated-CUDA lock admission charges an entry's full bytes-left-to-move, even without a RAM copy.
 
-A no-RAM-copy entry may own its CPU tensors or merely view them: many loads leave parameters as
-views of the safetensors file mapping (single-file loads with `assign=True`, `from_pretrained` at
-the stored dtype). Dropping a mapped view returns nothing to the pool - untouched pages were never
-resident and touched ones are clean page cache the host sample already counts as available - so
-the host figure falls by the device bytes as they land, and the demand is the whole move. Torch
-cannot tell a mapped storage from an owned one, so the cache charges every no-RAM-copy entry the
-full amount: the eviction ask, the minimum-weight admission and the move budget all see the whole
-move, with no credit for what the entry's storage class might fund.
+CPU weights may own their storage or view a file mapping. Neither guarantees that dropping a
+tensor will return bytes to the shared pool. Admission charges the full destination up front.
+Later passes can use whatever headroom the pool reports after the preceding move.
 """
 
 import logging
@@ -19,6 +14,7 @@ import pytest
 import torch
 
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -41,11 +37,11 @@ def _integrated_cuda():
         yield
 
 
-def _make_cache(logger: MagicMock) -> ModelCache:
+def _make_cache(logger: MagicMock, *, keep_ram_copy: bool = False) -> ModelCache:
     return ModelCache(
         execution_device_working_mem_gb=0.0,
         enable_partial_loading=True,
-        keep_ram_copy_of_weights=False,
+        keep_ram_copy_of_weights=keep_ram_copy,
         execution_device="cuda:0",
         storage_device="cpu",
         logger=logger,
@@ -75,11 +71,8 @@ def test_integrated_cuda_lock_of_a_no_ram_copy_entry_never_oversells_the_shared_
     """The move budget stays within what the host sample currently reports, so the bytes the move
     lands can never exceed what the shared pool can cover.
 
-    The weights here are freshly allocated - an owned entry that would self-fund its move if torch
-    could tell it apart from a file-mapped one - and the move spy models the other half of the
-    ambiguity: a mapped move repays nothing behind itself, so the sample keeps falling as device
-    bytes land. Reducing the charge for either storage class hands the move a budget above the
-    live sample; the guard holds because the cache charges every no-RAM-copy entry the full move.
+    The move spy models a file mapping with no CPU release and no private-page growth.
+    Each destination allocation reduces the shared pool by its size.
     """
     with _integrated_cuda():
         model = torch.nn.Sequential(
@@ -198,108 +191,125 @@ def test_integrated_cuda_lock_refuses_when_required_weights_exceed_the_free_pool
             cache.shutdown()
 
 
-def _drive_integrated_lock_residency(mock_logger: MagicMock, *, repay: bool) -> tuple[bool, int, int]:
-    """Lock one no-RAM-copy partial-load entry from 4.5 MB of free pool and report (settled,
-    resident bytes, total bytes).
+def _put_streamable_layers(cache: ModelCache) -> tuple[torch.nn.Sequential, CacheRecord]:
+    """Meta exercises the real partial-load selection and assignment without a CUDA driver."""
+    model = torch.nn.Sequential(*(torch.nn.Linear(512, 512, bias=False, dtype=torch.float32) for _ in range(4)))
+    cache.put("m", model, execution_device=torch.device("meta"))
+    return model, cache.get("m")
 
-    The move spy stands in for the driver-less device and models the storage class the funding must
-    tell apart without torch being able to: `repay=True` is an owned entry, whose CPU tensors are
-    freed as they land so the pool gives the bytes back (the sample does not fall); `repay=False` is
-    a file-mapped entry, whose move repays nothing, so the sample falls by exactly the landed bytes.
+
+@pytest.mark.parametrize(
+    ("release", "resident_layers"),
+    [("immediate", (4,)), ("delayed", (1, 2)), ("retained", (1, 1))],
+)
+def test_integrated_cuda_funds_only_visible_source_releases(
+    mock_logger: MagicMock, monkeypatch: pytest.MonkeyPatch, release: str, resident_layers: tuple[int, ...]
+):
+    """One layer fits after reserves. Immediate CPU release offsets its destination exactly.
+    A delayed release can fund the next lock, while a retained CPU shadow never returns those bytes.
     """
     with _integrated_cuda():
-        model = torch.nn.Sequential(_linear(1024), _linear(512))  # ~5.25 MB, all streamable
-        cache = _make_cache(mock_logger)
+        cache = _make_cache(mock_logger, keep_ram_copy=release == "retained")
         try:
-            cache.put("m", model)
-            entry = cache._cached_models["m"]
-            cached = entry.cached_model
-            assert isinstance(cached, CachedModelWithPartialLoad)
-            total = cached.total_bytes()
-            state = {"free": int(4.5 * MB)}
-            assert state["free"] < total
-            cache._get_vram_available = MagicMock(side_effect=lambda *_a, **_k: state["free"])  # type: ignore[method-assign]
+            model, entry = _put_streamable_layers(cache)
+            layer_bytes = model[0].weight.nbytes
+            working = 2 * layer_bytes
+            streaming = layer_bytes if release == "retained" else 0
+            if streaming:
+                assert entry.cached_model.get_cpu_state_dict() is not None
+                monkeypatch.setattr(entry.cached_model, "weight_streaming_reserve_bytes", lambda available: streaming)
+            released = 0
 
-            def move(_entry, budget, _max_bytes=None, working_mem_bytes=None):
-                landed = min(budget, total - cached.cur_vram_bytes())
-                state["free"] += landed if repay else -landed
-                cached._cur_vram_bytes = (cached._cur_vram_bytes or 0) + landed
-                return landed, False
+            def resident_bytes() -> int:
+                return sum(p.nbytes for p in model.parameters() if p.is_meta)
 
-            cache._move_model_to_vram = MagicMock(side_effect=move)  # type: ignore[method-assign]
-            cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
-            settled = cache.lock(entry, None)
-            residency = cached.cur_vram_bytes()
-            cache.unlock(entry)
-            return settled, residency, total
+            def host_available() -> int:
+                destination = resident_bytes()
+                returned = destination if release == "immediate" else released
+                return working + streaming + layer_bytes - destination + returned
+
+            monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+            monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+            for expected in resident_layers:
+                settled = cache.lock(entry, working_mem_bytes=working)
+                try:
+                    assert settled
+                    assert entry.cached_model.cur_vram_bytes() == resident_bytes() == expected * layer_bytes
+                    assert host_available() >= working + streaming
+                finally:
+                    cache.unlock(entry)
+                if release == "delayed":
+                    released = resident_bytes()
         finally:
             cache.shutdown()
 
 
-def test_integrated_cuda_owned_move_is_funded_to_full_residency_while_mapped_stops_partial(
-    mock_logger: MagicMock,
-):
-    """Two locks from identical headroom: an owned-weights entry's move repays the pool behind it, so
-    the funded re-sampling keeps admitting the next move and it converges to full residency; a
-    file-mapped entry's move repays nothing, the sample drains, and it stops at a partial load rather
-    than overselling the pool. The funding re-samples the pool as bytes land, so the owned repayment
-    is captured and the mapped drain is never handed a budget above the live sample."""
-    owned_settled, owned_resident, owned_total = _drive_integrated_lock_residency(mock_logger, repay=True)
-    mapped_settled, mapped_resident, mapped_total = _drive_integrated_lock_residency(mock_logger, repay=False)
-
-    assert owned_settled
-    assert owned_resident == owned_total, (
-        f"owned weights settled at {owned_resident / MB:.2f}MB of {owned_total / MB:.2f}MB: "
-        "the move repays the pool but the budget was not re-sampled, so it stopped at the first sample"
-    )
-    assert mapped_settled
-    assert 0 < mapped_resident < mapped_total, (
-        f"mapped weights settled at {mapped_resident / MB:.2f}MB of {mapped_total / MB:.2f}MB: "
-        "expected a partial load (the rest streams), not full or empty residency"
-    )
-
-
-def test_integrated_cuda_funded_move_never_overshoots_the_callers_pacing_cap(mock_logger: MagicMock):
-    """One lock() call moves at most the caller's `max_move_bytes`, however many funded passes it runs.
-
-    The funding loop re-samples between passes, and a budget below the pacing cap makes each pass
-    budget-limited. If every pass is handed the full cap rather than what is left of the caller's
-    budget, a later pass pushes the total past the cap and the caller's per-call bound is loosened by
-    up to a whole pass. The owned (repaying) move keeps the pool sample high, so the loop would
-    otherwise keep funding passes past the cap.
-    """
+def test_integrated_cuda_funded_passes_share_the_callers_pacing_cap(mock_logger: MagicMock):
+    """With two layers available per pass, a three-layer pacing cap leaves one for continuation."""
     with _integrated_cuda():
-        model = torch.nn.Sequential(_linear(1024), _linear(512), _linear(1024), _linear(256))
         cache = _make_cache(mock_logger)
         try:
-            cache.put("m", model)
-            entry = cache._cached_models["m"]
-            cached = entry.cached_model
-            assert isinstance(cached, CachedModelWithPartialLoad)
-            total = cached.total_bytes()
+            model, entry = _put_streamable_layers(cache)
+            layer_bytes = model[0].weight.nbytes
+            cap = 3 * layer_bytes
+            with patch.object(cache, "_get_vram_available", return_value=2 * layer_bytes):
+                settled = cache.lock(entry, None, max_move_bytes=cap)
+                try:
+                    assert sum(p.nbytes for p in model.parameters() if p.is_meta) == cap
+                    assert not settled
+                    assert cache.continue_lock(entry, None, max_move_bytes=cap)
+                    assert all(p.is_meta for p in model.parameters())
+                finally:
+                    if entry.is_locked:
+                        cache.unlock(entry)
+        finally:
+            cache.shutdown()
 
-            cap = 4 * MB
-            budget = 3 * MB  # below the cap: every pass is budget-limited, not cap-limited
-            assert budget < total
-            cache._get_vram_available = MagicMock(side_effect=lambda *_a, **_k: budget)  # type: ignore[method-assign]
 
-            def move(_entry, _budget, _max_bytes=None, working_mem_bytes=None):
-                landed = min(_budget, total - cached.cur_vram_bytes(), _max_bytes or total)
-                cached._cur_vram_bytes = (cached._cur_vram_bytes or 0) + landed
-                return landed, False
+@pytest.mark.parametrize(
+    ("available_layers", "pace_layers", "moved_layers"),
+    [(1, 1, 0), (1, None, 4), (2, 3, 2)],
+    ids=["buffer-at-cap", "buffer-funds-next-pass", "mixed-pass"],
+)
+def test_integrated_cuda_paces_buffers_with_weights_but_counts_only_resident_weights(
+    mock_logger: MagicMock, available_layers: int, pace_layers: int | None, moved_layers: int
+):
+    """Immediate CPU release replenishes each pass. A buffer costs a layer of the first pass's pace."""
+    with _integrated_cuda():
+        cache = _make_cache(mock_logger)
+        try:
+            model = torch.nn.Sequential(*(torch.nn.Linear(512, 512, bias=False) for _ in range(4)))
+            model.register_buffer("scale", torch.ones_like(model[0].weight), persistent=False)
+            cache.put("m", model, execution_device=torch.device("meta"))
+            entry = cache.get("m")
+            layer_bytes = model.scale.nbytes
+            pace = pace_layers * layer_bytes if pace_layers else None
+            with patch.object(cache, "_get_vram_available", return_value=available_layers * layer_bytes):
+                settled = cache.lock(entry, None, max_move_bytes=pace)
+                try:
+                    assert model.scale.is_meta
+                    assert entry.cached_model.cur_vram_bytes() == moved_layers * layer_bytes
+                    assert settled == (moved_layers == len(model))
+                    if not settled:
+                        assert cache.continue_lock(entry, None)
+                    assert all(p.is_meta for p in model.parameters())
+                    assert entry.cached_model.cur_vram_bytes() == len(model) * layer_bytes
+                finally:
+                    if entry.is_locked:
+                        cache.unlock(entry)
+        finally:
+            cache.shutdown()
 
-            cache._move_model_to_vram = MagicMock(side_effect=move)  # type: ignore[method-assign]
-            cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
-            settled = cache.lock(entry, None, max_move_bytes=cap)
-
-            assert settled is False, "a model larger than the pacing cap must report truncated"
-            residency = cached.cur_vram_bytes()
-            assert residency <= cap, (
-                f"the funded move overshot the caller's {cap / MB:.2f}MB pacing cap: "
-                f"{residency / MB:.2f}MB landed inside one lock() call"
-            )
-            cache.unlock(entry)
+@pytest.mark.parametrize("pace", [0, -1])
+def test_integrated_cuda_rejects_nonpositive_pacing_instead_of_requesting_continuation(mock_logger, pace):
+    with _integrated_cuda():
+        cache = _make_cache(mock_logger)
+        try:
+            _, entry = _put_streamable_layers(cache)
+            with pytest.raises(ValueError, match="max_bytes must be positive"):
+                cache.lock(entry, None, max_move_bytes=pace)
+            assert not entry.is_locked
         finally:
             cache.shutdown()
 

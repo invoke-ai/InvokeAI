@@ -644,35 +644,42 @@ def test_non_u8_embedded_safetensors_falls_back_without_reading_payload(
     assert reads.tensors == {}
 
 
-def test_mistral_sizing_propagates_scandir_enomem_before_embedded_decode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("directory", "fail_at"),
+    [("additional_chat_templates", 1), ("text_encoder", 1), ("text_encoder", 2)],
+    ids=["template-sizing", "shard-sizing", "shard-loading"],
+)
+def test_mistral_scandir_enomem_aborts_before_decode_or_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str, fail_at: int
 ) -> None:
     vocab_path = tmp_path / "vocab.json"
     _write_valid_tekken(vocab_path)
-    vocab_bytes = vocab_path.read_bytes().ljust(18 * MIB, b" ")
+    vocab_bytes = vocab_path.read_bytes()
+    if directory == "text_encoder" and fail_at == 1:
+        # Losing this header would admit a 144 MiB decode with only 132 MiB available.
+        vocab_bytes = vocab_bytes.ljust(18 * MIB, b" ")
     model_path = tmp_path / "encoder"
-    tokenizer_dir = model_path / "tokenizer"
-    tokenizer_dir.mkdir(parents=True)
-    (tokenizer_dir / "tokenizer_config.json").write_text("{}", encoding="utf-8")
+    templates = model_path / "additional_chat_templates"
+    templates.mkdir(parents=True)
+    (templates / "x.jinja").write_text("template", encoding="utf-8")
     text_encoder_dir = model_path / "text_encoder"
     text_encoder_dir.mkdir()
     embedded = text_encoder_dir / "model.safetensors"
     save_file({"tekken_model": torch.frombuffer(bytearray(vocab_bytes), dtype=torch.int8)}, str(embedded))
+    fallback = _FakeLoader("AutoTokenizer", result=object())
+    monkeypatch.setattr(mistral_encoder, "_TOKENIZER_LOADER_CLASSES", (fallback,))
     _no_hf_fallback(monkeypatch)
 
     original_scandir = os.scandir
-    failed = False
     scandir_calls = 0
     error = OSError(errno.ENOMEM, "injected scandir allocation failure")
 
     def fail_once(path):
-        nonlocal failed, scandir_calls
-        if isinstance(path, (str, bytes, os.PathLike)) and Path(path) == text_encoder_dir and not failed:
-            failed = True
+        nonlocal scandir_calls
+        if isinstance(path, (str, os.PathLike)) and Path(path) == model_path / directory:
             scandir_calls += 1
-            raise error
-        if isinstance(path, (str, bytes, os.PathLike)) and Path(path) == text_encoder_dir:
-            scandir_calls += 1
+            if scandir_calls == fail_at:
+                raise error
         return original_scandir(path)
 
     monkeypatch.setattr(os, "scandir", fail_once)
@@ -688,10 +695,10 @@ def test_mistral_sizing_propagates_scandir_enomem_before_embedded_decode(
         loader._load_and_cache(config, SubModelType.Tokenizer)
 
     _assert_allocation_error(exc_info.value, error)
-    assert failed
-    assert scandir_calls == 1
+    assert scandir_calls == fail_at
     decode.assert_not_called()
-    assert cache.requests == []
+    assert fallback.calls == []
+    assert len(cache.requests) == fail_at - 1
     assert cache.model is None
 
 

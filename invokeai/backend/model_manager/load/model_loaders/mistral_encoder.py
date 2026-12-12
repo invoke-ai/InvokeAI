@@ -19,9 +19,8 @@ that embedded tokenizer directly; otherwise we fall back to fetching the
 tokenizer from ``black-forest-labs/FLUX.2-dev`` via HuggingFace.
 """
 
-import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -53,6 +52,7 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     calc_tokenizer_size_by_fs,
+    iter_tokenizer_assets,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
@@ -788,20 +788,8 @@ def _embedded_tekken_size(model_path: Path) -> int:
     return 0
 
 
-def _embedded_tekken_size_in_directory(directory: Path) -> int:
-    """Find the largest embedded Tekken byte count without hiding allocation failures."""
-    size = 0
-    try:
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                matches = entry.name.endswith(".safetensors")
-                if os.name == "nt":
-                    matches = entry.name.lower().endswith(".safetensors")
-                if matches:
-                    size = max(size, _embedded_tekken_size(Path(entry.path)))
-    except OSError as e:
-        reraise_allocation_failure(e)
-    return size
+def _encoder_shards(model_path: Path) -> Iterator[Path]:
+    return iter_tokenizer_assets(model_path / "text_encoder", "*.safetensors")
 
 
 def _mistral_tokenizer_estimates(model_path: Path, *, include_host: bool) -> tuple[int, int | None]:
@@ -833,9 +821,9 @@ def _mistral_tokenizer_estimates(model_path: Path, *, include_host: bool) -> tup
         for directory in (tokenizer_dir, model_path)
         for filename in (_TEKKEN_FILENAME, "tokenizer.json")
     )
-    embedded_bytes = (
-        _embedded_tekken_size_in_directory(model_path / "text_encoder") if include_host or not local_vocab else 0
-    )
+    embedded_bytes = 0
+    if include_host or not local_vocab:
+        embedded_bytes = max((_embedded_tekken_size(shard) for shard in _encoder_shards(model_path)), default=0)
     disk_bytes = local_bytes if local_vocab else max(local_bytes, embedded_bytes)
     host_bytes = (
         max(
@@ -1150,12 +1138,10 @@ def _load_tokenizer_for_model(model_path: Path, logger: Any, variant: MistralVar
                 return obj
         # Some diffusers folders ship the encoder weights as text_encoder/*.safetensors
         # which may embed Tekken — probe each in turn.
-        text_encoder_dir = model_path / "text_encoder"
-        if text_encoder_dir.is_dir():
-            for st in sorted(text_encoder_dir.glob("*.safetensors")):
-                embedded = _try_load_embedded_tekken(st, logger, flux2_template=flux2_template)
-                if embedded is not None:
-                    return embedded
+        for st in sorted(_encoder_shards(model_path)):
+            embedded = _try_load_embedded_tekken(st, logger, flux2_template=flux2_template)
+            if embedded is not None:
+                return embedded
         # 4. Processor / tokenizer files alongside the encoder weights at the folder root.
         obj = _try_load_tokenizer_from_dir(model_path, "model root", logger, flux2_template=flux2_template)
         if obj is not None:
