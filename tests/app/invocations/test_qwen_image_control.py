@@ -29,7 +29,7 @@ from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDeno
 from invokeai.app.invocations.vae.qwen_image_image_to_latents import QwenImageImageToLatentsInvocation
 from invokeai.backend.fun_controlnet.hooks import FunControlHooks
 from invokeai.backend.fun_controlnet.qwen_image import QwenImageFunControlBranch
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, QwenImageVariantType
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
@@ -249,12 +249,14 @@ def _inpaint_mask() -> Image.Image:
     return mask
 
 
-def _context(tmp_path, transformer_info=None, control_info=None, vae_info=None, masked_prompt=False) -> MagicMock:
+def _context(
+    tmp_path, transformer_info=None, control_info=None, vae_info=None, masked_prompt=False, variant=None
+) -> MagicMock:
     infos = {ModelType.Main: transformer_info, ModelType.ControlNet: control_info, ModelType.VAE: vae_info}
     context = MagicMock()
     context.models.load.side_effect = lambda identifier: infos[identifier.type]
     context.models.get_config.return_value = SimpleNamespace(
-        base=BaseModelType.QwenImage, type=ModelType.Main, format=ModelFormat.Checkpoint
+        base=BaseModelType.QwenImage, type=ModelType.Main, format=ModelFormat.Checkpoint, variant=variant
     )
     # No `scheduler/` beside it: the node falls back to the Qwen-Image schedule defaults.
     context.models.get_absolute_path.return_value = tmp_path / "qwen_image.safetensors"
@@ -292,8 +294,14 @@ def test_control_is_refused_without_its_vae_or_beside_reference_latents(tmp_path
     assert context.models.load.call_count == 1
 
 
-def test_control_is_refused_on_an_edit_transformer(tmp_path) -> None:
-    context = _context(tmp_path, transformer_info=_loaded(_tiny_transformer(zero_cond_t=True), _stopping))
+@pytest.mark.parametrize(
+    ("variant", "zero_cond_t"),
+    [(QwenImageVariantType.Edit, True), (QwenImageVariantType.Edit, False), (None, True)],
+    ids=["edit-2511", "edit-2508-2509", "variantless-record-of-a-zero-cond-t-build"],
+)
+def test_control_is_refused_on_an_edit_transformer(tmp_path, variant, zero_cond_t) -> None:
+    transformer_info = _loaded(_tiny_transformer(zero_cond_t=zero_cond_t), _stopping)
+    context = _context(tmp_path, transformer_info=transformer_info, variant=variant)
 
     with pytest.raises(ValueError, match="Edit transformer"):
         _denoise()._run_diffusion(context)

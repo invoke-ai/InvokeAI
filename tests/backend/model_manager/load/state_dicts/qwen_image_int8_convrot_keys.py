@@ -9,7 +9,7 @@ Subsetting rule: `transformer_blocks` index 0, plus every key outside a stack. V
 The names are diffusers' already, so nothing renames them before the module tree. Every attention projection,
 both MLPs and both modulation linears of a block are int8 with a `[out, 1]` float32 scale and a rotated marker;
 `img_in`, `txt_in`, `proj_out`, `norm_out.linear` and the timestep embedder stay bf16. The dotless, zero-element
-`__index_timestep_zero__` belongs to no module (`is_edit` and `zero_cond_t` come from the config), so it has to ride through the load without a marker, a scale or a place to land."""
+`__index_timestep_zero__` belongs to no module (the loader reads `zero_cond_t` from its presence), so it has to ride through the load without a marker, a scale or a place to land."""
 
 state_dict_keys: dict[str, tuple[list[int], str]] = {
     "__index_timestep_zero__": ([0], "F32"),
