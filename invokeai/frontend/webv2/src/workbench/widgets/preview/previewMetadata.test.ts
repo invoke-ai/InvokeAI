@@ -404,3 +404,17 @@ it('formats CFG schedule arrays cleanly and omits malformed or empty arrays', ()
   expect(values(parsePreviewMetadata({ cfg_scale: [7, 'bad'] }, image))).toEqual({});
   expect(values(parsePreviewMetadata({ cfg_scale: [7, Number.NaN] }, image))).toEqual({});
 });
+
+it('displays regions using both Canvas camelCase positivePrompt and backend snake_case positive_prompt', () => {
+  const entries = parsePreviewMetadata(
+    {
+      regions: [{ positive_prompt: 'masked backend region' }, { positivePrompt: 'canvas region prompt' }],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'regions-0', label: 'Regions', value: 'masked backend region', isMultiline: true },
+    { key: 'regions-1', label: 'Regions', value: 'canvas region prompt', isMultiline: true },
+  ]);
+});

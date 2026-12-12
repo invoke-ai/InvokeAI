@@ -69,7 +69,7 @@ is also the fallback written when the remux fails, so a record is never lost to 
 
 ## The record: `invokeai_metadata`
 
-A flat JSON object emitted either by the `core_metadata` node (in linear/canvas graphs) or directly by any denoise invocation (`*denoise*` nodes inherit `WithMetadata` and emit `metadata` on their output, merging any upstream `metadata` input with the node's own sampling, model, LoRA, ControlNet, T2I-Adapter, and reference image fields via `build_denoise_metadata()`). In Stage 1, prompts, standalone text encoders, and conditioning modifiers are not automatically extracted from incoming conditioning edges; workflows record those fields through upstream metadata nodes such as `core_metadata` or `metadata_item_linked`. Custom node workflows can wire a denoise node's `metadata` output straight into the decode (`*_l2i` / `*_latents_to_video`) node without a `core_metadata` node. Video is a *profile* of the same
+A flat JSON object emitted either by the `core_metadata` node (in linear/canvas graphs) or directly by any denoise invocation (`*denoise*` nodes inherit `WithMetadata` and emit `metadata` on their output, merging any upstream `metadata` input with conditioning provenance extracted from incoming conditioning edges via `extract_conditioning_metadata()` — including prompts, standalone text encoder models, and text-encoder LoRAs — plus the node's own sampling, model, LoRA, ControlNet, T2I-Adapter, and reference image fields via `build_denoise_metadata()`). Custom node workflows can wire a denoise node's `metadata` output straight into the decode (`*_l2i` / `*_latents_to_video`) node without a `core_metadata` node. Video is a *profile* of the same
 record as images, discriminated by `generation_mode`, not a second format. Every key is
 optional; readers ignore keys they do not know and never reject a record for having them.
 
@@ -101,7 +101,7 @@ The current value is `CORE_METADATA_VERSION` in `invokeai/app/invocations/metada
 | Key | Type |
 |---|---|
 | `generation_mode` | string. Video values: `wan_t2v`, `wan_i2v`, `wan_interpolate`, `wan_extend_video`, `minimax_h3_t2v`, `minimax_h3_i2v`, `minimax_h3_lf2v`, `minimax_h3_flf2v`, `minimax_h3_extend_video`, `minimax_h3_ref2v`. A record is video metadata iff this is one of them. |
-| `positive_prompt`, `negative_prompt` | string; `negative_prompt` is absent for MiniMax H3, which has no CFG |
+| `positive_prompt`, `negative_prompt` | string; when multiple conditionings are collected, joins unmasked non-empty prompts with `", "` (falls back to joining all non-empty prompts with `", "` if all are masked). `negative_prompt` is absent for MiniMax H3, which has no CFG |
 | `positive_prompts`, `negative_prompts` | `string[]`: complete list of prompts when multiple conditionings are collected, e.g. via `Collect` node |
 | `positive_style_prompt`, `negative_style_prompt` | `string`: SDXL style prompts |
 | `seed`, `steps` | integer |
@@ -117,12 +117,12 @@ The current value is `CORE_METADATA_VERSION` in `invokeai/app/invocations/metada
 Image records add the sampling settings (`cfg_scale`, FLUX's `guidance`, `scheduler`, `cfg_rescale_multiplier`,
 `seamless_x`/`seamless_y`, `clip_skip`, `hidiffusion_*`), each component under its family's key (`t5_encoder`,
 `qwen3_encoder`, `qwen3_source`, `mistral_source`, `pid_decoder`, ...), `vae_precision` (SD-1, SD-2 and SDXL, in an SD upscale too),
-the reference images (`ref_images`), the SDXL refiner (`refiner_*`), per-family tuning (`dype_*`, `z_image_*`,
-`qwen_image_*`, `krea2_*`, `ideogram4_*`, `moss_image_*`, `pid_*`), hosted-provider options (`image_size`,
-`openai_*`, `gemini_*`, `seedream_*`), and, from the Canvas, `strength`, the control layers, `canvas_v3_metadata`
-and, for an SDXL encode, `color_compensation`. An upscale adds its own settings (`upscale_*`, `creativity`,
-`structure`, `tile_*`). The keys the coverage fixtures write and the keys the backend declares, with what image
-recall does with each, are listed in `IMAGE_RECALL_CONTRACT`
+the reference images (`ref_images`), the SDXL refiner (`refiner_*`, including `refiner_positive_style_prompt` and
+`refiner_negative_style_prompt`), per-family tuning (`dype_*`, `z_image_*`, `qwen_image_*`, `krea2_*`, `ideogram4_*`,
+`moss_image_*`, `pid_*`), hosted-provider options (`image_size`, `openai_*`, `gemini_*`, `seedream_*`), and, from the
+Canvas, `strength`, the control layers, `canvas_v3_metadata` and, for an SDXL encode, `color_compensation`. An upscale
+adds its own settings (`upscale_*`, `creativity`, `structure`, `tile_*`). The keys the coverage fixtures write and the
+keys the backend declares, with what image recall does with each, are listed in `IMAGE_RECALL_CONTRACT`
 (`invokeai/frontend/webv2/src/workbench/image-actions/imageRecallContract.test.ts`).
 
 ### Video profile
