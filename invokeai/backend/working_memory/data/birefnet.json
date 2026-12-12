@@ -1,0 +1,594 @@
+{
+  "schema_version": 1,
+  "coefficients": [
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "values": {
+        "k_forward_fp16": 1928,
+        "b_forward_fp16": 139460608,
+        "k_forward_fp32": 3566,
+        "b_forward_fp32": 161480704
+      },
+      "provenance": "Fitted to the 6 Swin-L (in-fit) RTX 4090 points (cuDNN, native allocator, torch 2.13+cu130) of the Swin-L BiRefNet General: fp16 and fp32 at 1024, 1536 and 2048 px, one fresh process per point, device_peak (the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward, the resident weights excluded). The 6 Swin-T (BiRefNet_lite) points at the same sizes are out-of-fit checks: the Swin-L lines cover them. Random (1, 3, S, S) input, one image, model fully resident. These points were measured before the loader froze its batch norms. The frozen norm adds the shift in place, so it holds the same two feature maps as the native kernel (the largest are the 256-channel ASPP norms at 1/4 resolution) and the points stay valid."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "values": {
+        "k_forward_fp16": 1928,
+        "b_forward_fp16": 139460608,
+        "k_forward_fp32": 3566,
+        "b_forward_fp32": 161480704
+      },
+      "stand_ins": [
+        "b_forward_fp16",
+        "b_forward_fp32",
+        "k_forward_fp16",
+        "k_forward_fp32"
+      ],
+      "provenance": "Declared stand-ins, unmeasured: the cuDNN native-allocator fit, not lowered for cudaMallocAsync (which needs 25-35% less on the other cuDNN estimators)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native"
+      },
+      "values": {
+        "k_forward_fp16": 1726,
+        "b_forward_fp16": 185597952,
+        "k_forward_fp32": 2998,
+        "b_forward_fp32": 181403648
+      },
+      "stand_ins": [
+        "b_forward_fp16",
+        "b_forward_fp32",
+        "k_forward_fp16",
+        "k_forward_fp32"
+      ],
+      "provenance": "Declared stand-ins, unmeasured on Linux: the Windows native-allocator fit, which bounds Linux (the native allocator demands up to 1.6x more on Windows than on Linux, see `platform.Platform`)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "values": {
+        "k_forward_fp16": 1726,
+        "b_forward_fp16": 185597952,
+        "k_forward_fp32": 2998,
+        "b_forward_fp32": 181403648
+      },
+      "provenance": "Fitted to 3 fp16 and 3 fp32 RX 9060 XT points (gfx1200, MIOpen, native allocator, Windows, torch 2.13+rocm10.1) of the Swin-L BiRefNet General at 1024, 1536 and 2048 px, one fresh process per point, device_peak, with the batch norms frozen. The native allocator measures lower than expandable segments on this card."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "values": {
+        "k_forward_fp16": 2240,
+        "b_forward_fp16": 484442112,
+        "k_forward_fp32": 4392,
+        "b_forward_fp32": 381681664
+      },
+      "provenance": "Fitted to 3 fp16 and 3 fp32 RX 9060 XT points (gfx1200, MIOpen, expandable segments, Windows, torch 2.13+rocm10.1) of the Swin-L BiRefNet General at 1024, 1536 and 2048 px, one fresh process per point, device_peak. At fp32 2048 the torch allocated peak (15828 MiB) exceeded the device peak (15266 MiB) on a nearly full card, so the larger is the point. The fp16 points were measured before the loader froze its batch norms. The frozen norm adds the shift in place, so it holds the same two feature maps as the native kernel (the largest are the 256-channel ASPP norms at 1/4 resolution) and the points stay valid."
+    }
+  ],
+  "points": [
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp16",
+        "pixels": 1048576,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 2057306112,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp16",
+        "pixels": 2359296,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 4370464768,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp16",
+        "pixels": 4194304,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 7830765568,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32",
+        "pixels": 1048576,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 3714056192,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32",
+        "pixels": 2359296,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 7891582976,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32",
+        "pixels": 4194304,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 14394851328,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp16",
+        "pixels": 1048576,
+        "backbone_width": 96,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 1482686464,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-T (BiRefNet_lite), a check that the Swin-L line covers it.",
+      "in_fit": false
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp16",
+        "pixels": 2359296,
+        "backbone_width": 96,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 3196059648,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-T (BiRefNet_lite), a check that the Swin-L line covers it.",
+      "in_fit": false
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp16",
+        "pixels": 4194304,
+        "backbone_width": 96,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 5597298688,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-T (BiRefNet_lite), a check that the Swin-L line covers it.",
+      "in_fit": false
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32",
+        "pixels": 1048576,
+        "backbone_width": 96,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 2487222272,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-T (BiRefNet_lite), a check that the Swin-L line covers it.",
+      "in_fit": false
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32",
+        "pixels": 2359296,
+        "backbone_width": 96,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 5463080960,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-T (BiRefNet_lite), a check that the Swin-L line covers it.",
+      "in_fit": false
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32",
+        "pixels": 4194304,
+        "backbone_width": 96,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 9663676416,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090 (cuDNN, native allocator), torch 2.13+cu130, one fresh process per point, the model resident in the dtype, one forward of a random (1, 3, S, S) input; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-T (BiRefNet_lite), a check that the Swin-L line covers it.",
+      "in_fit": false
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp16",
+        "pixels": 1048576,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 2696937472,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen, expandable segments), Windows, torch 2.13+rocm10.1, one fresh process per point, the model resident, one forward of a random (1, 3, S, S) input with the batch norms frozen; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp16",
+        "pixels": 2359296,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 5492441088,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen, expandable segments), Windows, torch 2.13+rocm10.1, one fresh process per point, the model resident, one forward of a random (1, 3, S, S) input with the batch norms frozen; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp16",
+        "pixels": 4194304,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 9302966272,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen, expandable segments), Windows, torch 2.13+rocm10.1, one fresh process per point, the model resident, one forward of a random (1, 3, S, S) input with the batch norms frozen; device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights are not in it). Swin-L (BiRefNet General)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32",
+        "pixels": 1048576,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 4749000704,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Expandable segments (PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32",
+        "pixels": 2359296,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 10230956032,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Expandable segments (PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32",
+        "pixels": 4194304,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 16596860928,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Expandable segments (PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True). The larger of the torch allocated peak and the device peak is recorded (the card was nearly full)."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp16",
+        "pixels": 1048576,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 1898971136,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Native allocator."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp16",
+        "pixels": 2359296,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 4052746240,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Native allocator."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp16",
+        "pixels": 4194304,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 6347030528,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Native allocator."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "height": 1024,
+        "width": 1024,
+        "dtype": "fp32",
+        "pixels": 1048576,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 3165650944,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Native allocator."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "height": 1536,
+        "width": 1536,
+        "dtype": "fp32",
+        "pixels": 2359296,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 6906970112,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Native allocator."
+    },
+    {
+      "estimator": "birefnet.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "height": 2048,
+        "width": 2048,
+        "dtype": "fp32",
+        "pixels": 4194304,
+        "backbone_width": 192,
+        "streamed_layer_bytes": 0
+      },
+      "measured_bytes": 11277434880,
+      "method": "device_peak",
+      "device": "RX 9060 XT (gfx1200)",
+      "provenance": "RX 9060 XT (gfx1200, MIOpen), Windows, torch 2.13+rocm10.1, one fresh process per point, Swin-L BiRefNet General resident, one forward of a random (1, 3, S, S) input with the batch norms frozen (the loader's FrozenBatchNorm2d); device_peak is the drop of torch.cuda.mem_get_info polled every 2 ms below its value before the forward (the resident weights excluded). Native allocator."
+    }
+  ]
+}
