@@ -27,6 +27,7 @@ Shared generated API contracts and their CI gates: [../api/AGENTS.md](../api/AGE
 - Include disabled states. Keep keyboard operation, visible and restored focus, accessible names, pointer alternatives.
 - Icon-only controls get the platform `Tooltip`, menu and popover triggers included (share `useTooltipTriggerIds` between root and Tooltip). Never native `title`.
 - Dense layouts stay usable across window sizes and zoom. Check overflow, long/localized text, selected/hover/active states, themes. Follow localization conventions.
+- Adding or changing an English string in `public/locales/en.json` means translating it in every shipped catalog in the same PR: [the catalog test](src/platform/i18n/translationKeys.test.ts) fails on a missing or blank message, a placeholder, `$t()` or tag set that differs from English, or a plural form the language needs. `pnpm i18n:report:verbose` lists what is missing. Draft translations in each catalog's existing terms; keep the product name "Invoke" and model names untranslated.
 - Interactions immediate. Motion restrained, interruptible, reduced-motion compatible. Name transition properties. Animation never delays editing and is never the only state cue.
 - Any UI change: verify changed interactions in the browser and give visual evidence. Browser tests and axe do not replace visual/interaction review.
 
