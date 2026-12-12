@@ -1,13 +1,23 @@
 """Small shared contracts for host-RAM admission."""
 
-from collections.abc import Collection, Iterable, Mapping
+import errno
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any, Protocol
 
 import torch
 
 
 class HostMemoryReserver(Protocol):
-    def __call__(self, cache_bytes: int, *, host_bytes_needed: int) -> Any: ...
+    def __call__(self, cache_bytes: int, /, *, host_bytes_needed: int) -> Any: ...
+
+
+def reraise_allocation_failure(error: Exception) -> None:
+    """An allocation failure is not a recoverable probe miss."""
+    if isinstance(error, (MemoryError, torch.OutOfMemoryError)):
+        raise error
+    if isinstance(error, OSError) and error.errno == errno.ENOMEM:
+        raise MemoryError(str(error)) from error
 
 
 def require_ram_headroom(reservation_result: Any, bytes_needed: int, *, name: str | None = None) -> None:
@@ -23,6 +33,32 @@ def require_ram_headroom(reservation_result: Any, bytes_needed: int, *, name: st
             f"Insufficient host memory for a {size} model-load allocation{named}; "
             "close other applications or load a smaller model."
         )
+
+
+def reserve_host_room(reserver: HostMemoryReserver, cache_bytes: int, host_bytes_needed: int) -> None:
+    """Make room in the cache for a cold load and refuse it when host headroom cannot cover the peak.
+
+    `cache_bytes` sizes cache-cap eviction; `host_bytes_needed` is the host peak the integrated-CUDA
+    admission must cover. They differ when a read transient holds more than the built model keeps, or
+    when a loader adds nothing to the cache cap but still needs host room for a conversion. The outer
+    load boundary translates the resulting MemoryError into a named torch.OutOfMemoryError.
+    """
+    require_ram_headroom(reserver(cache_bytes, host_bytes_needed=host_bytes_needed), host_bytes_needed)
+
+
+@contextmanager
+def model_load_oom_boundary(name: str) -> Iterator[None]:
+    """Report MemoryError as a named OOM, keeping native torch OOMs intact.
+
+    Both loaders enter after the initial cache miss. This covers the locked recheck even on a hit,
+    the config check where applicable, host admission, construction and cache insertion.
+    """
+    try:
+        yield
+    except (MemoryError, torch.OutOfMemoryError) as e:
+        if type(e) is torch.OutOfMemoryError:
+            raise
+        raise torch.OutOfMemoryError(f"Loading model '{name}' failed: {e}") from e
 
 
 def _tensor_storage_id(tensor: torch.Tensor) -> int:

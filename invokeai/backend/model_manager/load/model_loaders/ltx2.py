@@ -55,6 +55,11 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
     reject_float8_weights,
     reject_formats_declared_in_the_header,
 )
+from invokeai.backend.model_manager.load.model_util import (
+    GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    TokenizerSizing,
+    calc_tokenizer_size_by_fs,
+)
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -80,7 +85,7 @@ from invokeai.backend.quantization.int8_convrot import (
 from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _TRANSFORMER_SUPPORTED_NOTE = (
@@ -254,9 +259,7 @@ class _LTX2ComponentLoading:
         """Reserve the cast output and its temporary copies before any tensor widens."""
         reserved_bytes = predict_cast_state_dict_size(sd, dtype, keep_fp8=False)
         _, host_bytes_needed = state_dict_cast_bytes(sd, dtype, in_place=False)
-        require_ram_headroom(
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=host_bytes_needed), host_bytes_needed
-        )
+        reserve_host_room(self._ram_cache.make_room, reserved_bytes, host_bytes_needed)
 
     def _build_dense(
         self, factory: Callable[[], torch.nn.Module], sd: dict[str, torch.Tensor], what: str, dtype: torch.dtype
@@ -627,11 +630,21 @@ class LTX2Gemma4EncoderModel(ModelLoader):
         """Size the one weight file (the tokenizer is a few MB); the folder may nest it one level down."""
         if not isinstance(config, Gemma4Encoder_Gemma4Encoder_LTX2_Config):
             return 0
+        if submodel_type is SubModelType.Tokenizer:
+            return super().get_size_fs(config, model_path, submodel_type)
         root = model_path / config.subfolder if config.subfolder else model_path
         if submodel_type is SubModelType.TextEncoder:
             weight = root / config.weight_file
             return weight.stat().st_size if weight.is_file() else 0
-        return sum(p.stat().st_size for p in root.glob("tokenizer*") if p.is_file())
+        return calc_tokenizer_size_by_fs(root)
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if isinstance(config, Gemma4Encoder_Gemma4Encoder_LTX2_Config) and submodel_type is SubModelType.Tokenizer:
+            root = model_path / config.subfolder if config.subfolder else model_path
+            return TokenizerSizing(root, GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -712,6 +725,13 @@ def _gguf_asset_bytes(value: torch.Tensor, name: str) -> bytes:
     return data.to(torch.uint8).numpy().tobytes()
 
 
+def _packed_gemma4_tokenizer_sizes(path: Path) -> tuple[int, int]:
+    """Stored tensor bytes and extracted file bytes (one byte per element)."""
+    with WrappedGGUFReader(path) as reader:
+        assets = [tensor for tensor in reader.tensors if tensor.name in GGUF_TOKENIZER_ASSETS]
+        return sum(int(tensor.n_bytes) for tensor in assets), sum(int(tensor.n_elements) for tensor in assets)
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.LTX2, type=ModelType.Gemma4Encoder, format=ModelFormat.GGUFQuantized)
 class LTX2Gemma4EncoderGGUFModel(ModelLoader):
     """Loader for the LTX-2.5 Gemma-4-12B text tower from a GGUF conversion, and the tokenizer packed into it.
@@ -728,14 +748,25 @@ class LTX2Gemma4EncoderGGUFModel(ModelLoader):
         """The bytes a submodel reads from the file: the tower's tensors, or only the tokenizer's few MB."""
         if not isinstance(config, Gemma4Encoder_GGUF_LTX2_Config):
             return 0
+        if submodel_type is SubModelType.Tokenizer:
+            return _packed_gemma4_tokenizer_sizes(model_path)[0]
         if submodel_type is SubModelType.TextEncoder:
-            keep = _is_gemma4_tower_key
-        elif submodel_type is SubModelType.Tokenizer:
-            keep = GGUF_TOKENIZER_ASSETS.__contains__
-        else:
-            return 0
-        with WrappedGGUFReader(model_path) as reader:
-            return sum(int(tensor.n_bytes) for tensor in reader.tensors if keep(tensor.name))
+            with WrappedGGUFReader(model_path) as reader:
+                return sum(int(tensor.n_bytes) for tensor in reader.tensors if _is_gemma4_tower_key(tensor.name))
+        return 0
+
+    def _get_load_size_estimates(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> tuple[int, int | None]:
+        if isinstance(config, Gemma4Encoder_GGUF_LTX2_Config) and submodel_type is SubModelType.Tokenizer:
+            stored, extracted = _packed_gemma4_tokenizer_sizes(model_path)
+            if self._ram_cache.host_admission_applies():
+                # Reading copies mapped tensors; extraction owns both the packed tensors and a byte copy
+                # (I16: a uint8 tensor plus its bytes). Parsing then still owns the packed tensors alongside
+                # the extracted files and parser overhead. These stages do not overlap.
+                return stored, max(2 * stored, stored + extracted + GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+            return stored, None
+        return super()._get_load_size_estimates(config, model_path, submodel_type)
 
     def _load_model(
         self,
