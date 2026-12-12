@@ -1,0 +1,111 @@
+---
+title: MiniMax H3
+lastUpdated: 2026-09-29
+alsoListedIn:
+  - users-guide/models/local-models
+sidebar:
+   order: 2
+---
+
+MiniMax H3, 24 fps के निश्चित framerate पर ~15s तक की अवधि वाले
+आवाज़ सहित उच्च-quality वीडियो बनाता है। FL2VA variant केवल
+text prompting, और साथ ही text prompting के साथ पहले frame और/या
+अंतिम frame की इमेज से conditioning को सपोर्ट करता है। Ref2VA variant केवल
+text prompting के साथ-साथ 9 तक reference इमेज और 3 reference
+वीडियो को सपोर्ट करता है। Reference वीडियो का उपयोग जनरेट किए गए
+media के वीडियो, audio, या वीडियो और audio दोनों को guide करने के लिए किया जा सकता है।
+
+### H3 के models
+
+MiniMax H3 दो task transformers के रूप में आता है जो बाकी हर component साझा करते हैं। **FL2VA** — *first/last-frame to video with audio* — text-to-video, first frame, last frame, दोनों, और extend को कवर करता है। **Ref2VA** — *reference to video with audio* — एक नई clip को **reference media** पर condition करता है: 3 तक वीडियो और 9 तक इमेज, आपके चुने हुए क्रम में (क्रम परिणाम को बदलता है)। दोनों में से किसी के भी हर जनरेशन में एक **साथ में जनरेट किया गया stereo soundtrack** शामिल होता है, जो MP4 में AAC के रूप में mux किया जाता है।
+
+पैनल default रूप से transformer के पहचाने गए task पर रहता है: क्रमबद्ध **References** सूची पाने के लिए Ref2VA single-file transformer चुनें, या frame/extend modes के लिए FL2VA transformer चुनें। कुछ community checkpoints दोनों tasks को एक फ़ाइल में जोड़ते हैं। उनके लिए, **Model** picker खोलें, **Load H3 checkpoint as** के अंतर्गत **Ref2VA** या **FL2VA** चुनें, और फिर checkpoint चुनें। **Detected** मौजूदा catalog classification का पालन करता है, जिसमें बाद में किया गया re-identification या variant edits शामिल हैं। केवल एक स्पष्ट **FL2VA** या **Ref2VA** चुनाव ही task override के रूप में सेव होता है; **Reset all to model defaults** इसे साफ़ करता है। ये picker विकल्प केवल तब दिखते हैं जब कोई चुनने योग्य H3 checkpoint इंस्टॉल हो। Task चुनने से H3 विकल्प checkpoints तक सीमित हो जाते हैं; H3 Diffusers main चुनने के लिए **Detected** चुनें। चुना गया task saved model record को बदले बिना जनरेशन पर लागू होता है। आप चुने गए model के नीचे **Switch mode** का भी उपयोग कर सकते हैं; पहले incompatible media और वैकल्पिक hybrid quality base को साफ़ करें। Turbo toggle एक task-specific adapter का उपयोग करता है, इसलिए tasks बदलने के बाद उपयुक्त Turbo फिर से चुनें। Override conditioning path को बदलता है; यह किसी checkpoint से वह task support नहीं करवा सकता जिसके लिए वह बना ही नहीं था।
+
+वीडियो reference अपना इमेज track, अपना soundtrack, या दोनों दे सकता है; केवल-soundtrack references का अकेले भी उपयोग किया जा सकता है। नए इमेज references "Match generation size" का उपयोग करते हैं, जो high-detail 2048 px encoding ("Max detail") से कई गुना तेज़ है, कुछ fidelity की कीमत पर; जब किसी reference का बारीक detail मायने रखता हो, तो उसे "Max detail" पर स्विच करें।
+
+व्यवहार में यह Wan से किस तरह अलग है:
+
+* **Guidance-distilled** — कोई CFG और कोई negative
+    prompt नहीं है। Prompt का पालन पहले से model में शामिल है; पैनल दोनों
+    controls छिपा देता है।
+
+* **निश्चित 24 fps** और एक निश्चित frame grid: 17 के steps में 90–345 frames
+    (लगभग 3.8 से 14.4 seconds), default 124।
+
+* **Resolution presets** "768 highres" छोटी edge को 768 पर तय करता है
+  (native quality); "768 lowres" तेज़ previews के लिए *लंबी* edge को 768 पर
+  तय करता है। **480p** और **544p** drafts के लिए छोटी edge को लक्ष्य करते हैं; 16:9 पर
+  ये 864×480 और 960×544 बनाते हैं। सभी presets 32-pixel grid और
+  native area cap बनाए रखते हैं, इसलिए अत्यधिक aspect ratios target छोटी edge को कम कर सकते हैं।
+  Drafts training resolution से नीचे चलते हैं और detail खो सकते हैं; speed और
+  memory उपयोग model, hardware, और conditioning पर निर्भर करते हैं।
+
+* 1:4 से 4:1 तक के **aspect ratios** supported हैं, जो
+ preset सूची से अधिक चौड़े हैं।
+
+* **Turbo fast path** — step-distillation LoRAs ~50 के बजाय ~6–8 steps में render करते हैं। जब कोई इंस्टॉल हो, तो पैनल का Turbo toggle
+ default रूप से **on** होता है (8 steps)।
+
+* **Conditioning text encoder** एक छोटा किया गया **Qwen3-VL-32B** vision-language
+  model है, इसीलिए H3 विस्तृत दृश्य विवरणों का अच्छी तरह पालन करता है।
+
+#### Hybrid: Ref2VA conditioning के साथ FL2VA quality
+
+दोनों transformers बराबर नहीं हैं। FL2VA अधिक साफ़ output देता है; Ref2VA ही एकमात्र है जो references लेता है, लेकिन एक ज्ञात training defect इसके जनरेट किए गए को खराब करता है — वीडियो और audio artifacts जो FL2VA में नहीं दिखते। दोनों checkpoints की tensor-by-tensor तुलना दिखाती है कि वे लगभग केवल अपने per-block **AdaLN modulation projections** में अलग हैं — छोटी time-conditioning layers जो हर block को बताती हैं कि denoise कितना आगे बढ़ चुका है। Attention, MLPs, और output heads लगभग एक जैसे हैं।
+
+**Hybrid** इसका लाभ उठाता है: यह FL2VA transformer को चलाता है, जिसमें network के ऊपरी हिस्से के लिए Ref2VA के AdaLN projections बदलकर लगाए जाते हैं। References फिर भी route होते हैं (task उन्हीं projections से तय होता है), जबकि बाकी सब FL2VA की quality बनाए रखता है।
+
+इसका उपयोग करने के लिए:
+
+1. किसी भी reference जनरेशन की तरह, **Model** के रूप में **Ref2VA** transformer चुनें।
+2. **Model Components** के अंतर्गत, **Hybrid quality base (FL2VA)** में FL2VA transformer चुनें। Slot केवल model के समान प्रकार की फ़ाइलें दिखाता है — pruned के साथ pruned, full के साथ full — क्योंकि अन्यथा projections के shapes अलग होते हैं।
+3. शुरुआत के लिए **Ref2VA AdaLN from block** को उसके default **25** पर छोड़ दें। H3 में 50 blocks (0–49) हैं; चुने गए block से 49 तक के blocks Ref2VA के projections रखते हैं, पहले के blocks FL2VA के projections का उपयोग करते हैं। कम values references का अधिक बारीकी से पालन करती हैं, Ref2VA की quality की अधिक कीमत पर; ऊँची values अधिक साफ़ हैं लेकिन पालन में कमज़ोर।
+
+कुछ भी merge नहीं होता या disk पर नहीं लिखा जाता: जनरेशन के समय loader FL2VA base को लोड करता है और चुने गए AdaLN tensors Ref2VA फ़ाइल से पढ़े जाते हैं और run की अवधि के लिए बदलकर लगाए जाते हैं। Pruned starter repacks पर इसकी लागत लगभग 40 MB RAM है; full-size pairs की लागत कहीं अधिक है (प्रति चुने गए block लगभग 520 MB)। **Turbo** toggle model के आधार पर चलता है, इसलिए यह Ref2VA Turbo LoRA चुनता है (LightX2V release के साथ 8 steps); FL2VA Turbo को प्रयोग के तौर पर **Concepts** के अंतर्गत हाथ से जोड़ा जा सकता है, क्योंकि किसी भी distillation ने hybrid का मिश्रित path नहीं देखा। आपके अपने LoRAs hybrid के ऊपर सामान्य रूप से लागू होते हैं।
+
+Hybrid community से अपनाया गया एक प्रयोग है — नीचे आभार देखें। Defaults के साथ शुरुआती renders उन artifacts से मुक्त थे जो अकेले Ref2VA ने बनाए थे, लेकिन इसे एक निश्चित सुधार मानने के बजाय अपने परिणामों के आधार पर परखें।
+
+#### Ref2VA के लिए prompt सुधारना
+
+FL2VA के विपरीत, Ref2VA को एक [विशिष्ट structured prompt
+format](https://app.artificialstudio.ai/articles/prompts-for-minimax-h3-examples-tutorial) के साथ train किया गया था।
+जब आपके पास कई
+character reference इमेज और वीडियो हों और आप अपने वीडियो में अलग-अलग characters को विशिष्ट
+references देना चाहते हों, तब इस format का पालन करना विशेष रूप से महत्वपूर्ण है।
+
+इसमें आपकी मदद के लिए, InvokeAI एक वैकल्पिक prompt
+enhancer देता है। इसका उपयोग करने के लिए, आपको वैकल्पिक text
+LLMs में से एक इंस्टॉल करना होगा, जैसे "Qwen2.5-1.5B-instruct."। Model इंस्टॉल करने के बाद,
+अपना बिना enhance किया हुआ prompt डालें और "sparkle pencil"
+icon पर क्लिक करें। आपने जो LLM इंस्टॉल किया है उसे चुनें, फिर System prompt मेनू से "MiniMax H3 Ref2VA
+Structured Prompt" चुनें। यह एक
+template structured prompt भर देगा जिसे आप फिर अपने अनुसार बदल सकते हैं।
+
+जब आप Ref2VA जनरेशन में reference इमेज और वीडियो का उपयोग करते हैं, तो आप
+prompt के भीतर उन्हें &lt;Picture 1&gt;, &lt;Video
+1&gt; आदि के रूप में संदर्भित कर सकते हैं। ये labels reference
+इमेज या वीडियो के बगल में दिखते हैं।
+
+#### लाइसेंस
+
+MiniMax H3 **MiniMax H3 Community License** के अंतर्गत जारी किया गया है। व्यावसायिक उपयोग की अनुमति है, शर्तों के साथ: प्रति वर्ष $20M से अधिक कमाने वाले products को MiniMax से लिखित अनुमति चाहिए, व्यावसायिक products को अपने interface में "MiniMax H3" दिखाना होगा, कुछ क्षेत्रों में उपयोग प्रतिबंधित है ([Installing MiniMax H3](#installing-minimax-h3) के अंतर्गत note देखें), और outputs का उपयोग दूसरे AI models को बेहतर बनाने के लिए नहीं किया जा सकता। डाउनलोड gated नहीं हैं।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले उसके HuggingFace पेज पर पूरा लाइसेंस पढ़ें।
+
+#### MiniMax H3 इंस्टॉल करना
+
+**MiniMax H3** starter bundle (~85 GB) काम करने वाला set इंस्टॉल करता है:
+
+* **MiniMax H3 FL2VA Transformer (int8, pruned)** और **MiniMax H3 Ref2VA Transformer (int8, pruned)** (प्रत्येक ~21 GB) — single-file transformer builds। **इनमें से एक वह model है जिसे आप Video पैनल में चुनते हैं**, और आप जो चुनते हैं वह task तय करता है: frame/extend modes के लिए FL2VA, reference conditioning के लिए Ref2VA (वैकल्पिक रूप से hybrid base slot में FL2VA के साथ)।
+* **MiniMax H3 Components** (~11 GB) — tokenizer, processor, और वीडियो + audio VAEs का Diffusers-format इंस्टॉल, जो पैनल के **Model components** slot में जाता है — साथ में **MiniMax H3 Text Encoder (int8)** (~27 GB), इसके **Text encoder** slot के लिए single-file build (Components इंस्टॉल में कोई text-encoder weights नहीं होते)। Bundled templates इन्हें उसी तरह जोड़ते हैं।
+* **MiniMax H3 Turbo LoRA**, **MiniMax H3 LightX2V Turbo LoRA**, और **MiniMax H3 LightX2V Ref2V Turbo LoRA** — स्वतंत्र step-distillation LoRAs; Turbo toggle चुने गए task से मेल खाने वाला चुनता है (Ref2V build केवल Ref2VA transformer पर train किया गया है)। पहले का 4-step *MiniMax H3 Ref2V Turbo LoRA* (v0.1) अब starter नहीं है: जब भी वीडियो reference का उपयोग होता है, यह camera को दाईं ओर pan करता है। अगर यह अभी भी आपके पास इंस्टॉल है, तो LightX2V release भी इंस्टॉल होने पर toggle उसे प्राथमिकता देता है।
+
+Reference conditioning हर denoising step में लगभग रैखिक रूप से rows जोड़ता है: कुछ references आमतौर पर ~1–2 GiB अतिरिक्त activation memory लेते हैं, लेकिन एक full-detail 2048×2048 इमेज reference अकेले ~4096 rows (लगभग 1 GiB) जोड़ता है, और तीन पूरी लंबाई वाले वीडियो references packed sequence को तीन गुना कर सकते हैं। छोटे cards पर, इमेज references को "Match generation size" पर रखें और वीडियो references को छोटा करें।
+
+H3 सबसे भारी local वीडियो विकल्प है — 16 GB VRAM, `enable_partial_loading` चालू और 32 GB system RAM के साथ यह 768x768 resolution पर पूरा 345 frame वीडियो (लगभग 14s) बना सकता है, लेकिन बड़े या लंबे वीडियो के लिए high-VRAM GPU (24 GB+) की पुरज़ोर सिफ़ारिश की जाती है।
+
+:::caution[लाइसेंस प्रतिबंध]
+MiniMax H3 **MiniMax H3 Community License** के अंतर्गत वितरित किया जाता है, जो क्षेत्र के आधार पर उपयोग को प्रतिबंधित करता है (वर्तमान में US, EU, UK, और South Korea को छोड़कर) — और यह प्रतिबंध **model outputs पर भी लागू होता है**। इंस्टॉल करने से पहले [huggingface.co/MiniMaxAI/MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) पर शर्तें पढ़ें। Turbo LoRAs खुद Apache 2.0 हैं।
+:::
+
+---

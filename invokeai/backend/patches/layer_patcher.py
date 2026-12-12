@@ -1,19 +1,20 @@
 import re
 from collections import Counter
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from itertools import chain
 from typing import Dict, Iterable, Optional, Tuple
 
 import torch
 from transformers import CLIPTextModel
 
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, cuda_device_allocation_lock
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoRALayer, UnsupportedFusedInputDoRABase
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.pad_with_zeros import pad_with_zeros
 from invokeai.backend.util import InvokeAILogger
+from invokeai.backend.util.devices import device_is_integrated_cuda
 from invokeai.backend.util.fp8 import FP8_STORAGE_DTYPES
 from invokeai.backend.util.original_weights_storage import OriginalWeightsStorage
 
@@ -35,9 +36,13 @@ class LayerPatcher:
         force_direct_patching: bool = False,
         force_sidecar_patching: bool = False,
         suppress_warning_layers: Optional[re.Pattern] = None,
+        admission_device: torch.device | None = None,
+        exclusive_model_load_lock: bool = False,
     ):
         """Apply 'smart' model patching that chooses whether to use direct patching or a sidecar wrapper for each
-        module.
+        module. When ``admission_device`` is provided, patch allocations are serialized with model moves on that CUDA
+        device after taking the model-load lock; integrated devices also share admission across their memory pool.
+        ``exclusive_model_load_lock`` uses the write lock when the patch also requires exclusive model construction.
         """
 
         # original_weights are stored for unpatching layers that are directly patched.
@@ -77,7 +82,9 @@ class LayerPatcher:
             # patch application must exclude construction, like any VRAM load. Read semantics:
             # patching on different devices may overlap; only construction is exclusive. The lock
             # is released before the yield — patched inference must not block model loads.
-            with MODEL_LOAD_LOCK.read_lock():
+            admission = cuda_device_allocation_lock(admission_device) if admission_device is not None else nullcontext()
+            model_load_lock = MODEL_LOAD_LOCK.write_lock() if exclusive_model_load_lock else MODEL_LOAD_LOCK.read_lock()
+            with model_load_lock, admission:
                 for patch_spec in patches:
                     patch, patch_weight = patch_spec[:2]
                     LayerPatcher.apply_smart_model_patch(
@@ -98,26 +105,43 @@ class LayerPatcher:
             yield
         finally:
             try:
-                # Restore directly patched layers.
-                for param_key, weight in original_weights.get_changed_weights():
-                    cur_param = model.get_parameter(param_key)
-                    # In place for the same reason as the patch step; a shape-expanded parameter is replaced.
-                    if cur_param.shape == weight.shape and LayerPatcher._can_update_in_place(
-                        cur_param, shared_storage, weight
-                    ):
-                        cur_param.data.copy_(weight)
-                    else:
-                        cur_param.data = weight.to(dtype=cur_param.dtype, device=cur_param.device, copy=True)
+                # Dedicated devices share no memory pool with concurrent construction, so restore
+                # skips the write-preferring global lock here; only integrated CUDA admission and
+                # explicitly exclusive callers stay gated.
+                restore_gated = exclusive_model_load_lock or (
+                    admission_device is not None and device_is_integrated_cuda(admission_device)
+                )
+                model_load_lock = (
+                    MODEL_LOAD_LOCK.write_lock()
+                    if exclusive_model_load_lock
+                    else MODEL_LOAD_LOCK.read_lock()
+                    if restore_gated
+                    else nullcontext()
+                )
+                admission = (
+                    cuda_device_allocation_lock(admission_device) if admission_device is not None else nullcontext()
+                )
+                with model_load_lock, admission:
+                    # Restore directly patched layers.
+                    for param_key, weight in original_weights.get_changed_weights():
+                        cur_param = model.get_parameter(param_key)
+                        # In place for the same reason as the patch step; a shape-expanded parameter is replaced.
+                        if cur_param.shape == weight.shape and LayerPatcher._can_update_in_place(
+                            cur_param, shared_storage, weight
+                        ):
+                            cur_param.data.copy_(weight)
+                        else:
+                            cur_param.data = weight.to(dtype=cur_param.dtype, device=cur_param.device, copy=True)
 
-                # Clear patches from all patched modules.
-                # Note: This logic assumes no nested modules in original_modules.
-                for orig_module in original_modules.values():
-                    orig_module.clear_patches()
+                    # Clear patches from all patched modules.
+                    # Note: This logic assumes no nested modules in original_modules.
+                    for orig_module in original_modules.values():
+                        orig_module.clear_patches()
 
-                # Return every sidecar-applied patch to where it came from. `clear_patches()` only
-                # drops the module's reference; without this the tensors stay on the device, inside
-                # an object the model cache owns and believes is in RAM.
-                LayerPatcher.restore_tensors(patch_placements)
+                    # Return every sidecar-applied patch to where it came from. `clear_patches()` only
+                    # drops the module's reference; without this the tensors stay on the device, inside
+                    # an object the model cache owns and believes is in RAM.
+                    LayerPatcher.restore_tensors(patch_placements)
             finally:
                 cache_pins.close()
 

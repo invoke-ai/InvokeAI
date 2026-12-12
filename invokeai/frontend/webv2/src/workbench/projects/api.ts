@@ -79,6 +79,8 @@ export interface ProjectBoardItemDTO {
   kind: ProjectBoardItemKind;
   name: string;
   starred: boolean;
+  /** When the server created the item, ISO 8601 in UTC; null when the stored time is unreadable. */
+  created_at?: string | null;
 }
 
 export interface ProjectBoardSnapshotBoardDTO {

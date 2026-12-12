@@ -26,7 +26,12 @@ from invokeai.app.services.shared.invocation_context import (
     build_invocation_context,
 )
 from invokeai.app.util.step_callback import calc_percentage
-from invokeai.backend.anima.ip_adapter import AnimaIPAdapter, anima_ip_adapter_lora, load_anima_ip_adapter_lora
+from invokeai.backend.anima.ip_adapter import (
+    AnimaIPAdapter,
+    anima_ip_adapter_lora,
+    estimate_anima_ip_adapter_lora_host_bytes,
+    load_anima_ip_adapter_lora,
+)
 from invokeai.backend.model_manager.configs.ip_adapter import IPAdapter_Checkpoint_Anima_Config
 from invokeai.backend.model_manager.starter_models.common import siglip, siglip2_base_512
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
@@ -145,9 +150,10 @@ def _denoise(
             adapters.setdefault(identifier.key, AnimaIPAdapter.from_state_dict(_checkpoint())), identifier.key
         )
 
-    def load_local_model(path, loader, part_of):
+    def load_local_model(path, loader, part_of, *, estimate_host_bytes):
         # The bundled LoRA, as its own cache entry read from the adapter's file (see the real-cache test below).
         assert loader is load_anima_ip_adapter_lora
+        assert estimate_host_bytes is estimate_anima_ip_adapter_lora_host_bytes
         key = path.removeprefix("/models/")
         assert part_of == (key, "bundled_lora")
         assert key in adapters and key not in lora_loads, f"LoRA of '{path}' loaded twice or without its adapter"
@@ -506,3 +512,43 @@ def test_the_bundled_lora_is_read_from_the_adapter_file_and_dropped_with_the_ada
         assert entry.cached_model.total_bytes() == expected.calc_size()
 
     assert load.drop_cached_models([key]) == 1
+
+
+def test_the_bundled_lora_admission_uses_selected_payload_before_reading(tmp_path, real_context, monkeypatch) -> None:
+    sd = _checkpoint()
+    sd["ignored.large_tensor"] = torch.empty(256, 256)
+    path = tmp_path / "anima-ip-adapter.safetensors"
+    refused_path = tmp_path / "anima-ip-adapter-refused.safetensors"
+    save_file(sd, path)
+    save_file(sd, refused_path)
+    selected_bytes = estimate_anima_ip_adapter_lora_host_bytes(path)
+    headroom = {"bytes": selected_bytes}
+
+    cache = real_context._services.model_manager.load.ram_cache
+    monkeypatch.setattr(cache, "host_admission_applies", lambda: True)
+
+    def make_room(_bytes_needed, *, host_bytes_needed):
+        return SimpleNamespace(ram_headroom_satisfied=host_bytes_needed <= headroom["bytes"])
+
+    cache.make_room = MagicMock(side_effect=make_room)
+    payload_loader = MagicMock(side_effect=load_anima_ip_adapter_lora)
+    loaded = real_context.models.load_local_model(
+        path,
+        payload_loader,
+        estimate_host_bytes=estimate_anima_ip_adapter_lora_host_bytes,
+    )
+    with loaded.model_in_ram():
+        pass
+
+    assert payload_loader.call_count == 1
+    assert cache.make_room.call_args_list[0].kwargs == {"host_bytes_needed": selected_bytes}
+
+    headroom["bytes"] = selected_bytes - 1
+    refused_loader = MagicMock(side_effect=AssertionError("payload loader must not run after host refusal"))
+    with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory"):
+        real_context.models.load_local_model(
+            refused_path,
+            refused_loader,
+            estimate_host_bytes=estimate_anima_ip_adapter_lora_host_bytes,
+        )
+    refused_loader.assert_not_called()

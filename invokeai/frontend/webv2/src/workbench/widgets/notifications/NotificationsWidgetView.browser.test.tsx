@@ -106,7 +106,7 @@ const startToasts = () => {
       widgets: store().commands.widgets,
     }),
     getNotifications: () => store().getSnapshot().notifications,
-    getPreferences: () => ({ notifyOnEnqueue: true }),
+    getPreferences: () => ({ notifyOnEnqueue: true, notifyOnSuccess: true }),
     subscribe: store().subscribe,
   });
 };
@@ -148,6 +148,7 @@ afterEach(async () => {
 
 describe('notifications widget', () => {
   it('shows each notice in the current language with its repeats, age and the buttons its toast offered', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const failure = {
       actions: [
         { itemId: 41, kind: 'reveal-queue-item' },
@@ -230,54 +231,50 @@ describe('notifications widget', () => {
     expect(document.activeElement?.matches(':focus-visible')).toBe(true);
   });
 
-  it('counts a notice as read once it has been on screen for a moment, even under StrictMode', async () => {
-    store().commands.notifications.add({ kind: 'info', title: 'New' });
-    await act(() =>
-      root?.render(
-        <StrictMode>
-          <ChakraProvider value={system}>
-            <NotificationsWidgetView {...popoverProps} />
-          </ChakraProvider>
-        </StrictMode>
-      )
-    );
-    await listLoaded();
+  const isRead = (title: string) =>
+    store()
+      .getSnapshot()
+      .notifications.find((notice) => notice.title === title)?.isRead;
 
-    expect(store().getSnapshot().notifications[0]?.isRead).toBe(false);
-    await vi.waitFor(() => expect(store().getSnapshot().notifications[0]?.isRead).toBe(true), { timeout: 4_000 });
-  });
-
-  it('leaves notices scrolled out of view new while marking the ones on screen', async () => {
+  const showUnreadList = async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     for (let index = 0; index < 20; index += 1) {
-      store().commands.notifications.add({ kind: 'info', message: `Notice ${index}`, title: `Notice ${index}` });
+      store().commands.notifications.add({ kind: 'info', title: `Notice ${index}` });
     }
     await renderView(
-      <Box display="flex" flexDirection="column" h="160px">
-        <NotificationsWidgetView {...popoverProps} />
-      </Box>
+      <StrictMode>
+        <Box display="flex" flexDirection="column" h="160px">
+          <NotificationsWidgetView {...popoverProps} />
+        </Box>
+      </StrictMode>
     );
-    const isRead = (title: string) =>
-      store()
-        .getSnapshot()
-        .notifications.find((notification) => notification.title === title)?.isRead;
 
-    await vi.waitFor(() => expect(isRead('Notice 19')).toBe(true), { timeout: 4_000 });
+    // The browser delivers the row's visibility observation before this later observer's first notification.
+    await new Promise<void>((resolve) => {
+      const observer = new IntersectionObserver(() => {
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(cardNamed('Notice 19')!);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(isRead('Notice 19')).toBe(false);
+  };
+
+  it('marks visible notices read after a moment under StrictMode and leaves offscreen notices new', async () => {
+    await showUnreadList();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    expect(isRead('Notice 19')).toBe(true);
     expect(isRead('Notice 0')).toBe(false);
   });
 
-  it('leaves a notice new when the list closes before it could be read', async () => {
-    store().commands.notifications.add({ kind: 'info', title: 'New' });
-    await renderPopover();
-    await new Promise((resolve) => {
-      setTimeout(resolve, 100);
-    });
+  it('leaves notices new when the list closes before they could be read', async () => {
+    await showUnreadList();
+    await act(() => root?.render(null));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
 
-    await act(() => root?.render(<ChakraProvider value={system}>{null}</ChakraProvider>));
-    await new Promise((resolve) => {
-      setTimeout(resolve, 2_000);
-    });
-
-    expect(store().getSnapshot().notifications[0]?.isRead).toBe(false);
+    expect(isRead('Notice 19')).toBe(false);
   });
 
   it('keeps a notice’s Undo after its toast went, runs it once, and then drops it', async () => {

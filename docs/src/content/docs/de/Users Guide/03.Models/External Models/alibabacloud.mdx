@@ -1,0 +1,54 @@
+---
+title: Alibaba Cloud DashScope
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke unterstützt den Bildgenerierungsdienst **DashScope** von Alibaba Cloud und bietet damit Zugriff auf die **Qwen Image**-Familie und auf **Wan 2.6** für Text-zu-Bild. Qwen Image ist besonders stark beim zweisprachigen Rendern von Text (Chinesisch / Englisch).
+
+## API-Schlüssel erhalten
+
+<Steps>
+1. Melden Sie sich bei [Alibaba Cloud Model Studio](https://www.alibabacloud.com/en/product/modelstudio) an (dem internationalen DashScope-Portal).
+2. Aktivieren Sie **DashScope** und schalten Sie die Bildgenerierungsmodelle frei, die Sie verwenden möchten.
+3. Erstellen Sie im Bereich **API Keys** der Konsole einen API-Schlüssel.
+</Steps>
+
+## Konfiguration
+
+Fügen Sie Ihren Schlüssel zur Datei `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
+
+```yaml
+external_alibabacloud_api_key: "your-dashscope-api-key"
+
+# Optional — default is the international endpoint. Use the China endpoint if your account lives there:
+#   https://dashscope.aliyuncs.com
+external_alibabacloud_base_url: "https://dashscope-intl.aliyuncs.com"
+```
+
+Starten Sie Invoke neu, damit die Änderung wirksam wird.
+
+:::note[Internationale und chinesische Endpunkte]
+DashScope hat getrennte Bereitstellungen für international (`dashscope-intl.aliyuncs.com`) und China (`dashscope.aliyuncs.com`). Ihr API-Schlüssel funktioniert nur auf der Bereitstellung, für die er ausgestellt wurde. Wenn Sie Authentifizierungsfehler erhalten, prüfen Sie, ob `external_alibabacloud_base_url` dazu passt.
+:::
+
+## Verfügbare Modelle
+
+| Modell | Modi | Seitenverhältnisse | Batch | Hinweise |
+| --- | --- | --- | --- | --- |
+| **Qwen Image 2.0 Pro** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Beste Qualität, 2K-Ausgabe, hervorragender zweisprachiger Text. |
+| **Qwen Image 2.0** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Schnellere / günstigere 2K-Variante von 2.0 Pro. |
+| **Qwen Image Max** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Hohe Qualität bei einer nativen Größe von ca. 1,3K. |
+| **Qwen Image Edit Max** | txt2img (mit Referenzbildern) | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Von Referenzbildern gesteuerte Generierung mit industriellem / geometrischem Schlussfolgern. Akzeptiert bis zu 14 Referenzbilder. |
+| **Wan 2.6 Text-to-Image** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Fotorealistisches T2I bei 1K. |
+
+Alle Modelle unterstützen **seed**. Negative Prompts werden derzeit nicht an DashScope weitergeleitet, daher wird die Eingabe für den negativen Prompt bei diesen Anbietern ignoriert. Keines der Alibaba-Cloud-Modelle unterstützt in Invoke derzeit img2img (Bearbeitungen über die Denoising-Stärke) oder Inpaint (maskenbasierte Bearbeitungen).
+
+## Tipps
+
+<Steps>
+1. Zweisprachige Prompts. Qwen Image ist ungewöhnlich gut darin, chinesischen Text und gemischtsprachige Prompts zu rendern. Es ist eine gute Wahl, wenn Ihr Prompt oder die gewünschte Ausgabe nicht-lateinische Schrift enthält.
+2. Referenzbilder werden nur von Qwen Image Edit Max akzeptiert. Stellen Sie Bilder über das Referenzbild-Panel bereit. Masken und Denoising-Stärke werden für kein Alibaba-Cloud-Modell unterstützt.
+3. Batches sind auf 4 Bilder pro Anfrage begrenzt. Größere Batches werden auf mehrere API-Aufrufe aufgeteilt.
+4. Die Kosten unterscheiden sich je nach Modell. Qwen Image 2.0 Pro ist das teuerste, Qwen Image 2.0 das günstigste der 2.0-Familie. Prüfen Sie die Preisseite von Alibaba Cloud, bevor Sie große Batches ausführen.
+</Steps>

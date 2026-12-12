@@ -1,0 +1,271 @@
+---
+title: Canvas गाइड
+description: Canvas की एक विस्तृत गाइड — इसके tools और उनके options, navigation, header बटन, generation frame, selections, transform, filters, staging area, मेनू, सेटिंग्स और keyboard shortcuts।
+lastUpdated: 2026-11-15
+---
+
+import { Image } from 'astro:assets';
+import toolbar from '../assets/canvas-toolbar.webp';
+import frameProps from '../assets/canvas-frame-properties.webp';
+import contextMenu from '../assets/canvas-context-menu.webp';
+import canvasSettings from '../assets/canvas-settings.webp';
+
+यह पेज खुद Canvas का वर्णन करता है: इसके tools, controls और मेनू। Canvas के साथ काम करने के परिचय के लिए, [Crafting images with the Canvas](/users-guide/canvas/introduction/) देखें। Layers पैनल, जहाँ layers और उनकी सेटिंग्स का प्रबंधन होता है, की अपनी [गाइड](/users-guide/canvas/layers-panel/) है।
+
+हर project का एक canvas होता है। यह **Edit** layout (**Alt+2**) के बीच में खुलता है, या इसे सामने लाने के लिए **2** दबाएँ।
+
+<Image src={toolbar} alt="Canvas, जिसके बाईं ओर tool strip है और ऊपर header बटन हैं: zoom मेनू, Frame मेनू, undo और redo, save, clear canvas, सेटिंग्स और बहुत कुछ।" width={560} />
+
+## Tools
+
+Canvas की बाईं edge पर tool strip में drawing और editing tools होते हैं; किसी tool की key देखने के लिए उस पर hover करें। किसी tool के options canvas पर नहीं, बल्कि Layers पैनल में **Properties** टैब के **Tool** सेक्शन में दिखते हैं। नया canvas Brush पर खुलता है (एक पुराना project जिसका खाली inpaint mask चुना हुआ हो, Pan पर खुलता है, ताकि पहला stroke अचानक mask पर paint न करे); उसके बाद, हर project याद रखता है कि आप कौन-सा tool उपयोग कर रहे थे।
+
+जो tool चुनी गई layer को नहीं बदल सकता, वह कुछ न करने के बजाय यह बताता है: pointer canvas पर no-entry चिह्न दिखाता है, और press करने पर बताया जाता है कि layer छिपी है, जनरेशन से बाहर रखी गई है, locked है, या अभी लोड हो रही है। Brush, Eraser, Shape और selection के **Fill** तथा **Erase** भी **Hide on canvas** से छिपाई गई layer को अस्वीकार करते हैं, ताकि नज़र से बाहर कुछ भी paint न हो। Eraser paint layers, इमेज, control layers और masks पर काम करता है: group, text, shape या gradient layer चुनी होने पर, या कुछ भी न चुना होने पर, यह खाली layer जोड़ने के बजाय यह बताता है। Inpaint mask या regional guidance layer चुनी होने पर Gradient tool gradient नहीं जोड़ता। Locked या छिपी हुई इमेज layer चुनी होने पर, Brush बिना पूछे layer जोड़ने के बजाय **Paint on a new layer** का विकल्प देता है। नई layer उस layer के ऊपर जाती है, या उस group के ऊपर जो उसे lock करता या छिपाता है, और चुनी जाती है; फिर से press करने पर दूसरी जोड़ने के बजाय वही विकल्प फिर से दिखता है।
+
+| Tool | Key | यह क्या करता है |
+|---|---|---|
+| **Pan** | **H** | Drag करके pan करें। किसी भी tool से pan करने के लिए **Space** दबाए रखें। |
+| **Move** | **V** | चुनी गई layers को move करें। **Shift** दिशा को lock करता है। Selection के अंदर drag करने पर चुने गए pixels उठ जाते हैं ताकि आप उन्हें move कर सकें; **Enter** उन्हें रख देता है। |
+| **Transform** | **Shift+T** | Handles से चुनी गई layer को scale और rotate करें। [Transforming layers](#transforming-layers) देखें। |
+| **Generation frame** | **C** | Generation frame को move और resize करें। इस पर स्विच करने के लिए **C** tap करें, या थोड़ी देर उपयोग करने के लिए **C** दबाए रखें। |
+| **Brush** | **B** | चुनी गई raster layer पर paint करें, या चुनी गई inpaint mask या regional guidance layer पर mask या region paint करें। **Shift**-click उस layer पर पिछले stroke के अंत से एक सीधी रेखा खींचता है। |
+| **Eraser** | **E** | Paint या mask मिटाएँ। **Shift**-click, Brush की तरह, एक सीधी रेखा मिटाता है। |
+| **Shape** | **U** | Raster layer पर rectangle, ellipse, triangle, star, polygon या freehand shape बनाएँ, या चुनी गई inpaint mask या regional guidance layer में एक आकार वाला क्षेत्र जोड़ें। Vector layer पर, pixels के बजाय editable paths बनाएँ। Shapes के बीच बदलने के लिए फिर से **U** दबाएँ। |
+| **Spline Edit** | **S** | चुनी गई vector layer पर points, curves और अलग-अलग paths एडिट करें। [Vector layers and splines](#vector-layers-and-splines) देखें। |
+| **Gradient** | **G** | Linear या radial gradient बनाएँ। |
+| **Text** | **T** | Editable text जोड़ें। |
+| **Marquee select** / **Lasso select** | **M** / **L** | Pixels का एक क्षेत्र चुनें। Rectangle और ellipse के बीच बदलने के लिए फिर से **M** दबाएँ, या freehand और polygon के लिए फिर से **L**। |
+| **Color picker** | **I** | Canvas से एक color चुनें (नीचे देखें)। |
+
+Shape और Select बटनों में कई tools होते हैं। मौजूदा tool उपयोग करने के लिए क्लिक करें, या दूसरा चुनने के लिए बटन को दबाए रखें (या राइट-क्लिक करें, या उस पर **→** दबाएँ), जिससे एक मेनू खुलता है जो हर tool को उसके shortcut के साथ दिखाता है। Canvas से color चुनने के लिए, Brush, Eraser, Gradient, Text या Pan tool के साथ **Alt** दबाए रखें और क्लिक करें, या Color picker tool के लिए **I** दबाएँ। Move, Transform, Generation frame, Shape और selection tools खुद **Alt** का उपयोग करते हैं, इसलिए वहाँ इसे दबाए रखने से उनका drag बदल जाता है। जब आप color चुनते हैं, तो एक गोल **loupe** pointer के साथ चलता है: यह आसपास के pixels को बड़ा करके दिखाता है, बीच में उस pixel को box में दिखाता है जो चुना जाएगा, और उस pixel की RGB values दिखाता है। Loupe और picker, Inpaint Mask और Regional Guidance overlays के नीचे की इमेज पढ़ते हैं। किसी mask का fill color दोबारा उपयोग करने के लिए, mask चुनें और Properties में उसका Fill color control खोलें। Pointer खुद छिपा रहता है, इसलिए box वाले pixel से निशाना लगाएँ। आप चलते-चलते sample लेने के लिए drag कर सकते हैं; छोड़ने पर color सेट होता है, और **Escape** चुनाव रद्द करके पिछला color वापस लाता है। चुना गया color उसमें जाता है जिसे आप एडिट कर रहे हैं:
+
+* चुने गए mask का tint, जब [Color](/users-guide/canvas/layers-panel/#color) टैब में **Mask tint** चुना हो;
+* चुनी गई shape layer का fill जब foreground chip सक्रिय हो, या उसका stroke जब background chip सक्रिय हो। चुनाव कभी ऐसा fill या stroke चालू नहीं करता जो shape में नहीं है; इसके बजाय यह सक्रिय color सेट करता है;
+* चुनी गई text layer का color;
+* अन्यथा सक्रिय foreground या background color।
+
+Layer को बदलने वाला चुनाव एक undo करने योग्य step है। Gradient stops में color नहीं चुना जाता; Gradient tool के साथ, चुनाव foreground या background color सेट करता है।
+
+### Tool options
+
+* **Brush** — **Size**, **Opacity** और **Hardness**; **Foreground** color; और, **Dynamics** के अंतर्गत, pen pressure width या opacity को प्रभावित करे या नहीं। **[** और **]** brush को छोटा या बड़ा करते हैं, और mouse wheel के साथ **Ctrl**+scroll भी। Trackpad पर, **Ctrl**+scroll इसके बजाय zoom करता है। किसी इमेज layer पर, जैसे स्वीकार किया गया परिणाम या जोड़ी गई तस्वीर, paint करने से नई layer जोड़ने के बजाय उसी layer पर paint होता है; एक undo original इमेज वापस लाता है। **Shift**-click, क्लिक को उसी layer पर पिछले Brush या Eraser stroke के अंत से एक सीधी रेखा से जोड़ता है। यह रेखा किसी भी stroke की तरह selection और frame clipping का पालन करती है, और एक undo इसे हटा देता है। Undo, redo या layer डिलीट करने से याद रखा गया बिंदु साफ़ हो जाता है, इसलिए अगला **Shift**-click एक बिंदु paint करता है।
+* **Eraser** — **Size**, **Opacity** और **Hardness**; और, **Dynamics** के अंतर्गत, pen pressure width को प्रभावित करे या नहीं। Pressure कभी नहीं बदलता कि eraser कितनी तीव्रता से मिटाता है।
+
+Brush, Eraser, Shape और Text options आपके account के लिए याद रखे जाते हैं, इसलिए वे हर project में और reload के बाद एक जैसे रहते हैं। Colors project के अपने होते हैं।
+* **Shape** — अगली shape के लिए सेटिंग्स: उसका **Kind**, हर shape दिखाने वाले बटनों की एक row (नाम देखने के लिए किसी पर point करें), और **Place on**, जो **Selected layer** पर या अपनी अलग **New layer** पर बनाता है। चुनी गई vector layer पर, Shape editable paths बनाता है; [Vector layers and splines](#vector-layers-and-splines) देखें। केवल paint layer, inpaint mask या regional guidance layer ही shape pixels लेती है। कोई अन्य non-vector layer चुनी होने पर, या कुछ भी न चुना होने पर, **Selected layer** उपलब्ध नहीं होता और **New layer** दिखाता है कि shape कहाँ जाएगी; नीचे एक note बताता है कि क्यों। जब आप paint layer या mask चुनते हैं, तो आपकी placement पसंद वापस आ जाती है। Tool के **Appearance** group के अंतर्गत, **Fill**, **Stroke** और stroke **Width** अगली shape के defaults सेट करते हैं। किसी मौजूदा shape का appearance एडिट करने के लिए, tool options के नीचे **Layer** सेक्शन का उपयोग करें; वे controls किसी भी tool के सक्रिय होने पर उपलब्ध रहते हैं और हर gesture एक undo करने योग्य step है। **Shift** अनुपात को सीमित करता है, **Alt** केंद्र से बनाता है, और **Shift+Alt** दोनों करता है। **Ctrl** (macOS पर **Cmd**) shape को बनाने के बजाय चुनी गई paint layer या mask से काटकर निकालता है, चाहे **Place on** कुछ भी कहे: यह Eraser की तरह मिटाता है और कभी layer नहीं जोड़ता। कोई paint layer या mask न चुना होने पर, एक notice यह बताता है और कुछ भी नहीं बनता। Polygons के लिए, points रखने के लिए क्लिक करें और shape बंद करने के लिए डबल-क्लिक करें, **Enter** दबाएँ या पहले point पर क्लिक करें; **Escape** कुछ भी बनाए बिना points हटा देता है। Inpaint mask या regional guidance layer चुनी होने पर, shape mask या region में जुड़ जाती है, जिससे shapes आयताकार या ज्यामितीय क्षेत्रों को चिह्नित करने का तेज़ तरीका बन जाती हैं; colors अनदेखे किए जाते हैं।
+* **Gradient** — **Kind** (Linear या Radial), **Angle**, और color **Stops**, जिन्हें जोड़ा और हटाया जा सकता है या जो foreground और background colors का पालन कर सकते हैं। Drag करने से generation frame के size की gradient layer बनती है, या चुनी गई gradient layer की जगह बदलती है।
+* **Text** — font **Family**, **Style** या **Weight**, **Size**, **Line height**, **Align** और **Fill** color। Type करना शुरू करने के लिए canvas पर क्लिक करें; **Ctrl+Enter** या कहीं और क्लिक करने से text पूरा होता है, और **Escape** इसे रद्द करता है। Text, text layer के रूप में editable रहता है।
+* **Marquee select** और **Lasso select** — **Shape** और selection **Mode** (Replace, Add, Subtract या Intersect)। **Shift** selection में जोड़ता है और **Alt** उसमें से घटाता है। Polygon lasso, polygon shape की तरह बंद होता है, और **Escape** मौजूदा selection रखते हुए उसके points हटा देता है। **Actions** चुनी गई paint layer, इमेज, control layer या mask पर selection को fill या erase करते हैं (mask को पूरा coverage मिलता है), उसे **New layer** पर उठाते हैं, उसे **Invert** करते हैं, सब कुछ चुनते हैं, या **Deselect** करते हैं।
+
+### Vector layers और splines
+
+Layers पैनल में **+** मेनू से एक **Vector layer** बनाएँ, उसे चुनें, फिर paths बनाने के लिए **Shape** का उपयोग करें। Vector paths guides हैं, इमेज pixels नहीं। चाहें तो आप layer की Properties में उनका **Guide color** बदल सकते हैं।
+
+Canvas toolbar से **Spline Edit** (**S**) चुनें और किसी path या उसके किसी control point पर क्लिक करके उसे एडिट करें। Control point को move करने के लिए उसे drag करें, या किसी भी ओर curve का आकार बदलने के लिए उसके handles को drag करें। Control point जोड़ने के लिए किसी curve पर **Shift**-click करें। कई control points चुनने के लिए **Ctrl**-click (macOS पर **Cmd**) करें या selection box drag करें।
+
+Tool की Properties में, **Corner**, **Smooth** और **Symmetric** चुने गए control points पर लागू होते हैं:
+
+* **Corner** हर handle को स्वतंत्र रूप से move करने देता है, जिससे तीखा कोना बन सकता है।
+* **Smooth** दोनों handles को एक सीध में रखता है, स्वतंत्र लंबाई के साथ, ताकि point से होकर एक smooth curve बने।
+* **Symmetric** handles को एक सीध में और बराबर लंबाई का रखता है, इसलिए एक को बदलने पर दूसरा उसका प्रतिबिंब बनता है।
+
+**Split** चुने गए control point पर path को तोड़ता है; **Join** compatible चुने गए endpoints को जोड़ता है। **Path** के अंतर्गत, smoothing controls आपको पूरे सक्रिय path या केवल उसके चुने गए control points को smooth करने देते हैं। बाकी actions सक्रिय path को कॉपी करते हैं, उसकी एक copy नई vector layer में निकालते हैं, या path को डिलीट करते हैं।
+
+**Transform Path**, **Trace Path**, और **Fill Path** (केवल बंद paths) तक पहुँचने के लिए, चुनी गई vector layer पर किसी अलग path पर राइट-क्लिक करें, या path चुनें और canvas focused होने पर **Shift+F10** दबाएँ। ये operations केवल चुने गए path को प्रभावित करते हैं, पूरी vector layer को नहीं।
+
+पूरी vector layer को render करने के लिए, vector layer की Properties में **Trace/Fill** चुनें। **Fill** और **Stroke** तय करते हैं कि यह भरे हुए क्षेत्र, traced lines, या दोनों render करता है। **Trace Path** हमेशा अलग path को trace करता है; **Fill Path** अलग बंद path को भरता है।
+
+अलग path operations और पूरी-layer rendering दोनों vector layer की Properties में fill color, stroke color, **Stroke width**, और वैकल्पिक taper सेटिंग्स का उपयोग करते हैं। ये सेटिंग्स, **Fill** और **Stroke** switches के साथ, हर vector layer के लिए स्वतंत्र रूप से स्टोर होती हैं। इन्हें बदलने से Brush tool या दूसरी vector layers नहीं बदलतीं।
+
+Rendering, जनरेशन और export के लिए एक raster layer बनाती है, जबकि मूल vector paths editable रहते हैं।
+
+### Fonts
+
+Text tool built-in font families देता है, साथ ही आपके द्वारा जोड़े गए कोई भी fonts। Fonts जोड़ने के लिए, Launchpad में **Fonts** खोलें और `.ttf`, `.otf`, `.woff` या `.woff2` फ़ाइलें अपलोड करने के लिए **Add Fonts** का उपयोग करें। अपलोड किए गए fonts आपके account तक निजी रहते हैं (**My fonts**); administrators server पर सभी के लिए shared fonts भी अपलोड कर सकते हैं। Preview देखने और उसके variation axes तथा named instances देखने के लिए library में कोई font चुनें। Variable fonts उन axes को Text tool के options में दिखाते हैं।
+
+Server की fonts डायरेक्टरी में रखे गए fonts भी सभी के लिए उपलब्ध होते हैं। Default रूप से यह InvokeAI root फ़ोल्डर में `fonts` है और इसे `invokeai.yaml` में `fonts_dir` से बदला जा सकता है। इसमें subfolders हो सकते हैं। वहाँ फ़ाइलें जोड़ने या हटाने के बाद app को refresh करें।
+
+अगर कोई project ऐसा font उपयोग करता है जो इंस्टॉल नहीं है, तो एक dialog आपको फिर से प्रयास करने, font अपलोड करने, या कोई विकल्प चुनने देता है। आप चिह्नित fallback के साथ editing जारी रख सकते हैं, लेकिन प्रभावित text को जनरेट या सेव करने के लिए font चाहिए। जब आप कोई project export करते हैं, तो **Include font files** उसके उपयोग किए गए fonts को साथ bundle करता है, अगर आपको उन्हें फिर से वितरित करने का अधिकार है।
+
+Selections painting को सीमित करते हैं: जब कोई क्षेत्र चुना हो, तो brush strokes उसके अंदर ही रहते हैं। **Ctrl+A** सब कुछ चुनता है, **Ctrl+D** deselect करता है और **Ctrl+Shift+I** selection को invert करता है।
+
+:::note[v6 से बदलाव]
+InvokeAI 6 में, Lasso सीधे inpaint mask में बनाता था, और ज़रूरत होने पर एक बना देता था। v7 में, Lasso और Marquee इसके बजाय किसी भी layer पर pixel selections बनाते हैं। किसी अनियमित क्षेत्र को mask करने के लिए, उसे Lasso से चुनें, inpaint mask या regional guidance layer चुनें, और selection के actions में **Fill** चुनें (या क्षेत्र पर paint करें: brush strokes selection के अंदर रहते हैं)।
+:::
+
+## Canvas पर navigate करना
+
+* Mouse wheel से **zoom** करें, जो pointer के आसपास zoom करता है, या header के zoom मेनू से कोई level चुनें (25% से 500%)। **Ctrl+1**, **Ctrl+2**, **Ctrl+3** और **Ctrl+4** view के केंद्र के आसपास 100%, 200%, 400% और 800% पर zoom करते हैं। कई browsers इन keys का उपयोग टैब बदलने के लिए करते हैं और इन्हें पेज तक नहीं पहुँचाते; वहाँ, command palette (**Ctrl+K**) से **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** या **Zoom to 800%** चुनें, या **Settings → Hotkeys** में दूसरी keys assign करें। Trackpad पर, दो उँगलियों से scroll करने पर view pan होता है और pinch करने पर pointer के आसपास zoom होता है। Canvas पहली बार trackpad को तब पहचानता है जब आप उस पर pinch करते हैं या तिरछा scroll करते हैं, और उस browser में उसे याद रखता है; mouse wheel zoom करना जारी रखता है। अगर यह आपके device को गलत पहचाने, तो canvas सेटिंग्स में **Scroll input** सेट करें।
+* Pan tool से, **Space** दबाए रखकर, या बीच वाले mouse बटन से drag करके **pan** करें।
+* **Fit to view**, header के zoom मेनू के ऊपर, generation frame और सभी layers को window में फ़िट करता है।
+
+## Header
+
+Canvas के ऊपर के बटन, बाएँ से दाएँ:
+
+* **Zoom** — मौजूदा zoom level दिखाता है। इसका मेनू **Fit to view**, फिर 25% से 500% तक के zoom levels देता है।
+* **Frame** — generation frame के लिए एक मेनू:
+  * **Edit frame** Frame tool चुनता है, ताकि आप उसके handles drag कर सकें या tool options में size type कर सकें।
+  * **Fit frame to layers** (**Shift+N**) generation frame को उस क्षेत्र के अनुसार resize करता है जिसे सभी layers कवर करती हैं। **Snap to grid** चालू होने पर, frame फिर model के grid तक अंदर की ओर सिकुड़ता है, इसलिए यह layers की हर edge से एक grid step में एक pixel कम तक काट सकता है।
+  * **Fit frame to masks** (**Shift+B**) generation frame को inpaint masks को घेरने के लिए resize करता है, **Mask blur** (Generate पैनल के **Compositing** सेक्शन में) और 8 pixels के margin के साथ, ताकि mask की धुंधली edge frame के अंदर रहे। 16 के default blur के साथ, margin 24 pixels है। **Snap to grid** चालू होने पर, frame फिर model के grid तक बाहर की ओर बढ़ता है, इसलिए margin अधिक चौड़ा हो सकता है लेकिन कभी कम नहीं।
+  * **Use frame as** frame के अंदर जो है उसका snapshot एक **New global reference image**, **New regional reference image**, **New control layer** या **New raster layer** के रूप में लेता है, राइट-क्लिक मेनू में **Create from frame** की तरह। Canvas में बाद के edits snapshot को नहीं बदलते।
+* **Undo** (**Ctrl+Z**) और **Redo** (**Ctrl+Shift+Z** या **Ctrl+Y**)। इनके tooltips उस step का नाम बताते हैं जिसे ये undo या redo करेंगे।
+* **Save to Gallery** — एक मेनू जिसमें **Save Frame to Gallery** है, जो केवल generation frame के अंदर की चीज़ सेव करता है, और **Save Canvas to Gallery**, जो दिखने वाली raster layers द्वारा कवर किया गया क्षेत्र सेव करता है। हर item वह size दिखाता है जो वह save करेगा और वह board जिसमें यह जाता है: वह board जिसमें नए परिणाम जाते हैं, जिसका नाम Gallery header में **Saving to** के अंतर्गत है ([Choosing where new media goes](/users-guide/gallery/introduction/#choosing-where-new-media-goes) देखें)। एक message उस board का नाम बताता है जिसमें इमेज गई; उसका **Show in Gallery** बटन Gallery में इमेज चुनता है और Canvas को बीच में रखता है।
+* **Clear canvas** (**Ctrl+Alt+N**, macOS पर **Cmd+Option+N**) — सभी layers और staged परिणाम साफ़ करता है और खाली inpaint mask के साथ एक नया canvas शुरू करता है। पुष्टि बताती है कि कितनी layers और staged परिणाम हटेंगे, और जब इस canvas के लिए जनरेशन अभी भी चल रहे हों तो यह उन्हें रोकने का विकल्प देती है (अन्यथा उनके परिणाम पूरे होने पर फेंक दिए जाते हैं)। अभी सेव हो रहे strokes पहले सेव होते हैं; अगर वे सेव नहीं हो सकते, तो कुछ भी साफ़ नहीं होता। [History](/users-guide/canvas/layers-panel/#history) टैब में एक restore point साफ़ किया गया canvas रखता है, और उसके बाद आने वाले notice में **Undo** होता है (खाली canvas कोई restore point नहीं रखता)। Canvas की undo history साफ़ हो जाती है।
+* **Canvas settings** — [नीचे](#canvas-settings) देखें।
+
+## Generation frame
+
+Generation frame वह क्षेत्र है जो जनरेट होता है। **Generation frame** tool चुना होने पर, frame को move करने के लिए उसके अंदर drag करें और resize करने के लिए उसके handles drag करें। **Shift** अनुपात बनाए रखता है, **Ctrl** केंद्र से resize करता है, और **Alt**, drag से पहले या उसके दौरान दबाए रखने पर, model के grid पर snapping बंद कर देता है।
+
+<Image src={frameProps} alt="Generation frame tool के options: Position X और Y, और lock बटन के साथ Frame का Size और Aspect।" width={420} />
+
+Tool के options frame की **Position** और **Size** दिखाते हैं, और एक **Aspect** picker जिसमें सामान्य aspect ratios और आपके saved ratios होते हैं, एक lock के साथ। कोई ratio चुनने पर frame की pixel count बनी रहती है और वह अपने केंद्र के आसपास resize होता है, जैसे Generate पैनल में चुनने पर होता है; केवल lock frame का size बनाए रखता है। जब Canvas वह जगह हो जहाँ आप जनरेट करते हैं, तो frame और Generate पैनल का **Size** सेक्शन एक ही size के होते हैं: सेक्शन *Linked to the canvas frame* कहता है, aspect lock साझा होता है, और किसी भी जगह type की गई width या height frame को उसके केंद्र के आसपास resize करती है। Generate पैनल से किया गया frame resize एक canvas step है, इसलिए canvas पर **Ctrl+Z** frame और size दोनों को एक साथ वापस लाता है। Size उन sizes पर snap होता है जिन्हें चुना गया model सपोर्ट करता है।
+
+### Model क्या देखता है
+
+जब आप **Invoke** दबाते हैं, तो frame के अंदर का enabled raster content उस इमेज में जोड़ा जाता है जिससे model शुरू करता है। Frame के बाहर का content शामिल नहीं होता, भले ही वह canvas पर दिखता रहे। Control layers और regional guidance भी इसी तरह केवल frame के अंदर पढ़े जाते हैं।
+
+इससे placement महत्वपूर्ण हो जाता है। अगर model को कोई shape जारी रखनी है, texture से मेल करना है या किसी subject का हिस्सा बनाए रखना है, तो model को context देने के लिए उसका पर्याप्त हिस्सा frame के अंदर शामिल करें। Frame को move करने से बदलता है कि अगला जनरेशन इमेज का कौन-सा हिस्सा उपयोग कर सकता है।
+
+Frame कोई mask नहीं है: image-to-image में इसके अंदर सब कुछ बदल सकता है। क्षेत्र के केवल एक हिस्से को फिर से जनरेट करने के लिए, एक [inpaint mask](/users-guide/canvas/introduction/#inpainting) जोड़ें।
+
+### Frame size और processing size
+
+Frame, canvas पर जनरेशन की अंतिम जगह है। **Render at** (Generate पैनल के **Size** सेक्शन के नीचे; पुराने versions में इसे *Scale before processing* कहा जाता था) को **Optimal for model** या **Custom** पर सेट करने पर, InvokeAI एक अलग resolution पर जनरेट करता है, जैसे model का optimal size, और फिर परिणाम को frame में फ़िट करने के लिए resize करता है। जब दोनों अलग हों, तो Size सेक्शन का badge दोनों दिखाता है, पहले frame, और इसका preview render size को dashed line से रेखांकित करता है। Canvas का ऊपरी-दायाँ कोना भी इन्हें दिखाता है: **Frame** frame का size है, और **Render**, जो केवल अलग होने पर दिखता है, वह size है जिस पर model जनरेट करता है। जब आप frame को drag करते हैं तो यह उसका पालन करता है, और जब canvas इसे फ़िट करने के लिए बहुत छोटा हो तो छिप जाता है। **Optimal for model** केवल model के optimal size से छोटे frame को बड़ा करता है; यह कभी बड़े frame को छोटा नहीं करता। इतना बड़ा frame चुनें कि उसमें model को ज़रूरी context शामिल हो, जबकि उसे ऐसे size के भीतर रखें जिसे model और आपकी GPU memory अच्छी तरह संभाल सकें।
+
+**Optimal for model** default है, उन पुराने projects के लिए भी जिन्होंने कभी कोई चुनाव सेव नहीं किया। वे projects पहले frame के size पर जनरेट करते थे। अलग resolution पर processing करने से उसी seed के लिए परिणाम, जनरेशन समय, और GPU memory उपयोग बदल सकते हैं। Frame के सटीक size पर जनरेट करने के लिए, **Frame size** चुनें; saved चुनाव बने रहते हैं।
+
+## Layers को transform करना
+
+चुनी गई layer को scale और rotate करने के लिए, layer के मेनू से **Transform** चुनें, या **Shift+T** दबाएँ। Handles तुरंत दिखते हैं, तब भी जब Transform tool पहले से सक्रिय हो; अगर कोई brush stroke अभी भी सेव हो रहा है, तो tool तुरंत स्विच होता है और stroke सेव होने पर handles दिखते हैं। Transform content वाली किसी भी enabled layer पर काम करता है, inpaint masks और regional guidance सहित। Paint किए गए pixels (एक paint layer, या ऐसी control layer जिस पर आपने paint किया है) अपने नए size पर फिर से बनाए जाते हैं; हर दूसरी layer, inpaint masks और regional guidance सहित, अपने pixels बनाए रखती है और केवल उसकी जगह बदलती है। Transform किए गए mask का fill pattern और नए brush strokes उसके scale और rotation का पालन करते हैं, और rotate किए गए mask पर **Invert mask** generation frame के bounding box को वैसे invert करता है जैसे mask उसे देखता है; जनरेशन mask को उसके transform के माध्यम से पढ़ता है, इसलिए परिणाम प्रभावित नहीं होते।
+
+* Scale करने के लिए किसी corner या edge handle को drag करें। जब **Size** के बगल वाला aspect lock चालू हो (default), हर handle layer का अनुपात बनाए रखता है; **Shift** उस drag के लिए स्वतंत्र रूप से scale करता है, या lock बंद होने पर अनुपात में। **Alt**, drag से पहले या उसके दौरान दबाए रखने पर, केंद्र से scale करता है।
+* Rotate करने के लिए किसी corner के ठीक बाहर drag करें। **Shift** 15° के steps में rotate करता है।
+* Move करने के लिए अंदर drag करें।
+
+पूरा करने के लिए **Enter** दबाएँ या **Apply** पर क्लिक करें, या transform को undo करने के लिए **Escape** या **Cancel**। Tool के options और Layers पैनल का **Transform** टैब position, size और rotation को संख्याओं में सेट करते हैं। **Size** canvas pixels में layer की अपनी width और height है; aspect lock चालू होने पर, एक को बदलने से दूसरा उसी गुणक से बदलता है। Pixels की संख्या के अलावा, **W** और **H** मौजूदा value में बदलाव भी लेते हैं: आधे के लिए `50%`, दोगुना करने के लिए `*2` या चौथाई के लिए `/4` type करें (या पहले operator, फिर संख्या type करें), और **Enter** दबाएँ। **Escape** बदलाव हटा देता है। **Position** के बगल वाला reference point बटन चुनता है कि layer का कौन-सा बिंदु (कोई corner, किसी edge का बीच या केंद्र, default रूप से केंद्र) **X** और **Y** दिखाते और रखते हैं, और size या rotation type करने पर कौन-सा बिंदु अपनी जगह रहता है। **Rotation** के बगल वाले **Flip horizontal** और **Flip vertical** बटन layer को उसकी जगह पर उसके केंद्र के आर-पार mirror करते हैं, reference point चाहे जो हो; ये चुनी गई layer के लिए layer के मेनू में **Flip** के अंतर्गत और command palette में भी हैं। जब आप चुने गए pixels को move कर रहे हों, तो उनकी layer को flip करने से इसके बजाय वे pixels flip होते हैं, जब तक आप move को apply या cancel नहीं करते।
+
+किसी layer को generation frame तक crop करने के लिए, उसके मेनू से **Crop layer to frame** चुनें; पूरी तरह frame के बाहर की layer को नहीं छेड़ा जाता। **Fit to frame** layer को frame के अंदर फ़िट होने के लिए scale करता है। हर layer को एक साथ crop करने के लिए, [canvas मेनू](#the-canvas-menu) में **Crop all layers to frame** का उपयोग करें।
+
+## Filters और object selection
+
+**Filter**, raster layer के मेनू या उसकी Properties में, layer को process करता है। Control layer में कोई Filter नहीं होता: उसका map उसकी [Properties](/users-guide/canvas/layers-panel/#control-layer) में **Detection** row से आता है। Filter शुरू करने पर Layers पैनल का **Properties** टैब खुलता है, जिसका शीर्षक *Operation: Filter* है, जहाँ आप filter चुनते हैं और उसका preview देखते हैं। Filters उद्देश्य के अनुसार समूहित हैं:
+
+* **Edge detection** — Canny, HED, Lineart, Lineart Anime, MLSD, PiDiNet और Scribble।
+* **Depth & normal** — Depth Anything और Normal map।
+* **Pose & face** — DW Openpose और Mediapipe Face।
+* **Color & tone** — Color map, Adjust image और Grayscale।
+* **Blur & noise** — Content shuffle, Blur और Noise।
+* **Upscale** — एक upscaling model।
+
+Properties में filter और उसकी सेटिंग्स चुनें, परिणाम का preview देखने के लिए **Process** पर क्लिक करें (या **Auto-update preview** चालू करें), फिर उसे **Apply** करें। जब कोई preview fail होता है, तो auto-update चालू होने पर भी error के साथ **Process** दिखता है, ताकि आप वही सेटिंग्स फिर से चला सकें। Apply के बगल वाला arrow इसके बजाय नई raster या control layer के रूप में **Apply as** का विकल्प देता है। Edge, depth और pose filters वे guide इमेज बनाते हैं जिनकी control layers को ज़रूरत होती है।
+
+**Select object**, layer के मेनू में, segmentation model से किसी object को अपने आप ढूँढता है। इसकी सेटिंग्स **Properties** टैब में खुलती हैं, जिसका शीर्षक *Operation: Select Object* है। **Select by** के अंतर्गत, **Points & box** चुनें और points जोड़ने के लिए object पर क्लिक करें (Shift-click बाहर रखे जाने वाले क्षेत्रों को चिह्नित करता है) या उसके चारों ओर box drag करें, या **Prompt** चुनें और text से उसका वर्णन करें; दोनों के बीच स्विच करने पर हर एक में डाला गया बना रहता है। **Auto-update preview** चालू होने पर (default, **Settings** के अंतर्गत), preview हर बदलाव का पालन करता है; इसे बंद करने पर, **Find object** पर क्लिक करें। जब कोई run fail होता है, तो दोनों स्थितियों में error के साथ **Find object** दिखता है, ताकि आप वही points, box या prompt फिर से आज़मा सकें। Prompt में Enter दबाने पर object तुरंत ढूँढा जाता है। फिर परिणाम को **Apply** करें, या उसे selection या नई layer के रूप में सेव करने के लिए Apply के बगल वाले arrow का उपयोग करें। **Reset** points, box और prompt को साफ़ करता है, और **Invert**, **Model**, **Refine edges** और **Show only the object** को उनके defaults पर वापस लाता है; **Auto-update preview** वैसा ही रहता है जैसा आपने सेट किया।
+
+## किसी layer पर workflow चलाना
+
+**Run workflow**, raster या control layer के मेनू में, project के सक्रिय workflow से layer को process करता है, यानी वह जो workflow editor में खुला है। **Run workflow from layer** dialog में, चुनें:
+
+* **Workflow image input** — workflow का इमेज field जो layer प्राप्त करता है।
+* **Workflow image output** — वह node जिसकी इमेज परिणाम है।
+* **Destination** — **Canvas staging**, **Replace layer**, **Copy as raster layer**, या **Gallery**।
+
+फिर **Run** पर क्लिक करें। अगर workflow में ऐसा इमेज input और output नहीं है जिसे यह जोड़ सके, तो dialog यह बताता है। Layer enabled, unlocked और गैर-खाली होनी चाहिए।
+
+## Staging area
+
+जब Canvas destination हो, तो परिणाम सीधे canvas पर नहीं, बल्कि canvas के नीचे staging area में दिखते हैं। Staging bar आपको यह करने देता है:
+
+* Bar के arrows से, canvas पर **Alt+[** और **Alt+]** से, या canvas पर या staging bar में **←** और **→** से परिणामों में आगे-पीछे जाना (arrow keys thumbnails के बीच move करती हैं और उन्हें चुनती हैं, जबकि <kbd>Tab</kbd> thumbnails को एक ही stop में, चुने गए पर, पार करता है; Move या Transform tool सक्रिय होने पर, canvas पर **←** और **→** इसके बजाय चुनी गई layer को थोड़ा खिसकाते हैं), और परिणाम thumbnails दिखाना या छिपाना।
+* **Accept to layer** — मौजूदा परिणाम को raster layers के ऊपर एक नई raster layer के रूप में जोड़ें और staging area बंद करें।
+  * चुनी गई inpaint mask, regional guidance या control layer जिसे आप अभी भी एडिट कर सकते हैं, चुनी हुई रहती है, ताकि आप उस पर paint करना जारी रख सकें। अन्यथा नई layer चुनी जाती है।
+  * बाकी staged परिणाम अलग रख दिए जाते हैं; notice बताता है कि कितने, और उसका **Review the other** बटन उन्हें review के लिए वापस लाता है। Canvas पर स्वीकार की गई layer को undo करने से layer हट जाती है लेकिन परिणाम staging में वापस नहीं आता।
+  * जब परिणाम का बाकी batch अभी भी queued हो या जनरेट हो रहा हो, तो स्वीकार करने से वे बची हुई इमेज भी रद्द हो जाती हैं। तब batch queue में cancelled के रूप में दिखता है, और स्वीकार की गई layer को undo करने से यह फिर से शुरू नहीं होता।
+  * इसके बगल वाला arrow **Keep as hidden layer** का विकल्प देता है, जो परिणाम को एक छिपी हुई layer के रूप में जोड़ता है (जनरेशन से बाहर रखी गई) और staging को खुला और batch को चलता रखता है।
+* मौजूदा परिणाम को **Save to gallery** करना, उसे **Discard** करना (staging bar पर focus होने पर **Delete**), या **Discard all**। हर discard में **Undo** होता है। **Discard all** इस canvas के लिए अभी भी जनरेट हो रहे को भी रोकता है (Undo परिणाम वापस लाता है, रोका गया जनरेशन नहीं), और History टैब में एक restore point रखता है।
+* मौजूदा परिणाम की नीचे के canvas से तुलना करने के लिए उसका preview छिपाना।
+* **Auto-switch** — हर नया परिणाम आते ही दिखाना (**Newest**), प्रगति में चल रहे का पालन करना (**In progress**), या मौजूदा पर रहना (**Off**)। यह Preview वाले की तरह काम करता है। **In progress** हर पूरे हुए परिणाम को तब तक चुना हुआ रखता है जब तक अगली इमेज अपना पहला preview नहीं दिखाती, ताकि इमेज के बीच canvas कभी खाली न हो। खुद कोई परिणाम चुनना — उसके thumbnail पर क्लिक या राइट-क्लिक करना, या bar के arrows या arrow keys से उस तक जाना — Auto-switch को दिशा देता है; <kbd>Tab</kbd> से focus move करना ऐसा नहीं करता। पूरा हुआ परिणाम चुनने पर Auto-switch तब तक **Off** हो जाता है जब तक आप फिर से कोई mode नहीं चुनते; अभी जनरेट हो रही इमेज चुनने पर यह **In progress** पर चला जाता है और उस इमेज को जनरेट होते समय चुना हुआ रखता है, तब भी जब उसके बगल में दूसरी शुरू हो जाए। मेनू से **In progress** चुनने पर पहले से जनरेट हो रही इमेज तुरंत दिखती है।
+* **Stop generating** — इस canvas के लिए अभी भी चल रहे हर जनरेशन को रोकना, जब तक कोई इमेज आनी बाकी हो। पहले से staged परिणाम review के लिए रहते हैं।
+
+किसी परिणाम की सेटिंग्स को Generate पैनल में recall करने के लिए उसके thumbnail पर राइट-क्लिक करें। Bar यह भी बताता है कि कितने परिणाम pending हैं, अभी जनरेट हो रहे परिणामों को गिनते हुए।
+
+परिणाम staged होने या canvas जनरेशन चलने के दौरान canvas editable रहता है: हर tool, layer action और shortcut सामान्य रूप से काम करता है। हर परिणाम अपनी जगह रखता है। यह वहाँ आता है जहाँ **Invoke** दबाते समय generation frame था, और canvas हर pending परिणाम के लिए उस जगह को dashed amber frame से रेखांकित करता है (चुने गए के लिए मोटा)। बाद में generation frame को move या resize करने से केवल अगला **Invoke** प्रभावित होता है; परिणाम, और live progress इमेज, जहाँ थे वहीं रहते हैं। **Accept to layer** परिणाम को उस समय की सभी raster layers के ऊपर जोड़ता है, चाहे आपने इस बीच कुछ भी paint, जोड़ा या डिलीट किया हो, और पहले वे pixels रखता है जिन्हें आप अभी भी move कर रहे हैं और वह transform लागू करता है जिसे आपने अभी तक लागू नहीं किया।
+
+जब कोई progress इमेज या staged परिणाम दिख रहा हो, तो केवल raster layers बनाई जाती हैं: control layers, inpaint masks, regional guidance और regenerate regions view से छिपा दिए जाते हैं ताकि वे परिणाम को न ढकें। वे फिर भी जनरेशन में भाग लेते हैं। जब आप परिणाम की नीचे के canvas से तुलना करने के लिए eye बटन से preview छिपाते हैं तब भी वे छिपे रहते हैं, और जब आप परिणामों को स्वीकार या discard करते हैं तो फिर से दिखते हैं। जब आप किसी control layer को बदलते हैं (उस पर paint, erase, उसे move या transform करते हैं, या उसके pixels के selection को move करते हैं), या किसी inpaint mask या regional guidance layer पर paint, erase, move, transform करते हैं या shape drag करते हैं, तो छिपी हुई layers परिणाम के ऊपर दिखती हैं, और regenerate regions उसके आसपास, ताकि आप देख सकें कि आप क्या बदलते हैं। छोड़ने पर, या transform या moved pixels को apply या cancel करने पर वे फिर से छिप जाती हैं। Panning, zooming, colors चुनना और arrow keys से layer को खिसकाना उन्हें छिपा रखते हैं। Selection के **Fill** और **Erase**, selection पर **Delete**, और **Cut** (**Ctrl+X**, macOS पर **Cmd+X**) भी ऐसा ही करते हैं: control layer, inpaint mask या regional guidance layer पर ये अपना बदलाव नज़र से बाहर करते हैं, और आप इसे परिणामों को स्वीकार या discard करने पर देखते हैं। जब कोई परिणाम control layer को छिपाता है, तो canvas उसके Original, Map और Overlay views नहीं देता।
+
+## Canvas मेनू
+
+चुनी गई layer का मेनू खोलने के लिए canvas पर राइट-क्लिक करें, जो Layers पैनल वाला ही मेनू है ([Layers panel guide](/users-guide/canvas/layers-panel/#the-layer-menu) देखें), एक अतिरिक्त **Canvas** सेक्शन के साथ:
+
+<Image src={contextMenu} alt="Raster layer के लिए canvas का राइट-क्लिक मेनू, जिसमें layer actions के बाद Save to Gallery और Create From Frame वाला Canvas सेक्शन है।" width={420} />
+
+* **Save to Gallery** — **Save Canvas to Gallery** या **Save Frame to Gallery**।
+* **Create from frame** — generation frame के अंदर की चीज़ को **New global reference image**, **New regional reference image**, **New control layer** या **New raster layer** में कॉपी करें।
+* **Crop all layers to frame** — हर raster layer, control layer, inpaint mask और regional guidance layer को generation frame तक crop करता है, छिपी और disabled layers तथा groups के अंदर की layers सहित, एक undo करने योग्य step के रूप में। Groups, layer क्रम और visibility अपरिवर्तित रहते हैं। पूरी तरह frame के बाहर की layer डिलीट होने के बजाय खाली कर दी जाती है। Locked layers, और locked group की layers, छोड़ दी जाती हैं, और वे layers भी जिनकी इमेज पढ़ी नहीं जा सकी, उदाहरण के लिए क्योंकि उसे Gallery से डिलीट कर दिया गया था; बाकी layers फिर भी crop होती हैं। अगर कोई इमेज अभी के लिए fetch नहीं की जा सकती, उदाहरण के लिए server रीस्टार्ट होते समय, तो कुछ भी crop नहीं होता और notice आपसे फिर से प्रयास करने को कहता है। अभी सेव हो रहा brush stroke पहले सेव होता है। एक notice बताता है कि कितनी layers crop हुईं, केवल बदली गई layers गिनते हुए, और कितनी locked layers छोड़ी गईं; यह उस layer का नाम बताता है जो पढ़ी नहीं जा सकी और बाकी किसी को गिनता है। जब हर layer locked हो, या कोई layer न हो, तो item उपलब्ध नहीं होता; उसे highlight करने पर कारण दिखता है।
+
+कोई layer न चुनी होने पर, मेनू में केवल Canvas सेक्शन होता है।
+
+## Canvas सेटिंग्स
+
+Header में gear बटन canvas सेटिंग्स खोलता है। ये project के साथ सेव होती हैं।
+
+<Image src={canvasSettings} alt="Behavior, Display और Grid options वाला Canvas सेटिंग्स popover।" width={420} />
+
+* **Behavior**
+  * **Scroll input** — **Auto-detect** (default) mouse wheel से zoom करता है, और trackpad से pan तथा pinch-zoom करता है। अगर आपका device गलत पहचाना जाए, तो उसे चुनें: smooth scrolling वाला mouse, एक बार trackpad पहचाने जाने के बाद, trackpad जैसा लग सकता है। **Mouse wheel** के साथ, scrolling zoom करती है और **Ctrl**+scroll brush का size बदलता है। **Trackpad** के साथ, scrolling pan करती है और **Ctrl**+scroll zoom करता है। **[** और **]** हर mode में brush का size बदलते हैं।
+  * **Invert scroll for brush size** — **Ctrl**+scroll से brush sizing को उलट देता है।
+  * **Clip strokes to frame** — painting को generation frame के अंदर रखता है।
+  * **Output only generated regions** — चालू होने पर, inpainting या outpainting परिणाम में केवल फिर से जनरेट किया गया क्षेत्र होता है, बाकी transparent; बंद होने पर, इसमें पूरा frame शामिल होता है।
+* **Display**
+  * **Show progress on canvas** — जनरेट होते समय इमेज बनती हुई दिखाता है।
+  * **Dim outside frame** — generation frame के बाहर सब कुछ धुंधला करता है।
+  * **Show generation frame** — frame की dashed रूपरेखा दिखाता है।
+  * **Checkerboard background** — transparent क्षेत्रों को checkerboard के रूप में दिखाता है।
+* **Grid**
+  * **Show grid** — model का size grid दिखाता है।
+  * **Snap to grid** — generation frame, moves और transforms को grid पर snap करता है। इसे override करने के लिए **Alt** दबाए रखें।
+  * **Rule of thirds** — frame के अंदर composition guides दिखाता है।
+
+## Canvas को save और share करना
+
+Canvas अपने project का होता है और उसके साथ अपने आप सेव होता है। तैयार इमेज रखने के लिए, **Save Canvas to Gallery** या **Save Frame to Gallery** का उपयोग करें, या परिणामों को स्वीकार करें और **Save layer to board** से अलग-अलग layers को board में सेव करें। पूरे canvas को, उसकी layers, masks और सेटिंग्स के साथ, share करने के लिए project को `.invk` फ़ाइल के रूप में export करें; [Projects](/users-guide/projects/introduction/#exporting-and-importing) देखें।
+
+## Copy और पेस्ट करना
+
+* **Ctrl+C** चुने गए pixels को कॉपी करता है, और **Ctrl+X** उन्हें cut करता है: यह उन्हें कॉपी करता है, फिर चुनी गई paint layer, इमेज, control layer या mask से हटा देता है। जब layer उन्हें नहीं छोड़ सकती (group, text या shape layer, locked layer), तो Cut कुछ भी कॉपी नहीं करता और कारण बताता है।
+* **Ctrl+V** clipboard से एक इमेज को generation frame पर नई raster layer के रूप में पेस्ट करता है।
+* **Ctrl+J** चुनी गई layer की duplicate बनाता है, या चुने गए pixels को नई layer में कॉपी करता है।
+
+## कीबोर्ड शॉर्टकट
+
+ये shortcuts तब काम करते हैं जब canvas पर focus हो; तब ये उस key को उस workbench shortcut से ले लेते हैं जो उसे साझा करता है, जैसे side पैनलों के लिए **T** और **G**, जैसा **Settings → Hotkeys** बताता है। macOS पर, **Ctrl** की जगह **Cmd** का उपयोग करें। Canvas के shortcut hints सक्रिय tool के gestures दिखाते हैं।
+
+Tool keys, **Shift+T**, **[** और **]**, और **X** तथा **D** Layers पैनल या उसके Color pane में क्लिक करने के बाद भी काम करते हैं, ताकि आप canvas पर वापस क्लिक किए बिना कोई layer या color चुन सकें और tools बदल सकें। **Escape** और **C** को दबाए रखना या tap करना Layers पैनल से भी काम करते हैं, लेकिन **Enter** transform, text या filter को केवल तभी लागू करता है जब canvas पर focus हो। Text field में type करते समय इनमें से कोई key काम नहीं करती।
+
+Keyboard से raster layer बनाने के लिए, **Settings → Keyboard shortcuts → Canvas** के अंतर्गत **New raster layer** को एक shortcut assign करें। इसकी कोई default binding नहीं है, ताकि browser-reserved shortcuts अछूते रहें। Canvas focused होने पर, यह Layers पैनल जैसे ही insertion और undo व्यवहार के साथ एक खाली raster layer जोड़ता और चुनता है।
+
+| Shortcut | Action |
+|---|---|
+| **H**, **V**, **Shift+T**, **C**, **B**, **E**, **U**, **S**, **G**, **T**, **M**, **L**, **I** | कोई tool चुनें ([Tools](#tools) देखें) |
+| **Shift+F10** | Canvas पर focus होने पर सक्रिय spline path मेनू खोलें |
+| **Space** दबाए रखें | अस्थायी रूप से pan करें |
+| **Alt** दबाए रखें | Color चुनें (उन tools के साथ जो खुद **Alt** का उपयोग नहीं करते) |
+| **C** दबाए रखें / tap करें | छोड़ने तक generation frame tool का उपयोग करें / उस पर स्विच करें |
+| **[** / **]** | छोटा / बड़ा brush या eraser |
+| **X** / **D** | Colors की अदला-बदली / colors को black और white पर रीसेट करें |
+| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Undo / redo |
+| **Ctrl+A** / **Ctrl+D** / **Ctrl+Shift+I** | सब चुनें / deselect / selection invert करें |
+| **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Copy / cut / paste |
+| **Delete** | Selection मिटाएँ, या चुनी गई layer डिलीट करें |
+| **Shift+C** | चुना गया mask साफ़ करें |
+| Arrow keys (**Shift**: 10 px) | चुनी गई layer को थोड़ा खिसकाएँ |
+| **Ctrl+J** / **Ctrl+E** | Layer duplicate करें / layer को नीचे merge करें |
+| **Ctrl+G** / **Ctrl+Shift+G** | Layers को group / ungroup करें। एक group की layers चुनी होने पर, **Ctrl+Shift+G** उन्हें group से बाहर ले जाता है |
+| **Ctrl+]** / **Ctrl+[** (front / back के लिए **Shift** जोड़ें) | Layer को आगे / पीछे ले जाएँ |
+| **Alt+[** / **Alt+]** | पिछली / अगली layer (घूमकर, Layers पैनल के क्रम में), या पिछला / अगला परिणाम जब एक से अधिक परिणाम staged हों या जनरेट हो रहे हों |
+| **Q** | अपने मेनू में **Bookmark for quick switch** से bookmark की गई layer पर, या पिछली चुनी गई layer पर वापस स्विच करें |
+| **Shift+H** | Control, guidance और mask layers छिपाएँ |
+| **Shift+N** / **Shift+B** | Generation frame को layers / masks के अनुसार फ़िट करें |
+| **Ctrl+1** / **Ctrl+2** / **Ctrl+3** / **Ctrl+4** | 100% / 200% / 400% / 800% पर zoom करें, जहाँ browser ये keys पेज तक पहुँचाता है |
+| **Enter** / **Escape** | Transform, text, filter या polygon को लागू / रद्द करें |

@@ -305,8 +305,8 @@ def test_the_board_snapshot_lists_the_projects_visible_media(
             ("scratch.png", "general", True),
         ):
             cursor.execute(
-                "INSERT INTO images (image_name, image_origin, image_category, width, height, is_intermediate)"
-                " VALUES (?, 'internal', ?, 64, 64, ?);",
+                "INSERT INTO images (image_name, image_origin, image_category, width, height, is_intermediate, created_at)"
+                " VALUES (?, 'internal', ?, 64, 64, ?, '2020-05-06 08:00:00.000');",
                 (name, category, intermediate),
             )
             cursor.execute(
@@ -323,8 +323,20 @@ def test_the_board_snapshot_lists_the_projects_visible_media(
                 "board_id": created["board_id"],
                 "is_inbox": True,
                 "items": [
-                    {"category": "control", "kind": "image", "name": "asset.png", "starred": False},
-                    {"category": "general", "kind": "image", "name": "shown.png", "starred": False},
+                    {
+                        "category": "control",
+                        "kind": "image",
+                        "name": "asset.png",
+                        "starred": False,
+                        "created_at": "2020-05-06T08:00:00Z",
+                    },
+                    {
+                        "category": "general",
+                        "kind": "image",
+                        "name": "shown.png",
+                        "starred": False,
+                        "created_at": "2020-05-06T08:00:00Z",
+                    },
                 ],
                 "name": "Project",
             }

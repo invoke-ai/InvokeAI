@@ -1,12 +1,14 @@
+import type { CanvasDocumentContractV3 } from '@workbench/canvas-engine/contracts';
 import type { CanvasCommandRefusal } from '@workbench/canvas-engine/document/commandRefusal';
 import type { SubsetOf } from '@workbench/canvas-engine/editConcurrency';
 import type { LayerCacheStore } from '@workbench/canvas-engine/render/layerCache';
 import type { RasterBackend, RasterSurface } from '@workbench/canvas-engine/render/raster';
 import type { SelectionState } from '@workbench/canvas-engine/selection/selectionState';
-import type { Rect, Vec2 } from '@workbench/canvas-engine/types';
+import type { Rect } from '@workbench/canvas-engine/types';
 
 import { getDocumentLayer } from '@workbench/canvas-engine/document/documentIndex';
 import { isEmpty, roundOut, transformBounds } from '@workbench/canvas-engine/math/rect';
+import { getBaseRasterContentBounds } from '@workbench/canvas-engine/render/rasterComposite';
 import { liftSelectedPixels } from '@workbench/canvas-engine/selection/floatingSelection';
 import { layerMatrix } from '@workbench/canvas-engine/tools/moveHitTest';
 
@@ -33,6 +35,23 @@ export interface NewRasterLayerControllerOptions {
   readonly layers: LayerCacheStore;
   readonly selection: SelectionState;
 }
+
+/**
+ * Where Paste places `pixels`: centred on the bbox. Pixels the size of the visible raster content go over it instead:
+ * they are taken for a content composite export edited elsewhere, which must paste back aligned.
+ */
+export const pastedRect = (document: CanvasDocumentContractV3, pixels: Pick<ImageData, 'width' | 'height'>): Rect => {
+  const { bbox } = document;
+  const content = getBaseRasterContentBounds(document);
+  const origin =
+    content?.width === pixels.width && content.height === pixels.height
+      ? content
+      : {
+          x: Math.round(bbox.x + (bbox.width - pixels.width) / 2),
+          y: Math.round(bbox.y + (bbox.height - pixels.height) / 2),
+        };
+  return { height: pixels.height, width: pixels.width, x: origin.x, y: origin.y };
+};
 
 /** Shared undoable insertion for Paste and Layer via Copy, inserted above and selecting the active layer. */
 export class NewRasterLayerController {
@@ -116,18 +135,19 @@ export class NewRasterLayerController {
     return this.insert(documentRect, surface, name, label);
   }
 
-  /** Inserts decoded clipboard pixels as a new layer, centred on `center` when given. */
-  pasteImage(pixels: ImageData, name: string, label: string, center?: Vec2): NewRasterLayerResult {
+  /** Inserts decoded clipboard pixels as a new layer at `pastedRect`. */
+  pasteImage(pixels: ImageData, name: string, label: string): NewRasterLayerResult {
     if (pixels.width <= 0 || pixels.height <= 0) {
       return { status: 'empty' };
     }
-    const origin = center
-      ? { x: Math.round(center.x - pixels.width / 2), y: Math.round(center.y - pixels.height / 2) }
-      : { x: 0, y: 0 };
+    const document = this.deps.ctx.getDocument();
+    if (!document) {
+      return { status: 'missing' };
+    }
     const surface = this.deps.backend.createSurface(pixels.width, pixels.height);
     surface.ctx.setTransform(1, 0, 0, 1, 0, 0);
     surface.ctx.putImageData(pixels, 0, 0);
-    return this.insert({ height: pixels.height, width: pixels.width, x: origin.x, y: origin.y }, surface, name, label);
+    return this.insert(pastedRect(document, pixels), surface, name, label);
   }
 
   dispose(): void {

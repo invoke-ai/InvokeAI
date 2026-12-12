@@ -1,6 +1,5 @@
 """Tests for the image index worker service, using an injected fake encoder (no models/GPU)."""
 
-import inspect
 import os
 import stat
 import threading
@@ -19,7 +18,11 @@ from PIL import Image
 from sqlalchemy import event
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
-from invokeai.app.services.events.events_common import ImageIndexStatusEvent, ImageIndexUpdatedEvent
+from invokeai.app.services.events.events_common import (
+    ImageIndexStatusEvent,
+    ImageIndexUpdatedEvent,
+    ImageMapProjectionReadyEvent,
+)
 from invokeai.app.services.image_index import image_index_default
 from invokeai.app.services.image_index.image_index_common import EMBEDDING_DTYPE, IndexedItem
 from invokeai.app.services.image_index.image_index_default import (
@@ -1123,10 +1126,12 @@ def test_index_recovers_from_an_encoder_outage_without_a_restart(
     try:
         for i in range(6):
             _save_image(image_records, f"img-{i}.png")
-        service.start(_make_invoker(images_service, index_records))
-
-        # Outlast _MAX_ATTEMPTS sweeps, which is what used to retire the images.
-        _wait_until(lambda: service._systemic_failures > _MAX_ATTEMPTS, timeout=15.0)
+        # Observe the real waits across consecutive failures, outlasting the per-image retry limit.
+        with patch.object(service._stop_event, "wait", wraps=service._stop_event.wait) as wait:
+            service.start(_make_invoker(images_service, index_records))
+            _wait_until(lambda: service._systemic_failures > _MAX_ATTEMPTS, timeout=15.0)
+            wait.assert_any_call(image_index_default._POLL_SECONDS * 2)
+            wait.assert_any_call(image_index_default._POLL_SECONDS * 4)
         assert service._failed == set()
         assert service._attempts == {}
         assert index_records.count_index_status(MODEL_ID).embedded == 0
@@ -1458,56 +1463,37 @@ def test_vocabulary_pruning_preserves_symlinks_and_their_targets(
     assert target.read_bytes() == b"not a service-owned archive"
 
 
+class _BusyGeneration:
+    def __init__(self) -> None:
+        self.in_progress = 1
+        self.polls = 0
+
+    def get_queue_status(self, queue_id: str) -> "_BusyGeneration":
+        self.polls += 1
+        return self
+
+
 def test_worker_waits_for_generation_to_finish_when_not_on_cpu(
     image_records: ImageRecordStorage,
     images_service: ImageService,
     index_records: ImageIndexRecords,
     accelerator_host: None,
+    service: ImageIndexService,
 ) -> None:
-    """The VRAM contract: off the CPU path, embedding must pause while a generation runs.
-
-    Every other test sets device='cpu' and session_queue=None, so `_wait_for_idle_generation`
-    returns at its first statement and this contract is never exercised.
-    """
-    queue_status = SimpleNamespace(in_progress=1)
-    session_queue = SimpleNamespace(get_queue_status=lambda queue_id: queue_status)
-
-    service = ImageIndexService(encode_fn=_fake_encode, model_id=MODEL_ID)
-    try:
-        _save_image(image_records, "a.png")
-        service.start(_make_invoker(images_service, index_records, device=None, session_queue=session_queue))
-
-        # Generation in progress: the worker must hold off rather than embed.
-        time.sleep(0.5)
-        assert index_records.count_index_status(MODEL_ID).embedded == 0
-
-        queue_status.in_progress = 0
-        _wait_until(lambda: index_records.count_index_status(MODEL_ID).embedded == 1, timeout=15.0)
-    finally:
-        service.stop()
-
-
-def test_generation_wait_does_not_block_shutdown(
-    image_records: ImageRecordStorage,
-    images_service: ImageService,
-    index_records: ImageIndexRecords,
-    accelerator_host: None,
-) -> None:
-    """A generation that never ends must not stop the worker from honouring stop()."""
-    session_queue = SimpleNamespace(get_queue_status=lambda queue_id: SimpleNamespace(in_progress=1))
-
-    service = ImageIndexService(encode_fn=_fake_encode, model_id=MODEL_ID)
+    """Off the CPU path, embedding must pause while a generation runs."""
+    session_queue = _BusyGeneration()
     _save_image(image_records, "a.png")
     service.start(_make_invoker(images_service, index_records, device=None, session_queue=session_queue))
-    time.sleep(0.2)
 
-    started = time.monotonic()
-    service.stop()
-    assert time.monotonic() - started < 5.0
-    assert service._worker is not None and not service._worker.is_alive()
+    # A second check proves the worker actually parked with the image pending.
+    _wait_until(lambda: session_queue.polls >= 2)
+    assert index_records.count_index_status(MODEL_ID).embedded == 0
+
+    session_queue.in_progress = 0
+    _wait_until(lambda: index_records.count_index_status(MODEL_ID).embedded == 1, timeout=15.0)
 
 
-def test_projection_does_not_wait_for_an_in_progress_generation(
+def test_projection_and_shutdown_do_not_wait_for_an_in_progress_generation(
     image_records: ImageRecordStorage,
     images_service: ImageService,
     index_records: ImageIndexRecords,
@@ -1522,7 +1508,7 @@ def test_projection_does_not_wait_for_an_in_progress_generation(
     invoker with device='cpu'/session_queue=None, where the wait returns immediately —
     which is why this was invisible to the suite.
     """
-    session_queue = SimpleNamespace(get_queue_status=lambda queue_id: SimpleNamespace(in_progress=1))
+    session_queue = _BusyGeneration()
 
     service = ImageIndexService(encode_fn=_fake_encode, model_id=MODEL_ID)
     try:
@@ -1532,18 +1518,22 @@ def test_projection_does_not_wait_for_an_in_progress_generation(
         index_records.upsert_embedding(IndexedItem("image", "done.png"), MODEL_ID, _unit_vec())
         _save_image(image_records, "waiting.png")
 
-        service.start(_make_invoker(images_service, index_records, device=None, session_queue=session_queue))
-        assert service.request_projection("system") is True
+        invoker = _make_invoker(images_service, index_records, device=None, session_queue=session_queue)
+        service.start(invoker)
+        _wait_until(lambda: session_queue.polls >= 2)
 
         # The generation never ends; the projection must land anyway.
-        _wait_until(lambda: index_records.get_projection("system", MODEL_ID) is not None, timeout=20.0)
+        _request_projection_and_wait(service, invoker)
         record = index_records.get_projection("system", MODEL_ID)
         assert record is not None
         assert record.items == imgs("done.png")
-        # And the embed really is still parked behind the generation.
+        # Exercise shutdown after the worker has returned to the generation wait.
+        polls = session_queue.polls
+        _wait_until(lambda: session_queue.polls > polls)
         assert index_records.get_embeddings(imgs("waiting.png"), MODEL_ID)[0] == []
     finally:
         service.stop()
+    assert service._worker is not None and not service._worker.is_alive()
 
 
 def test_a_partially_stored_batch_does_not_escalate_the_backoff(
@@ -1901,14 +1891,25 @@ def test_stop_joins_worker(
 # --- Projection jobs ---
 
 
+def _request_projection_and_wait(
+    service: ImageIndexService, invoker: SimpleNamespace, *, user_initiated: bool = False
+) -> None:
+    # The worker removes a job before computing it. Even a cache hit emits a completion event.
+    events = invoker.services.events.events
+    start = len(events)
+    assert service.request_projection("system", user_initiated=user_initiated)
+    _wait_until(
+        lambda: any(isinstance(e, ImageMapProjectionReadyEvent) and e.user_id == "system" for e in events[start:]),
+        timeout=30.0,
+    )
+
+
 def test_projection_job_computes_and_caches(
     image_records: ImageRecordStorage,
     images_service: ImageService,
     index_records: ImageIndexRecords,
     service: ImageIndexService,
 ) -> None:
-    from invokeai.app.services.events.events_common import ImageMapProjectionReadyEvent
-
     # Three images stay on compute_umap's deterministic PCA fallback: the
     # first real UMAP fit JIT-compiles numba, which blows CI timeouts on slow
     # (Windows/macOS) runners. The worker pipeline under test is identical.
@@ -1990,21 +1991,19 @@ def test_a_permanently_failing_projection_is_retried_once_not_every_request(
 
     monkeypatch.setattr(image_index_default, "compute_umap", broken_umap)
     _save_image(image_records, "a.png")
-    service.start(_make_invoker(images_service, index_records))
+    invoker = _make_invoker(images_service, index_records)
+    service.start(invoker)
     _wait_until(lambda: not service._backfill_pending.is_set())
 
-    service.request_projection("system")
-    _wait_until(lambda: index_records.get_projection("system", MODEL_ID) is not None, timeout=15)
+    _request_projection_and_wait(service, invoker)
+    assert index_records.get_projection("system", MODEL_ID) is not None
     assert fits["n"] == 1
 
     # The retry is spent on the second request; every request after it must
     # short-circuit rather than re-enter the doomed fit.
-    for _ in range(4):
-        service.request_projection("system")
-        _wait_until(lambda: not service._projection_requests, timeout=15)
-
-    _wait_until(lambda: fits["n"] == 2, timeout=15)
-    time.sleep(0.5)
+    _request_projection_and_wait(service, invoker)
+    assert fits["n"] == 2
+    _request_projection_and_wait(service, invoker)
     assert fits["n"] == 2, "a permanently failing scope must be retried once per process, not per request"
 
 
@@ -2055,13 +2054,12 @@ def test_a_cached_row_with_no_finite_points_is_a_failed_fit_not_a_result(
 
     # The first request on this row's behalf is granted and spends the budget.
     assert service.request_projection("system", failed_scope=current_hash) is True
-    _wait_until(lambda: fits["n"] == 1, timeout=15)
     _wait_for_spent_retry(service, "system", current_hash)
 
     # And every one after it is refused, so /points settles into "empty".
-    for _ in range(5):
+    for _ in range(2):
         assert service.request_projection("system", failed_scope=current_hash) is False
-    time.sleep(0.5)
+    assert not service._projection_requests
     assert fits["n"] == 1, "a row with nothing servable must be retried once, not on every poll"
 
 
@@ -2168,14 +2166,12 @@ def test_projection_request_dedup_is_last_writer_wins(service: ImageIndexService
     # Not started: requests are refused outright.
     assert service.request_projection("system") is False
 
-    # Simulate a running worker to exercise the dedup map directly.
-    service._model_id = MODEL_ID
-    service._worker = threading.Thread(target=lambda: time.sleep(0.2), daemon=True)
-    service._worker.start()
-
+    _fake_running_worker(service)
     assert service.request_projection("system", all_images=True) is True
     assert service.request_projection("system", all_images=False) is True
-    assert service._projection_requests == {"system": False}
+    assert service._next_projection_job() == ("system", False)
+    assert service._projection_requests == {}, "the job must be removed when it is taken"
+    assert service._next_projection_job() is None
 
 
 def test_systemic_embedding_outage_does_not_starve_projections(
@@ -2315,8 +2311,6 @@ def test_a_projection_whose_database_work_fails_for_good_is_given_up_once(
     """A failure that is not the database being busy (a statement the server refuses, say) fails the same way on
     every retry: re-queueing it would spin the worker forever. The waiting client still hears that nothing newer is
     coming."""
-    from invokeai.app.services.events.events_common import ImageMapProjectionReadyEvent
-
     calls = {"n": 0}
 
     def refused(*args, **kwargs):
@@ -2332,18 +2326,14 @@ def test_a_projection_whose_database_work_fails_for_good_is_given_up_once(
         service.start(invoker)
         _wait_until(lambda: not service._backfill_pending.is_set())
 
-        service.request_projection("system")
-
-        _wait_until(
-            lambda: any(isinstance(e, ImageMapProjectionReadyEvent) for e in invoker.services.events.events),
-            timeout=30.0,
-        )
-        time.sleep(0.5)
-        assert calls["n"] == 1
-        ready = [e for e in invoker.services.events.events if isinstance(e, ImageMapProjectionReadyEvent)]
-        assert [(e.user_id, e.point_count) for e in ready] == [("system", 0)]
+        _request_projection_and_wait(service, invoker)
     finally:
         service.stop()
+
+    assert not service._projection_requests
+    assert calls["n"] == 1
+    ready = [e for e in invoker.services.events.events if isinstance(e, ImageMapProjectionReadyEvent)]
+    assert [(e.user_id, e.point_count) for e in ready] == [("system", 0)]
 
 
 def test_projection_request_is_requeued_when_the_database_read_fails(
@@ -2411,18 +2401,15 @@ def test_unchanged_scope_does_not_recompute_the_projection(
     try:
         for i in range(3):
             _save_image(image_records, f"img-{i}.png")
-        service.start(_make_invoker(images_service, index_records))
+        invoker = _make_invoker(images_service, index_records)
+        service.start(invoker)
         _wait_until(lambda: not service._backfill_pending.is_set())
 
         with patch.object(image_index_default, "compute_umap", counting_umap):
-            service.request_projection("system")
-            _wait_until(lambda: index_records.get_projection("system", MODEL_ID) is not None, timeout=30.0)
+            _request_projection_and_wait(service, invoker)
             assert fits["n"] == 1
 
-            for _ in range(3):
-                service.request_projection("system")
-                _wait_until(lambda: not service._projection_requests, timeout=30.0)
-
+            _request_projection_and_wait(service, invoker)
             assert fits["n"] == 1, "unchanged scope must reuse the cached projection"
 
         # A real scope change still recomputes. The callback is what enqueues work — writing
@@ -2431,14 +2418,10 @@ def test_unchanged_scope_does_not_recompute_the_projection(
         images_service._on_changed(_dto_for(image_records, "new.png"))
         _wait_until(lambda: index_records.get_embeddings(imgs("new.png"), MODEL_ID)[0] == imgs("new.png"), timeout=30.0)
         with patch.object(image_index_default, "compute_umap", counting_umap):
-            service.request_projection("system")
-            _wait_until(lambda: fits["n"] == 2, timeout=30.0)
-            # The fit-entry count races the store; wait for the stored row so
-            # stop() joins an idle worker instead of abandoning a live one.
-            _wait_until(
-                lambda: (r := index_records.get_projection("system", MODEL_ID)) is not None and r.point_count == 4,
-                timeout=30.0,
-            )
+            _request_projection_and_wait(service, invoker)
+            assert fits["n"] == 2
+            record = index_records.get_projection("system", MODEL_ID)
+            assert record is not None and record.point_count == 4
     finally:
         service.stop()
 
@@ -2473,66 +2456,43 @@ def test_a_pca_fallback_map_is_refit_once_umap_is_installed(
         # Four points: three or fewer are always PCA, whatever is installed.
         for i in range(4):
             _save_image(image_records, f"img-{i}.png")
-        service.start(_make_invoker(images_service, index_records))
+        invoker = _make_invoker(images_service, index_records)
+        service.start(invoker)
         _wait_until(lambda: not service._backfill_pending.is_set())
         monkeypatch.setattr(image_index_default, "compute_umap", counting_umap)
 
         with monkeypatch.context() as no_umap:
             no_umap.setattr(projection, "is_windows_arm64", lambda: True)
             no_umap.setattr(projection, "_umap_class", lambda: None)
-            service.request_projection("system")
-            _wait_until(lambda: index_records.get_projection("system", MODEL_ID) is not None, timeout=30.0)
+            _request_projection_and_wait(service, invoker)
             assert fits["n"] == 1
             assert stored_method() == "pca"
 
         # umap-learn now imports (stated outright: the suite also runs on Windows ARM64, where it does not).
         monkeypatch.setattr(projection, "is_windows_arm64", lambda: False)
-        service.request_projection("system")
-        _wait_until(lambda: fits["n"] == 2, timeout=30.0)
-        _wait_until(lambda: stored_method() == "umap", timeout=30.0)
+        _request_projection_and_wait(service, invoker)
+        assert fits["n"] == 2
+        assert stored_method() == "umap"
 
-        for _ in range(2):
-            service.request_projection("system")
-            _wait_until(lambda: not service._projection_requests, timeout=30.0)
+        _request_projection_and_wait(service, invoker)
         assert fits["n"] == 2, "a UMAP map over an unchanged scope must be reused"
     finally:
         service.stop()
 
 
-def test_failed_batch_uses_the_escalating_backoff(service: ImageIndexService) -> None:
-    """Pin the CALL SITE, not just the helper.
-
-    `_backoff_seconds()` is unit-tested on its own, but reverting the worker's failed-batch
-    wait to a fixed `_POLL_SECONDS` — the single most plausible way to lose this in a
-    hand-resolved rebase conflict — was previously invisible to the suite.
-    """
-    source = inspect.getsource(ImageIndexService._worker_loop)
-    assert "self._stop_event.wait(self._backoff_seconds())" in source
-    assert "self._stop_event.wait(_POLL_SECONDS)" not in source.split("except Exception")[0]
-
-
-def test_projection_job_is_popped_before_running(service: ImageIndexService) -> None:
-    """A job left in the dedup map turns the worker into an infinite recompute loop.
-
-    Nothing else stops it: with the scope-hash short-circuit the fit is skipped, but the
-    `projection_ready` emit would still fire on every pass.
-    """
-    service._model_id = MODEL_ID
-    with service._projection_lock:
-        service._projection_requests["u1"] = False
-
-    job = service._next_projection_job()
-
-    assert job == ("u1", False)
-    assert service._projection_requests == {}, "the job must be removed when it is taken"
-    assert service._next_projection_job() is None
-
-
 class _CoolingScope:
-    """A started service whose "system" scope has had one fit, on a clock the test moves (`skew`)."""
+    """A started service whose "system" scope has had one fit, on a clock the test moves (`now`)."""
 
-    def __init__(self, image_records, images_service, index_records, monkeypatch, fit_seconds: float = 0.0) -> None:
-        self.skew = 0.0
+    def __init__(
+        self,
+        image_records,
+        images_service,
+        index_records,
+        monkeypatch,
+        service: ImageIndexService,
+        fit_seconds: float = 0.0,
+    ) -> None:
+        self.now = 0.0
         self.fits = 0
         self.image_records = image_records
         self.images_service = images_service
@@ -2542,29 +2502,28 @@ class _CoolingScope:
             # A stub, as in test_unchanged_scope_does_not_recompute_the_projection. It takes
             # `fit_seconds` of the service's clock.
             self.fits += 1
-            self.skew += fit_seconds
+            self.now += fit_seconds
             return np.zeros((matrix.shape[0], 2), dtype=np.float32)
 
         # The module's own clock only: patching time.monotonic itself would skew every thread in the process.
-        monkeypatch.setattr(
-            image_index_default, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + self.skew)
-        )
+        monkeypatch.setattr(image_index_default, "time", SimpleNamespace(monotonic=lambda: self.now))
         monkeypatch.setattr(image_index_default, "compute_umap", counting_umap)
-        self.service = ImageIndexService(encode_fn=_fake_encode, model_id=MODEL_ID)
+        self.service = service
         for i in range(3):
             _save_image(image_records, f"img-{i}.png")
         self.invoker = _make_invoker(images_service, index_records)
         self.service.start(self.invoker)
         _wait_until(lambda: not self.service._backfill_pending.is_set())
         # The first fit of a scope has nothing to cool down from.
-        self.service.request_projection("system")
-        _wait_until(lambda: "system" in self.service._projection_not_before, timeout=30.0)
+        _request_projection_and_wait(self.service, self.invoker)
         assert self.fits == 1
 
-    def ready_count(self) -> int:
-        from invokeai.app.services.events.events_common import ImageMapProjectionReadyEvent
-
-        return sum(isinstance(e, ImageMapProjectionReadyEvent) for e in self.invoker.services.events.events)
+    def assert_refit_deferred(self) -> None:
+        assert self.service.request_projection("system")
+        # Exercise the worker's dequeue decision while the clock is frozen, regardless of its poll schedule.
+        assert self.service._next_projection_job() is None
+        assert self.fits == 1
+        assert "system" in self.service._projection_requests, "the deferred refit stays promised"
 
     def change_scope(self) -> None:
         _save_image(self.image_records, "new.png")
@@ -2588,6 +2547,7 @@ def test_a_polled_refit_waits_out_the_cooldown_of_the_last_fit(
     images_service: ImageService,
     index_records: ImageIndexRecords,
     monkeypatch: pytest.MonkeyPatch,
+    service: ImageIndexService,
     floor: float,
     multiplier: float,
     fit_seconds: float,
@@ -2599,20 +2559,14 @@ def test_a_polled_refit_waits_out_the_cooldown_of_the_last_fit(
     The multiplier case's fit ends at clock 100, so its cooldown runs to 300."""
     monkeypatch.setattr(image_index_default, "_PROJECTION_REFIT_COOLDOWN_FLOOR_SECONDS", floor)
     monkeypatch.setattr(image_index_default, "_PROJECTION_REFIT_COOLDOWN_MULTIPLIER", multiplier)
-    scope = _CoolingScope(image_records, images_service, index_records, monkeypatch, fit_seconds)
-    try:
-        scope.change_scope()
-        scope.service.request_projection("system")
-        scope.skew = still_cooling_at
-        time.sleep(0.2)  # Ten worker polls.
-        assert scope.fits == 1, "a refit nobody asked for must wait out the cooldown"
-        assert "system" in scope.service._projection_requests, "the deferred refit stays promised"
+    scope = _CoolingScope(image_records, images_service, index_records, monkeypatch, service, fit_seconds)
+    scope.change_scope()
+    scope.now = still_cooling_at
+    scope.assert_refit_deferred()
 
-        scope.skew = due_at
-        _wait_until(scope.refit_stored, timeout=30.0)
-        assert scope.fits == 2
-    finally:
-        scope.service.stop()
+    scope.now = due_at
+    _wait_until(scope.refit_stored, timeout=30.0)
+    assert scope.fits == 2
 
 
 def test_a_short_circuited_refresh_keeps_the_cooldown(
@@ -2620,24 +2574,17 @@ def test_a_short_circuited_refresh_keeps_the_cooldown(
     images_service: ImageService,
     index_records: ImageIndexRecords,
     monkeypatch: pytest.MonkeyPatch,
+    service: ImageIndexService,
 ) -> None:
     """A refresh over an unchanged scope fits nothing, so it must not free the next poll to refit at once."""
     monkeypatch.setattr(image_index_default, "_PROJECTION_REFIT_COOLDOWN_FLOOR_SECONDS", 100.0)
-    scope = _CoolingScope(image_records, images_service, index_records, monkeypatch)
-    try:
-        cooldown = scope.service._projection_not_before["system"]
-        _wait_until(lambda: scope.ready_count() == 1)
+    scope = _CoolingScope(image_records, images_service, index_records, monkeypatch, service)
+    cooldown = service._projection_not_before["system"]
+    _request_projection_and_wait(service, scope.invoker, user_initiated=True)
+    assert service._projection_not_before == {"system": cooldown}
 
-        scope.service.request_projection("system", user_initiated=True)
-        _wait_until(lambda: scope.ready_count() == 2)
-        assert scope.service._projection_not_before == {"system": cooldown}
-
-        scope.change_scope()
-        scope.service.request_projection("system")
-        time.sleep(0.2)  # Ten worker polls.
-        assert scope.fits == 1
-    finally:
-        scope.service.stop()
+    scope.change_scope()
+    scope.assert_refit_deferred()
 
 
 def test_a_refresh_whose_read_fails_during_a_cooldown_is_retried_at_once(
@@ -2645,28 +2592,26 @@ def test_a_refresh_whose_read_fails_during_a_cooldown_is_retried_at_once(
     images_service: ImageService,
     index_records: ImageIndexRecords,
     monkeypatch: pytest.MonkeyPatch,
+    service: ImageIndexService,
 ) -> None:
     """The refresh lost its exemption when it was taken; the requeue must not leave it to the cooldown."""
     monkeypatch.setattr(image_index_default, "_PROJECTION_REFIT_COOLDOWN_FLOOR_SECONDS", 100.0)
-    scope = _CoolingScope(image_records, images_service, index_records, monkeypatch)
-    try:
-        scope.change_scope()
-        real_list = index_records.list_accessible_embedded_items
-        failures = {"n": 0}
+    scope = _CoolingScope(image_records, images_service, index_records, monkeypatch, service)
+    scope.change_scope()
+    real_list = index_records.list_accessible_embedded_items
+    failures = {"n": 0}
 
-        def fails_once(user_id, model_id):
-            if failures["n"] == 0:
-                failures["n"] += 1
-                raise LockTimeoutError("database is locked")
-            return real_list(user_id, model_id)
+    def fails_once(user_id, model_id):
+        if failures["n"] == 0:
+            failures["n"] += 1
+            raise LockTimeoutError("database is locked")
+        return real_list(user_id, model_id)
 
-        index_records.list_accessible_embedded_items = fails_once  # type: ignore[method-assign]
-        scope.service.request_projection("system", user_initiated=True)
-        _wait_until(scope.refit_stored, timeout=30.0)
-        assert failures["n"] == 1
-        assert scope.fits == 2
-    finally:
-        scope.service.stop()
+    index_records.list_accessible_embedded_items = fails_once  # type: ignore[method-assign]
+    service.request_projection("system", user_initiated=True)
+    _wait_until(scope.refit_stored, timeout=30.0)
+    assert failures["n"] == 1
+    assert scope.fits == 2
 
 
 def _fake_running_worker(service: ImageIndexService) -> None:
@@ -3601,14 +3546,12 @@ def test_a_failed_build_records_when_it_failed(tmp_path, monkeypatch: pytest.Mon
     service = _vocab_build_service(tmp_path, monkeypatch, matrix)
     monkeypatch.setattr(cluster_labels, "ensemble_phrase_embeddings", _oom)
 
+    started = time.monotonic()
     service._build_vocab_embeddings()
 
     assert service._vocab_failure is not None
     assert service._vocab_failed_at is not None
-    # Two-sided: a stamp written with the wrong clock (time.time against a
-    # monotonic read) is a huge negative difference that a one-sided bound
-    # passes vacuously — and the memo would then never age out.
-    assert abs(time.monotonic() - service._vocab_failed_at) < 5
+    assert started <= service._vocab_failed_at <= time.monotonic()
 
 
 def test_an_aged_vocabulary_failure_does_not_requeue_against_a_stopped_worker(
@@ -3630,22 +3573,6 @@ def test_an_aged_vocabulary_failure_does_not_requeue_against_a_stopped_worker(
 
     assert not service._vocab_build_requested.is_set()
     assert service._vocab_failure is not None
-
-
-def test_the_worker_clears_the_failure_stamp_with_the_memo(service: ImageIndexService) -> None:
-    """Pin the CALL SITE, not just the fields.
-
-    The worker's invalidation block drops the memo and its stamp together; the
-    stamp is only ever read under `if self._vocab_failure is not None`, so
-    leaving it behind is invisible today — but any future read outside that
-    guard turns the stale value live. Like the backoff call-site test above,
-    this is the plausible hand-resolved-rebase loss the suite must see.
-    """
-    source = inspect.getsource(ImageIndexService._worker_loop)
-    invalidate_block = source.split("_vocab_invalidate_requested.clear()")[1].split("try:")[0]
-
-    assert "self._vocab_failure = None" in invalidate_block
-    assert "self._vocab_failed_at = None" in invalidate_block
 
 
 def _vocab_build_service(tmp_path, monkeypatch: pytest.MonkeyPatch, matrix: np.ndarray) -> ImageIndexService:
@@ -4240,12 +4167,15 @@ def test_invalidate_vocab_retries_a_failed_build(
     with pytest.raises(TextSearchUnavailableError, match="still being prepared"):
         service.get_vocab_embeddings()
     _wait_until(lambda: service.get_vocab_build_state()[0] == "error")
+    assert service._vocab_failed_at is not None
 
     flaky["fail"] = False
     service.invalidate_vocab()
 
     _wait_until(lambda: service.get_vocab_build_state() == ("ready", None))
     assert service.get_vocab_embeddings()[0] == ["a cat"]
+    assert service._vocab_failure is None
+    assert service._vocab_failed_at is None
 
 
 def test_a_cache_with_a_mismatched_row_count_is_discarded_and_re_embedded(

@@ -2,6 +2,7 @@ import type { ModelConfig } from '@features/models';
 import type { AccountScope } from '@platform/state/accountLifecycle';
 
 import { flushGenerateDrafts } from '@features/generation/react';
+import { isNamedAutoBoard } from '@features/workflow/utility';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
@@ -15,7 +16,7 @@ import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
 
 import { createDeferredResource } from './deferredResource';
 import { isInvocationRouteValid, resolveInvocationRoute } from './invocation';
-import { beginInvocationPreparation, endInvocationPreparation } from './invocationPreparation';
+import { beginInvocationPreparation, endInvocationPreparation, getCachedAutoBoardId } from './invocationPreparation';
 import { submitResolvedInvocation } from './invocationSubmit';
 
 export interface ActiveInvocationSubmissionArgs {
@@ -95,7 +96,13 @@ export const submitActiveInvocation = async (
     ...(sourceId === 'video' ? { destination: 'gallery' as const } : {}),
   };
   const models = getModels();
-  const route = resolveInvocationRoute(snapshot.activeProject, sourceId ? 'dialog' : 'global', invocation, models);
+  const route = resolveInvocationRoute(
+    snapshot.activeProject,
+    { hasAutoBoard: isNamedAutoBoard(getCachedAutoBoardId(snapshot)) },
+    sourceId ? 'dialog' : 'global',
+    invocation,
+    models
+  );
 
   if (!isInvocationRouteValid(route) || snapshot.backendConnection.status !== 'connected') {
     return;

@@ -21,6 +21,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 import torch.nn.functional as F
+from diffusers import attention_backend
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
 
 from invokeai.app.invocations.flux2.flux2_denoise import FLUX2_MAX_HIDDEN_SIZE, Flux2DenoiseInvocation
@@ -981,7 +982,11 @@ class TestSdpaBackendProbe:
 
 
 def _diffusers_backend(name):
-    """Force the process-wide diffusers attention backend, as `DIFFUSERS_ATTN_BACKEND` would."""
+    """Report `name` as the process-wide diffusers backend without activating it.
+
+    For backends whose kernel is not installed here (`flash` on a CPU runner): diffusers' own
+    `attention_backend()` refuses those. Backends it can activate are switched for real instead.
+    """
     from diffusers.models.attention_dispatch import AttentionBackendName
 
     return patch(
@@ -1002,7 +1007,7 @@ class TestDiffusersAttentionDispatchIsConsulted:
     """
 
     def test_forced_math_backend_reaches_the_denoise_estimate(self):
-        with _diffusers_backend("_native_math"):
+        with attention_backend("_native_math"):
             forced_math = _estimate(image_seq_len=4096, device=FUSED)
         native = _estimate(image_seq_len=4096, device=FUSED)
         seq_len = 4096 + 512
@@ -1025,7 +1030,7 @@ class TestDiffusersAttentionDispatchIsConsulted:
                 operation="decode", image_tensor=torch.zeros(1, 32, 128, 128), vae=v, device=FUSED
             ).reservation_bytes
 
-        with _diffusers_backend("_native_math"):
+        with attention_backend("_native_math"):
             forced_math = estimate()
         assert forced_math == estimate()
 
@@ -1035,7 +1040,7 @@ class TestDiffusersAttentionDispatchIsConsulted:
         `_native_math` -- the exact case this lookup exists to catch. Deliberately no cache is
         cleared between the two calls here; the production code must not be holding one."""
         native = _estimate(image_seq_len=4096, device=FUSED)
-        with _diffusers_backend("_native_math"):
+        with attention_backend("_native_math"):
             after_switch = _estimate(image_seq_len=4096, device=FUSED)
         back_to_native = _estimate(image_seq_len=4096, device=FUSED)
 
@@ -1043,28 +1048,15 @@ class TestDiffusersAttentionDispatchIsConsulted:
         assert after_switch - native == (KLEIN_9B_HEADS * seq_len * seq_len * SDPA_MATH_BYTES_PER_SCORE_ELEMENT)
         assert back_to_native == native
 
-    def test_a_model_level_override_reaches_the_registry(self):
-        """Why the estimator does not need the model in hand: it is priced before the transformer is
-        loaded, and `set_attention_backend()` stamps its choice onto the process-wide registry as
-        well as onto the model's attention processors -- deliberately, "so that it propagates
-        gracefully throughout". If diffusers ever stops doing that, a per-model override could
-        disagree with the estimate, and this test is where that shows up."""
-        from diffusers.configuration_utils import ConfigMixin, register_to_config
-        from diffusers.models.attention_dispatch import _AttentionBackendRegistry
-        from diffusers.models.modeling_utils import ModelMixin
-
-        class _Tiny(ModelMixin, ConfigMixin):
-            @register_to_config
-            def __init__(self):
-                super().__init__()
-                self.lin = torch.nn.Linear(2, 2)
-
-        previous = _AttentionBackendRegistry._active_backend
-        try:
-            _Tiny().set_attention_backend("_native_math")
-            assert _diffusers_attention_dispatch() == "math"
-        finally:
-            _AttentionBackendRegistry._active_backend = previous
+    def test_a_backend_that_falls_back_to_native_sdpa_lets_torch_decide(self):
+        """`aiter_sage_hub` serves only unmasked bf16 calls with head dim 128 and hands the rest to
+        native SDPA, so on a torch build that materializes, those calls must still be priced."""
+        with _materializing():
+            native = _estimate(image_seq_len=4096, regional=True, device=MATERIALIZING)
+            with _diffusers_backend("aiter_sage_hub"):
+                hub = _estimate(image_seq_len=4096, regional=True, device=MATERIALIZING)
+        assert hub == native
+        assert hub > _estimate(image_seq_len=4096, regional=True, device=FUSED)
 
     def test_an_unreadable_dispatcher_is_budgeted_as_math(self):
         """`_AttentionBackendRegistry` is private; if diffusers moves it we lose the answer. The

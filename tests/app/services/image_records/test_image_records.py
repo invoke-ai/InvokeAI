@@ -5,6 +5,7 @@ get_many()/get_image_names() enforce per-user ownership isolation, and how inter
 """
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 import pytest
@@ -33,6 +34,14 @@ from invokeai.app.services.shared.pagination import SQLiteDirection
 from tests.fixtures.database import capture_statements, explain_query_plan
 from tests.fixtures.races import while_in_flight
 from tests.fixtures.sqlite_database import sqlite_cursor
+
+_SAVE_ARGS: dict[str, Any] = {
+    "image_origin": ResourceOrigin.EXTERNAL,
+    "image_category": ImageCategory.USER,
+    "width": 8,
+    "height": 8,
+    "has_workflow": False,
+}
 
 Stores = tuple[ImageRecordStorage, BoardRecordStorage, BoardImageRecordStorage]
 
@@ -166,6 +175,14 @@ class TestSave:
             ResourceOrigin.INTERNAL,
             "alice",
         )
+
+    def test_a_stated_moment_is_stored_as_given_and_returned(self, store: ImageRecordStorage) -> None:
+        saved = store.save(
+            **_SAVE_ARGS, image_name="stated.png", created_at=datetime(2020, 5, 6, 8, 0, 0, 123456, tzinfo=timezone.utc)
+        )
+
+        assert saved.isoformat(sep=" ", timespec="milliseconds") == "2020-05-06 08:00:00.123"
+        assert store.get("stated.png").created_at == "2020-05-06 08:00:00.123"
 
     def test_an_image_without_an_owner_belongs_to_the_system(self, store: ImageRecordStorage) -> None:
         _save(store, "unowned.png")
@@ -493,8 +510,13 @@ class TestSearch:
 class TestSearchBeyondAscii:
     def test_a_search_ignores_the_case_of_letters_beyond_ascii(self, store: ImageRecordStorage) -> None:
         _save(store, "apples.png", metadata='{"prompt": "frische äpfel"}')
+        _save(store, "capitals.png", metadata='{"prompt": "FRISCHE ÄPFEL aus Åland"}')
+        _save(store, "angstrom.png", metadata='{"prompt": "ÅLAND"}')
+        _save(store, "plain.png", metadata='{"prompt": "frische apfel, Aland"}')
 
-        assert store.get_image_names(search_term="ÄPFEL").image_names == ["apples.png"]
+        assert sorted(store.get_image_names(search_term="ÄPFEL").image_names) == ["apples.png", "capitals.png"]
+        assert sorted(store.get_image_names(search_term="åland").image_names) == ["angstrom.png", "capitals.png"]
+        assert store.get_many(limit=10, search_term="Åland").total == 2
 
 
 class TestOwnershipFilteringOmittedBoard:

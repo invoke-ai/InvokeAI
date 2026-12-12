@@ -40,7 +40,7 @@ import { layoutPresets } from './layoutPresets';
 import { resolveSavedLayoutPreset } from './layoutPresetSnapshots';
 import { getActiveProjectGraph } from './projectWorkflows';
 import { getProjectWidgetValues } from './widgetState';
-import { normalizeWorkbenchAccount, normalizeWorkbenchProject } from './workbenchState';
+import { getAutoSwitchHolds, normalizeWorkbenchAccount, normalizeWorkbenchProject } from './workbenchState';
 import {
   createInitialWorkbenchState,
   nextLayerName,
@@ -3395,20 +3395,110 @@ describe('workbenchReducer Phase 5 generation flow', () => {
     ]);
   });
 
-  it.each(['latest', 'progress'] as const)(
-    'turns Auto-switch Off in the same step when the user selects a saved Gallery image under %s',
-    (mode) => {
-      let state = workbenchReducer(createInitialWorkbenchState(), {
+  describe('picking a finished result holds Preview Auto-switch', () => {
+    const selected = (state: WorkbenchState, projectId = state.activeProjectId) =>
+      getProjectWidgetValues(getProject(state, projectId), 'gallery').selectedImageName;
+    const submitTo = (state: WorkbenchState, destination: 'canvas' | 'gallery') => {
+      const next = submitGenerate(workbenchReducer(state, { destination, type: 'setInvocationDestination' }));
+      return { item: getActiveProject(next).queue.items[0]!, state: next };
+    };
+    const land = (state: WorkbenchState, projectId: string, queueItemId: string, name: string) =>
+      workbenchReducer(state, {
+        images: [createImage(name, queueItemId)],
+        projectId,
+        queueItemId,
+        type: 'routeQueueItemResults',
+      });
+    const pickDuringRun = (mode: 'latest' | 'progress') => {
+      const primed = workbenchReducer(primeGenerate(), {
         settings: { viewerAutoSwitch: mode },
         type: 'setActiveProjectSettings',
       });
+      const { item, state } = submitTo(primed, 'gallery');
 
-      state = workbenchReducer(state, { item: createGalleryImageItem('selected.png'), type: 'selectGalleryItem' });
+      return {
+        projectId: state.activeProjectId,
+        run: item,
+        state: workbenchReducer(state, { item: createGalleryImageItem('picked.png'), type: 'selectGalleryItem' }),
+      };
+    };
 
-      expect(getActiveProject(state).settings.viewerAutoSwitch).toBe('off');
-      expect(getProjectWidgetValues(getActiveProject(state), 'gallery').selectedImageName).toBe('image:selected.png');
-    }
-  );
+    it.each(['latest', 'progress'] as const)(
+      'under %s, keeps the pick while the run lands and follows again from the next Invoke to the gallery',
+      (mode) => {
+        const { projectId, run, state: picked } = pickDuringRun(mode);
+        let state = land(picked, projectId, run.id, 'first.png');
+
+        expect(selected(state)).toBe('image:picked.png');
+        expect(getActiveProject(state).settings.viewerAutoSwitch).toBe(mode);
+
+        const next = submitTo(state, 'gallery');
+        state = land(next.state, projectId, next.item.id, 'second.png');
+
+        expect(selected(state)).toBe('image:second.png');
+        expect(getActiveProject(state).settings.viewerAutoSwitch).toBe(mode);
+      }
+    );
+
+    it('resumes when the user chooses a mode, even the one already set', () => {
+      const { projectId, run, state: picked } = pickDuringRun('latest');
+      const state = workbenchReducer(picked, {
+        settings: { viewerAutoSwitch: 'latest' },
+        type: 'setActiveProjectSettings',
+      });
+
+      expect(selected(land(state, projectId, run.id, 'first.png'))).toBe('image:first.png');
+    });
+
+    it("keeps holding through the project's Canvas runs and another project's gallery runs", () => {
+      const { projectId, run, state: picked } = pickDuringRun('latest');
+      let state = submitTo(picked, 'canvas').state;
+
+      state = workbenchReducer(state, { type: 'createProject' });
+      state = submitTo(primeGenerate(state), 'gallery').state;
+      state = land(state, projectId, run.id, 'first.png');
+
+      expect(selected(state, projectId)).toBe('image:picked.png');
+    });
+
+    const armCompare = () => {
+      const { projectId, state: picked } = pickDuringRun('progress');
+      const state = workbenchReducer(picked, {
+        image: createGalleryImageItem('picked.png'),
+        type: 'setGalleryCompareImage',
+      });
+
+      return { projectId, state };
+    };
+
+    it('keeps a comparison waiting through the next Invoke, so the new result can be compared with it', () => {
+      const { projectId, state: armed } = armCompare();
+      const next = submitTo(armed, 'gallery');
+      let state = land(next.state, projectId, next.item.id, 'generated.png');
+
+      expect(getProjectWidgetValues(getActiveProject(state), 'gallery')).toMatchObject({
+        compareImage: { name: 'picked.png' },
+        selectedImageName: 'image:picked.png',
+      });
+
+      state = workbenchReducer(state, { item: createGalleryImageItem('generated.png'), type: 'selectGalleryItem' });
+      expect(getProjectWidgetValues(getActiveProject(state), 'gallery')).toMatchObject({
+        compareImage: { name: 'picked.png' },
+        selectedImageName: 'image:generated.png',
+      });
+    });
+
+    it('ends a comparison waiting for its second image when the user chooses a mode', () => {
+      const { state: armed } = armCompare();
+      const state = workbenchReducer(armed, {
+        settings: { viewerAutoSwitch: 'progress' },
+        type: 'setActiveProjectSettings',
+      });
+
+      expect(getAutoSwitchHolds(state, state.activeProjectId).gallery).toBe(false);
+      expect(getProjectWidgetValues(getActiveProject(state), 'gallery').compareImage).toBeNull();
+    });
+  });
 
   describe('a comparison waiting for its second image', () => {
     const galleryValues = (state: WorkbenchState) => getProjectWidgetValues(getActiveProject(state), 'gallery');
@@ -3621,6 +3711,29 @@ describe('workbenchReducer Phase 5 generation flow', () => {
     expect(query.boardId).toBe('board-deep');
     expect(query.searchTerm).toBe('');
     expect(values.galleryPage).toBe(0);
+  });
+
+  it('bounds every selection the project persists, keeping its primary', () => {
+    const itemKeys = Array.from({ length: 10_001 }, (_, index) => `image:${index}.png` as const);
+    let state = workbenchReducer(createInitialWorkbenchState(), {
+      itemKeys,
+      primaryItem: createGalleryImageItem('10000.png'),
+      type: 'setGalleryMultiSelection',
+    });
+    const getSelected = () => getProjectWidgetValues(getActiveProject(state), 'gallery').selectedImageNames as string[];
+
+    expect(getSelected()).toHaveLength(10_000);
+    expect(getSelected().at(0)).toBe('image:0.png');
+    expect(getSelected().at(-1)).toBe('image:10000.png');
+
+    state = workbenchReducer(state, {
+      item: createGalleryImageItem('added.png'),
+      nextPrimaryItem: null,
+      type: 'toggleGalleryItemInSelection',
+    });
+
+    expect(getSelected()).toHaveLength(10_000);
+    expect(getSelected().at(-1)).toBe('image:added.png');
   });
 
   it('ties a selected semantic result page to the active ranking', () => {
@@ -4038,6 +4151,48 @@ describe('workbench backend connection recovery', () => {
       expect(getProjectWidgetValues(getProject(state, projectId), 'gallery').recentImages).toEqual([]);
       expect(getProjectWidgetValues(getProject(state, projectId), 'upscale').inputImage).toBeNull();
     }
+  });
+
+  it('drops items a move or star takes out of a project’s view from its selection, keeping them where they stay listed', () => {
+    const c = createGalleryImageItem('c', 'board-a');
+    let state = createInitialWorkbenchState();
+    state = workbenchReducer(state, { type: 'createProject' });
+    state = workbenchReducer(state, { type: 'createProject' });
+    const [boardView, starredView, searchView] = state.projects.map((project) => project.id);
+    const select = (projectId: string | undefined, values: Record<string, unknown>) => {
+      state = workbenchReducer(state, {
+        projectId,
+        type: 'patchWidgetValues',
+        values: {
+          selectedImage: c,
+          selectedImageName: 'image:c',
+          selectedImageNames: ['image:a', 'image:b', 'image:c'],
+          ...values,
+        },
+        widgetId: 'gallery',
+      });
+    };
+    const selection = (projectId: string | undefined) =>
+      getProjectWidgetValues(getProject(state, projectId!), 'gallery').selectedImageNames;
+
+    select(boardView, { selectedBoardId: 'board-a' });
+    select(starredView, { selectedBoardId: 'board-a', starredOnly: true });
+    select(searchView, { searchScope: 'all', searchTerm: 'cat', selectedBoardId: 'board-a' });
+
+    state = workbenchReducer(state, {
+      changes: { boardId: 'board-b' },
+      itemKeys: ['image:a', 'image:c'],
+      type: 'patchGalleryItems',
+    });
+
+    expect(selection(boardView)).toEqual(['image:b']);
+    expect(getProjectWidgetValues(getProject(state, boardView!), 'gallery').selectedImageName).toBe('image:c');
+    expect(selection(searchView)).toEqual(['image:a', 'image:b', 'image:c']);
+
+    state = workbenchReducer(state, { changes: { starred: false }, itemKeys: ['image:b'], type: 'patchGalleryItems' });
+
+    expect(selection(boardView)).toEqual(['image:b']);
+    expect(selection(starredView)).toEqual([]);
   });
 
   it('reconciles authoritative board outcomes by deleting confirmed media and moving every survivor', () => {
@@ -5011,14 +5166,41 @@ describe('workbenchReducer canvas staging auto-switch + canvas submission', () =
       return { firstFrame, land, state };
     };
 
-    it('stepping onto a finished result pauses Auto-switch as clicking it does', () => {
+    const submitTo = (state: WorkbenchState, destination: 'canvas' | 'gallery') => {
+      const next = submitGenerate(workbenchReducer(state, { destination, type: 'setInvocationDestination' }));
+      return { item: getActiveProject(next).queue.items[0]!, state: next };
+    };
+
+    it('stepping onto a finished result holds it without changing the mode, until the next Invoke to the canvas', () => {
       const { land, state: started } = startBatch('latest');
       let state = land(land(started, 11, 'first.png'), 12, 'second.png');
 
       state = workbenchReducer(state, { direction: -1, type: 'cycleStagedImage' });
+      state = land(submitTo(state, 'gallery').state, 13, 'third.png');
 
-      expect(getCanvas(state).stagingArea.autoSwitchMode).toBe('off');
+      expect(getCanvas(state).stagingArea.autoSwitchMode).toBe('latest');
       expect(selectedStagingSlot(state)).toMatchObject({ candidate: { imageName: 'first.png' } });
+
+      const next = submitTo(state, 'canvas');
+      state = workbenchReducer(next.state, {
+        images: [createImage('next.png', next.item.id)],
+        projectId: state.activeProjectId,
+        queueItemId: next.item.id,
+        type: 'routeQueueItemResults',
+      });
+
+      expect(selectedStagingSlot(state)).toMatchObject({ candidate: { imageName: 'next.png' } });
+    });
+
+    it('a held pick shows no frames until the user chooses a mode, even the one already set', () => {
+      const { firstFrame, land, state: started } = startBatch('progress');
+      let state = workbenchReducer(land(started, 11, 'first.png'), { imageIndex: 0, type: 'setStagedImageIndex' });
+
+      state = firstFrame(state, 2);
+      expect(selectedStagingSlot(state)).toMatchObject({ candidate: { imageName: 'first.png' } });
+
+      state = workbenchReducer(state, { mode: 'progress', type: 'setCanvasStagingAutoSwitch' });
+      expect(selectedStagingSlot(state)).toMatchObject({ itemIndex: 2, kind: 'placeholder' });
     });
   });
 

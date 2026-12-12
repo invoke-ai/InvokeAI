@@ -1,0 +1,108 @@
+---
+title: Async Weight Streaming
+description: आंशिक रूप से लोड हुए model की layers को RAM से GPU पर कॉपी करें जबकि पिछली layers compute हो रही हों, बिल्कुल एक जैसी इमेज के साथ।
+lastUpdated: 2026-11-14
+sidebar:
+  order: 8
+---
+
+import BenchmarkChart from '@components/memory/BenchmarkChart.astro';
+import BenchmarkRow from '@components/memory/BenchmarkRow.astro';
+
+जब कोई model VRAM में नहीं समाता, तो [Low-VRAM mode](/configuration/optimization/low-vram-mode/) उसकी layers का एक हिस्सा
+RAM में रखता है और हर बार जब किसी step को उनकी ज़रूरत होती है, तो उनमें से हर एक को GPU पर कॉपी करता है। Default रूप से इनमें से हर copy रोक लगाती है: GPU
+अपना queued काम पूरा करता है, layer कॉपी होती है, फिर computation आगे बढ़ता है। GPU हर copy का इंतज़ार करता है, और
+copy GPU का इंतज़ार करती है।
+
+`async_weight_streaming` एक global सेटिंग है जो इन दोनों को एक साथ चलाती है। RAM की layers page-locked होती हैं, इसलिए GPU
+उन्हें सीधे पढ़ सकता है, और हर copy एक अलग stream पर चलती है जबकि GPU अभी भी उससे पहले की layers compute कर रहा होता है।
+तब एक step में लगने वाला समय पूरी तरह लोड हुए model के समय के करीब होता है।
+
+इससे सिर्फ़ तब कुछ बदलता है जब कोई model **आंशिक रूप से load** हो। Model लोड की log line दिखाती है कि उसका कितना हिस्सा
+VRAM में है, उदाहरण के लिए `VRAM: 12000.00MB (50.0%)`; 100% पर हर step में कुछ कॉपी नहीं होता, और सेटिंग का कोई असर नहीं होता।
+
+इमेज default path के साथ **bit-identical** होती हैं: वही weights उन्हीं computations तक पहुँचते हैं, बस पहले।
+
+End to end मापा गया, VRAM cache को 8 GB तक सीमित रखकर (`max_cache_vram_gb: 8`), ताकि transformer सिर्फ़ आंशिक रूप से लोड हो,
+और इतने बड़े RAM cache के साथ कि text encoder और transformer इमेज के बीच रखे जा सकें (`max_cache_ram_gb: 40`,
+[नीचे](#requirements) देखें): 1024², 8 steps, बारी-बारी से चलाए गए pairs के warm runs का median, pixel-identical इमेज।
+फ़ायदा इस पर निर्भर करता है कि model का कितना हिस्सा stream होता है, GPU के PCIe link पर और system सामान्य
+RAM से कितनी तेज़ी से कॉपी करता है; पूरी तरह VRAM में मौजूद model में कोई बदलाव नहीं दिखता। इन runs में सेटिंग के साथ process की peak VRAM
+उसके बिना वाली peak के 50 MB के भीतर रही।
+
+<BenchmarkChart title="RTX 4090 (PCIe 4.0 x16, Windows) पर प्रति इमेज समय, BF16, transformer आंशिक रूप से VRAM में" setting="async_weight_streaming">
+  <BenchmarkRow label="ERNIE-Image Turbo, लगभग 18% VRAM में" before={20.3} after={8.7} />
+  <BenchmarkRow label="Z-Image Turbo, लगभग 24% VRAM में" before={15.1} after={6.7} />
+</BenchmarkChart>
+
+<BenchmarkChart title="RTX PRO 6000 Blackwell (Linux) पर प्रति इमेज समय, BF16, transformer आंशिक रूप से VRAM में" setting="async_weight_streaming">
+  <BenchmarkRow label="ERNIE-Image Turbo, लगभग 31% VRAM में" before={6.05} after={3.71} />
+  <BenchmarkRow label="Z-Image Turbo, लगभग 40% VRAM में" before={4.56} after={3.09} />
+</BenchmarkChart>
+
+<BenchmarkChart title="RX 9060 XT (PCIe 4.0 x4, Windows, ROCm 10) पर प्रति इमेज समय, transformer आंशिक रूप से VRAM में" setting="async_weight_streaming">
+  <BenchmarkRow label="Krea-2 Turbo, scaled FP8, लगभग 38% VRAM में" before={61.9} after={33.7} />
+</BenchmarkChart>
+
+## ज़रूरतें
+
+- **एक NVIDIA GPU, या ROCm के साथ एक AMD GPU।** Apple silicon और CPU पर, models पूरे लोड होते हैं, इसलिए stream करने के लिए
+  कुछ नहीं होता। Intel GPUs blocking copy बनाए रखते हैं, और log एक बार यह बताता है: `async_weight_streaming is enabled, but not used
+  on <device>: it needs an NVIDIA or AMD (ROCm) GPU.`
+- **`keep_ram_copy_of_weights: true`**, जो default है। RAM copy के बिना, RAM की layers हर unload के बाद नए allocations होती हैं
+  और page-locked नहीं होतीं, इसलिए वे blocking copy बनाए रखती हैं। Log एक बार यह बताता है।
+- **`enable_partial_loading: true`**, जो default है।
+- **RAM cache में एक जनरेशन के models के लिए जगह।** पहली बार किसी model की layers lock करने में समय लगता है
+  ([Memory](#memory) देखें); फिर जब तक model RAM cache में है, वे locked रहती हैं। जब RAM cache, मान लीजिए,
+  text encoder और transformer को एक साथ नहीं रख पाता, तो Invoke उन्हें हर इमेज के लिए फिर से लोड करता है, और हर इमेज
+  पहले lock की कीमत फिर से चुकाती है। 8 GB RAM cache के साथ Linux पर, ERNIE-Image Turbo में सेटिंग के साथ प्रति इमेज 9.4 seconds लगे,
+  जबकि उसके बिना 8.5। Startup log size दिखाता है (`Calculated model RAM cache size`);
+  `max_cache_ram_gb` के बिना, यह अधिकतम आपकी VRAM जितना होता है, या `max_cache_vram_gb` जब वह सेट हो।
+  [`max_cache_ram_gb`](/configuration/optimization/memory-options/) बढ़ाएँ ताकि आप जिन models को साथ में इस्तेमाल करते हैं वे समा जाएँ। जब locked layers वाला
+  model RAM cache से निकलता है, तो log एक बार यह बताता है।
+
+जिन layers के weights किसी खास tensor format, जैसे GGUF और SDNQ, का इस्तेमाल करते हैं, वे blocking copy बनाए रखती हैं, इसलिए सेटिंग
+उन models को तेज़ नहीं करती; यह सिर्फ़ उनकी कुछ plain layers के लिए VRAM खाली रखती है। Full-precision, FP8 और int8 layers
+stream होती हैं।
+
+## इसे चालू करना
+
+इसे अपनी [`invokeai.yaml`](/configuration/invokeai-yaml/) में सेट करें और InvokeAI रीस्टार्ट करें:
+
+```yaml
+async_weight_streaming: true
+```
+
+Stream होने वाली पहली layer हर GPU के लिए एक बार log करती है:
+
+```
+async_weight_streaming: weights in RAM stream to cuda:0 asynchronously.
+```
+
+## मेमोरी
+
+- **VRAM।** जिन copies तक GPU अभी नहीं पहुँचा है, वे लगभग 384MB तक VRAM लेती हैं। Invoke इस सेटिंग के चालू रहते आंशिक रूप से
+  लोड होने वाले model के लिए इतनी जगह खाली रखता है (stream करने के लिए कम layers वाले model के लिए कम), इसलिए model का
+  थोड़ा कम हिस्सा VRAM में रहता है। जो model VRAM में समा जाता है, वह पहले की तरह पूरा लोड होता है। Model release होने पर, Invoke
+  वह memory driver को वापस दे देता है; कई GPUs वाले system पर यह तब तक इंतज़ार करता है जब तक कोई दूसरा GPU जनरेशन के बीच में हो,
+  इसलिए वहाँ memory थोड़ी देर और reserved रहती है।
+  जो nodes किसी VRAM limit के भीतर एक दूसरा model रखते हैं (Wan 2.2 के experts, Ideogram 4 की दूसरी branch), वे उस
+  memory को limit के अंदर गिनते हैं: जो कुछ वे RAM में ले जाते हैं वह तब से stream होता है, इसलिए resident weights उतने ही
+  उसके नीचे रहते हैं, तब भी जब model शुरू से ही आंशिक रूप से लोड हुआ था। जब locked RAM की limit (नीचे देखें)
+  stream करने के लिए कुछ नहीं छोड़ती, तो कुछ भी खाली नहीं रखा जाता: ऐसा model तब अपने अगले load तक blocking copy बनाए रखता है।
+- **RAM।** Page-locking कोई दूसरी copy नहीं बनाती: layers की मौजूदा RAM copy अपनी जगह पर lock हो जाती है। यह इस बात को ज़रूर
+  बदलती है कि वह memory क्या है। जो weights अभी भी अपनी फ़ाइल से mapped हैं (नीचे Loading देखें) वे पेज cache हैं, जिसे
+  system वापस ले सकता है; lock होने के बाद, driver ने पेजों की एक private copy बना ली होती है। वह copy layer unlock होने के बाद भी
+  private रहती है (तब उसे swap out किया जा सकता है, लेकिन वह अब वापस लिया जा सकने वाला पेज cache नहीं है) जब तक उसका model
+  RAM cache से नहीं निकलता। एक layer तब तक locked रहती है
+  जब तक उसका model RAM cache में है, तब भी जब कोई बाद का load उसे VRAM में रखता है और जनरेशनों के बीच में भी, इसलिए जो models
+  बारी-बारी से VRAM में आते हैं वे अपनी layers सिर्फ़ एक बार lock करते हैं। Locked memory को पेज फ़ाइल या swap में नहीं ले जाया जा सकता, इसलिए
+  आपकी physical RAM का अधिकतम 40% lock होता है। जब किसी model को इससे ज़्यादा चाहिए, तो Invoke उन layers को unlock करता है जिन्हें कोई चल रहा
+  model अभी stream नहीं कर रहा, सबसे लंबे समय से इस्तेमाल न हुई layers पहले, और सिर्फ़ उतनी जितनी ज़रूरत है; जो layers फिर भी नहीं समातीं
+  वे blocking copy बनाए रखती हैं। RAM cache से हटाया गया model unlock हो जाता है।
+- **Loading।** ज़्यादातर models अपनी फ़ाइलों से lazily पढ़े जाते हैं। पहली बार किसी layer को lock करने पर वह पढ़ी जाती है, और driver
+  फ़ाइल के पेजों को lock करते समय उनकी एक private copy बनाता है: जब फ़ाइल पहले से system के फ़ाइल cache में हो, तो Linux पर लगभग 0.3 seconds प्रति GiB और Windows पर 0.5 seconds प्रति
+  GiB, और जब वह NVMe SSD से पढ़ी जाती है तो लगभग 2.5 seconds प्रति GiB तक।
+  सिर्फ़ पढ़ना ही ऐसी कीमत है जो पहला step वैसे भी चुकाता। इस बीच दूसरे models लोड होते रहते हैं।
+  किसी दूसरे model के वापस लेने के बाद किसी layer को फिर से lock करना बहुत सस्ता है: पहले से RAM में मौजूद memory के लिए लगभग 0.03 seconds प्रति GiB
+  मापा गया।

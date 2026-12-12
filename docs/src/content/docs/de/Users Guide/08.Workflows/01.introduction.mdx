@@ -1,0 +1,170 @@
+---
+title: Automatisieren mit Workflows
+description: Warum und wann Sie Workflows verwenden, wie Nodes und Verbindungen funktionieren, ein Rundgang durch den Workflow-Editor und eine Schritt-für-Schritt-Anleitung, die ein Motiv mit SDXL generiert, es auf einen Hintergrund montiert und ein einfaches Formular dafür erstellt.
+lastUpdated: 2026-09-30
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import EditorTour from './assets/workflow-editor-tour.svg';
+import compositorNodes from './assets/workflow-compositor-nodes.webp';
+import formView from './assets/workflow-form-view.webp';
+import formEdit from './assets/workflow-form-edit.webp';
+import compositorResult from './assets/workflow-compositor-result.webp';
+
+Das Generate-Panel, der Canvas und das Video-Panel decken jeweils eine häufige Aufgabe gut ab. **Workflows** sind für alles andere da. Ein Workflow ist ein Rezept aus Verarbeitungsschritten, das Sie selbst zusammenstellen: ein Bild generieren, es dann hochskalieren, sein Motiv freistellen, es auf einen Hintergrund setzen, es durch ein zweites Modell schicken, das Ganze für eine Liste von Prompts wiederholen und so weiter. Einmal erstellt, läuft ein Workflow mit einem Druck auf **Invoke** und kann wiederverwendet, angepasst und geteilt werden.
+
+Verwenden Sie einen Workflow, wenn Sie:
+
+* **Schritte verketten** möchten, für die Sie sonst mehrmals zwischen verschiedenen Panels wechseln müssten, etwa ein Bild generieren und es dann auf ein anderes montieren.
+* **Funktionen nutzen** möchten, **die die Panels nicht bieten**, einschließlich von der Community beigesteuerter Nodes.
+* **Einen Prozess** exakt **wiederholen** möchten, mit neuen Prompts oder Bildern, ohne ihn von Hand neu auszuführen.
+* **Einen Prozess** als einzelne Datei mit anderen **teilen** möchten.
+
+## Nodes und Verbindungen
+
+Ein Workflow besteht aus **Nodes**, die zu einem Graphen verbunden sind. Jeder Node führt eine Operation aus, etwa ein Modell laden, einen Prompt kodieren, Denoising, ein Bild dekodieren oder es skalieren. Alles, was InvokeAI tut, ist aus Nodes aufgebaut, einschließlich dessen, was das Generate-Panel im Hintergrund erledigt.
+
+Ein Node hat:
+
+* **Ausgänge**, oben im Node aufgeführt, mit Anschlusspunkten an seinem rechten Rand.
+* **Eingänge**, unterhalb der Ausgänge aufgeführt, mit Anschlusspunkten an seinem linken Rand. Die meisten Eingänge haben außerdem ein Steuerelement, um einen Wert direkt einzugeben, etwa ein Textfeld, eine Zahl oder eine Modellauswahl.
+
+Sie erstellen einen Workflow, indem Sie von einem Ausgang eines Nodes zu einem Eingang eines anderen ziehen. Die Verbindung gibt den Wert des Ausgangs weiter, und das eigene Steuerelement des Eingangs wird durch *Provided by connection* ersetzt. Anschlusspunkte und Linien sind nach der Art des transportierten Werts eingefärbt, etwa Bilder, Latents, Conditioning, Zahlen oder Text, und nur kompatible Punkte lassen sich verbinden. Ein mit einem roten **\*** markierter Eingang ist erforderlich: Der Workflow kann erst laufen, wenn er einen Wert oder eine Verbindung hat.
+
+Wenn Sie **Invoke** drücken, ermittelt InvokeAI aus den Verbindungen die Reihenfolge, in der die Nodes ausgeführt werden, führt sie aus und speichert die Bilder der von Ihnen gewählten Nodes in der Galerie.
+
+:::tip[Neu bei Diffusion?]
+Workflows legen die einzelnen Schritte der Bildgenerierung offen. Der [Diffusion-Überblick](/users-guide/image-generation/advanced-topics/diffusion/) erklärt, was diese Schritte tun, was es deutlich einfacher macht, eigene Workflows zu erstellen.
+:::
+
+## Ein Rundgang durch den Workflow-Editor
+
+Workflows werden im Layout **Workflow** (**Alt+4**) erstellt und ausgeführt. Der Editor füllt die Mitte, das Formular des Workflows befindet sich links, und Galerie und Warteschlange befinden sich rechts.
+
+<EditorTour
+  role="group"
+  aria-label="Das Workflow-Layout: das Workflow-Formular-Panel links, der Workflow-Editor mit einem Graphen aus Nodes in der Mitte und die Galerie rechts. Nummerierte Markierungen kennzeichnen die unten beschriebenen Bereiche."
+  style="width: 100%; height: auto;"
+/>
+
+Fahren Sie mit der Maus über einen nummerierten Kreis oder tippen Sie auf einem Touchscreen darauf, um eine kurze Beschreibung zu sehen.
+
+| | Bereich | Funktion |
+|---|---|---|
+| 1 | **Workflow panel** | Das **Formular** des Workflows: seine wichtigsten Einstellungen als einfache Steuerelemente, wie ein Generate-Panel für diesen Workflow. |
+| 2 | **View** / **Edit** | **View** verwendet das Formular. **Edit** lässt Sie das Formular gestalten, die Details des Workflows bearbeiten (Name, Beschreibung, Autor, Tags, Notizen) und den ausgewählten Node untersuchen. |
+| 3 | **Editor toolbar** | Werkzeuge zum Verschieben der Ansicht, für Rechteck- und Lasso-Auswahl und zum Löschen von Nodes oder Verbindungen; **Zoom in**, **Zoom out** und **Fit view**; **Arrange nodes**, das den gesamten Graphen oder nur die ausgewählten Nodes an Ort und Stelle anordnet, als ein rückgängig zu machender Schritt; **Download workflow as PNG**; und **Node opacity**. |
+| 4 | **Workflow name** | Der aktive Workflow. Klicken Sie darauf, um zu einem anderen Workflow des Projekts zu wechseln, einen **New workflow** zu beginnen oder **Workflow library…** zu wählen, um die Bibliothek **Workflows** zu öffnen. |
+| 5 | **Workflow actions** | **Add node** (**+**), **Undo** und **Redo** (stattdessen im Menü **⋯**, wenn der Header schmal ist), **Save to library…**, der Speicherstatus, Einstellungen und das Menü **⋯** mit **Rename…**, **Details…** und **Save to library…** für diesen Workflow, **Import from JSON…** und **Export** (**Export JSON**, **Copy JSON**, **Download as PNG**). |
+| 6 | **The graph** | Die Nodes und Verbindungen des Workflows. Ziehen Sie Nodes an ihrer Titelleiste; scrollen Sie zum Zoomen; ziehen Sie auf einer leeren Fläche, um die Ansicht zu verschieben. |
+| 7 | **Minimap** | Eine Übersicht über den gesamten Graphen, um sich in großen Workflows zurechtzufinden. |
+| 8 | **Gallery and Queue** | Wo Ergebnisse erscheinen, mit Queue, Preview und Image Map in der rechten Leiste. |
+| 9 | **Workflow** | Die Layout-Vorlage für Workflows. |
+| 10 | **Invoke** | Führt den aktiven Workflow aus. Seine Karte, die beim Darüberfahren erscheint, nennt die Quelle (**Workflow**) und das Ziel (**Gallery**). |
+
+### Das Wichtigste
+
+* **Fügen Sie einen Node hinzu**, indem Sie im Editor **Shift+A** oder **Space** drücken oder die Schaltfläche **+** in seinem Header verwenden, und suchen Sie ihn dann nach Namen.
+* **Verbinden Sie Nodes**, indem Sie von einem Ausgang rechts an einem Node zu einem Eingang links an einem anderen ziehen.
+* **Wählen Sie, welche Bilder behalten werden.** Nur Nodes, bei denen **Save to Gallery** aktiviert ist (unten an Bild-Nodes), senden ihre Bilder in die Galerie.
+* **Wechseln Sie Workflows** über den Namen des Workflows im Header des Editors: Sein Menü listet die Workflows des Projekts auf. **New workflow** unten in diesem Menü fügt einen leeren hinzu, und **Workflow library…** öffnet die Bibliothek **Workflows**, um sie zu verwalten.
+
+Die [Workflow-Editor-Referenz](/users-guide/workflows/editor-reference/) behandelt all dies im Detail, zusammen mit Connectors, der Bibliothek, häufigen Node-Mustern, Community-Nodes und Tastenkürzeln.
+
+## Schritt für Schritt: ein generiertes Motiv auf einen Hintergrund setzen
+
+Das Generate-Panel kann ein Bild eines Fuchses erstellen, den Fuchs anschließend aber nicht freistellen und auf ein Foto Ihrer Wahl setzen. Diese Anleitung erstellt einen Workflow, der beides erledigt: Er generiert mit SDXL ein Motiv vor einem einfachen weißen Hintergrund und verwendet dann den Node **Image Compositor**, um das Weiß zu entfernen und das Motiv auf ein Hintergrundbild zu montieren. Zum Schluss erhält der Workflow ein einfaches Formular.
+
+Sie benötigen ein SDXL-Modell und ein SDXL-VAE, etwa das Starter-Modell *sdxl-vae-fp16-fix*, installiert über den Model Manager, sowie ein Hintergrundbild in der Galerie.
+
+### 1. Mit dem SDXL-Text-zu-Bild-Workflow beginnen
+
+<Steps>
+
+1. Drücken Sie **Alt+4** für das Workflow-Layout.
+
+2. Klicken Sie oben im Editor auf den Namen des Workflows und wählen Sie **Workflow library…**, um die Bibliothek **Workflows** zu öffnen, gehen Sie zu **Templates** und öffnen Sie **Text to Image - SDXL**. Eine Kopie wird Ihrem Projekt hinzugefügt und wird zum aktiven Workflow.
+
+3. Wählen Sie im Node **Main Model - SDXL** unter **Model** Ihr SDXL-Modell und im Node **VAE Model** ein SDXL-VAE aus.
+
+4. Beschreiben Sie im Node **Positive Prompt** das Motiv vor einem einfachen Hintergrund, zum Beispiel *a red fox sitting, full body, on a plain white background*. Ein einfacher, gleichmäßig beleuchteter Hintergrund ermöglicht es dem Compositor, das Motiv sauber freizustellen.
+
+</Steps>
+
+Dieser Workflow enthält bereits die SDXL-Text-zu-Bild-Kette: den Model Loader, positive und negative Prompts, zufälligen Seed und Rauschen, **Denoise - SD1.5, SDXL** sowie **Latents to Image - SD1.5, SDXL**, das das Ergebnis in ein Bild umwandelt.
+
+### 2. Den Image Compositor hinzufügen
+
+<Steps>
+
+1. Drücken Sie **Space** und geben Sie *compositor* ein, und klicken Sie dann auf **Image Compositor**, um ihn hinzuzufügen. Ziehen Sie ihn rechts neben **Latents to Image**.
+
+2. Verbinden Sie den Ausgang **Image** von **Latents to Image** mit dem Eingang **Image Subject** von **Image Compositor**.
+
+3. Klicken Sie unter **Image Background** auf **Choose image** und wählen Sie einen Hintergrund aus der Galerie, ziehen Sie einen aus der Galerie darauf oder laden Sie mit **Upload** eine Datei hoch.
+
+4. Aktivieren Sie **Save to Gallery** unten an **Image Compositor**, damit die fertige Montage gespeichert wird. Deaktivieren Sie es an **Latents to Image**, sofern Sie nicht auch das freistehende Motiv behalten möchten.
+
+</Steps>
+
+<Image src={compositorNodes} alt="Der Node Latents to Image, verbunden mit dem Node Image Compositor, der eine Berglandschaft als Image Background hat. Save to Gallery ist an Latents to Image deaktiviert und an Image Compositor aktiviert." width={560} />
+
+### 3. Ausführen
+
+Drücken Sie **Invoke**. Die Nodes leuchten nacheinander auf, während sie laufen, und das montierte Bild erscheint in der Galerie. Drücken Sie erneut Invoke für eine neue Variation: Der Node **Random Seed** des Workflows wählt jedes Mal einen neuen Seed.
+
+Die Standardeinstellungen liefern selten beim ersten Versuch eine saubere Freistellung. SDXL-Modelle fügen unter dem Motiv meist einen weichen Schatten hinzu, selbst mit *shadow* im negativen Prompt. Die standardmäßige Flutfüllung des Compositors, die sich von den Ecken des Motivbildes nach innen ausbreitet, stoppt dort, wo das Weiß in das helle Grau des Schattens übergeht; daher werden der Schatten und manchmal ein blasser Lichtsaum auf den Hintergrund übertragen. Um sie zu entfernen, setzen Sie **Chroma Key** auf `white` und erhöhen Sie **Threshold** auf etwa 80, wie im Beispiel unten, und führen Sie den Workflow erneut aus. Jedes nahezu weiße Pixel wird dann transparent, einschließlich des schwachen Schattens.
+
+:::caution[Achten Sie auf die hellen Bereiche des Motivs]
+Ein Chroma Key entfernt auch nahezu weiße Bereiche *innerhalb* des Motivs, etwa die weiße Brust eines Fuchses oder die Glanzlichter in seinen Augen. Wenn Löcher entstehen, senken Sie **Threshold**, bis sie sich schließen, und nehmen Sie etwas Schatten in Kauf, oder beschreiben Sie ein Motiv ohne weiße Bereiche.
+:::
+
+<Image src={compositorResult} alt="Nach einem Durchlauf: Die letzte Ausgabe des Nodes Latents to Image zeigt den Fuchs vor einem einfachen weißen Hintergrund, und der Node Current Image zeigt den Fuchs, montiert auf die Berglandschaft. Der Image Compositor verwendet Chroma Key white und Threshold 80." width={420} />
+
+Zusammengefasst sind die Einstellungen des **Image Compositor**:
+
+* **Threshold** (Standard 50) legt fest, wie stark sich ein Pixel von der Hintergrundfarbe unterscheiden muss, um als Teil des Motivs zu gelten. Erhöhen Sie den Wert, wenn ein weißer Saum oder Schatten um das Motiv bleibt; senken Sie ihn, wenn Teile des Motivs verschwinden.
+* **Chroma Key** entfernt eine bestimmte Farbe überall, statt von den Ecken aus per Flutfüllung zu arbeiten. Geben Sie eine Farbe wie `white` oder `#00ff00` ein. Dadurch werden auch schwache Schatten und Hintergrund entfernt, der durch Lücken im Motiv durchscheint. Lassen Sie das Feld leer, um die Flutfüllung zu verwenden.
+* **Fill Y** (standardmäßig aktiviert) skaliert das Motiv auf die Höhe des Hintergrunds; **Fill X** skaliert es auf die Breite. Lassen Sie mindestens eine der beiden Optionen aktiviert, sofern die beiden Bilder nicht exakt gleich groß sind. Sind beide aktiviert, wird das Motiv auf die Form des Hintergrunds gestreckt.
+* **X Offset** und **Y Offset** verschieben das Motiv in Pixeln. Positive Werte verschieben es nach rechts und **oben**. Ein über einen Rand hinaus verschobenes Motiv erscheint auf der gegenüberliegenden Seite wieder.
+
+### 4. Ein Formular für den Workflow erstellen
+
+Ein Workflow mit einem Dutzend Nodes ist im Alltag nicht besonders bequem zu bedienen. Das **Formular** im Workflow-Panel links fasst die Einstellungen, die Sie tatsächlich ändern, in einem einfachen Panel zusammen, wie im Generate-Panel.
+
+Um eine Einstellung zum Formular hinzuzufügen, zeigen Sie auf ihre Zeile im Node (oder bewegen Sie den Tastaturfokus hinein) und klicken Sie auf die Schaltfläche **+** am rechten Ende der Zeile (**Add to form**). Nur Einstellungen mit eigenem Steuerelement können ins Formular aufgenommen werden; verbundene Eingänge nicht.
+
+<Steps>
+
+1. Der SDXL-Workflow nimmt bereits seine Einstellungen **Positive Prompt**, **Negative Prompt**, **Model**, VAE und Board ins Formular auf.
+
+2. Fügen Sie in **Image Compositor** die Einstellungen **Image Background**, **Threshold**, **X Offset** und **Y Offset** zum Formular hinzu. Ihre Namen werden blau und erhalten ein Link-Symbol, und die Einstellungen erscheinen am Ende des Formulars.
+
+3. Klicken Sie im Workflow-Panel auf **Edit** und dann auf **Form**. Jede Einstellung ist eine Karte:
+   * Ziehen Sie die Titelleiste einer Karte, um sie neu anzuordnen.
+   * Geben Sie unter **Field label** einen klareren Namen ein, etwa *Hintergrund* für Image Background.
+   * Klicken Sie auf **✕** (**Remove from form**), um Einstellungen zu entfernen, die Sie nicht benötigen, etwa VAE und Board.
+   * **Add form element** fügt eine **Heading**, **Text**, einen **Divider** oder einen Zeilen- oder Spalten-Container hinzu, um Einstellungen zu gruppieren.
+
+4. Klicken Sie auf **View**, um das Formular zu verwenden.
+
+</Steps>
+
+<Image src={formEdit} alt="Das Workflow-Panel im Edit-Modus, mit dem Tab Form, der die zum Formular hinzugefügten Einstellungen als Karten auflistet, und dem Node Inspector darunter." width={380} />
+
+In **View** funktioniert das Formular wie jedes Generierungs-Panel: Ändern Sie den Prompt oder den Hintergrund und drücken Sie **Invoke**. Das Formular ist Teil des Workflows; es wird also mit ihm gespeichert, mit ihm exportiert und allen angezeigt, die Ihren Workflow öffnen.
+
+<Image src={formView} alt="Das fertige Formular im View-Modus: Positive Prompt, Negative Prompt, Model, der Image Background mit einer Berglandschaft, Threshold, X Offset und Y Offset." width={380} />
+
+### 5. Speichern und teilen
+
+Verwenden Sie **Details** im Edit-Modus des Workflow-Panels, um dem Workflow einen Namen und eine Beschreibung zu geben, und klicken Sie dann im Header des Editors auf **Save to library…**, um ihn für andere Projekte in Ihrer Bibliothek aufzubewahren. Um ihn zu teilen, wählen Sie im Menü **⋯** die Option **Export** → **Export JSON**.
+
+## Mehr erfahren
+
+* [Workflow-Editor-Referenz](/users-guide/workflows/editor-reference/) – Nodes, Verbindungen, die Bibliothek, häufige Node-Muster und Tastenkürzel im Detail.
+* [Loop Nodes](/users-guide/workflows/loop-nodes/) – Schritte über Listen von Prompts, Bildern oder Werten wiederholen.
+* [Face Tools Nodes](/users-guide/workflows/face-tools/) – Gesichter in einem Workflow finden, maskieren und bearbeiten.
+* [Community-Nodes](/users-guide/workflows/community-nodes/) und der [Custom Node Manager](/users-guide/workflows/custom-node-manager/) – von der Community geschriebene Nodes hinzufügen.
+* [Migration von ComfyUI](/users-guide/workflows/comfyui-migration/) – wie vertraute ComfyUI-Nodes denen von InvokeAI entsprechen.

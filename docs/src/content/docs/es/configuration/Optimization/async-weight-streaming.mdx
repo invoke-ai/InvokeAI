@@ -1,0 +1,108 @@
+---
+title: Transmisión asíncrona de pesos
+description: Copia las capas de un modelo cargado parcialmente de la RAM a la GPU mientras se calculan las capas anteriores, con imágenes idénticas.
+lastUpdated: 2026-11-14
+sidebar:
+  order: 8
+---
+
+import BenchmarkChart from '@components/memory/BenchmarkChart.astro';
+import BenchmarkRow from '@components/memory/BenchmarkRow.astro';
+
+Cuando un modelo no cabe en la VRAM, el [modo de VRAM baja](/configuration/optimization/low-vram-mode/) mantiene parte de sus capas
+en la RAM y copia cada una de ellas a la GPU cada vez que un paso la necesita. De forma predeterminada, cada una de esas copias es bloqueante: la GPU
+termina el trabajo que tiene en cola, se copia la capa y luego continúa el cálculo. La GPU espera a cada copia, y la
+copia espera a la GPU.
+
+`async_weight_streaming` es un ajuste global que solapa ambas cosas. Las capas de la RAM se bloquean en memoria (page-locked), de modo que la GPU puede
+leerlas directamente, y cada copia se ejecuta en un stream aparte mientras la GPU sigue calculando las capas anteriores.
+Así, un paso tarda un tiempo más cercano al de un modelo cargado por completo.
+
+Solo cambia algo mientras un modelo está **cargado parcialmente**. La línea de registro de la carga de un modelo muestra cuánto de él está en
+la VRAM, por ejemplo `VRAM: 12000.00MB (50.0%)`; al 100% no se copia nada en cada paso, y el ajuste no tiene efecto.
+
+Las imágenes son **idénticas bit a bit** a las de la ruta predeterminada: los mismos pesos llegan a los mismos cálculos, solo que antes.
+
+Medido de principio a fin con la caché de VRAM limitada a 8 GB (`max_cache_vram_gb: 8`), de modo que el transformer solo se carga en parte,
+y una caché de RAM lo bastante grande para mantener el codificador de texto y el transformer entre imágenes (`max_cache_ram_gb: 40`, consulta
+[más abajo](#requirements)): 1024², 8 pasos, la mediana de las ejecuciones en caliente de pares intercalados, imágenes idénticas píxel a píxel. La
+mejora depende de cuánto del modelo se transmite, del enlace PCIe de la GPU y de la velocidad a la que el sistema copia desde la RAM
+normal; un modelo completamente en la VRAM no nota ningún cambio. En estas ejecuciones, el pico de VRAM del proceso con el ajuste se mantuvo a menos de 50 MB del pico
+sin él.
+
+<BenchmarkChart title="Tiempo por imagen en una RTX 4090 (PCIe 4.0 x16, Windows), BF16, transformer parcialmente en VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="ERNIE-Image Turbo, aproximadamente un 18% en VRAM" before={20.3} after={8.7} />
+  <BenchmarkRow label="Z-Image Turbo, aproximadamente un 24% en VRAM" before={15.1} after={6.7} />
+</BenchmarkChart>
+
+<BenchmarkChart title="Tiempo por imagen en una RTX PRO 6000 Blackwell (Linux), BF16, transformer parcialmente en VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="ERNIE-Image Turbo, aproximadamente un 31% en VRAM" before={6.05} after={3.71} />
+  <BenchmarkRow label="Z-Image Turbo, aproximadamente un 40% en VRAM" before={4.56} after={3.09} />
+</BenchmarkChart>
+
+<BenchmarkChart title="Tiempo por imagen en una RX 9060 XT (PCIe 4.0 x4, Windows, ROCm 10), transformer parcialmente en VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="Krea-2 Turbo, FP8 escalado, aproximadamente un 38% en VRAM" before={61.9} after={33.7} />
+</BenchmarkChart>
+
+## Requisitos
+
+- **Una GPU NVIDIA, o una GPU AMD con ROCm.** En Apple silicon y en la CPU, los modelos se cargan enteros, así que no hay nada que
+  transmitir. Las GPU Intel mantienen la copia bloqueante, y el registro lo indica una vez: `async_weight_streaming is enabled, but not used
+  on <device>: it needs an NVIDIA or AMD (ROCm) GPU.`
+- **`keep_ram_copy_of_weights: true`**, el valor predeterminado. Sin la copia en RAM, las capas de la RAM son nuevas asignaciones después
+  de cada descarga y no están bloqueadas en memoria, así que mantienen la copia bloqueante. El registro lo indica una vez.
+- **`enable_partial_loading: true`**, el valor predeterminado.
+- **Espacio en la caché de RAM para los modelos de una generación.** La primera vez que se bloquean las capas de un modelo cuesta tiempo
+  (consulta [Memoria](#memory)); después permanecen bloqueadas mientras el modelo está en la caché de RAM. Cuando la caché de RAM no puede contener,
+  por ejemplo, el codificador de texto y el transformer a la vez, Invoke los vuelve a cargar para cada imagen, y cada imagen vuelve a pagar
+  el primer bloqueo. En Linux, con una caché de RAM de 8 GB, ERNIE-Image Turbo tardó 9.4 segundos por imagen con el ajuste
+  en lugar de 8.5 sin él. El registro de inicio muestra el tamaño (`Calculated model RAM cache size`); sin
+  `max_cache_ram_gb`, es como máximo tu VRAM, o `max_cache_vram_gb` cuando está definido. Aumenta
+  [`max_cache_ram_gb`](/configuration/optimization/memory-options/) para que quepan los modelos que usas juntos. Cuando un modelo
+  con capas bloqueadas sale de la caché de RAM, el registro lo indica una vez.
+
+Las capas cuyos pesos usan un formato de tensor especial, como GGUF y SDNQ, mantienen la copia bloqueante, así que el ajuste no
+acelera esos modelos; solo mantiene libre la VRAM para sus pocas capas simples. Las capas de precisión completa, FP8 e int8 se
+transmiten.
+
+## Activarlo
+
+Configúralo en tu [`invokeai.yaml`](/configuration/invokeai-yaml/) y reinicia InvokeAI:
+
+```yaml
+async_weight_streaming: true
+```
+
+La primera capa que se transmite lo registra, una vez por GPU:
+
+```
+async_weight_streaming: weights in RAM stream to cuda:0 asynchronously.
+```
+
+## Memoria
+
+- **VRAM.** Las copias a las que la GPU todavía no ha llegado ocupan hasta unos 384MB de VRAM. Invoke mantiene libre esa cantidad para un
+  modelo que carga parcialmente con este ajuste activado (menos para un modelo con menos capas que transmitir), así que una parte algo menor
+  del modelo se queda en la VRAM. Un modelo que cabe en la VRAM se carga entero como antes. Cuando se libera el modelo, Invoke
+  devuelve esa memoria al driver; en un sistema con varias GPU esto espera mientras otra GPU está en mitad de una generación,
+  así que allí la memoria permanece reservada algo más de tiempo.
+  Los nodos que mantienen un segundo modelo dentro de un límite de VRAM (los expertos de Wan 2.2, la segunda rama de Ideogram 4) cuentan esa
+  memoria dentro del límite: lo que mueven a la RAM se transmite a partir de entonces, de modo que los pesos residentes se mantienen esa cantidad por debajo
+  del límite, también cuando el modelo se cargó parcialmente desde el principio. No se mantiene nada libre cuando el límite de RAM bloqueada (ver
+  más abajo) no deja nada que transmitir: en ese caso, el modelo mantiene la copia bloqueante hasta su siguiente carga.
+- **RAM.** El bloqueo en memoria no hace una segunda copia: la copia en RAM existente de las capas se bloquea en su sitio. Lo que sí cambia
+  es qué es esa memoria. Los pesos que todavía están mapeados desde su archivo (consulta Carga más abajo) son caché de páginas, que el
+  sistema puede recuperar; una vez bloqueados, el driver ha hecho una copia privada de las páginas. Esa copia sigue siendo privada después de
+  desbloquear la capa (entonces puede pasar al espacio de intercambio, pero ya no es caché de páginas recuperable) hasta que su modelo
+  sale de la caché de RAM. Una capa permanece bloqueada
+  mientras su modelo está en la caché de RAM, también mientras una carga posterior la mantiene en la VRAM y entre generaciones, así que los modelos
+  que se turnan en la VRAM bloquean sus capas solo una vez. La memoria bloqueada no se puede mover al archivo de paginación ni al espacio de intercambio, así que como
+  máximo se bloquea el 40% de tu RAM física. Cuando un modelo necesita más, Invoke desbloquea capas que ningún modelo en ejecución
+  esté transmitiendo en ese momento, empezando por las que llevan más tiempo sin usarse, y solo tantas como necesita; las capas que siguen sin caber
+  mantienen la copia bloqueante. Un modelo que se quita de la caché de RAM se desbloquea.
+- **Carga.** La mayoría de los modelos se leen de sus archivos de forma diferida. Bloquear una capa por primera vez la lee, y el driver
+  hace una copia privada de las páginas del archivo al bloquearlas: unos 0.3 segundos por GiB en Linux y 0.5 segundos por
+  GiB en Windows cuando el archivo ya está en la caché de archivos del sistema, hasta unos 2.5 segundos por GiB cuando se lee
+  desde un SSD NVMe. Solo la lectura es un coste que el primer paso pagaría de todos modos. Mientras tanto, los demás modelos siguen cargándose.
+  Volver a bloquear una capa después de que otro modelo la haya recuperado es mucho más barato: se midieron unos 0.03 segundos por GiB para
+  memoria que ya estaba en la RAM.

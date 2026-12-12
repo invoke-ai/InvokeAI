@@ -30,11 +30,11 @@ import {
   type ProjectPromptDraft,
   sanitizeBatchCount,
 } from '@features/generation/settings';
-import { getUpscaleValidationReasons, normalizeUpscaleWidgetValues, readsUpscalePrompt } from '@features/upscale';
-import { getVideoWidgetValidationReasons, normalizeVideoWidgetValues } from '@features/video';
+import { getUpscaleReadinessReasons, readsUpscalePrompt } from '@features/upscale';
+import { getVideoReadinessReasons, normalizeVideoWidgetValues } from '@features/video';
 import { getProjectGraphReadiness } from '@features/workflow/graph';
 import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
-import { localizeWorkflowReadinessReason } from '@features/workflow/utility';
+import { localizeWorkflowReadinessReason, type WorkflowFieldContext } from '@features/workflow/utility';
 import { areArraysEqual, createStableSelector } from '@platform/state/selectors';
 import {
   compileContributingLayers,
@@ -333,6 +333,7 @@ export const isResultDestinationAvailable = (destination: ResultDestination): bo
 
 export const resolveInvocationRoute = (
   project: Project,
+  workflowContext: WorkflowFieldContext,
   mode: InvocationMode = 'global',
   route: InvocationRoute = project.invocation,
   models?: readonly ModelConfig[],
@@ -343,6 +344,7 @@ export const resolveInvocationRoute = (
     workflowDocument
       ? { ...getInvocationRouteInput(project), projectGraph: workflowDocument }
       : getInvocationRouteInput(project),
+    workflowContext,
     mode,
     route,
     models,
@@ -351,6 +353,7 @@ export const resolveInvocationRoute = (
 
 export const resolveInvocationRouteInput = (
   input: InvocationRouteInput,
+  workflowContext: WorkflowFieldContext,
   mode: InvocationMode = 'global',
   route: InvocationRoute = input.invocation,
   models?: readonly ModelConfig[],
@@ -363,6 +366,7 @@ export const resolveInvocationRouteInput = (
   const projectGraphReadiness =
     sourceId === 'workflow'
       ? getProjectGraphReadiness(input.projectGraph, templates ?? getInvocationTemplatesSnapshot(), {
+          ...workflowContext,
           batchCount: sanitizeBatchCount(input.workflowValues.batchCount),
         })
       : null;
@@ -379,19 +383,11 @@ export const resolveInvocationRouteInput = (
   }
 
   if (sourceId === 'upscale') {
-    const values = normalizeUpscaleWidgetValues(input.upscaleValues);
-
-    validationReasons.push(
-      ...(values ? getUpscaleValidationReasons(values, models) : ['Upscale settings are incomplete.'])
-    );
+    validationReasons.push(...getUpscaleReadinessReasons(input.upscaleValues, models));
   }
 
   if (sourceId === 'video') {
-    const values = normalizeVideoWidgetValues(input.videoValues);
-
-    validationReasons.push(
-      ...(values ? getVideoWidgetValidationReasons(values, models) : ['Video settings are incomplete.'])
-    );
+    validationReasons.push(...getVideoReadinessReasons(input.videoValues, models));
   }
 
   if (sourceId === 'canvas') {

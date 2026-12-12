@@ -14,6 +14,7 @@ import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCo
 import {
   getDefaultNodeFieldFormSettings,
   getNodeFieldSettingsIssue,
+  getWorkflowFieldNumericBounds,
   hasNodeFieldFormSettings,
   serializeNodeFieldFormSettings,
 } from '@features/workflow/utility';
@@ -309,17 +310,15 @@ export const NodeFieldSettingsPopover = ({
     },
     [editGraph, element.data.settings, element.data.showShuffle, element.id, template]
   );
-  const templateBounds = useMemo(
-    () =>
-      template
-        ? {
-            max: formatBound(template.maximum ?? template.exclusiveMaximum),
-            min: formatBound(template.minimum ?? template.exclusiveMinimum),
-            step: formatBound(template.multipleOf),
-          }
-        : { max: '', min: '', step: '' },
-    [template]
-  );
+  const templateBounds = useMemo(() => {
+    if (!template) {
+      return { max: '', min: '', step: '' };
+    }
+
+    const { highest, lowest } = getWorkflowFieldNumericBounds(template);
+
+    return { max: formatBound(highest), min: formatBound(lowest), step: formatBound(template.multipleOf) };
+  }, [template]);
 
   if (!template || !hasNodeFieldFormSettings(template) || isSeedInputField(template)) {
     return null;

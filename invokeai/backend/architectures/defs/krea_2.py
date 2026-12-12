@@ -46,9 +46,10 @@ register(
         frozenset(
             {
                 # Krea-2 decodes with the Qwen-Image VAE, which is why its graph reuses
-                # `qwen_image_l2i`. The same file also appears registered as `anima`.
+                # `qwen_image_l2i`. The same file also appears registered as `anima` or `wan`.
                 VaeCompatibility(BaseModelType.QwenImage),
                 VaeCompatibility(BaseModelType.Anima),
+                VaeCompatibility(BaseModelType.Wan, latent_channels=16),
             }
         )
     ),

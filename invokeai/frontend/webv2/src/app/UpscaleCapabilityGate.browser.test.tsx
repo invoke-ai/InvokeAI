@@ -360,7 +360,7 @@ describe('Upscale without the served architecture table', () => {
     expect(storedValues()).toMatchObject({ mode: 'refine', model: null });
   });
 
-  it("picks no model until the table loads, then gives the one it picks that model's CFG", async () => {
+  it('holds Refine back until the table loads, then shows the model it resolves to without storing it', async () => {
     // A fresh widget: no model yet, the widget's CFG 2.
     store.commands.widgets.patchValues('upscale', { ...createDefaultUpscaleWidgetValues() });
     getArchitectureCapabilities.mockRejectedValueOnce(new Error('Fixture capability outage.'));
@@ -380,8 +380,6 @@ describe('Upscale without the served architecture table', () => {
     );
 
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('widgets.upscale.capabilitiesLoadFailed');
-    // Turbo picked now would keep CFG 2 for good: nothing re-applies a default to a selected model.
-    expect(storedValues()).toMatchObject({ cfgScale: 2, model: null });
 
     getArchitectureCapabilities.mockResolvedValueOnce(architectureCapabilitiesFixture);
     await settle(() =>
@@ -389,8 +387,8 @@ describe('Upscale without the served architecture table', () => {
     );
 
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    // Turbo is distilled for CFG 1, the default the backend serves for it.
-    expect(storedValues()).toMatchObject({ cfgScale: 1, model: { key: 'z-turbo' } });
+    // Storing the resolved models belongs to the app's sync runtime, which runs whether or not the panel renders.
+    expect(storedValues()).toMatchObject({ cfgScale: 2, model: null });
 
     await settle(() =>
       [...host.querySelectorAll('button')]
@@ -398,8 +396,14 @@ describe('Upscale without the served architecture table', () => {
         ?.click()
     );
 
+    // Turbo is distilled for CFG 1, the default the backend serves for it, shown once the table arrives.
+    const cfgSlider = [...host.querySelectorAll('[role="slider"]')].find(
+      (slider) =>
+        document.getElementById(slider.getAttribute('aria-labelledby') ?? '')?.textContent ===
+        'widgets.upscale.cfgScale'
+    );
+    expect(cfgSlider?.getAttribute('aria-valuenow')).toBe('1');
     // Every Z-Image scheduler starts where the blend left the latents.
-    expect(host.textContent).toContain('widgets.upscale.cfgScale');
     const scheduler = host.querySelector<HTMLInputElement>('input[aria-label="widgets.upscale.scheduler"]');
     expect(scheduler?.value).toBe('Euler');
 

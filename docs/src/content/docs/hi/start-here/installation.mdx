@@ -1,0 +1,84 @@
+---
+title: आसान इंस्टॉलेशन
+banner:
+  content: Looking for the v6 docs? Go to <a href="https://v6.invoke.ai/">v6.invoke.ai</a>
+lastUpdated: 2026-11-20
+---
+
+import { LinkCard, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
+import SystemRequirementsLink from '@components/SystemRequirmentsLink.astro'
+
+<SystemRequirementsLink />
+
+## Invoke Launcher
+
+Invoke launcher आपके Invoke इंस्टॉलेशन को इंस्टॉल, अपडेट और मैनेज करने के लिए आधिकारिक launcher है।
+
+### Launcher डाउनलोड और सेट अप करें
+
+Launcher आपके Invoke इंस्टॉल को मैनेज करता है। Launcher डाउनलोड और सेट अप करने के लिए इन निर्देशों का पालन करें।
+
+<Tabs syncKey="operatingSystem">
+  <TabItem label="Windows" icon="seti:windows">
+    <Steps>
+      1. [Windows के लिए डाउनलोड करें][Download for Windows]
+      2. Launcher को इंस्टॉल करने और शुरू करने के लिए `EXE` चलाएँ।
+      3. एक डेस्कटॉप शॉर्टकट बनाया जाएगा; आगे से Launcher चलाने के लिए इसी का उपयोग करें।
+      4. आप डाउनलोड की गई `EXE` फ़ाइल को डिलीट कर सकते हैं।
+    </Steps>
+  </TabItem>
+  <TabItem label="MacOS" icon="apple">
+    <Steps>
+      1. [MacOS के लिए डाउनलोड करें][Download for MacOS]
+      2. `DMG` खोलें और ऐप को `Applications` में खींचें।
+      3. `Applications` से launcher चलाएँ।
+      4. आप डाउनलोड की गई `DMG` फ़ाइल को डिलीट कर सकते हैं।
+    </Steps>
+  </TabItem>
+  <TabItem label="Linux" icon="linux">
+    <Steps>
+      1. [Linux के लिए डाउनलोड करें][Download for Linux]
+      2. आपको `AppImage` फ़ाइल की properties बदलकर उसे executable बनाना पड़ सकता है।
+      3. चाहें तो फ़ाइल को ऐसी जगह ले जाएँ जिसके लिए admin अधिकारों की ज़रूरत न हो, और उसके लिए एक डेस्कटॉप शॉर्टकट जोड़ें।
+      4. `AppImage` या अपने बनाए शॉर्टकट पर डबल-क्लिक करके Launcher चलाएँ।
+    </Steps>
+  </TabItem>
+</Tabs>
+
+### Invoke इंस्टॉल करें
+
+अगर आपने अभी तक नहीं चलाया है, तो अभी सेट अप किया गया Launcher चलाएँ। **Install** पर क्लिक करें और Invoke को इंस्टॉल (या अपडेट) करने के लिए निर्देशों का पालन करें।
+
+जब आप पहली बार Invoke खोलते हैं, तो **Set up Invoke** आपसे [administrator अकाउंट बनाने](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode) के लिए कहता है।
+
+अगर आपके पास पहले से कोई Invoke इंस्टॉलेशन है, तो आप उसे चुनकर launcher को उस इंस्टॉल को मैनेज करने दे सकते हैं। आप उस इंस्टॉलेशन को अपडेट या लॉन्च कर पाएँगे। किसी मौजूदा इंस्टॉलेशन में v7 इंस्टॉल करने से वह उसी जगह अपग्रेड हो जाता है, और उसके बाद पुराने वर्ज़न उसके डेटाबेस का उपयोग नहीं कर सकते: पहले [v7 में अपग्रेड करना](/start-here/upgrading/) पढ़ें। किसी pre-release को आज़माने के लिए, उसे इसके बजाय एक नए, खाली फ़ोल्डर में इंस्टॉल करें, जिससे आपका मौजूदा इंस्टॉलेशन जैसा है वैसा ही रहता है।
+
+### अपडेट करना
+
+Launcher खुद के _और_ Invoke के अपडेट की जाँच करेगा।
+
+जब Launcher को पता चलता है कि उसके अपने लिए कोई अपडेट उपलब्ध है, तो आपको एक छोटी popup विंडो दिखेगी। इसमें आगे क्लिक करते जाएँ और Launcher खुद को अपडेट कर लेगा।
+
+जब Launcher को Invoke के लिए कोई अपडेट मिलता है, तो आपको Launcher में एक छोटा हरा alert दिखेगा। उस पर क्लिक करें और Invoke को अपडेट करने के लिए निर्देशों का पालन करें।
+
+## वैकल्पिक Launchers
+
+:::caution
+  वैकल्पिक launchers से किए गए इंस्टॉलेशन Invoke द्वारा मैनेज नहीं किए जाते, इसलिए हम गारंटी नहीं दे सकते कि वे सही तरह से काम करेंगे। अगर आप ज़्यादा स्थिर अनुभव चाहते हैं, तो हम [आधिकारिक Invoke Launcher](#invoke-launcher) का उपयोग करने की सलाह देते हैं।
+:::
+
+<LinkCard
+  title="Stability Matrix"
+  description="अपने प्लेटफ़ॉर्म के लिए Stability Matrix का नवीनतम संस्करण डाउनलोड करें।"
+  href="https://github.com/LykosAI/StabilityMatrix"
+/>
+
+<LinkCard
+  title="LynxHub"
+  description="अपने प्लेटफ़ॉर्म के लिए LynxHub का नवीनतम संस्करण डाउनलोड करें।"
+  href="https://github.com/KindaBrazy/LynxHub"
+/>
+
+[Download for Windows]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition.Setup.latest.exe
+[Download for MacOS]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition-latest-arm64.dmg
+[Download for Linux]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition-latest.AppImage

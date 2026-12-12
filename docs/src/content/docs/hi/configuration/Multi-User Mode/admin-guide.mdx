@@ -1,0 +1,479 @@
+---
+title: Multi-User Administrator गाइड
+description: पहला administrator सेट करें, accounts manage करें, और साझा InvokeAI server को सुरक्षित रखें।
+lastUpdated: 2026-11-20
+sidebar:
+  order: 4
+---
+
+import { Steps, Tabs, TabItem, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Multi-user mode, InvokeAI के आगे एक sign-in लगाता है और एक साझा server पर हर व्यक्ति को उसका अपना account, projects, boards और workflows देता है। यह गाइड उस administrator के लिए है जो इसे सेट करता और चलाता है। बाकी सब क्या देखते हैं, इसके लिए [Multi-User Guide](/configuration/multi-user-mode/user-guide/) पढ़ें।
+
+## भूमिकाएँ
+
+दो भूमिकाएँ हैं। कितने भी accounts administrators हो सकते हैं।
+
+| | Administrator | User |
+| --- | --- | --- |
+| हर इंस्टॉल किए गए model से जनरेट करना | हाँ | हाँ |
+| Models और custom nodes इंस्टॉल और एडिट करने के लिए Launchpad के **Models** और **Nodes** पेज खोलना | हाँ | नहीं: ये पेज users से छिपे होते हैं |
+| Accounts manage करना (Launchpad **Users**) | हाँ | नहीं |
+| Server सेटिंग्स और maintenance (**Settings → Server**, database और gallery maintenance) | हाँ | नहीं |
+| Queue | हर item पूरा देखता है, किसी का भी cancel करता है, queue को pause और resume करता है | अपने items पूरे देखता है और दूसरे users के items विवरण छिपाकर; सिर्फ़ अपने cancel करता है |
+| Boards | हर user के boards खोलता और manage करता है | अपने, और दूसरों द्वारा उसके साथ साझा किए गए boards |
+| Library workflows | हर user के workflows देखता है | अपने और public workflows |
+
+भूमिकाएँ हर request पर database से पढ़ी जाती हैं, इसलिए किसी को promote या demote करना उसके अगले action पर लागू होता है। [बदलाव कब लागू होते हैं](#when-changes-take-effect) देखें।
+
+## Multi-user mode सेट करना
+
+Multi-user mode default रूप से चालू है। अगर आपका इंस्टॉल इस default से पहले का है, तो [Single-user mode से अपग्रेड करना](#upgrading-from-single-user-mode) देखें।
+
+<Steps>
+
+1. **Setup को निजी रखें।** InvokeAI बंद करें। मौजूदा इंस्टॉल पर, [इंस्टॉलेशन का backup लें](#backups)। कोई भी reverse proxy, tunnel या port forward जो दूसरों को InvokeAI तक पहुँच देता है, उसे disable करें। अपने इंस्टॉलेशन के लिए [सिर्फ़-local access](#verify-local-only-access) कॉन्फ़िगर करें। जो कोई भी सेटअप पेज तक पहुँच सकता है, वह पहला administrator बना सकता है, और उसी account को [single-user mode में बनाया गया काम](#earlier-work-from-single-user-mode) भी मिलता है।
+
+2. **Multi-user mode में शुरू करें।** `invokeai.yaml` में `multiuser: true` सेट करें या default इस्तेमाल करें। कोई भी `INVOKEAI_MULTIUSER=false` environment override हटाएँ। मज़बूत passwords अनिवार्य करने के लिए, `strict_password_checking: true` सेट करें। InvokeAI शुरू करें, नीचे बताए अनुसार listener जाँचें, फिर server पर `http://localhost:9090` खोलें। Remote server पर, उसके loopback address तक एक निजी SSH tunnel इस्तेमाल करें।
+
+3. **पहला administrator बनाएँ।** **Set up Invoke** पर, दर्ज करें:
+   - **Email**: sign-in नाम। इसे बाद में बदला नहीं जा सकता। यह email address जैसा दिखना चाहिए, हालाँकि `admin@localhost` भी काम करता है; इस पर कभी कुछ नहीं भेजा जाता।
+   - **Display name** (वैकल्पिक): email की जगह दूसरे users को दिखाया जाता है।
+   - **Password** और **Confirm password**।
+
+   **Create administrator account** चुनें, फिर sign in करें। अगर कोई administrator पहले से मौजूद है, तो उस account से sign in करें। अगर इंस्टॉलेशन में single-user mode का काम है, तो बटन के ऊपर एक **Your earlier work comes with you** notice बताता है कि आप जो account बनाते हैं, उसे वह काम मिलता है। [Single-user mode का पिछला काम](#earlier-work-from-single-user-mode) देखें।
+
+4. Launchpad के **Users** पेज से या `invoke-useradd` से **दूसरे users जोड़ें**। [Users manage करना](#manage-users) देखें।
+
+5. **ज़रूरत हो तो network access सक्षम करें।** Administrator sign-in की पुष्टि करने के बाद, [HTTPS](#https-and-internet-access) कॉन्फ़िगर करें और इच्छित network route सक्षम करें। उसी host पर reverse proxy के साथ, InvokeAI को loopback पर रखें। सीधे LAN connection के लिए, server के LAN address पर bind करें और रीस्टार्ट करें। अगर आप Docker का port mapping बदलते हैं, तो वही data volume फिर से इस्तेमाल करें जिसमें administrator account है।
+
+</Steps>
+
+:::caution[Network पर सादा HTTP]
+`http://192.168.1.20:9090` जैसे network address पर सादे-HTTP पेजों के लिए browsers clipboard और Web Locks बंद कर देते हैं, इसलिए copy बटन काम करना बंद कर देते हैं और खुले टैबों को अलग नहीं पहचाना जा सकता। [Known Bugs](/troubleshooting/known-bugs/#plain-http-access-another-tab-can-take-a-still-open-tabs-unsaved-changes) देखें। InvokeAI को [HTTPS](#https-and-internet-access) पर serve करें, या उसे server पर ही `localhost` पर खोलें।
+:::
+
+:::caution[Administrator का password संभालकर रखें]
+InvokeAI password recover नहीं कर सकता। अगर आप आखिरी administrator का password खो देते हैं, तो उसे command line से [`invoke-usermod`](#troubleshooting) से रीसेट करें।
+:::
+
+### सिर्फ़-local access जाँचें
+
+- **Native install.** `invokeai.yaml` में `host: 127.0.0.1` सेट करें। Server process का `INVOKEAI_HOST` environment variable प्राथमिकता लेता है, इसलिए अपने launcher या service environment में इसे unset करें या `127.0.0.1` पर सेट करें। शुरू करने के बाद, अपने port के लिए listening socket जाँचें। उदाहरण के लिए, Linux पर `ss -ltn 'sport = :9090'` चलाएँ, macOS पर `lsof -nP -iTCP:9090 -sTCP:LISTEN` चलाएँ, या Windows पर `Get-NetTCPConnection -LocalPort 9090 -State Listen` चलाएँ। Local address सिर्फ़ loopback होना चाहिए (`127.0.0.1` या `::1`)। Wildcard या LAN address network connections स्वीकार करता है।
+- **Docker.** Container के अंदर listener को `0.0.0.0` पर छोड़ दें। दी गई Compose फ़ाइल के साथ, `.env` में `HOST_INVOKEAI_IP=127.0.0.1` सेट करें। पुरानी Compose फ़ाइलों के लिए, port mapping को ही `127.0.0.1:9090:9090` पर सेट करें। `docker run` के साथ, `--publish 127.0.0.1:9090:9090` इस्तेमाल करें। अविश्वसनीय containers को उसी Docker network से दूर रखें। शुरू करने के बाद, host पर `docker port <container> 9090/tcp` चलाएँ और पुष्टि करें कि प्रकाशित address `127.0.0.1:9090` है। इन जाँचों में अपना configured port इस्तेमाल करें।
+
+### एक user का मोड
+
+Sign-in disable करने से पहले, बाहरी routes को अलग करें और sign-in चालू रहते हुए [सिर्फ़-local access जाँचें](#verify-local-only-access)। Single-user mode में हर visitor के पास पूरा administrator नियंत्रण होता है। Single-user mode सिर्फ़ आंतरिक `system` account का काम सूचीबद्ध करता है, इसलिए पहले हर उस account का काम जो आप वहाँ चाहते हैं, `invoke-usermod --email <your email> --return-to-single-user` से लौटाएँ ([काम को single-user mode में लौटाना](#return-work-to-single-user-mode) देखें)। फिर `invokeai.yaml` में `multiuser: false` सेट करें या container environment में `INVOKEAI_MULTIUSER=false` सेट करें। उसी network configuration के साथ रीस्टार्ट करें। जिन browsers में InvokeAI खुला था, उन्हें hard refresh की ज़रूरत हो सकती है।
+
+:::caution[Single-user mode deprecated है]
+Single-user mode को भविष्य के किसी release में हटा दिया जाएगा।
+:::
+
+### Single-user mode से अपग्रेड करना
+
+पुराने versions default रूप से single-user mode में चलते थे। बिना किसी `multiuser` सेटिंग के अपग्रेड करने पर अब sign-in चालू हो जाता है, localhost पर भी। **Set up Invoke** पर आप जो administrator बनाते हैं, उसे [single-user mode में बनाया गया काम](#earlier-work-from-single-user-mode) मिलता है। बाद में single-user mode पर वापस जाने के लिए, पहले [उसे लौटाएँ](#return-work-to-single-user-mode)। अगर आप बिना accounts के काम जारी रखना चाहते हैं, तो जाँचें कि प्रभावी सेटिंग स्पष्ट रूप से `multiuser: false` है और server को [सिर्फ़ local](#single-user-mode) रखें। पुराने versions `invokeai.yaml` को दोबारा लिखते समय उसमें से `multiuser: false` हटा देते थे, इसलिए फ़ाइल जाँचें, भले ही आपने इसे पहले सेट किया हो। मौजूदा version यह line रखता है।
+
+1. **बदलने से पहले, queued काम पूरा करें।** Jobs भेजना बंद करें और pending और running jobs को single-user mode में पूरा होने दें। बदलाव के बाद, queue jobs चलाता रहता है, administrator बनने से पहले भी, और वे `system` के रूप में चलते हैं। **Prompts from File** node चलने पर भेजने वाले account की जाँच करता है, और multi-user mode में `system` की कोई administrator भूमिका नहीं है, इसलिए ऐसे job में वह node विफल होता है। जो jobs administrator बनाए जाने तक शुरू नहीं हुए हैं, वे administrator के पास चले जाते हैं और उसी account के रूप में चलते हैं। अगर administrator बनाते समय कोई job अभी चल रहा है, तो कुछ भी नहीं जाता: account बन जाता है, काम `system` के पास रहता है, और job पूरा होने के बाद **Users** पेज उसे पेश करता है।
+2. **Accounts निजी तौर पर सेट करें।** Network access देने से पहले backup लेने, रीस्टार्ट करने और administrator बनाने के लिए [Multi-user mode सेट करना](#set-up-multi-user-mode) का पालन करें। बदलाव के दौरान खुले रहे किसी भी browser टैब को hard-refresh करें। API clients को [sign in करने और token भेजने](/configuration/multi-user-mode/api-guide/) के लिए अपडेट करें।
+3. **ज़रूरत हो तो दूसरे users को copies दें।** Projects, wildcards और private prompt templates एक ही account के होते हैं। किसी दूसरे user को copy देने के लिए, administrator के रूप में sign in करें, [project export करें](/users-guide/projects/introduction/#exporting-and-importing), [wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) या [templates](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates) export करें, और उस user के रूप में sign in रहते हुए उन्हें import करें।
+
+### अगर आप पहले ही अपग्रेड कर चुके हैं
+
+जिस इंस्टॉलेशन में पहले से कोई administrator है, उस पर single-user mode में बनाया गया काम आंतरिक `system` account के पास रहता है। ऐसा तब होता है जब administrator इस release से पहले, `invoke-useradd --admin` से, या `system` का कोई job चलते समय बनाया गया था: आपके projects, wildcards, private prompt templates और private fonts गायब होते हैं, और boards किसी दूसरे user के तहत दिखते हैं। कुछ भी delete नहीं हुआ। Administrator के रूप में sign in करें और **Launchpad → Users** खोलें। Account सूची के ऊपर, एक banner बताता है कि पिछला काम इंतज़ार कर रहा है। **Transfer to me** चुनें, जो कुछ जाएगा उसकी सूची जाँचें, और पुष्टि करें। काम पुष्टि करने वाले administrator के पास जाता है, इसलिए उस account से sign in करें जिसके पास इसे होना चाहिए। किसी administrator के sign in करने के बाद, जब तक transfer करने के लिए काम है, एक notification भी banner की ओर इशारा करता है, हर browser में हर account के लिए एक बार। Web interface के बिना, `invoke-usermod --email <administrator's email> --transfer-single-user-work` चलाएँ, जो उन्हीं नियमों से वही काम ले जाता है और प्रिंट करता है कि क्या गया। Legacy interface (`--web-legacy`) में कोई banner नहीं है, इसलिए वहाँ यह command या [single-user work endpoints](/configuration/multi-user-mode/api-guide/#single-user-work) इस्तेमाल करें।
+
+पहले चल रहे jobs को पूरा होने दें: जब `system` का कोई job चल रहा हो, **Transfer to me** कुछ नहीं ले जाता और job पूरा होने पर फिर से कोशिश करने को कहता है। चल रहा job `system` के रूप में पढ़ता और सहेजता है, और उसकी इमेज चले जाने पर विफल हो जाता।
+
+### Single-user mode का पिछला काम
+
+Single-user mode में बनाया गया काम आंतरिक `system` account का होता है, जो sign in नहीं कर सकता। जब **Set up Invoke** पर पहला administrator बनाया जाता है, तो वह काम उसी step में नए account के पास चला जाता है: अगर यह move विफल होता है, तो कोई administrator नहीं बनता और setup फिर से आज़माया जा सकता है। अगर उस समय `system` का कोई job चल रहा है, तो administrator बन जाता है और कुछ भी नहीं जाता। `invoke-useradd --admin` से बनाया गया administrator इसे सिर्फ़ `--transfer-single-user-work` के साथ पाता है। हर स्थिति में **Users** पेज और `invoke-usermod --transfer-single-user-work` बाद में यह काम पेश करते हैं। जिस इंस्टॉलेशन में पहले से कोई administrator है, उस पर administrator इसे **Users** पेज पर **Transfer to me** से अपने account में ले जाता है, जैसा [अगर आप पहले ही अपग्रेड कर चुके हैं](#if-you-have-already-upgraded) बताता है। Server log बताता है कि हर प्रकार के कितने items गए।
+
+**क्या जाता है:** projects और हर project का workspace, boards, इमेज और वीडियो, आपके अपने workflows, आपके बनाए prompt templates और system prompts, wildcards, private अपलोड किए गए fonts, और queue items: जो jobs शुरू नहीं हुए और पूरे हो चुके jobs। सहेजी गई interface सेटिंग्स setup पर नए administrator के पास जाती हैं, जिसकी अपनी कोई सेटिंग्स नहीं होतीं, तब भी जब कोई चल रहा job बाकी काम रोक देता है। वे `--transfer-single-user-work` के साथ भी जाती हैं, administrator की पहले से मौजूद हर सेटिंग रखते हुए, और `--return-to-single-user` के साथ वापस `system` के पास। **Transfer to me** उन्हें `system` के पास छोड़ देता है: कोई खुला टैब उन्हें दोबारा लिख देता है।
+
+**क्या `system` के पास रहता है:**
+
+- InvokeAI के साथ आने वाली और हर account को दिखने वाली सामग्री: default prompt templates, default workflows, default system prompts, और font डायरेक्टरी के fonts। Shared font अपलोड का कोई owner नहीं होता।
+- सहेजी गई interface सेटिंग्स, जब कोई मौजूदा administrator **Transfer to me** चुनता है। Administrator अपनी सेटिंग्स रखता है।
+- Managed files API से अपलोड की गई फ़ाइलें। हर फ़ाइल अपना owner disk पर दर्ज करती है, इसलिए गया हुआ workflow या job जो उसे इस्तेमाल करता है, उसे पढ़ नहीं सकता। कोई built-in node उन्हें इस्तेमाल नहीं करता।
+- ऐसा wildcard जिसका नाम administrator पहले से इस्तेमाल करता है, और ऐसा private font जिसकी फ़ाइल administrator के पास पहले से है। किसी भी copy को बदला नहीं जाता। Transfer के बाद, पुष्टि बताती है कि हर एक के कितने पीछे रह गए। किसी wildcard को लेने के लिए, अपने wildcard का नाम बदलें और फिर से **Transfer to me** चुनें। एक ही फ़ाइल वाला font पहले से आपका है।
+
+आप **Transfer to me** दोहरा सकते हैं: यह सिर्फ़ वही ले जाता है जो `system` को उसके बाद मिला।
+
+### काम को single-user mode में लौटाना
+
+Single-user mode आंतरिक `system` account के रूप में चलता है और सिर्फ़ उसका काम सूचीबद्ध करता है। `multiuser: false` के साथ वापस बदलने से पहले, हर उस account का काम लौटाएँ जिसे आप इस्तेमाल करते रहना चाहते हैं:
+
+1. उस account के queued और running jobs पूरे होने दें, या उन्हें cancel करें, और उसके browser टैब बंद करें। वरना कोई queued job `system` के रूप में चलेगा, जो शायद वह board न पढ़ सके जिसे किसी दूसरे account ने इस account के साथ share किया था।
+2. `invoke-usermod --email <your email> --return-to-single-user` चलाएँ। यह पुष्टि माँगता है, जब तक आप `--force` न दें, फिर प्रिंट करता है कि क्या गया।
+3. `multiuser: false` सेट करें और रीस्टार्ट करें, जैसा [एक user का मोड](#single-user-mode) बताता है।
+
+Transfer वाले ही नियम लागू होते हैं, उल्टी दिशा में: account के projects, boards, इमेज और वीडियो, अपने workflows, prompt templates, system prompts, wildcards, private fonts, सहेजी गई interface सेटिंग्स और queue items जाते हैं; जब तक उसके queued या running jobs हैं, कुछ नहीं जाता; और कोई wildcard नाम, private font फ़ाइल या interface सेटिंग key जो `system` के पास पहले से है, account के पास रहती है और रिपोर्ट की जाती है। Account खुद रखा जाता है, और दूसरे accounts का काम नहीं जाता। किसी भी account का काम लौटाया जा सकता है। इसे फिर से किसी administrator को देने के लिए, **Transfer to me** इस्तेमाल करें।
+
+### मौजूदा data का क्या होता है
+
+Modes बदलने से ownership बनी रहती है, सिवाय इसके कि पहले administrator को [single-user mode का काम मिलता है](#earlier-work-from-single-user-mode), और `--return-to-single-user` वापस बदलने के लिए [किसी account का काम लौटाता है](#return-work-to-single-user-mode)।
+
+| डेटा | Single-user → multi-user | Multi-user → single-user |
+| --- | --- | --- |
+| Boards, इमेज, वीडियो | पहले administrator के पास जाते हैं। दूसरे accounts उन boards पर media देख सकते हैं जिन्हें वे पढ़ सकते हैं | सभी single-user administrator को दिखते हैं |
+| Projects | पहले administrator के पास जाते हैं। दूसरों को copy देने के लिए, उसे export और import करें | सिर्फ़ `system` के स्वामित्व वाले projects सूचीबद्ध होते हैं: पहले किसी account के projects लौटाएँ |
+| Wildcards | पहले administrator के पास जाते हैं। हर account का अपना collection होता है | सिर्फ़ `system` के स्वामित्व वाला collection सूचीबद्ध होता है: पहले किसी account के wildcards लौटाएँ |
+| Private prompt templates | पहले administrator के पास जाते हैं | `system` के स्वामित्व वाले templates **Your templates** के तहत दिखते हैं: पहले किसी account के templates लौटाएँ |
+| Private अपलोड किए गए fonts | पहले administrator के पास जाते हैं | सिर्फ़ `system` के स्वामित्व वाले private अपलोड **My fonts** के तहत दिखते हैं: पहले किसी account के fonts लौटाएँ |
+| Library workflows | पहले administrator के पास जाते हैं और अपनी sharing बनाए रखते हैं। Users public workflows को **Shared with me** से खोल, duplicate या डाउनलोड कर सकते हैं | सभी दिखते हैं |
+| Accounts | मौजूदा accounts अपना काम बनाए रखते हैं | Multi-user mode पर अगली बार लौटने के लिए रखे जाते हैं |
+
+### v6 से अपग्रेड करना
+
+पहली बार v7 शुरू होने पर board sharing और projects को उसी जगह convert किया जाता है, और इससे आगे जो कुछ भी बदलना पड़ा उसके लिए एक warning log की जाती है:
+
+- **एक से ज़्यादा accounts के पास मौजूद project id।** Project ids अब सभी accounts में unique हैं। सबसे पुराना project अपना id रखता है; बाकी हर एक को नया id मिलता है, और log में account का id और नया project id होता है। Project का document, boards, media, queue items और account के खुले projects उसके साथ जाते हैं। उस project पर अभी भी खुला browser टैब उसे उसके पुराने id से जानता है, इसलिए उसके unsynced edits project-deleted conflict के रूप में वापस आते हैं: अगर आप उन्हें चाहते हैं तो पहले export करें, फिर Launchpad से project फिर से खोलें।
+- **ऐसे project में boards जो अब मौजूद नहीं है**, उदाहरण के लिए upgrade से पहले हटाए गए account के boards। वे project से बाहर चले जाते हैं, और log बताता है कि कितने।
+
+Board visibility general access बन जाती है: private boards **Restricted** बन जाते हैं, shared boards **Everyone can view**, और public boards **Everyone can contribute**, ताकि हर user उनमें media जोड़ सके और सिर्फ़ वही हटा सके जो उसने जोड़ा। पुरानी `shared_boards` table में सहेजे गए कोई भी per-person shares उन लोगों के लिए **Viewer** भूमिकाएँ बन जाते हैं, और boards उनके **Shared with me** के तहत दिखते हैं। Interface इन per-person भूमिकाओं को सूचीबद्ध नहीं कर सकता या हटा नहीं सकता; board की general access बदलने से भी वे नहीं हटतीं। Administrators को वे boards जिन्हें दूसरे users ने उनके लिए नहीं खोला है, Gallery में **Other users' boards** के तहत मिलते हैं, और वे उन्हें पहले की तरह उनके मेनुओं से manage कर सकते हैं, सिवाय इसके कि सिर्फ़ board का owner उसे Library और अपने projects के बीच move कर सकता है।
+
+## Users manage करना
+
+<Tabs>
+  <TabItem label="Web UI">
+
+Launchpad का **Users** पेज खोलें, या अपने account मेनू (Launchpad के sidebar के नीचे आपका नाम) में **Manage users** चुनें। किसी project के अंदर से, app मेनू में **Manage › Users** चुनें।
+
+| करना है | यह करें |
+| --- | --- |
+| User जोड़ना | **Add user**: email, वैकल्पिक display name, password, और **Administrator** switch। **Generate** एक random 16-character password भरता है; उसे eye icon से दिखाएँ और सुरक्षित रूप से आगे दें। |
+| नाम बदलना, password रीसेट करना, भूमिका बदलना | Pencil बटन। Email बदला नहीं जा सकता। Password रखने के लिए उसे खाली छोड़ें। |
+| कुछ भी हटाए बिना sign-in रोकना | User का **Active** switch बंद करें। Access बहाल करने के लिए इसे वापस चालू करें। |
+| User को डिलीट करना | Trash बटन। पहले [User को डिलीट करना](#deleting-a-user) पढ़ें। |
+| User की intermediate फ़ाइलें साफ़ करना | Brush बटन, जो उस user के लिए intermediates सेटिंग्स खोलता है। |
+
+आप अपनी भूमिका नहीं बदल सकते, खुद को deactivate नहीं कर सकते या खुद को डिलीट नहीं कर सकते। किसी दूसरे administrator से कहें।
+
+  </TabItem>
+  <TabItem label="कमांड लाइन">
+
+चार commands terminal से accounts manage करते हैं। इन्हें InvokeAI environment में चलाएँ: launcher से, `>` बटन से उसकी command line खोलें; terminal से, पहले अपने इंस्टॉल का virtual environment activate करें। ये server चल रहा हो या नहीं, दोनों स्थितियों में काम करते हैं।
+
+| Command | क्या करता है | उदाहरण |
+| --- | --- | --- |
+| `invoke-useradd` | User जोड़ता है। `--admin` उसे administrator बनाता है; साथ में `--transfer-single-user-work` होने पर, नए administrator को [single-user mode का काम](#earlier-work-from-single-user-mode) भी मिलता है | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
+| `invoke-usermod` | Display name, password या भूमिका बदलता है (`--admin`, `--no-admin`)। अकेले, `--transfer-single-user-work` किसी administrator को single-user mode का काम देता है, और `--return-to-single-user` [किसी account का काम](#return-work-to-single-user-mode) उसे लौटाता है | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
+| `invoke-userdel` | User को डिलीट करता है। जब तक आप `--force` न दें, पुष्टि माँगता है | `invoke-userdel --email ana@example.com` |
+| `invoke-userlist` | हर account सूचीबद्ध करता है। `--json` JSON print करता है | `invoke-userlist` |
+
+- **Prompts.** `invoke-useradd` हर चीज़ के लिए prompt करता है जब तक आप `--email` या `--password` न दें, और तब उसे दोनों चाहिए। `invoke-usermod` और `invoke-userdel` हर चीज़ के लिए prompt करते हैं जब तक आप `--email` न दें; इसके बिना, `--name` जैसे दूसरे options अनदेखे किए जाते हैं। `invoke-userlist` कभी prompt नहीं करता।
+- यहाँ सेट किए गए passwords में हमेशा कम से कम 8 characters होने चाहिए, जिनमें एक uppercase letter, एक lowercase letter और एक digit हो, `strict_password_checking` चाहे जो कहे।
+- Commands email नहीं बदल सकते या account deactivate नहीं कर सकते। Deactivation के लिए web UI इस्तेमाल करें।
+- अगर `invoke-useradd --transfer-single-user-work` काम transfer नहीं कर पाता, उदाहरण के लिए जब single-user mode का कोई job चल रहा हो, तो भी यह account बनाता है, यह बताता है, और error के साथ बाहर निकलता है। काम बाद में `invoke-usermod --transfer-single-user-work` से या **Users** पेज से transfer करें।
+- Interactive `invoke-useradd` पूछता है कि क्या नए administrator को single-user mode का काम मिलना चाहिए।
+- हर command `--root <path>` लेता है। इसके बिना root `$INVOKEAI_ROOT` है, फिर सक्रिय virtual environment का parent फ़ोल्डर, फिर `~/invokeai`।
+
+<details>
+<summary>`--help` का output</summary>
+
+```text
+usage: invoke-useradd [-h] [--root ROOT] [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+                      [--transfer-single-user-work]
+
+Add a user to the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --email EMAIL, -e EMAIL
+                        User email address
+  --password PASSWORD, -p PASSWORD
+                        User password
+  --name NAME, -n NAME  User display name (optional)
+  --admin, -a           Make user an administrator
+  --transfer-single-user-work
+                        With --admin: also give the new administrator the work made in single-user mode
+
+If no arguments are provided, the script will run in interactive mode.
+```
+
+```text
+usage: invoke-usermod [-h] [--root ROOT] [--email EMAIL] [--name NAME] [--password PASSWORD]
+                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user]
+                      [--force]
+
+Modify a user in the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --email EMAIL, -e EMAIL
+                        User email address
+  --name NAME, -n NAME  New display name
+  --password PASSWORD, -p PASSWORD
+                        New password
+  --admin, -a           Grant administrator privileges
+  --no-admin            Remove administrator privileges
+  --transfer-single-user-work
+                        Give this administrator the work made in single-user mode (as Transfer to me on the
+                        Users page)
+  --return-to-single-user
+                        Move this account's work to single-user mode; run it before setting multiuser: false
+  --force, -f           With --return-to-single-user: do not ask first
+
+If no arguments are provided, the script will run in interactive mode.
+```
+
+```text
+usage: invoke-userdel [-h] [--root ROOT] [--email EMAIL] [--force]
+
+Delete a user from the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --email EMAIL, -e EMAIL
+                        User email address
+  --force, -f           Delete without confirmation prompt
+
+If no arguments are provided, the script will run in interactive mode.
+```
+
+```text
+usage: invoke-userlist [-h] [--root ROOT] [--json]
+
+List users from the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --json                Output users in JSON format instead of table
+
+Examples:
+  invoke-userlist
+  invoke-userlist --json
+```
+
+</details>
+
+  </TabItem>
+</Tabs>
+
+दो accounts हर जगह सुरक्षित हैं: आप **आखिरी सक्रिय administrator** को delete, deactivate या demote नहीं कर सकते (पहले किसी और को promote करें), और आप आंतरिक `system` account को delete, deactivate, promote नहीं कर सकते या उसके लिए password सेट नहीं कर सकते, जो single-user mode में बनाई गई चीज़ों का owner तब तक है जब तक कोई administrator [उन्हें पा नहीं लेता](#earlier-work-from-single-user-mode), और bundled templates, workflows और system prompts रखता है।
+
+### User को डिलीट करना
+
+:::danger[User को डिलीट करना स्थायी है]
+**हटाया जाता है:** account, उसके projects, उसके board shares, wildcards, private fonts और सहेजी गई interface सेटिंग्स।
+
+**रखा जाता है, बिना owner के:** user के boards (उनके projects से बाहर किए गए), इमेज, वीडियो, Library workflows, queue items और style presets। Boards अपनी general access बनाए रखते हैं, इसलिए सबके लिए खुला board खुला ही रहता है; बाकी media सिर्फ़ administrators को दिखता है। फ़ाइलें `outputs/` में रहती हैं।
+
+किसी का काम रखने के लिए, उन्हें डिलीट करने से पहले उसे move या share करें। उसे हटाने के लिए, पहले उसे Gallery से डिलीट करें। सिर्फ़ access रोकने के लिए, इसकी जगह account को deactivate करें।
+:::
+
+जब कोई छोड़कर जाता है, तो पहले उसका account deactivate करें, दूसरों को जिस चीज़ की ज़रूरत है वह सौंप दें, और उसे बाद में डिलीट करें, या कभी नहीं: deactivate किया गया account सब कुछ रखता है और sign in नहीं कर सकता।
+
+पीछे छूटी इमेज की समीक्षा Gallery से की जा सकती है और उन्हें वहीं से डिलीट किया जा सकता है। जो इमेज फ़ाइलें और records अब मेल नहीं खाते, उन्हें साफ़ करने के लिए [Gallery maintenance](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance) देखें।
+
+## साझा queue
+
+हर user के jobs एक ही queue में जाते हैं। Default `generation_devices: auto` के साथ, InvokeAI एक साथ प्रति GPU एक job चलाता है; एक GPU वाली मशीन एक समय में एक job चलाती है। [Multi-GPU Generation](/configuration/invokeai-yaml/#multi-gpu-generation) देखें।
+
+`session_queue_mode` तय करता है कि अगला कौन-सा pending job शुरू हो:
+
+| Mode | क्रम |
+| --- | --- |
+| `round_robin` (default) | हर user को बारी-बारी से मौका मिलता है। अगला job उस user का होता है जिसकी पिछली बारी को सबसे ज़्यादा समय हो चुका है। Priority हर user के अपने jobs का क्रम तय करती है लेकिन कभी किसी दूसरे user की बारी नहीं लाँघती, इसलिए एक बड़ा batch बाकी सबको नहीं रोक सकता। |
+| `FIFO` | सबसे ऊँची priority पहले, फिर सबसे पुराना। अगले user के jobs शुरू होने से पहले एक बड़ा batch अंत तक चलता है। |
+
+```yaml
+session_queue_mode: FIFO # or round_robin
+```
+
+Users के बीच बारी सिर्फ़ multi-user mode में लागू होती है। Single-user mode में jobs भेजे जाने के क्रम में चलते हैं; multi-GPU मशीन पर `round_robin` किसी खाली GPU को ऐसा job चुनने देता है जिसके models उसने पहले से लोड किए हैं, और `FIFO` इसे बंद कर देता है।
+
+Administrator के रूप में, queue सबके jobs पूरे दिखाती है, और हर item का विवरण उस user का नाम बताता है जिसने उसे queue किया। आप किसी के भी jobs cancel या clear कर सकते हैं और queue को pause या resume कर सकते हैं। User के अनुसार कोई filter नहीं है।
+
+**Settings → Server** के तहत, administrators **Generation devices** और **Queue history** सीमा भी चुन सकते हैं (startup पर रखे जाने वाले पूरे हुए items; खाली छोड़ने पर सब रखे जाते हैं, `0` पर कोई नहीं)। दोनों restart के बाद लागू होते हैं।
+
+## सुरक्षा
+
+| विषय | संक्षेप में |
+| --- | --- |
+| [Passwords](#passwords) | मज़बूत passwords अनिवार्य करने के लिए `strict_password_checking` चालू करें। |
+| [Sessions](#sessions) | Sign-in आखिरी बदलाव के 24 घंटे बाद तक, या एक हफ़्ते तक चलता है। Password बदलने से account के दूसरे sessions खत्म हो जाते हैं। |
+| [Signing key](#signing-key) | Database की copy वाला कोई भी व्यक्ति किसी भी user के रूप में sign in कर सकता है। Backups को सुरक्षित रखें। |
+| [Model downloads](#model-downloads) | Server private-network addresses से डाउनलोड करने से इनकार करता है। |
+| [Node filesystem access](#node-filesystem-access) | फ़ाइलें पढ़ने या लिखने वाले nodes आपकी तय की गई डायरेक्टरियों के अंदर रहते हैं। **Prompts from File** सिर्फ़ administrators के लिए है। |
+| [HTTPS और internet access](#https-and-internet-access) | `localhost` से आगे HTTPS इस्तेमाल करें। InvokeAI को internet पर खोलने की जगह VPN को प्राथमिकता दें। |
+
+### पासवर्ड
+
+कम से कम 8 characters, जिनमें एक uppercase letter, एक lowercase letter और एक digit हो, अनिवार्य करने के लिए `strict_password_checking: true` सेट करें। यह default रूप से बंद है: तब कोई भी गैर-खाली password स्वीकार किया जाता है, और सेटअप, user और account forms उसकी मज़बूती weak, moderate या strong के रूप में दिखाते हैं। Command-line tools को हमेशा मज़बूत रूप चाहिए। Passwords bcrypt hashes के रूप में सहेजे जाते हैं। Users अपना password **Account settings** के तहत बदलते हैं, जो मौजूदा password माँगता है।
+
+### सेशन
+
+Sign-in user के आखिरी बदलाव से 24 घंटे तक चलता है, या **Keep me signed in for a week** के साथ 7 दिन। Session browser में रखा गया एक signed token (JWT) है। कुछ बदलने वाला हर action इसे renew करता है; सिर्फ़ browse करने से नहीं।
+
+Sign out करने से token उस browser से हट जाता है, लेकिन server उसे revoke नहीं करता: किसी account के हर session को खत्म करने के लिए, उसका password बदलें। हर request database में account की जाँच करती है, इसलिए नीचे के बदलाव token के expire होने का इंतज़ार किए बिना लागू होते हैं।
+
+#### बदलाव कब लागू होते हैं
+
+| घटना | असर | कब |
+| --- | --- | --- |
+| Promote या demote | Administrator access मिलता या खोता है। User signed in रहता है | अगली request |
+| Deactivate या delete | Requests अस्वीकार की जाती हैं और खुले connections बंद किए जाते हैं। Running jobs cancel होते हैं: वे अगले step या node पर रुकते हैं, और pending jobs queue के आगे पहुँचने पर हटा दिए जाते हैं। पूरा हुआ काम रहता है | तुरंत |
+| Password बदलना या रीसेट करना | उस account का हर दूसरा session signed out होता है, चुराए गए token सहित। बदलाव करने वाला session signed in रहता है | तुरंत |
+| Sign out | सिर्फ़ उस browser से token हटाता है | तुरंत |
+| Signing key rotate करना | सभी signed out होते हैं | Restart पर |
+
+`invoke-usermod` या `invoke-userdel` से किए गए बदलाव नई requests पर तुरंत लागू होते हैं, लेकिन पहले से खुले connections, और पहले से चल रहे jobs, लगभग हर 30 सेकंड में दोबारा जाँचे जाते हैं, इसलिए उन्हें रोकने में लगभग एक मिनट तक लग सकता है।
+
+<details>
+<summary>Revocation की सीमाएँ</summary>
+
+- Revocation यह server लागू करता है। Revoke किया गया token expire होने तक cryptographically वैध रहता है, इसलिए जो कोई भी चीज़ इस server से पूछे बिना InvokeAI tokens स्वीकार करती है, वह फिर भी उसे मानेगी।
+- Job रोकने से वह undo नहीं होता: पहले से दिया गया media और पहले से लिखे गए outputs रहते हैं।
+- अगर periodic check लगातार तीन जाँचों तक database नहीं पढ़ पाती, तो खुले connections administrator privileges और दूसरे users के events खो देते हैं, जब तक वह फिर से पढ़ न सके। जिस administrator के admin-only updates database की समस्या के दौरान रुक जाते हैं, वह यही देख रहा है, उसके account में कोई बदलाव नहीं। Deactivate या डिलीट किए गए account का connection बंद होने से पहले फिर भी एक सफल read का इंतज़ार करता है, हालाँकि उसकी हर request पहले से अस्वीकार की जाती है।
+
+</details>
+
+### हस्ताक्षर की key
+
+Tokens database में सहेजी गई एक random key से signed होते हैं, `app_settings` table की `jwt_secret` row में, इसलिए database की copy वाला कोई भी व्यक्ति किसी भी user के रूप में sign in कर सकता है। Database backups को passwords की तरह सुरक्षित रखें।
+
+Key rotate करने के लिए, जिससे सभी signed out हो जाते हैं:
+
+<Steps>
+
+1. InvokeAI बंद करें।
+
+2. एक key जनरेट करें: `python -c "import secrets; print(secrets.token_hex(32))"` या `openssl rand -hex 32`।
+
+3. Key भरकर, इसे इस SQL से सहेजें। `key` के आसपास backticks MySQL और MariaDB में ज़रूरी हैं, जहाँ `KEY` एक reserved word है; SQLite भी इन्हें स्वीकार करता है।
+
+   ```sql
+   UPDATE app_settings SET value = '<new-key>' WHERE `key` = 'jwt_secret';
+   ```
+
+   SQLite के लिए, इसे `sqlite3 <root>/databases/invokeai.db` में चलाएँ। [MySQL या MariaDB database](/configuration/external-database/) के लिए, इसे server के client में चलाएँ।
+
+4. InvokeAI शुरू करें। सभी फिर से sign in करते हैं।
+
+</Steps>
+
+### Model डाउनलोड
+
+Server loopback, link-local और private-network addresses से डाउनलोड करने से इनकार करता है, ताकि कोई model URL उन services तक न पहुँच सके जिन्हें सिर्फ़ server देख सकता है। यह server द्वारा आपके लिए किए गए हर डाउनलोड पर लागू होता है, मुख्य रूप से URL से model इंस्टॉल पर। Redirects हर hop पर जाँचे जाते हैं, इसलिए कोई public URL server को किसी private address पर नहीं भेज सकता।
+
+- **Local mirror:** private addresses की अनुमति देने के लिए `allow_private_download_urls: true` सेट करें।
+- **Proxy:** डाउनलोड `HTTP_PROXY`, `HTTPS_PROXY` और `ALL_PROXY` को अनदेखा करते हैं। `download_proxy` को ऐसे proxy पर सेट करें जो खुद private addresses को block करता हो, क्योंकि InvokeAI उन addresses की जाँच नहीं कर सकता जिन्हें proxy resolve करता है। सिर्फ़ proxy चलाने के लिए `allow_private_download_urls` चालू न करें; दोनों सेटिंग्स स्वतंत्र हैं।
+- `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` और `.netrc` अब भी माने जाते हैं।
+
+### Nodes का filesystem access
+
+फ़ाइलें पढ़ने या लिखने वाले workflow nodes आपकी तय की गई डायरेक्टरियों तक सीमित रहते हैं, single-user और multi-user
+दोनों mode में।
+
+**Prompts from File** node prompt फ़ाइलों की डायरेक्टरी से prompt lists पढ़ता है: `prompt_files_dir`, default रूप से
+`<root>/prompt_files`। इसका `file_path` input उस डायरेक्टरी के सापेक्ष है, और absolute paths, `..` traversal और
+डायरेक्टरी से बाहर इशारा करने वाले symlinks अस्वीकार किए जाते हैं। `<root>/prompt_files/lists/fantasy.txt` पर एक prompt list रखें और
+node उसे `lists/fantasy.txt` के रूप में संबोधित करता है।
+
+Multi-user mode में यह node **administrators तक सीमित** भी है, क्योंकि हर account prompt फ़ाइलों की
+डायरेक्टरी साझा करता है: उससे पढ़ने वाला non-admin दूसरे users की prompt lists पढ़ रहा होगा। बिना विशेषाधिकार वाले users को
+इसकी जगह wildcards इस्तेमाल करने चाहिए, जो हर account के लिए अलग सहेजे जाते हैं और prompt पैनल से import किए जा सकते हैं।
+
+Node को पूरी तरह बंद करने के लिए, उसे `invokeai.yaml` में deny करें:
+
+```yaml
+deny_nodes:
+  - prompt_from_file
+```
+
+**Save Image (Gallery + File Export)** node इन्हीं शर्तों पर outputs डायरेक्टरी तक सीमित है। इसके filename
+prefix और suffix में path separators या `..` नहीं हो सकते, इसलिए वे export की गई फ़ाइल को चुनी गई
+डायरेक्टरी से बाहर नहीं ले जा सकते।
+
+### HTTPS और internet access
+
+Sign-in passwords और tokens भेजता है, इसलिए जब भी लोग InvokeAI तक किसी network address पर पहुँचते हैं, उसे HTTPS पर serve करें। Network address पर सादे-HTTP पेजों के लिए browsers clipboard और Web Locks भी बंद कर देते हैं; [Known Bugs](/troubleshooting/known-bugs/) देखें। दो तरीके:
+
+- **Built in:** `invokeai.yaml` में `ssl_certfile` और `ssl_keyfile` सेट करें।
+- **Reverse proxy** जैसे nginx, Caddy या Traefik। `/invoke` जैसे path के तहत serve करने के लिए, [configuration reference](/configuration/invokeai-yaml/) में `base_url` और `forwarded_allow_ips` देखें।
+
+एक न्यूनतम nginx site। Proxy को WebSocket upgrades आगे भेजने चाहिए, जो queue के live updates ले जाते हैं:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name invoke.example.com;
+    ssl_certificate     /path/to/cert.pem;
+    ssl_certificate_key /path/to/key.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:9090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+Proxy उसी मशीन पर होने पर, InvokeAI का default `host: 127.0.0.1` रखें ताकि वह सिर्फ़ proxy के ज़रिए पहुँचने योग्य हो।
+
+:::danger[InvokeAI को internet पर खोलना]
+InvokeAI का कोई security audit नहीं हुआ है और इसमें कोई login rate limiting या lockout नहीं है। VPN को प्राथमिकता दें। अगर आपको इसे खोलना ही है, तो आप ऐसा अपने जोखिम पर करते हैं: इसे HTTPS पर serve करें, access को विश्वसनीय networks और addresses तक सीमित करें, और proxy पर `POST /api/v1/auth/login` को rate-limit करें। Router और firewall सेटअप इस गाइड के दायरे से बाहर है।
+:::
+
+## बैकअप
+
+InvokeAI बंद करें और तब तक बंद रखें जब तक database और फ़ाइलें दोनों का backup न हो जाए। इससे account और project records उन फ़ाइलों के साथ तालमेल में रहते हैं जिनका वे reference देते हैं।
+
+1. पूरा InvokeAI root और उसके बाहर की कोई भी configured storage या configuration फ़ाइलें कॉपी करें। इमेज और वीडियो फ़ाइलें (`outputs_dir`), private fonts सहित अपलोड किए गए fonts (`fonts_storage_dir`), prompt-template preview इमेज (`style_presets_dir`) और workflow thumbnails (`workflow_thumbnails_dir`) शामिल करें। ऐसे मूल models रखें जिन्हें आप फिर से डाउनलोड नहीं कर सकते।
+2. **सक्रिय database** का backup लें, जिसमें accounts, signing key, projects और दूसरे records होते हैं।
+   - **SQLite.** सभी writers बंद करके पूरी `db_dir` (default रूप से root के तहत `databases/`) कॉपी करें। कोई भी `invokeai.db-wal` और `invokeai.db-shm` फ़ाइलें `invokeai.db` के बगल में रखें। हाल के commits अभी भी write-ahead log में हो सकते हैं। पूरे root की copy default location को पहले से कवर करती है।
+   - **MySQL या MariaDB.** `db_url` द्वारा बताए गए database का एक consistent dump लें, उदाहरण के लिए उसकी InnoDB tables के लिए `mysqldump --single-transaction` या `mariadb-dump --single-transaction` से। Dump पूरा होने तक schema बदलाव रोके रखें। आपको root copy के साथ यह dump चाहिए। InvokeAI server database का कोई automatic backup नहीं बनाता।
+
+SQLite database update से पहले, InvokeAI `db_dir` में `invokeai_backup_<YYYYMMDD>-<HHMMSS>.db` सहेजता है। किसी upgrade को वापस लेने के लिए, upgrade से पहले का snapshot चुनने और restore करने के लिए [Restore a backup](/start-here/upgrading/#restore-a-backup) का पालन करें। Gallery maintenance अपने SQLite snapshots `db_dir/backup/` में सहेजता है। उन snapshots में सिर्फ़ database records होते हैं।
+
+**Manual backup** restore करने के लिए, InvokeAI बंद करें और restore के दौरान सभी writers बंद रखें। SQLite के लिए, पहले destination की `invokeai.db` और कोई भी `invokeai.db-wal` और `invokeai.db-shm` फ़ाइलें एक साथ किसी अलग डायरेक्टरी में move करें। उसी backup से root और बाहरी फ़ाइलें restore करें, उसकी `invokeai.db` और साथ की कोई भी `-wal` और `-shm` फ़ाइलें एक साथ configured `db_dir` में रखते हुए। MySQL या MariaDB के लिए, root और बाहरी फ़ाइलें restore करें और database server के tools से मेल खाता dump लोड करें। Network access बहाल करने से पहले [निजी तौर पर रीस्टार्ट करें और सक्रिय database और administrator की पुष्टि करें](/start-here/upgrading/#first-start-after-switching-databases)।
+
+## समस्या निवारण
+
+| लक्षण | समाधान |
+| --- | --- |
+| "Incorrect email or password" | `invoke-userlist` से address जाँचें, फिर **Users** से या `invoke-usermod --email <email> --password <new>` से password रीसेट करें। |
+| "User account is disabled" | **Users** में user का **Active** switch वापस चालू करें। |
+| इकलौते administrator का password खो गया | `invoke-usermod --email <admin-email> --password <new>`। यह server बंद या चालू, दोनों स्थितियों में काम करता है। |
+| "Cannot remove the last administrator" | पहले किसी दूसरे account को promote करें। |
+| "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` bundled content और single-user mode की उस हर चीज़ का owner है जो अभी transfer नहीं हुई। इसे जैसा है वैसा ही छोड़ दें। उसका काम अपने account में ले जाने के लिए, [Single-user mode का पिछला काम](#earlier-work-from-single-user-mode) देखें। |
+| **Set up Invoke** फिर से दिखता है | Server को अपने database में कोई सक्रिय administrator नहीं मिला। जाँचें कि वह पहले जैसा ही root और database इस्तेमाल करता है (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`)। |
+| दूसरे computers connect नहीं कर पाते | Administrator sign-in की local रूप से पुष्टि करें, फिर अपने इच्छित network route के लिए listener, port mapping या proxy जाँचें। [Multi-user mode सेट करना](#set-up-multi-user-mode) देखें। Docker Compose सेटअप अपडेट करने के बाद, [Run the Container](/configuration/docker/#run-the-container) देखें। |
+| "Database is locked" | InvokeAI पहले से write-ahead logging इस्तेमाल करता है और lock के लिए 5 सेकंड इंतज़ार करता है। कोई दूसरा program database को पकड़े हुए है: एक खुला `sqlite3` shell, कोई backup या sync tool। Linux पर इसे `fuser databases/invokeai.db` से ढूँढें। Database को local disk पर रखें: network फ़ाइल systems पर write-ahead logging शायद काम न करे। |
+| Startup पर database update विफल होता है | Error देखने के लिए `invokeai.yaml` में `log_level: debug` सेट करें और फिर से शुरू करें। SQLite के साथ, database का पहले backup लिया गया था और हर migration विफल होने पर roll back होता है; backup restore करने के लिए [Upgrading](/start-here/upgrading/) देखें। MySQL या MariaDB के साथ कोई automatic backup नहीं है, और विफल migration के बदलाव roll back नहीं होते: यह अगली बार शुरू होने पर शुरुआत से फिर चलता है। अगर यह विफल होता रहे, तो अपना backup restore करें। |
+| बड़ी library पर धीमा | Administrator **Settings → Data & workspace** के तहत **Compact database** चला सकता है। इसमें काफ़ी समय लग सकता है और चलने के दौरान यह database गतिविधि को रोक देता है। |
+
+## सपोर्टेड नहीं
+
+| Feature | स्थिति |
+| --- | --- |
+| Single sign-on (OAuth, OpenID Connect, LDAP) | InvokeAI के सिर्फ़ अपने accounts हैं। |
+| Per-user model access | हर user हर इंस्टॉल किया गया model इस्तेमाल कर सकता है। |
+| Audit log | कोई नहीं। Queue दर्ज करती है कि हर job किसने queue किया, और **Users** हर account का आखिरी sign-in दिखाता है। |
+| Login rate limiting, lockout, password expiry | कोई नहीं। Reverse proxy पर rate limiting जोड़ें। |
+
+## और
+
+<CardGrid>
+  <LinkCard title="Multi-User गाइड" href="/configuration/multi-user-mode/user-guide/" description="हर user के लिए sign in करना, boards और workflows साझा करना, और queue।" />
+  <LinkCard title="Multi-User API गाइड" href="/configuration/multi-user-mode/api-guide/" description="Multi-user server के सामने scripts और integrations को authenticate करना।" />
+</CardGrid>
+
+[Discord](https://discord.gg/ZmtBAhwWhy) पर पूछें या [GitHub](https://github.com/invoke-ai/InvokeAI/issues) पर समस्याएँ report करें।

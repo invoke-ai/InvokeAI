@@ -1,0 +1,132 @@
+---
+title: Qwen-Image-2.1
+description: Bilder mit Qwen-Image-2.1 und seiner 8-Schritt-Turbo-Variante generieren, aus den Diffusers-Ordnern, einem GGUF- oder einem int8-Transformer, einschließlich transparenter Ausgabe (RGBA).
+lastUpdated: 2026-11-16
+sidebar:
+  order: 9
+---
+## Qwen-Image-2.1
+
+Qwen-Image-2.1 ist ein 7B-Text-zu-Bild-Modell des Qwen-Teams mit starker Textdarstellung. Es ist ein anderes Modell als [Qwen Image](/users-guide/models/local-models/qwen-image/) (2512 und Edit 2511), kein Update, das Sie einfach austauschen können: Es kodiert Prompts mit dem Modell **Qwen3-VL 8B**, demselben Encoder, den [Ideogram 4](/users-guide/models/local-models/ideogram4/) verwendet, und dekodiert mit einem eigenen 64-Kanal-VAE, das Bilder mit transparentem Hintergrund erzeugen kann.
+
+Zwei Varianten stehen zur Verfügung, und die Variante wird bei der Installation erkannt:
+
+- **Qwen-Image-2.1** — das Basismodell. Standardmäßig 40 Schritte.
+- **Qwen-Image-2.1 Turbo** — destilliert für 8 Schritte nach einem eigenen festen Zeitplan.
+
+Text-zu-Bild, Bild-zu-Bild, Inpainting und Outpainting auf dem Canvas werden unterstützt, ebenso [LoRAs](#loras) und Bearbeitungen anhand von [Referenzbildern](#reference-images). Regional Guidance wird noch nicht unterstützt.
+
+### Lizenz
+
+Qwen-Image-2.1 wird unter der **Qwen Research License** veröffentlicht, die nur die Nutzung für Forschung und Evaluierung erlaubt. Für kommerzielle Nutzung ist eine separate Lizenz vom Tongyi Lab von Alibaba erforderlich. Dieselbe Lizenz gilt für die Repacks der Gewichte von Comfy-Org und aus der Community.
+
+Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell kommerziell nutzen.
+
+### Qwen-Image-2.1 installieren
+
+Die Diffusers-Starter-Modelle installieren die vollständigen Ordner, die den Transformer, das VAE und den Qwen3-VL-8B-Encoder enthalten:
+
+- [`Qwen/Qwen-Image-2.1`](https://huggingface.co/Qwen/Qwen-Image-2.1) — das Basismodell, ~31 GB.
+- [`Qwen/Qwen-Image-2.1-Turbo`](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) — die Turbo-Variante, ~30 GB.
+
+Sie können auch eine der beiden Repo-IDs in das Feld HuggingFace / URL des Model Managers einfügen.
+
+#### GGUF und Einzeldateien
+
+Ein GGUF- oder Einzeldatei-Transformer enthält nur den Transformer. Wählen Sie die beiden anderen Teile im Abschnitt **Components** neben dem Modell aus; solange nicht beide gesetzt sind, zeigt Ihnen die Schaltfläche Invoke, welcher fehlt:
+
+- **VAE** — das Qwen-Image-2.1-VAE, aus [`vae/qwen_image_2.1_vae_bf16.safetensors`](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) von Comfy-Org oder aus dem Ordner `vae` eines Diffusers-Downloads. Die VAEs von Qwen Image, Wan und FLUX passen nicht und werden nicht angeboten.
+- **Qwen3-VL Encoder** — der Qwen3-VL-**8B**-Encoder, zum Beispiel das Starter-Modell **Qwen3-VL 8B Encoder**, das auch Ideogram 4 verwendet. Der von Krea-2 verwendete 4B-Encoder funktioniert nicht und wird nicht angeboten. Ein llama.cpp-GGUF des 8B-Encoders funktioniert ebenfalls und liest Referenzbilder, wenn Sie zusätzlich seine `mmproj`-Datei als **Vision Tower** auswählen (ein Modell vom Typ „Qwen3 VL Vision Tower“, siehe [Referenzbilder](#reference-images)); siehe [Qwen3-VL-GGUF-Encoder](/users-guide/models/local-models/krea-2/#qwen3-vl-gguf-encoders).
+
+Das Starter-Modell **Qwen-Image-2.1 (Q4_K_M GGUF)** aus [`unsloth/Qwen-Image-2.1-GGUF`](https://huggingface.co/unsloth/Qwen-Image-2.1-GGUF) installiert das VAE und den 8B-Encoder mit, insgesamt ~15 GB. Andere Quantisierungsstufen aus diesem Repository werden genauso geladen.
+
+Die Starter-Modelle **Qwen-Image-2.1 (int8)** und **Qwen-Image-2.1 Turbo (int8)**, die `int8_convrot`-Builds von Comfy-Org (je ~7,3 GB), installieren dasselbe VAE und denselben 8B-Encoder. Ihre int8-Schichten bleiben auf jeder unterstützten GPU int8, und [int8 Compute](/configuration/optimization/int8-compute/) kann sie auf NVIDIA-int8-Tensor-Cores ausführen.
+
+Einzeldatei-Transformer in bf16, skaliertem fp8 oder `int8_convrot` (ComfyUI-Repacks) werden ebenfalls geladen, ebenso torchao-FP8-Dateien mit einer Skalierung pro Ausgabezeile, etwa die FP8-Builds von unsloth. nvfp4-Dateien, andere torchao-Layouts (fp8 pro Tensor oder blockweise sowie INT8-Builds wie die von unsloth) und andere int8-Dateien ohne die `int8_convrot`-Markierung von ComfyUI werden bei der Installation abgelehnt. GGUF-Dateien mit int8-Schichten (`Q8_CR` von ComfyUI-GGUF) werden ebenfalls abgelehnt.
+
+Die Turbo-Variante wird am Dateinamen erkannt: Eine Einzeldatei oder ein GGUF, deren Name `turbo` enthält, wird als Turbo installiert, alles andere als Basismodell. Wurde eine Datei als falsche Variante erkannt, bearbeiten Sie das Modell im Model Manager und ändern Sie seine **Variant**. Die Standardeinstellungen wurden bei der Installation gewählt, stellen Sie daher auch **Steps** unter **Default Settings** ein: 8 für Turbo, 40 für das Basismodell.
+
+### Speicher und Geschwindigkeit
+
+Gemessen auf einer RTX 4090 bei 1024×1024:
+
+| Transformer | Belegt | Zeit pro Bild |
+|---|---|---|
+| bf16 (Diffusers) | 13,9 GB während des Denoisings | 0,62 s pro Schritt, etwa 25 s für 40 Schritte |
+| GGUF Q4_K_M | 4,0 GB | etwa 40 s für 40 Schritte |
+| int8 (`int8_convrot`) | 7,3 GB | etwa 37 s für 40 Schritte |
+
+Der Text-Encoder läuft zuerst und wird aus der GPU entladen, wenn der Transformer den Platz benötigt. Bei 2048×2048 benötigt der bf16-Transformer 15,5 GB und 3,7 s pro Schritt.
+
+Das Dekodieren und Kodieren von Bildern erfordert keine Einstellungen: Invoke dekodiert ein Bild in einem Stück, wenn es auf die Karte passt, andernfalls in Kacheln, und entscheidet das vor dem Start. Für eine bf16-Dekodierung gilt standardmäßig:
+
+- **8-GiB-Karten** dekodieren bis etwa 704×704 bis 800×800 (AMD) oder 928×928 (NVIDIA) in einem Stück, größere Bilder in 512-Pixel-Kacheln.
+- **Karten mit 10 bis 11 GiB** dekodieren 1024×1024 auf NVIDIA in einem Stück (bis 1056×1056 bis 1088×1088) und auf AMD bis 768×768 bis 960×960, größere Bilder in 512-Pixel-Kacheln.
+- **Karten mit 12 bis 16 GiB** dekodieren 1024×1024 auf NVIDIA in einem Stück, auf AMD ab 16 GiB; unter Windows mit dem nativen Allocator sind 20 GiB nötig.
+- **Karten mit 20 bis 24 GiB** dekodieren bis 1120×1120 bis 1664×1664 in einem Stück, größere Bilder in 768- oder 1024-Pixel-Kacheln.
+- **Karten mit 32 GiB und mehr** dekodieren mindestens 1280×1280 in einem Stück, größere Bilder in 768- oder 1024-Pixel-Kacheln.
+
+Zwei Werte entscheiden darüber. Der **Spitzenwert** ist der meiste Speicher, den eine Dekodierung gleichzeitig nutzt, gemessen auf echten Karten: Eine 1024×1024-Dekodierung erreicht ihren Spitzenwert bei 8,38 GiB auf einer RTX 4090, 11,81 GiB auf einer Radeon PRO W7900 unter Linux und 10,49 GiB auf einer RX 9060 XT unter Windows. Der **reservierte** Speicher ist das, was Invoke vor dem Start dafür freimacht, indem andere Modelle von der Karte verschoben werden: etwas mehr als der Spitzenwert, 8,80, 12,86 und 11,28 GiB für diese drei, und bis etwa zum 1,5-Fachen des Spitzenwerts bei manchen gekachelten Dekodierungen. Ein Bild wird gekachelt, wenn sein erwarteter Spitzenwert 90 % des Kartenspeichers überschreiten würde (bei AMD-Karten unter Windows des Speichers, den Windows Invoke gewährt: 15,09 GiB auf der 16-GiB-RX 9060 XT), und die Kacheln sind die größten, deren Reservierung in die Hälfte der Karte passt, oder 512-Pixel-Kacheln, wo keine passt (AMD-Karten mit 8 GiB unter Linux oder bis 10 GiB unter Windows mit dem nativen Allocator):
+
+| Kartenspeicher | NVIDIA | AMD, Linux | AMD, Windows | AMD, Windows, nativer Allocator |
+|---|---|---|---|---|
+| 8 GiB | 928 px, 512er-Kacheln | 768 px, 512er-Kacheln | 800 px, 512er-Kacheln | 704 px, 512er-Kacheln |
+| 10 GiB | 1056 px, 512er-Kacheln | 864 px, 512er-Kacheln | 896 px, 512er-Kacheln | 768 px, 512er-Kacheln |
+| 11 GiB | 1088 px, 512er-Kacheln | 928 px, 512er-Kacheln | 960 px, 512er-Kacheln | 832 px, 512er-Kacheln |
+| 12 GiB | 1152 px, 768er-Kacheln | 960 px, 512er-Kacheln | 992 px, 512er-Kacheln | 864 px, 512er-Kacheln |
+| 16 GiB | 1344 px, 768er-Kacheln | 1120 px, 512er-Kacheln | 1152 px, 768er-Kacheln | 992 px, 512er-Kacheln |
+| 20 GiB | 1504 px, 1024er-Kacheln | 1216 px, 768er-Kacheln | 1248 px, 768er-Kacheln | 1120 px, 768er-Kacheln |
+| 24 GiB | 1664 px, 1024er-Kacheln | 1248 px, 768er-Kacheln | 1376 px, 768er-Kacheln | 1216 px, 768er-Kacheln |
+| 32 GiB | 1920 px, 1024er-Kacheln | 1440 px, 768er-Kacheln | 1600 px, 1024er-Kacheln | 1280 px, 768er-Kacheln |
+| 48 GiB | 2368 px, 1024er-Kacheln | 1760 px, 1024er-Kacheln | 1952 px, 1024er-Kacheln | 1568 px, 1024er-Kacheln |
+
+Jede Zelle nennt das größte quadratische Bild im 32-Pixel-Raster, das in einem Stück dekodiert wird, und die Kachelgröße für größere Bilder. Andere Formate richten sich nach ihrer Pixelzahl. Die Windows-Spalten setzen voraus, dass Windows Invoke so viel gewährt wie auf der RX 9060 XT ohne andere Last auf der Karte, etwa 15 GiB von 16 GiB; nutzen andere Programme die Karte, gewährt es weniger, und größere Bilder werden gekachelt. Unter Windows betreibt Invoke AMD-Karten mit den Expandable Segments von PyTorch; die Einstellung `pytorch_cuda_alloc_conf: "expandable_segments:False"` (siehe [Einstellungen](/configuration/optimization/low-vram-mode/#settings)) wählt den nativen Allocator, der für dieselbe Dekodierung mehr Speicher benötigt (14,06 GiB Spitzenwert bei 1024×1024).
+
+Mit `precision: float32` reserviert eine 1024×1024-Dekodierung 16,2 GiB auf NVIDIA bis 19,8 GiB auf AMD, und die Kacheln sind kleiner; auf einer 8-GiB-AMD-Karte unter Linux reserviert eine 512-Pixel-float32-Kachel 6,84 GiB, was zusammen mit den 1,26 GiB Gewichten des VAE mehr ist, als die Karte fasst. Das Kodieren eines Bildes für Bild-zu-Bild, Inpainting oder Outpainting wird genauso gekachelt; auf AMD braucht es deutlich weniger als eine Dekodierung (3,8 bis 4,9 GiB reserviert bei 1024×1024 in bf16). Gemessen bei 2048×2048 kamen 1024-Pixel-Kacheln nahe an eine ungekachelte Dekodierung heran (47,7 dB PSNR), während 256-Pixel-Kacheln sichtbare Nähte hinterließen (35,6 dB). Siehe auch [Gekacheltes VAE-Dekodieren und -Kodieren](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode).
+
+Bekannte Grenzen:
+
+- Mit dem nativen Allocator steigen die Kosten pro Pixel einer AMD-Dekodierung bei etwa 1,6 Megapixeln sprunghaft an, zwischen 1248×1248 und 1280×1280. Unter Windows sind bf16-Dekodierungen mit dem nativen Allocator nur bis 1088×1088 gemessen: Bis zum Sprung, bei etwa 1256×1256, wird die gemessene Linie extrapoliert, und darüber werden sie mit einem konservativen Wert veranschlagt, sodass manche, die passen würden, gekachelt werden.
+- NVIDIA-Karten sind nur für eine ungekachelte 1024×1024-bf16-Dekodierung und drei gekachelte 2048×2048-bf16-Dekodierungen gemessen. Für größere Bilder, die in einem Stück dekodiert werden, erfolgen Entscheidung und Reservierung anhand einer nicht gemessenen Linie, und Kodierungen sowie float32 sind überhaupt nicht gemessen.
+- Nahe der Kachelungsschwelle kann ein ungekacheltes Bild mehr reservieren, als die Karte fasst: Auf einer 48-GiB-W7900 erreicht eine 1664×1664-float32-Dekodierung voraussichtlich einen Spitzenwert von 41,8 GiB, reserviert aber 49,9 GiB. Das VAE läuft dann teilweise aus dem Systemspeicher, und Invoke warnt, dass sein Speicherbudget knapp ist.
+- Gekachelte Operationen auf AMD sind unter Linux bis 5120×5120 (Dekodierungen) und 4096×4096 (Kodierungen) gemessen, unter Windows bis 6144×6144 (bf16-Dekodierungen), 5120×5120 (bf16-Kodierungen), 6144×6144, 2048×2048 und 3072×3072 (float32-Dekodierungen in 512-, 768- und 1024-Pixel-Kacheln) und 4096×4096 (float32-Kodierungen). Größere Bilder können einen höheren Spitzenwert erreichen, als Invoke für sie reserviert, ab etwa 4200×4200 bei manchen Kodierungen und 5500×5500 bei manchen Dekodierungen. Kacheln über 1024 Pixel, die nur ein Workflow einstellen kann, sind nirgends gemessen: Was Invoke für sie reserviert, ist extrapoliert, und auf AMD reserviert eine Kodierung in solchen Kacheln weniger als frühere Versionen (4096×4096 in 2048-Pixel-bf16-Kacheln: 16 bis 22 GiB gegenüber zuvor 31,85 GiB). Was dann passiert, hängt vom System ab. Windows lagert den Überschuss in den gemeinsam genutzten Systemspeicher aus: Die Operation läuft langsam, schlägt aber nicht fehl. Unter Linux kann ROCm den Überschuss in den Systemspeicher auslagern (auf unserer W7900 war das so) oder mit Out of Memory fehlschlagen, besonders wenn andere Modelle auf der Karte liegen.
+- Qwen-Image-2.1 wiederholt keine Dekodierung oder Kodierung, der der Speicher ausgeht. Falls das passiert, verwenden Sie einen Workflow und schalten Sie **Tiled** mit einer kleineren **Tile Size** am Node *Latents to Image - Qwen-Image-2.1* oder *Image to Latents - Qwen-Image-2.1* ein.
+
+### Referenzbilder
+
+Mit einem Qwen-Image-2.1-Modell fügen Sie im Abschnitt Guidance über **Add reference image** bis zu vier Bilder hinzu (siehe [Referenzbilder hinzufügen](/users-guide/image-generation/generate-panel/#adding-reference-images)) und sagen im Prompt, was mit ihnen geschehen soll, zum Beispiel *put the jacket from the first image on the person in the second* oder *the same cat, as a watercolor*. Das Modell liest jede Referenz zweimal: Sein Qwen3-VL-Encoder betrachtet sie zusammen mit dem Prompt, und der Transformer sieht sie als saubere Latents neben dem Bild, das er generiert.
+
+- **Der Encoder braucht einen Vision Tower.** Der Qwen3-VL-Vision-Tower liest die Bilder. Der eigene Encoder des Diffusers-Modells hat einen, ebenso ein Nicht-GGUF-Qwen3-VL-8B-Encoder wie das Starter-Modell **Qwen3-VL 8B Encoder**, sodass ein Einzeldatei-, int8- oder GGUF-Transformer Referenzbilder anbietet, sobald dieser Encoder unter **Components** ausgewählt ist. Ein GGUF-Qwen3-VL-Encoder hat keinen eigenen: llama.cpp hält den Tower in einer separaten Datei `mmproj-*.gguf` (aus `Qwen/Qwen3-VL-8B-Instruct-GGUF`, `mmproj-Qwen3VL-8B-Instruct-F16.gguf`, etwa 1,1 GB). Installieren Sie diese Datei als Modell, wo sie als **Qwen3 VL Vision Tower** erscheint (das Starter-Modell **Qwen3-VL 8B Vision Tower** installiert sie), und wählen Sie sie unter **Components** neben dem GGUF-Encoder als **Vision Tower** aus. Ohne sie zeigt Generate an, warum der Abschnitt nicht verfügbar ist, und bei einem Diffusers-Modell verweigern die Referenzen die Ausführung, solange ein GGUF-**Qwen3-VL Encoder** ausgewählt ist. Nur der 8B-Tower passt zum 8B-Encoder, und der Tower läuft auf dem Gerät des Encoders; ist der Encoder im Model Manager auf CPU Only gestellt, stellen Sie daher auch den Tower auf CPU Only. Neben jedem anderen Encoder, der seinen eigenen Tower mitbringt, wird das Feld abgelehnt. Stellt sich heraus, dass eine Encoder-Datei keinen Vision Tower enthält, bricht der Lauf mit einer entsprechenden Meldung ab.
+- **Größe.** Jede Referenz wird unabhängig von ihrer Größe mit etwa einem Megapixel in ihrem eigenen Seitenverhältnis gelesen. Das generierte Bild erhält die im Panel eingestellte Größe; **Use size** im Menü einer Referenz übernimmt deren Größe.
+- **Transparenz.** Der Encoder sieht eine transparente Referenz vor Weiß, so wie das Modell trainiert wurde; ihre Latents behalten die Transparenz.
+- **Höchstens vier.** Ein Graph oder eine API-Anfrage mit mehr als vier Referenzen wird mit einem Fehler abgelehnt.
+- **Speicher.** Der Vision Tower des Encoders, etwa 1,1 GB, wird nur für Generierungen mit Referenzen geladen und kommt zum Encoder hinzu, während dieser sie liest; reine Prompts laden ihn nie, und der Encoder selbst wird beim Wechsel zwischen Bearbeitungen und reinen Prompts nicht erneut geladen. Jede Referenz fügt dem Anfang der Sequenz etwa 4.100 Token hinzu, die das Modell während der gesamten Generierung behält: etwa 2 GB pro Referenz, doppelt so viel mit **CFG** über 1. Wo das mehr als die Hälfte der GPU beanspruchen würde, verarbeitet Invoke die Referenzen in jedem Schritt neu, statt sie zu behalten; das braucht weniger Speicher, dauert aber merklich länger. Das Lesen der Referenzen erfordert außerdem Encoder-Speicher, der mit ihrer Anzahl schnell wächst: etwa 7 GB zusätzlich zu den Gewichten bei vier, sodass auf einer 24-GB-Karte ein Teil des Encoders dann aus dem Systemspeicher läuft.
+- **Eine Bearbeitung reproduzieren.** Das Behalten und das Neuverarbeiten der Referenzen liefern mit demselben Seed leicht unterschiedliche Bilder, und welches Verfahren läuft, hängt vom Speicher der GPU ab. Die Metadaten des Bildes halten fest, welches lief, als `qwen_image_2_1_prefix_kv_cache`: `true`, wenn die Referenzen behalten wurden, `false`, wenn sie neu verarbeitet wurden. Generierungen ohne Referenzen halten es ebenfalls fest.
+
+### Transparente Bilder
+
+Das Qwen-Image-2.1-VAE dekodiert zusammen mit den Farben einen Alphakanal, sodass ein Prompt wie *a sticker of a red fox on a transparent background* ein freigestelltes Bild erzeugt. Ein Bild wird nur dann mit Transparenz gespeichert, wenn es welche hat: wenn mehr als 0,1 % seiner Pixel merklich transparent sind. Deckende Bilder werden als normales RGB gespeichert, sodass die schwachen Kanten, die gekacheltes Dekodieren im Alphakanal hinterlässt, ein deckendes Bild nie transparent machen.
+
+Bild-zu-Bild, Inpainting und Outpainting lesen die Farben des Eingabebildes und behandeln es als vollständig deckend, unabhängig vom Inhalt seines Alphakanals.
+
+### LoRAs
+
+Qwen-Image-2.1-LoRAs werden wie alle anderen installiert und erscheinen im Generate-Panel unter **Concepts**. Dateien aus ComfyUI (Schlüssel beginnen mit `diffusion_model.`), aus diffusers/PEFT-Trainern (`transformer.`) und aus Trainern im Kohya-Stil (`lora_unet_`) werden alle geladen. Die Builds von ComfyUI verschmelzen die beiden MLP-Eingangsprojektionen jedes Blocks zu einer `gate_up`-Schicht; Invoke teilt eine LoRA darauf auf, damit sie zum diffusers-Modell passt.
+
+- LoRAs für [Qwen Image](/users-guide/models/local-models/qwen-image/) (2512, Edit 2511) passen nicht zu Qwen-Image-2.1 und werden dafür nicht angeboten, ebenso wenig umgekehrt dessen LoRAs für jene.
+- Sie funktionieren mit jedem Format, DoRA-Schichten eingeschlossen. Bei GGUF-, int8- und fp8-Transformern läuft die LoRA neben den gepackten Gewichten, statt in sie eingeschmolzen zu werden. Vollständige Gewichtsdifferenzen an den Attention- und Text-Normen, wie sie die Turbo-LoRA von ComfyUI enthält, werden in jedem Format eingeschmolzen.
+- Eine auf dem Basismodell trainierte LoRA lässt sich auch auf Turbo anwenden; wie gut sie bei den 8 Schritten von Turbo hält, hängt von der LoRA ab.
+- Low-Rank- (`lora_A`/`lora_B` oder `lora_down`/`lora_up`), DoRA-, LoKR- und LoHA-LoRAs werden erkannt, ebenso vollständige Gewichtsdifferenzen (`diff`). Auf dem verschmolzenen `gate_up` von ComfyUI funktionieren nur Low-Rank-, PEFT-DoRA- und vollständige Schichten: Eine LoKR-, LoHA- oder LyCORIS-DoRA-Schicht vermischt dort die beiden Hälften, in die Invoke sie aufteilt.
+- Eine LoRA wird nur dann als Qwen-Image-2.1-LoRA erkannt, wenn sie vollständig anwendbar ist: Jede Schicht, auf die sie zielt, existiert in Qwen-Image-2.1, ist vollständig, hat die Form des Qwen-Image-2.1-Gewichts, das sie ändert, und lässt sich bei `gate_up` aufteilen. Eine Datei mit einem nicht anwendbaren Teil wird als unbekanntes Modell installiert und erscheint nicht unter **Concepts**.
+- Eine FLUX.2-Klein-9B-LoRA, die ausschließlich die Bild-Attention der Double-Blocks betrifft, hat dieselben Schichtnamen und Formen wie eine Qwen-Image-2.1-LoRA und wird als solche installiert. Eine, die zusätzlich `proj_out` oder `norm_out.linear` betrifft, wird an deren Formen unterschieden und nicht als Qwen-Image-2.1-LoRA erkannt.
+
+### Generierungseinstellungen
+
+- **Steps** — 40 für das Basismodell und 8 für Turbo. Der Zeitplan von Turbo ist auf 8 Schritte abgestimmt; andere Schrittzahlen werden über dieselbe Kurve verteilt und funktionieren, destilliert wurde es aber für 8.
+- **CFG** — standardmäßig 1, wodurch pro Schritt ein Prompt ausgeführt wird. Über 1 wird der Negative Prompt verwendet, und jeder Schritt dauert etwa doppelt so lange.
+- Es gibt keine Scheduler-Einstellung: Beide Varianten verwenden ihren eigenen Zeitplan.
+- **Denoising strength** (Bild-zu-Bild, Inpainting) — beim Basismodell verändert eine Stärke das Bild etwa so stark wie bei Qwen-Image oder Z-Image. Der 8-Schritt-Zeitplan von Turbo verbringt die meisten Schritte bei hohem Rauschen, daher legt eine Stärke dort das Anfangsrauschniveau direkt fest (0.5 beginnt bei Rauschniveau 0,5): Derselbe Wert verändert das Bild bei Turbo weniger als beim Basismodell.
+
+:::note[Bildgröße und der Rauschzeitplan]
+Das Basismodell legt umso mehr Schritte auf hohes Rauschen, je größer das Bild ist, bis zur Fläche von etwa 1448×1448 (2,1 Megapixel). Größere Bilder behalten diesen Zeitplan bei. Ohne diese Grenze würde ein Bild-zu-Bild-Durchgang mit Stärke 0.5 bei einem 2048×2048-Bild mit 77 % Rauschen beginnen und bei einem 4096×4096-Bild mit 95 %, also fast reinem Rauschen, sodass er das Bild ersetzen würde, statt es zu verfeinern; mit ihr beginnen beide bei 70 %. Text-zu-Bild oberhalb dieser Größe verwendet ebenfalls den festgehaltenen Zeitplan und weicht dort daher von `QwenImage21Pipeline` von diffusers ab, und Bilder des Basismodells, die mit einer früheren Invoke-Version in diesen Größen erstellt wurden, lassen sich mit demselben Seed nicht exakt reproduzieren. Der feste Zeitplan von Turbo hängt nicht von der Bildgröße ab.
+:::

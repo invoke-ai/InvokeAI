@@ -565,6 +565,7 @@ export const applyVideoRecallMetadata = async ({
           negativePrompt: result.values.negativePrompt,
           negativePromptEnabled: result.values.negativePromptEnabled,
           positivePrompt: result.values.positivePrompt,
+          ...(kind === 'remix' ? { seedMode: result.values.seedMode } : {}),
         },
         projectId
       );

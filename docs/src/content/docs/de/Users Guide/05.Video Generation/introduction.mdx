@@ -1,0 +1,286 @@
+---
+title: Kurze Videos generieren und bearbeiten
+description: Generieren Sie kurze Videos — mit Audio bei MiniMax H3 und LTX-2 — im Panel Video. Behandelt die Bedienelemente des Panels, die Modellfamilien Wan 2.2, MiniMax H3 und LTX-2, Audio-zu-Video und Video-zu-Audio sowie das Erstellen längerer Videos.
+lastUpdated: 2026-11-02
+sidebar:
+   order: 0
+---
+
+import { Image } from 'astro:assets';
+import videoOverview from '../assets/video-panel-overview.png';
+import videoStartEnd from '../assets/video-panel-start-end-images.png';
+import videoRender from '../assets/video-panel-model-section.png';
+import { LinkCard, CardGrid, Steps } from '@astrojs/starlight/components';
+
+InvokeAI generiert kurze MP4-Clips aus einem Text-Prompt, einem oder zwei Bildern, einem vorhandenen Video, einer Tonspur — oder Kombinationen davon — mit drei lokalen Modellfamilien:
+
+* **[Wan 2.2](../wan-22)** — die Wan-AI-Familie von Alibaba: drei Transformer-Varianten für Text-zu-Video, Bild-zu-Video, Interpolation vom ersten zum letzten Frame und Videoverlängerung, mit einem schnellen **Lightning**-Modus mit 4 Schritten.
+* **[MiniMax H3](../minimax-h3)** — zwei Task-Transformer, **FL2VA** (erstes/letztes Frame zu Video plus Audio) und **Ref2VA** (Referenz zu Video plus Audio), die zusammen jeden Conditioning-Modus abdecken *und* eine synchronisierte Stereo-Tonspur generieren, mit einem schnellen **Turbo**-Modus. Ein [Hybrid](/users-guide/video-generation/minimax-h3/#the-hybrid-fl2va-quality-with-ref2va-conditioning) führt beide zusammen aus.
+* **[LTX-2](../ltx-2)** — der 22B-Dual-Stream-Transformer von Lightricks, der Bild und Stereo-Tonspur gemeinsam generiert. Er deckt Text-zu-Video, erstes Frame, letztes Frame, Interpolation vom ersten zum letzten Frame und Videoverlängerung ab und kann — weil er beide Streams modelliert — auch ein **Bild zu einer vorhandenen Tonspur** (Audio-zu-Video) oder eine **Tonspur zu einem vorhandenen Bild** (Video-zu-Audio) generieren. Er wird als **Dev**-Build, den Sie mit Guidance steuern, und als **Distilled**-Build ausgeliefert, der in acht festen Schritten rendert, und Dev hat einen optionalen schnellen Modus mit acht Schritten über eine **Distilled**-LoRA.
+
+Am einfachsten verwenden Sie jedes davon über das auf dieser Seite beschriebene **Panel Video** — ganz ohne Node-Graph. Die [mitgelieferten Video-Workflows](/users-guide/video-generation/video-workflows/) bieten dieselben Pipelines im Workflow-Editor für die Steuerung auf Graph-Ebene.
+
+:::caution[Experimentell]
+Die Videogenerierung ist eine Prototyp-Funktion. Das Verhalten des Panels, Workflows und die Zusammenstellung der Starter-Modelle können sich zwischen Releases ändern. Die zugrunde liegenden Modelle sind ebenfalls neu — rechnen Sie bei längeren Laufzeiten mit Schwächen bei der Kohärenz und mit Artefakten.
+:::
+
+---
+
+## Das Panel Video
+
+Öffnen Sie den Eintrag **Video** in der linken Leiste des Editors (neben Generate und Upscale). Das Panel ist eine vollständige Video-Pipeline: Geben Sie einen Prompt ein, wählen Sie ein Modell, drücken Sie **Invoke**, und das fertige MP4 erscheint in der Galerie.
+
+<Image src={videoOverview} alt="Das Panel Video mit ausgewähltem Wan-2.2-Bild-zu-Video-Modell, einem Prompt, Bildern für erstes und letztes Frame sowie den Abschnitten Initial Video und Dimensions." width={380} />
+
+### Schnellstart
+
+<Steps>
+
+1. **Installieren Sie ein Videomodell.** Öffnen Sie den **Model Manager** und installieren Sie ein Starter-Bundle: **Wan 2.2**, **MiniMax H3** oder **LTX 2.5**. Unter [die Modelle](#the-models) weiter unten erfahren Sie, was jedes enthält und was zu Ihrer Hardware passt.
+
+   Wenn kein Videomodell installiert ist, bietet die Modellauswahl des Panels **Install a model** an, das Add Models gefiltert auf Hauptmodelle öffnet; Benutzer, die keine Modelle verwalten dürfen, werden gebeten, sich an einen Administrator zu wenden.
+
+2. **Öffnen Sie das Panel Video** und wählen Sie Ihr Modell im Abschnitt **Model**. Das Panel passt sich an die Auswahl an — Abschnitte und Felder erscheinen, verschwinden und ändern ihre Wertebereiche, je nachdem, was das Modell tatsächlich kann.
+
+3. **Geben Sie einen Prompt ein**, der die Szene und vor allem die *Bewegung* beschreibt, die Sie über den Clip hinweg möchten.
+
+4. **Fügen Sie optional Conditioning-Medien hinzu** — ein erstes Frame, ein letztes Frame, ein zu verlängerndes Ausgangsvideo oder, bei LTX-2, einen Conditioning-Clip, dessen Tonspur oder Bild die Generierung ergänzt (siehe unten).
+
+5. **Drücken Sie Invoke.** Das MP4 landet in der Galerie und wird im Viewer abgespielt. Bei MiniMax H3 und LTX-2 kommt es mit einer generierten Tonspur.
+
+</Steps>
+
+### Das Panel passt sich an das Modell an
+
+Es gibt keinen Modusschalter. Das Panel leitet aus den **Eingaben, die Sie ausgefüllt haben**, ab, was generiert werden soll, und jede Modellfamilie unterstützt eine andere Auswahl an Kombinationen:
+
+| Ihre Eingaben | Was ausgeführt wird | Wan T2V‑A14B | Wan I2V‑A14B | Wan TI2V‑5B | MiniMax H3 | LTX-2 |
+|---|---|---|---|---|---|---|
+| Nur Prompt | Text-zu-Video | ✓ | — | ✓ | ✓ | ✓ |
+| First Frame | Video beginnt mit Ihrem Bild | — | ✓ | ✓ | ✓ | ✓ |
+| Nur Last Frame | Video endet mit Ihrem Bild | — | — | — | ✓ | ✓ |
+| First + Last Frame | Interpoliert zwischen beiden | — | ✓ | — | ✓ | ✓ |
+| Initial Video | Verlängert den Clip | — | ✓ | ✓ | ✓ | ✓ |
+| Initial Video + Last Frame | Verlängert in Richtung eines Zielbildes | — | ✓ | — | ✓ | ✓ |
+| Conditioning Clip, *seine Tonspur* | Generiert ein Bild zum Audio (Audio-zu-Video) | — | — | — | — | ✓ |
+| Conditioning Clip, *seine Tonspur* + First und/oder Last Frame | Generiert ein Bild zum Audio, das mit Ihren Bildern beginnt und/oder endet | — | — | — | — | ✓ |
+| Conditioning Clip, *sein Bild* | Generiert eine Tonspur zum Video (Video-zu-Audio) | — | — | — | — | ✓ |
+
+Der **Ref2VA**-Transformer von MiniMax H3 hat einen eigenen Modus — referenzbasierte Generierung —, der [beim Modell](/users-guide/video-generation/minimax-h3/) beschrieben wird.
+
+Wenn Sie ein Modell wählen, das die aktuelle Kombination nicht ausführen kann, sagt Ihnen die Schaltfläche Invoke genau, warum, statt mitten im Lauf fehlzuschlagen.
+
+### Prompt
+
+Die Prompt-Werkzeugleiste enthält die meisten Hilfsmittel aus dem Bild-Panel Generate — Prompt-Trigger, Prompt-Erweiterung, Bild zu Prompt, Verlauf und [Dynamic Prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts) (Prompt-Vorlagen sind nur in Generate und Upscale verfügbar). Jeder erweiterte Prompt stellt ein vollständiges Video in die Warteschlange, und **Max prompts** ist hier standardmäßig 10. Projekte, die gespeichert wurden, bevor Video Dynamic Prompts unterstützte, öffnen sich mit ausgeschalteten Dynamic Prompts. Bei LTX-2 beginnt **Expand Prompt** mit dem Enhancer, mit dem LTX-2.5 veröffentlicht wurde, und beschreibt, wenn ein erstes Frame festgelegt ist, das Video ausgehend von diesem Frame — siehe [Prompt-Erweiterung für LTX-2.5](/users-guide/image-generation/prompt-tools/#prompt-enhancement-for-ltx-25). Der **negative Prompt** verhält sich je nach Familie unterschiedlich:
+
+* **Wan** — wird nur verwendet, wenn CFG größer als 1 ist (das Feld weist darauf hin). Mit eingeschaltetem schnellem Lightning-Modus (CFG 1) ignoriert ihn der Graph.
+* **MiniMax H3** — vollständig ausgeblendet. H3 ist Guidance-destilliert und hat kein CFG, daher hätte ein negativer Prompt nichts, worauf er wirken könnte.
+* **LTX-2** — wird beim Dev-Build angeboten, wo er mit der eigenen Standardliste von Artefaktbegriffen des Releases vorausgefüllt ist, und beim Distilled-Build ausgeblendet, der ohne Guidance läuft. Bei Dev ist er auch ausgeblendet, solange der [schnelle Distilled-Modus](/users-guide/video-generation/ltx-2/#the-distilled-lora-fast-path-on-dev) eingeschaltet ist, da dieser Lauf keine Guidance verwendet; schalten Sie den Schalter aus, um ihn zurückzuholen. Wenn CFG und Audio CFG beide auf 1 stehen, wird er aus dem Graphen entfernt, zusammen mit der 12B-Prompt-Kodierung, die er gekostet hätte.
+
+### Start- und Endbilder
+
+Zwei Ablageziele: **First Frame** und **Last Frame**. Ziehen Sie ein Bild aus der Galerie (Miniaturansicht oder das Bild in der Preview) hierher oder laden Sie eines hoch.
+
+* Ein **erstes Frame** verankert das Eröffnungsbild des Videos (Bild-zu-Video).
+* Ein **letztes Frame** verankert, wo es endet. Zusammen mit einem ersten Frame interpoliert das Modell zwischen beiden. Bei MiniMax H3 und LTX-2 funktioniert ein letztes Frame auch **allein** — das Video läuft auf Ihr Bild zu.
+* Das Festlegen eines ersten Frames **deaktiviert den Abschnitt Initial Video** und umgekehrt: Ein Clip kann mit einem Standbild beginnen oder ein Video fortsetzen, nicht beides. Der deaktivierte Abschnitt gibt an, welche Eingabe Sie leeren müssen.
+
+<Image src={videoStartEnd} alt="Der Abschnitt Start & End Images mit festgelegtem ersten und letzten Frame, jeweils mit Remove image." width={420} />
+
+### Ausgangsvideo
+
+Legen Sie ein vorhandenes Video ab oder laden Sie es hoch, um es zu **verlängern**. Der Abschnitt zeigt den Clip mit einer Live-Vorschau sowie:
+
+* **Schieberegler Start Frame / End Frame** zum Zuschneiden des beibehaltenen Bereichs — kleine Miniaturansichten zeigen beim Ziehen die genauen Frames an beiden Grenzen.
+* Das neue Segment setzt am End-Frame des zugeschnittenen Clips an und wird mit einer weichen Überblendung angefügt.
+* Fügen Sie neben dem Ausgangsvideo ein Bild als **Last Frame** hinzu, um zu steuern, wo die Fortsetzung endet (bei TI2V‑5B nicht verfügbar).
+* Bei Wan und LTX-2 **übernimmt die Verlängerung die Bildrate des Quellclips**, und das FPS-Feld wird entsprechend gesperrt. MiniMax H3 generiert immer mit festen 24 fps.
+* Bei LTX-2 erscheint unter dem Clip ein Bedienelement **Context Frames**: wie viele der letzten Frames der Quelle — Bild *und* Ton — die Fortsetzung erhält und wie lang die Überblendung ist. Sein Hilfetext zeigt, wie viel neues Material der Lauf hinzufügt. Siehe [Verlängern mit LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2).
+
+Führen Sie die Verlängerung wiederholt aus — jede Ausgabe kann das Ausgangsvideo des nächsten Laufs sein —, um einen Clip weit über die Länge einer einzelnen Generierung hinaus wachsen zu lassen. Siehe [längere Videos erstellen](#making-longer-videos).
+
+![Der Abschnitt Initial Video mit geladenem Clip: seine Miniaturansicht und sein Name, Remove video und die Trim-Bedienelemente mit Miniaturansichten und Werten für Start Frame und End Frame.](../assets/video-panel-initial-video.png)
+
+### Conditioning-Clip (nur LTX-2)
+
+LTX-2 bietet die Möglichkeit, einem Video eine Tonspur hinzuzufügen oder einer
+Tonspur ein Video. Weitere Details finden Sie unter [LTX-2](../ltx-2#conditioning-clip).
+
+### Abmessungen
+
+* Die Presets für **Aspect Ratio** (21:9 bis 9:21) bestimmen die Ausgabe bei Text-zu-Video. Sobald Conditioning-Medien festgelegt sind, **übernimmt deren Seitenverhältnis**, und das Preset wird gesperrt — die Anzeige nennt die Quelle („from the first frame“).
+* **Target Resolution** wählt die Größenstufe innerhalb dieses Seitenverhältnisses:
+  * Wan — **480p** und **720p** (nativ), **1080p** (über die Trainingsverteilung hinaus extrapoliert; rechnen Sie mit weicheren Ergebnissen).
+  * MiniMax H3 — **768 highres** (nativ: kurze Kante 768) und **768 lowres** (schnelle Vorschau: lange Kante 768), dazu die Entwurfsvorgaben **480p** und **544p** (kurze Zielkante, unterhalb der nativen Flächengrenze).
+  * LTX-2 — **512p**, **704p** (Standard) und **768p** in einem Durchgang; **1024p** und **1536p** sind [zweistufig](/users-guide/video-generation/ltx-2/#two-stage-presets) und deutlich langsamer.
+  Das Panel leitet die genauen Pixelabmessungen automatisch ab, eingerastet auf das Raster des jeweiligen Modells — Sie müssen die Vielfachen von 16/32 nie selbst ausrechnen.
+* **Frames** legt die Cliplänge fest:
+  * Wan — jede Anzahl der Form 4·n+1 von 5 bis 161; Standard **81** (5 Sekunden bei den standardmäßigen 16 fps). Die Trainingsverteilung liegt bei 81; längere Werte verschlechtern die Kohärenz.
+  * MiniMax H3 — ein einrastender Schieberegler über das feste Raster des Modells (90 bis 345 in Schritten von 17); Standard **124** (etwa 5 Sekunden bei 24 fps).
+  * LTX-2 — jede Anzahl der Form 8·n+1; der Schieberegler deckt 9 bis 241 ab, und das Feld akzeptiert bis zu 481. Standard **121** (5 Sekunden bei 24 fps). Ein Conditioning-Clip legt den Wert für Sie fest.
+* **FPS** — bearbeitbar bei Wan (Standard 16) und LTX-2 (Standard 24, Bereich 1–60), bei beiden während des Verlängerns gesperrt (siehe oben); bei MiniMax H3 fest auf 24. Bei LTX-2 legt die Bildrate auch fest, wie viel Audio generiert wird, und ein Conditioning-Clip in der Bildrolle liefert seine eigene.
+
+### Schnelle Render-Modi
+
+Jedes der Modelle hat einen schnellen Modus, der die Anzahl der Schritte
+für ein fertiges Video deutlich verringert, auf Kosten der
+Vielfalt. Wir verwenden die Namen, die die Modellautoren bevorzugen, daher heißt der schnelle
+Modus je nach Modell „Lightning“, „Turbo“ oder „Distilled“.
+
+* **Wan 2.2** Ein Schalter _Lightning (fast)_ erscheint im Abschnitt Render
+    des Panels Video, wenn eines der A14B-Modelle
+    ausgewählt ist. Das Aktivieren dieses Schalters bewirkt mehreres. Es lädt zwei
+    mitgelieferte „Lightning“-LoRAs (je eine für die High-Noise- und die Low-Noise-Renderphase), verringert die Standardschritte von 40 auf 4 und
+    setzt CFG auf 1. Wenn Sie möchten, können Sie die Lightning-LoRAs
+    gegen andere beschleunigte LoRAs austauschen.
+
+* **MiniMax H3** Ein Schalter _Turbo (fast)_ erscheint im Abschnitt Render.
+    Wenn Sie ihn aktivieren, wird eine mitgelieferte „Turbo“-LoRA geladen und
+    die Anzahl der Schritte auf 8 verringert. Es gibt zwei verschiedene LoRAs: eine für
+    H3 FL2VA und eine für H3 Ref2VA.
+
+* **LTX-2** Wir liefern ein destilliertes LTX-2.5-Transformer-Modell mit den
+    Starter-Modellen aus. Wenn Sie dieses Modell auswählen, verringert sich der Bedarf
+    auf 8 Schritte. Alternativ können Sie den Dev-Transformer
+    auswählen und den schnellen Modus über einen Schalter mit der Beschriftung
+    _Distilled (fast)_ im Abschnitt Render des Panels aktivieren. Dadurch wird
+    eine destillierte LTX-2-LoRA geladen und die Schritte werden auf 8 verringert. Ersteres ist
+    schnell, aber weniger flexibel. Letzteres erzeugt Videos in höherer Qualität
+    und gibt Ihnen die Flexibilität, die Destillationsstärke anzupassen
+    oder das Modell feinabzustimmen. Beachten Sie, dass die destillierte LoRA nicht
+    mit dem LTX-2.5-Bundle installiert wird, aber unter den Starter
+    Models zu finden ist, wenn Sie nach „LTX-2.5 Distilled LoRA“ suchen.
+
+<Image src={videoRender} alt="Der Abschnitt Render des Panels Video für Wan 2.2: der Schalter Lightning (fast), Steps, CFG, CFG (Low Noise) und Seed." width={420} />
+
+### Konzepte (LoRAs)
+
+Fügen Sie Ihre eigenen Stil-/Motiv-LoRAs hinzu, genau wie im Bild-Panel — bei allen drei Familien, einschließlich LTX-2. Die Kompatibilität wird pro Familie durchgesetzt — eine A14B-LoRA kann nicht auf TI2V‑5B laufen (die Tensorformen unterscheiden sich), und das Panel weist darauf hin, statt sie stillschweigend zu verwerfen.
+
+### Modellkomponenten
+
+Was hier erscheint, hängt vom Modell ab:
+
+* **Wan-Einzeldatei-Hauptmodelle (GGUF/Checkpoint)** benötigen ihre unterstützenden Teile: entweder eine **Component Source** (eine beliebige Diffusers-Wan-Installation, die Text-Encoder und VAE liefert) oder ein eigenständiges **VAE** und einen **Wan T5 Encoder**. A14B-Hauptmodelle erhalten außerdem ein Feld **Transformer (Low Noise)** für den zweiten Experten — ohne ihn führt der High-Noise-Experte den gesamten Ablauf aus.
+* **Wan-Diffusers-Hauptmodelle** enthalten alles; der Abschnitt bleibt eingeklappt.
+* **LTX-2**-Transformer-Hauptmodelle benötigen immer zwei Komponenten: **Model components**, eine LTX-2-Komponenteninstallation, die die VAEs, den Vocoder, die Text-Connectors und den Latent Upscaler liefert, und einen **Gemma-4-Encoder** — kein LTX-2-Modell bringt seinen eigenen Text-Encoder mit.
+* **MiniMax-H3**-Einzeldatei-Transformer-Hauptmodelle benötigen **Model components** — eine Diffusers-H3-Installation, die Tokenizer, Processor und VAEs liefert — sowie einen Einzeldatei-**Text encoder**, wenn diese Installation keine Text-Encoder-Gewichte enthält (die des Starter-Bundles enthält keine). Ein **Ref2VA**-Hauptmodell bietet außerdem das optionale Feld **Hybrid quality base (FL2VA)** und, sobald eine Basis gewählt ist, einen Schieberegler **Ref2VA AdaLN from block** — siehe [den Hybrid](/users-guide/video-generation/minimax-h3/#the-hybrid-fl2va-quality-with-ref2va-conditioning).
+
+Wenn eine Wan-A14B-Kombination falsch verdrahtet aussieht — zum Beispiel eine als Low Noise gekennzeichnete Datei im Hauptfeld —, zeigt das Panel unter den Feldern einen **nicht blockierenden Hinweis** mit einer Ein-Klick-Aktion **Swap experts** an. Die Kennzeichnungen stammen aus einer Dateinamen-Heuristik, und Ihre ausdrückliche Verdrahtung hat immer Vorrang, daher läuft eine absichtliche Überkreuzverdrahtung trotzdem (das Backend protokolliert bei der Generierung dieselbe Warnung).
+
+![Der Abschnitt Model Components mit einem High-Noise-Experten im Feld Transformer (Low Noise) und dem Hinweis „The filename tags suggest these two experts are swapped“ mit einer Schaltfläche Swap experts.](../assets/video-panel-expert-advisory.png)
+
+### Parameter übernehmen
+
+Videogenerierungen speichern ihre Parameter als Metadaten. Wählen Sie ein Video in der Galerie aus und verwenden Sie **Recall parameters** (in der Kopfzeile des Viewers oder im Kontextmenü), um Prompt, Modell, Abmessungen, Frames, LoRAs und Conditioning zurück in das Panel Video zu laden — derselbe Rundweg, den das Bild-Panel bietet. Medien, die nicht mehr existieren, werden geleert, statt stillschweigend ersetzt zu werden. Der MiniMax-H3-Hybrid ist ebenfalls Teil des Eintrags: Wenn Sie ein Hybrid-Video übernehmen, werden seine Basis und sein Startblock wiederhergestellt, und wenn Sie ein ohne Hybrid erstelltes Video übernehmen, wird das Feld geleert. LTX-2-Einträge enthalten ihre Guidance-Skalen, die Kontextlänge für die Verlängerung und den Conditioning-Clip mit seiner Rolle.
+
+Der Eintrag reist **im MP4** mit, so wie der eines Bildes in seinem PNG. Laden Sie ein Video herunter, laden Sie es in eine beliebige Invoke-Installation hoch — Ihre oder die eines anderen —, und **Recall parameters** funktioniert auch dort: Modelle werden über den Inhalts-Hash zugeordnet, wenn sich die Modellschlüssel der anderen Installation unterscheiden, und Conditioning-Medien, die nur in der ursprünglichen Galerie existierten, bleiben einfach leer. Die Referenz [Media Metadata](/development/architecture/media-metadata/) dokumentiert die Felder und die Versionierung des Eintrags.
+
+---
+
+## Längere Videos erstellen
+
+Jede Familie ist auf kurze Clips trainiert — Wan auf 81 Frames (~5 s), H3 auf bis zu 345 (~14 s), LTX-2 auf 121 (~5 s bei 24 fps). Wenn Sie in einer Generierung mehr Frames anfordern, gerät die zeitliche Positionskodierung außerhalb der Trainingsverteilung, und die Kohärenz nimmt ab. Der Weg zu längeren Videos ist das **Verlängern**: Generieren Sie einen Clip und setzen Sie ihn dann wiederholt fort.
+
+Das Verlängern ist bei allen drei Familien verfügbar. LTX-2 setzt dabei sowohl die Tonspur als auch das Bild fort; siehe [Verlängern mit LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2) zu seinem Bedienelement Context Frames.
+
+### Im Panel Video
+
+<Steps>
+
+1. **Generieren Sie Ihren Eröffnungsclip** (beliebiger Modus).
+
+2. **Ziehen Sie ihn aus der Galerie in das Feld Initial Video.** Schneiden Sie ein schwaches Ende mit dem Schieberegler End Frame ab — die letzten Frames einer Generierung sind gelegentlich ihre schlechtesten.
+
+3. Legen Sie optional ein Bild als **Last Frame** fest, um zu steuern, wo die Fortsetzung endet.
+
+4. **Invoke.** Das Panel rendert die Fortsetzung und fügt sie mit einer Überblendung an Ihre Quelle an, sodass Sie ein kombiniertes MP4 erhalten. Bei MiniMax H3 und LTX-2 wird auch die Tonspur über die Nahtstelle fortgeführt.
+
+5. **Wiederholen** Sie den Vorgang mit der neuen Ausgabe als nächstem Ausgangsvideo.
+
+</Steps>
+
+### Qualitätsdrift über Iterationen
+
+Die Quelle jeder Iteration ist selbst eine Generierungsausgabe, daher summieren sich Artefakte — bei der 4. oder 5. Verlängerung sehen Sie möglicherweise eine Weichzeichnung oder Farbdrift. Diese Drift betrifft das *neue* Material: Die Segmente, die bereits im Ausgangsvideo enthalten sind, werden ohne Neukodierung in das Ergebnis übernommen, Bild und Ton, abgesehen von bis zu zwei Sekunden Bild und etwa einer Zehntelsekunde Ton an jedem Schnitt — vor der Nahtstelle und an jedem Ende eines Zuschnitts. Das Verlängern eines Clips, dessen Bildrate von der des Modells abweicht (MiniMax H3 läuft immer mit 24 fps), kodiert ihn einmal vollständig neu, ebenso das Verlängern eines hochgeladenen Videos oder eines Videos, das mit einer früheren Version von Invoke erstellt wurde. Gegenmaßnahmen:
+
+1. **Setzen Sie den Übergangspunkt einige Frames vor das Ende** — Grenzframes sind am anfälligsten für Artefakte.
+2. **Frischen Sie ein Übergangsframe mit einem img2img-Durchgang geringer Stärke auf** (SDXL oder FLUX mit ~0.2 Stärke), bevor Sie es als erstes Frame für das nächste Segment verwenden.
+3. **Verketten Sie nicht mehr als 4–5 Segmente**, ohne zwischendurch aufzufrischen.
+
+Beachten Sie außerdem, dass das verlängerte Video nur auf Informationen zugreifen kann, die in den Übergangsframes enthalten sind (dem Ende des vorherigen Videos — ein einzelnes Frame bei Wan, einige wenige bei LTX-2). Wenn also das Gesicht einer Figur im ersten Video an dieser Stelle verdeckt ist, kann das Gesicht der Figur im verlängerten Teil des Videos völlig anders aussehen.
+
+### Im Workflow-Editor
+
+Die **Extend Video**-Workflows (Wan, MiniMax H3 und LTX-2) bieten dieselbe Mechanik als Graphen, einschließlich der Übergangsmodi des Nodes `Concatenate Videos` (`cut`, `crossfade`, `fade_through_black`) und `Frame from Video` für manuelle Ketten mit Übergangsframes. Siehe den [Leitfaden zu Video-Workflows](/users-guide/video-generation/video-workflows/).
+
+---
+
+## Die Modelle
+
+Weitere Informationen zu den Fähigkeiten und Grenzen jedes Modells finden Sie auf den folgenden Detailseiten.
+
+<CardGrid>
+  <LinkCard
+    title="Wan 2.2"
+    description="Die Familie der Videogenerierungsmodelle Wan 2.2 von Alibaba."
+    href="../wan-22"
+  />
+  <LinkCard
+    title="MiniMax H3"
+    description="Die Familie der Videogenerierungsmodelle H3 von MiniMax AI."
+    href="../minimax-h3"
+  />
+  <LinkCard
+    title="LTX-2"
+    description="Die Familie der Videogenerierungsmodelle LTX-2 von Lightricks."
+    href="../ltx-2"
+  />
+</CardGrid>
+
+
+---
+
+## Fehlerbehebung
+
+### OOM-Fehler
+
+Video-Denoising ist speicherintensiv — die Attention skaliert ungefähr mit `(T_lat × H/16 × W/16)²`, sodass sowohl Auflösung als auch Frame-Anzahl den maximalen VRAM-Bedarf quadratisch beeinflussen.
+
+Fügen Sie für Wan `wan_memory_optimization: true` zu `invokeai.yaml` hinzu und starten Sie neu, um bei aktiviertem `enable_partial_loading` etwa 2 GiB residente Transformer-Gewichte anzustreben, den Aktivierungsspeicher beim Denoising zu senken und die ungekachelte VAE-Dekodierung direkt in ein MP4 zu streamen. Das kann die Generierung erheblich verlangsamen und erfordert genügend System-RAM für ausgelagerte Gewichte.
+
+* **Senken Sie die Auflösung vor der Frame-Anzahl.** 1280×720 → 832×480 bedeutet ~2,4-mal weniger Speicher; wechseln Sie bei H3 die Target Resolution auf **768 lowres**.
+* **TI2V-5B vor A14B.** TI2V-5B Q4_K_M erreicht bei 832×480 eine Spitze von etwa ~6–8 GB, gegenüber ~12–14 GB bei A14B Q4_K_M.
+* **OOM beim Schritt des *Referenzbild-Encoders*** ist meist eine Fragmentierung des Allokators durch einen vorherigen Lauf. Starten Sie den Server neu und versuchen Sie es erneut; wenn es reproduzierbar wieder auftritt, melden Sie ein Issue.
+
+### Artefakte in späten Frames (Text, Farbkleckse)
+
+Wenn ein Video die meiste Zeit gut aussieht, aber in den letzten ~20 % Text, Wasserzeichen oder schwebende farbige Formen entstehen, schlägt die Prägung des Modells durch seine Trainingsdaten durch, während die zeitliche Kohärenz nachlässt. Das tritt am häufigsten bei TI2V-5B auf.
+
+* Fügen Sie bei Wan (mit CFG > 1) dem negativen Prompt hinzu: `text, watermark, logo, subtitles, chinese characters, kanji, ticker, banner`
+* Beschreiben Sie die *Handlung*, die Sie über den Clip hinweg möchten, nicht nur die statische Szene
+* Bleiben Sie bei der Standardanzahl an Frames; mehr bringt das zeitliche RoPE außerhalb der Trainingsverteilung
+
+### Die Schaltfläche Invoke ist deaktiviert
+
+Das Panel prüft vor dem Einstellen in die Warteschlange, und der Tooltip der Schaltfläche listet jeden Grund auf: eine nicht unterstützte Eingabekombination für das ausgewählte Modell, eine fehlende erforderliche Komponente (Wan-Einzeldatei-Hauptmodelle benötigen ein VAE und einen Encoder oder eine Component Source), eine LoRA, die auf die falsche Wan-Familie zielt, Conditioning-Medien, deren Seitenverhältnis H3 nicht erreichen kann (außerhalb von 1:4–4:1), ein LTX-2-Conditioning-Clip in Kombination mit einer zweistufigen Auflösung oder eine LTX-2-Verlängerung, deren Context Frames mindestens so groß wie Frames ist, die Länge der zugeschnittenen Quelle übersteigt oder für die Auflösung der Quelle zu groß ist. Beheben Sie, was genannt wird, und die Schaltfläche wird wieder aktiviert.
+
+### Fehler beim Laden des State-Dicts des TI2V-5B-VAE
+
+Wenn die Dekodierung mit `size mismatch for ... AutoencoderKLWan` fehlschlägt, ist für den Transformer das **falsche VAE** verdrahtet: TI2V-5B benötigt das 48-Kanal-VAE von Wan 2.2, die A14B-Varianten das 16-Kanal-VAE von Wan 2.1. Wählen Sie im Panel unter Model Components das passende VAE aus (die Auswahl filtert bereits nach kompatiblen Kanalzahlen, wenn das Modell sie angibt).
+
+### Vorschaubilder erscheinen nicht
+
+1. **Im Viewer ist bereits ein Video geladen** — die Fortschrittsvorschau überlagert es. Wenn sie ganz fehlt, laden Sie den Browser hart neu (`Ctrl+Shift+R` / `Cmd+Shift+R`).
+2. **Auto-switch der Preview ist nicht auf In progress gestellt** — wählen Sie **In progress** im Menü **Auto-switch** in der Kopfzeile der Preview. **Newest** zeigt nur fertige Ergebnisse, und **Off** lässt die Preview auf dem Eintrag, den Sie gewählt haben.
+
+### Die Pipeline läuft, aber das fertige MP4 ist fehlerhaft
+
+Fast immer eine **VAE-Fehlzuordnung** (16 Kanäle gegenüber 48 Kanälen bei Wan) oder eine Überschreibung des Schedulers. Verwenden Sie den automatisch ausgewählten Scheduler und das zur Familie passende VAE.
+
+---
+
+## Danksagungen
+
+Modellfamilie Wan 2.2 vom Wan-AI-Team von Alibaba; Lightning-Destillations-LoRAs von [lightx2v](https://huggingface.co/lightx2v/Wan2.2-Lightning); GGUF-Quantisierungen von [QuantStack](https://huggingface.co/QuantStack). MiniMax H3 von [MiniMax AI](https://huggingface.co/MiniMaxAI/MiniMax-H3); int8-Einzeldatei-Repacks von [Comfy-Org](https://huggingface.co/Comfy-Org/MiniMax-H3); Turbo-Destillations-LoRAs von [larryvrh](https://huggingface.co/larryvrh/MiniMax-H3-Turbo-Lora) und [LightX2V](https://huggingface.co/lightx2v/Minimax-h3-Turbo). Der FL2VA/Ref2VA-Hybrid folgt der Analyse pro Tensor und der Referenzimplementierung in [scottmudge/ComfyUI_MinimaxH3HybridLoader](https://github.com/scottmudge/ComfyUI_MinimaxH3HybridLoader). LTX-2.5 von [Lightricks](https://huggingface.co/Lightricks/LTX-2.5); int8-Repacks pro Komponente und destillierte LoRA von [DeepBeepMeep](https://huggingface.co/DeepBeepMeep/LTX-2).

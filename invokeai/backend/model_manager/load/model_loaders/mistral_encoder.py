@@ -20,7 +20,7 @@ tokenizer from ``black-forest-labs/FLUX.2-dev`` via HuggingFace.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -49,6 +49,11 @@ from invokeai.backend.model_manager.load.load_default import (
     _model_declared_skip_patterns,
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
+from invokeai.backend.model_manager.load.model_util import (
+    TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    calc_tokenizer_size_by_fs,
+    iter_tokenizer_assets,
+)
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import (
@@ -66,11 +71,14 @@ from invokeai.backend.model_manager.util.llamacpp_keys import (
 )
 from invokeai.backend.quantization.fp8_scaled import (
     TRANSFORMER_KEY_PREFIXES,
+    Fp8ScaledLayer,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
-    expand_weight_scale,
+    dequantize_fp8_scaled,
     extract_comfy_quant_hints,
     extract_fp8_scaled_layers,
+    fold_transient_bytes,
     full_precision_hints_respected,
     is_scale_metadata_key,
     iter_weight_scale_pairs,
@@ -78,6 +86,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_undecoded_mx_scale,
+    safetensors_backend,
     split_fp8_scaled_layers,
     strip_layer_path_prefix,
     warn_on_unattached_scales,
@@ -95,6 +104,7 @@ from invokeai.backend.quantization.nvfp4 import (
 )
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import reraise_allocation_failure
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys
 
 # Architecture constants for the 30-layer cow-mistral3-small build.
@@ -127,6 +137,9 @@ _MINISTRAL_3B_RMS_NORM_EPS = 1e-5
 # mistral-common backend we build from the embedded vocab carries no limit of its own, so a long
 # prompt would otherwise be encoded in full where the release would have cut it.
 _MINISTRAL_3B_MAX_PROMPT_TOKENS = 2048
+
+# Tekken JSON is stored as its original byte stream in either signed or unsigned safetensors.
+_TEKKEN_SAFETENSORS_BYTE_DTYPES = ("I8", "U8")
 
 # HuggingFace fallback for the tokenizer when the model file doesn't embed
 # tekken_model (older cow GGUFs without the embedded blob, or a diffusers folder
@@ -549,13 +562,11 @@ def _drop_quantization_metadata(sd: dict[str, Any], logger, target_dtype: torch.
         # wherever fp8 cannot be held at all. Without this the exponent bytes are folded as linear
         # multipliers -- around 120-135 -- at the right shape and dtype, with nothing logged.
         reject_undecoded_mx_scale(weight_key[: -len(".weight")], sd[scale_key])
-        weight = sd[weight_key].float()
-        # `expand_weight_scale` rather than a local broadcast: a per-output-channel scale is 1-D of
-        # length `out`, and `(out, in) * (out,)` aligns on the *last* axis, so it scales input
-        # channels instead of output channels -- wrong on a square weight, a shape error otherwise.
-        scale = expand_weight_scale(weight, sd[scale_key].float(), weight_key)
-        result = weight * scale
-        sd[weight_key] = result.to(target_dtype) if target_dtype is not None else result
+        dequantize_fp8_scaled(
+            sd,
+            {weight_key[: -len(".weight")]: Fp8ScaledLayer(weight_scale=sd[scale_key].float())},
+            dtype=target_dtype or torch.float32,
+        )
         dequantized += 1
     if dequantized:
         logger.info(f"Dequantized {dequantized} Comfy-Org-style quantized weights")
@@ -626,7 +637,8 @@ class _TekkenRawTextAdapter:
                 try:
                     tok = inner.get_special_token(marker)
                     mid = getattr(tok, "id", tok)
-                except Exception:
+                except Exception as e:
+                    reraise_allocation_failure(e)
                     mid = None
             if isinstance(mid, int):
                 out[marker] = mid
@@ -707,13 +719,13 @@ def _extract_tekken_bytes(model_path: Path) -> Optional[bytes]:
     Tekken JSON inside a tensor named ``tekken_model``, but in incompatible
     layouts:
 
-    - **Comfy safetensors**: U8 tensor, raw bytes, ``shape=(N,)`` — direct read.
+    - **Comfy safetensors**: I8 or U8 tensor, raw bytes, ``shape=(N,)`` — direct read.
     - **gguf-org cow GGUFs**: F16 tensor with one half-float per original byte
       (so the float values are 0..255 cast to fp16, and ``shape=(N,)``). We
       recover by casting each fp16 back to ``uint8``.
 
     Returns ``None`` if the file isn't a recognized container, doesn't embed
-    the blob, or reading fails.
+    the blob, or reading fails (except allocation failures).
     """
     suffix = model_path.suffix.lower()
     try:
@@ -721,7 +733,10 @@ def _extract_tekken_bytes(model_path: Path) -> Optional[bytes]:
             from safetensors import safe_open
 
             with safe_open(str(model_path), framework="pt") as f:
-                if "tekken_model" in f.keys():
+                if (
+                    "tekken_model" in f.keys()
+                    and f.get_slice("tekken_model").get_dtype() in _TEKKEN_SAFETENSORS_BYTE_DTYPES
+                ):
                     return f.get_tensor("tekken_model").cpu().numpy().tobytes()
         elif suffix == ".gguf":
             import gguf
@@ -736,9 +751,90 @@ def _extract_tekken_bytes(model_path: Path) -> Optional[bytes]:
                     return data.tobytes()
                 # cow GGUFs (and friends) store one byte per fp16 value.
                 return np.clip(np.rint(data.astype(np.float32)), 0, 255).astype(np.uint8).tobytes()
-    except Exception:
+    except Exception as e:
+        reraise_allocation_failure(e)
         return None
     return None
+
+
+def _embedded_tekken_size(model_path: Path) -> int:
+    """Return the decoded Tekken byte count from container metadata."""
+    suffix = model_path.suffix.lower()
+    try:
+        if suffix == ".safetensors":
+            from safetensors import safe_open
+
+            with safe_open(str(model_path), framework="pt") as f:
+                if "tekken_model" not in f.keys():
+                    return 0
+                tensor = f.get_slice("tekken_model")
+                if tensor.get_dtype() not in _TEKKEN_SAFETENSORS_BYTE_DTYPES:
+                    return 0
+                size = 1
+                for dimension in tensor.get_shape():
+                    size *= dimension
+                return size
+        elif suffix == ".gguf":
+            import gguf
+
+            reader = gguf.GGUFReader(str(model_path))
+            for tensor in reader.tensors:
+                if tensor.name == "tekken_model":
+                    # For U8/F16 Tekken, one original JSON byte per stored element.
+                    return int(tensor.n_elements)
+    except Exception as e:
+        reraise_allocation_failure(e)
+        return 0
+    return 0
+
+
+def _encoder_shards(model_path: Path) -> Iterator[Path]:
+    return iter_tokenizer_assets(model_path / "text_encoder", "*.safetensors")
+
+
+def _mistral_tokenizer_estimates(model_path: Path, *, include_host: bool) -> tuple[int, int | None]:
+    """Size tokenizer assets for the cache and, if needed, the peak host demand of the loading ladder."""
+    if model_path.is_file():
+        if model_path.suffix.lower() == ".gguf":
+            host_bytes = (
+                max(
+                    _TEKKEN_GGUF_COLD_HOST_BYTES, _embedded_tekken_size(model_path) * _TEKKEN_EMBEDDED_DECODE_MULTIPLIER
+                )
+                if include_host
+                else None
+            )
+            return _TEKKEN_RUNTIME_MEMORY_BYTES, host_bytes
+        embedded_bytes = _embedded_tekken_size(model_path)
+        host_bytes = (
+            max(_TEKKEN_RUNTIME_MEMORY_BYTES, embedded_bytes * _TEKKEN_EMBEDDED_DECODE_MULTIPLIER)
+            if include_host
+            else None
+        )
+        return embedded_bytes, host_bytes
+
+    tokenizer_dir = model_path / "tokenizer"
+    local_bytes = max(calc_tokenizer_size_by_fs(tokenizer_dir), calc_tokenizer_size_by_fs(model_path))
+    # A local vocabulary gives a disk estimate without a shard scan. Cold host admission
+    # still covers the embedded rung, including a failed local parser.
+    local_vocab = any(
+        (directory / filename).is_file()
+        for directory in (tokenizer_dir, model_path)
+        for filename in (_TEKKEN_FILENAME, "tokenizer.json")
+    )
+    embedded_bytes = 0
+    if include_host or not local_vocab:
+        embedded_bytes = max((_embedded_tekken_size(shard) for shard in _encoder_shards(model_path)), default=0)
+    disk_bytes = local_bytes if local_vocab else max(local_bytes, embedded_bytes)
+    host_bytes = (
+        max(
+            _TEKKEN_RUNTIME_MEMORY_BYTES,
+            local_bytes + TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+            embedded_bytes * _TEKKEN_EMBEDDED_DECODE_MULTIPLIER,
+        )
+        if include_host
+        else None
+    )
+    return disk_bytes, host_bytes
 
 
 def _try_load_embedded_tekken(model_path: Path, logger: Any, *, flux2_template: bool) -> Optional[AnyModel]:
@@ -786,6 +882,7 @@ def _try_load_embedded_tekken(model_path: Path, logger: Any, *, flux2_template: 
             return _tekken_backend_from_dir(tmp_dir, f"the blob embedded in {model_path.name}", logger)
         mistral_tok = MistralTokenizer.from_file(str(tmp_dir / _TEKKEN_FILENAME))
     except Exception as e:
+        reraise_allocation_failure(e)
         logger.warning(
             f"Failed to load embedded Tekken tokenizer from {model_path.name}: {type(e).__name__}: {e}. "
             "Falling back to the HuggingFace tokenizer."
@@ -801,10 +898,16 @@ def _try_load_embedded_tekken(model_path: Path, logger: Any, *, flux2_template: 
 # Filename of the standalone Tekken vocab shipped by official mistralai downloads and by the
 # BFL-style standalone-encoder layouts these loaders accept.
 _TEKKEN_FILENAME = "tekken.json"
+# Real 14.1-18.4 MiB Tekken files peaked at 105.0-105.8 MiB while parsing; leave margin.
+_TEKKEN_RUNTIME_MEMORY_BYTES = 108 * 2**20
+# GGUF F16 Tekken decoding peaked at 8x a 15.3 MiB payload; bound the largest known JSON (~18.4 MiB) at 20 MiB.
+# Embedded FP16 Tekken decoding measured about 8x the recovered byte payload before parsing.
+_TEKKEN_EMBEDDED_DECODE_MULTIPLIER = 8
+_TEKKEN_GGUF_COLD_HOST_BYTES = max(_TEKKEN_RUNTIME_MEMORY_BYTES, _TEKKEN_EMBEDDED_DECODE_MULTIPLIER * 20 * 2**20)
 
 
 def _tekken_adapter_from_file(tekken_path: Path, description: str, logger: Any) -> Optional[AnyModel]:
-    """Load a Tekken vocab file via ``mistral_common`` and wrap it. ``None`` on any failure."""
+    """Load a Tekken vocab file via ``mistral_common`` and wrap it. ``None`` on a probe miss."""
     try:
         from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
     except ImportError:
@@ -816,7 +919,8 @@ def _tekken_adapter_from_file(tekken_path: Path, description: str, logger: Any) 
 
     try:
         mistral_tok = MistralTokenizer.from_file(str(tekken_path))
-    except Exception as e:  # noqa: BLE001 - any parse failure just falls through to the next rung
+    except Exception as e:  # noqa: BLE001 - parser incompatibility falls through to the next rung
+        reraise_allocation_failure(e)
         logger.warning(
             f"Failed to load the Tekken tokenizer at {tekken_path}: {type(e).__name__}: {e}. "
             "Falling through to the next tokenizer source."
@@ -833,14 +937,15 @@ def _tekken_backend_from_dir(path: Path, description: str, logger: Any) -> Optio
     This is the non-FLUX.2 route. Without a chat template there are no structural markers to
     splice, so the backend encodes correctly on its own -- checked id-for-id against
     ERNIE-Image's released ``tokenizer.json`` -- while being a real ``PreTrainedTokenizerBase``
-    that returns id lists, which is what the conditioning nodes require. ``None`` on any failure,
+    that returns id lists, which is what the conditioning nodes require. ``None`` on a probe miss,
     so the caller keeps falling through the ladder.
     """
     try:
         tokenizer = MistralCommonBackend.from_pretrained(
             path, local_files_only=True, model_max_length=_MINISTRAL_3B_MAX_PROMPT_TOKENS
         )
-    except Exception as e:  # noqa: BLE001 - a probe rung must never kill the load
+    except Exception as e:  # noqa: BLE001 - parser incompatibility falls through to the next rung
+        reraise_allocation_failure(e)
         logger.warning(
             f"Failed to load the Tekken tokenizer from {description}: {type(e).__name__}: {e}. "
             "Falling through to the next tokenizer source."
@@ -939,7 +1044,8 @@ def _try_load_tokenizer_from_dir(path: Path, description: str, logger: Any, *, f
     for loader_cls in _TOKENIZER_LOADER_CLASSES:
         try:
             obj = loader_cls.from_pretrained(path, local_files_only=True)
-        except Exception as e:  # noqa: BLE001 - a probe rung must never kill the load
+        except Exception as e:  # noqa: BLE001 - parser incompatibility falls through to the next rung
+            reraise_allocation_failure(e)
             _log_tokenizer_probe_failure(loader_cls, description, e, logger)
             continue
         normalized = _normalize_tokenizer(obj, description, logger, flux2_template=flux2_template)
@@ -960,6 +1066,7 @@ def _load_tokenizer_from_hf(logger: Any, *, policy: _TokenizerPolicy) -> AnyMode
             try:
                 obj = loader_cls.from_pretrained(source, subfolder=subfolder, local_files_only=local_only)
             except Exception as e:  # noqa: BLE001 - keep trying the remaining rungs, then raise below
+                reraise_allocation_failure(e)
                 _log_tokenizer_probe_failure(loader_cls, description, e, logger)
                 attempts.append(f"{loader_cls.__name__}(local_only={local_only}): {type(e).__name__}")
                 continue
@@ -1031,12 +1138,10 @@ def _load_tokenizer_for_model(model_path: Path, logger: Any, variant: MistralVar
                 return obj
         # Some diffusers folders ship the encoder weights as text_encoder/*.safetensors
         # which may embed Tekken — probe each in turn.
-        text_encoder_dir = model_path / "text_encoder"
-        if text_encoder_dir.is_dir():
-            for st in sorted(text_encoder_dir.glob("*.safetensors")):
-                embedded = _try_load_embedded_tekken(st, logger, flux2_template=flux2_template)
-                if embedded is not None:
-                    return embedded
+        for st in sorted(_encoder_shards(model_path)):
+            embedded = _try_load_embedded_tekken(st, logger, flux2_template=flux2_template)
+            if embedded is not None:
+                return embedded
         # 4. Processor / tokenizer files alongside the encoder weights at the folder root.
         obj = _try_load_tokenizer_from_dir(model_path, "model root", logger, flux2_template=flux2_template)
         if obj is not None:
@@ -1046,12 +1151,30 @@ def _load_tokenizer_for_model(model_path: Path, logger: Any, variant: MistralVar
     return _load_tokenizer_from_hf(logger, policy=policy)
 
 
+class _MistralEncoderLoader(ModelLoader):
+    """Share tokenizer sizing across supported encoder containers."""
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _mistral_tokenizer_estimates(model_path, include_host=False)[0]
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_load_size_estimates(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> tuple[int, int | None]:
+        if submodel_type is SubModelType.Tokenizer:
+            return _mistral_tokenizer_estimates(model_path, include_host=self._ram_cache.host_admission_applies())
+        return super()._get_load_size_estimates(config, model_path, submodel_type)
+
+
 @ModelLoaderRegistry.register(
     base=BaseModelType.Any,
     type=ModelType.MistralEncoder,
     format=ModelFormat.MistralEncoder,
 )
-class MistralEncoderDiffusersLoader(ModelLoader):
+class MistralEncoderDiffusersLoader(_MistralEncoderLoader):
     """Load a Mistral text encoder from a HuggingFace folder layout.
 
     Handles both the full FLUX.2-dev pipeline layout (with sibling ``tokenizer/``)
@@ -1122,11 +1245,10 @@ class MistralEncoderDiffusersLoader(ModelLoader):
     type=ModelType.MistralEncoder,
     format=ModelFormat.Checkpoint,
 )
-class MistralEncoderCheckpointLoader(ModelLoader):
+class MistralEncoderCheckpointLoader(_MistralEncoderLoader):
     """Load a Mistral encoder from a single safetensors file (text-only)."""
 
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
-
     _encoder_fp8_storage = True
 
     def _load_model(
@@ -1213,6 +1335,7 @@ class MistralEncoderCheckpointLoader(ModelLoader):
         fp8_layers: dict[str, Any] = {}
         if keep_fp8:
             layer_hints = {**extract_comfy_quant_hints(sd), **header_hints}
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
 
         # Ministral 3B is a different architecture, not a smaller Mistral Small 3: YaRN RoPE and a
@@ -1265,6 +1388,34 @@ class MistralEncoderCheckpointLoader(ModelLoader):
         # One reservation, before the dequantizing branch or the split widens a single weight -- `make_room` makes
         # that much room rather than adding to an earlier one. The state dict is sized by the predicate the split and
         # the cast below decide with, the nvfp4 layers as they will be held.
+        fold_host_bytes = 0
+        fold_output_bytes = 0
+        folded_keys: set[str] = set()
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
+        if not fp8_layers:
+            fold_delta = 0
+            weight: torch.Tensor | None = None
+            scale: torch.Tensor | None = None
+            for weight_key, scale_key in iter_weight_scale_pairs(sd):
+                weight = sd[weight_key]
+                scale = sd[scale_key]
+                if not isinstance(weight, torch.Tensor) or not isinstance(scale, torch.Tensor) or weight.is_meta:
+                    continue
+                folded_keys.update((weight_key, scale_key))
+                output_bytes = weight.nelement() * model_dtype.itemsize
+                scale_copy_bytes = scale.nelement() * torch.float32.itemsize if scale.dtype != torch.float32 else 0
+                fold_host_bytes = max(
+                    fold_host_bytes,
+                    fold_delta + output_bytes + fold_transient_bytes(weight, scale) + scale_copy_bytes,
+                )
+                fold_output_bytes += output_bytes
+                fold_delta += output_bytes - (0 if source_tensors_mapped else weight.nelement() * weight.element_size())
+            folded_keys.update(
+                key
+                for key in sd
+                if isinstance(key, str)
+                and (is_scale_metadata_key(key) or key.endswith(".scale") or key.startswith("scaled_fp8"))
+            )
         reserve_for_load(
             self._ram_cache.make_room,
             sd,
@@ -1274,7 +1425,14 @@ class MistralEncoderCheckpointLoader(ModelLoader):
             skip_patterns=skip_patterns,
             fp8_layers=fp8_layers,
             nvfp4_payloads=nvfp4_payloads,
+            source_tensors_mapped=source_tensors_mapped,
+            extra_host_bytes=fold_host_bytes,
+            folded_keys=folded_keys,
+            folded_output_bytes=fold_output_bytes,
         )
+
+        # The sizing pass must not keep its final source tensor alive while the fold replaces it.
+        weight = scale = None
 
         if not fp8_layers:
             # Dequantize straight to the compute dtype (per-tensor peak, not whole-dict fp32).
@@ -1342,7 +1500,7 @@ class MistralEncoderCheckpointLoader(ModelLoader):
     type=ModelType.MistralEncoder,
     format=ModelFormat.GGUFQuantized,
 )
-class MistralEncoderGGUFLoader(ModelLoader):
+class MistralEncoderGGUFLoader(_MistralEncoderLoader):
     """Load a GGUF-quantized Mistral encoder (text-only)."""
 
     def _load_model(

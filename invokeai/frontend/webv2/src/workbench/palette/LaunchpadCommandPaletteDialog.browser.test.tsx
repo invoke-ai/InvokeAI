@@ -179,7 +179,7 @@ describe('LaunchpadCommandPaletteDialog', () => {
     expect(input.getAttribute('aria-activedescendant')).toBe(option.id);
     await act(() => userEvent.keyboard('{Enter}'));
 
-    expect(open).toHaveBeenCalledWith('https://v7.invoke.ai/start-here/quick-setup/', '_blank', 'noopener,noreferrer');
+    expect(open).toHaveBeenCalledWith('https://invoke.ai/start-here/quick-setup/', '_blank', 'noopener,noreferrer');
     expect(onClose).toHaveBeenCalledOnce();
   });
 

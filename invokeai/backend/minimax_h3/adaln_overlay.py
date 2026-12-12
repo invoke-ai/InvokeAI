@@ -100,46 +100,67 @@ class MiniMaxH3AdaLNOverlay(torch.nn.Module):
             raise ValueError(f"Not an AdaLN overlay selection path (expected '<file>{_SELECTION_FRAGMENT}...'): {path}")
         return path.with_name(name), int(match.group(1)), int(match.group(2)), match.group(3) is not None
 
+    @staticmethod
+    def _selected_keys(
+        file_path: Path, keys: set[str], start_block: int, end_block: int, include_final_layer: bool
+    ) -> tuple[range, list[str]]:
+        file_blocks = [int(m.group(1)) for key in keys if (m := _BLOCK_KEY_RE.match(key))]
+        if not file_blocks or _FINAL_ADALN_KEY + "weight" not in keys:
+            raise ValueError(
+                f"{file_path.name} has no MiniMax H3 AdaLN projections (blocks.N.adaln_proj.linear / "
+                "final_layer.adaln_proj.linear); it is not an H3 transformer checkpoint."
+            )
+        quantized = sorted(key for key in keys if key.endswith(".adaln_proj.linear.comfy_quant"))
+        if quantized:
+            raise ValueError(
+                f"{file_path.name} quantizes its AdaLN projections ({quantized[0]}, ...), which the hybrid "
+                "AdaLN overlay cannot apply. Every released H3 repack keeps them unquantized."
+            )
+        num_blocks = max(file_blocks) + 1
+        selected_blocks = range(max(start_block, 0), min(end_block, num_blocks - 1) + 1)
+        if not selected_blocks and not include_final_layer:
+            raise ValueError(
+                f"The hybrid AdaLN overlay selects nothing: blocks {start_block}..{end_block} of the "
+                f"{num_blocks}-block {file_path.name}, final layer excluded."
+            )
+
+        prefixes = [_BLOCK_ADALN_KEY.format(block=block) for block in selected_blocks]
+        if include_final_layer:
+            prefixes.append(_FINAL_ADALN_KEY)
+        selected = [prefix + name for prefix in prefixes for name in _PARAM_NAMES]
+        for key in selected:
+            if key not in keys:
+                raise ValueError(f"{file_path.name} is missing {key}; the checkpoint is incomplete.")
+        if _CURVE_TABLE_KEY in keys:
+            selected.append(_CURVE_TABLE_KEY)
+        return selected_blocks, selected
+
+    @classmethod
+    def estimate_host_bytes(cls, path: Path) -> int:
+        """Owned bytes the selected projections and optional curve table will occupy on a cold read."""
+        from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
+
+        file_path, start, end, final = cls._parse_selection_path(path)
+        header = read_safetensors_header(file_path)
+        _, keys = cls._selected_keys(file_path, set(header), start, end, final)
+        return safetensors_payload_bytes(file_path, {key: header[key] for key in keys})
+
     @classmethod
     def load_model(cls, path: Path) -> "MiniMaxH3AdaLNOverlay":
-        """Loader for ``context.models.load_local_model``; ``path`` comes from ``selection_path``.
-
-        Reads only the selected AdaLN projections (blocks clamped to the ones the file has) plus
-        the file's curve table, if it is an AdaLN-pruned checkpoint.
-        """
-        file_path, start_block, end_block, include_final_layer = cls._parse_selection_path(path)
+        """Read the projections and curve table for the cache key returned by `selection_path`."""
+        file_path, start, end, final = cls._parse_selection_path(path)
         with safe_open(file_path, framework="pt", device="cpu", backend="pread") as f:
-            keys = set(f.keys())
-            file_blocks = [int(m.group(1)) for key in keys if (m := _BLOCK_KEY_RE.match(key))]
-            if not file_blocks or _FINAL_ADALN_KEY + "weight" not in keys:
-                raise ValueError(
-                    f"{file_path.name} has no MiniMax H3 AdaLN projections (blocks.N.adaln_proj.linear / "
-                    "final_layer.adaln_proj.linear); it is not an H3 transformer checkpoint."
-                )
-            quantized = sorted(key for key in keys if key.endswith(".adaln_proj.linear.comfy_quant"))
-            if quantized:
-                raise ValueError(
-                    f"{file_path.name} quantizes its AdaLN projections ({quantized[0]}, ...), which the hybrid "
-                    "AdaLN overlay cannot apply. Every released H3 repack keeps them unquantized."
-                )
-            num_blocks = max(file_blocks) + 1
-            selected_blocks = range(max(start_block, 0), min(end_block, num_blocks - 1) + 1)
-            if not selected_blocks and not include_final_layer:
-                raise ValueError(
-                    f"The hybrid AdaLN overlay selects nothing: blocks {start_block}..{end_block} of the "
-                    f"{num_blocks}-block {file_path.name}, final layer excluded."
-                )
+            blocks, keys = cls._selected_keys(file_path, set(f.keys()), start, end, final)
+            tensors = {key: f.get_tensor(key) for key in keys}
 
-            def read(prefix: str) -> dict[str, torch.Tensor]:
-                missing = [name for name in _PARAM_NAMES if prefix + name not in keys]
-                if missing:
-                    raise ValueError(f"{file_path.name} is missing {prefix}{missing[0]}; the checkpoint is incomplete.")
-                return {name: f.get_tensor(prefix + name) for name in _PARAM_NAMES}
+        def projection(prefix: str) -> dict[str, torch.Tensor]:
+            return {name: tensors[prefix + name] for name in _PARAM_NAMES}
 
-            blocks = {block: read(_BLOCK_ADALN_KEY.format(block=block)) for block in selected_blocks}
-            final_layer = read(_FINAL_ADALN_KEY) if include_final_layer else None
-            curve_table = f.get_tensor(_CURVE_TABLE_KEY) if _CURVE_TABLE_KEY in keys else None
-        return cls(blocks, final_layer, curve_table)
+        return cls(
+            {block: projection(_BLOCK_ADALN_KEY.format(block=block)) for block in blocks},
+            projection(_FINAL_ADALN_KEY) if final else None,
+            tensors.get(_CURVE_TABLE_KEY),
+        )
 
     def tensors_for(self, base_curve_table: torch.Tensor | None) -> dict[str, torch.Tensor]:
         """The overlay tensors keyed by the vendored transformer's parameter paths.

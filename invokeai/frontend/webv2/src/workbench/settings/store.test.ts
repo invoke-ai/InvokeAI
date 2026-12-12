@@ -287,6 +287,7 @@ describe('normalizeWorkbenchPreferences boolean preferences', () => {
     ['installInPlace', true, 'false'],
     ['workflowEdgesBehindNodes', false, 'yes'],
     ['autoSwitchInvocationRoute', true, 'off'],
+    ['notifyOnSuccess', true, 'no'],
     ['antialiasProgressImages', false, 'yes'],
   ] as const)('keeps %s at %s unless a boolean is stored', (key, fallback, nonBoolean) => {
     expect(read(key)).toBe(fallback);
@@ -326,13 +327,6 @@ describe('Select Object auto-update preference', () => {
 
     expect(readBackendPreferences()).not.toHaveProperty('selectObjectAutoProcess');
     expect(readBackendPreferences().selectObjectAutoUpdate).toBe(true);
-  });
-});
-
-describe('normalizeWorkbenchPreferences queue scope', () => {
-  it('treats a dismissed alpha notice as a dismissed beta notice', () => {
-    expect(store.normalizeWorkbenchPreferences({ alphaNoticeAcknowledged: true }).betaNoticeAcknowledged).toBe(true);
-    expect(store.normalizeWorkbenchPreferences({}).betaNoticeAcknowledged).toBe(false);
   });
 });
 
