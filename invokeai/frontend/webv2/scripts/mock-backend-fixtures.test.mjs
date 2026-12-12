@@ -28,6 +28,39 @@ test('empty and representative fixtures have exact, distinct workloads', () => {
   assert.notDeepEqual(createMockBackendFixture('empty'), createMockBackendFixture('representative'));
 });
 
+test('missingImageFiles makes an image answer 410 for its files while its record stays listed, until reset', async () => {
+  const backend = await startMockBackend(0, { profile: 'representative' });
+
+  try {
+    const name = 'fixture-image-0010.png';
+    const status = async (path, method = 'GET') => (await fetch(`${backend.origin}${path}`, { method })).status;
+    const setMissing = (missingImageFiles) =>
+      fetch(`${backend.origin}/__faults`, {
+        body: JSON.stringify({ missingImageFiles }),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+      });
+
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 200);
+    assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 200);
+
+    assert.equal((await setMissing([name])).status, 200);
+    assert.equal(await status(`/api/v1/images/i/${name}`), 200);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`, 'HEAD'), 410);
+    assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 410);
+    assert.equal(await status('/api/v1/images/i/fixture-image-0001.png/full'), 200);
+
+    assert.equal((await setMissing(['unknown.png'])).status, 400);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
+
+    await fetch(`${backend.origin}/__reset`, { method: 'POST' });
+    assert.equal(await status(`/api/v1/images/i/${name}/full`, 'HEAD'), 200);
+  } finally {
+    await backend.close();
+  }
+});
+
 test('video fixtures are additive without changing the profile-count contract', () => {
   const empty = createMockBackendFixture('empty');
   const representative = createMockBackendFixture('representative');
@@ -1062,6 +1095,60 @@ test('board_id=all lists unboarded items and those on active readable boards, al
     const found = await (await location(shown)).json();
     assert.equal(found.total, all.total);
   });
+});
+
+test('workflow names and search fold case the way the server does, beyond ASCII', async () => {
+  const backend = await startMockBackend(0, { profile: 'empty' });
+
+  try {
+    const create = (name, tags = '') =>
+      getJson(backend, '/api/v1/workflows/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          workflow: {
+            name,
+            author: '',
+            description: '',
+            version: '1.0.0',
+            contact: '',
+            tags,
+            notes: '',
+            exposedFields: [],
+            meta: { version: '3.0.0', category: 'user' },
+            nodes: [],
+            edges: [],
+          },
+        }),
+      });
+    const first = await create('zebra');
+    const second = await create('Åland', 'KITCHEN');
+    const third = await create('Ångström');
+    const fourth = await create('åland');
+    const list = (query) => getJson(backend, `/api/v1/workflows/?categories=user&${query}`);
+
+    // `å` sorts after `z`; `Åland` and `åland` are one name, so their ids order them.
+    const ascending = await list('order_by=name&direction=ASC');
+    const tied = [second.workflow_id, fourth.workflow_id].sort();
+    assert.deepEqual(
+      ascending.items.map((item) => item.workflow_id),
+      [first.workflow_id, ...tied, third.workflow_id]
+    );
+    const descending = await list('order_by=name&direction=DESC');
+    assert.deepEqual(
+      descending.items.map((item) => item.workflow_id),
+      ascending.items.map((item) => item.workflow_id).reverse()
+    );
+    // Search folds both sides, and looks in the tags too.
+    const found = await list('query=%C3%85LAND');
+    assert.deepEqual(found.items.map((item) => item.workflow_id).sort(), tied);
+    assert.deepEqual(
+      (await list('query=kitchen')).items.map((item) => item.workflow_id),
+      [second.workflow_id]
+    );
+  } finally {
+    await backend.close();
+  }
 });
 
 test('image PATCH adopts an intermediate as hidden durable Canvas pixels on every read', async () => {

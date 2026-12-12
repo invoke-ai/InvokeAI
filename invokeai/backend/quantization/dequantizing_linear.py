@@ -19,6 +19,7 @@ import torch.nn.functional as F
 
 from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.quantization.gguf.ggml_tensor import peak_ggml_linear_dequant_transient_bytes
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 
 class DequantizingLinear(torch.nn.Module, abc.ABC):
@@ -55,7 +56,7 @@ class DequantizingLinear(torch.nn.Module, abc.ABC):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         weight = self._dequantized_weight(x.device, x.dtype)
-        bias = self.bias.to(device=x.device, dtype=x.dtype) if self.bias is not None else None
+        bias = copy_weight_to_device(self.bias, x.device, dtype=x.dtype) if self.bias is not None else None
         return F.linear(x, weight, bias)
 
 

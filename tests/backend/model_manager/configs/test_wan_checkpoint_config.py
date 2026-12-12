@@ -31,19 +31,18 @@ TI2V_DIM = 3072
 
 
 def _t(*shape: int, dtype: torch.dtype = torch.bfloat16) -> torch.Tensor:
-    """A tensor with the real layout but a single element of storage.
-
-    The probe classifies Wan checkpoints by shape and dtype -- the width separates A14B from
-    TI2V -- and `_make_mod` hands the dict over without serializing it, so nothing needs real
-    zeros at these widths. Materializing them costs ~5GB per run, which several CI test
-    processes cannot afford at once, so one element is expanded to the full shape instead.
-    """
+    """Full logical shapes for in-memory probes, backed by one element each."""
     return torch.zeros((), dtype=dtype).expand(shape)
 
 
-def _for_saving(sd: dict) -> dict:
-    """Materializes `_t`'s expanded views; safetensors rejects non-contiguous tensors."""
-    return {key: value.contiguous() for key, value in sd.items()}
+def _save_checkpoint(path: Path, sd: dict[str, torch.Tensor], metadata: dict[str, str] | None = None) -> None:
+    # Only the patch embedding's shape identifies the variant. Keep the other keys, ranks and dtypes
+    # without materializing hundreds of MiB of expanded attention and feed-forward weights per file.
+    tensors = {
+        key: value.contiguous() if key == "patch_embedding.weight" else value.new_zeros((1,) * value.ndim)
+        for key, value in sd.items()
+    }
+    save_file(tensors, path, metadata=metadata)
 
 
 def _native_sd(in_channels: int = 16, dim: int = A14B_DIM, prefix: str = "") -> dict:
@@ -429,14 +428,6 @@ class TestEndToEndIdentification:
     dispatch to a registered loader.
     """
 
-    @staticmethod
-    def _write(tmp_path: Path, filename: str, sd: dict) -> Path:
-        from safetensors.torch import save_file
-
-        path = tmp_path / filename
-        save_file(_for_saving(sd), path)
-        return path
-
     @pytest.mark.parametrize(
         "filename, state_dict, expected_variant, expected_expert",
         [
@@ -445,7 +436,7 @@ class TestEndToEndIdentification:
             ("wanDamme-RapidWan2.2-5B-ti2v-4step.safetensors", _diffusers_sd(48), WanVariantType.TI2V_5B, "none"),
         ],
     )
-    def test_community_models_from_the_issue_are_identified(
+    def test_identified_checkpoint_round_trips_and_selects_the_wan_loader(
         self,
         tmp_path: Path,
         filename: str,
@@ -454,41 +445,23 @@ class TestEndToEndIdentification:
         expected_expert: str,
     ) -> None:
         from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
-
-        path = self._write(tmp_path, filename, state_dict)
-        config = ModelConfigFactory.from_model_on_disk(path, allow_unknown=True).config
-
-        assert config is not None
-        assert isinstance(config, Main_Checkpoint_Wan_Config)
-        assert config.variant == expected_variant
-        assert config.expert == expected_expert
-
-    def test_record_survives_a_serialization_round_trip(self, tmp_path: Path) -> None:
-        """Identification alone isn't enough — the config also has to be a member of
-        the ``AnyModelConfig`` union, or the record can't be read back out of the
-        model-records DB or served over the API."""
-        from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
-
-        path = self._write(tmp_path, "Wan2.2-A14B-SmoothMix-T2V-HighNoise.safetensors", _native_sd(16))
-        config = ModelConfigFactory.from_model_on_disk(path, allow_unknown=True).config
-        assert config is not None
-
-        restored = ModelConfigFactory.from_json(config.model_dump_json())
-        assert isinstance(restored, Main_Checkpoint_Wan_Config)
-        assert restored.variant == WanVariantType.T2V_A14B
-        assert restored.expert == "high"
-
-    def test_identified_record_has_a_registered_loader(self, tmp_path: Path) -> None:
-        from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
         from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
         from invokeai.backend.model_manager.load.model_loaders.wan import WanCheckpointModel
         from invokeai.backend.model_manager.taxonomy import SubModelType
 
-        path = self._write(tmp_path, "Wan2.2-A14B-SmoothMix-T2V-HighNoise.safetensors", _native_sd(16))
+        path = tmp_path / filename
+        _save_checkpoint(path, state_dict)
         config = ModelConfigFactory.from_model_on_disk(path, allow_unknown=True).config
-        assert config is not None
+        assert isinstance(config, Main_Checkpoint_Wan_Config)
+        assert config.variant == expected_variant
+        assert config.expert == expected_expert
 
-        implementation, _, _ = ModelLoaderRegistry.get_implementation(config, SubModelType.Transformer)
+        restored = ModelConfigFactory.from_json(config.model_dump_json())
+        assert isinstance(restored, Main_Checkpoint_Wan_Config)
+        assert restored.variant == expected_variant
+        assert restored.expert == expected_expert
+
+        implementation, _, _ = ModelLoaderRegistry.get_implementation(restored, SubModelType.Transformer)
         assert implementation is WanCheckpointModel
 
 
@@ -606,11 +579,9 @@ class TestExpertFilenameHeuristic:
         carries __metadata__["model_type"] naming the expert, while the Comfy-Org
         repackaged files carry no __metadata__ at all — hence filename first, metadata
         as the fallback, and neither alone is sufficient."""
-        from safetensors.torch import save_file
-
         # A name with no marker at all, so only the metadata can settle the expert.
         path = tmp_path / "my-wan-model.safetensors"
-        save_file(_for_saving(_native_sd(36)), path, metadata={k: str(v) for k, v in declared.items()})
+        _save_checkpoint(path, _native_sd(36), metadata=declared)
 
         config = Main_Checkpoint_Wan_Config.from_model_on_disk(ModelOnDisk(path), _build_overrides(path, path.stem))
         assert config.expert == expected
@@ -619,10 +590,8 @@ class TestExpertFilenameHeuristic:
         """Renaming the file is the only lever a user has to correct a mis-detected
         expert — there is no UI for the field, and the Wan model loader's error tells
         them to use it. An embedded model_type must not override that."""
-        from safetensors.torch import save_file
-
         path = tmp_path / "Wan2.2-A14B-I2V-high_noise.safetensors"
-        save_file(_for_saving(_native_sd(36)), path, metadata={"model_type": "Wan22-I2V-A14B-low"})
+        _save_checkpoint(path, _native_sd(36), metadata={"model_type": "Wan22-I2V-A14B-low"})
 
         config = Main_Checkpoint_Wan_Config.from_model_on_disk(ModelOnDisk(path), _build_overrides(path, path.stem))
         assert config.expert == "high"

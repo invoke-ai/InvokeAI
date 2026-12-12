@@ -1,5 +1,12 @@
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
-import { getSeedSequenceLength, getSeedStep, planSeedSubmission, SEED_MAX, wrapSeed } from '@platform/core/seed';
+import {
+  getIdenticalIterationCount,
+  getSeedSequenceLength,
+  getSeedStep,
+  planSeedSubmission,
+  SEED_MAX,
+  wrapSeed,
+} from '@platform/core/seed';
 import { describe, expect, it } from 'vitest';
 
 import type { GenerateWidgetValues, LoraModelConfig, MainModelConfig } from './types';
@@ -525,6 +532,18 @@ describe('getSeedSequenceLength', () => {
     expect(
       getSeedSequenceLength({ batchCount: 3, promptCount: 2, seedBehaviour: 'per-image', seedMode: 'random' })
     ).toBe(6);
+  });
+});
+
+describe('getIdenticalIterationCount', () => {
+  it.each([
+    ['fixed', 4, 4],
+    ['fixed', 1, 0],
+    ['increment', 4, 0],
+    ['decrement', 4, 0],
+    ['random', 4, 0],
+  ] as const)('counts a %s seed over %i iterations as %i identical', (seedMode, batchCount, expected) => {
+    expect(getIdenticalIterationCount({ batchCount, seedMode })).toBe(expected);
   });
 });
 

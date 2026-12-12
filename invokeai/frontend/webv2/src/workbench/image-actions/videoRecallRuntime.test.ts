@@ -256,19 +256,14 @@ describe('createVideoRecallRuntime', () => {
     runtime.dispose();
   });
 
-  it.each([
-    ['fixed', 'random'],
-    ['random', 'random'],
-    ['increment', 'increment'],
-    ['decrement', 'decrement'],
-  ])('a remix turns a %s seed into %s', async (before, after) => {
+  it.each(['fixed', 'increment', 'decrement'])('a remix turns a %s seed into random', async (before) => {
     const { runtime, socket, store, projectId, videoValues } = setup();
     store.commands.widgets.patchValues('video', { seed: 42, seedMode: before }, projectId);
 
     socket.emit(parametersEvent({ positive_prompt: 'a heron' }, { mode: 'remix' }));
     await flush();
 
-    expect(videoValues()).toMatchObject({ positivePrompt: 'a heron', seed: 42, seedMode: after });
+    expect(videoValues()).toMatchObject({ positivePrompt: 'a heron', seed: 42, seedMode: 'random' });
 
     runtime.dispose();
   });

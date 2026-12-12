@@ -322,11 +322,17 @@
               "description": "(model key, part name) for a part of an installed model, dropped along with that model.",
               "name": "part_of",
               "type": "Optional[tuple[str, str]]"
+            },
+            {
+              "default": "None",
+              "description": "Optional function that estimates a custom loader's peak new host allocation from the path. Called only on a cache miss when host-memory admission applies.",
+              "name": "estimate_host_bytes",
+              "type": "Optional[Callable[[Path], int]]"
             }
           ],
           "return_type": "LoadedModelWithoutConfig",
           "returns": "A LoadedModelWithoutConfig object.",
-          "signature": "(model_path: Path, loader: Optional[Callable[[Path], AnyModel]] = None, part_of: Optional[tuple[str, str]] = None) -> LoadedModelWithoutConfig"
+          "signature": "(model_path: Path, loader: Optional[Callable[[Path], AnyModel]] = None, part_of: Optional[tuple[str, str]] = None, *, estimate_host_bytes: Optional[Callable[[Path], int]] = None) -> LoadedModelWithoutConfig"
         },
         {
           "description": "Download, cache, and load the model file located at the indicated URL or repo_id.\nIf the model is already downloaded, it will be loaded from the cache.\nIf the a loader callable is provided, it will be invoked to load the model. Otherwise,\n`safetensors.torch.load_file()` or `torch.load()` will be called to load the model.\nBe aware that the LoadedModelWithoutConfig object has no `config` attribute",
@@ -362,6 +368,21 @@
           ],
           "return_type": "int",
           "returns": "The VRAM available after offloading, less the working-memory reserve (so it may be negative). Locked (in-use) models are never offloaded, so the request is not guaranteed: compare the result with `vram_bytes_needed` before allocating.",
+          "signature": "(vram_bytes_needed: int) -> int"
+        },
+        {
+          "description": "Make room while the caller holds `MODEL_LOAD_LOCK`'s write lock.\nThis is for an out-of-cache load that has already serialized construction and must recheck shared memory\nwithout dropping the writer lock. The cache call still acquires its own admission and cache locks.\nRaises:\nRuntimeError: if the calling thread does not hold `MODEL_LOAD_LOCK`'s write lock. Unlike\n`make_room_in_vram`, this method deliberately takes no lock of its own, so an unprotected\ncaller would race the model-construction monkey-patches.",
+          "name": "make_room_in_vram_with_write_lock",
+          "parameters": [
+            {
+              "default": "",
+              "description": "",
+              "name": "vram_bytes_needed",
+              "type": "int"
+            }
+          ],
+          "return_type": "int",
+          "returns": "",
           "signature": "(vram_bytes_needed: int) -> int"
         },
         {

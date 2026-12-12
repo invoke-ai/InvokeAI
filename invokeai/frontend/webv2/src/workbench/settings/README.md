@@ -18,7 +18,7 @@ Before section navigation becomes available, deferred dialog prepares binding/ed
 
 Production chunking keeps catalog and manifest metadata separate from editor boot UI. Build gate checks that Launchpad’s palette and settings dialog do not statically include editor application or widget renderer. Shared settings controls stay in common UI chunk; owner field bindings and custom editors stay deferred.
 
-Data & workspace keeps everyday actions (revert layout, intermediates, database and gallery maintenance) apart from "Clear saved data", which has its own warning-toned area: it deletes every server project of the account (or install) and all settings, then reloads. Its confirmation names the project count, says media is kept (boards go to the Library, inbox items to Uncategorized), links to Projects for exporting first, and needs a typed word. There is no project trash: the backend deletes projects permanently.
+Data & workspace keeps everyday actions (revert layout, intermediates, database and gallery maintenance) apart from "Clear saved data", which has its own warning-toned area: it deletes every server project of the account (or install) and resets the workbench preferences (the `webv2:workbench-settings` client state and its local copy), then reloads. Server-scoped settings, models and their default settings, the workflow library and media are untouched. Its confirmation names the project count, which preferences reset, and what is kept (boards go to the Library, inbox items to Uncategorized), links to Projects for exporting first, and needs a typed word. There is no project trash: the backend deletes projects permanently.
 
 ## Language availability
 

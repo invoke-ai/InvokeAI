@@ -331,7 +331,7 @@ describe('deleteBoard', () => {
     });
 
     expect(mocks.notificationsAdd).toHaveBeenCalledWith({
-      kind: 'success',
+      kind: 'info',
       message: 'Deleted 2 images and 1 video. 1 image and 1 video could not be deleted.',
       title: 'Deleted board "Board 1" with partial media cleanup',
     });

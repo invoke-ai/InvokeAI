@@ -1,11 +1,4 @@
 {
-  "betaNotice": {
-    "body": "This is a beta build of InvokeAI v7. Please be aware that beta software may contain bugs or exhibit unexpected behavior.",
-    "dismiss": "Got it",
-    "reportLink": "file an issue on GitHub",
-    "reportPrefix": "When something breaks or looks wrong, please",
-    "title": "Beta build"
-  },
   "commandPalette": {
     "title": "Command palette",
     "buttonLabel": "Command palette",
@@ -290,8 +283,7 @@
       "canceled": "Canceled",
       "completed": "Completed",
       "failed": "Failed",
-      "pending": "Pending",
-      "waiting": "Waiting"
+      "pending": "Pending"
     },
     "unknownError": "Unknown error.",
     "view": "View",
@@ -316,6 +308,9 @@
     "shuffle": "Shuffle",
     "seedNextBatch": "Next batch: {{seed}}",
     "seedNextBatchRange": "Next batch: {{first}} → {{last}}",
+    "seedIdenticalIterations": "Fixed seed: all {{count}} iterations will be identical.",
+    "seedIdenticalIterationsStatus": "Identical results",
+    "seedUseIncrement": "Use Increment",
     "decreaseValue": "Decrease value",
     "increaseValue": "Increase value",
     "on": "On",
@@ -1634,6 +1629,7 @@
     "format": "Format",
     "formatHelp": "Changing the format re-classifies the model; invalid combinations are rejected.",
     "fullRows": "Full rows",
+    "gatedRepoAccessMessage": "Your token can't open this gated repo yet. Request access on the model page and wait for approval. If access was already granted, check that your token may read gated repos.",
     "gatedRepoMessage": "This repo is gated. Add a Hugging Face token to continue.",
     "hash": "Hash",
     "huggingFaceKeyDescription": "For gated repos like FLUX. Stored on the Invoke server and verified with HuggingFace.",
@@ -1746,6 +1742,7 @@
     "noneMatchFilters": "No models match your filters",
     "noneMatchFiltersDescription": "Try clearing the search or filters.",
     "openModel": "Open model",
+    "openRepoPage": "Open repo page",
     "orphanedCleanup": "Orphaned model cleanup",
     "orphanedCleanupFailed": "Orphaned model cleanup failed",
     "orphanedCleanupPartialDescription": "{{deleted}} deleted, {{failed}} failed: {{error}}",
@@ -2214,6 +2211,10 @@
     "executionFailed": "Failed",
     "collapsedConnections_one": "{{count}} connection between collapsed nodes",
     "collapsedConnections_other": "{{count}} connections between collapsed nodes",
+    "fieldIssue": {
+      "outsideFormLimits": "Outside the range or step set in the form.",
+      "savedWorkflowUnavailable": "Saved workflow is unavailable or incompatible."
+    },
     "status": {
       "label": "Status: {{status}}",
       "running": "Running",
@@ -2466,21 +2467,21 @@
     "clearData": {
       "action": "Clear saved data…",
       "title": "Clear all saved data?",
-      "bodyUser": "This permanently deletes {{projects}} and all your settings on this server. It cannot be undone.",
-      "bodyInstall": "This permanently deletes {{projects}} and all settings for this install. It cannot be undone.",
-      "bodyUserNoProjects": "You have no saved projects on this server. This permanently deletes all your settings. It cannot be undone.",
-      "bodyInstallNoProjects": "This install has no saved projects. This permanently deletes all its settings. It cannot be undone.",
+      "bodyUser": "This permanently deletes {{projects}} on this server and resets your preferences to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone.",
+      "bodyInstall": "This permanently deletes {{projects}} and resets the preferences of this install to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone.",
+      "bodyUserNoProjects": "You have no saved projects on this server. This resets your preferences to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone.",
+      "bodyInstallNoProjects": "This install has no saved projects. This resets its preferences to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone.",
       "projectCount_one": "your {{count}} project",
       "projectCount_other": "all {{count}} of your projects",
       "projectCountUnknown": "every saved project",
-      "mediaKept": "Images and videos are not deleted: project boards move to the Library, and inbox items return to Uncategorized.",
+      "kept": "Not affected: images and videos, installed models and their settings, the workflow library, and the Server settings. Project boards move to the Library, and inbox items return to Uncategorized.",
       "exportFirst": "Want to keep a project? Export it from Projects first.",
       "openProjects": "Open Projects",
       "typeToConfirm": "Type {{word}} to confirm",
       "confirmWord": "DELETE",
       "confirm": "Delete everything",
       "projectsFailed": "Saved projects could not all be deleted. Reloading to restore a consistent workspace.",
-      "settingsFailed": "Projects were deleted, but some local settings could not be. Reloading the workspace."
+      "settingsFailed": "Projects were deleted, but some preferences could not be reset. Reloading the workspace."
     },
     "title": "Settings",
     "descriptionGlobal": "Global preferences for this single-user install. Project settings apply only to the active project.",
@@ -2668,7 +2669,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Notify when queued",
-        "description": "Show a toast for each successful enqueue. Enqueues are always recorded in the notification center."
+        "description": "Show a toast for each successful enqueue while success notifications are on. Enqueues are always recorded in the notification center."
+      },
+      "notifyOnSuccess": {
+        "label": "Notify when actions succeed",
+        "description": "Show a toast when an action completes. Errors and warnings always show, and in a project the notification center still lists every notice, Undo included."
       },
       "preferNumericAttentionStyle": {
         "label": "Prefer numeric attention style",
@@ -2756,7 +2761,7 @@
       },
       "clearSavedData": {
         "label": "Clear saved data",
-        "description": "Permanently delete every saved project and your settings, then reload. Images and videos are kept."
+        "description": "Permanently delete every saved project and reset your preferences, then reload. Images, videos, models and Server settings are kept."
       },
       "about": {
         "label": "About Invoke",
@@ -4085,6 +4090,7 @@
       "hoverComparisonAriaLabel": "Reveal comparison image on hover, focus, or touch",
       "sourceRun": "Source run {{id}}",
       "starting": "Starting…",
+      "missingFileAnnouncement": "File not found, {{name}}",
       "startingAnnouncement": "The next image is starting",
       "videoDuration": "Duration {{duration}}",
       "videoDetails": "Video details",
@@ -4318,6 +4324,7 @@
       "itemProgress": "Queue item progress",
       "itemTitle": "Queue item #{{id}}",
       "items": "Queue items",
+      "loadMoreFailed": "Could not load more items.",
       "loadSettingsIntoGenerate": "Load these settings into Generate",
       "loading": "Loading queue…",
       "modelCache": {
@@ -4364,12 +4371,16 @@
       "retryQueuedPartialProjectClosedDescription_other": "{{count}} of {{total}} queue items were queued again; the others are not failed or canceled jobs the server can retry. Their results are staged on their project's Canvas in a tab where that project is open; with none open, they will not appear.",
       "retryQueuedProjectClosedDescription_one": "Queue item #{{id}} was queued again. Its result is staged on its project's Canvas in a tab where that project is open; with none open, it will not appear.",
       "retryQueuedProjectClosedDescription_other": "{{count}} queue items were queued again. Their results are staged on their project's Canvas in a tab where that project is open; with none open, they will not appear.",
+      "rowsShown_one": "Showing {{count}} row",
+      "rowsShown_other": "Showing {{count}} rows",
       "settingsRecalled": "Settings recalled",
       "settingsRecalledDescription": "Loaded these settings into Generate.",
       "settingsRecalledIntoVideoDescription": "Loaded these settings into Video.",
+      "showMore": "Show more",
       "took": "Took",
-      "waiting_one": "{{count}} waiting",
-      "waiting_other": "{{count}} waiting",
+      "upNext": "Up next",
+      "waitingOnCall": "Waiting on call",
+      "waitingOnCalledWorkflow": "Waiting on called workflow",
       "device": {
         "label": "GPU",
         "shortLabel": "GPU {{index}}",
@@ -4762,6 +4773,10 @@
         "autoSwitchCurrent": "Auto-switch: {{mode}}",
         "autoSwitchLatest": "Newest",
         "autoSwitchOff": "Off",
+        "autoSwitchPausedCanvas": "Auto-switch: {{mode}}, paused until the next Invoke to this canvas",
+        "autoSwitchPausedCompare": "Auto-switch: {{mode}}, paused while Compare waits for a second image",
+        "autoSwitchPausedGallery": "Auto-switch: {{mode}}, paused until the next Invoke to the Gallery",
+        "autoSwitchPausedValue": "{{mode}}, paused",
         "autoSwitchProgress": "In progress",
         "boardFailed": "Saved to Gallery, but couldn't add it to {{board}}",
         "boardFailedDescription": "{{name}} is in the Gallery without a board for now.",
@@ -4891,7 +4906,6 @@
         "textAlignRight": "Align right",
         "textColor": "Text color",
         "textEdit": "Edit text",
-        "textFont": "Font",
         "textFontBuiltinGroup": "Built-in",
         "textFontCustomGroup": "Custom",
         "textFontDefaultPreset": "Default",
@@ -4981,6 +4995,8 @@
         "unpaintableMessage": "Its shape is empty, so there is nothing to paint on or erase.",
         "transformSession": "“{{name}}” is being transformed",
         "transformSessionMessage": "Apply or cancel the transform first.",
+        "stagedResult": "A result is waiting here",
+        "stagedResultMessage": "Accept or discard it, or hide its preview, to edit here.",
         "paintOnNewLayer": "Paint on a new layer"
       },
       "restorePoints": {
@@ -6254,7 +6270,7 @@
         "navigationLeft": "Gallery navigation left",
         "navigationRight": "Gallery navigation right",
         "navigationUp": "Gallery navigation up",
-        "selectAllOnPage": "Select all gallery images on page",
+        "selectAll": "Select all gallery items",
         "toggleFocusedInSelection": "Add or remove the focused gallery item from the selection",
         "toggleStarImage": "Toggle gallery image star",
         "toggleStarredOnly": "Toggle gallery starred-only filter"
@@ -6651,10 +6667,28 @@
       "semanticSearchModelMissingTitle": "Embedding model not installed",
       "semanticSearchPlaceholder": "Describe what to find…",
       "semanticWebImage": "web image",
+      "missingFile": {
+        "availableAgain": "The file is available again. Nothing was deleted.",
+        "checking": "Checking the file…",
+        "checkFailed": "Couldn't check the file. Nothing was deleted. Try again later.",
+        "hint": "The file was moved or deleted, or its drive is not connected.",
+        "labelled": "{{label}}, file not found",
+        "maintenance": "Open gallery maintenance",
+        "maintenanceNamed": "Open gallery maintenance for {{name}}",
+        "remove": "Delete image",
+        "removeNamed": "Delete image {{name}}",
+        "title": "File not found"
+      },
+      "selectAllBusy": "Available once Select all finishes",
+      "selectAllCapped": "Selected the first {{limit, number}} items",
+      "selectAllCappedMessage": "A selection holds at most this many items. Narrow the view with a search or filter to act on the rest.",
+      "selectAllFailed": "Could not select all items. The selection is unchanged.",
+      "selectingAll": "Selecting all…",
       "selectImageForPreview": "Select {{name}} for preview",
+      "selectMissingImageForPreview": "Select {{name}} for preview, file not found",
       "selectionActions": "Selection actions",
-      "selectionCount_one": "{{count}} selected",
-      "selectionCount_other": "{{count}} selected",
+      "selectionCount_one": "{{count, number}} selected",
+      "selectionCount_other": "{{count, number}} selected",
       "selectVideoForPreview": "Select video {{name}}, duration {{duration}}, for preview",
       "settings": "Gallery settings",
       "settingsGridSize": "Grid",
@@ -7716,7 +7750,7 @@
         "commandPalette": "Command palette",
         "nextImage": "Next image",
         "extendSelection": "Extend selection",
-        "selectPage": "Select page",
+        "selectAll": "Select all",
         "addNode": "Add node",
         "selectNodes": "Select nodes",
         "comparison": "Comparison mode",

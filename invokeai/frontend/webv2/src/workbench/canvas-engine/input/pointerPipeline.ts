@@ -31,6 +31,8 @@ export interface PointerPipelineDeps {
   handleEscape?(opts: { gestureWasActive: boolean }): void;
   /** True consumes the press to commit a modal text session, avoiding mid-gesture commit guards. */
   maybeCommitModalSession?(): boolean;
+  /** True consumes a primary press the engine refused (and reported) before it reaches the tool. */
+  refusesPress?(input: PointerInput): boolean;
   /** Primary presses start no gesture then; panning stays available. */
   isReplaying(): boolean;
   /** Middle-button pans do not count. */
@@ -80,7 +82,9 @@ export interface PointerPipeline {
 const toPointerType = (type: string): PointerInput['pointerType'] =>
   type === 'pen' ? 'pen' : type === 'touch' ? 'touch' : 'mouse';
 
-const isAltKey = (event: KeyboardEvent): boolean => event.code === 'AltLeft' || event.code === 'AltRight';
+// AltGr reports AltRight but types characters; it is not the Alt hold.
+const isAltKey = (event: KeyboardEvent): boolean =>
+  (event.code === 'AltLeft' || event.code === 'AltRight') && event.key !== 'AltGraph';
 const isBboxKey = (event: KeyboardEvent): boolean =>
   event.code === 'KeyC' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 
@@ -527,12 +531,19 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         event.preventDefault();
         return;
       }
+      const input = buildPointerInput(event);
+      if (deps.refusesPress?.(input)) {
+        event.preventDefault();
+        // Its pressed moves reach the tool as hover, as a cancelled gesture's do.
+        cancelledPointerId = event.pointerId;
+        return;
+      }
       markBboxHold();
       el?.setPointerCapture?.(event.pointerId);
       activePointerId = event.pointerId;
       setGestureActive(true);
       event.preventDefault();
-      deps.getActiveTool()?.onPointerDown?.(deps.getToolContext(), buildPointerInput(event));
+      deps.getActiveTool()?.onPointerDown?.(deps.getToolContext(), input);
       deps.updateCursor();
     },
     onPointerEnter: (event) => {

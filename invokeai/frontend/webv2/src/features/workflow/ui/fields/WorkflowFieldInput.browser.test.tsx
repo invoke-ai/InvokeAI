@@ -4,7 +4,7 @@ import type { FieldInputTemplate } from '@features/workflow/contracts';
 import { ChakraProvider, Field } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
 import { GalleryUiProvider, type GalleryUiAdapter } from '@features/gallery/react';
-import { getWorkflowFieldInvalidReason } from '@features/workflow/utility';
+import { getWorkflowFieldIssue } from '@features/workflow/utility';
 import { toaster } from '@platform/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -119,6 +119,7 @@ const graphNodes: unknown[] = [];
 const graphEdges: unknown[] = [];
 const workflowValues: Record<string, unknown> = {};
 const projectSnapshot = {
+  autoBoardId: 'none',
   galleryValues,
   id: 'project-1',
   projectGraph: { edges: graphEdges, nodes: graphNodes },
@@ -905,7 +906,9 @@ describe('WorkflowFieldInput board field', () => {
   const renderBoardField = async (
     boardSharing: boolean | undefined,
     galleryHost: Partial<GalleryUiAdapter> = {},
-    onChange: (value: unknown) => void = vi.fn()
+    onChange: (value: unknown) => void = vi.fn(),
+    template = BOARD_TEMPLATE,
+    value: unknown = 'auto'
   ) => {
     const adapter = { boardSharing, ...galleryHost } as unknown as GalleryUiAdapter;
     await act(() => {
@@ -914,7 +917,7 @@ describe('WorkflowFieldInput board field', () => {
           <ChakraProvider value={system}>
             <QueryClientProvider client={queryClient}>
               <GalleryUiProvider adapter={adapter}>
-                <WorkflowFieldInput template={BOARD_TEMPLATE} value="auto" onChange={onChange} />
+                <WorkflowFieldInput template={template} value={value} onChange={onChange} />
               </GalleryUiProvider>
             </QueryClientProvider>
           </ChakraProvider>
@@ -934,7 +937,7 @@ describe('WorkflowFieldInput board field', () => {
         .map((element) => element.textContent?.trim())
         .filter(Boolean);
 
-    return { groups: texts('item-group-label'), items: texts('item') };
+    return { groups: texts('item-group-label'), items: texts('item'), selected: texts('value-text') };
   };
 
   beforeEach(() => {
@@ -942,16 +945,37 @@ describe('WorkflowFieldInput board field', () => {
   });
 
   afterEach(() => {
-    delete galleryValues.autoAddBoardId;
-    delete galleryValues.projectBoardId;
-    delete galleryValues.selectedBoardId;
+    projectSnapshot.autoBoardId = 'none';
   });
 
   it("offers the boards the caller may add to under the gallery's own groups", async () => {
     expect(await renderBoardField(true)).toEqual({
       groups: ['Library', 'Shared with me'],
       items: ['Auto (Uncategorized)', 'Uncategorized', 'mine', 'team'],
+      selected: ['Auto (Uncategorized)'],
     });
+  });
+
+  it('offers a required board Auto but not Uncategorized, and shows an unset one as Auto', async () => {
+    projectSnapshot.autoBoardId = 'team';
+
+    expect(await renderBoardField(true, {}, vi.fn(), { ...BOARD_TEMPLATE, required: true }, null)).toEqual({
+      groups: ['Library', 'Shared with me'],
+      items: ['Auto (team)', 'mine', 'team'],
+      selected: ['Auto (team)'],
+    });
+  });
+
+  it('names an archived auto-add board from the listing that holds it', async () => {
+    projectSnapshot.autoBoardId = 'shelved';
+    workflowApiMock.apiFetchJson.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.includes('include_archived=true') ? [...listing, boardDto('shelved', { archived: true })] : listing
+      )
+    );
+    const { selected } = await renderBoardField(true);
+
+    expect(selected).toEqual(['Auto (shelved)']);
   });
 
   it('writes a picked board as its id', async () => {
@@ -1265,7 +1289,7 @@ const StatefulField = ({
     },
     [echo, onCommit]
   );
-  const invalid = getWorkflowFieldInvalidReason({ isConnected: false, template, value }) !== null;
+  const invalid = getWorkflowFieldIssue({ hasAutoBoard: false, isConnected: false, template, value }) !== null;
 
   return (
     <Field.Root invalid={invalid}>
@@ -1511,6 +1535,22 @@ describe('WorkflowFieldInput text and number entry', () => {
       expect(isInvalid(input)).toBe(true);
       await keys('{Home}{Delete}');
       expect(input.value).toBe('0.75');
+      expect(isInvalid(input)).toBe(false);
+    });
+
+    it('steps with the arrow keys only onto admitted multiples, stopping short of excluded ends', async () => {
+      const { input, onCommit } = await renderStateful(
+        fullTemplate('FloatField', { exclusiveMaximum: 12, exclusiveMinimum: 5, minimum: 0, multipleOf: 2 }),
+        6
+      );
+
+      await keys('{ArrowUp}');
+      expect(onCommit).toHaveBeenLastCalledWith(8);
+      expect(isInvalid(input)).toBe(false);
+      await keys('{ArrowUp}{ArrowUp}{ArrowUp}');
+      expect(input.value).toBe('10');
+      await keys('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
+      expect(input.value).toBe('6');
       expect(isInvalid(input)).toBe(false);
     });
   });

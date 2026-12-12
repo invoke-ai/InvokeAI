@@ -17,6 +17,7 @@ import {
   resolveLoopLinkagePath,
 } from './connectors';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
+import { getNodeInputTemplate } from './inputTemplates';
 import { isConnectorNode, isInvocationNode } from './types';
 
 export const LOOP_LINKAGE_FIELD = 'loop_linkage';
@@ -261,7 +262,7 @@ const getTargetFieldType = (
   index: WorkflowGraphIndex = createWorkflowGraphIndex(document.nodes, document.edges)
 ): FieldType | null | undefined => {
   if (isInvocationNode(node)) {
-    const inputTemplate = node.data.dynamicInputTemplates?.[handle] ?? templates[node.data.type]?.inputs[handle];
+    const inputTemplate = getNodeInputTemplate(node, templates[node.data.type], handle);
 
     return inputTemplate && inputTemplate.input !== 'direct' ? inputTemplate.type : undefined;
   }
@@ -574,7 +575,7 @@ export const validateConnection = (
 
   const targetTemplate = templates[targetNode.data.type];
   const sourceFieldType = getSourceFieldType(sourceNode, sourceHandle, document, templates, index);
-  const targetField = targetNode.data.dynamicInputTemplates?.[targetHandle] ?? targetTemplate?.inputs[targetHandle];
+  const targetField = getNodeInputTemplate(targetNode, targetTemplate, targetHandle);
 
   if (sourceFieldType === undefined || !targetField) {
     return 'One of the fields has no known definition.';

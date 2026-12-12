@@ -66,7 +66,7 @@ beforeEach(async () => {
       widgets: store().commands.widgets,
     }),
     getNotifications: () => store().getSnapshot().notifications,
-    getPreferences: () => ({ notifyOnEnqueue: true }),
+    getPreferences: () => ({ notifyOnEnqueue: true, notifyOnSuccess: true }),
     subscribe: store().subscribe,
   });
   host = document.createElement('div');

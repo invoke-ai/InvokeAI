@@ -250,7 +250,7 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('viewer', 'nextItem', ['arrowright']),
   hotkey('viewer', 'zoomToActual', ['1'], { title: 'Zoom to Actual Size' }),
   hotkey('viewer', 'zoomToFit', ['f'], { title: 'Zoom to Fit' }),
-  hotkey('gallery', 'selectAllOnPage', ['mod+a']),
+  hotkey('gallery', 'selectAllOnPage', ['mod+a'], { title: 'Select All' }),
   // No default key: Esc in the Gallery is left to Preview interactions, and the Preview label's clear button deselects.
   hotkey('gallery', 'clearSelection', []),
   hotkey('gallery', 'galleryNavUp', ['up']),

@@ -23,6 +23,7 @@ import {
   getUpdatableNodeIds,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
+  isNamedAutoBoard,
   LOOP_LINKAGE_FIELD,
   validateConnection,
 } from '@features/workflow/utility';
@@ -217,6 +218,7 @@ const buildWorkflowFlowModel = ({
   selectedNodeIds = new Set<string>(),
   isCompact = false,
   canUseCache = false,
+  hasAutoBoard,
   perfSource,
   templateStatus,
   time,
@@ -224,6 +226,7 @@ const buildWorkflowFlowModel = ({
   canUseCache?: boolean;
   document: ProjectGraphState;
   edgeType: FlowEdgeType;
+  hasAutoBoard: boolean;
   isCompact?: boolean;
   invocationTemplates?: Parameters<typeof toFlowNodes>[2];
   perfSource: WorkflowPerfSource;
@@ -243,7 +246,16 @@ const buildWorkflowFlowModel = ({
       toFlowEdges(document, previousEdges, edgeType, selectedNodeIds, invocationTemplates, reduceMotion, index)
     ),
     nodes: time('workflow:to-flow-nodes', perfSource, () =>
-      toFlowNodes(document, previousNodes, invocationTemplates, index, isCompact, canUseCache, templateStatus)
+      toFlowNodes(
+        document,
+        previousNodes,
+        invocationTemplates,
+        index,
+        isCompact,
+        canUseCache,
+        templateStatus,
+        hasAutoBoard
+      )
     ),
   }));
 };
@@ -317,6 +329,7 @@ export const getRenderedFlowModel = (
 
 const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const projectGraph = useWorkflowProjectSelector((project) => project.projectGraph);
+  const hasAutoBoard = useWorkflowProjectSelector((project) => isNamedAutoBoard(project.autoBoardId));
   const projectId = useWorkflowProjectSelector((project) => project.id);
   const workflowId = useWorkflowProjectSelector((project) => project.activeWorkflowId);
   const ui = useWorkflowUi();
@@ -390,6 +403,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           canUseCache,
           document: projectGraph,
           edgeType,
+          hasAutoBoard,
           invocationTemplates,
           isCompact: isLargeGraph,
           perfSource,
@@ -430,6 +444,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const pendingSelectionRef = useRef<string[] | null>(null);
   const lastBuiltModelRef = useRef<{
     edgeType: FlowEdgeType;
+    hasAutoBoard: boolean;
     invocationTemplates: typeof invocationTemplates;
     projectGraph: ProjectGraphState;
     reduceMotion: boolean;
@@ -597,6 +612,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       !shouldDeferInitialBuild &&
       lastBuiltModel?.projectGraph === projectGraph &&
       lastBuiltModel.edgeType === edgeType &&
+      lastBuiltModel.hasAutoBoard === hasAutoBoard &&
       lastBuiltModel.invocationTemplates === invocationTemplates &&
       lastBuiltModel.reduceMotion === reduceMotion &&
       lastBuiltModel.selectedNodeIds === nextSelectedNodeIds &&
@@ -608,6 +624,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     const updateModel = () => {
       lastBuiltModelRef.current = {
         edgeType,
+        hasAutoBoard,
         invocationTemplates,
         projectGraph,
         reduceMotion,
@@ -620,6 +637,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           const next = buildWorkflowFlowModel({
             document: projectGraph,
             edgeType,
+            hasAutoBoard,
             canUseCache,
             isCompact: isLargeGraph,
             invocationTemplates,
@@ -655,6 +673,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   }, [
     canUseCache,
     edgeType,
+    hasAutoBoard,
     invocationTemplates,
     isLargeGraph,
     perfSource,
