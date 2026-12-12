@@ -2160,7 +2160,7 @@ requires-dist = [
     { name = "email-validator", specifier = ">=2.0.0" },
     { name = "fastapi", specifier = ">=0.141.1,<0.142" },
     { name = "fastapi-events" },
-    { name = "filelock" },
+    { name = "filelock", specifier = ">=3.20.1" },
     { name = "fonttools", marker = "platform_machine == 'ARM64' and sys_platform == 'win32'" },
     { name = "fonttools", extras = ["woff"], marker = "platform_machine != 'ARM64' or sys_platform != 'win32'" },
     { name = "gguf" },

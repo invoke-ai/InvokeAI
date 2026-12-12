@@ -202,6 +202,7 @@ _CACHE_STAGING_DIR = ".staging"
 # Only entries of `.staging` named like this are the installer's: a cache directory may be shared or custom, so
 # anything else in there is somebody else's and never touched.
 _CACHE_STAGING_NAME = re.compile(r"dl-[0-9a-f]{32}")
+_CACHE_STAGING_OR_LOCK_NAME = re.compile(r"(dl-[0-9a-f]{32})(\.lock)?")
 _CACHE_LOCK_DIR = ".locks"
 # Orphans (left by a crashed process) older than this are removed; active writers keep touching their files.
 _CACHE_ORPHAN_MAX_AGE_SECONDS = 24 * 3600
@@ -219,6 +220,11 @@ _CACHE_NOISE_FILES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
 
 def _new_staging_name() -> str:
     return f"dl-{uuid.uuid4().hex}"
+
+
+def _is_link(path: Path) -> bool:
+    """A symlink or a Windows junction: both lead out of the directory they sit in."""
+    return path.is_symlink() or path.is_junction()
 
 
 def _is_reserved_cache_name(name: str) -> bool:
@@ -316,9 +322,10 @@ class ModelInstallService(ModelInstallServiceBase):
         self._download_cache: Dict[int, ModelInstallJob] = {}
         self._remote_download_operations: set[int] = set()
         self._remote_download_condition = threading.Condition(self._lock)
-        # Per-source locks serializing download_and_cache_model() so parallel (multi-GPU) sessions
-        # that need the same remote model (e.g. the LaMa infill model) don't race to download into
-        # the same cache directory. _download_cache_locks_guard protects the dict itself.
+        # Per-source locks so parallel (multi-GPU) sessions of this process that need the same remote model (e.g. the
+        # LaMa infill model) download it once instead of once each. Correctness across threads and processes comes from
+        # the cache directory's lock file (see download_and_cache_model). _download_cache_locks_guard protects the
+        # dict itself.
         self._download_cache_locks: Dict[str, threading.Lock] = {}
         self._download_cache_locks_guard = threading.Lock()
         # Import helpers may call into the download queue, so they must run without _lock held. Reserve sources under
@@ -1590,6 +1597,10 @@ class ModelInstallService(ModelInstallServiceBase):
     @classmethod
     def _download_cache_path(cls, source: Union[str, AnyHttpUrl], app_config: InvokeAIAppConfig) -> Path:
         escaped_source = slugify(str(source))
+        # A source's directory sits beside the shared dot directories and inside the cache root: a name that is one
+        # of them, or that leads out of the root, would make the source's lookups and cleanups act on those.
+        if escaped_source in (_CACHE_STAGING_DIR, _CACHE_LOCK_DIR) or not escaped_source.strip("."):
+            raise ValueError(f"{str(source)!r} cannot be used as a download cache source.")
         return app_config.download_cache_path / escaped_source
 
     def download_and_cache_model(
@@ -1635,11 +1646,14 @@ class ModelInstallService(ModelInstallServiceBase):
                 return cached
 
             file_lock = self._cache_file_lock(model_path)
-            with self._holding_cache_file_lock(file_lock, model_path):
-                trash = self._set_aside_legacy_partials(model_path)
-                cached = self._completed_cache_entry(model_path)
-            for item in trash:
-                self._discard(item)
+            trash: list[Path] = []
+            try:
+                with self._holding_cache_file_lock(file_lock, model_path):
+                    trash = self._set_aside_legacy_partials(model_path, _CACHE_ORPHAN_MAX_AGE_SECONDS)
+                    cached = self._completed_cache_entry(model_path)
+            finally:
+                for item in trash:
+                    self._discard(item)
             if cached is not None:
                 return cached
             self._reap_staging_orphans(model_path.parent / _CACHE_STAGING_DIR)
@@ -1668,7 +1682,13 @@ class ModelInstallService(ModelInstallServiceBase):
                     raise Exception(job.error)
                 assert job.download_path is not None
                 with self._holding_cache_file_lock(file_lock, model_path):
-                    return self._publish_cache_entry(staging / job.download_path.name, model_path, staging)
+                    entry = self._publish_cache_entry(staging / job.download_path.name, model_path, staging)
+                    # Partials of an older version are superseded by the finished entry whatever their age, and
+                    # later calls are hits that never look at them again.
+                    superseded = self._set_aside_legacy_partials(model_path, 0)
+                for item in superseded:
+                    self._discard(item)
+                return entry
             finally:
                 rmtree(staging, ignore_errors=True)
                 staging_lock.release()
@@ -1682,7 +1702,7 @@ class ModelInstallService(ModelInstallServiceBase):
     @staticmethod
     def _cache_file_lock(model_path: Path) -> FileLock:
         """The cross-process lock of one cache directory. Its file sits in a dot directory beside the cache directories,
-        which no slugified source name can collide with, and bears the directory's name unchanged: a suffix could push
+        which no source name can collide with (`_download_cache_path` rejects those), and bears the directory's name unchanged: a suffix could push
         a name that fits the filesystem's limit over it."""
         lock_dir = model_path.parent / _CACHE_LOCK_DIR
         lock_dir.mkdir(parents=True, exist_ok=True)
@@ -1718,8 +1738,11 @@ class ModelInstallService(ModelInstallServiceBase):
         target = model_path / downloaded.name
         model_path.mkdir(parents=True, exist_ok=True)
         if target.exists():
-            # Not complete (the check above), so an unfinished entry of an older version, whatever its age: set it
-            # aside into our staging directory, which is removed with it.
+            # The check above found nothing complete, but it also reads any error as "not complete". Only a directory
+            # positively holding an unfinished download (an older version's, whatever its age) is set aside into our
+            # staging directory, which is removed with it; anything else is a finished entry that check missed.
+            if not (target.is_dir() and any(target.rglob("*" + _IN_PROGRESS_SUFFIX))):
+                return target
             self._rename_with_retries(target, staging / f"stale-{uuid.uuid4().hex}")
         self._rename_with_retries(downloaded, target)
         return target
@@ -1740,10 +1763,10 @@ class ModelInstallService(ModelInstallServiceBase):
                 delay *= 2
 
     @staticmethod
-    def _set_aside_legacy_partials(model_path: Path) -> list[Path]:
+    def _set_aside_legacy_partials(model_path: Path, min_age_seconds: float) -> list[Path]:
         """Rename `.downloading` files an older version left in a cache directory, once nothing has written to them for
-        a day, to fresh names in `.staging`; the caller deletes them once it no longer holds the lock."""
-        cutoff = time.time() - _CACHE_ORPHAN_MAX_AGE_SECONDS
+        `min_age_seconds`, to fresh names in `.staging`; the caller deletes them once it no longer holds the lock."""
+        cutoff = time.time() - min_age_seconds
         set_aside: list[Path] = []
         try:
             entries = list(model_path.iterdir())
@@ -1751,7 +1774,7 @@ class ModelInstallService(ModelInstallServiceBase):
             return set_aside
         for entry in entries:
             try:
-                if entry.name.endswith(_IN_PROGRESS_SUFFIX) and _newest_mtime(entry) < cutoff:
+                if entry.name.endswith(_IN_PROGRESS_SUFFIX) and (min_age_seconds <= 0 or _newest_mtime(entry) < cutoff):
                     trash = model_path.parent / _CACHE_STAGING_DIR / _new_staging_name()
                     trash.parent.mkdir(parents=True, exist_ok=True)
                     os.rename(entry, trash)
@@ -1762,36 +1785,40 @@ class ModelInstallService(ModelInstallServiceBase):
 
     @staticmethod
     def _reap_staging_orphans(staging_root: Path) -> None:
-        """Remove the installer's staging directories nothing has written to for a day, unless their writer still holds
-        their lock. Anything not named like one (see `_CACHE_STAGING_NAME`), a symlink, or a symlinked `.staging` is
-        left alone."""
+        """Remove the installer's staging entries (directories, or files of set-aside partials) nothing has written to
+        for a day, unless their writer still holds their lock, and lock files whose entry is gone. Anything not named
+        like one (see `_CACHE_STAGING_NAME`), a symlink or junction, or a linked `.staging` is left alone."""
         cutoff = time.time() - _CACHE_ORPHAN_MAX_AGE_SECONDS
         try:
-            if staging_root.is_symlink():
+            if _is_link(staging_root):
                 return
-            entries = [
-                e
-                for e in staging_root.iterdir()
-                if _CACHE_STAGING_NAME.fullmatch(e.name) and not e.is_symlink() and e.is_dir()
-            ]
+            stems = {m.group(1) for e in staging_root.iterdir() if (m := _CACHE_STAGING_OR_LOCK_NAME.fullmatch(e.name))}
         except OSError:
             return
-        for entry in entries:
-            lock = FileLock(entry.with_name(f"{entry.name}.lock"), mode=_CACHE_LOCK_MODE)
+        for stem in sorted(stems):
+            entry = staging_root / stem
+            lock = FileLock(entry.with_name(f"{stem}.lock"), mode=_CACHE_LOCK_MODE)
             try:
+                if _is_link(entry):
+                    continue
                 with lock.acquire(timeout=0):
-                    if _newest_mtime(entry) < cutoff:
+                    if os.path.lexists(entry) and _newest_mtime(entry) < cutoff:
                         ModelInstallService._discard(entry)
-                if not entry.exists():
+                if not os.path.lexists(entry):
                     ModelInstallService._discard(Path(lock.lock_file))
             except (Timeout, OSError):
                 continue
 
     @staticmethod
     def _discard(path: Path) -> None:
-        """Remove a file or directory; best effort."""
+        """Remove a file or directory; best effort. A link is removed itself, never what it points to."""
         try:
-            if path.is_dir():
+            if _is_link(path):
+                try:
+                    os.unlink(path)
+                except OSError:  # a directory symlink or junction on Windows
+                    os.rmdir(path)
+            elif path.is_dir():
                 rmtree(path, ignore_errors=True)
             else:
                 path.unlink(missing_ok=True)
