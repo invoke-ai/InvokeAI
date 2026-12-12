@@ -54,7 +54,7 @@ Browser deaktivieren die Zwischenablage und Web Locks für unverschlüsselte HTT
 :::
 
 :::caution[Bewahren Sie das Passwort des Administrators auf]
-InvokeAI kann kein Passwort wiederherstellen. Wenn Sie das Passwort des letzten Administrators verlieren, setzen Sie es über die Befehlszeile mit [`invoke-usermod`](#troubleshooting) zurück.
+InvokeAI kann kein Passwort wiederherstellen. Wenn Sie das Passwort des letzten Administrators verlieren, setzen Sie es mit **Reset password** im Invoke-Launcher zurück, während Invoke beendet ist, oder über die Befehlszeile mit [`invoke-usermod`](#troubleshooting).
 :::
 
 ### Rein lokalen Zugriff prüfen
@@ -449,9 +449,9 @@ Um eine **manuelle Sicherung** wiederherzustellen, beenden Sie InvokeAI und lass
 
 | Symptom | Lösung |
 | --- | --- |
-| „Incorrect email or password“ | Prüfen Sie die Adresse mit `invoke-userlist` und setzen Sie dann das Passwort unter **Users** oder mit `invoke-usermod --email <email> --password <new>` zurück. |
+| „Incorrect email or password“ | Der Server gibt beim Start die E-Mail-Adresse des Administratorkontos aus. Prüfen Sie andere Adressen mit `invoke-userlist` und setzen Sie dann das Passwort unter **Users** oder mit `invoke-usermod --email <email> --password <new>` zurück. |
 | „User account is disabled“ | Schalten Sie den Schalter **Active** des Benutzers unter **Users** wieder ein. |
-| Das einzige Administratorpasswort verloren | `invoke-usermod --email <admin-email> --password <new>`. Es funktioniert bei beendetem oder laufendem Server. |
+| Das einzige Administratorpasswort verloren | Der Server gibt beim Start die E-Mail-Adresse des Administratorkontos aus. Nutzen Sie **Reset password** im Invoke-Launcher, solange Invoke beendet ist, oder setzen Sie das Passwort mit `invoke-usermod --email <admin-email> --password <new>` zurück. Der Befehl funktioniert bei beendetem oder laufendem Server. |
 | „Cannot remove the last administrator“ | Befördern Sie zuerst ein anderes Konto. |
 | „The system user cannot be deleted, deactivated, promoted to administrator, or given a password“ | `system` gehören die mitgelieferten Inhalte und alles aus dem Einzelbenutzermodus, was noch nicht übertragen wurde. Lassen Sie es unverändert. Um seine Arbeit in Ihr Konto zu verschieben, siehe [Frühere Arbeit aus dem Einzelbenutzermodus](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** erscheint erneut | Der Server hat in seiner Datenbank keinen aktiven Administrator gefunden. Prüfen Sie, ob er dasselbe Stammverzeichnis und dieselbe Datenbank wie zuvor verwendet (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |

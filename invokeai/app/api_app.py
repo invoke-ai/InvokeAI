@@ -56,8 +56,9 @@ from invokeai.app.api.routers import (
     working_memory,
 )
 from invokeai.app.api.sockets import SocketIO
-from invokeai.app.services.config.config_default import get_config
+from invokeai.app.services.config.config_default import InvokeAIAppConfig, get_config
 from invokeai.app.services.shared.database.errors import TransientDatabaseError
+from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.util.custom_openapi import get_openapi_func
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
@@ -66,6 +67,36 @@ app_config = get_config()
 logger = InvokeAILogger.get_logger(config=app_config)
 
 loop = asyncio.new_event_loop()
+
+
+def _log_always(msg: str) -> None:
+    """Log at INFO regardless of the logger's level, so startup information is never filtered out."""
+    record = logger.makeRecord(
+        name=logger.name,
+        level=logging.INFO,
+        fn="",
+        lno=0,
+        msg=msg,
+        args=(),
+        exc_info=None,
+    )
+    logger.handle(record)
+
+
+def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) -> str | None:
+    """Tell whoever reads the console which account administers a multiuser instance and how to regain it."""
+    if not config.multiuser:
+        return None
+    email = users.get_admin_email()
+    if email is None:
+        return (
+            "No administrator account yet: open Invoke in a browser to create one, or run: "
+            f'invoke-useradd --root "{config.root_path}" --admin'
+        )
+    return (
+        f"Administrator account: {email}. Forgot its password? Use Reset password in the Invoke launcher while Invoke "
+        f'is stopped, or run: invoke-usermod --root "{config.root_path}" --email="{email}" --password="NEW_PASSWORD"'
+    )
 
 
 @asynccontextmanager
@@ -77,17 +108,16 @@ async def lifespan(app: FastAPI):
     proto = "https" if app_config.ssl_certfile else "http"
     msg = f"Invoke running on {proto}://{app_config.host}:{app_config.port} (Press CTRL+C to quit)"
 
-    # Logging this way ignores the logger's log level and _always_ logs the message
-    record = logger.makeRecord(
-        name=logger.name,
-        level=logging.INFO,
-        fn="",
-        lno=0,
-        msg=msg,
-        args=(),
-        exc_info=None,
-    )
-    logger.handle(record)
+    _log_always(msg)
+
+    # Only a hint: a failed lookup must not abort startup, which would skip the shutdown in the `finally` below.
+    try:
+        admin_message = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
+    except Exception as e:
+        logger.warning(f"Could not look up the administrator account: {e}")
+    else:
+        if admin_message:
+            _log_always(admin_message)
 
     # Re-derive open sockets' authorization from the database on a timer. This is what
     # catches user changes made by another process — the `invoke-usermod` / `invoke-userdel`

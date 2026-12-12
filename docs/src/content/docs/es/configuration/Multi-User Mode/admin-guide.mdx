@@ -54,7 +54,7 @@ Los navegadores desactivan el portapapeles y Web Locks en las páginas HTTP sin 
 :::
 
 :::caution[Conserva la contraseña del administrador]
-InvokeAI no puede recuperar una contraseña. Si pierdes la contraseña del último administrador, restablécela desde la línea de comandos con [`invoke-usermod`](#troubleshooting).
+InvokeAI no puede recuperar una contraseña. Si pierdes la contraseña del último administrador, restablécela con **Reset password** en el launcher de Invoke mientras Invoke está detenido, o desde la línea de comandos con [`invoke-usermod`](#troubleshooting).
 :::
 
 ### Verificar el acceso solo local
@@ -449,9 +449,9 @@ Para restaurar una **copia de seguridad manual**, detén InvokeAI y mantén dete
 
 | Síntoma | Solución |
 | --- | --- |
-| "Incorrect email or password" | Comprueba la dirección con `invoke-userlist` y después restablece la contraseña desde **Users** o con `invoke-usermod --email <email> --password <new>`. |
+| "Incorrect email or password" | El servidor imprime al iniciarse el correo de la cuenta de administrador. Comprueba las demás direcciones con `invoke-userlist` y después restablece la contraseña desde **Users** o con `invoke-usermod --email <email> --password <new>`. |
 | "User account is disabled" | Vuelve a activar el interruptor **Active** del usuario en **Users**. |
-| Se ha perdido la contraseña del único administrador | `invoke-usermod --email <admin-email> --password <new>`. Funciona con el servidor detenido o en ejecución. |
+| Se ha perdido la contraseña del único administrador | El servidor imprime al iniciarse el correo de la cuenta de administrador. Usa **Reset password** en el launcher de Invoke mientras Invoke está detenido, o restablece la contraseña con `invoke-usermod --email <admin-email> --password <new>`. El comando funciona con el servidor detenido o en ejecución. |
 | "Cannot remove the last administrator" | Asciende antes a otra cuenta. |
 | "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` es propietaria del contenido incluido y de todo lo del modo de un solo usuario que aún no se haya transferido. Déjala como está. Para mover su trabajo a tu cuenta, consulta [Trabajo anterior del modo de un solo usuario](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** vuelve a aparecer | El servidor no encontró ningún administrador activo en su base de datos. Comprueba que usa la misma raíz y la misma base de datos que antes (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |

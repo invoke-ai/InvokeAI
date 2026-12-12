@@ -1,5 +1,6 @@
 """Coverage for the user-management commands: account deletion, and moving work to and from single-user mode."""
 
+import json
 import logging
 import sys
 from pathlib import Path
@@ -221,3 +222,18 @@ def test_usermod_moves_nothing_while_a_job_runs(monkeypatch: pytest.MonkeyPatch,
 
     assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "--transfer-single-user-work") == 1
     assert _projects(db, SYSTEM_USER_ID) == 1
+
+
+def test_userlist_json_reports_a_failure_as_valid_json(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    message = 'Cannot open C:\\Users\\me\\"invokeai"\\databases\\invokeai.db'
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise OSError(message)
+
+    monkeypatch.setattr(user_management, "_cli_config", lambda: InvokeAIAppConfig(use_memory_db=True))
+    monkeypatch.setattr("invokeai.app.services.shared.database.startup.open_migrated_database", fail)
+
+    assert _run(monkeypatch, user_management.userlist, "--json") == 1
+    assert json.loads(capsys.readouterr().err) == {"error": message}

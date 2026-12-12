@@ -54,7 +54,7 @@ Multi-user mode default रूप से चालू है। अगर आप
 :::
 
 :::caution[Administrator का password संभालकर रखें]
-InvokeAI password recover नहीं कर सकता। अगर आप आखिरी administrator का password खो देते हैं, तो उसे command line से [`invoke-usermod`](#troubleshooting) से रीसेट करें।
+InvokeAI password recover नहीं कर सकता। अगर आप आखिरी administrator का password खो देते हैं, तो Invoke बंद होने पर Invoke launcher के **Reset password** से, या command line से [`invoke-usermod`](#troubleshooting) से उसे रीसेट करें।
 :::
 
 ### सिर्फ़-local access जाँचें
@@ -449,9 +449,9 @@ SQLite database update से पहले, InvokeAI `db_dir` में `invokea
 
 | लक्षण | समाधान |
 | --- | --- |
-| "Incorrect email or password" | `invoke-userlist` से address जाँचें, फिर **Users** से या `invoke-usermod --email <email> --password <new>` से password रीसेट करें। |
+| "Incorrect email or password" | Server शुरू होते समय administrator account का email प्रिंट करता है। दूसरे address `invoke-userlist` से जाँचें, फिर **Users** से या `invoke-usermod --email <email> --password <new>` से password रीसेट करें। |
 | "User account is disabled" | **Users** में user का **Active** switch वापस चालू करें। |
-| इकलौते administrator का password खो गया | `invoke-usermod --email <admin-email> --password <new>`। यह server बंद या चालू, दोनों स्थितियों में काम करता है। |
+| इकलौते administrator का password खो गया | Server शुरू होते समय administrator account का email प्रिंट करता है। Invoke बंद होने पर Invoke launcher के **Reset password** का उपयोग करें, या password `invoke-usermod --email <admin-email> --password <new>` से रीसेट करें। यह command server बंद या चालू, दोनों स्थितियों में काम करता है। |
 | "Cannot remove the last administrator" | पहले किसी दूसरे account को promote करें। |
 | "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` bundled content और single-user mode की उस हर चीज़ का owner है जो अभी transfer नहीं हुई। इसे जैसा है वैसा ही छोड़ दें। उसका काम अपने account में ले जाने के लिए, [Single-user mode का पिछला काम](#earlier-work-from-single-user-mode) देखें। |
 | **Set up Invoke** फिर से दिखता है | Server को अपने database में कोई सक्रिय administrator नहीं मिला। जाँचें कि वह पहले जैसा ही root और database इस्तेमाल करता है (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`)। |

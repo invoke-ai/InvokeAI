@@ -54,7 +54,7 @@ Browsers turn off the clipboard and Web Locks for plain-HTTP pages at a network 
 :::
 
 :::caution[Keep the administrator's password]
-InvokeAI cannot recover a password. If you lose the last administrator's password, reset it from the command line with [`invoke-usermod`](#troubleshooting).
+InvokeAI cannot recover a password. If you lose the last administrator's password, reset it with **Reset password** in the Invoke launcher while Invoke is stopped, or from the command line with [`invoke-usermod`](#troubleshooting).
 :::
 
 ### Verify local-only access
@@ -449,9 +449,9 @@ To restore a **manual backup**, stop InvokeAI and keep all writers stopped throu
 
 | Symptom | Fix |
 | --- | --- |
-| "Incorrect email or password" | Check the address with `invoke-userlist`, then reset the password from **Users** or with `invoke-usermod --email <email> --password <new>`. |
+| "Incorrect email or password" | The server prints the administrator account's email at startup. Check other addresses with `invoke-userlist`, then reset the password from **Users** or with `invoke-usermod --email <email> --password <new>`. |
 | "User account is disabled" | Turn the user's **Active** switch back on in **Users**. |
-| Lost the only administrator password | `invoke-usermod --email <admin-email> --password <new>`. It works with the server stopped or running. |
+| Lost the only administrator password | The server prints the administrator account's email at startup. Use **Reset password** in the Invoke launcher while Invoke is stopped, or reset the password with `invoke-usermod --email <admin-email> --password <new>`. The command works with the server stopped or running. |
 | "Cannot remove the last administrator" | Promote another account first. |
 | "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` owns the bundled content and anything from single-user mode not yet transferred. Leave it as it is. To move its work to your account, see [Earlier work from single-user mode](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** appears again | The server found no active administrator in its database. Check that it uses the same root and database as before (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |

@@ -471,7 +471,7 @@ def _list_users_json() -> bool:
         return True
 
     except Exception as e:
-        print(f'{{"error": "{e}"}}', file=sys.stderr)
+        print(json.dumps({"error": str(e)}), file=sys.stderr)
         return False
 
 
