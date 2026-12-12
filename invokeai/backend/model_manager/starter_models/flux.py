@@ -4,6 +4,7 @@ from invokeai.backend.model_manager.starter_models.common import (
     TINY_AUTOENCODER_NOTE,
     clip_l_encoder,
     clip_vit_l_image_encoder,
+    flux_vae,
     gemma2_2b_encoder,
     siglip,
     t5_8b_quantized_encoder,
@@ -15,15 +16,6 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelFormat,
     ModelType,
     PiDDecoderVariantType,
-)
-
-flux_vae = StarterModel(
-    source_urls=["https://huggingface.co/black-forest-labs/FLUX.1-schnell"],
-    name="FLUX.1-schnell_ae",
-    base=BaseModelType.Flux,
-    source="black-forest-labs/FLUX.1-schnell::ae.safetensors",
-    description="FLUX VAE compatible with both schnell and dev variants.",
-    type=ModelType.VAE,
 )
 
 taef1 = StarterModel(

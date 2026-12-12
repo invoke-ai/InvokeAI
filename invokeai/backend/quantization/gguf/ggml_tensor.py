@@ -171,19 +171,20 @@ class GGMLTensor(torch.Tensor):
         """
         return self
 
-    def get_dequantized_tensor(self):
+    def get_dequantized_tensor(self, dtype: torch.dtype | None = None):
         """Return the dequantized tensor.
 
         Args:
-            dtype: The dtype of the dequantized tensor.
+            dtype: The dtype of the result, and the one the block kernels compute in. None (the default) gives the
+                compute dtype through the kernels' own precision: Q8_0 multiplies its scale and codes in float16, for
+                one. A float32 tensor stored quantized asks for float32, which decodes it exactly.
         """
         if self._ggml_quantization_type in TORCH_COMPATIBLE_QTYPES:
-            return self.quantized_data.to(self.compute_dtype)
+            return self.quantized_data.to(dtype or self.compute_dtype)
         elif self._ggml_quantization_type in DEQUANTIZE_FUNCTIONS:
-            # TODO(ryand): Look into how the dtype param is intended to be used.
             return dequantize(
-                data=self.quantized_data, qtype=self._ggml_quantization_type, oshape=self.tensor_shape, dtype=None
-            ).to(self.compute_dtype)
+                data=self.quantized_data, qtype=self._ggml_quantization_type, oshape=self.tensor_shape, dtype=dtype
+            ).to(dtype or self.compute_dtype)
         else:
             # There is no GPU implementation for this quantization type, so fallback to the numpy implementation.
             # The numpy implementation infers the output shape from the stored (possibly reshaped) data, so reshape
@@ -192,7 +193,7 @@ class GGMLTensor(torch.Tensor):
             return (
                 torch.from_numpy(new)
                 .reshape(self.tensor_shape)
-                .to(self.quantized_data.device, dtype=self.compute_dtype)
+                .to(self.quantized_data.device, dtype=dtype or self.compute_dtype)
             )
 
     @classmethod

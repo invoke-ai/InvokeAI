@@ -59,6 +59,11 @@ from invokeai.backend.model_manager.configs.ip_adapter import (
     IPAdapter_InvokeAI_SD2_Config,
     IPAdapter_InvokeAI_SDXL_Config,
 )
+from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
+    KandinskyImageSR_Checkpoint_Config,
+    KandinskyImageSR_Diffusers_Config,
+    KandinskyImageSR_GGUF_Config,
+)
 from invokeai.backend.model_manager.configs.llava_onevision import LlavaOnevision_Diffusers_Config
 from invokeai.backend.model_manager.configs.lora import (
     ControlLoRA_LyCORIS_FLUX_Config,
@@ -413,6 +418,9 @@ _PINNED_MODEL_CLASS_MARKERS = {
     "AutoencoderKLMiniMaxH3Audio",
     # MOSS-Image's pipeline is remote code upstream; its classes are vendored under invokeai/backend/moss_image.
     "MOSSImagePipeline",
+    # Kandinsky ImageSR's pipeline lives in kandinskylab's own package; its transformer is vendored under
+    # invokeai/backend/kandinsky_image_sr.
+    "KandinskyImageSRPipeline",
 }
 
 
@@ -698,6 +706,9 @@ AnyModelConfig = Annotated[
         Annotated[T2IAdapter_Diffusers_SDXL_Config, T2IAdapter_Diffusers_SDXL_Config.get_tag()],
         # Misc models
         Annotated[Spandrel_Checkpoint_Config, Spandrel_Checkpoint_Config.get_tag()],
+        Annotated[KandinskyImageSR_Diffusers_Config, KandinskyImageSR_Diffusers_Config.get_tag()],
+        Annotated[KandinskyImageSR_GGUF_Config, KandinskyImageSR_GGUF_Config.get_tag()],
+        Annotated[KandinskyImageSR_Checkpoint_Config, KandinskyImageSR_Checkpoint_Config.get_tag()],
         Annotated[CLIPEmbed_Diffusers_G_Config, CLIPEmbed_Diffusers_G_Config.get_tag()],
         Annotated[CLIPEmbed_Diffusers_L_Config, CLIPEmbed_Diffusers_L_Config.get_tag()],
         Annotated[CLIPEmbed_Checkpoint_G_Config, CLIPEmbed_Checkpoint_G_Config.get_tag()],

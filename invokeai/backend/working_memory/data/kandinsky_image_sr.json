@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "coefficients": [
+    {
+      "estimator": "kandinsky_image_sr.transformer",
+      "version": 1,
+      "platform": {},
+      "values": {
+        "k_token": 131072
+      },
+      "provenance": "Peak device bytes per token of one Kandinsky ImageSR transformer forward over one latent tile (4096 tokens for the released 128x128 tile). Measured on the kandinsky_image_sr.transformer points: RTX 4090 (CUDA), bf16 autocast, fully resident, demand_peak; 488.0 MiB under the native allocator and 402.0 MiB under cudaMallocAsync for the tile. 131072 (0.125 MiB per token, 512 MiB per tile) is 1.05x the native point and 1.27x the cudaMallocAsync one, within the 1.3x upper bound of both. Not measured off CUDA; the entry is unkeyed because the term is GEMM and fused-attention activations rather than convolution workspaces, and the analytic score-matrix term prices a backend without a fused kernel."
+    }
+  ],
+  "points": [
+    {
+      "estimator": "kandinsky_image_sr.transformer",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "tokens": 4096,
+        "score_matrix_bytes": 0,
+        "streamed_layer_bytes": 0,
+        "dequant_bytes": 0
+      },
+      "measured_bytes": 511705088,
+      "method": "demand_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090, Windows, torch 2.13.0+cu130, diffusers 0.42.1, the native allocator (no PYTORCH_CUDA_ALLOC_CONF). One fresh process per run with the server runtime applied before torch is imported, as scripts/working_memory/fresh_points.py does; the released bf16 transformer resident; one forward of upscale.predict_tile on a (1, 16, 128, 128) latent (4096 tokens) at t=0.244 under bf16 autocast, SDPA as the server runtime ranks it. demand_peak of the cold window (driver 511705088, reserved 425721856, allocated 285902848; the warm window's driver peak 404750336), the same over two runs."
+    },
+    {
+      "estimator": "kandinsky_image_sr.transformer",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "tokens": 4096,
+        "score_matrix_bytes": 0,
+        "streamed_layer_bytes": 0,
+        "dequant_bytes": 0
+      },
+      "measured_bytes": 421527552,
+      "method": "demand_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090, Windows, torch 2.13.0+cu130, diffusers 0.42.1, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync. One fresh process per run with the server runtime applied before torch is imported, as scripts/working_memory/fresh_points.py does; the released bf16 transformer resident; one forward of upscale.predict_tile on a (1, 16, 128, 128) latent (4096 tokens) at t=0.244 under bf16 autocast, SDPA as the server runtime ranks it. demand_peak of the cold window (driver 421527552, reserved 335544320, allocated 285901840; the warm window's driver peak 301989888), the same over two runs."
+    }
+  ]
+}
