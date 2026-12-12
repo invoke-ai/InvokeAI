@@ -56,6 +56,7 @@ def test_diffusers_tokenizer_size_uses_text_encoder_assets(tmp_path) -> None:
     [
         (gguf.GGMLQuantizationType.F32, 1),
         (gguf.GGMLQuantizationType.F16, 2),
+        (gguf.GGMLQuantizationType.BF16, 2),
         (gguf.GGMLQuantizationType.Q5_1, 1 + HOST_DEQUANT_PEAK_COPIES),
     ],
 )
