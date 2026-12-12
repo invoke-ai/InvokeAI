@@ -28,9 +28,11 @@ from invokeai.backend.model_manager.load import (
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
 from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import model_load_oom_boundary, reserve_host_room
 
 
 @dataclass
@@ -50,6 +52,43 @@ class _KeyEdits:
     watchers: int = 0
     # Bumped as each edit that changed how the model loads ends.
     generation: int = 0
+
+
+# Torch weight-file suffixes. A subdirectory without any of them is left out of the estimate: it is a
+# configuration folder (scheduler/, feature_extractor/, ...) or an alternative export beside the torch
+# weights (onnx/) that a torch loader never opens. The cost is that a directory whose nested weights are
+# ONNX only is sized by its root alone.
+_WEIGHT_FILE_SUFFIXES = frozenset({".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"})
+
+
+def _has_weight_files(directory: Path) -> bool:
+    """Whether the subtree holds at least one torch weight file."""
+    for child in directory.iterdir():
+        if child.is_file():
+            if child.suffix.lower() in _WEIGHT_FILE_SUFFIXES:
+                return True
+        elif child.is_dir() and not child.is_symlink() and _has_weight_files(child):
+            return True
+    return False
+
+
+def _estimate_path_size(model_path: Path) -> int:
+    """Estimate a local model file or directory, including supported nested weights.
+
+    `calc_model_size_by_fs` covers the root only (it handles index.json totals and variant
+    selection); nested weight directories are added by walking, but only subdirectories that
+    actually contain weight files are descended into. Sibling snapshot directories that do hold
+    weights still over-count: this figure only feeds a conservative early host refusal, never an
+    eviction budget, so over-counting risks nothing unsafe.
+    """
+    size = calc_model_size_by_fs(model_path)
+    if model_path.is_dir():
+        size += sum(
+            _estimate_path_size(child)
+            for child in model_path.iterdir()
+            if child.is_dir() and not child.is_symlink() and _has_weight_files(child)
+        )
+    return size
 
 
 class _RecordEdits:
@@ -341,6 +380,8 @@ class ModelLoadService(ModelLoadServiceBase):
         model_path: Path,
         loader: Optional[Callable[[Path], AnyModel]] = None,
         part_of: Optional[tuple[str, str]] = None,
+        *,
+        estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         # Resolve the calling thread's cache once so the whole load uses a single device's cache.
         ram_cache = self.ram_cache
@@ -396,7 +437,7 @@ class ModelLoadService(ModelLoadServiceBase):
         # process-global, non-thread-safe monkey-patches as the main loader, so it takes the write
         # lock to exclude concurrent VRAM moves. Re-check the cache after acquiring the lock in case
         # a worker sharing this cache built it while we waited.
-        with MODEL_LOAD_LOCK.write_lock():
+        with model_load_oom_boundary(model_path.name), MODEL_LOAD_LOCK.write_lock():
             try:
                 cache_record, first_use_claim = ram_cache.get_with_first_use_claim(key=cache_key)
                 return LoadedModelWithoutConfig(
@@ -404,6 +445,16 @@ class ModelLoadService(ModelLoadServiceBase):
                 )
             except IndexError:
                 pass
+            # Host admission only, and only where the cache applies it (integrated CUDA — see
+            # ModelCache.host_admission_applies): elsewhere the walk and the ceiling ask are
+            # host-only estimation the cache would discard, so skip the block entirely. The file
+            # size is a construction estimate, not a cache-cap request: sized here, a large file
+            # would evict idle models that the smaller built model never needed room for (and
+            # would still evict when construction then fails), so cap eviction stays in put(),
+            # sized by the model that was actually built.
+            if ram_cache.host_admission_applies():
+                path_bytes = (estimate_host_bytes or _estimate_path_size)(model_path)
+                reserve_host_room(ram_cache.make_room, 0, path_bytes)
             raw_model = loader(model_path)
             # The admission claim shields the record until this retrieval's own claim takes over
             # (see ModelCache.put), so nothing can evict the model still held in raw_model here.

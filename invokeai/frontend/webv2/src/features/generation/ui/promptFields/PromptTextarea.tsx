@@ -1,5 +1,5 @@
 import type { ResizableTextareaProps } from '@platform/ui';
-import type { Ref, UIEvent } from 'react';
+import type { MouseEvent, Ref, UIEvent } from 'react';
 
 import { Box } from '@chakra-ui/react';
 import { PROMPT_ATTENTION_TARGET_PROPS } from '@features/generation/ui/promptFields/promptAttentionHotkeys';
@@ -45,6 +45,8 @@ interface PromptTextareaProps extends Omit<ResizableTextareaProps, 'underlay'> {
   showLineNumbers?: boolean;
   /** value must equal the concatenated chunks, and the input must be readOnly. */
   templateChunks?: [string, string, string] | null;
+  /** Leaves the merged view `templateChunks` shows; called for a click in it that selects nothing. */
+  onExitMergedView?: () => void;
   value: string;
 }
 
@@ -61,6 +63,8 @@ const setRef = (ref: Ref<HTMLTextAreaElement> | undefined, element: HTMLTextArea
   (ref as { current: HTMLTextAreaElement | null }).current = element;
 };
 
+const readSelection = (textarea: HTMLTextAreaElement): string => `${textarea.selectionStart}:${textarea.selectionEnd}`;
+
 export const PromptTextarea = ({
   attentionSyntax = 'highlight',
   fontFamily = 'mono',
@@ -68,6 +72,9 @@ export const PromptTextarea = ({
   highlightDynamicPrompts = false,
   knownWildcards,
   lineHeight,
+  onClick,
+  onExitMergedView,
+  onMouseDown,
   onScroll,
   showLineNumbers = false,
   showSyntaxHighlighting,
@@ -138,6 +145,34 @@ export const PromptTextarea = ({
       onScroll?.(event);
     },
     [onScroll]
+  );
+
+  const selectionAtMouseDownRef = useRef('');
+
+  const handleMouseDown = useCallback(
+    (event: MouseEvent<HTMLTextAreaElement>) => {
+      selectionAtMouseDownRef.current = readSelection(event.currentTarget);
+      onMouseDown?.(event);
+    },
+    [onMouseDown]
+  );
+
+  // A gesture that selected text to copy stays. Compared with mouse down, not tested for empty: a click on a selection
+  // collapses it only after the click event.
+  const handleClick = useCallback(
+    (event: MouseEvent<HTMLTextAreaElement>) => {
+      const textarea = event.currentTarget;
+      const selected =
+        textarea.selectionStart !== textarea.selectionEnd &&
+        readSelection(textarea) !== selectionAtMouseDownRef.current;
+
+      if (templateChunks && !selected) {
+        onExitMergedView?.();
+      }
+
+      onClick?.(event);
+    },
+    [onClick, onExitMergedView, templateChunks]
   );
 
   const lineNumberMetrics = useMemo(
@@ -250,6 +285,8 @@ export const PromptTextarea = ({
       textareaRef={handleTextareaRef}
       underlay={underlay}
       value={value}
+      onClick={handleClick}
+      onMouseDown={handleMouseDown}
       onScroll={handleScroll}
     />
   );

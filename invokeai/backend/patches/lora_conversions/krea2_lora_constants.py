@@ -1,14 +1,14 @@
-"""Krea-2 LoRA prefix constants, kohya key-reconstruction helpers and the Control LoRA detector.
+"""Krea-2 LoRA prefix constants, kohya key-reconstruction helpers, the LoRA and Control LoRA detectors.
 
 The prefixes namespace LoRA patch keys when applying them to Krea-2 models.
 
-The kohya/LyCORIS reconstruction helpers and the Control LoRA detector live here rather than in
-``krea2_lora_conversion_utils`` so that ``model_manager.configs.lora`` can identify those files without importing
-the converter: the converter pulls in the patch layers, which import ``model_manager.load``, closing an import cycle
-back into ``model_manager.configs``. Same reason ``anima_lora_constants`` exists.
+The reconstruction helpers and the detectors live here rather than in ``krea2_lora_conversion_utils`` so that
+identifying a file (``lora_families``, and the explicit-base override in ``model_manager.configs.lora``) does not
+import the converter.
 """
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from invokeai.backend.patches.lora_conversions.kohya_key_utils import (
@@ -25,8 +25,8 @@ KREA2_LORA_TRANSFORMER_PREFIX = "lora_transformer-"
 KREA2_LORA_QWEN3VL_PREFIX = "lora_qwen3vl-"
 
 # LyCORIS LoKr weight keys: the Kronecker operands ``lokr_w1`` / ``lokr_w2``, each optionally factored further into
-# an ``_a``/``_b`` pair, plus the optional Tucker core ``lokr_t2``. Identification (``model_manager.configs.lora``)
-# and the converter's suffix map both derive from this one list so they cannot drift apart.
+# an ``_a``/``_b`` pair, plus the optional Tucker core ``lokr_t2``. Identification (below) and the converter's suffix
+# map both derive from this one list so they cannot drift apart.
 LOKR_WEIGHT_KEYS = ("lokr_w1", "lokr_w1_a", "lokr_w1_b", "lokr_w2", "lokr_w2_a", "lokr_w2_b", "lokr_t2")
 
 
@@ -102,7 +102,7 @@ def split_kohya_krea2_key(key: str | int) -> tuple[str, str, str] | None:
 def is_kohya_krea2_lora_key(key: str | int) -> bool:
     """True if ``key`` is a kohya-flattened key naming a Krea-2 module the converter can reconstruct.
 
-    Identification (``model_manager.configs.lora``) uses this instead of matching ``lora_unet_<module>``
+    The explicit Krea-2 override (``model_manager.configs.lora``) uses this instead of matching ``lora_unet_<module>``
     prefixes. That spelling is not Krea-2's alone: Wan writes ``lora_unet_blocks_<idx>_...`` and Anima
     ``lora_unet_[llm_adapter_]blocks_<idx>_...``, so a prefix match sweeps their kohya LoRAs into the
     explicit Krea-2 override, where they install and then silently no-op at generation time. Reconstructing
@@ -145,3 +145,157 @@ def is_krea2_control_lora_state_dict(state_dict: dict[str | int, Any]) -> bool:
             return False
         modules.setdefault(key[:-2], set()).add(key[-1])
     return bool(modules) and all(halves == {"A", "B"} for halves in modules.values())
+
+
+def has_krea2_lora_keys(state_dict: dict[str | int, Any]) -> bool:
+    """True if the state dict targets Krea-2's distinctive modules.
+
+    Covers both the diffusers naming (``text_fusion`` / ``time_mod_proj``) and the native/ComfyUI naming
+    (``txtfusion``, or the gated attention ``attn.wq`` + ``attn.gate`` unique to Krea-2's single-stream
+    blocks) so native-format LoRAs are recognized as Krea-2 rather than falling through to another base.
+    """
+    str_keys = [k for k in state_dict.keys() if isinstance(k, str)]
+    if any(("text_fusion" in k or "txtfusion" in k or "time_mod_proj" in k) for k in str_keys):
+        return True
+    # Native gated attention identifies a transformer-only Krea-2 LoRA that lacks the text-fusion stage.
+    return any(".attn.wq." in k for k in str_keys) and any(".attn.gate." in k for k in str_keys)
+
+
+# Each LoRA weight half must be accompanied by its partner half. An orphaned half installs successfully
+# but crashes later during LoRA conversion, so we reject it at identification time.
+_LORA_PAIR_PARTNERS = {
+    "lora_A.weight": "lora_B.weight",
+    "lora_B.weight": "lora_A.weight",
+    "lora_down.weight": "lora_up.weight",
+    "lora_up.weight": "lora_down.weight",
+}
+
+
+def lora_weight_keys_are_all_paired(
+    state_dict: dict[str | int, Any], key_filter: Callable[[str], bool] | None = None
+) -> bool:
+    """True if *every* lora_A/lora_B/lora_down/lora_up weight (optionally restricted to the keys `key_filter`
+    accepts) has its partner half present. Returns True when there are no such weights at all (nothing to
+    invalidate)."""
+    string_keys = {key for key in state_dict if isinstance(key, str)}
+    for key in string_keys:
+        if key_filter is not None and not key_filter(key):
+            continue
+        for suffix, partner_suffix in _LORA_PAIR_PARTNERS.items():
+            if key.endswith(suffix):
+                if f"{key[: -len(suffix)]}{partner_suffix}" not in string_keys:
+                    return False
+                break
+    return True
+
+
+def has_complete_lora_pair(state_dict: dict[str | int, Any], key_filter: Callable[[str], bool] | None = None) -> bool:
+    """True if at least one complete lora_A/B (or lora_down/up) pair exists, optionally restricted to the
+    keys `key_filter` accepts.
+
+    Note this only requires a *complete* pair to exist; it does not by itself reject dangling halves
+    elsewhere — callers pair it with :func:`lora_weight_keys_are_all_paired` (over the whole state dict)
+    to also reject orphaned halves anywhere.
+    """
+    string_keys = {key for key in state_dict if isinstance(key, str)}
+    for key in string_keys:
+        if key_filter is not None and not key_filter(key):
+            continue
+        for suffix, partner_suffix in _LORA_PAIR_PARTNERS.items():
+            if key.endswith(suffix) and f"{key[: -len(suffix)]}{partner_suffix}" in string_keys:
+                return True
+    return False
+
+
+# LyCORIS LoKr layers carry Kronecker operands instead of a lora_A/B (or lora_down/up) pair. `LoKRLayer` needs
+# both operands, each exactly once: whole (`lokr_w1` / `lokr_w2`) or factored into a complete `_a`/`_b` pair.
+# A module missing an operand, holding half a factored pair, or spelling one operand both ways installs fine
+# but fails when the layer is built at generation time — the LoKr counterpart of an orphaned lora_A/B half —
+# so completeness is checked per module, like the A/B pairing.
+_LOKR_WEIGHT_SUFFIXES = tuple(f".{key}" for key in LOKR_WEIGHT_KEYS)
+
+
+def _lokr_suffixes_by_module(
+    state_dict: dict[str | int, Any], key_filter: Callable[[str], bool] | None = None
+) -> dict[str, set[str]]:
+    """Group the LoKr weight keys (optionally restricted to the keys `key_filter` accepts) by module path."""
+    suffixes_by_module: dict[str, set[str]] = {}
+    for key in state_dict:
+        if not isinstance(key, str) or not key.endswith(_LOKR_WEIGHT_SUFFIXES):
+            continue
+        if key_filter is not None and not key_filter(key):
+            continue
+        module_path, _, suffix = key.rpartition(".")
+        suffixes_by_module.setdefault(module_path, set()).add(suffix)
+    return suffixes_by_module
+
+
+def _lokr_operand_is_complete(suffixes: set[str], operand: str) -> bool:
+    """True if a LoKr operand (`lokr_w1` or `lokr_w2`) is present exactly once: whole, or as a full `_a`/`_b` pair."""
+    whole = operand in suffixes
+    factored = suffixes & {f"{operand}_a", f"{operand}_b"}
+    return (whole and not factored) or (not whole and len(factored) == 2)
+
+
+def _lokr_module_is_complete(suffixes: set[str]) -> bool:
+    return _lokr_operand_is_complete(suffixes, "lokr_w1") and _lokr_operand_is_complete(suffixes, "lokr_w2")
+
+
+def has_complete_lokr_layer(state_dict: dict[str | int, Any], key_filter: Callable[[str], bool] | None = None) -> bool:
+    """True if at least one complete LoKr module exists, optionally restricted to the keys `key_filter` accepts.
+
+    Like :func:`has_complete_lora_pair`, this does not reject incomplete modules elsewhere — callers pair it
+    with :func:`lokr_layers_are_all_complete`.
+    """
+    return any(
+        _lokr_module_is_complete(suffixes) for suffixes in _lokr_suffixes_by_module(state_dict, key_filter).values()
+    )
+
+
+def lokr_layers_are_all_complete(state_dict: dict[str | int, Any]) -> bool:
+    """True if *every* LoKr module in the state dict is complete. Returns True when there are none."""
+    return all(_lokr_module_is_complete(suffixes) for suffixes in _lokr_suffixes_by_module(state_dict).values())
+
+
+# Dotted layouts the converter understands for an explicit Krea-2 override (a transformer-only or
+# text-encoder-only LoRA that lacks the auto-detection text_fusion/time_mod_proj keys still installs under
+# an explicit base). The kohya/LyCORIS layout is deliberately absent - see `key_is_supported_krea2_layout`.
+_KREA2_SUPPORTED_LORA_PREFIXES = (
+    "transformer.transformer_blocks.",
+    "transformer_blocks.",
+    # The converter also supports the `diffusion_model.` transformer layout
+    # (see krea2_lora_conversion_utils.lora_model_from_krea2_state_dict).
+    "diffusion_model.transformer_blocks.",
+    "diffusion_model.blocks.",
+    "diffusion_model.txtfusion.",
+    "diffusion_model.first.",
+    "diffusion_model.tmlp.",
+    "diffusion_model.tproj.",
+    "diffusion_model.txtmlp.",
+    "diffusion_model.last.linear.",
+    "base_model.model.transformer.transformer_blocks.",
+    # The fal / Krea trainer's PEFT keys on the native module names.
+    "base_model.model.blocks.",
+    "base_model.model.txtfusion.",
+    "base_model.model.first.",
+    "base_model.model.tmlp.",
+    "base_model.model.tproj.",
+    "base_model.model.txtmlp.",
+    "base_model.model.last.linear.",
+    "text_encoder.",
+    "base_model.model.text_encoder.",
+)
+
+
+def key_is_supported_krea2_layout(key: str) -> bool:
+    """True if `key` names a module in a layout the Krea-2 converter can map.
+
+    The dotted layouts are matched by prefix. The kohya/LyCORIS layout is not, because its `lora_unet_`
+    spelling is shared: Wan writes `lora_unet_blocks_<idx>_...` and Anima `lora_unet_[llm_adapter_]blocks_
+    <idx>_...`, so per-module prefixes such as `lora_unet_blocks_` still sweep those files into the explicit
+    Krea-2 override, where they install and then silently no-op at generation time. Asking the converter's
+    own un-flattener whether the flattened path reconstructs to a Krea-2 module leaf rejects them, and as a
+    bonus accepts the doubled-separator spelling (`lora_unet__blocks_...`) that the converter tolerates but
+    no prefix spelled out (review 4888833569, notes 2 and 3).
+    """
+    return key.startswith(_KREA2_SUPPORTED_LORA_PREFIXES) or is_kohya_krea2_lora_key(key)

@@ -1,0 +1,235 @@
+---
+title: Rundgang
+description: Wie die Invoke-Workbench aufgebaut ist, wie Sie Panels in den Seitenleisten und in der Mitte anordnen und wie Sie bevorzugte Anordnungen als Layout-Presets speichern.
+lastUpdated: 2026-10-30
+---
+
+import WorkbenchLayout from '@components/WorkbenchLayout.astro';
+
+Das Hauptfenster von Invoke, die **Workbench**, besteht aus Panels, die Sie passend zur jeweiligen Aufgabe anordnen können. Legen Sie Werkzeuge, die Sie gemeinsam verwenden, nebeneinander, verschieben Sie die Galerie auf die Seite, die Ihnen lieber ist, lassen Sie die Vorschau über dem Canvas schweben und speichern Sie das Ergebnis als **Layout-Preset**, um mit einem Klick dorthin zurückzukehren.
+
+## Die Bestandteile der Workbench
+
+<WorkbenchLayout
+  role="group"
+  aria-label="Diagramm der Invoke-Workbench: oben die obere Leiste, auf jeder Seite eine Symbolleiste und ein Panel, in der Mitte das zentrale Panel mit einem schwebenden Image-Map-Fenster und unten die Statusleiste. Nummerierte Markierungen kennzeichnen die unten beschriebenen Bedienelemente."
+  style="width: 100%; height: auto;"
+/>
+
+Fahren Sie mit der Maus über einen nummerierten Kreis oder tippen Sie auf einem Touchscreen darauf, um eine kurze Beschreibung zu sehen. Die folgende Tabelle beschreibt jeden ausführlich.
+
+| | Bestandteil | Funktion |
+| --- | --- | --- |
+| 1 | **App-Menü** | Links zum Launchpad, zu **Settings** und zur Befehlspalette, dann die Gruppe **Manage** (Projects, Models, Nodes, Fonts, Users, Queue und **Widgets…**) und Hilfe. Models, Nodes und Users sehen nur Konten, die sie verwalten dürfen. Die Suchschaltfläche neben dem Projektumschalter öffnet ebenfalls die Befehlspalette. |
+| 2 | **Projektumschalter** | Zeigt das aktive Projekt an und wechselt zwischen Projekten. Siehe [Mit Projekten arbeiten](/users-guide/projects/introduction/). |
+| 3 | **Tabs der Layout-Presets** | Ein Tab pro gespeichertem Layout. Ein Punkt am Symbol eines Tabs bedeutet, dass dieses Layout in diesem Projekt ungespeicherte Änderungen hat; der Pfeil des aktiven Tabs öffnet das Preset-Menü. Gibt es mehr Tabs, als Platz haben, wird die Zeile am Rand ausgeblendet, und ein Pfeil scrollt zu den übrigen. |
+| 4 | **Save as new preset** | Speichert die aktuelle Anordnung als neues Preset. |
+| 5 | **Invoke-Steuerung** | Die Anzahl der Iterationen und die Schaltfläche **Invoke**. Ihre Karte, die beim Darüberfahren erscheint, legt die Route fest: woher die Einstellungen kommen und wohin die Ergebnisse gehen. Siehe [Wenn Invoke blockiert ist](#when-invoke-is-blocked). |
+| 6 | **Seitenleisten** | Ein Streifen mit Symbolen an jedem Rand des Fensters, ein Symbol pro Panel auf dieser Seite. |
+| 7 | **Seitenleistenmenü (…)** | Fügt einer Seitenleiste Panels hinzu oder entfernt sie. **Widgets…** am unteren Ende listet alle Panels auf. |
+| 8 | **Seitenpanels** | Zeigen das ausgewählte Panel der benachbarten Seitenleiste. |
+| 9 | **Größenziehpunkt** | Ziehen Sie daran, um ein Seitenpanel breiter oder schmaler zu machen oder es einzuklappen. |
+| 10 | **Zentrales Panel** | Der Hauptarbeitsbereich: Preview, Canvas, Gallery, Workflow-Editor oder Image Map. |
+| 11 | **Menü der zentralen Ansicht** | Wechselt, was in der Mitte angezeigt wird, und fügt zentrale Ansichten hinzu oder schließt sie. |
+| 12 | **Schwebendes Fenster** | Ein von seiner Seitenleiste gelöstes Panel, das Sie beliebig verschieben und in der Größe ändern können. |
+| 13 | **Platz des schwebenden Panels in der Seitenleiste** | Ein gestricheltes Symbol, das markiert, woher ein schwebendes Panel stammt. Klicken Sie darauf, um das Fenster in den Vordergrund zu holen; klicken Sie mit der rechten Maustaste darauf, um das Panel anzudocken oder zu entfernen. |
+| 14 | **Statusleiste** | Kleine Status-Chips: Serververbindung, Warteschlange, Galerie, automatisches Speichern und Benachrichtigungen. |
+
+### Seitenleisten und Seitenpanels
+
+Die **linke Seitenleiste** ist für Panels, mit denen Sie *erstellen*, etwa **Generate**, **Upscale** und **Video**. Die **rechte Seitenleiste** ist für Panels, mit denen Sie Ergebnisse *prüfen*, etwa **Gallery**, **Layers** und **Queue**. Jede Seitenleiste kann mehrere Panels aufnehmen, ihr Seitenpanel zeigt aber jeweils nur eines an:
+
+- Klicken Sie auf ein Symbol in der Seitenleiste, um das zugehörige Panel anzuzeigen. Fahren Sie mit der Maus über ein Symbol, um seinen Namen zu sehen.
+- Klicken Sie auf das Symbol des bereits angezeigten Panels, um das Seitenpanel einzuklappen und der Mitte mehr Platz zu geben. Klicken Sie erneut darauf, um das Panel in derselben Breite zurückzuholen.
+- Ziehen Sie den **Größenziehpunkt** zwischen einem Seitenpanel und der Mitte, um seine Breite zu ändern. Wenn Sie deutlich über die schmalste Größe hinaus ziehen, wird es eingeklappt.
+
+Seitenpanels schrumpfen bei Bedarf, wenn das Fenster schmal wird, sodass die Mitte immer eine nutzbare Breite behält.
+
+### Das zentrale Panel
+
+Das zentrale Panel zeigt jeweils eine **Ansicht**. Die Schaltfläche in seiner oberen linken Ecke (zum Beispiel **Preview**) nennt die aktuelle Ansicht; klicken Sie darauf, um das Menü der zentralen Ansicht zu öffnen:
+
+- **Center views** listet die Ansichten auf, die bereits in der Mitte platziert sind. Wählen Sie eine aus, um zu ihr zu wechseln.
+- **Add to center** listet andere Panels auf, die in der Mitte angezeigt werden können.
+- **Close** entfernt die aktuelle Ansicht. Die Mitte behält immer mindestens eine Ansicht.
+
+Drücken Sie <kbd>Z</kbd>, um die Vorschau in die Mitte zu holen und wieder zur vorherigen Ansicht zurückzukehren. So können Sie schnell ein Ergebnis prüfen, während Sie am Canvas oder an einem Workflow arbeiten.
+
+Die Schaltfläche **Auto-switch** im Kopfbereich der Vorschau zeigt den aktuellen Modus als Symbol an (fahren Sie mit der Maus darüber, um den Namen zu sehen) und öffnet ein Menü, in dem Sie festlegen, was die Vorschau anzeigt, während Jobs laufen:
+
+- **In progress**: jedes Bild, während es generiert wird, und dann das fertige Ergebnis. Das fertige Ergebnis bleibt sichtbar, bis das nächste Bild seine erste Vorschau zeigt; bis dahin, während das Bild sein Modell lädt oder sich vorbereitet, steht oben in der Vorschau *Starting…* oder die Fortschrittsmeldung, die der Lauf meldet. Neue Projekte beginnen mit diesem Modus.
+- **Newest**: jedes fertige Ergebnis, ohne die Zwischenbilder.
+- **Off**: Die Vorschau bleibt bei dem, was Sie ausgewählt haben; neue Ergebnisse erscheinen nur in der Galerie.
+
+Wenn Sie selbst ein fertiges Element auswählen, in der Galerie oder mit den Pfeilen der Vorschau, wird Auto-switch auf **Off** gestellt, damit Ihre Auswahl sichtbar bleibt, bis Sie wieder einen Modus wählen. Wenn Sie ein Bild auswählen, das noch generiert wird, also eine Kachel in Generierung in der Galerie oder im Filmstreifen, wird Auto-switch auf **In progress** gestellt, und dieses Bild bleibt während der Generierung sichtbar, selbst wenn daneben ein weiteres beginnt. Das eigene Auto-switch des Staging-Bereichs auf dem Canvas folgt denselben Regeln. Die Einstellung wird mit dem Projekt gespeichert. Projekte, die erstellt wurden, bevor es diese Einstellung gab, öffnen mit **Off**.
+
+Der Kopfbereich der Vorschau enthält die nächsten Schritte für das angezeigte Bild. Klicken Sie auf den Board- und Elementnamen am Anfang, um eine Mini-Galerie zu öffnen und zu einem anderen Bild oder Video zu springen. **Edit** öffnet Edit on Canvas, Upscale, Send to Video, Add to Canvas as… und New project from image; **Use** bietet das Bild als Referenz, als Steuerung oder als Prompt-Vorlage an und übernimmt seine Einstellungen: **Remix image** (<kbd>R</kbd>), **All settings** (<kbd>A</kbd>), **Use prompt** (<kbd>P</kbd>), **Use seed** (<kbd>S</kbd>), **Use size** (<kbd>D</kbd>) und **Use CLIP skip**. Jeder Eintrag sagt, was er tut. Das Menü **⋮** enthält den Rest: Kopieren, Herunterladen, Load workflow, Select for compare, Move to board, Delete und mehr. Eine Vorschau, die schmaler als 560 Pixel ist, und eine Vorschau in einer Seitenleiste bei beliebiger Breite zeigen **Edit** und **Use** als Symbole und verschieben **Select for compare** in **⋮**. Unter 280 Pixeln bleiben nur der Stern und **⋮**, und **⋮** enthält alles.
+
+**Select for compare** merkt sich das angezeigte Bild, um es mit dem nächsten Bild zu vergleichen, das Sie auswählen. Während es wartet, bleibt die Schaltfläche gedrückt, die Vorschau zeigt *Pick another image to compare with this one*, und die Miniaturansicht des Bildes in der Galerie ist mit **Compare** beschriftet. Wählen Sie ein anderes Bild in der Galerie oder im Filmstreifen aus oder wechseln Sie mit den Pfeiltasten zu einem, und der Vergleich öffnet sich. Um ihn abzubrechen, klicken Sie erneut auf die Schaltfläche, klicken Sie in der Vorschau auf **Cancel** oder drücken Sie <kbd>Esc</kbd>; auch die Auswahl mehrerer Elemente, das Aufheben der Auswahl oder ein neues Ergebnis, das Auto-switch anzeigt, bricht ihn ab. <kbd>Esc</kbd> schließt außerdem einen geöffneten Vergleich, und wenn Sie während des Vergleichs das **Compare**-Bild auswählen, werden die beiden vertauscht.
+
+Um Medien von Ihrem Computer in der Vorschau zu öffnen, ziehen Sie Bild- oder Videodateien aus Ihrem Dateimanager oder vom Desktop darauf und legen Sie sie auf **Drop to show** ab. Sie werden in die Galerie hochgeladen, in das Board, in das neue Ergebnisse gehen, und das neueste wird angezeigt. Solange die Vorschau ein Bild zeigt, vergleicht eine zweite Zone, **Drop to compare**, es mit dem ersten Bild, das Sie dort ablegen, so wie es auch beim Ziehen eines Galeriebildes auf die Vorschau geschieht. Dateien, die die Galerie nicht aufnehmen kann, werden mit einem Hinweis abgelehnt. Ein langsamer Upload zeigt seinen Fortschritt als Hinweis an; bis er abgeschlossen ist, wird ein weiteres Ablegen auf der Vorschau abgelehnt.
+
+Um in der Vorschau durch die Elemente der Galerie zu blättern, drücken Sie die Pfeiltasten oder fahren Sie mit der Maus über das Bild und klicken Sie auf die Pfeile am linken und rechten Rand. Um den Filmstreifen am unteren Rand der Vorschau ein- oder auszublenden, schalten Sie **Show filmstrip** in den Einstellungen hinter dem Zahnrad im Kopfbereich der Vorschau ein oder aus, oder drücken Sie <kbd>T</kbd>.
+
+### Die Statusleiste und das untere Panel
+
+Die Statusleiste am unteren Rand enthält kleine Chips. Fahren Sie mit der Maus über **Server Status**, den Warteschlangen-Chip oder **Autosave**, um Details zu sehen; klicken Sie auf **Notifications**, um aktuelle Meldungen zu sehen. Manche Chips, etwa **Gallery**, öffnen ein **unteres Panel** oberhalb der Statusleiste. Ziehen Sie den oberen Rand des unteren Panels, um seine Größe zu ändern.
+
+### Schwebende Fenster
+
+**Preview** und **Image Map** können in eigenen Fenstern über dem Rest der Workbench schweben. Klicken Sie im Kopfbereich des Panels auf **Float Window**, um es zu lösen. Dann:
+
+- Ziehen Sie die Titelleiste, um das Fenster zu verschieben, und ziehen Sie an einer beliebigen Kante oder Ecke, um seine Größe zu ändern.
+- Mit der Tastatur fokussieren Sie die Titelleiste und drücken die Pfeiltasten, um das Fenster zu verschieben, oder Sie fokussieren den Griff in der unteren rechten Ecke und drücken die Pfeiltasten, um seine Größe zu ändern. Halten Sie <kbd>Shift</kbd> für größere Schritte gedrückt; <kbd>Home</kbd> auf dem Griff verkleinert das Fenster auf seine kleinste Größe.
+- Doppelklicken Sie auf die Titelleiste oder verwenden Sie **Maximize**, um die Workbench auszufüllen; doppelklicken Sie erneut oder verwenden Sie **Restore**, um zur vorherigen Größe und Position zurückzukehren. Ein Doppelklick auf die Titelleiste eines eingeklappten Fensters klappt es auf.
+- **Collapse** verkleinert das Fenster auf seine Titelleiste, und **Expand** öffnet es wieder. Das Panel behält im eingeklappten Zustand bei, woran Sie gerade gearbeitet haben.
+- Klicken Sie auf ein Fenster oder bewegen Sie den Tastaturfokus hinein, um es zum aktiven Fenster zu machen: Es kommt in den Vordergrund, wird wie ein fokussiertes Panel umrandet, und Tastenkürzel für sein Panel wirken darauf.
+- Die Andock-Schaltfläche in der Titelleiste, benannt nach der Herkunft des Fensters (zum Beispiel **Dock to right panel**), bringt das Panel an die Stelle zurück, von der es gelöst wurde.
+- Die Schaltfläche **×** schließt das Fenster und nimmt das Panel aus dem Layout. **Undo** im darauf folgenden Hinweis holt es zurück.
+- Das gestrichelte Seitenleistensymbol des Panels behält seinen Platz, während das Fenster schwebt. Klicken Sie darauf, um das Fenster in den Vordergrund zu holen und aufzuklappen; klicken Sie mit der rechten Maustaste darauf, um das Panel anzudocken oder zu entfernen.
+
+Ein Fenster merkt sich, wo es war. Wenn Sie ein schwebendes Panel andocken oder entfernen und später wieder schweben lassen, öffnet es sich an derselben Position und in derselben Größe.
+
+War das Panel, das Sie schweben lassen, zugleich die einzige Ansicht in der Mitte, zeigt die Mitte an, wohin es verschoben wurde, mit **Show window** und einer Andock-Schaltfläche. Wenn Sie das Fenster andocken oder entfernen, erhält die Mitte ihre Ansicht zurück.
+
+Eine schwebende Vorschau ist im Layout **Edit** praktisch: Behalten Sie den Canvas in der Mitte und verfolgen Sie die Ergebnisse in einem kleinen Fenster neben Ihrer Arbeit.
+
+### Wenn Invoke blockiert ist
+
+Wenn etwas im Weg steht, wird **Invoke** grau und zeigt an, wie viele Probleme es gibt, zum Beispiel *Invoke · 2 issues*. Fahren Sie mit der Maus darüber, um sie zu sehen; klicken Sie darauf oder drücken Sie darauf <kbd>Enter</kbd>, um die Liste zu öffnen und in sie zu wechseln. Die Liste zeigt:
+
+- **Source** und **Destination**: das Panel, aus dem Invoke seine Einstellungen übernimmt (Generate, Canvas, Workflow, Upscale oder Video), und wohin die Ergebnisse gehen. Ist dieses Panel nicht im Layout oder nicht das gemeinte, wählen Sie direkt dort eine andere Quelle unter den Panels des Layouts.
+- Jedes Problem mit einer Möglichkeit, es zu beheben: **Show** öffnet das Panel und den Abschnitt, der Aufmerksamkeit erfordert (eine Generate-Einstellung, den Prompt, ein Widget), **Show node** wählt den Workflow-Node aus und zoomt zu ihm, **Show layer** wählt den Canvas-Layer aus, **Open Model Manager**, wenn kein verwendbares Modell installiert ist, **Add** für ein fehlendes Quell-Panel und eine Ein-Klick-Lösung, wo Generate eine hat (zum Beispiel eine Größe, die zum Modell passt). Eine unterbrochene Serververbindung wird ohne Schaltfläche aufgeführt; sie verschwindet, sobald die Verbindung zurückkehrt.
+
+<kbd>Ctrl</kbd>+<kbd>Enter</kbd> stellt weiterhin in die Warteschlange, sobald nichts im Weg steht.
+
+## Panels anordnen
+
+### Verfügbare Panels
+
+Jedes Panel kann nur dort platziert werden, wo es sinnvoll ist:
+
+| Panel | Linke Seitenleiste | Rechte Seitenleiste | Mitte | Unten | Kann schweben |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Generate, Upscale, Video | ✓ | | | | |
+| Workflow | ✓ | | ✓ | ✓ | |
+| Canvas | | | ✓ | | |
+| Gallery | ✓ | ✓ | ✓ | ✓ | |
+| Image Map | ✓ | ✓ | ✓ | | ✓ |
+| Preview | | ✓ | ✓ | | ✓ |
+| Layers, Queue | | ✓ | | | |
+| Diagnostics | | ✓ | | | |
+
+Ein Panel kann an mehreren Orten gleichzeitig erscheinen, zum Beispiel die Galerie in der rechten Seitenleiste *und* in der Mitte, aber an jedem Ort nur einmal.
+
+### Panels hinzufügen und entfernen
+
+Klicken Sie auf die Schaltfläche **…** am unteren Ende einer Seitenleiste oder klicken Sie mit der rechten Maustaste auf einen leeren Bereich der Seitenleiste, um ihr Menü zu öffnen (**Left panel widgets** oder **Right panel widgets**). Die Schaltfläche **…** nach den Chips der Statusleiste öffnet dasselbe Menü für die Statusleiste (**Status bar widgets**). Jedes Menü listet alle Panels auf, die seine Seitenleiste bzw. die Statusleiste aufnehmen kann, mit einem Häkchen neben den bereits platzierten. Wählen Sie ein Panel aus, um es hinzuzufügen, oder wählen Sie ein angehaktes Panel, um es zu entfernen.
+
+Um ein Panel schnell zu entfernen, klicken Sie mit der rechten Maustaste auf sein Seitenleistensymbol und wählen Sie **Remove**. Das Entfernen eines Panels nimmt es nur aus dem Layout. Seine Inhalte und Einstellungen bleiben erhalten, und es kommt so zurück, wie Sie es verlassen haben, wenn Sie es wieder hinzufügen. Ein Hinweis bestätigt das Entfernen mit einer Schaltfläche **Undo**.
+
+**Widgets…** im App-Menü, am unteren Ende jedes Seitenleistenmenüs und in der Befehlspalette (**Show widgets**) öffnet eine Liste aller Panels, aufgeteilt in die in diesem Layout und die übrigen. Jede Zeile zeigt, wo sich das Panel befindet (eine Seitenleiste, die Mitte, die Statusleiste oder ein schwebendes Fenster), und bietet **Show**, um es nach vorne zu holen, **Add**, um es wieder ins Layout aufzunehmen, **Dock** für ein schwebendes Fenster und **Remove**. Die Befehlspalette hat außerdem für jedes Panel einen **Show**-Eintrag, etwa **Show Image Map**.
+
+Zentrale Ansichten werden über das [Menü der zentralen Ansicht](#the-center-panel) hinzugefügt und geschlossen.
+
+### Panels zwischen Seitenleisten verschieben
+
+Ziehen Sie ein Seitenleistensymbol, um es innerhalb seiner Seitenleiste neu anzuordnen, oder legen Sie es auf der anderen Seitenleiste ab, um das Panel auf die andere Seite zu verschieben. Das Seitenpanel öffnet sich und zeigt das verschobene Panel. Sie können ein Symbol auch auf die Statusleiste ziehen, um das Panel im unteren Panel unterzubringen, und einen Chip zurück auf eine Seitenleiste ziehen.
+
+Während Sie ziehen, zeigt jeder Ort **Drop here**, wenn das Panel dort hin kann, **Unavailable**, wenn das Panel dort nicht erlaubt ist, oder **Already placed**, wenn es dort bereits ist.
+
+Auf einem Touchscreen halten Sie ein Symbol kurz gedrückt, bevor Sie es ziehen.
+
+### Tastenkürzel für das Layout
+
+| Tasten | Aktion |
+| --- | --- |
+| <kbd>T</kbd> oder <kbd>O</kbd> | Linkes Panel ein- oder ausklappen |
+| <kbd>G</kbd> | Rechtes Panel ein- oder ausklappen |
+| <kbd>F</kbd> | Alle Seiten- und unteren Panels auf einmal ein- oder ausklappen, für freie Sicht auf die Mitte |
+| <kbd>Z</kbd> | Die Vorschau in die Mitte holen oder aus ihr entfernen |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Die letzte Layoutänderung rückgängig machen: Hinzufügen, Entfernen, Verschieben oder Größenänderung eines Panels, Lösen oder Andocken eines Fensters, einen Preset-Wechsel, ein Zurücksetzen, eine Routenänderung |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Die rückgängig gemachte Layoutänderung wiederherstellen |
+| <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> | Zum Preset Compose, Edit, Video oder Workflow wechseln |
+
+Verwenden Sie unter macOS <kbd>Cmd</kbd> anstelle von <kbd>Ctrl</kbd>. Diese Tastenkürzel greifen nicht, während Sie in einem Textfeld tippen. Sie können jedes davon ändern; siehe [Tastenkürzel](/users-guide/workbench/hotkeys/).
+
+Das Rückgängigmachen im Layout setzt nur Panels, Fenster und Routing zurück. Was Sie seitdem in einem Panel eingegeben oder eingestellt haben, etwa einen Prompt, bleibt unverändert, und ein Panel, das durch das Rückgängigmachen aus dem Layout genommen wird, behält seine Einstellungen für den Fall, dass Sie es wieder hinzufügen. **Undo** in einem Layout-Hinweis funktioniert, solange diese Änderung noch Ihre letzte ist; nach einer weiteren Layoutänderung oder sobald Sie sie mit dem Tastenkürzel rückgängig gemacht haben, verschwindet der Hinweis.
+
+## Layout-Presets
+
+Ein **Layout-Preset** ist eine gespeicherte Anordnung von Panels. Die Tabs in der Mitte der oberen Leiste wechseln zwischen ihnen, sodass Sie vom Generieren zur Bearbeitung auf dem Canvas und zum Erstellen von Workflows wechseln können, ohne etwas von Hand neu anzuordnen.
+
+### Integrierte Presets
+
+Invoke bringt vier Presets mit:
+
+| Preset | Mitte | Linke Seitenleiste | Rechte Seitenleiste |
+| --- | --- | --- | --- |
+| **Compose**: Bilder aus Text generieren | Preview (Gallery ebenfalls verfügbar) | Generate, Upscale | Gallery, Image Map, Queue |
+| **Edit**: Bilder bearbeiten und verfeinern | Canvas (Preview ebenfalls verfügbar) | Generate, Upscale | Layers, Preview |
+| **Video**: Video generieren | Preview | Video, Upscale | Gallery, Queue |
+| **Workflow**: Workflows erstellen und ausführen | Workflow-Editor (Preview ebenfalls verfügbar) | Workflow | Queue, Preview, Gallery, Image Map |
+
+Jedes Preset legt außerdem fest, woher **Invoke** seine Einstellungen nimmt und wohin die Ergebnisse gehen. Compose generiert zum Beispiel aus dem Generate-Panel in die Galerie, während Edit aus dem Canvas heraus und in den Canvas hinein arbeitet. Eine Route, die Sie über die **Invoke**-Karte gesperrt haben, bleibt unberührt.
+
+Neue Projekte öffnen mit Compose, sofern Sie beim Erstellen keinen anderen Ausgangspunkt wählen.
+
+### Presets wechseln
+
+Klicken Sie auf den Tab eines Presets oder drücken Sie <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> für die integrierten Presets. Ein Wechsel ändert nur die Anordnung: Jedes Panel behält seine Inhalte, sodass ein halb geschriebener Prompt oder eine gescrollte Galerie genau so bleibt, wie Sie sie verlassen haben. Ein kurzer Hinweis bestätigt den Wechsel mit **Undo** und weist darauf hin, wenn der Wechsel geändert hat, was **Invoke** ausführt oder wohin die Ergebnisse gehen.
+
+Wenn das Fenster schmal ist, zeigen die Tabs nur ihre Symbole. Fahren Sie mit der Maus über einen Tab, um seinen Namen zu sehen.
+
+### Ein Preset ändern
+
+Sobald Sie Panels verschieben, hinzufügen oder entfernen, zeigt der Tab des aktiven Presets einen Punkt an seinem Symbol, um anzuzeigen, dass das Layout nicht mehr dem gespeicherten Preset entspricht; fahren Sie mit der Maus über den Tab oder fokussieren Sie ihn, um **Unsaved layout changes** zu sehen. Nichts geht verloren, wenn Sie wegwechseln: Jedes Preset behält die Anordnung, in der Sie es verlassen haben, schwebende Fenster eingeschlossen, und beim Zurückwechseln kehrt diese Anordnung zurück, sodass mehrere Presets gleichzeitig ungespeicherte Änderungen haben können. Diese Arbeitsanordnungen gehören zum Projekt und werden mit ihm gespeichert; andere Projekte öffnen jedes Preset so, wie es gespeichert wurde.
+
+Klicken Sie auf den Pfeil am aktiven Tab oder klicken Sie mit der rechten Maustaste auf einen beliebigen Tab, um das Preset-Menü zu öffnen:
+
+- **Save changes** speichert die Anordnung des Presets im Preset, sodass es künftig so geöffnet wird. Bei einem nicht aktiven Tab speichert es die Anordnung, in der dieses Preset verlassen wurde, ohne dorthin zu wechseln.
+- **Revert layout to saved preset** stellt die Panels so wieder her, wie das Preset sie gespeichert hat. Das erneute Auswählen des aktiven Presets über sein Tastenkürzel (<kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd>) oder über die Befehlspalette bewirkt dasselbe. Bei einem nicht aktiven Tab verwirft es die ungespeicherte Anordnung dieses Presets. In beiden Fällen holt **Undo** im Hinweis oder <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> die Anordnung zurück.
+- **Edit preset…** ändert Name, Symbol und Standard-Routing des Presets.
+- **Delete preset…** entfernt ein von Ihnen erstelltes Preset.
+- **Manage presets** öffnet die Liste aller Presets.
+- Bei einem nicht aktiven Tab wechselt **Switch to this layout** zu diesem Layout.
+
+Sie können auch Änderungen an den integrierten Presets speichern. Ihre Version ersetzt das Original nur für Ihr Konto, und Sie können das Original jederzeit über **Manage presets** wiederherstellen.
+
+### Ein eigenes Preset erstellen
+
+1. Ordnen Sie die Panels so an, wie Sie es möchten.
+2. Klicken Sie auf die Schaltfläche **+** rechts neben den Preset-Tabs (**Save this layout as a new preset**).
+3. Geben Sie in **Save as new preset** einen **Preset name** ein und wählen Sie ein **Icon** für den Tab.
+4. Wählen Sie die **Default source**, also das Panel, aus dem **Invoke** seine Einstellungen liest (etwa Generate oder Workflow), und die **Default destination**, **Canvas** oder **Gallery**.
+5. Klicken Sie auf **Save preset**.
+
+Das neue Preset erfasst die gesamte Anordnung, einschließlich schwebender Fenster und ihrer Positionen. Es wird zum aktiven Preset und erhält einen Tab am Ende der Zeile; das Preset, von dem Sie ausgegangen sind, behält seine gespeicherte Anordnung.
+
+### Presets verwalten
+
+**Manage presets** listet alle Presets in der Reihenfolge der Tabs auf. Dort können Sie:
+
+- Presets an ihrem Griff ziehen, um die Reihenfolge der Tabs zu ändern;
+- auf den Stift klicken, um Name, Symbol und Routing eines Presets zu bearbeiten;
+- ein geändertes integriertes Preset auf seine ursprüngliche Anordnung zurücksetzen. Geänderte integrierte Presets sind mit einem Punkt markiert;
+- von Ihnen erstellte Presets löschen. Integrierte Presets lassen sich nicht löschen.
+
+Sie können Tabs auch durch Ziehen in der oberen Leiste neu anordnen. Mit der Tastatur fokussieren Sie einen Tab, drücken <kbd>Space</kbd>, verschieben ihn mit den Pfeiltasten und drücken erneut <kbd>Space</kbd>, um ihn abzulegen.
+
+Das Löschen eines Presets entfernt nur das gespeicherte Preset. Projekte, die es verwendet haben, behalten ihre aktuelle Anordnung.
+
+## Was wo gespeichert wird
+
+- **Die aktuelle Anordnung gehört zum Projekt.** Jedes Projekt merkt sich seine eigenen Panels, Größen, die zentrale Ansicht und schwebende Fenster, sodass ein Projektwechsel auch das Layout wechselt. Siehe [Mit Projekten arbeiten](/users-guide/projects/introduction/).
+- **Presets gehören zu Ihrem Konto.** Eigene Presets, Änderungen an integrierten Presets und die Reihenfolge der Tabs stehen in allen Ihren Projekten zur Verfügung. Bei [mehreren Benutzern](/configuration/multi-user-mode/user-guide/) hat jede Person ihre eigenen Presets.
+
+Um neu zu beginnen, wählen Sie **Revert layout to saved preset** in der Befehlspalette oder **Reset layout** unter **Data & workspace** in Settings. Beides stellt die Panels des aktuellen Projekts so wieder her, wie das aktive Preset sie gespeichert hat, und der darauf folgende Hinweis bietet **Undo** an. Das ist etwas anderes als **Restore built-in** in **Manage presets**, das ein integriertes *Preset selbst* auf die Version zurücksetzt, die Invoke mitliefert.
+
+## Tipps
+
+- **Erstellen Sie für jede Art von Arbeit ein Preset.** Ein Preset „Porträts“ könnte Generate und die Galerie nebeneinander mit einer schwebenden Vorschau anzeigen; ein Preset „Inpainting“ könnte Layers und Preview rechts vom Canvas halten.
+- **Reservieren Sie die Mitte für die eigentliche Arbeit.** Blenden Sie mit <kbd>F</kbd> alle Seitenpanels aus, wenn Sie das ganze Fenster für den Canvas brauchen, und drücken Sie die Taste erneut, um sie zurückzuholen.
+- **Nutzen Sie die Galerie in der Mitte zum Sichten.** Fügen Sie die Galerie der Mitte hinzu, um eine große Serie in voller Breite durchzusehen, und drücken Sie dann <kbd>Z</kbd>, um zwischen ihr und der Vorschau zu wechseln.
+- **Speichern Sie Änderungen an integrierten Presets, die Ihnen gefallen.** Wenn Sie das Queue-Panel immer nach links verschieben, speichern Sie diese Änderung im Preset, statt sie in jedem Projekt zu wiederholen.
+- **Heben Sie den fokussierten Bereich hervor.** **Highlight focused regions** in Settings (standardmäßig eingeschaltet) umrandet den Teil der Workbench, auf den Tastenkürzel wirken. Die Mitte ist fokussiert, wenn ein Projekt geöffnet wird, bis Sie anderswo klicken oder den Fokus verschieben, und erhält den Fokus zurück, wenn ein fokussiertes Fenster andockt oder geschlossen wird.

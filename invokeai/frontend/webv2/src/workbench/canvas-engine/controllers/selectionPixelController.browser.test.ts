@@ -70,6 +70,7 @@ const setup = (layer: CanvasLayerContract, selectionRect: Rect, prefill?: string
     layers,
     markDirty: vi.fn(),
     notifyPainted: vi.fn(),
+    refusesUnderStagedResult: () => false,
     reportRefusal: vi.fn(),
     requestRasterization: vi.fn(),
     selection,

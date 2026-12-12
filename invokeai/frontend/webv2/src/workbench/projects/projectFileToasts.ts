@@ -5,8 +5,6 @@ import type { ProjectFileProgress } from './projectFile';
 
 import { describeProjectFileError, type ProjectFileDirection } from './projectFileErrors';
 
-/** Update one toast with asset counts, not byte progress; partial loss completes as a warning. */
-
 /** i18next's `t`, narrowed to what this module needs. */
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -59,7 +57,7 @@ export const startProjectFileReport = (
   title: string,
   direction: ProjectFileDirection = 'read'
 ): ProjectFileReporter => {
-  const id = toaster.create({
+  let id = toaster.create({
     // Keep the toast alive until the operation completes.
     duration: Number.POSITIVE_INFINITY,
     title,
@@ -70,6 +68,11 @@ export const startProjectFileReport = (
   let redrawTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingDescription: string | null = null;
 
+  const updateDescription = (description: string): void => {
+    // An updater function skips a toast that no longer exists; an object would recreate it.
+    toaster.update(id, () => ({ description }));
+  };
+
   const clearRedraw = (): void => {
     if (redrawTimer !== null) {
       clearTimeout(redrawTimer);
@@ -79,9 +82,14 @@ export const startProjectFileReport = (
   };
 
   const settle = (options: { description?: string; title: string; type: 'error' | 'success' | 'warning' }): void => {
+    if (isSettled) {
+      return;
+    }
+
     isSettled = true;
     clearRedraw();
-    toaster.update(id, { ...options, duration: undefined });
+    toaster.dismiss(id);
+    id = toaster.create(options);
   };
 
   return {
@@ -112,13 +120,13 @@ export const startProjectFileReport = (
       }
 
       // Publish the leading update immediately and retain the latest trailing count.
-      toaster.update(id, { description: pendingDescription });
+      updateDescription(pendingDescription);
       pendingDescription = null;
       redrawTimer = setTimeout(() => {
         redrawTimer = null;
 
         if (pendingDescription !== null && !isSettled) {
-          toaster.update(id, { description: pendingDescription });
+          updateDescription(pendingDescription);
           pendingDescription = null;
         }
       }, PROGRESS_REDRAW_INTERVAL_MS);

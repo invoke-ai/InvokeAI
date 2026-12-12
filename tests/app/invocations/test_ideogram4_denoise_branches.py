@@ -18,6 +18,7 @@ import torch
 from gguf.quants import quantize
 
 from invokeai.app.invocations.fields import Ideogram4ConditioningField
+from invokeai.app.invocations.ideogram4 import ideogram4_denoise
 from invokeai.app.invocations.ideogram4.ideogram4_denoise import Ideogram4DenoiseInvocation
 from invokeai.app.invocations.model import ModelIdentifierField, TransformerField
 from invokeai.backend.ideogram4.modeling_ideogram4 import Ideogram4Config, Ideogram4Transformer
@@ -106,6 +107,10 @@ class _LoadedModel:
             yield (None, self._model)
         finally:
             self._released.append(self._key)
+
+    def working_mem_for_residency(self, max_resident_bytes: int) -> int:
+        free = TorchDevice.integrated_cuda_memory_free(self.compute_device)
+        return free - max(0, max_resident_bytes - self.resident_weight_bytes)
 
     def hold_resident_bytes(self, max_resident_bytes: int) -> int:
         # The cache's trim: required weights stay behind. Its reserve for streaming is the cache's to test.
@@ -433,6 +438,8 @@ def _drive(
     reservation: int = RESERVATION,
     free_vram: int | None = None,
     max_cache_vram_gb: float | None = None,
+    integrated_cuda: bool = False,
+    host_headroom: int | None = None,
 ) -> tuple["_Residency", "_Residency", list[tuple[str, int]], list[str]]:
     """Run `_load_branches` with both branches on a fake CUDA device of `total_vram` bytes.
 
@@ -446,6 +453,14 @@ def _drive(
     # the second lock actually meets.
     free = total_vram - (3 * GIB) // 2 - BRANCH_BYTES if free_vram is None else free_vram
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _device: (free, total_vram))
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(
+        "invokeai.app.invocations.ideogram4.ideogram4_denoise.device_is_integrated_cuda",
+        lambda _device: integrated_cuda,
+    )
+    if integrated_cuda:
+        assert host_headroom is not None
+        monkeypatch.setattr(TorchDevice, "integrated_cuda_memory_free", staticmethod(lambda _device: host_headroom))
     emptied: list[str] = []
     monkeypatch.setattr(TorchDevice, "empty_cache", staticmethod(lambda: emptied.append("empty_cache")))
 
@@ -569,6 +584,45 @@ def test_a_card_just_above_the_threshold_is_left_alone(monkeypatch) -> None:
     assert uncond.unloaded == []
 
 
+def test_integrated_cuda_low_host_headroom_caps_residency_even_with_a_large_device_total(monkeypatch) -> None:
+    """Integrated CUDA shares host RAM, so a large CUDA total must not make the pair look safe."""
+    host_headroom = 14 * GIB
+    cold = _Residency(device="cuda", weight_bytes=BRANCH_BYTES)
+    _cond, _uncond, calls, _emptied = _drive(
+        monkeypatch,
+        total_vram=128 * GIB,
+        uncond=cold,
+        integrated_cuda=True,
+        host_headroom=host_headroom,
+    )
+
+    assert calls[1] == ("uncond", RESERVATION + 3 * GIB)
+
+
+@pytest.mark.parametrize("resident_bytes", [BRANCH_BYTES, BRANCH_BYTES - GIB])
+def test_integrated_cuda_with_room_for_the_missing_weights_keeps_the_warm_branch(monkeypatch, resident_bytes) -> None:
+    warm = _Residency(device="cuda", weight_bytes=BRANCH_BYTES, resident_weight_bytes=resident_bytes)
+    _cond, uncond, calls, emptied = _drive(
+        monkeypatch,
+        total_vram=128 * GIB,
+        integrated_cuda=True,
+        uncond=warm,
+        host_headroom=RESERVATION + 3 * GIB + GIB,
+    )
+
+    assert uncond.unloaded == []
+    assert emptied == []
+    assert calls == [("cond", RESERVATION), ("uncond", RESERVATION)]
+
+
+def test_integrated_cuda_under_pressure_trims_only_the_warm_branch_shortfall(monkeypatch) -> None:
+    _cond, uncond, calls, _emptied = _drive(
+        monkeypatch, total_vram=128 * GIB, integrated_cuda=True, host_headroom=RESERVATION + GIB
+    )
+    assert uncond.unloaded == [(2 * GIB, True)]
+    assert calls[1] == ("uncond", RESERVATION + GIB)
+
+
 def test_a_branch_already_below_the_target_is_not_touched(monkeypatch) -> None:
     """A second invocation finds the branch as the first one left it. Trimming again would ask the
     cache to free bytes that are not there, and an unconditional call would log a 0 GiB stream."""
@@ -660,3 +714,49 @@ def test_an_explicitly_capped_cache_is_left_to_its_own_budget(monkeypatch) -> No
     assert uncond.unloaded == []
     assert emptied == []
     assert calls == [("cond", RESERVATION), ("uncond", RESERVATION)]
+
+
+def _mu_the_denoise_runs_with(monkeypatch, **fields) -> float:
+    """Run `invoke` up to the sampler call and return the mu it was handed."""
+    seen: list[float] = []
+    invocation = _invocation(
+        transformer=_field("cond"),
+        positive_conditioning=Ideogram4ConditioningField(conditioning_name="cond-1"),
+        sampler_preset="V4_TURBO_12",
+        steps=None,
+        guidance_scale=None,
+        width=1024,
+        height=1024,
+        seed=0,
+        **fields,
+    )
+
+    def run(*, mu: float, **_kwargs):
+        seen.append(mu)
+        raise _StopAfterLoad
+
+    monkeypatch.setattr(ideogram4_denoise, "run_ideogram4_denoise", run)
+    monkeypatch.setattr(invocation, "_load_branches", lambda *_args, **_kwargs: (None, None))
+    conditioning = ConditioningFieldData(
+        conditionings=[Ideogram4ConditioningInfo(prompt_embeds=torch.zeros(TEXT_TOKENS, 32))]
+    )
+    context = SimpleNamespace(conditioning=SimpleNamespace(load=lambda _name: conditioning))
+
+    with pytest.raises(_StopAfterLoad):
+        invocation.invoke(context)
+
+    return seen[0]
+
+
+@pytest.mark.parametrize(
+    ("mu", "expected"),
+    [
+        pytest.param(None, 0.5, id="unset"),
+        pytest.param(0.0, 0.5, id="zero-from-the-editor"),
+        pytest.param(-1.5, -1.5, id="negative"),
+        pytest.param(2.0, 2.0, id="positive"),
+    ],
+)
+def test_only_a_nonzero_mu_overrides_the_preset(monkeypatch, mu: float | None, expected: float) -> None:
+    # V4_TURBO_12 carries mu 0.5; the workflow editor sends 0 for an optional float field left alone.
+    assert _mu_the_denoise_runs_with(monkeypatch, mu=mu) == expected

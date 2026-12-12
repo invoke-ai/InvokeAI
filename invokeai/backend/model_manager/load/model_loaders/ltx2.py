@@ -55,7 +55,12 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
     reject_float8_weights,
     reject_formats_declared_in_the_header,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.load.model_util import (
+    GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    TokenizerSizing,
+    calc_tokenizer_size_by_fs,
+)
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -64,6 +69,7 @@ from invokeai.backend.model_manager.taxonomy import (
     SubModelType,
 )
 from invokeai.backend.quantization.fp8_scaled import (
+    COMFY_QUANT_SUFFIX,
     cast_state_dict,
     parse_quantization_metadata,
     predict_cast_state_dict_size,
@@ -74,20 +80,12 @@ from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import WrappedGGUFReader, gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
     INT8_TENSORWISE_FORMAT,
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
     reject_unmarked_int8_weights,
-    resolve_quantized_module_paths,
 )
-from invokeai.backend.quantization.load_plan import reserve_for_load
-from invokeai.backend.quantization.nvfp4 import (
-    NVFP4_FORMAT,
-    install_nvfp4_layers,
-    pop_nvfp4_layers,
-    predict_nvfp4_install_size,
-)
+from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT
+from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _TRANSFORMER_SUPPORTED_NOTE = (
@@ -182,6 +180,12 @@ def _is_bundled_component(key: str) -> bool:
     return layout.strip_transformer_prefix(key).startswith(cc.TRANSFORMER_FOREIGN_PREFIXES)
 
 
+def _safetensors_payload_size(path: Path, key_filter: Callable[[str], bool]) -> int:
+    """Size only the connector tensors in a safetensors file without reading their payloads."""
+    header = read_safetensors_header(path)
+    return safetensors_payload_bytes(path, {key: entry for key, entry in header.items() if key_filter(key)})
+
+
 def _diffusers_transformer_key_map(official_keys: Iterable[str]) -> dict[str, str]:
     """Official -> diffusers name for every bare transformer key, quantization side channels included.
 
@@ -192,6 +196,34 @@ def _diffusers_transformer_key_map(official_keys: Iterable[str]) -> dict[str, st
     renamed = convert_ltx2_transformer_to_diffusers({key: key for key in official_keys})
     renamed, _ = cc.finish_transformer_keys(renamed)
     return {old: new for new, old in renamed.items()}
+
+
+def _diffusers_transformer_conversion(
+    key_map: Mapping[str, str], refuse: Callable[[dict[str, Any]], None]
+) -> KeyConversion:
+    """The official -> diffusers rename for `SingleFileCheckpoint.recover`, with `refuse` run on the official names.
+
+    The converter renames ``.weight`` by substring and carries a sibling ``.weight_scale`` along, but not
+    ``.comfy_quant``: a marker, a header entry and an nvfp4 payload follow their weight's rename instead.
+    """
+
+    def module_path(official_path: str) -> str:
+        return key_map.get(f"{official_path}.weight", f"{official_path}.weight")[: -len(".weight")]
+
+    def state_dict(sd: dict[str, Any]) -> dict[str, Any]:
+        refuse(sd)
+        return {
+            f"{module_path(key[: -len(COMFY_QUANT_SUFFIX)])}{COMFY_QUANT_SUFFIX}"
+            if key.endswith(COMFY_QUANT_SUFFIX)
+            else key_map[key]: value
+            for key, value in sd.items()
+        }
+
+    return KeyConversion(
+        state_dict=state_dict,
+        layers=lambda entries: {module_path(name): entry for name, entry in entries.items()},
+        payloads=lambda popped: {module_path(name): payload for name, payload in popped.items()},
+    )
 
 
 def _build_transformer(sd: Mapping[str, Any]) -> torch.nn.Module:
@@ -224,8 +256,10 @@ class _LTX2ComponentLoading:
     _logger: Any
 
     def _reserve_for_cast(self, sd: dict[str, torch.Tensor], dtype: torch.dtype) -> None:
-        """Reserve what the cast to ``dtype`` will leave resident, before any tensor widens."""
-        self._ram_cache.make_room(predict_cast_state_dict_size(sd, dtype, keep_fp8=False))
+        """Reserve the cast output and its temporary copies before any tensor widens."""
+        reserved_bytes = predict_cast_state_dict_size(sd, dtype, keep_fp8=False)
+        _, host_bytes_needed = state_dict_cast_bytes(sd, dtype, in_place=False)
+        reserve_host_room(self._ram_cache.make_room, reserved_bytes, host_bytes_needed)
 
     def _build_dense(
         self, factory: Callable[[], torch.nn.Module], sd: dict[str, torch.Tensor], what: str, dtype: torch.dtype
@@ -266,7 +300,7 @@ class _LTX2ComponentLoading:
         )
 
     def _load_connectors(self, config: Main_Diffusers_LTX2_Config) -> AnyModel:
-        from diffusers.pipelines.ltx2.connectors import LTX2TextConnectors
+        from diffusers import LTX2TextConnectors
 
         dtype = self._decision(config, SubModelType.Connectors).dtype
         sd: dict[str, torch.Tensor] = {}
@@ -284,7 +318,7 @@ class _LTX2ComponentLoading:
         )
 
     def _load_upsampler(self, path: Path, temporal: bool, dtype: torch.dtype) -> AnyModel:
-        from diffusers.pipelines.ltx2.latent_upsampler import LTX2LatentUpsamplerModel
+        from diffusers import LTX2LatentUpsamplerModel
 
         what = "LTX-2 temporal latent upsampler" if temporal else "LTX-2 spatial latent upsampler"
         params = cc.LTX2_5_TEMPORAL_UPSAMPLER_CONFIG if temporal else cc.LTX2_5_SPATIAL_UPSAMPLER_CONFIG
@@ -294,9 +328,7 @@ class _LTX2ComponentLoading:
     def _load_transformer_from_file(self, path: Path, config: AnyModelConfig) -> AnyModel:
         """The transformer from one official-layout file: bf16, int8-convrot or nvfp4.
 
-        Formats this loader cannot read are refused from the header before the tensor read; every
-        reservation is made while the state dict still holds its packed dtypes; nvfp4 layers are
-        taken out before either side-channel reader can pair their scales with the wrong weight.
+        Formats this loader cannot read are refused from the header before the tensor read.
         """
         from safetensors.torch import load_file
 
@@ -324,77 +356,54 @@ class _LTX2ComponentLoading:
         if foreign:
             self._logger.info(f"{what}: ignoring {len(foreign)} tensor(s) of bundled components (e.g. {foreign[0]}).")
 
-        # Official -> diffusers names, recorded for every key (weights, scales and the nvfp4 payloads
-        # about to be popped) so the quantization side channel follows its weights.
-        key_map = _diffusers_transformer_key_map(sd)
-
-        def diffusers_module_path(official_path: str) -> str:
-            return key_map.get(f"{official_path}.weight", f"{official_path}.weight")[: -len(".weight")]
-
-        # Comfy's nvfp4 builds name their layers in the header. Take them out before either
-        # side-channel reader pairs a scale with a weight, and before the undeclared-fp8 refusal:
-        # nvfp4's block scales are float8 tensors of their own.
+        # Comfy's nvfp4 builds name their layers in the header.
         header_layers = strip_layer_path_prefix(parse_quantization_metadata(metadata))
-        nvfp4_payloads = {
-            diffusers_module_path(official): payload
-            for official, payload in pop_nvfp4_layers(sd, header_layers=header_layers).items()
-        }
-        reject_float8_weights(sd, what, path, _TRANSFORMER_SUPPORTED_NOTE)
-
-        # ``int8_tensorwise`` has to be recognised before the key conversion: that conversion renames
-        # ``.weight`` by substring and carries a sibling ``.weight_scale`` along but not ``.comfy_quant``.
-        int8_markers = extract_int8_convrot_markers(sd)
-        reject_unmarked_int8_weights(sd, int8_markers, "LTX-2")
-        # In place: the dict handed in is the one the cache-room records are taken on.
-        for key in set(sd) - set(drop_unconsumed_quantization_sidecars(sd)):
-            del sd[key]
-        quantized = resolve_quantized_module_paths(int8_markers, key_map)
-        for key in list(sd):
-            sd[key_map[key]] = sd.pop(key)
-
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="LTX-2",
+            header_layers=header_layers,
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=True,
+            scaled_fp8=False,
+            drop_stray_fp8_sidecars=True,
+            convert=_diffusers_transformer_conversion(
+                # Official -> diffusers names, recorded for every key before the nvfp4 payloads leave the dict.
+                _diffusers_transformer_key_map(sd),
+                # After the nvfp4 pop: nvfp4's block scales are float8 tensors of their own.
+                refuse=lambda remaining: reject_float8_weights(remaining, what, path, _TRANSFORMER_SUPPORTED_NOTE),
+            ),
+        )
         model = _build_transformer(sd)
-        skip_patterns = _model_declared_skip_patterns(model)
-        nvfp4_bytes = predict_nvfp4_install_size(model, nvfp4_payloads, model_dtype, skip_patterns)
 
-        if quantized:
-            quantized = install_int8_convrot_layers(
-                model,
-                sd,
-                quantized,
-                model_dtype,
-                architecture="LTX-2",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-                extra_reserved_bytes=nvfp4_bytes,
+        def load(state_dict: dict[str, Any]) -> None:
+            load_state_dict_ignoring_extras(
+                model, state_dict, source=f"{what} single file", assign=True, allow_missing=True
             )
+            reject_incomplete_load(model, what=f"{what} single file")
+
+        installed = checkpoint.install(
+            model,
+            model_dtype,
+            keep_fp8=False,
+            reserve=self._ram_cache.make_room,
+            load=load,
+            logger=self._logger,
+            skip_patterns=_model_declared_skip_patterns(model),
+            source_tensors_mapped=True,
+        )
+        if installed.int8_marked:
             self._logger.info(
-                f"{what}: kept {len(quantized)} of {len(int8_markers)} layer(s) in int8 "
+                f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
                 "(int8_tensorwise checkpoint, dequantized per forward)"
             )
-        else:
-            reserve_for_load(
-                self._ram_cache.make_room,
-                sd,
-                model_dtype,
-                keep_fp8=False,
-                model=model,
-                skip_patterns=skip_patterns,
-                fp8_layers={},
-                nvfp4_payloads=nvfp4_payloads,
+        if installed.nvfp4_marked:
+            self._logger.info(
+                f"{what}: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed."
             )
-            cast_state_dict(sd, model_dtype, keep_fp8=False, model=model, skip_patterns=skip_patterns)
 
-        if nvfp4_payloads:
-            packed = install_nvfp4_layers(model, sd, nvfp4_payloads, model_dtype, skip_patterns)
-            self._logger.info(f"{what}: kept {packed} of {len(nvfp4_payloads)} nvfp4 layer(s) packed.")
-
-        load_state_dict_ignoring_extras(model, sd, source=f"{what} single file", assign=True, allow_missing=True)
-        reject_incomplete_load(model, what=f"{what} single file")
-        # ``assign=True`` aliases every param to its ``sd`` tensor; drop the dict's references before
-        # the FP8 cast or each original stays reachable while its fp8 copy is allocated.
-        sd.clear()
-
-        if not quantized and not nvfp4_payloads:
+        if not installed.int8_layers and not installed.nvfp4_marked:
             model = self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
         return model
 
@@ -419,7 +428,18 @@ class LTX2FolderModel(_LTX2ComponentLoading, ModelLoader):
         if not isinstance(config, Main_Diffusers_LTX2_Config) or submodel_type not in _SUBMODEL_ROLES:
             return 0
         files = {config.components.get(role) for role in _SUBMODEL_ROLES[submodel_type]} - {None}
-        return sum((model_path / name).stat().st_size for name in files if (model_path / name).is_file())
+        total = 0
+        for name in files:
+            path = model_path / name
+            if not path.is_file():
+                continue
+            if submodel_type is SubModelType.Connectors:
+                total += _safetensors_payload_size(
+                    path, lambda key: layout.strip_transformer_prefix(key).startswith(_CONNECTOR_KEY_PREFIXES)
+                )
+            else:
+                total += path.stat().st_size
+        return total
 
     def _load_model(
         self,
@@ -610,11 +630,21 @@ class LTX2Gemma4EncoderModel(ModelLoader):
         """Size the one weight file (the tokenizer is a few MB); the folder may nest it one level down."""
         if not isinstance(config, Gemma4Encoder_Gemma4Encoder_LTX2_Config):
             return 0
+        if submodel_type is SubModelType.Tokenizer:
+            return super().get_size_fs(config, model_path, submodel_type)
         root = model_path / config.subfolder if config.subfolder else model_path
         if submodel_type is SubModelType.TextEncoder:
             weight = root / config.weight_file
             return weight.stat().st_size if weight.is_file() else 0
-        return sum(p.stat().st_size for p in root.glob("tokenizer*") if p.is_file())
+        return calc_tokenizer_size_by_fs(root)
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if isinstance(config, Gemma4Encoder_Gemma4Encoder_LTX2_Config) and submodel_type is SubModelType.Tokenizer:
+            root = model_path / config.subfolder if config.subfolder else model_path
+            return TokenizerSizing(root, GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -658,28 +688,30 @@ class LTX2Gemma4EncoderModel(ModelLoader):
         reject_float8_weights(sd, what, weight_path, _ENCODER_SUPPORTED_NOTE)
 
         _normalize_gemma4_tower_keys(sd)
-
-        int8_markers = extract_int8_convrot_markers(sd)
-        reject_unmarked_int8_weights(sd, int8_markers, "LTX-2 Gemma-4")
-        for key in set(sd) - set(drop_unconsumed_quantization_sidecars(sd)):
-            del sd[key]
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="LTX-2 Gemma-4",
+            header_layers={},
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=False,
+        )
 
         te_config = _gemma4_text_config(json.loads(config_path.read_text(encoding="utf-8")))
         with accelerate.init_empty_weights():
             model = Gemma4TextModel(te_config)
-
-        if int8_markers:
-            # The shared helper: foreign-scale refusal, reservation before the split, the dense cast
-            # and the module swap, in that order.
-            install_int8_convrot_layers(
-                model, sd, int8_markers, model_dtype, architecture="LTX-2 Gemma-4", reserve=self._ram_cache.make_room
-            )
-        else:
-            self._ram_cache.make_room(predict_cast_state_dict_size(sd, model_dtype, keep_fp8=False))
-            cast_state_dict(sd, model_dtype, keep_fp8=False)
-
-        _assign_gemma4_tower(model, sd, what)
-        sd.clear()
+        checkpoint.install(
+            model,
+            model_dtype,
+            keep_fp8=False,
+            reserve=self._ram_cache.make_room,
+            load=lambda state_dict: _assign_gemma4_tower(model, state_dict, what),
+            logger=self._logger,
+            skip_patterns=(),
+            source_tensors_mapped=True,
+        )
         return model
 
 
@@ -691,6 +723,13 @@ def _gguf_asset_bytes(value: torch.Tensor, name: str) -> bytes:
     if data.dtype.is_floating_point or (data.numel() and (int(data.min()) < 0 or int(data.max()) > 255)):
         raise ValueError(f"The GGUF's {name!r} is not a byte array.")
     return data.to(torch.uint8).numpy().tobytes()
+
+
+def _packed_gemma4_tokenizer_sizes(path: Path) -> tuple[int, int]:
+    """Stored tensor bytes and extracted file bytes (one byte per element)."""
+    with WrappedGGUFReader(path) as reader:
+        assets = [tensor for tensor in reader.tensors if tensor.name in GGUF_TOKENIZER_ASSETS]
+        return sum(int(tensor.n_bytes) for tensor in assets), sum(int(tensor.n_elements) for tensor in assets)
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.LTX2, type=ModelType.Gemma4Encoder, format=ModelFormat.GGUFQuantized)
@@ -709,14 +748,25 @@ class LTX2Gemma4EncoderGGUFModel(ModelLoader):
         """The bytes a submodel reads from the file: the tower's tensors, or only the tokenizer's few MB."""
         if not isinstance(config, Gemma4Encoder_GGUF_LTX2_Config):
             return 0
+        if submodel_type is SubModelType.Tokenizer:
+            return _packed_gemma4_tokenizer_sizes(model_path)[0]
         if submodel_type is SubModelType.TextEncoder:
-            keep = _is_gemma4_tower_key
-        elif submodel_type is SubModelType.Tokenizer:
-            keep = GGUF_TOKENIZER_ASSETS.__contains__
-        else:
-            return 0
-        with WrappedGGUFReader(model_path) as reader:
-            return sum(int(tensor.n_bytes) for tensor in reader.tensors if keep(tensor.name))
+            with WrappedGGUFReader(model_path) as reader:
+                return sum(int(tensor.n_bytes) for tensor in reader.tensors if _is_gemma4_tower_key(tensor.name))
+        return 0
+
+    def _get_load_size_estimates(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> tuple[int, int | None]:
+        if isinstance(config, Gemma4Encoder_GGUF_LTX2_Config) and submodel_type is SubModelType.Tokenizer:
+            stored, extracted = _packed_gemma4_tokenizer_sizes(model_path)
+            if self._ram_cache.host_admission_applies():
+                # Reading copies mapped tensors; extraction owns both the packed tensors and a byte copy
+                # (I16: a uint8 tensor plus its bytes). Parsing then still owns the packed tensors alongside
+                # the extracted files and parser overhead. These stages do not overlap.
+                return stored, max(2 * stored, stored + extracted + GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+            return stored, None
+        return super()._get_load_size_estimates(config, model_path, submodel_type)
 
     def _load_model(
         self,

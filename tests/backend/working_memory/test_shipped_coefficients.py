@@ -83,8 +83,11 @@ OUT_OF_FIT = {
         "AMD Radeon Pro W7900 Dual Slot (gfx1100)",
         "demand_peak",
     ): 5,
-    ((("allocator", "native"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 16 + 40,
-    ((("allocator", "cudaMallocAsync"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 15 + 40,
+    ((), "AMD Radeon Pro W7900 Dual Slot (gfx1100)", "demand_peak"): 1,
+    ((("allocator", "native"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 16 + 40 + 35,
+    ((("allocator", "cudaMallocAsync"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 15
+    + 40
+    + 35,
     ((("allocator", "native"), ("conv_backend", "cudnn")), "NVIDIA RTX 6000 Ada Generation", "demand_peak"): 12,
     (
         (("allocator", "cudaMallocAsync"), ("conv_backend", "cudnn")),
@@ -95,15 +98,16 @@ OUT_OF_FIT = {
         (("allocator", "native"), ("conv_backend", "miopen"), ("os", "windows")),
         "AMD Radeon RX 9060 XT (gfx1200)",
         "demand_peak",
-    ): 15,
+    ): 15 + 14,
     (
         (("allocator", "expandable"), ("conv_backend", "miopen"), ("os", "windows")),
         "AMD Radeon RX 9060 XT (gfx1200)",
         "demand_peak",
-    ): 16,
+    ): 16 + 14,
 }
 """The out-of-fit points by platform, device and method: the six CUDA forced-math-kernel decodes and encodes, which
-check the score-matrix term, and the FLUX.3 and Krea-2 denoise checks.
+check the score-matrix term, the FLUX.3 and Krea-2 denoise checks, and the Wan denoise's 4-block forward on the W7900,
+which checks that 2 blocks hold the peak.
 
 The FLUX.3 checks are the real Klein's forwards on each card, which hold the 2-block lines to the released model from
 below, and on the W7900 the forced-math forward, which checks the score-matrix term, and the 4-block forward. That one
@@ -116,16 +120,21 @@ Ada's 12 caption forwards on Linux under each CUDA allocator, which check the ca
 40 SageAttention forwards under each CUDA allocator (the fit, large, K/V-cache and caption grids in bf16 and fp16),
 which check that the SDPA lines cover a SageAttention denoise.
 
+The Qwen-Image checks are, per platform, the real model's forwards (the 2511 Q4_K_M GGUF on every card, the fp8 build
+on the RTX 4090), their long captions, the random-weight long captions and the 4-block forward.
+
 A point that leaves the fit needs an edit here."""
 
 LEGACY_ENTRIES = {
     ("denoise.z_image", (("allocator", "native"), ("conv_backend", "miopen"))),
     ("denoise.flux2", (("allocator", "native"), ("conv_backend", "miopen"))),
     ("denoise.krea2", (("allocator", "native"), ("conv_backend", "miopen"))),
+    ("denoise.qwen_image", (("allocator", "native"), ("conv_backend", "miopen"))),
 }
 """The entries, by estimator and platform keys, that carry hand-set constants (`CoefficientEntry.legacy`) rather than
 fits of measured points: the Z-Image, FLUX.2 and Krea-2 denoise on ROCm with the native allocator off Windows, which
-nothing measures yet. Shipping an entry's points and fit removes it from here."""
+nothing measures yet, and the Qwen-Image denoise on ROCm with the native allocator off Windows. Shipping an entry's
+points and fit removes it from here."""
 
 # Imported deliberately rather than relying on whichever modules ran first: a spec missing from the registry is a spec
 # whose data nobody checks.

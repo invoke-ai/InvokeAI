@@ -1,44 +1,55 @@
-import { Stack, Text } from '@chakra-ui/react';
+import type { QueueFilterId, QueueTabRows } from '@features/queue/core/queueTabs';
+
+import { Stack, Text, VisuallyHidden } from '@chakra-ui/react';
+import { QUEUE_TAB_PAGE } from '@features/queue/core/queueTabs';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { segmentTabsPanelId, segmentTabsTabId } from '@platform/ui';
 import { ListSectionHeader } from '@platform/ui/list/ListSectionHeader';
 import { ListStack } from '@platform/ui/list/ListStack';
-import { useMemo } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { QueueFilterId } from './queueFilters';
+import type { QueueListLoadState } from './queueListStore';
 
-import { useCurrentBatchItems, useQueueLoadState, useRecentItems } from './queueDataStore';
-import { matchesFilter } from './queueFilters';
+import { useQueueLoadState } from './queueDataStore';
 import { QUEUE_FILTER_TABS_ID } from './QueueFilterTabs';
 import { QueueItemRow } from './QueueItemRow';
+import { QueueLoadMore } from './QueueLoadMore';
 import { useQueueUi } from './QueueUiContext';
 import { clearPendingQueueItemReveal, type QueueItemRevealRequest } from './queueUiStore';
 
-/** Exclude running and next items from recent history because NOW & NEXT already shows them. */
+/** The tab's rows outside its current batch: Active's queued work in run order, the others newest first. */
 export const RecentSection = ({
   filter,
+  loadState: listLoadState = 'idle',
+  onLoadMore,
   revealRequest = null,
+  revealUnavailable = false,
+  rows,
 }: {
   filter: QueueFilterId;
+  loadState?: QueueListLoadState;
+  onLoadMore?: (auto: boolean) => void;
   revealRequest?: QueueItemRevealRequest | null;
+  /** The listing is read and does not hold the requested item. */
+  revealUnavailable?: boolean;
+  rows: QueueTabRows | null;
 }) => {
   const { t } = useTranslation();
-  const currentBatchItems = useCurrentBatchItems();
-  const items = useRecentItems();
   const { error, loadState } = useQueueLoadState();
+  const items = rows?.rest ?? [];
+  const label = filter === 'active' ? t('widgets.queue.upNext') : t('common.recent');
+  const shownRows = (rows?.currentBatch.length ?? 0) + items.length;
+  // Said once a requested page lands, and only then: rows that come and go as jobs run stay silent.
+  const [previousLoadState, setPreviousLoadState] = useState(listLoadState);
+  const [landedPage, setLandedPage] = useState<{ filter: QueueFilterId; rows: number } | null>(null);
 
-  const excluded = useMemo(() => new Set(currentBatchItems.map((item) => item.id)), [currentBatchItems]);
-  const filtered = useMemo(
-    () => items.filter((item) => !excluded.has(item.id) && matchesFilter(item.status, filter)),
-    [excluded, filter, items]
-  );
-
-  const cannotReveal =
-    revealRequest !== null &&
-    loadState === 'loaded' &&
-    !excluded.has(revealRequest.itemId) &&
-    !items.some((item) => item.id === revealRequest.itemId);
+  if (listLoadState !== previousLoadState) {
+    setPreviousLoadState(listLoadState);
+    if (previousLoadState === 'loading' && listLoadState === 'idle' && shownRows > QUEUE_TAB_PAGE) {
+      setLandedPage({ filter, rows: shownRows });
+    }
+  }
 
   return (
     <Stack
@@ -49,21 +60,13 @@ export const RecentSection = ({
       mx="-2"
       role="tabpanel"
     >
-      {cannotReveal && revealRequest ? (
+      {revealUnavailable && revealRequest && loadState === 'loaded' ? (
         <UnavailableRevealConsumer key={revealRequest.requestId} request={revealRequest} />
       ) : null}
-      <ListSectionHeader count={filtered.length} label={t('common.recent')} />
-      {filtered.length === 0 ? (
-        <Text color={loadState === 'error' ? 'fg.error' : 'fg.subtle'} fontSize="xs" px="2">
-          {loadState === 'loading'
-            ? t('widgets.queue.loading')
-            : loadState === 'error'
-              ? error
-              : t('common.nothingHereYet')}
-        </Text>
-      ) : (
-        <ListStack dividers label={t('common.recent')}>
-          {filtered.map((item) => (
+      <ListSectionHeader count={rows?.restCount ?? 0} label={label} />
+      {items.length > 0 ? (
+        <ListStack dividers label={label}>
+          {items.map((item) => (
             <QueueItemRow
               key={item.id}
               item={item}
@@ -71,7 +74,19 @@ export const RecentSection = ({
             />
           ))}
         </ListStack>
+      ) : rows?.hasMore ? null : (
+        <Text color={loadState === 'error' ? 'fg.error' : 'fg.subtle'} fontSize="xs" px="2">
+          {loadState === 'loading'
+            ? t('widgets.queue.loading')
+            : loadState === 'error'
+              ? error
+              : t('common.nothingHereYet')}
+        </Text>
       )}
+      {rows?.hasMore && onLoadMore ? <QueueLoadMore loadState={listLoadState} onLoadMore={onLoadMore} /> : null}
+      <VisuallyHidden aria-live="polite" role="status">
+        {landedPage?.filter === filter ? t('widgets.queue.rowsShown', { count: landedPage.rows }) : null}
+      </VisuallyHidden>
     </Stack>
   );
 };

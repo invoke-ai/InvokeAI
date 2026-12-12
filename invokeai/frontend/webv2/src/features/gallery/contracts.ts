@@ -88,6 +88,7 @@ export {
   getGalleryView,
   settleGallerySearchScope,
   settleGalleryValues,
+  withoutGalleryItemsLeavingView,
   type GallerySelectedImageQuery,
 } from './ui/galleryStateView';
 export {

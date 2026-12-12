@@ -158,7 +158,11 @@ describe('QueueItemRow', () => {
     const cancel = host.querySelector<HTMLButtonElement>('button[aria-label="widgets.queue.cancelItem"]')!;
 
     expect(cancel).not.toBeNull();
-    expect(host.textContent).toContain('common.status.waiting');
+    // A short visible status; the full one names its dot.
+    expect(host.textContent).toContain('widgets.queue.waitingOnCall');
+    expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+      'widgets.queue.waitingOnCalledWorkflow'
+    );
     await act(() => cancel.click());
     expect(commands.cancelItem).toHaveBeenCalledWith(11);
   });

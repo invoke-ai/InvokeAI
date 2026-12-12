@@ -3,6 +3,8 @@ import type { RasterSurface } from '@workbench/canvas-engine/render/raster';
 import type { Rect } from '@workbench/canvas-engine/types';
 
 export interface StagedPreviewState {
+  /** A finished result under review, or a frame of one still generating. */
+  kind: 'candidate' | 'progress';
   surface: RasterSurface;
   width: number;
   height: number;

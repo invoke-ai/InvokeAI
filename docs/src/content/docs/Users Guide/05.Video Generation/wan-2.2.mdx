@@ -61,6 +61,12 @@ The UMT5-XXL encoder also comes as a GGUF file: **Wan T5 Encoder (UMT5-XXL, GGUF
 **On a 12 GB VRAM card**: use TI2V-5B — it covers both text-to-video and image-to-video and fits comfortably. The bundle includes it; to skip the A14B downloads, install the **Wan 2.2 TI2V-5B (Q4_K_M)** starter model on its own, which brings its VAE and the UMT5-XXL encoder. The A14B variants will technically run via aggressive offloading but are slow and prone to OOM.
 :::
 
+#### GGUF text encoder RAM on CPU
+
+On CPU, either with **Run on CPU** or without an accelerator, the UMT5-XXL GGUF encoder holds its unpacked weights in float32. Resident weights use about 9 GB for Q8_0 and about 23 GB for F16, BF16, and F32 GGUFs. When the encoder runs in bfloat16 on an accelerator, the same weights use about 7 GB and 11 GB, respectively. Loading also needs temporary workspace. If RAM is limited, prefer Q8_0. If the system has enough RAM, increase `max_cache_ram_gb` to give the model cache more room.
+
+These estimates come from the standard UMT5-XXL tensor shapes. They exclude loading workspace and other models. The starter model's ~6 GB figure is its download size.
+
 #### ComfyUI fp8 scaled builds
 
 Single-file A14B and TI2V-5B transformers in ComfyUI's `fp8_scaled` format load like any other single file, with the same two-expert setup for A14B. With [FP8 Storage](/configuration/optimization/fp8-storage/) on, which installing such a file switches on by itself, or with [FP8 Compute](/configuration/optimization/fp8-compute/) on a GPU that supports it, the scaled layers stay fp8 in memory with the scale the file shipped, so an A14B expert takes about half the memory of a bf16 one (a 14.3 GB file instead of about 28 GB). LoRAs, including Lightning, are applied alongside the fp8 weights rather than merged into them. Layers that cannot stay fp8 are widened to the compute dtype at load, with their scale applied, and FP8 Storage leaves them there: the condition embedder, which the model reads outside a matrix multiply, float8_e5m2 layers, and layers with a per-block scale (MXFP8 files). With neither setting on, the file is widened to the compute dtype at load, and an expert takes the same memory as a bf16 file.

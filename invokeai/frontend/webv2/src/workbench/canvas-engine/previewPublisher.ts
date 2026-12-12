@@ -1,11 +1,9 @@
-import type {
-  FilterPreviewInput,
-  LayerExportGuard,
-  StagedPreviewInput,
-  StagedPreviewPlacement,
-} from '@workbench/canvas-engine/capabilities';
+import type { FilterPreviewInput, LayerExportGuard, StagedPreviewInput } from '@workbench/canvas-engine/capabilities';
 import type { CanvasDocumentContractV3 } from '@workbench/canvas-engine/contracts';
-import type { PreviewStateController } from '@workbench/canvas-engine/controllers/previewStateController';
+import type {
+  PreviewStateController,
+  StagedPreviewState,
+} from '@workbench/canvas-engine/controllers/previewStateController';
 import type { RasterSurface } from '@workbench/canvas-engine/render/raster';
 import type { ImageResolver } from '@workbench/canvas-engine/render/rasterizers';
 
@@ -16,13 +14,6 @@ import { createStagedPreviewBlobCache } from './stagedPreviewBlobCache';
 
 /** Outcome of a guarded filter publish, mirroring what the filter session reports upward. */
 export type FilterPreviewOutcome = 'shown' | 'missing' | 'stale';
-
-interface DecodedPreview {
-  surface: RasterSurface;
-  width: number;
-  height: number;
-  placement: StagedPreviewPlacement;
-}
 
 export interface CreatePreviewPublisherDeps {
   readonly previews: PreviewStateController;
@@ -139,15 +130,24 @@ export const createPreviewPublisher = (deps: CreatePreviewPublisherDeps): Previe
   };
 
   /** Decodes a staged preview (a candidate via the resolver, a progress frame via the backend seam) at its rect. */
-  const decodeStagedPreview = async (input: StagedPreviewInput, isCurrent: () => boolean): Promise<DecodedPreview> => {
+  const decodeStagedPreview = async (
+    input: StagedPreviewInput,
+    isCurrent: () => boolean
+  ): Promise<StagedPreviewState> => {
     const placement = { ...input.placement };
     if ('imageName' in input) {
-      return { ...(await decodeNamedImage(input.imageName, true, isCurrent)), placement };
+      return { ...(await decodeNamedImage(input.imageName, true, isCurrent)), kind: 'candidate', placement };
     }
     // Progress frames are low-resolution latents of the submitted region. They decode at their own size, which is small
     // even for an upscale whose output rect is large; the compositor scales them into the rect.
     const decoded = await deps.decodeBlob(dataUrlToBlob(input.dataUrl));
-    return { height: decoded.decodedHeight, placement, surface: decoded.surface, width: decoded.decodedWidth };
+    return {
+      height: decoded.decodedHeight,
+      kind: 'progress',
+      placement,
+      surface: decoded.surface,
+      width: decoded.decodedWidth,
+    };
   };
 
   /**

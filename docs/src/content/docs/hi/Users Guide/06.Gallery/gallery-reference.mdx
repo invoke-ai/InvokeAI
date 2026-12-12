@@ -1,0 +1,122 @@
+---
+title: Gallery Reference
+description: Gallery की details — board मेनू, boards को archive, डाउनलोड और डिलीट करना, media मेनू, Gallery सेटिंग्स और keyboard shortcuts।
+lastUpdated: 2026-10-15
+sidebar:
+  order: 2
+---
+
+import { Image } from 'astro:assets';
+import boardMenu from '../assets/gallery-board-menu.png';
+import deleteBoard from '../assets/gallery-delete-board.png';
+import imageMenu from '../assets/gallery-image-menu.png';
+import gallerySettings from '../assets/gallery-settings.png';
+
+यह पेज Gallery के मेनू, सेटिंग्स और shortcuts का विस्तार से वर्णन करता है। Boards, सर्च करने, star करने, अपलोड करने, और media को move और डिलीट करने के परिचय के लिए, [Organizing your media](/users-guide/gallery/introduction/) देखें।
+
+## Boards manage करना
+
+### Board मेनू
+
+किसी board का मेनू खोलने के लिए उस पर hover करें और उसके **⋮** बटन पर क्लिक करें, या उस पर राइट-क्लिक करें:
+
+<Image src={boardMenu} alt="Save new results here, Download board, Rename board, Archive board और Delete board वाला board मेनू।" width={420} />
+
+* **Save new results here** — इसे वह board बनाता है जिसमें नए results आते हैं, जिसे board सूची में **Saving to** वाले icon से चिह्नित किया जाता है, चाहे आप कोई भी board देख रहे हों; यह **Follow the selected board** को भी बंद कर देता है। उस board पर, यह item **Stop saving new results here** होता है, जो results को वापस project के Inbox में भेजता है। यह Inbox के लिए, date boards, archived boards या उन boards के लिए उपलब्ध नहीं है जिन्हें आप सिर्फ़ देख सकते हैं। [Choosing where new media goes](/users-guide/gallery/introduction/#choosing-where-new-media-goes) देखें।
+* **Download Board** — board को डाउनलोड करता है ([नीचे](#downloading-a-board) देखें)।
+* **Rename board** — नाम बदलने के लिए एक dialog खोलता है।
+* **Access** — multi-user इंस्टॉलेशन पर, और कौन board खोल सकता है: **Restricted**, **Everyone can view** या **Everyone can contribute**। इसे सिर्फ़ board का owner और administrators देखते हैं। [Image Boards](/configuration/multi-user-mode/user-guide/#image-boards) देखें।
+* **Move to…** — आपके अपने किसी board को **Library** में, खुले project में, या आपके किसी दूसरे project में ले जाता है, जिन्हें मेनू **Projects** के अंतर्गत सूचीबद्ध करता है; कोई administrator किसी दूसरे व्यक्ति के boards को move नहीं कर सकता। Board move होने पर अपना general access बनाए रखता है। आप अपने board को किसी दूसरे समूह पर drag भी कर सकते हैं: खुले project का, **Library**, या **Other projects** के अंतर्गत आपके किसी project का। जब board का नया project इसलिए छिपा होता है कि **Other projects' boards** बंद है: अगर वह चुना हुआ board था, तो Gallery **Uncategorized** चुन लेती है; अगर नए results उसमें जा रहे थे, तो वे फिर से project के Inbox में जाते हैं।
+* **Archive Board** / **Unarchive Board** — [नीचे](#archiving-a-board) देखें।
+* **Delete Board** — [नीचे](#deleting-a-board) देखें।
+
+किसी और के board पर, मेनू इस बात से शुरू होता है कि board किसका है और आप वहाँ क्या कर सकते हैं, और यह सिर्फ़ वही पेश करता है जिसकी आपकी भूमिका अनुमति देती है। Viewer board डाउनलोड कर सकता है; contributor उसे नए results का destination भी बना सकता है; editor उसे rename और archive भी कर सकता है। सिर्फ़ owner और administrators उसे share या डिलीट करते हैं, और सिर्फ़ owner उसे Library और अपने projects के बीच move करता है।
+
+किसी project का **Inbox** उसके project के ज़रिए manage होता है: इसके मेनू में इसके बजाय **Export project (.invk)** और **Download Board** होते हैं, और project का नाम बदलने से इसका नाम बदल जाता है। **Uncategorized** सिर्फ़ **Save new results here** और **Download Board** देता है, और date boards का कोई मेनू नहीं होता। अगर वह board जिसमें नए results जाते हैं, delete या archive कर दिया जाता है, तो वे वापस project के Inbox में जाते हैं। यही तब होता है जब आप कोई project खोलते हैं जिसके इस्तेमाल किए गए board को कहीं और डिलीट कर दिया गया था — किसी दूसरे टैब में, या Launchpad से डिलीट किए गए project के साथ — या जब आपने उस तक पहुँच खो दी हो: project उसे चुनना, उसमें नए results सेव करना और उसमें queued results भेजना बंद कर देता है।
+
+### Board को archive करना
+
+Archive करने से वह board छिप जाता है जिसे आप अब इस्तेमाल नहीं करते, बिना कुछ डिलीट किए। उसके मेनू से **Archive Board** चुनें, और board सूची से गायब हो जाता है। Archived boards फिर से देखने के लिए, **Filter & sort boards** मेनू में **Archived boards** चालू करें; वे अपने अलग **Archived** समूह में दिखते हैं, जहाँ **Unarchive Board** उन्हें सूची में वापस ले आता है।
+
+Archived boards [semantic search](/users-guide/gallery/introduction/#searching-by-content) में शामिल नहीं होते।
+
+### Board को डाउनलोड करना
+
+**Download Board** board की इमेज को, उसके Media और Uploads दोनों टैबों से, एक `.zip` फ़ाइल में package करता है। Archive तैयार होने के दौरान एक notice दिखता है, और तैयार होने पर browser फ़ाइल सेव कर देता है। वीडियो शामिल नहीं होते, और मेनू item बताता है कि कितने छोड़े जाएँगे, उदाहरण के लिए **Download Board (1 video omitted)**। कोई वीडियो सेव करने के लिए, उसे उसके मेनू से अलग से डाउनलोड करें।
+
+### Board को डिलीट करना
+
+Board के मेनू से **Delete board** चुनें। Confirmation dialog बताता है कि board में क्या है, जैसे **98 images and 1 video**, और यह कि board डिलीट करने से वह सामग्री रखी जाती है: उसका media Library में **Uncategorized** में चला जाता है।
+
+<Image src={deleteBoard} alt="Delete board dialog, जिसमें board का media, Also permanently delete its items checkbox, और Cancel और Delete board बटन हैं।" width={500} />
+
+* **Delete board** — board को हटाता है और उस पर मौजूद हर चीज़ को **Uncategorized** में ले जाता है। यह default है।
+* **Also permanently delete its items** — board की इमेज और वीडियो को उसके साथ डिलीट करने के लिए इसे tick करें; तब बटन बताता है कि कितने, जैसे **Delete board and 99 items**। 50 या उससे ज़्यादा items वाले board के लिए, confirm करने के लिए आप board का नाम भी type करते हैं; जाँच का जवाब आने के बाद, सिर्फ़ वे items गिने जाते हैं जो वास्तव में delete होंगे। इसे tick करने से यह भी जाँचा जाता है कि board के media को अभी भी क्या इस्तेमाल कर रहा है और उसे सूचीबद्ध किया जाता है, जैसा [media डिलीट करना](/users-guide/gallery/introduction/#deleting-media) करता है।
+
+Delete किया गया board restore नहीं किया जा सकता, और डिलीट किए गए media को पूर्ववत नहीं किया जा सकता। Media डिलीट होते समय एक notice यह बताता है; पूरा होने पर, दूसरा notice बताता है कि क्या move या डिलीट हुआ, और अगर कुछ डिलीट नहीं हो सका तो कितना।
+
+Queued या चल रहे jobs जो डिलीट किए गए board में results भेज रहे थे, वे उन्हें इसके बजाय **Uncategorized** में भेजते हैं। किसी project का Inbox Gallery से डिलीट नहीं किया जा सकता; इसके बजाय project डिलीट करें, जो यह भी पूछता है कि project के दूसरे boards का क्या करना है।
+
+Multi-user इंस्टॉलेशन पर, सिर्फ़ board का owner या कोई administrator उसे डिलीट कर सकता है। जब कोई owner किसी shared board को उसके media समेत डिलीट करता है, तो सिर्फ़ उसका अपना media डिलीट होता है और दूसरे लोगों के items Uncategorized में चले जाते हैं; media को क्या इस्तेमाल करता है इसकी जाँच का जवाब आने के बाद, dialog सिर्फ़ owner के items का नाम लेता है, जैसे **Also permanently delete your 2 items** और **Delete board and your 2 items**, और जब कोई भी media उसका नहीं होता तो वह बताता है कि सारा media Uncategorized में जाएगा। Administrator का delete सब कुछ हटा देता है। अगर कुछ फ़ाइलें हटाई नहीं जा सकतीं, तो वे items Uncategorized में रखे जाते हैं और एक warning बताती है कि कितने।
+
+## Media मेनू
+
+किसी item, या कई चुने गए items, का मेनू खोलने के लिए राइट-क्लिक करें।
+
+<Image src={imageMenu} alt="किसी इमेज का context मेनू: सबसे ऊपर quick-action icons, फिर Load workflow; Continue working के अंतर्गत Edit on Canvas, Upscale, Send to Video, Add to Canvas as… और New project from image; Use image as के अंतर्गत Use as reference image, Use as control और Use as prompt template; फिर Reuse from image, Select for compare, Generate PBR maps, Find in Gallery, Move to board और Delete image।" width={420} />
+
+किसी इमेज के लिए, मेनू ये देता है:
+
+* **Quick actions** (सबसे ऊपर के icons) — नए टैब में खोलें, clipboard पर कॉपी करें, डाउनलोड करें, Preview में खोलें, और star करें।
+* **Load workflow** — वह workflow खोलें जिसने इमेज बनाई। जिन इमेज के साथ workflow नहीं है, उनके लिए उपलब्ध नहीं।
+* **Continue working** — **Edit on Canvas** इमेज को खुले project के canvas में एक इमेज layer के रूप में जोड़ता है और Canvas खोलता है; **Upscale** इसे Upscale पैनल में भेजता है या तुरंत upscale करता है; **Send to Video** इसे Video पैनल में पहले frame के रूप में इस्तेमाल करता है; **Add to Canvas as…** इसे आपकी चुनी हुई प्रकार की layer के रूप में जोड़ता है; **New project from image** एक नया project शुरू करता है जिसके canvas में इमेज होती है, उसके अनुसार size किया हुआ।
+* **Use image as** — **Use as reference image**, **Use as control** और **Use as prompt template**। इसका **Reuse from image** submenu उन सेटिंग्स को restore करता है जिनसे इमेज बनी: **Remix image**, **All settings**, **Use prompt**, **Use seed**, **Use size** और **Use CLIP skip**; [Resetting to defaults](/users-guide/image-generation/generate-panel/#resetting-to-defaults) देखें। जो सेटिंग्स इमेज में दर्ज नहीं हैं, वे उपलब्ध नहीं होतीं।
+* **Select for compare** — इमेज की तुलना चुनी हुई इमेज से करें; किसी thumbnail पर **Alt**-click (macOS पर **Option**-click) यही करता है। चुनी हुई इमेज पर ही, यह अगली चुनी जाने वाली इमेज का इंतज़ार करता है, और तब तक **Cancel compare** दिखाता है।
+* **Generate PBR maps** — इमेज के normal, roughness और displacement maps queue करें। वे उस board में सेव होते हैं जिसमें नए results जाते हैं, या अगर आप उस board में नहीं जोड़ सकते तो project के Inbox में (जब दोनों में से कोई नहीं हो तो Uncategorized में), और तैयार होने पर एक notice बताता है। पहला run PBR models डाउनलोड करता है।
+* **Find in Gallery** — इमेज को उसके अपने board में चुनें और grid को उस तक scroll करें, उसे छिपाने वाले search या filter को साफ़ करते हुए।
+* **Move to board** और **Delete image**।
+
+वीडियो के मेनू में वीडियो के लिए समकक्ष actions होते हैं, जिनमें **Extend in Video**, **Use as reference video** और **Use as conditioning clip** शामिल हैं। कई items चुने होने पर, मेनू वे actions देता है जो उन सभी पर लागू होते हैं, जैसे **Star selection**, **Download selection**, **Move to board** और **Delete selection**; कई इमेज के लिए यह सबसे पहले **Add to Canvas as…** और **New project from images** भी दिखाता है। **Download selection** चुनी गई इमेज को एक `.zip` फ़ाइल के रूप में और हर वीडियो को अलग से सेव करता है; 1,000 से ज़्यादा इमेज का चुनाव कई `.zip` फ़ाइलों के रूप में डाउनलोड होता है जिनमें हर एक में 1,000 तक इमेज होती हैं, और एक notice बताता है कि कितनी आ रही हैं। आपका browser आपसे site से कई डाउनलोड की अनुमति देने के लिए कह सकता है।
+
+Preview के **Details** टैब में, **Use positive prompt** और **Use negative prompt** संबंधित दर्ज prompt को Generate में restore करते हैं, दूसरे prompt text को सुरक्षित रखते हुए। Image मेनू में **Use prompt** दोनों को restore करता है। दर्ज prompts को restore करने से active prompt template साफ़ हो जाता है क्योंकि उसका text पहले से record में शामिल है।
+
+InvokeAI द्वारा जनरेट की गई हर इमेज अपना जनरेशन metadata फ़ाइल के अंदर भी स्टोर करती है, इसलिए डाउनलोड करने पर prompt और सेटिंग्स उसके साथ जाते हैं।
+
+## Gallery सेटिंग्स
+
+Gallery header में gear बटन उसकी सेटिंग्स खोलता है:
+
+<Image src={gallerySettings} alt="Image size, Thumbnails, Always show dimensions, Show in-progress section और Pagination वाला Gallery सेटिंग्स popover।" width={420} />
+
+* **Image size** — thumbnails का size।
+* **Thumbnails** — **Square** thumbnails को squares में crop करता है; **Aspect** हर item का पूरा आकार दिखाता है।
+* **Always show dimensions** — हर item की width और height उसके thumbnail पर दिखाता है, सिर्फ़ hover पर नहीं।
+* **Show in-progress section** — अभी भी चल रही जनरेशनों को grid के सबसे ऊपर दिखाता है।
+* **Pagination** — **Infinite** scrolling या numbered **Pages**।
+
+सबसे नीचे **All Gallery settings…** पूरी सेटिंग्स खोलता है। इनमें **Middle-click opens media in a new tab** (**Thumbnails** के अंतर्गत) भी शामिल है, जो default रूप से बंद है, और जो इमेज या वीडियो tile पर middle क्लिक करने पर उसे नए browser टैब में खोलता है, और **Follow the selected board** (**Destination** के अंतर्गत), जो default रूप से बंद है; नए results को **Saving to** के अंतर्गत नामित board के बजाय उस board में भेजने के लिए जिसे Gallery दिखा रही है, इसे चालू करें। पूरी सेटिंग्स में sort order और [Filter & sort boards](/users-guide/gallery/introduction/#finding-filtering-and-sorting-boards) मेनू के board visibility और sorting options भी शामिल हैं। सभी Gallery सेटिंग्स project के साथ सेव होती हैं।
+
+## कीबोर्ड शॉर्टकट
+
+ये तब काम करते हैं जब Gallery पर focus हो:
+
+| Shortcut | Action |
+|---|---|
+| Arrow keys | Grid में आगे-पीछे जाएँ |
+| **Enter** / double-click | Item को Preview में खोलें |
+| **Shift**-click / **Ctrl**-click | एक range चुनें / कोई item जोड़ें या हटाएँ |
+| **Ctrl+A** | Page पर लोड हुई हर चीज़ चुनें |
+| **.** (period) | चुनाव को star या unstar करें |
+| **Delete** / **Backspace** | चुनाव को डिलीट करें |
+| **A** | चुनी हुई इमेज की सभी सेटिंग्स recall करें |
+| **R** | चुनी हुई इमेज को remix करें: seed को छोड़कर उसकी सेटिंग्स recall करें |
+| **P** | चुनी हुई इमेज के prompts recall करें |
+| **S** | चुनी हुई इमेज का seed recall करें |
+| **D** | चुनी हुई इमेज का size इस्तेमाल करें |
+| **W** | चुनी हुई इमेज के साथ सेव किया गया workflow लोड करें |
+
+**A**, **R**, **P**, **S**, **D** और **W** तब भी काम करते हैं जब Preview पर focus हो।
+
+चुनाव साफ़ करने के लिए default रूप से कोई shortcut नहीं है: Preview के title में item के नाम के बाद **×** पर क्लिक करें, या [Keyboard shortcuts](/users-guide/workbench/hotkeys/) में **Clear gallery selection** को कोई key assign करें।
+
+macOS पर, **Ctrl** की जगह **Cmd** इस्तेमाल करें। सभी shortcuts के लिए [Hotkeys](/users-guide/workbench/hotkeys/) देखें।

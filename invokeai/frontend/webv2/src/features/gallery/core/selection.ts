@@ -1,7 +1,9 @@
 import type { GalleryImage, GeneratedImageContract } from './types';
 
 import {
+  ALL_READABLE_BOARDS_ID,
   galleryImageItemToGalleryImage,
+  isDateBoardId,
   isGalleryImageItem,
   legacyGeneratedImageToGalleryItem,
   parseGalleryItemKey,
@@ -94,6 +96,48 @@ export const getPersistedSelectedGalleryItemKeys = (galleryValues: Record<string
   const selectedItem = getSelectedGalleryItemFromValues(galleryValues);
 
   return selectedItem ? [toGalleryItemKey(selectedItem)] : [];
+};
+
+/**
+ * The project document persists and syncs the selection on every change: at about 50 bytes a key, 10,000 keep it near
+ * 0.5 MB, well inside the document and unload-journal limits, and a bulk action at ten server batches.
+ */
+export const GALLERY_SELECTION_MAX_ITEMS = 10_000;
+
+/** A change to items that can take them out of a listing. */
+export type GalleryItemChange =
+  | { kind: 'delete' }
+  | { boardId: string; kind: 'move' }
+  | { kind: 'star'; starred: boolean };
+
+/** What decides whether a changed item stays listed. */
+export interface GalleryListingMembership {
+  boardId: string;
+  /** A map cluster lists its members wherever they are filed. */
+  isCluster: boolean;
+  /** Undefined lists both. */
+  starred?: boolean;
+}
+
+/** `all`, date buckets and clusters list items whatever board they are on. */
+export const doesGalleryChangeLeaveListing = (
+  listing: GalleryListingMembership,
+  change: GalleryItemChange
+): boolean => {
+  if (change.kind === 'delete') {
+    return true;
+  }
+
+  if (change.kind === 'star') {
+    return listing.starred !== undefined && listing.starred !== change.starred;
+  }
+
+  return (
+    !listing.isCluster &&
+    listing.boardId !== ALL_READABLE_BOARDS_ID &&
+    listing.boardId !== change.boardId &&
+    !isDateBoardId(listing.boardId)
+  );
 };
 
 /** Later-first, so the successor stays out of the starred block. */
@@ -266,13 +310,84 @@ export const getGalleryNavigationCursor = (
   return cursorKeys.find((key): key is string => key !== null && shownKeys.has(key)) ?? null;
 };
 
-/** Vertical steps keep columns and skip empty rows; `itemsOnly` steps over sessions without removing their rows. */
+/** The entry the cursor stood on, in the order the sections had then. */
+export interface GalleryNavigationPlace {
+  key: string;
+  order: readonly (readonly GalleryNavigationEntry[])[];
+}
+
+/**
+ * `before`: the cursor holds the place an entry left, just before the entry that took it; `after`: just after the
+ * entry before it, when nothing took it.
+ */
+export type GalleryNavigationVacancy = 'after' | 'before';
+
+export interface GalleryNavigationCursor {
+  key: string;
+  vacated?: GalleryNavigationVacancy;
+}
+
+const findSectionIndex = (sections: readonly (readonly GalleryNavigationEntry[])[], key: string): number =>
+  sections.findIndex((section) => section.some((entry) => getGalleryNavigationEntryKey(entry) === key));
+
+/**
+ * The place's entry while its section still shows it. Once it leaves (deleted, moved to another board, filtered out) or
+ * moves to another section (starred into the strip), the cursor keeps its place, as deletion's successor does: the next
+ * entry of that section still shown, else the one before. Null when the order never held it or the section is empty.
+ */
+export const resolveGalleryNavigationPlace = (
+  sections: readonly (readonly GalleryNavigationEntry[])[],
+  place: GalleryNavigationPlace
+): GalleryNavigationCursor | null => {
+  const sectionIndex = findSectionIndex(place.order, place.key);
+  const previousSection = place.order[sectionIndex];
+
+  if (!previousSection) {
+    return null;
+  }
+
+  if (findSectionIndex(sections, place.key) === sectionIndex) {
+    return { key: place.key };
+  }
+
+  const shownKeys = new Set(sections[sectionIndex]?.map(getGalleryNavigationEntryKey));
+  const index = previousSection.findIndex((entry) => getGalleryNavigationEntryKey(entry) === place.key);
+  const shownKeyAt = (candidate: number): string | null => {
+    const entry = previousSection[candidate];
+    const key = entry ? getGalleryNavigationEntryKey(entry) : null;
+
+    return key !== null && shownKeys.has(key) ? key : null;
+  };
+
+  for (let candidate = index + 1; candidate < previousSection.length; candidate += 1) {
+    const key = shownKeyAt(candidate);
+
+    if (key !== null) {
+      return { key, vacated: 'before' };
+    }
+  }
+
+  for (let candidate = index - 1; candidate >= 0; candidate -= 1) {
+    const key = shownKeyAt(candidate);
+
+    if (key !== null) {
+      return { key, vacated: 'after' };
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Vertical steps keep columns and skip empty rows; `itemsOnly` steps over sessions without removing their rows. A
+ * `vacated` cursor stands beside its entry, so the step toward it lands on the entry itself.
+ */
 export const getGalleryNavigationStep = (
   sections: readonly (readonly GalleryNavigationEntry[])[],
   cursorKeys: readonly (string | null)[],
   direction: GalleryNavigationDirection,
   columnCount = 1,
-  { itemsOnly = false }: { itemsOnly?: boolean } = {}
+  { itemsOnly = false, vacated }: { itemsOnly?: boolean; vacated?: GalleryNavigationVacancy } = {}
 ): GalleryNavigationEntry | null => {
   const isNavigable = (entry: GalleryNavigationEntry | undefined): entry is GalleryNavigationEntry =>
     entry !== undefined &&
@@ -287,6 +402,13 @@ export const getGalleryNavigationStep = (
   }
 
   const index = entries.findIndex((entry) => getGalleryNavigationEntryKey(entry) === cursorKey);
+
+  if (
+    ((vacated === 'before' && direction === 'right') || (vacated === 'after' && direction === 'left')) &&
+    isNavigable(entries[index])
+  ) {
+    return entries[index];
+  }
 
   if (direction === 'left' || direction === 'right') {
     const step = direction === 'right' ? 1 : -1;

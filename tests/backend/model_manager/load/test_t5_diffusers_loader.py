@@ -187,9 +187,9 @@ def test_a_cold_cpu_load_makes_room_for_the_float32_encoder_not_the_bf16_folder(
     reservations: list[int] = []
     make_room = loader._ram_cache.make_room
 
-    def recording_make_room(needed: int):
+    def recording_make_room(needed: int, *, host_bytes_needed: int | None = None):
         reservations.append(needed)
-        return make_room(needed)
+        return make_room(needed, host_bytes_needed=host_bytes_needed)
 
     loader._ram_cache.make_room = recording_make_room
 

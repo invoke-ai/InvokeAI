@@ -22,6 +22,7 @@ from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_Flux3_Confi
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.patches.lora_conversions import flux3_lora_constants as constants
 from invokeai.backend.patches.lora_conversions.peft_adapter_utils import normalize_peft_adapter_names
+from tests.backend.patches.lora_conversions.lora_state_dicts import flux3_lora_distilled_extract_format
 
 R = 4
 # Rows and columns differ, so a factor read along the wrong axis shows.
@@ -218,3 +219,13 @@ def test_a_header_that_scales_modules_apart_is_refused(metadata: dict[str, str],
 
     assert isinstance(result, InvalidMatchError)
     assert "rank_pattern or alpha_pattern" in str(result)
+
+
+def test_a_distillation_extract_s_refusal_ends_with_what_to_install_instead(tmp_path: Path) -> None:
+    """The install queue shows the message as plain text, after the reasons and their example keys."""
+    keys = flux3_lora_distilled_extract_format.state_dict_keys
+    result = _identify({key: _m(*shape) for key, (shape, _dtype) in keys.items()}, tmp_path)
+
+    assert isinstance(result, InvalidMatchError)
+    assert str(result).endswith("To sample with distilled weights, install FLUX.3 Klein itself.")
+    assert "`" not in str(result)

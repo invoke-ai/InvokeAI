@@ -1,9 +1,11 @@
 import type { PromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
 import type { PromptTemplateRecord } from '@features/generation/data/promptTemplates';
+import type { PromptEditor } from '@features/generation/ui/promptFields/promptEditor';
 import type { PendingPromptTemplateDraft } from '@features/generation/ui/promptTemplateDraftStore';
 
-import { Popover, Portal, Text } from '@chakra-ui/react';
+import { Popover, Portal, Stack, Text } from '@chakra-ui/react';
 import { toPromptTemplateSnapshot } from '@features/generation/data/promptTemplates';
+import { useFocusAfterPromptWrite } from '@features/generation/ui/promptFields/promptEditor';
 import { PromptTemplateEditor } from '@features/generation/ui/promptFields/PromptTemplateEditor';
 import { PromptTemplatesPanel } from '@features/generation/ui/promptFields/PromptTemplatesPanel';
 import { useOnPendingPromptTemplateDraft } from '@features/generation/ui/promptTemplateDraftStore';
@@ -12,7 +14,7 @@ import { IconButton } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { PopoverContent } from '@platform/ui/Popover';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { LayoutTemplateIcon } from 'lucide-react';
+import { EyeIcon, LayoutTemplateIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -23,10 +25,18 @@ export type PromptTemplateChange = 'chosen' | 'synced';
 
 interface PromptTemplatesButtonProps {
   activeTemplate: PromptTemplateSnapshot | null;
+  /** The prompt box shows the applied template's merged prompt, read-only. */
+  isViewMode?: boolean;
+  /** Where focus goes once the panel hands the prompt back to the user. */
+  promptEditor: Pick<PromptEditor, 'element'>;
   showSyntaxHighlighting: boolean;
   /** Whether a template draft handed over from the gallery opens here; it goes to Generate's field, not Upscale's. */
   takesPendingDraft?: boolean;
   onApply: (template: PromptTemplateSnapshot | null, change: PromptTemplateChange) => void;
+  /** Bakes the applied template into the prompt. */
+  onMerge: () => void;
+  /** Absent where the surface has no merged view. */
+  onViewModeChange?: (viewMode: boolean) => void;
 }
 
 /** A null record creates a template; gallery input may prefill it. */
@@ -34,7 +44,11 @@ type EditorTarget = { record: PromptTemplateRecord | null; prefill?: PendingProm
 
 export const PromptTemplatesButton = ({
   activeTemplate,
+  isViewMode = false,
   onApply,
+  onMerge,
+  onViewModeChange,
+  promptEditor,
   showSyntaxHighlighting,
   takesPendingDraft = true,
 }: PromptTemplatesButtonProps) => {
@@ -45,6 +59,7 @@ export const PromptTemplatesButton = ({
   // Enable the catalog query only for an open panel or applied template; any enabled observer triggers fetching.
   const catalog = usePromptTemplates({ isEnabled: isOpen || activeTemplate !== null });
   const popoverIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
+  const { finalFocusEl, keepFocusAfterWrite } = useFocusAfterPromptWrite(promptEditor);
   // A draft handed over from the gallery opens the editor straight away.
   useOnPendingPromptTemplateDraft(
     useCallback((prefill: PendingPromptTemplateDraft) => {
@@ -71,6 +86,24 @@ export const PromptTemplatesButton = ({
     [onApply]
   );
 
+  const mergeAndClose = useCallback(() => {
+    onMerge();
+    keepFocusAfterWrite();
+    setIsOpen(false);
+  }, [keepFocusAfterWrite, onMerge]);
+
+  /** The panel closes so the prompt box it covers shows the change; going back to editing lands in the prompt. */
+  const changeViewModeAndClose = useCallback(
+    (viewMode: boolean) => {
+      onViewModeChange?.(viewMode);
+      if (!viewMode) {
+        keepFocusAfterWrite();
+      }
+      setIsOpen(false);
+    },
+    [keepFocusAfterWrite, onViewModeChange]
+  );
+
   /** Deleting the applied template stops it applying, but the panel stays open. */
   const detachTemplate = useCallback(() => onApply(null, 'synced'), [onApply]);
 
@@ -93,12 +126,27 @@ export const PromptTemplatesButton = ({
   // Deleted templates still apply their stored snapshot with an explicit notification.
   const isMissing = isPromptTemplateMissing(catalog, activeTemplate);
 
-  const tooltip = activeTemplate
+  const appliedLabel = activeTemplate
     ? t(`widgets.generate.promptTemplates.${isMissing ? 'appliedMissing' : 'applied'}`, { name: activeTemplate.name })
-    : t('widgets.generate.promptTemplates.title');
+    : null;
+  const tooltip = useMemo(
+    () =>
+      !appliedLabel ? (
+        t('widgets.generate.promptTemplates.title')
+      ) : isViewMode ? (
+        <Stack gap="0">
+          <Text>{appliedLabel}</Text>
+          <Text color="fg.muted">{t('widgets.generate.promptTemplates.previewing')}</Text>
+        </Stack>
+      ) : (
+        appliedLabel
+      ),
+    [appliedLabel, isViewMode, t]
+  );
 
   return (
     <Popover.Root
+      finalFocusEl={finalFocusEl}
       ids={popoverIds}
       lazyMount
       open={isOpen}
@@ -112,6 +160,8 @@ export const PromptTemplatesButton = ({
         <Popover.Trigger asChild>
           <IconButton
             aria-label={t('widgets.generate.promptTemplates.title')}
+            // The name gives way before the row's other actions; the button's own minimum keeps the icon.
+            flexShrink={activeTemplate ? 1 : undefined}
             // Quiet states only: dimmed while nothing is applied. No accent, no motion.
             opacity={activeTemplate ? undefined : 0.5}
             px="1"
@@ -119,7 +169,8 @@ export const PromptTemplatesButton = ({
             variant="ghost"
             w="auto"
           >
-            <LayoutTemplateIcon />
+            {/* The eye is the toolbar's only sign that the prompt box is showing the merged prompt. */}
+            {isViewMode ? <EyeIcon /> : <LayoutTemplateIcon />}
             {activeTemplate ? (
               <MiddleTruncate
                 as="span"
@@ -155,11 +206,14 @@ export const PromptTemplatesButton = ({
                 <PromptTemplatesPanel
                   activeTemplate={activeTemplate}
                   isActiveTemplateMissing={isMissing}
+                  isViewMode={isViewMode}
                   catalog={catalog}
                   onApply={applyAndClose}
                   onDetach={detachTemplate}
                   onCreate={startCreate}
                   onEdit={startEdit}
+                  onMerge={mergeAndClose}
+                  onViewModeChange={onViewModeChange ? changeViewModeAndClose : undefined}
                 />
               )}
             </Popover.Body>

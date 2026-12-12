@@ -311,6 +311,19 @@ describe('InstallQueueBar', () => {
     ).toBe(false);
   });
 
+  it('asks for access, not a token, when a gated repo answers 403', async () => {
+    updateModelsUi({ queueExpanded: true, queueMaximized: false });
+    api.listModelInstalls.mockResolvedValue(JOBS.map((job) => (job.id === 4 ? { ...job, error: 'Forbidden' } : job)));
+    await render();
+
+    const row = rowByStatus('unauthorized');
+    expect(row?.textContent).toContain("Your token can't open this gated repo yet.");
+    const link = row?.querySelector('a');
+    expect(link?.getAttribute('href')).toBe('https://huggingface.co/black-forest-labs/FLUX.1-schnell');
+    expect(link?.textContent).toContain('Open repo page');
+    expect(await auditAccessibility(host!)).toEqual([]);
+  });
+
   it('keeps a job that another client restarted before pruning', async () => {
     updateModelsUi({ queueExpanded: true, queueMaximized: false });
     api.listModelInstalls.mockResolvedValue(

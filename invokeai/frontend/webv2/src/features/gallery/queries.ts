@@ -1,6 +1,7 @@
 export {
   canonicalizeGalleryItemsFilter,
   fetchGalleryImageMetadata,
+  fetchGalleryImageWorkflow,
   fetchGalleryItemsPage,
   fetchGalleryVideoMetadata,
   fetchVerifiedGalleryItemPage,
@@ -10,6 +11,7 @@ export {
   GALLERY_PAGE_SIZE,
   galleryBoardsOptions,
   galleryImageMetadataOptions,
+  galleryImageWorkflowOptions,
   galleryItemLocationOptions,
   galleryItemNamesOptions,
   galleryItemsPageOptions,
@@ -28,6 +30,8 @@ export {
   ensureGalleryBoardDestinations,
   getCachedGalleryBoard,
   getGalleryBoardDestinationIds,
+  mayAddToCachedGalleryBoard,
+  subscribeGalleryBoardListings,
 } from './data/queryCache';
 export type {
   CanonicalGalleryItemsFilter,

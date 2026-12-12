@@ -1,0 +1,212 @@
+---
+title: SDXL
+description: Generieren Sie Bilder mit Stable-Diffusion-XL-Modellen, einschließlich fp16-fix-VAE, ControlNet, T2I-Adapter, IP-Adapter-Referenzbildern, PiD-Dekodierung und dem SDXL Refiner.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 10
+---
+
+Stable Diffusion XL (SDXL) ist ein Latent-Diffusion-UNet-Modell, das mit **1024×1024** trainiert wurde und zwei CLIP-Text-Encoder
+besitzt. Es verfügt über ein großes Ökosystem aus Community-Fine-Tunes, LoRAs, ControlNets und IP-Adaptern
+und läuft problemlos auf GPUs der Mittelklasse.
+
+SDXL wurde zusammen mit einem separaten **SDXL Refiner**-Modell veröffentlicht – einem zweiten Durchlauf, der die
+letzten Denoising-Schritte eines SDXL-Bildes verfeinert. InvokeAI behandelt den Refiner als eigene Modellfamilie und
+unterstützt ihn im Workflow-Editor (siehe [SDXL Refiner](#sdxl-refiner)).
+
+InvokeAI erkennt SDXL-Modelle bei der Installation automatisch, einschließlich ihrer **Variante** (normal oder
+Inpainting).
+
+## Lizenz
+
+| Modell | Lizenz | Kommerzielle Nutzung |
+|---|---|---|
+| SDXL Base und Refiner | CreativeML OpenRAIL++-M | Erlaubt, vorbehaltlich der Nutzungsbeschränkungen der Lizenz |
+| Dreamshaper XL v2 Turbo, RealVisXL V5.0 | OpenRAIL++ | Erlaubt, vorbehaltlich der Nutzungsbeschränkungen der Lizenz |
+| Juggernaut XL v9 | CreativeML OpenRAIL-M | Erlaubt, laut Model Card darf es jedoch ohne Lizenz von RunDiffusion nicht hinter einer kostenpflichtigen API bereitgestellt werden |
+
+Keiner der Starter-Downloads ist zugangsbeschränkt.
+
+Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell kommerziell nutzen.
+
+## Hardware
+
+Die Tabelle unter [Systemanforderungen](/start-here/system-requirements/) nennt **8 GB VRAM** und 16 GB RAM als
+Minimum für SDXL bei 1024×1024. Für kleinere Karten siehe
+[Low-VRAM-Modus](/configuration/optimization/low-vram-mode/). Bei großen SDXL-Checkpoints kann
+[FP8 Storage](/configuration/optimization/fp8-storage/) den VRAM-Verbrauch auf NVIDIA-GPUs weiter senken.
+
+## Installation
+
+Am einfachsten ist das Bundle **SDXL** in den Starter-Modellen des Model Managers. Es installiert:
+
+- **Juggernaut XL v9** – ein auf Fotografie ausgerichtetes Hauptmodell
+- **sdxl-vae-fp16-fix** – ein SDXL-VAE, das mit fp16-Präzision funktioniert (siehe [VAE](#vae))
+- Zwei **IP-Adapter** für Referenzbilder – Standard und Precise – sowie ihren Bild-Encoder
+- **ControlNets**: Hard Edge Detection (canny), Depth Map, Soft Edge Detection (softedge),
+  Pose Detection (openpose), Contour Detection (scribble) und Tile
+- **SwinIR**, einen 4×-Upscaler, den das Upscale-Werkzeug verwendet
+
+Weitere SDXL-Starter-Modelle können einzeln installiert werden:
+
+| Starter-Modell | Hinweise |
+| --- | --- |
+| Dreamshaper XL v2 Turbo | Ein Turbo-Modell – siehe [Turbo-Modelle](#turbo-models) |
+| Architecture (RealVisXL5) | Fotorealistisch, mit Architektur unter seinen Anwendungsfällen |
+| SDXL Refiner | Der originale Refiner von Stability AI (`stabilityai/stable-diffusion-xl-refiner-1.0`) |
+| Alien Style, Noodles Style | Stil-LoRAs; Auslöser sind `alienzkin` bzw. `noodlez` |
+| Multi-Guidance Detection (Union Pro) | Ein einzelnes ControlNet, das mehr als 10 Control-Typen unterstützt |
+| QRCode Monster (SDXL) | ControlNet für scannbare, stilisierte QR-Codes |
+| T2I-Adapters: Hard Edge Detection (canny), Lineart, Sketch | Leichtgewichtigere Alternativen zu ControlNet |
+| PiD Decoder SDXL (2K to 4K) | 4×-Super-Resolution-Decoder – siehe [PiD](#pid-decoding) |
+
+Jedes SDXL-Hauptmodell in der Starter-Liste installiert **sdxl-vae-fp16-fix** als Abhängigkeit.
+
+SDXL-Hauptmodelle sind in sich geschlossen: UNet, beide Text-Encoder und VAE kommen in einer Installation. Beide
+Formate werden unterstützt:
+
+- **Diffusers**-Ordner (zum Beispiel eine HuggingFace-Repo-ID wie `RunDiffusion/Juggernaut-XL-v9`).
+- **Einzeldatei-Checkpoints** (`.safetensors` / `.ckpt`), das Format, in dem die meisten Community-Fine-Tunes
+  veröffentlicht werden.
+
+Für die Starter-Modelle wird kein HuggingFace-Token benötigt.
+
+## Generierungseinstellungen
+
+Die Auswahl eines SDXL-Modells übernimmt diese Standardwerte, die Sie global oder pro Modell in den
+**Default Settings** des Model Managers überschreiben können:
+
+| Einstellung | SDXL-Standard |
+| --- | --- |
+| Breite × Höhe | 1024 × 1024 |
+| Steps | 30 |
+| CFG Scale | 7 |
+| Scheduler | Euler Ancestral |
+
+- **Auflösung** – die Abmessungen müssen Vielfache von 8 sein. Empfohlen wird eine Bildgröße, die in der Pixelanzahl
+  1024×1024 entspricht; verwenden Sie die Seitenverhältnis-Steuerung, um die Form bei etwa gleicher Fläche zu ändern.
+- **Negative prompt** – vollständig unterstützt.
+- **Schedulers** – die vollständige Standardliste (DDIM, DPM++ 2M Karras, DPM++ SDE Karras, Euler, Euler
+  Ancestral, UniPC und so weiter) ist verfügbar.
+- **Prompt-Syntax** – SDXL-Prompts unterstützen
+  [Compel-Gewichtung und Prompt-Funktionen](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting). Der Prompt wird
+  an beide Text-Encoder von SDXL gesendet.
+
+Der Abschnitt **Advanced** des Generate-Panels fügt für SDXL diese Steuerelemente hinzu:
+
+- **VAE** und **VAE Precision** – siehe [VAE](#vae).
+- **Color Compensation** – passt das Eingabebild an, um Farbverschiebungen beim Inpainting,
+  Outpainting und Bild-zu-Bild zu verringern. Dieses Steuerelement ist nur für SDXL verfügbar.
+- **Seamless Tiling** – generiert Bilder, die sich ohne sichtbare Nähte kacheln lassen, auf der X-Achse, der Y-Achse oder beiden.
+- **HiDiffusion** – verbessert die Struktur bei höheren Auflösungen (am deutlichsten ab 1536px
+  und darüber). Siehe [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
+- **PiD** – siehe [PiD-Dekodierung](#pid-decoding).
+
+CLIP Skip und CFG Rescale werden für SDXL nicht angeboten.
+
+### Turbo-Modelle
+
+Turbo-Fine-Tunes benötigen weit weniger Schritte und eine viel niedrigere CFG als die Standardwerte. Für
+**Dreamshaper XL v2 Turbo** empfiehlt die Beschreibung des Starter-Modells **CFG Scale 2**, **4–8 Schritte**
+und den Scheduler **DPM++ SDE Karras**. Legen Sie diese im Model Manager als Default Settings des Modells fest, damit sie
+bei jeder Auswahl übernommen werden.
+
+## VAE
+
+Das originale SDXL-VAE neigt bei fp16 zu numerischem Überlauf, was schwarze Bilder erzeugen kann. Es gibt
+zwei Abhilfen:
+
+- Wählen Sie **sdxl-vae-fp16-fix** im Feld **VAE** aus (oder legen Sie es im Model Manager als Standard-VAE des Modells
+  fest). Es wird mit jedem SDXL-Starter-Modell installiert.
+- Oder setzen Sie **VAE Precision** auf **fp32**, auf Kosten von mehr Speicher und Zeit beim Dekodieren.
+
+## Inpainting-Modelle
+
+SDXL-Modelle mit einer Inpainting-Variante werden automatisch erkannt und können auf dem Canvas verwendet werden, um maskierte Bereiche zu füllen
+und Bilder zu erweitern. Unter den Starter-Modellen gibt es kein SDXL-Inpainting-Modell.
+
+## LoRAs und Embeddings
+
+- **LoRAs** für SDXL, einschließlich LyCORIS-Varianten, werden unterstützt. Fügen Sie sie im LoRA-Abschnitt des
+  Generate-Panels hinzu. LoRAs, die für eine andere Modellfamilie erstellt wurden, werden nicht angewendet.
+- **Textual-Inversion-Embeddings** für SDXL werden in positiven und negativen Prompts unterstützt. Geben Sie `<`
+  in ein Prompt-Feld ein, um aus den kompatiblen installierten Embeddings auszuwählen.
+
+## Control Layers
+
+SDXL unterstützt **ControlNet**- und **T2I-Adapter**-Modelle als Control Layers auf dem Canvas. Ein Control Layer
+steuert die Komposition anhand eines Bildes – Kanten, Tiefe, Pose, Line Art und so weiter. Das
+ControlNet **Multi-Guidance Detection (Union Pro)** deckt viele Control-Typen mit einem Modell ab. Siehe
+[Ein Galeriebild zu einem Layer hinzufügen](/users-guide/canvas/introduction/#adding-a-gallery-image-to-a-layer), um einen Control Layer aus einem Bild zu erstellen.
+
+## Referenzbilder (IP-Adapter)
+
+SDXL unterstützt bis zu **fünf Referenzbilder** mithilfe von IP-Adapter-Modellen:
+
+- **Standard Reference (IP Adapter ViT-H)**
+- **Precise Reference (IP Adapter Plus ViT-H)** – referenziert das Bild mit höherer Präzision.
+
+Jedes Referenzbild hat in seiner Zeile ein **Weight** und in seinen Einstellungen (der Pfeil neben **Weight**) einen
+**Mode** – **Style**, **Composition** oder **Both** –, den Bereich der Schritte, in dem die Referenz aktiv ist, und im
+Style-Modus eine **Style variant** (Standard, Strong oder Precise).
+
+Die Starter-IP-Adapter bringen ihren eigenen Bild-Encoder mit. Die Auswahl **CLIP Vision** neben dem Modell
+ist nur für IP-Adapter relevant, die aus einer einzelnen Checkpoint-Datei installiert wurden; wenn der gewählte Encoder nicht
+installiert ist, wird er bei der ersten Verwendung heruntergeladen.
+
+## Regional Guidance
+
+SDXL unterstützt **Regional Guidance** auf dem Canvas: Jede Region kann ihren eigenen positiven Prompt, ihren
+eigenen negativen Prompt und ihre eigenen IP-Adapter-Referenzbilder haben.
+
+## PiD-Dekodierung
+
+SDXL unterstützt NVIDIAs **PiD**-Decoder, der die VAE-Dekodierung durch eine 4×-Super-Resolution-Dekodierung ersetzt.
+Installieren Sie **PiD Decoder SDXL (2K to 4K)** aus den Starter-Modellen – für SDXL gibt es nur dieses 2K-zu-4K-Preset –
+und aktivieren Sie **PiD** im Abschnitt Advanced, bevor Sie generieren. Siehe
+[PiD Decode](/users-guide/image-generation/advanced-topics/pid-decode/) für Details und Einschränkungen. Im Workflow-Editor
+heißt der entsprechende Node **Latents to Image - SDXL + PiD (4x SR)**.
+
+## Upscaling
+
+Das Werkzeug **Upscale** unterstützt SDXL-Hauptmodelle. Es erfordert ein SDXL-ControlNet **Tile** oder **Union**
+(das Starter-ControlNet **Tile** ist Teil des Bundles), und das Modell **SwinIR** aus dem Bundle kann als
+Upscaler dienen.
+
+## SDXL Refiner
+
+Der Refiner ist ein separates Modell, das als zweiter Durchlauf über einem SDXL-Latent läuft. Er kann
+kein Bild eigenständig generieren.
+
+- **Installation** – installieren Sie **SDXL Refiner** aus den Starter-Modellen oder einen beliebigen Refiner-Checkpoint oder
+  Diffusers-Ordner; InvokeAI erkennt Refiner automatisch und listet sie unter ihrer eigenen
+  Familie **SDXL Refiner** auf.
+- **Verwendung** – wenn ein SDXL-Hauptmodell ausgewählt ist, zeigt das Generate-Panel einen Abschnitt **Refiner**.
+  Wählen Sie dort den Refiner aus und legen Sie **Refiner start** fest (den Punkt, an dem das Basismodell übergibt, standardmäßig 0.8),
+  außerdem seine Steps, CFG, Scheduler und die positiven und negativen **Aesthetic Scores**. Dieselben
+  Einstellungen gelten für SDXL-Generierungen vom Canvas aus, einschließlich Inpainting und Outpainting; dort
+  kann der Basisdurchlauf nicht nach der Übergabe beginnen, daher ist die effektive Denoising-Stärke auf
+  1 − Refiner start begrenzt. Der Refiner wird nie als Hauptmodell angeboten und kann nicht mit PiD-Dekodierung
+  kombiniert werden. Ein mit einem Refiner erstelltes Bild vermerkt ihn in seinen Metadaten, sodass **Recall All** und
+  **Remix Image** ihn wiederherstellen. Der Workflow-Editor bietet dieselben Nodes für eigene Graphen.
+
+Ein Refiner-Workflow führt zwei Denoise-Durchläufe über dieselben Latents aus:
+
+1. Laden Sie das Basismodell mit **Main Model - SDXL** und versehen Sie es mit **Prompt - SDXL** mit einem Prompt. Setzen Sie in seinem
+   Node **Denoise - SD1.5, SDXL** den Wert **Denoising End** unter 1 (zum Beispiel `0.8`), damit das Basismodell
+   vor den letzten Schritten anhält.
+2. Laden Sie den Refiner mit **Refiner Model - SDXL** und versehen Sie ihn mit **Prompt - SDXL Refiner** mit einem Prompt – ein
+   Node für das positive und einer für das negative Conditioning. Dieser Node nimmt einen **Style**-Prompt und einen
+   **Aesthetic Score** (Standard `6`) entgegen.
+3. Leiten Sie die Latents des Basisdurchlaufs in einen zweiten Node **Denoise - SD1.5, SDXL**, der das UNet des Refiners
+   verwendet, mit **Denoising Start** auf dem Wert, an dem der Basisdurchlauf angehalten hat, und dekodieren Sie dann mit
+   **Latents to Image - SD1.5, SDXL**.
+
+Der Refiner verwendet das VAE von SDXL.
+
+## Workflows
+
+Die Workflow-Bibliothek enthält **Text to Image - SDXL** und **MultiDiffusion SDXL**. Weitere Nodes, die
+mit SDXL funktionieren, sind **Apply LoRA - SDXL**, **Apply LoRA Collection - SDXL**,
+**ControlNet - SD1.5, SD2, SDXL**, **T2I-Adapter - SD1.5, SDXL**, **IP-Adapter - SD1.5, SDXL**,
+**Apply Seamless - SD1.5, SDXL** und **Tiled Multi-Diffusion Denoise - SD1.5, SDXL**.

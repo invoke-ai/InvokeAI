@@ -1,0 +1,146 @@
+---
+title: ERNIE-Image
+description: Baidu के ERNIE-Image और ERNIE-Image Turbo से इमेज जनरेट करें, Diffusers pipelines, single-file transformers या GGUF से।
+lastUpdated: 2026-11-27
+sidebar:
+  order: 3
+---
+
+ERNIE-Image, Baidu का 8B single-stream diffusion-transformer text-to-image परिवार है। यह prompts को
+**Ministral 3B** text encoder से encode करता है और 32-channel **FLUX.2 VAE** से decode करता है। दो checkpoints
+सपोर्ट किए जाते हैं:
+
+- **ERNIE-Image** undistilled model है। यह **50 steps** और **CFG 4.0** पर चलता है और negative
+  prompts को सपोर्ट करता है।
+- **ERNIE-Image Turbo** उसी architecture वाला distilled variant है, जिसे **8 steps** और
+  **CFG बंद** (CFG Scale `1.0`) के लिए ट्यून किया गया है।
+
+ERNIE-Image **केवल text-to-image** है। इसका उपयोग Generate टैब और workflow editor में किया जा सकता है, लेकिन
+Canvas पर image-to-image, inpainting या outpainting के लिए नहीं।
+
+## लाइसेंस
+
+ERNIE-Image, ERNIE-Image Turbo और Ministral 3B text encoder **Apache 2.0** के तहत जारी किए गए हैं, जो व्यावसायिक उपयोग की अनुमति देता है। कोई भी डाउनलोड gated नहीं है।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले उसके HuggingFace पेज पर पूरा लाइसेंस पढ़ें।
+
+## हार्डवेयर
+
+[सिस्टम आवश्यकताएँ](/start-here/system-requirements/) तालिका देखें। अंदाज़े के लिए: केवल single-file
+transformer लगभग 16 GB का है (GGUF Q4_K_M के रूप में 5.0 GB, Q8_0 के रूप में 8.7 GB) और अलग से Ministral 3B
+encoder लगभग 7.7 GB का। किसी जनरेशन के तीन चरणों को VRAM एक के बाद एक चाहिए, सब एक साथ नहीं:
+
+- **Prompt encoding** को encoder चाहिए।
+- **Denoising** को transformer चाहिए। Encoder का उसके साथ फ़िट होना ज़रूरी नहीं: जब transformer को जगह चाहिए,
+  तो model cache उसे VRAM से बाहर कर देता है।
+- **Decoding** को FLUX.2 VAE (कुछ सौ MB) चाहिए और, उससे कहीं ज़्यादा, decode के लिए working memory:
+  Nvidia पर 1024×1024 पर लगभग 4.3 GB और 1536×1536 पर 9.6 GB, AMD पर ज़्यादा (1024×1024 पर लगभग
+  6.6 GB)। InvokeAI decode से पहले इसे reserve करता है, और अगर दोनों साथ फ़िट न हों तो transformer को VRAM से
+  बाहर कर देता है।
+
+छोटे cards पर, [Low-VRAM मोड](/configuration/optimization/low-vram-mode/) InvokeAI को ऐसे models stream करने देता है
+जो पूरी तरह VRAM में फ़िट नहीं होते।
+
+## इंस्टॉल करना
+
+सबसे आसान तरीका Model Manager में **ERNIE-Image** bundle है। यह **ERNIE-Image Turbo** को
+Diffusers pipeline के रूप में इंस्टॉल करता है। Undistilled ERNIE-Image को उसके आकार के कारण bundle से बाहर रखा गया है, लेकिन उसे
+starter models से अलग से इंस्टॉल किया जा सकता है।
+
+ERNIE-Image को तीन components की ज़रूरत होती है:
+
+| Component                   | Diffusers इंस्टॉल | Single-file इंस्टॉल  |
+| --------------------------- | ----------------- | -------------------- |
+| Transformer                 | bundled           | `.safetensors` या `.gguf` फ़ाइल |
+| Text encoder (Ministral 3B) | bundled           | अलग से इंस्टॉल किया जाता है |
+| VAE (FLUX.2)                | bundled           | अलग से इंस्टॉल किया जाता है |
+
+Starter models की सूची:
+
+| Starter                         | स्रोत                                    | साथ में यह भी इंस्टॉल करता है                          |
+| ------------------------------- | ----------------------------------------- | -------------------------------------- |
+| ERNIE-Image                     | `baidu/ERNIE-Image` (Diffusers)           | कुछ नहीं, सब कुछ bundled है         |
+| ERNIE-Image Turbo               | `baidu/ERNIE-Image-Turbo` (Diffusers)     | कुछ नहीं, सब कुछ bundled है         |
+| ERNIE-Image (single file)       | Comfy-Org single file (~16 GB)            | Ministral 3B encoder + FLUX.2 VAE      |
+| ERNIE-Image Turbo (single file) | Comfy-Org single file (~16 GB)            | Ministral 3B encoder + FLUX.2 VAE      |
+| ERNIE-Image (GGUF, Q4_K_M / Q8_0)       | unsloth GGUF (5.0 / 8.7 GB)       | Ministral 3B encoder + FLUX.2 VAE      |
+| ERNIE-Image Turbo (GGUF, Q4_K_M / Q8_0) | unsloth GGUF (5.0 / 8.7 GB)       | Ministral 3B encoder + FLUX.2 VAE      |
+
+Diffusers pipelines में एक prompt-enhancer model भी होता है ([Prompt enhancer](#prompt-enhancer) देखें);
+single files में नहीं होता।
+
+GGUF transformers, safetensors single file की तरह लोड होते हैं: weights memory में packed रहते हैं और
+जनरेशन के दौरान हर device पर layer-दर-layer unpack किए जाते हैं। RTX 4090 पर 1024px पर
+ERNIE-Image Turbo (8 steps) के साथ मापा गया: Q4_K_M transformer 15.3 GB के बजाय 4.8 GB रखता है, GPU peak
+21.0 GB से घटकर 17.1 GB हो जाता है, और दोनों के साथ एक इमेज में लगभग 10 s लगते हैं। दोनों peaks में वे models
+शामिल हैं जिन्हें cache सिर्फ़ इसलिए VRAM में रखता है क्योंकि वे फ़िट होते हैं, इसलिए कोई भी ERNIE-Image जनरेशन की न्यूनतम ज़रूरत नहीं है।
+इसी layout वाले दूसरे GGUF conversions
+(जैसे vantagewithai के) भी इंस्टॉल हो जाते हैं। Quantized safetensors single files (fp8, int8)
+सपोर्ट नहीं हैं। Ministral 3B encoder का GGUF build इंस्टॉल के समय अस्वीकार कर दिया जाता है, और एक संदेश बताता है कि
+इसके बजाय कौन सी फ़ाइल उपयोग करनी है, इसलिए encoder 7.7 GB की safetensors फ़ाइल ही रहता है।
+
+जब कोई single-file ERNIE-Image model चुना जाता है, तो model के बगल में **Components** सेक्शन इनकी माँग करता है:
+
+- **Mistral Encoder**: **ERNIE-Image Ministral Encoder** starter। Ministral 3B, FLUX.2 द्वारा उपयोग किए जाने वाले
+  Mistral Small 3 encoder से अलग architecture है, और दोनों एक-दूसरे की जगह इस्तेमाल नहीं किए जा सकते। Diffusers फ़ोल्डर का
+  prompt enhancer, encoder जैसे ही shape का है, लेकिन encoder के रूप में अस्वीकार कर दिया जाता है, और
+  एक संदेश बताता है कि इसके बजाय कौन सी फ़ाइल इंस्टॉल करनी है।
+- **VAE**: एक FLUX.2 VAE। ERNIE-Image वही VAE उपयोग करता है जो FLUX.2 करता है, इसीलिए यह
+  FLUX.2 base के तहत इंस्टॉल होता है।
+
+:::note[Turbo को नाम से पहचाना जाता है]
+ERNIE-Image और ERNIE-Image Turbo का architecture एक ही है, इसलिए InvokeAI weights से उनमें
+फ़र्क नहीं कर सकता। जिस model के नाम में **turbo** होता है, उसे Turbo defaults (8 steps, CFG 1.0) मिलते हैं; किसी भी दूसरे नाम
+को base defaults मिलते हैं। अगर आप किसी Turbo checkpoint को किसी दूसरे नाम से इंस्टॉल करते हैं, तो उसकी
+Default Settings में steps और CFG बदलें।
+:::
+
+## जनरेशन सेटिंग्स
+
+ERNIE-Image model चुनने पर ये defaults लागू होते हैं:
+
+| Model             | Steps | CFG Scale | Scheduler | साइज़      |
+| ----------------- | ----- | --------- | --------- | --------- |
+| ERNIE-Image       | 50    | 4.0       | Euler     | 1024×1024 |
+| ERNIE-Image Turbo | 8     | 1.0       | Euler     | 1024×1024 |
+
+- **CFG Scale**: `1.0` CFG को बंद कर देता है। `1.0` से कम मान स्वीकार नहीं किए जाते।
+- **Negative prompt**: केवल तब उपयोग होता है जब CFG Scale `1.0` से ज़्यादा हो। `1.0` पर Turbo के साथ इसका कोई असर नहीं होता।
+- **Schedulers**: *Euler* (डिफ़ॉल्ट), *Heun (2nd order)* और *LCM*।
+- **Resolution**: चौड़ाई और ऊँचाई 16 के गुणज होने चाहिए।
+
+ERNIE-Image के लिए ControlNet, reference इमेज और regional prompting उपलब्ध नहीं हैं।
+
+## LoRA
+
+ERNIE-Image LoRAs उन layouts में सपोर्ट किए जाते हैं जिनमें trainers उन्हें प्रकाशित करते हैं: ai-toolkit और Civitai का trainer
+(`diffusion_model.` prefix) और diffusers/PEFT exports (`transformer.` या `base_model.model.` prefix), जिनमें
+LoKR और LoHA layers भी शामिल हैं। जिन फ़ाइलों को InvokeAI पूरी तरह लागू नहीं कर सकता, उन्हें इंस्टॉल करते समय अस्वीकार कर दिया जाता है: DoRA, अधूरी
+layers (low-rank जोड़ी का आधा हिस्सा, अकेला alpha), अपने module के लिए गलत shape वाली layers, ऐसी layers जो किसी
+ERNIE-Image transformer module से मेल नहीं खातीं या block 35 के बाद आती हैं, और `x_embedder.proj` पर कुछ भी। ERNIE-Image LoRAs केवल
+transformer को train करते हैं।
+
+GGUF build पर, और **FP8 Storage** के साथ, LoRA को weights में merge करने के बजाय उनके साथ-साथ
+लागू किया जाता है। तब यह पूरे जनरेशन के दौरान VRAM में रहता है, और InvokeAI
+`device_working_mem_gb` reserve के ऊपर इसके लिए जगह रिज़र्व करता है। दूसरे builds एक module जितने LoRA के लिए जगह रिज़र्व करते हैं, क्योंकि
+partial loading से RAM में छूटी layers भी इसी तरह चलती हैं।
+
+पुराने वर्ज़न ERNIE-Image LoRAs को Z-Image LoRAs के रूप में पहचानते थे। ऐसे LoRA को Model Manager में चुनें और
+उसे ठीक करने के लिए **Re-identify** का उपयोग करें।
+
+## Prompt enhancer
+
+Diffusers ERNIE-Image pipelines में एक prompt-enhancer language model शामिल है, जो छोटे prompt को
+target चौड़ाई और ऊँचाई के अनुसार ज़्यादा विस्तृत prompt में फिर से लिखता है। Generate टैब इसका उपयोग नहीं करता। इसका उपयोग
+करने के लिए, एक workflow बनाएँ:
+
+1. **Main Model - ERNIE-Image** में, **Use Prompt Enhancer** को चालू (डिफ़ॉल्ट) रहने दें और एक Diffusers
+   ERNIE-Image model चुनें।
+2. इसके **Prompt Enhancer** आउटपुट को एक **Prompt Enhancer - ERNIE-Image** node से जोड़ें, और उस node को
+   अपना prompt तथा target चौड़ाई और ऊँचाई दें। **Temperature** (डिफ़ॉल्ट `0.6`) और **Top P** (डिफ़ॉल्ट
+   `0.95`) नियंत्रित करते हैं कि यह कितनी स्वतंत्रता से फिर से लिखता है।
+3. फिर से लिखे गए prompt को **Prompt - ERNIE-Image** में दें, फिर आगे **Denoise - ERNIE-Image** और
+   **Latents to Image - ERNIE-Image** में।
+
+अगर कोई prompt enhancer जुड़ा नहीं है, उदाहरण के लिए single-file model के साथ, तो node prompt को
+बिना बदले आगे भेज देता है। फिर से लिखा गया prompt server log में लिखा जाता है।

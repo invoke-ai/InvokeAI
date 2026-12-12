@@ -21,7 +21,6 @@ import torch
 from invokeai.backend.model_manager.load.model_loaders.comfyui_state_dict_utils import (
     _dequantize_comfyui_fp8,
 )
-from invokeai.backend.model_manager.load.model_loaders.flux import Flux2CheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import _drop_quantization_metadata
 from invokeai.backend.quantization.fp8_scaled import (
     WEIGHT_SCALE_SUFFIXES,
@@ -178,28 +177,3 @@ class TestSharedComfyFold:
 
         with pytest.raises(NotImplementedError, match="MXFP8"):
             _dequantize_comfyui_fp8(sd, torch.bfloat16)
-
-
-class TestFlux2Fold:
-    """FLUX.2's own copy (`flux.py`). It is unreachable at its one call site -- extraction takes
-    every scale first -- but it is a method anyone can call, it carried the same defect, and the
-    ordering that makes it dead is pinned in `test_flux2_int8_convrot_loader.py` rather than here."""
-
-    def _fold(self, weight: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
-        sd = {"layer.weight": weight, "layer.weight_scale": scale}
-        return Flux2CheckpointModel._dequantize_fp8_weights(None, sd)["layer.weight"]
-
-    def test_a_square_weight_is_scaled_down_its_rows(self) -> None:
-        weight = torch.ones(3, 3).to(torch.float8_e4m3fn)
-
-        folded = self._fold(weight, torch.tensor([1.0, 2.0, 4.0]))
-
-        rows = torch.tensor([[1.0, 1.0, 1.0], [2.0, 2.0, 2.0], [4.0, 4.0, 4.0]], dtype=torch.bfloat16)
-        assert torch.equal(folded, rows), "scale must vary down the rows, not across them"
-
-    def test_the_result_is_bfloat16_rather_than_float32(self) -> None:
-        """The multiply runs in float32 for precision but must not leave the whole model there --
-        holding every dequantized weight as float32 was the dominant cold-load spike."""
-        folded = self._fold(torch.ones(4, 2).to(torch.float8_e4m3fn), torch.tensor([1.0, 2.0, 3.0, 4.0]))
-
-        assert folded.dtype is torch.bfloat16

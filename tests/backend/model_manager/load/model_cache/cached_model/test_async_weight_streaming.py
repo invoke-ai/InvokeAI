@@ -20,6 +20,7 @@ from safetensors.torch import load_file, save_file
 
 from invokeai.app.services.config import config_default
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -34,9 +35,12 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.weigh
     stream_to_device,
     streaming_stats,
 )
+from invokeai.backend.util.cast_to_device import cast_to_device
 from tests.backend.quantization.gguf.test_ggml_tensor import quantize_tensor
 
 requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA.")
+
+pytestmark = pytest.mark.usefixtures("stable_host_headroom")
 
 DEVICE = torch.device("cuda")
 DIM, HIDDEN = 512, 2048  # bf16 weights of 2 MiB: above the staging limit, so they stream only when registered.
@@ -157,6 +161,8 @@ def streaming(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(weight_streaming, "_streamers", {})
     monkeypatch.setattr(weight_streaming, "_logged", set())
     monkeypatch.setattr(weight_streaming, "_runtime", None)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
     set_async_weight_streaming_enabled(True)
     state = _Streaming(registry, holders)
     yield state
@@ -228,9 +234,23 @@ def test_bytes_in_flight_stay_within_the_budget_while_the_gpu_lags(streaming, mo
     largest = max(p.nbytes for p in model.parameters() if p.device.type == "cpu")
     reference = _forward(model, streaming=False)
 
+    class PendingEvent:
+        def __init__(self, *_args, **_kwargs):
+            self._stream = None
+            self._complete = False
+
+        def record(self, stream):
+            self._stream = stream
+
+        def query(self):
+            return self._complete
+
+        def synchronize(self):
+            self._stream.synchronize()
+            self._complete = True
+
+    monkeypatch.setattr(torch.cuda, "Event", PendingEvent)
     with torch.no_grad():
-        # Hold the compute stream back so the CPU runs ahead: without the bound every copy would be issued at once.
-        torch.cuda._sleep(20_000_000)
         streamed = model(_input())
         torch.cuda.synchronize()
 
@@ -380,9 +400,40 @@ def test_a_streaming_lock_reserves_vram_for_the_copies_in_flight(streaming, monk
     assert without_streaming - with_streaming >= budget - 2**16
 
 
+@pytest.mark.parametrize("stale_hint", [False, True])
+def test_integrated_cuda_never_stages_a_refused_bias(fake_streaming, monkeypatch, stale_hint):
+    registry, _ = fake_streaming
+    device = torch.device("cuda:0")
+    holder = weight_streaming.PinHolder(device)
+    weight, bias = torch.empty(512, 512), torch.empty(4096)
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: weight.nbytes)
+    registry.update(holder, [weight.untyped_storage(), bias.untyped_storage()])
+    assert registry.is_wanted_on(weight.untyped_storage(), device)
+    assert not registry.is_registered(bias.untyped_storage())
+
+    # A stale positive hint still needs the locked lookup before the copy.
+    if stale_hint:
+        monkeypatch.setattr(registry, "is_wanted_on", lambda storage, device: True)
+    monkeypatch.setattr(torch.cuda, "Stream", MagicMock())
+    monkeypatch.setattr(torch.cuda, "current_stream", MagicMock())
+    monkeypatch.setattr(torch.cuda, "stream", MagicMock())
+
+    def allocate(shape, *, dtype, device=None, pin_memory=False):
+        assert not pin_memory, "pinned staging would spend the reserved host memory"
+        assert stale_hint, "a known refusal should skip the side-stream allocation"
+        return torch.empty_like(bias)
+
+    monkeypatch.setattr(torch, "empty", allocate)
+    assert weight_streaming._DeviceStreamer(device).copy(bias) is None
+    registry.release(holder)
+
+
 @requires_cuda
-def test_a_tiny_pinned_ram_cap_streams_through_the_fallbacks_identically(streaming, monkeypatch: pytest.MonkeyPatch):
-    # Room for one bias: the weights copy synchronously, the other biases through staging buffers.
+@pytest.mark.parametrize("integrated", [False, True])
+def test_a_tiny_pinned_ram_cap_streams_through_the_fallbacks_identically(streaming, monkeypatch, integrated):
+    # Room for one bias. Only dedicated GPUs can stage the remaining biases.
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: integrated)
     monkeypatch.setattr(weight_streaming, "PINNED_RAM_CAP_BYTES", HIDDEN * 2)
     model = _build_model()
     cached = _half_loaded(model)
@@ -392,7 +443,10 @@ def test_a_tiny_pinned_ram_cap_streams_through_the_fallbacks_identically(streami
 
     stats = _stats()
     assert stats.streamed_tensors > 0
-    assert stats.staged_tensors > 0, "small tensors past the cap stage through pinned buffers"
+    if integrated:
+        assert stats.staged_tensors == 0
+    else:
+        assert stats.staged_tensors > 0, "small tensors past the cap stage through pinned buffers"
     assert torch.equal(streamed, reference)
     cached.release_pinned_weights()
 
@@ -559,9 +613,12 @@ def test_a_storage_the_driver_refuses_stays_pageable_and_still_copies(streaming,
         # The failure's pending error would surface in the next allocation that reaches the driver.
         torch.cuda.empty_cache()
         torch.empty(48 * 2**20, dtype=torch.uint8, device=DEVICE).fill_(1)
-        copied = stream_to_device(buffer, DEVICE)
-        assert copied is not None and torch.equal(copied.cpu(), buffer)
-        assert _stats().staged_tensors == 1
+        integrated = weight_streaming.device_is_integrated_cuda(holder.device)
+        # Keep a synchronous driver copy clear of the artificially registered inner range.
+        source = buffer[:page] if integrated else buffer
+        copied = cast_to_device(source, DEVICE)
+        assert torch.equal(copied.cpu(), source)
+        assert _stats().staged_tensors == (0 if integrated else 1)
     finally:
         streaming.registry.release(holder)
         torch.cuda.synchronize()

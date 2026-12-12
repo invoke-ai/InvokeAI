@@ -232,6 +232,7 @@ test('Queue owner cancellation includes its read methods and excludes commands, 
     ['next', 'GET'],
     ['item_ids', 'GET'],
     ['items_by_ids', 'POST'],
+    ['item_summaries_by_ids', 'POST'],
   ]) {
     const url = `${origin}/api/v1/queue/default/${operation}`;
     assert.equal(isQueueReadRequest({ method, url }, origin), true);

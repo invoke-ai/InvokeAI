@@ -20,6 +20,7 @@ import { getDocumentLeaves } from '@workbench/canvas-engine/document/documentInd
 import { leafEditRefusal } from '@workbench/canvas-engine/document/layerEligibility';
 import { isMaskLayer } from '@workbench/canvas-engine/document/sources';
 import { applyToPoint, invert } from '@workbench/canvas-engine/math/mat2d';
+import { committedLeafBounds } from '@workbench/canvas-engine/render/frameDemand';
 
 import type { Tool, ToolContext } from './tool';
 
@@ -96,6 +97,17 @@ export const createGradientTool = (): Tool => {
   return {
     cursor: (ctx) => (!state && predictRefusal(ctx) ? 'not-allowed' : 'crosshair'),
     id: 'gradient',
+    pressRasterWrite: (ctx) => {
+      const doc = ctx.getDocument();
+      if (!doc || predictRefusal(ctx)) {
+        return null;
+      }
+      // A drag fills the selected gradient's extent, or a new bbox-sized one, wherever it starts.
+      const leaf = doc.selectedLayerId ? lookupDocumentLeaf(doc, doc.selectedLayerId) : null;
+      return leaf?.layer.type === 'raster' && leaf.layer.source.type === 'gradient'
+        ? committedLeafBounds(leaf, leaf.worldTransform, doc, undefined)
+        : { ...doc.bbox };
+    },
     onDeactivate: (ctx) => {
       state = null;
       clearPreview(ctx);

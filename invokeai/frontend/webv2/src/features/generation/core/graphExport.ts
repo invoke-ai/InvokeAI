@@ -17,7 +17,6 @@ import type { ComponentModelConfig, GenerateModelConfig, GenerateWidgetValues } 
 import {
   addReferenceImages,
   coerceSchedulerForGraph,
-  GENERATE_COMPONENT_VALUE_KEYS,
   getComponentPolicyContext,
   getClosedComponentSettings,
   getComponentSectionPolicy,
@@ -38,6 +37,7 @@ import {
   isControlModelUsableForKind,
 } from './canvas/controlValidation';
 import { servesAsType } from './componentCompatibility';
+import { GENERATE_COMPONENT_VALUE_KEYS } from './componentSlots';
 import { expandsDynamicPrompts, planGenerateSubmission, type GenerateSubmissionPrompts } from './dynamicPrompts';
 import { compileGenerateGraph } from './graph';
 import { stabilizeBackendGraphNodeIds } from './previewGraph';

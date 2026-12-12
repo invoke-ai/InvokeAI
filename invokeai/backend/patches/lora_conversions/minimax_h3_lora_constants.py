@@ -24,9 +24,8 @@
 # ``normalize_minimax_h3_lora_key`` rewrites those to the dotted native layout so that
 # detection and conversion only ever see one spelling.
 #
-# The detection helpers below are shared with ``configs/lora.py`` so the probe and
-# the conversion code agree on what counts as an H3 LoRA. They keep this file
-# circular-import-free.
+# The detection helpers below are shared by MiniMax H3's entry in ``lora_families`` and
+# the conversion code, so the two agree on what counts as an H3 LoRA.
 
 import re
 from collections.abc import Iterable

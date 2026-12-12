@@ -1,0 +1,22 @@
+theme: Stained Glass
+brief: >-
+  Turn light and color into art! Think intricate glass patterns, luminous colors, translucent textures, and striking creations inspired by the beauty of stained glass.
+startDate: 2026-11-16
+endDate: 2026-11-23
+discordUrl: https://discord.com/channels/1020123559063990373/1020355799945580585/1574358137371369492
+winners:
+  - place: 1
+    image: ./1-bob.webp
+    artist: "Bob"
+  - place: runner-up
+    image: ./runner-up-herri.webp
+    artist: "Herri"
+  - place: runner-up
+    image: ./runner-up-mickr777.webp
+    artist: "mickr777"
+  - place: runner-up
+    image: ./runner-up-skunkworxdark.webp
+    artist: "SkunkWorxDark"
+  - place: runner-up
+    image: ./runner-up-xorpio.webp
+    artist: "Xorpio"

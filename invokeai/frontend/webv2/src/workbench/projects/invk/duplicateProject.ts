@@ -15,7 +15,7 @@ import type { MediaMaterializer } from './restoreProjectMedia';
 import type { ProjectTransferIssues } from './transfer';
 
 import { type CopyMediaResult, copyImagesToBoard, copyVideosToBoard, isRequestCancellation } from './assetTransport';
-import { INVK_MAX_BOARDS, type InvkBoard } from './board';
+import { INVK_MAX_BOARDS, toInvkBoards } from './board';
 import { InvkFormatError, toInvkRefusalError } from './format';
 import { createStagingBoards, placeMemberBoards } from './memberBoards';
 import {
@@ -137,12 +137,7 @@ export const duplicateProjectRecord = async (
 
   const { serializeProjectDocument } = await import('@workbench/projects/projectDocument');
   const canonicalDocument = serializeProjectDocument(project);
-  const boards: InvkBoard[] = input.boards.map((board) => ({
-    archived: board.archived,
-    isInbox: board.is_inbox,
-    items: board.items,
-    name: board.name,
-  }));
+  const boards = toInvkBoards(input.boards);
 
   // The same ceiling as an archive: a copy stages and moves each board one request at a time.
   if (boards.length > INVK_MAX_BOARDS) {

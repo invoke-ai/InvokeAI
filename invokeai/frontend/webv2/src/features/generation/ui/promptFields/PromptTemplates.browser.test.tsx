@@ -64,7 +64,7 @@ const translation = {
         applied: 'Template: {{name}}',
         appliedMissing: 'Template: {{name}} (deleted)',
         appliedMissingHelp: '“{{name}}” was deleted. It still shapes your prompt until you stop using it.',
-        clearApplied: 'Stop using {{name}}',
+        stopUsing: 'Stop using',
         clear: 'Clear',
         name: 'Name',
         namePlaceholder: 'Cinematic',
@@ -224,6 +224,7 @@ describe('the prompt templates panel', () => {
         onCreate={vi.fn()}
         onDetach={vi.fn()}
         onEdit={vi.fn()}
+        onMerge={vi.fn()}
       />
     );
 
@@ -257,6 +258,7 @@ describe('the prompt templates panel', () => {
         onCreate={vi.fn()}
         onDetach={vi.fn()}
         onEdit={vi.fn()}
+        onMerge={vi.fn()}
       />
     );
 
@@ -280,6 +282,7 @@ describe('the prompt templates panel', () => {
         onCreate={vi.fn()}
         onDetach={vi.fn()}
         onEdit={vi.fn()}
+        onMerge={vi.fn()}
       />
     );
 
@@ -297,6 +300,7 @@ describe('the prompt templates panel', () => {
         onCreate={vi.fn()}
         onDetach={vi.fn()}
         onEdit={vi.fn()}
+        onMerge={vi.fn()}
       />
     );
 
@@ -325,6 +329,7 @@ describe('the prompt templates panel', () => {
         onCreate={vi.fn()}
         onDetach={vi.fn()}
         onEdit={vi.fn()}
+        onMerge={vi.fn()}
       />
     );
 
@@ -355,6 +360,7 @@ describe('the prompt templates panel', () => {
         onCreate={vi.fn()}
         onDetach={onDetach}
         onEdit={vi.fn()}
+        onMerge={vi.fn()}
       />
     );
 
@@ -382,6 +388,7 @@ describe('the prompt templates panel', () => {
         onCreate={vi.fn()}
         onDetach={vi.fn()}
         onEdit={vi.fn()}
+        onMerge={vi.fn()}
       />
     );
 
@@ -446,6 +453,7 @@ it('does not download a prompt-template export whose body finishes after account
       onCreate={vi.fn()}
       onDetach={vi.fn()}
       onEdit={vi.fn()}
+      onMerge={vi.fn()}
     />
   );
 

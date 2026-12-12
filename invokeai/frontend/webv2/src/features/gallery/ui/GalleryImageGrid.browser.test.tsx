@@ -45,7 +45,7 @@ import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { commands, userEvent } from 'vitest/browser';
 
 import type { GalleryStateView } from './galleryStateView';
 import type { GalleryActions, GalleryStarredStrip, GalleryWidgetContextValue } from './GalleryWidgetContext';
@@ -206,13 +206,21 @@ void i18n.use(initReactI18next).init({
               navigationLeft: 'Left',
               navigationRight: 'Right',
               navigationUp: 'Up',
-              selectAllOnPage: 'Select all',
+              selectAll: 'Select all',
               toggleStarImage: 'Toggle star',
               toggleStarredOnly: 'Toggle starred filter',
             },
             generationProgress: 'Generation progress',
             generationProgressPercent: 'Generation {{percentage}}%',
             itemsAriaLabel: 'Gallery items',
+            missingFile: {
+              hint: 'The file was moved or deleted, or its drive is not connected.',
+              maintenance: 'Open gallery maintenance',
+              maintenanceNamed: 'Open gallery maintenance for {{name}}',
+              remove: 'Delete image',
+              removeNamed: 'Delete image {{name}}',
+              title: 'File not found',
+            },
             loadingBackendGallery: 'Loading gallery',
             noImagesMatch: 'No items',
             noMatchingImages: 'No images match',
@@ -224,6 +232,7 @@ void i18n.use(initReactI18next).init({
             dropMediaToUploadToBoard: 'Drop media to {{name}}',
             emptyBoardUploadHint: 'Drop media here or click to upload',
             selectImageForPreview: 'Select {{name}} for preview',
+            selectMissingImageForPreview: 'Select {{name}} for preview, file not found',
             selectVideoForPreview: 'Select video {{name}}, duration {{duration}}, for preview',
             selectedBoardFallback: 'selected board',
             starImage: 'Star {{name}}',
@@ -372,6 +381,7 @@ const imageActionMocks = {
   setItemsStarred: vi.fn(),
   setImagesStarred: vi.fn(),
 };
+const selectAll = { pending: false, run: vi.fn(), syncCommitted: vi.fn() };
 const noop = vi.fn();
 const registeredCommands = new Map<string, () => unknown>();
 const runtime = {
@@ -487,6 +497,7 @@ const createAdapter = (
       ? // Every live session in these fixtures is running and has shown a frame of its own.
         (getAutoSwitchFollowedLive(
           'progress',
+          false,
           progressSessions.map((session) => ({
             hasOwnFrame: true,
             id: session.id,
@@ -497,6 +508,7 @@ const createAdapter = (
       : null,
     followProgressSession,
     notifications: { add: noop, reportError: noop },
+    openGalleryMaintenance: currentOpenGalleryMaintenance,
     projectId: 'project-1',
     projectName: 'Project',
     widgets: { openGallery: () => true, patchGalleryValues: noop },
@@ -505,6 +517,7 @@ const createAdapter = (
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 let queryClient: QueryClient | null = null;
+let currentOpenGalleryMaintenance: (() => void) | null = null;
 let currentGallery = createGallery();
 let currentGalleryValues: Record<string, unknown> = {};
 let currentLiveFollowEnabled = false;
@@ -570,6 +583,7 @@ const Harness = ({
     region: 'right',
     pinRevealIndex,
     runtime,
+    selectAll,
     setVisibleRange,
     sparseListing: currentSparseListing,
     starredStrip: currentStrip,
@@ -654,6 +668,7 @@ const QueryBackedGalleryHarness = ({
     projectName: 'Project',
     region: 'right',
     runtime,
+    selectAll,
     setVisibleRange: sparseData.setVisibleRange,
     sparseListing: sparseData.sparseListing,
     starredStrip: currentStrip,
@@ -762,12 +777,14 @@ beforeEach(() => {
   requestReveal('image:__drained__');
   accountLifecycle.activate('grid-user');
   vi.clearAllMocks();
+  selectAll.pending = false;
   mocks.fetchSparsePage.mockReset();
   mocks.fetchSparseTotal.mockReset();
   mocks.getGalleryItemByRef.mockReset();
   registeredCommands.clear();
   currentGallery = createGallery();
   currentGalleryValues = { selectedBoardId: board.id };
+  currentOpenGalleryMaintenance = null;
   stableFilters.clear();
   mocks.itemProgress = null;
   mocks.indexAvailability = { modelName: null, state: 'disabled' };
@@ -1112,7 +1129,7 @@ describe('GalleryImageGrid mixed item cells', () => {
     );
   });
 
-  it('select-all and common hotkeys target ordered same-name mixed refs independently', async () => {
+  it('common hotkeys target ordered same-name mixed refs independently, and select all runs over the whole view', async () => {
     const items = [createItem('image', 'shared'), createItem('video', 'shared')];
     await renderGallery(
       createGallery({
@@ -1126,13 +1143,10 @@ describe('GalleryImageGrid mixed item cells', () => {
     registeredCommands.get('gallery.deleteSelection')?.();
     registeredCommands.get('gallery.starImage')?.();
 
-    expect(actionMocks.selectItemRange).toHaveBeenCalledWith(
-      [
-        { kind: 'image', name: 'shared' },
-        { kind: 'video', name: 'shared' },
-      ],
-      items[0]
-    );
+    expect(selectAll.run).toHaveBeenCalledOnce();
+    // A run lands only on what the grid's node committed.
+    expect(selectAll.syncCommitted).toHaveBeenCalledWith(expect.any(HTMLElement));
+    expect(actionMocks.selectItemRange).not.toHaveBeenCalled();
     expect(imageActionMocks.deleteItems).toHaveBeenCalledWith(
       [
         { kind: 'image', name: 'shared' },
@@ -1147,6 +1161,20 @@ describe('GalleryImageGrid mixed item cells', () => {
       ],
       true
     );
+  });
+
+  it('acts on nothing from the keyboard while Select all is replacing the selection', async () => {
+    const items = [createItem('image', 'kept.png'), createItem('image', 'other.png')];
+    selectAll.pending = true;
+    await renderGallery(
+      createGallery({ items, selectedItemKey: 'image:kept.png', selectedItemKeys: ['image:kept.png'] })
+    );
+
+    registeredCommands.get('gallery.deleteSelection')?.();
+    registeredCommands.get('gallery.starImage')?.();
+
+    expect(imageActionMocks.deleteItems).not.toHaveBeenCalled();
+    expect(imageActionMocks.setItemsStarred).not.toHaveBeenCalled();
   });
 });
 
@@ -1196,6 +1224,99 @@ describe('GalleryImageGrid image-map labels', () => {
       expect([findBadge(tile, 'sunset'), dimensions, star].map(opacityOf)).toEqual(['0', '0', '0'])
     );
     await vi.waitFor(() => expect(opacityOf(findBadge(getTile('b.png'), 'forest'))).toBe('1'));
+  });
+});
+
+describe('GalleryImageGrid missing files', () => {
+  const imageRouteCommands = commands as typeof commands & {
+    startThumbnailRoute: (pathnames: string[], options?: { failures?: number; status?: number }) => Promise<void>;
+    stopThumbnailRoute: () => Promise<void>;
+  };
+  // Real API paths: the missing state is keyed by the image name the URL carries.
+  const apiUrls = (name: string) => ({
+    fullUrl: `/api/v1/images/i/${name}/full`,
+    thumbnailUrl: `/api/v1/images/i/${name}/thumbnail`,
+  });
+  const GONE = createItem('image', 'gone.png', apiUrls('gone.png'));
+  const HERE = createItem('image', 'here.png', apiUrls('here.png'));
+
+  const renderWithMissingFile = async () => {
+    await imageRouteCommands.startThumbnailRoute([new URL(GONE.thumbnailUrl, 'http://localhost').pathname], {
+      failures: 1_000,
+      status: 410,
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    await renderGallery(createGallery({ items: [GONE, HERE] }));
+    // The image requests fail asynchronously; the probe asks 2 s after the first failure.
+    await vi.waitFor(
+      async () => {
+        await act(() => vi.advanceTimersByTimeAsync(500));
+        expect(host?.textContent).toContain('File not found');
+      },
+      { timeout: 10_000 }
+    );
+  };
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await imageRouteCommands.stopThumbnailRoute();
+  });
+
+  it('replaces the tile of an image whose file the server reports gone, and leaves the others alone', async () => {
+    await renderWithMissingFile();
+
+    const gone = getButton('Select gone.png for preview, file not found');
+    expect(gone.querySelector('img')).toBeNull();
+    expect(document.getElementById(gone.getAttribute('aria-describedby') ?? '')?.textContent).toContain(
+      'its drive is not connected'
+    );
+    expect(getButton('Select here.png for preview').querySelector('img')).not.toBeNull();
+    expect(host?.querySelectorAll('[aria-label="Delete image gone.png"]')).toHaveLength(1);
+  });
+
+  it('deletes through the deletion flow marked as a missing file, offers no maintenance link to a non-administrator, and does not select the tile', async () => {
+    await renderWithMissingFile();
+
+    expect(host?.querySelector('[aria-label="Open gallery maintenance for gone.png"]')).toBeNull();
+    await act(async () => {
+      await userEvent.click(getButton('Delete image gone.png'));
+    });
+
+    expect(imageActionMocks.deleteItems).toHaveBeenCalledExactlyOnceWith([{ kind: 'image', name: 'gone.png' }], {
+      returnFocus: expect.any(Function),
+    });
+    expect(
+      host?.querySelector('[aria-label="Select gone.png for preview, file not found"][aria-pressed="true"]')
+    ).toBeNull();
+  });
+
+  it('reveals the buttons on hover, and shows the label and buttons only on tiles wide enough to hold them beside the star and the dimensions', async () => {
+    await renderWithMissingFile();
+    const tile = () =>
+      getButton('Select gone.png for preview, file not found').closest<HTMLElement>('[role="listitem"]')!;
+    const isShown = (element: Element) => element.getBoundingClientRect().width > 0;
+    const remove = () => getButton('Delete image gone.png');
+    expect(tile().getBoundingClientRect().width).toBeGreaterThanOrEqual(128);
+    expect(isShown(remove())).toBe(true);
+    // Revealed on hover, like the star.
+    const actions = remove().parentElement!;
+    expect(getComputedStyle(actions).opacity).toBe('0');
+    await userEvent.hover(tile());
+    await vi.waitFor(() => expect(getComputedStyle(actions).opacity).toBe('1'));
+
+    host!.style.width = '160px';
+    await vi.waitFor(() => expect(tile().getBoundingClientRect().width).toBeLessThan(128));
+    expect(isShown(remove())).toBe(false);
+  });
+
+  it('gives an administrator the link to Gallery maintenance', async () => {
+    const openMaintenance = vi.fn();
+    currentOpenGalleryMaintenance = openMaintenance;
+    await renderWithMissingFile();
+
+    await interact(() => getButton('Open gallery maintenance for gone.png').click());
+
+    expect(openMaintenance).toHaveBeenCalledOnce();
   });
 });
 
@@ -1516,7 +1637,7 @@ describe('GalleryImageGrid virtualization', () => {
     expect(ascendingSections.at(-1)?.dataset.gallerySection).toBe('recent');
   });
 
-  it('loads and selects the next absolute slot on keyboard navigation, while select-all excludes gaps', async () => {
+  it('loads and selects the next absolute slot on keyboard navigation', async () => {
     const lastInPage = createItem('image', 'page-0-last.png');
     const firstNextPage = createItem('image', 'page-1-first.png');
     currentSparseListing = {
@@ -1557,16 +1678,6 @@ describe('GalleryImageGrid virtualization', () => {
     await renderGallery({ ...currentGallery, items: [lastInPage, firstNextPage] });
     expect(actionMocks.selectItem).toHaveBeenLastCalledWith(firstNextPage, 1);
     expect(document.activeElement).toBe(getButton('Select page-1-first.png for preview'));
-
-    registeredCommands.get('gallery.selectAllOnPage')?.();
-    expect(actionMocks.selectItemRange).toHaveBeenLastCalledWith(
-      [
-        { kind: 'image', name: 'page-0-last.png' },
-        { kind: 'image', name: 'page-1-first.png' },
-      ],
-      lastInPage,
-      0
-    );
   });
 
   it('loads and extends a sparse range across an unloaded page boundary', async () => {
@@ -1690,6 +1801,55 @@ describe('GalleryImageGrid virtualization', () => {
       expect(document.activeElement).toBe(getButton('Select hydrated-cancel-page-0-anchor.png for preview'));
     }
   );
+
+  it('keeps focus on the tile that takes the place of one moved out of a sparse page as the listing compacts', async () => {
+    const items = Array.from({ length: 120 }, (_, index) => createItem('image', `moved-focus-${index}.png`));
+    const settled = { error: null, isLoading: false, retry: vi.fn(() => Promise.resolve()) };
+    const pageStates = new Map([
+      [0, settled],
+      [60, settled],
+    ]);
+    const showListing = (itemSlots: [number, GalleryItem][], total: number) => {
+      currentSparseListing = { itemSlots: new Map(itemSlots), pageStates, recentItems: [], total };
+
+      return renderGallery({ ...currentGallery, items: itemSlots.map(([, item]) => item) });
+    };
+    currentSparseListing = {
+      itemSlots: new Map(items.map((item, index) => [index, item])),
+      pageStates,
+      recentItems: [],
+      total: items.length,
+    };
+    await renderGallery(
+      createGallery({
+        items,
+        selectedItemKey: null,
+        selectedItemKeys: [],
+        settings: { ...DENSE_SETTINGS, paginationMode: 'infinite' },
+      })
+    );
+    await interact(() => getButton('Select moved-focus-11.png for preview').focus());
+
+    await showListing(
+      items.flatMap((item, index) => (index === 11 ? [] : [[index, item] as [number, GalleryItem]])),
+      items.length
+    );
+    expect(document.activeElement).toBe(getButton('Select moved-focus-12.png for preview'));
+
+    const remaining = items.filter((_, index) => index !== 11);
+    await showListing(
+      [
+        ...remaining.slice(0, 59).map((item, index): [number, GalleryItem] => [index, item]),
+        ...items.slice(60).map((item, index): [number, GalleryItem] => [index + 60, item]),
+      ],
+      remaining.length
+    );
+    await interact(() => undefined);
+
+    expect(document.activeElement).toBe(getButton('Select moved-focus-12.png for preview'));
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+    expect(actionMocks.selectItem).toHaveBeenLastCalledWith(items[12], 0);
+  });
 
   it('hands focus to the first tile in view when the focused tile leaves with its page', async () => {
     const items = Array.from({ length: 120 }, (_, index) => createItem('image', `evicted-focus-${index}.png`));

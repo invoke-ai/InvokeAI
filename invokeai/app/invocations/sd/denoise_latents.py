@@ -132,7 +132,7 @@ def get_scheduler(
     if hasattr(unet_config, "prediction_type"):
         scheduler_config["prediction_type"] = unet_config.prediction_type
 
-    # make dpmpp_sde reproducable(seed can be passed only in initializer)
+    # make dpmpp_sde reproducible(seed can be passed only in initializer)
     if scheduler_class is DPMSolverSDEScheduler:
         scheduler_config["noise_sampler_seed"] = seed
 

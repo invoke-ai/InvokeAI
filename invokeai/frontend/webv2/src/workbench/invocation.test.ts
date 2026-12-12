@@ -17,6 +17,7 @@ import type { WidgetId } from '@workbench/widgetContracts';
 import { galleryKeys } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
+import { createDefaultVideoWidgetValues } from '@features/video';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -132,7 +133,8 @@ seedArchitectureCapabilities();
 describe('resolveInvocationRoute', () => {
   it('invalidates Anima generation until required components are selected', () => {
     const missingComponentsRoute = resolveInvocationRoute(
-      getActiveProject(createGenerateValues(animaModel, { vae: animaVae }))
+      getActiveProject(createGenerateValues(animaModel, { vae: animaVae })),
+      { hasAutoBoard: false }
     );
 
     expect(missingComponentsRoute.sourceValid).toBe(false);
@@ -141,7 +143,8 @@ describe('resolveInvocationRoute', () => {
     );
 
     const validRoute = resolveInvocationRoute(
-      getActiveProject(createGenerateValues(animaModel, { qwen3EncoderModel: qwen3Encoder, vae: animaVae }))
+      getActiveProject(createGenerateValues(animaModel, { qwen3EncoderModel: qwen3Encoder, vae: animaVae })),
+      { hasAutoBoard: false }
     );
 
     expect(validRoute.sourceValid).toBe(true);
@@ -157,39 +160,59 @@ describe('resolveInvocationRoute — upscale source', () => {
     sourceLocked: false,
   };
 
-  const createInput = () => {
+  const inputImage = { height: 512, image_name: 'input.png', width: 768 };
+  const createInput = (
+    values: Record<string, unknown> = { ...createDefaultUpscaleWidgetValues(upscaleModels), inputImage }
+  ) => {
     let state = createInitialWorkbenchState();
 
-    state = workbenchReducer(state, {
-      type: 'patchWidgetValues',
-      values: {
-        ...createDefaultUpscaleWidgetValues(upscaleModels),
-        inputImage: { height: 512, image_name: 'input.png', width: 768 },
-      },
-      widgetId: 'upscale',
-    });
+    state = workbenchReducer(state, { type: 'patchWidgetValues', values, widgetId: 'upscale' });
 
     const project = state.projects.find((candidate) => candidate.id === state.activeProjectId)!;
 
     return getInvocationRouteInput(project);
   };
+  const reasonsFor = (input: ReturnType<typeof createInput>, models: readonly ModelConfig[] | undefined) =>
+    resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', route, models).validationReasons.map(
+      reasonText
+    );
 
   it('is ready only with a mounted widget and installed compatible required models', () => {
-    expect(resolveInvocationRouteInput(createInput(), 'global', route, upscaleModels)).toMatchObject({
+    expect(
+      resolveInvocationRouteInput(createInput(), { hasAutoBoard: false }, 'global', route, upscaleModels)
+    ).toMatchObject({
       sourceValid: true,
       validationReasons: [],
     });
 
     const input = createInput();
     const withoutWidget = { ...input, mountedWidgetIds: input.mountedWidgetIds.filter((id) => id !== 'upscale') };
-    const missingTile = upscaleModels.filter((model) => model.key !== 'tile-upscale');
 
+    expect(reasonsFor(withoutWidget, upscaleModels)).toContainEqual({
+      routeIssue: { kind: 'sourceNotMounted', sourceId: 'upscale' },
+    });
+    // An uninstalled pick reads as the panel shows it: replaced by an installed fit, or missing without one.
     expect(
-      resolveInvocationRouteInput(withoutWidget, 'global', route, upscaleModels).validationReasons.map(reasonText)
-    ).toContainEqual({ routeIssue: { kind: 'sourceNotMounted', sourceId: 'upscale' } });
+      reasonsFor(
+        input,
+        upscaleModels.filter((model) => model.key !== 'tile-upscale')
+      )
+    ).toContain('Upscale needs a Tile or Union ControlNet compatible with the main model.');
+  });
+
+  it('picks installed models the panel never stored; with the model list unread or failed, judges what is stored', () => {
+    const neverOpened = createInput({ inputImage });
+
+    expect(reasonsFor(neverOpened, upscaleModels)).toEqual([]);
+    // As Generate reads: stored picks stand, and an empty slot is missing.
+    expect(reasonsFor(createInput(), undefined)).toEqual([]);
+    expect(reasonsFor(neverOpened, undefined)).toContain('Upscale needs a Spandrel image-to-image model.');
     expect(
-      resolveInvocationRouteInput(input, 'global', route, missingTile).validationReasons.map(reasonText)
-    ).toContain('SDXL Tile ControlNet is no longer installed.');
+      reasonsFor(
+        neverOpened,
+        upscaleModels.filter((model) => model.type !== 'spandrel_image_to_image')
+      )
+    ).toEqual(['Upscale needs a Spandrel image-to-image model.']);
   });
 });
 
@@ -241,7 +264,7 @@ describe('resolveInvocationRoute — canvas source', () => {
   });
 
   it('is a valid source when the widget is mounted, the model is valid, and the frame has area', () => {
-    const route = resolveInvocationRouteInput(canvasInputFor(), 'global', canvasRoute);
+    const route = resolveInvocationRouteInput(canvasInputFor(), { hasAutoBoard: false }, 'global', canvasRoute);
 
     expect(route.sourceValid).toBe(true);
     expect(route.validationReasons).toEqual([]);
@@ -254,12 +277,14 @@ describe('resolveInvocationRoute — canvas source', () => {
       capabilities: { modes: ['txt2img'], max_image_size: { width: 1024, height: 1024 } },
     };
     const generateValues = createGenerateValues(model, { width: 2048, height: 2048 });
-    expect(resolveInvocationRouteInput(canvasInputFor({ generateValues }), 'global', canvasRoute).sourceValid).toBe(
-      true
-    );
+    expect(
+      resolveInvocationRouteInput(canvasInputFor({ generateValues }), { hasAutoBoard: false }, 'global', canvasRoute)
+        .sourceValid
+    ).toBe(true);
     expect(
       resolveInvocationRouteInput(
         canvasInputFor({ generateValues, bbox: { width: 1025, height: 512 } }),
+        { hasAutoBoard: false },
         'global',
         canvasRoute
       ).validationReasons.map(reasonText)
@@ -273,6 +298,7 @@ describe('resolveInvocationRoute — canvas source', () => {
     expect(
       resolveInvocationRouteInput(
         canvasInputFor({ generateValues: createGenerateValues(textOnly), rasterInFrame: true }),
+        { hasAutoBoard: false },
         'global',
         canvasRoute
       ).validationReasons.map(reasonText)
@@ -282,6 +308,7 @@ describe('resolveInvocationRoute — canvas source', () => {
     expect(
       resolveInvocationRouteInput(
         canvasInputFor({ generateValues: createGenerateValues(textOnly) }),
+        { hasAutoBoard: false },
         'global',
         canvasRoute
       ).sourceValid
@@ -289,6 +316,7 @@ describe('resolveInvocationRoute — canvas source', () => {
     expect(
       resolveInvocationRouteInput(
         canvasInputFor({ generateValues: createGenerateValues(editing), rasterInFrame: true }),
+        { hasAutoBoard: false },
         'global',
         canvasRoute
       ).sourceValid
@@ -320,6 +348,7 @@ describe('resolveInvocationRoute — canvas source', () => {
     const input = canvasInputFor({ generateValues, rasterInFrame: true });
     const blocked = resolveInvocationRouteInput(
       { ...input, canvasLayers: [modellessControlLayer()] },
+      { hasAutoBoard: false },
       'global',
       canvasRoute
     );
@@ -330,15 +359,21 @@ describe('resolveInvocationRoute — canvas source', () => {
         refusal: { kind: 'control_layer', layerName: 'Control Layer 1' },
       },
     });
-    expect(resolveInvocationRouteInput(input, 'global', { ...canvasRoute, sourceId: 'generate' }).sourceValid).toBe(
-      true
-    );
-    expect(resolveInvocationRouteInput(input, 'global', canvasRoute).sourceValid).toBe(true);
+    expect(
+      resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', { ...canvasRoute, sourceId: 'generate' })
+        .sourceValid
+    ).toBe(true);
+    expect(resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', canvasRoute).sourceValid).toBe(true);
     const tooMany = {
       ...generateValues,
       referenceImages: [...generateValues.referenceImages, { ...generateValues.referenceImages[0]!, id: 'too-many' }],
     };
-    const rejected = resolveInvocationRouteInput(canvasInputFor({ generateValues: tooMany }), 'global', canvasRoute);
+    const rejected = resolveInvocationRouteInput(
+      canvasInputFor({ generateValues: tooMany }),
+      { hasAutoBoard: false },
+      'global',
+      canvasRoute
+    );
     expect(rejected.validationReasons.map(reasonText)).toContain(
       'Unknown External Provider supports at most 15 images total (reference + init + output), got 16.'
     );
@@ -347,6 +382,7 @@ describe('resolveInvocationRoute — canvas source', () => {
   it('blocks a typed content-bearing control layer no model resolves once models are loaded', () => {
     const route = resolveInvocationRouteInput(
       canvasInputFor({ layers: [{ ...modellessControlLayer(), controlType: 'depth', detection: null }] }),
+      { hasAutoBoard: false },
       'global',
       canvasRoute,
       loadedModels
@@ -425,6 +461,7 @@ describe('resolveInvocationRoute — canvas source', () => {
     ) =>
       resolveInvocationRouteInput(
         { ...inputFor(model, overrides, layers), mountedWidgetIds: ['canvas', 'generate'] as WidgetId[] },
+        { hasAutoBoard: false },
         'global',
         canvasRoute
       ).validationReasons.map(reasonText);
@@ -479,7 +516,7 @@ const listGalleryBoardsInCache = (...boardIds: string[]) =>
 
 describe('submitResolvedInvocation', () => {
   const routeFor = (project: Parameters<typeof resolveInvocationRoute>[0], route: InvocationRoute) =>
-    resolveInvocationRoute(project, 'global', route);
+    resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', route);
 
   beforeEach(() => {
     queryClient.clear();
@@ -679,6 +716,56 @@ describe('submitResolvedInvocation', () => {
   });
 });
 
+describe('resolveInvocationRoute — video source', () => {
+  const route: InvocationRoute = {
+    destination: 'gallery',
+    destinationLocked: false,
+    sourceId: 'video',
+    sourceLocked: false,
+  };
+  const h3: ModelConfig = {
+    base: 'minimax-h3',
+    file_size: 1,
+    format: 'diffusers',
+    hash: 'h3-hash',
+    key: 'h3',
+    name: 'MiniMax H3',
+    path: 'h3',
+    source: 'h3',
+    source_type: 'path',
+    type: 'main',
+    variant: 'fl2va',
+  };
+  const neverOpened = (stored: Record<string, unknown> = {}) => {
+    const state = workbenchReducer(createInitialWorkbenchState(), {
+      type: 'patchWidgetValues',
+      values: { positivePrompt: 'a lighthouse at dusk', ...stored },
+      widgetId: 'video',
+    });
+
+    const input = getInvocationRouteInput(state.projects.find((candidate) => candidate.id === state.activeProjectId)!);
+
+    // Placed in the layout, never rendered.
+    return { ...input, mountedWidgetIds: [...input.mountedWidgetIds, 'video' as const] };
+  };
+  const reasonsFor = (models: readonly ModelConfig[] | undefined, stored?: Record<string, unknown>) =>
+    resolveInvocationRouteInput(
+      neverOpened(stored),
+      { hasAutoBoard: false },
+      'global',
+      route,
+      models
+    ).validationReasons.map(reasonText);
+
+  it('picks an installed model the panel never stored; with the model list unread or failed, judges what is stored', () => {
+    expect(reasonsFor([h3])).toEqual([]);
+    expect(reasonsFor([])).toEqual(['Video needs a Wan 2.2, MiniMax H3 or LTX-2 main model.']);
+    // As Generate reads: an empty model is missing, and a stored one stands.
+    expect(reasonsFor(undefined)).toEqual(['Video needs a Wan 2.2, MiniMax H3 or LTX-2 main model.']);
+    expect(reasonsFor(undefined, { ...createDefaultVideoWidgetValues([h3]) })).toEqual([]);
+  });
+});
+
 describe('resolveInvocationRoute — video destination compatibility', () => {
   it('blocks the canvas destination for a video source and allows the gallery', () => {
     const state = createInitialWorkbenchState();
@@ -692,13 +779,14 @@ describe('resolveInvocationRoute — video destination compatibility', () => {
     };
 
     // Canvas cannot stage video, and only Gallery-destined videos are boarded.
-    const blocked = resolveInvocationRouteInput(input, 'global', canvasRoute);
+    const blocked = resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', canvasRoute);
 
     expect(blocked.destinationValid).toBe(false);
     expect(blocked.validationReasons).toContainEqual({ routeIssue: { kind: 'videoNeedsGallery' } });
 
     expect(
-      resolveInvocationRouteInput(input, 'global', { ...canvasRoute, destination: 'gallery' }).destinationValid
+      resolveInvocationRouteInput(input, { hasAutoBoard: false }, 'global', { ...canvasRoute, destination: 'gallery' })
+        .destinationValid
     ).toBe(true);
   });
 });

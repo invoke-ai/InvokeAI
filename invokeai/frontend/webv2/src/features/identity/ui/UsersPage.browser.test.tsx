@@ -2,8 +2,11 @@ import type * as ApiModule from '@features/identity/data/api';
 import type * as SessionModule from '@features/identity/session';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { ApiError } from '@platform/transport/http';
+import { AppToaster, toaster } from '@platform/ui/toaster';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { system } from '@theme/system';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
@@ -19,9 +22,10 @@ const admin = vi.hoisted(() => ({
   user_id: 'ada',
 }));
 
+const signedIn = vi.hoisted(() => ({ user: null as SessionModule.AuthSession['user'] }));
 vi.mock('@features/identity/session', async (importOriginal) => {
   const original = await importOriginal<typeof SessionModule>();
-  const session: SessionModule.AuthSession = {
+  const session = (): SessionModule.AuthSession => ({
     accountEpoch: 1,
     expiredUserId: null,
     hasSingleUserWork: false,
@@ -31,16 +35,38 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     setupRequired: false,
     strictPasswordChecking: false,
     switchingAccount: false,
-    user: admin,
-  };
+    user: signedIn.user,
+  });
 
-  return { ...original, useAuthSession: () => session };
+  return { ...original, useAuthSession: session };
 });
 /** Each test answers the directory's loads in turn. */
 const directory = vi.hoisted(() => ({ loads: [] as (() => Promise<unknown>)[] }));
+/** What the internal system account owns; a transfer moves all of it. */
+const systemWork = vi.hoisted(() => ({
+  boards: 0,
+  fails: null as Error | null,
+  projects: 0,
+  reads: 0,
+  transfers: 0,
+  wildcardsInUse: 0,
+}));
 vi.mock('@features/identity/data/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
+  getSingleUserWork: () => {
+    systemWork.reads += 1;
+    return Promise.resolve({ boards: systemWork.boards, projects: systemWork.projects });
+  },
   listUsers: () => (directory.loads.shift() ?? (() => Promise.resolve([admin])))(),
+  transferSingleUserWork: () => {
+    systemWork.transfers += 1;
+    if (systemWork.fails !== null) {
+      return Promise.reject(systemWork.fails);
+    }
+    const moved = { boards: systemWork.boards, projects: systemWork.projects };
+    systemWork.boards = systemWork.projects = 0;
+    return Promise.resolve({ moved, skipped: { wildcards: systemWork.wildcardsInUse } });
+  },
 }));
 // A stable `t`, as react-i18next's is: the directory reloads whenever it changes.
 const translation = vi.hoisted(() => ({
@@ -56,6 +82,8 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  signedIn.user = admin;
+  Object.assign(systemWork, { boards: 0, fails: null, projects: 0, reads: 0, transfers: 0, wildcardsInUse: 0 });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -63,16 +91,21 @@ beforeEach(() => {
 
 afterEach(async () => {
   directory.loads = [];
+  toaster.remove();
   await act(() => root.unmount());
   host.remove();
 });
 
-const renderPage = () =>
+const renderPage = (other?: ReactNode) =>
   act(() =>
     root.render(
-      <ChakraProvider value={system}>
-        <UsersPage />
-      </ChakraProvider>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ChakraProvider value={system}>
+          <UsersPage />
+          {other}
+          <AppToaster />
+        </ChakraProvider>
+      </QueryClientProvider>
     )
   );
 
@@ -109,5 +142,109 @@ describe('UsersPage', () => {
 
     await expect.element(page.getByText('users.accountCount:1')).toBeVisible();
     expect(host.textContent).not.toContain('Backend offline');
+  });
+
+  it('offers the work of single-user mode to an administrator until it is transferred', async () => {
+    Object.assign(systemWork, { boards: 2, projects: 1, wildcardsInUse: 1 });
+    await renderPage();
+
+    const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
+    await expect.element(banner).toBeVisible();
+    await banner.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect.element(dialog.getByText('users.singleUserWork.kinds.projects:1')).toBeVisible();
+    await expect.element(dialog.getByText('users.singleUserWork.kinds.boards:2')).toBeVisible();
+    await expect.element(dialog).toHaveAccessibleDescription(/users\.singleUserWork\.returnLater/);
+    expect(systemWork.transfers).toBe(0);
+
+    await dialog.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+
+    await expect.element(banner).not.toBeInTheDocument();
+    expect(systemWork.transfers).toBe(1);
+    // What stayed behind because the administrator already uses its name is said, with how to take it.
+    await expect.element(page.getByText('users.singleUserWork.skipped.wildcards:1')).toBeVisible();
+  });
+
+  it('closes the dialog without waiting for the rest of the app to reload', async () => {
+    // A failed transfer keeps the banner, and with it the dialog, mounted.
+    Object.assign(systemWork, { fails: new Error('Transfer refused'), projects: 1 });
+    let otherLoads = 0;
+    const Other = () => {
+      // Its first load answers; a reload after the transfer never does.
+      useQuery({
+        queryFn: () => (++otherLoads === 1 ? Promise.resolve(1) : new Promise<number>(() => {})),
+        queryKey: ['other'],
+      });
+      return null;
+    };
+    await renderPage(<Other />);
+
+    const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
+    await banner.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+
+    await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
+    expect(otherLoads).toBe(2);
+    await expect.element(banner).toBeVisible();
+  });
+
+  it('says nothing was left when another administrator took the work first', async () => {
+    systemWork.projects = 1;
+    await renderPage();
+
+    const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
+    await banner.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+    systemWork.projects = 0;
+    await page.getByRole('alertdialog').getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+
+    await expect.element(page.getByText('users.singleUserWork.nothingLeft')).toBeVisible();
+    expect(host.textContent).not.toContain('users.singleUserWork.transferred');
+    await expect.element(banner).not.toBeInTheDocument();
+  });
+
+  it('keeps the banner and reports the error when a transfer fails', async () => {
+    Object.assign(systemWork, { fails: new Error('Transfer refused'), projects: 1 });
+    await renderPage();
+
+    const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
+    await banner.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+
+    await expect.element(page.getByText('Transfer refused')).toBeVisible();
+    await expect.element(page.getByText('users.singleUserWork.couldNotTransfer')).toBeVisible();
+    await expect.element(banner).toBeVisible();
+  });
+
+  it('explains a refused transfer in the interface language, not the server text', async () => {
+    Object.assign(systemWork, {
+      fails: new ApiError('A job from single-user mode is still running', 409),
+      projects: 1,
+    });
+    await renderPage();
+
+    const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
+    await banner.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+
+    await expect.element(page.getByText('users.singleUserWork.conflict')).toBeVisible();
+    expect(host.textContent).not.toContain('still running');
+  });
+
+  it('shows no banner when nothing is waiting', async () => {
+    await renderPage();
+
+    await expect.element(page.getByText('users.accountCount:1')).toBeVisible();
+    expect(systemWork.reads).toBe(1);
+    expect(host.textContent).not.toContain('users.singleUserWork');
+  });
+
+  it('never asks about the work for an account that is not an administrator', async () => {
+    systemWork.projects = 1;
+    signedIn.user = { ...admin, is_admin: false, user_id: 'bob' };
+    await renderPage();
+
+    await expect.element(page.getByText('users.adminOnly')).toBeVisible();
+    expect(systemWork.reads).toBe(0);
+    expect(host.textContent).not.toContain('users.singleUserWork');
   });
 });

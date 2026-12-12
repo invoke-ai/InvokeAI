@@ -11,7 +11,7 @@ These tests verify the security fixes for:
 import logging
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
 from fastapi import status
@@ -25,6 +25,7 @@ from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.project_records.project_records_default import ProjectRecordsStorage
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItem, SessionQueueItemSummary
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.workflow_records.workflow_records_default import WorkflowRecordsStorage
 from tests.fixtures.sqlite_database import sqlite_cursor, sqlite_cursor_of
@@ -1066,8 +1067,8 @@ class TestImageReadAuth:
         _save_image(mock_invoker, "owned-image", user1.user_id)
         media_path = tmp_path / ("image.webp" if thumbnail else "image.png")
         media_path.write_bytes(b"media")
-        get_path = MagicMock(return_value=media_path)
-        monkeypatch.setattr(mock_invoker.services.images, "get_path", get_path)
+        get_served_path = MagicMock(return_value=str(media_path))
+        monkeypatch.setattr(mock_invoker.services.images, "get_served_path", get_served_path)
         client.cookies.clear()
         login = client.post(
             "/api/v1/auth/login",
@@ -1080,9 +1081,9 @@ class TestImageReadAuth:
         assert r.status_code == status.HTTP_200_OK
         assert r.headers["cache-control"] == "private, no-store"
         if thumbnail:
-            get_path.assert_called_once_with("owned-image", thumbnail=True)
+            get_served_path.assert_called_once_with("owned-image", thumbnail=True)
         else:
-            get_path.assert_called_once_with("owned-image")
+            get_served_path.assert_called_once_with("owned-image")
 
     def test_non_owner_cannot_load_private_image_media(
         self,
@@ -1095,13 +1096,13 @@ class TestImageReadAuth:
         user1 = mock_invoker.services.users.get_by_email("user1@test.com")
         assert user1 is not None
         _save_image(mock_invoker, "private-image", user1.user_id)
-        get_path = MagicMock()
-        monkeypatch.setattr(mock_invoker.services.images, "get_path", get_path)
+        get_served_path = MagicMock()
+        monkeypatch.setattr(mock_invoker.services.images, "get_served_path", get_served_path)
 
         r = client.get("/api/v1/images/i/private-image/full", headers=_auth(user2_token))
 
         assert r.status_code == status.HTTP_403_FORBIDDEN
-        get_path.assert_not_called()
+        get_served_path.assert_not_called()
 
     def test_get_image_urls_requires_auth(self, enable_multiuser: Any, client: TestClient):
         r = client.get("/api/v1/images/i/some-image/urls")
@@ -1428,15 +1429,18 @@ class TestImageMutationAuth:
             "deleted.png",
             "stuck.png",
         ]
-        monkeypatch.setattr(
-            mock_invoker.services.images,
-            "delete",
-            MagicMock(side_effect=[None, OSError("file busy")]),
+        delete_many = create_autospec(
+            mock_invoker.services.images.delete_many,
+            return_value=MediaBatchOutcome(
+                done=["deleted.png"], vanished=[], failed=["stuck.png"], affected_boards=["none"]
+            ),
         )
+        monkeypatch.setattr(mock_invoker.services.images, "delete_many", delete_many)
 
         response = client.delete("/api/v1/images/uncategorized", headers=_auth(user1_token))
 
         assert response.status_code == status.HTTP_200_OK
+        delete_many.assert_called_once_with(["deleted.png", "stuck.png"])
         assert response.json()["deleted_images"] == ["deleted.png"]
         assert response.json()["failed_images"] == ["stuck.png"]
 
@@ -1648,7 +1652,12 @@ class TestImageMutationAuth:
         assert body["failed_images"] == []
 
     def test_non_owner_cannot_batch_delete_image(
-        self, client: TestClient, mock_invoker: Invoker, user1_token: str, user2_token: str
+        self,
+        client: TestClient,
+        mock_invoker: Invoker,
+        monkeypatch: pytest.MonkeyPatch,
+        user1_token: str,
+        user2_token: str,
     ):
         """Batch delete tolerates foreign items by skipping them in-loop and returning the
         per-item delete list to the client. Previously the route re-raised the first 403,
@@ -1658,6 +1667,11 @@ class TestImageMutationAuth:
         user1 = mock_invoker.services.users.get_by_email("user1@test.com")
         assert user1 is not None
         _save_image(mock_invoker, "user1-batch-del", user1.user_id)
+        delete_many = create_autospec(
+            mock_invoker.services.images.delete_many,
+            return_value=MediaBatchOutcome(done=[], vanished=[], failed=[], affected_boards=[]),
+        )
+        monkeypatch.setattr(mock_invoker.services.images, "delete_many", delete_many)
 
         r = client.post(
             "/api/v1/images/delete",
@@ -1666,9 +1680,9 @@ class TestImageMutationAuth:
         )
         assert r.status_code == status.HTTP_200_OK
         body = r.json()
-        # Auth failure must not advertise the foreign image as deleted, and the underlying
-        # record must still exist.
+        # Auth failure must not advertise the foreign image as deleted, and the image must never reach the service.
         assert body["deleted_images"] == []
+        delete_many.assert_called_once_with([])
         mock_invoker.services.image_records.get("user1-batch-del")
 
     def test_non_owner_cannot_delete_image_from_a_board_everyone_can_contribute_to(
@@ -2646,6 +2660,39 @@ class TestBulkDownloadAccessControl:
             headers=_auth(admin_token),
         )
         assert r.status_code == status.HTTP_202_ACCEPTED
+
+    def test_orphaned_downloads_are_claimed_only_by_their_owner(
+        self,
+        client: TestClient,
+        mock_invoker: Invoker,
+        monkeypatch: Any,
+        user1_token: str,
+        user2_token: str,
+        admin_token: str,
+    ):
+        from invokeai.app.services.bulk_download.bulk_download_default import ORPHAN_AFTER_SECONDS
+
+        now = [1000.0]
+        monkeypatch.setattr("invokeai.app.services.bulk_download.bulk_download_default.monotonic", lambda: now[0])
+        user1 = mock_invoker.services.users.get_by_email("user1@test.com")
+        assert user1 is not None
+        _save_image(mock_invoker, "user1-orphan-dl", user1.user_id)
+        r = client.post(
+            "/api/v1/images/download", json={"image_names": ["user1-orphan-dl"]}, headers=_auth(user1_token)
+        )
+        item_name = r.json()["bulk_download_item_name"]
+        r = client.get(f"/api/v1/images/download/{item_name}", headers=_auth(user1_token))
+        assert r.status_code == status.HTTP_404_NOT_FOUND
+        now[0] += ORPHAN_AFTER_SECONDS + 1
+
+        for other_token in (user2_token, admin_token):
+            r = client.post("/api/v1/images/download/claim", headers=_auth(other_token))
+            assert r.json() == {"bulk_download_item_names": []}
+        r = client.get(f"/api/v1/images/download/{item_name}", headers=_auth(user2_token))
+        assert r.status_code == status.HTTP_403_FORBIDDEN
+
+        r = client.post("/api/v1/images/download/claim", headers=_auth(user1_token))
+        assert r.json() == {"bulk_download_item_names": [item_name]}
 
     @staticmethod
     def _download_zip_names(

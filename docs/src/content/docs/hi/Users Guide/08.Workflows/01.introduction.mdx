@@ -1,0 +1,170 @@
+---
+title: Workflows से automation
+description: Workflows क्यों और कब इस्तेमाल करें, nodes और connections कैसे काम करते हैं, workflow editor का एक परिचय, और एक walkthrough जो SDXL से एक subject जनरेट करता है, उसे एक background पर composite करता है, और उसके लिए एक सरल form बनाता है।
+lastUpdated: 2026-09-30
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import EditorTour from './assets/workflow-editor-tour.svg';
+import compositorNodes from './assets/workflow-compositor-nodes.webp';
+import formView from './assets/workflow-form-view.webp';
+import formEdit from './assets/workflow-form-edit.webp';
+import compositorResult from './assets/workflow-compositor-result.webp';
+
+Generate पैनल, Canvas और Video पैनल, हर एक एक आम काम को अच्छी तरह cover करता है। **Workflows** बाकी सब के लिए हैं। Workflow processing steps की एक recipe है जिसे आप खुद जोड़ते हैं: एक इमेज जनरेट करें, फिर उसे upscale करें, उसका subject काटकर निकालें, उसे एक background पर रखें, उसे दूसरे model से चलाएँ, prompts की एक सूची के लिए इसे दोहराएँ, इत्यादि। एक बार बन जाने के बाद, workflow **Invoke** के एक press से चलता है और इसे दोबारा इस्तेमाल, adjust और share किया जा सकता है।
+
+Workflow तब इस्तेमाल करें जब आप चाहते हैं:
+
+* **Steps को एक साथ जोड़ना** जिनके लिए वरना अलग-अलग पैनलों के कई चक्कर लगाने पड़ते, जैसे एक इमेज जनरेट करना और फिर उसे दूसरी इमेज पर composite करना।
+* **ऐसे features इस्तेमाल करना जो पैनलों में उपलब्ध नहीं हैं**, community द्वारा बनाए गए nodes समेत।
+* **किसी प्रक्रिया को दोहराना** बिल्कुल वैसे ही, नए prompts या इमेज पर, उसे हाथ से दोबारा किए बिना।
+* **किसी प्रक्रिया को share करना** दूसरों के साथ एक अकेली फ़ाइल के रूप में।
+
+## Nodes और connections
+
+Workflow एक graph में जुड़े **nodes** से बना होता है। हर node एक operation करता है, जैसे model लोड करना, prompt encode करना, denoising, इमेज decode करना, या उसे resize करना। InvokeAI जो कुछ भी करता है, वह nodes से बना है, जिसमें वह भी शामिल है जो Generate पैनल पर्दे के पीछे करता है।
+
+एक node में होते हैं:
+
+* **Outputs**, node के सबसे ऊपर सूचीबद्ध, जिनके connection points उसके दाएँ किनारे पर होते हैं।
+* **Inputs**, outputs के नीचे सूचीबद्ध, जिनके connection points उसके बाएँ किनारे पर होते हैं। ज़्यादातर inputs में सीधे value दर्ज करने के लिए एक control भी होता है, जैसे text box, number या model picker।
+
+आप एक node के output से दूसरे node के input तक drag करके workflow बनाते हैं। Connection output की value को आगे भेजता है, और input का अपना control *Provided by connection* से बदल जाता है। Connection points और lines उस value के प्रकार के अनुसार रंगीन होते हैं जो वे ले जाते हैं, जैसे इमेज, latents, conditioning, numbers या text, और सिर्फ़ compatible points ही जोड़े जा सकते हैं। लाल **\*** से चिह्नित input ज़रूरी है: जब तक उसमें कोई value या connection नहीं होता, workflow नहीं चल सकता।
+
+जब आप **Invoke** दबाते हैं, तो InvokeAI nodes के connections से उन्हें चलाने का क्रम तय करता है, उन्हें चलाता है, और आपके चुने गए nodes की इमेज को Gallery में सेव करता है।
+
+:::tip[Diffusion में नए हैं?]
+Workflows इमेज जनरेशन के अलग-अलग steps को सामने लाते हैं। [Diffusion overview](/users-guide/image-generation/advanced-topics/diffusion/) बताता है कि वे steps क्या करते हैं, जिससे अपने खुद के workflows बनाना बहुत आसान हो जाता है।
+:::
+
+## Workflow editor का परिचय
+
+Workflows **Workflow** layout (**Alt+4**) में बनाए और चलाए जाते हैं। Editor बीच में होता है, workflow का form बाईं ओर, और Gallery और Queue दाईं ओर।
+
+<EditorTour
+  role="group"
+  aria-label="Workflow layout: बाईं ओर Workflow form पैनल, बीच में nodes के graph वाला workflow editor, और दाईं ओर Gallery। Numbered callouts नीचे वर्णित हिस्सों को चिह्नित करते हैं।"
+  style="width: 100%; height: auto;"
+/>
+
+छोटे विवरण के लिए किसी numbered circle पर hover करें, या touchscreen पर उसे tap करें।
+
+| | हिस्सा | यह क्या करता है |
+|---|---|---|
+| 1 | **Workflow panel** | Workflow का **form**: इसकी सबसे ज़रूरी सेटिंग्स सरल controls के रूप में, इस workflow के लिए एक Generate पैनल की तरह। |
+| 2 | **View** / **Edit** | **View** form इस्तेमाल करता है। **Edit** आपको form design करने, workflow की details (name, description, author, tags, notes) एडिट करने, और चुने गए node को inspect करने देता है। |
+| 3 | **Editor toolbar** | Panning, box और lasso selection, और nodes या connections मिटाने के tools; **Zoom in**, **Zoom out** और **Fit view**; **Arrange nodes**, जो पूरे graph को, या सिर्फ़ चुने गए nodes को उनकी जगह पर, एक undoable step के रूप में व्यवस्थित करता है; **Download workflow as PNG**; और **Node opacity**। |
+| 4 | **Workflow name** | Active workflow। Project के किसी दूसरे workflow पर स्विच करने, **New workflow** शुरू करने, या **Workflows** library खोलने के लिए **Workflow library…** चुनने के लिए इस पर क्लिक करें। |
+| 5 | **Workflow actions** | **Add node** (**+**), **Undo** और **Redo** (header संकरा होने पर इसके बजाय **⋯** मेनू में), **Save to library…**, save status, सेटिंग्स, और इस workflow के लिए **Rename…**, **Details…** और **Save to library…**, **Import from JSON…**, और **Export** (**Export JSON**, **Copy JSON**, **Download as PNG**) वाला **⋯** मेनू। |
+| 6 | **Graph** | Workflow के nodes और connections। Nodes को उनके title bar से drag करें; zoom करने के लिए scroll करें; pan करने के लिए खाली जगह drag करें। |
+| 7 | **Minimap** | बड़े workflows में रास्ता ढूँढने के लिए पूरे graph का एक overview। |
+| 8 | **Gallery और Queue** | जहाँ results दिखते हैं, दाईं ओर की rail पर Queue, Preview और Image Map के साथ। |
+| 9 | **Workflow** | Workflows के लिए layout preset। |
+| 10 | **Invoke** | Active workflow चलाता है। Hover पर दिखने वाला इसका card source (**Workflow**) और destination (**Gallery**) का नाम बताता है। |
+
+### ज़रूरी बातें
+
+* Editor में **Shift+A** या **Space** दबाकर, या उसके header में **+** बटन से **एक node जोड़ें**, फिर उसे नाम से सर्च करें।
+* एक node के दाईं ओर के output से दूसरे node के बाईं ओर के input तक drag करके **nodes जोड़ें**।
+* **चुनें कि कौन-सी इमेज रखी जाएँ।** सिर्फ़ वे nodes जिनमें **Save to Gallery** checked है, जो इमेज nodes के सबसे नीचे होता है, अपनी इमेज Gallery में भेजते हैं।
+* Editor के header में workflow के नाम से **workflows स्विच करें**: इसका मेनू project के workflows सूचीबद्ध करता है। उस मेनू के सबसे नीचे **New workflow** एक खाली workflow जोड़ता है, और **Workflow library…** उन्हें manage करने के लिए **Workflows** library खोलता है।
+
+[Workflow Editor Reference](/users-guide/workflows/editor-reference/) यह सब विस्तार से cover करता है, साथ में connectors, library, आम node patterns, community nodes और keyboard shortcuts।
+
+## Walkthrough: जनरेट किए गए subject को एक background पर रखें
+
+Generate पैनल एक लोमड़ी (fox) की picture बना सकता है, लेकिन फिर वह लोमड़ी को काटकर आपकी पसंद की photo पर नहीं रख सकता। यह walkthrough एक workflow बनाता है जो दोनों करता है: यह SDXL से एक सादे सफ़ेद background पर एक subject जनरेट करता है, फिर सफ़ेद को हटाने और subject को एक background इमेज पर composite करने के लिए **Image Compositor** node इस्तेमाल करता है। अंत में, यह workflow को एक सरल form देता है।
+
+आपको Model Manager से इंस्टॉल किया गया एक SDXL model और एक SDXL VAE, जैसे *sdxl-vae-fp16-fix* starter model, और Gallery में एक background इमेज चाहिए।
+
+### 1. SDXL text-to-image workflow से शुरू करें
+
+<Steps>
+
+1. Workflow layout के लिए **Alt+4** दबाएँ।
+
+2. Editor के सबसे ऊपर workflow के नाम पर क्लिक करें और **Workflows** library खोलने के लिए **Workflow library…** चुनें, **Templates** पर जाएँ, और **Text to Image - SDXL** खोलें। इसकी एक copy आपके project में जुड़ जाती है और active workflow बन जाती है।
+
+3. **Main Model - SDXL** node में, **Model** में अपना SDXL model चुनें, और **VAE Model** node में एक SDXL VAE चुनें।
+
+4. **Positive Prompt** node में, एक सादे background पर subject का वर्णन करें, उदाहरण के लिए *a red fox sitting, full body, on a plain white background*। एक सादा, समान रूप से रोशन background ही Compositor को subject को साफ़-सुथरे ढंग से काटने देता है।
+
+</Steps>
+
+इस workflow में पहले से SDXL text-to-image chain है: model loader, positive और negative prompts, random seed और noise, **Denoise - SD1.5, SDXL**, और **Latents to Image - SD1.5, SDXL**, जो result को एक इमेज में बदलता है।
+
+### 2. Image Compositor जोड़ें
+
+<Steps>
+
+1. **Space** दबाएँ और *compositor* type करें, फिर इसे जोड़ने के लिए **Image Compositor** पर क्लिक करें। इसे **Latents to Image** के दाईं ओर drag करें।
+
+2. **Latents to Image** के **Image** output को **Image Compositor** के **Image Subject** input से जोड़ें।
+
+3. **Image Background** में, **Choose image** पर क्लिक करें और Gallery से एक background चुनें, Gallery से एक इमेज उस पर drag करें, या एक फ़ाइल **Upload** करें।
+
+4. **Image Compositor** के सबसे नीचे **Save to Gallery** check करें, ताकि तैयार composite सेव हो। **Latents to Image** पर इसे uncheck करें, जब तक आप सादा subject भी नहीं रखना चाहते।
+
+</Steps>
+
+<Image src={compositorNodes} alt="Latents to Image node, Image Compositor node से जुड़ा हुआ, जिसका Image Background एक पहाड़ी landscape है। Latents to Image पर Save to Gallery unchecked है और Image Compositor पर checked है।" width={560} />
+
+### 3. इसे चलाएँ
+
+**Invoke** दबाएँ। चलते समय nodes बारी-बारी से चमकते हैं, और composited इमेज Gallery में दिखती है। एक नए variation के लिए फिर से Invoke दबाएँ: workflow का **Random Seed** node हर बार एक नया seed चुनता है।
+
+Default सेटिंग्स पहली कोशिश में शायद ही कभी साफ़ cut-out देती हैं। SDXL models आमतौर पर subject के नीचे एक हल्की छाया जोड़ते हैं, negative prompt में *shadow* होने पर भी। Compositor का default flood fill, जो subject इमेज के कोनों से अंदर की ओर फैलता है, वहाँ रुक जाता है जहाँ सफ़ेद, छाया के हल्के grey में बदलता है, इसलिए छाया और कभी-कभी एक फीका halo background पर चिपक जाते हैं। इन्हें साफ़ करने के लिए, नीचे दिए उदाहरण की तरह **Chroma Key** को `white` पर सेट करें और **Threshold** को लगभग 80 तक बढ़ाएँ, और इसे फिर से चलाएँ। तब हर लगभग-सफ़ेद pixel transparent हो जाता है, हल्की छाया समेत।
+
+:::caution[Subject के हल्के हिस्सों पर ध्यान दें]
+Chroma key subject के *अंदर* के लगभग-सफ़ेद क्षेत्रों को भी हटा देता है, जैसे लोमड़ी की सफ़ेद छाती या उसकी आँखों की चमक। अगर छेद दिखते हैं, तो **Threshold** को तब तक कम करें जब तक वे बंद न हो जाएँ, थोड़ी छाया स्वीकार करते हुए, या बिना सफ़ेद हिस्सों वाले subject का वर्णन करें।
+:::
+
+<Image src={compositorResult} alt="एक run के बाद: Latents to Image node का latest output सादे सफ़ेद background पर लोमड़ी दिखाता है, और Current Image node पहाड़ी landscape पर composite की गई लोमड़ी दिखाता है। Image Compositor, Chroma Key white और Threshold 80 इस्तेमाल करता है।" width={420} />
+
+संक्षेप में, **Image Compositor** की सेटिंग्स ये हैं:
+
+* **Threshold** (default 50) तय करता है कि subject का हिस्सा माने जाने के लिए किसी pixel को background color से कितना अलग होना चाहिए। अगर subject के चारों ओर सफ़ेद halo या छाया बची रहती है तो इसे बढ़ाएँ; अगर subject के हिस्से गायब हो जाते हैं तो इसे कम करें।
+* **Chroma Key** कोनों से flood-fill करने के बजाय हर जगह से एक खास color हटाता है। `white` या `#00ff00` जैसा कोई color दर्ज करें। यह हल्की छायाओं और subject के खाली हिस्सों से दिखने वाले background को भी हटाता है। Flood fill इस्तेमाल करने के लिए इसे खाली छोड़ दें।
+* **Fill Y** (default रूप से चालू) subject को background की height तक scale करता है; **Fill X** उसे width तक scale करता है। इनमें से कम से कम एक को चालू रखें, जब तक दोनों इमेज बिल्कुल एक ही size की न हों। दोनों चालू होने पर, subject background के आकार में खिंच जाता है।
+* **X Offset** और **Y Offset** subject को pixels में खिसकाते हैं। Positive values उसे दाईं ओर और **ऊपर** ले जाती हैं। किसी किनारे से आगे खिसकाया गया subject विपरीत तरफ़ फिर से दिखता है।
+
+### 4. Workflow के लिए एक form बनाएँ
+
+एक दर्जन nodes वाला workflow रोज़ाना इस्तेमाल के लिए सबसे सुविधाजनक चीज़ नहीं है। बाईं ओर Workflow पैनल में **form** उन सेटिंग्स को, जिन्हें आप वास्तव में बदलते हैं, Generate पैनल की तरह एक सरल पैनल में इकट्ठा करता है।
+
+Form में कोई सेटिंग जोड़ने के लिए, node में उसकी row पर pointer ले जाएँ (या keyboard focus उसमें ले जाएँ) और row के दाएँ छोर पर **+** बटन (**Add to form**) पर क्लिक करें। सिर्फ़ अपने control वाली सेटिंग्स ही form में जा सकती हैं; जुड़े हुए inputs नहीं।
+
+<Steps>
+
+1. SDXL workflow पहले से अपने **Positive Prompt**, **Negative Prompt**, **Model**, VAE और board सेटिंग्स को form में रखता है।
+
+2. **Image Compositor** में, **Image Background**, **Threshold**, **X Offset** और **Y Offset** को form में जोड़ें। उनके नाम एक link mark के साथ नीले हो जाते हैं, और सेटिंग्स form के अंत में दिखती हैं।
+
+3. Workflow पैनल में, **Edit** पर क्लिक करें, फिर **Form** पर। हर सेटिंग एक card है:
+   * उसका क्रम बदलने के लिए card के title bar को drag करें।
+   * उसे ज़्यादा स्पष्ट नाम देने के लिए **Field label** में type करें, जैसे Image Background के लिए *Background*।
+   * जिन सेटिंग्स की आपको ज़रूरत नहीं है, जैसे VAE और board, उन्हें हटाने के लिए **✕** (**Remove from form**) पर क्लिक करें।
+   * **Add form element** सेटिंग्स को समूहित करने के लिए एक **Heading**, **Text**, एक **Divider**, या एक row या column container जोड़ता है।
+
+4. Form इस्तेमाल करने के लिए **View** पर क्लिक करें।
+
+</Steps>
+
+<Image src={formEdit} alt="Edit mode में Workflow पैनल, जिसमें Form टैब form में जोड़ी गई सेटिंग्स को cards के रूप में सूचीबद्ध करता है और नीचे Node Inspector है।" width={380} />
+
+**View** में, form किसी भी जनरेशन पैनल की तरह काम करता है: prompt या background बदलें और **Invoke** दबाएँ। Form workflow का हिस्सा है, इसलिए यह उसके साथ सेव होता है, उसके साथ export होता है, और आपका workflow खोलने वाले हर व्यक्ति को दिखता है।
+
+<Image src={formView} alt="View mode में तैयार form: Positive Prompt, Negative Prompt, Model, पहाड़ी landscape वाला Image Background, Threshold, X Offset और Y Offset।" width={380} />
+
+### 5. इसे save और share करें
+
+Workflow को एक नाम और description देने के लिए Workflow पैनल के Edit mode में **Details** इस्तेमाल करें, फिर इसे दूसरे projects के लिए अपनी library में रखने के लिए editor के header में **Save to library…** पर क्लिक करें। इसे share करने के लिए, **⋯** मेनू से **Export** → **Export JSON** चुनें।
+
+## और जानें
+
+* [Workflow Editor Reference](/users-guide/workflows/editor-reference/) — nodes, connections, library, आम node patterns और shortcuts विस्तार से।
+* [Loop Nodes](/users-guide/workflows/loop-nodes/) — prompts, इमेज या values की सूचियों पर steps दोहराएँ।
+* [Face Tools Nodes](/users-guide/workflows/face-tools/) — workflow में चेहरे ढूँढें, mask करें और एडिट करें।
+* [Community Nodes](/users-guide/workflows/community-nodes/) और [Custom Node Manager](/users-guide/workflows/custom-node-manager/) — community द्वारा लिखे गए nodes जोड़ें।
+* [Migrating from ComfyUI](/users-guide/workflows/comfyui-migration/) — जाने-पहचाने ComfyUI nodes InvokeAI के nodes से कैसे मेल खाते हैं।

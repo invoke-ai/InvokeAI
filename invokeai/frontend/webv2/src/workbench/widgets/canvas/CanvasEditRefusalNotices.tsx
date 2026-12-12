@@ -3,6 +3,7 @@ import type {
   CanvasLayerEditRefusal,
   CanvasNoTargetRefusal,
   CanvasNodeContract,
+  CanvasStagedResultRefusal,
 } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 
@@ -25,7 +26,10 @@ import {
 import { createEmptyPaintLayer } from '@workbench/widgets/layers/layerOps';
 import { useTranslation } from 'react-i18next';
 
-const NO_TARGET_KEYS: Record<CanvasNoTargetRefusal['status'], { message: string; title: string }> = {
+const LAYERLESS_KEYS: Record<
+  (CanvasNoTargetRefusal | CanvasStagedResultRefusal)['status'],
+  { message: string; title: string }
+> = {
   'cutout-no-target': {
     message: 'widgets.canvas.editRefusal.noCutoutTargetMessage',
     title: 'widgets.canvas.editRefusal.noCutoutTarget',
@@ -37,6 +41,10 @@ const NO_TARGET_KEYS: Record<CanvasNoTargetRefusal['status'], { message: string;
   'selection-erase-no-target': {
     message: 'widgets.canvas.editRefusal.noSelectionEraseTargetMessage',
     title: 'widgets.canvas.editRefusal.noSelectionEraseTarget',
+  },
+  'staged-result': {
+    message: 'widgets.canvas.editRefusal.stagedResultMessage',
+    title: 'widgets.canvas.editRefusal.stagedResult',
   },
 };
 
@@ -105,7 +113,7 @@ export const CanvasEditRefusalNotices = ({
       }
       const signal = AbortSignal.any([captureAccountScope().signal, mounted.signal]);
       if (!('layerId' in refusal)) {
-        const keys = NO_TARGET_KEYS[refusal.status];
+        const keys = LAYERLESS_KEYS[refusal.status];
         createActionToast({
           actions: [],
           description: t(keys.message),

@@ -1,8 +1,17 @@
 ---
+import { locales } from '../../config/locales.mjs';
 import settingsData from '../../generated/settings.json';
+import { pageLang } from './memory/page-lang.mjs';
 import { formatSettingType, formatSettingValue, settingAnchorId } from './settings-reference.mjs';
 
 const { t } = Astro.locals;
+const lang = pageLang(Astro.locals);
+const locale = Object.entries(locales).find(([, { lang: localeLang }]) => localeLang === lang)?.[0];
+const translationsByFile = import.meta.glob<{
+  categories: Record<string, string>;
+  descriptions: Record<string, string>;
+}>('../../content/settings-reference/*.json', { eager: true, import: 'default' });
+const translation = translationsByFile[`../../content/settings-reference/${locale}.json`];
 const groupedSettings = Object.entries(
   settingsData.settings.reduce((groups, setting) => {
     const category = setting.category || 'OTHER';
@@ -26,7 +35,7 @@ const formatCategoryName = (category) => {
 {groupedSettings.map(([category, settings]) => (
   <details class="settings-accordion">
     <summary>
-      <span class="settings-accordion-title">{formatCategoryName(category)}</span>
+      <span class="settings-accordion-title">{translation?.categories[category] ?? formatCategoryName(category)}</span>
       <span class="settings-accordion-count">{settings.length}</span>
     </summary>
     <dl class="settings-ref-list">
@@ -51,7 +60,7 @@ const formatCategoryName = (category) => {
           </dd>
           <!-- Description -->
           <dd class="settings-ref-desc-row">
-            {setting.description}
+            {translation?.descriptions[setting.name] ?? setting.description}
             {setting.literal_values.length > 0 && (
               <span class="settings-ref-values">
                 {t('settingsReference.allowedValues')} {setting.literal_values.map((v) => <code>{formatSettingValue(v)}</code>).reduce((prev, curr) => [prev, ' ', curr])}
