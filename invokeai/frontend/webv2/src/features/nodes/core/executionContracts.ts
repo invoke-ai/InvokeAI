@@ -3,6 +3,9 @@ export interface NodeInvocationStartedEvent {
 }
 
 export interface NodeInvocationCompleteEvent {
+  item_id?: number;
+  timestamp?: number;
+  invocation?: { id: string; is_intermediate?: boolean };
   invocation_source_id: string;
   result: unknown;
 }
