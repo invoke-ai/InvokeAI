@@ -1093,10 +1093,11 @@ const PositivePromptHistoryButton = ({
               <Stack gap="0" maxH="18rem">
                 <PopoverListHeader>
                   <PopoverListSearch>
-                    <HStack justify="space-between">
+                    <HStack gap="1">
                       <Input
                         aria-label={t('widgets.generate.searchPromptHistory')}
                         disabled={promptHistory.length === 0}
+                        flex="1"
                         placeholder={t('widgets.generate.searchPromptHistory')}
                         value={searchTerm}
                         onChange={onChangeSearchTerm}
