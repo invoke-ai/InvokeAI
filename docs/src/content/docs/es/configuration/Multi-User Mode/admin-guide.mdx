@@ -157,23 +157,26 @@ Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entor
 | Comando | Qué hace | Ejemplo |
 | --- | --- | --- |
 | `invoke-useradd` | Añade un usuario. `--admin` lo convierte en administrador; si además se usa `--transfer-single-user-work`, el nuevo administrador también recibe el [trabajo del modo de un solo usuario](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
-| `invoke-usermod` | Cambia el nombre visible, la contraseña o el rol (`--admin`, `--no-admin`). Por sí solo, `--transfer-single-user-work` da a un administrador el trabajo del modo de un solo usuario, y `--return-to-single-user` [devuelve el trabajo de una cuenta](#return-work-to-single-user-mode) a ese modo | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
+| `invoke-usermod` | Cambia el nombre visible, la contraseña o el rol (`--admin`, `--no-admin`). Por sí solo, `--transfer-single-user-work` da a un administrador el trabajo del modo de un solo usuario, y `--return-to-single-user` [devuelve el trabajo de una cuenta](#return-work-to-single-user-mode) a ese modo | `invoke-usermod` |
 | `invoke-userdel` | Elimina un usuario. Pide confirmación a menos que pases `--force` | `invoke-userdel --email ana@example.com` |
 | `invoke-userlist` | Enumera todas las cuentas. `--json` imprime JSON | `invoke-userlist` |
 
-- **Preguntas.** `invoke-useradd` pregunta todo a menos que pases `--email` o `--password`, y entonces necesita ambos. `invoke-usermod` e `invoke-userdel` preguntan todo a menos que pases `--email`; sin él, otras opciones como `--name` se ignoran. `invoke-userlist` nunca pregunta.
+- **Preguntas.** `invoke-useradd` pregunta todo a menos que pases `--email` o `--password`, y entonces necesita ambos. `invoke-useradd --admin` a secas pregunta el resto y crea un administrador. `invoke-usermod` e `invoke-userdel` preguntan todo a menos que pases `--email`; sin él, otras opciones como `--name` se ignoran. `--root` y `--config` no desactivan las preguntas. `invoke-userlist` nunca pregunta.
 - Las contraseñas establecidas aquí siempre deben tener al menos 8 caracteres con una mayúscula, una minúscula y un dígito, diga lo que diga `strict_password_checking`.
 - Los comandos no pueden cambiar un correo electrónico ni desactivar una cuenta. Usa la interfaz web para desactivarla.
 - Si `invoke-useradd --transfer-single-user-work` no puede transferir el trabajo, por ejemplo mientras se ejecuta un trabajo del modo de un solo usuario, crea igualmente la cuenta, lo indica y termina con un error. Transfiere el trabajo más tarde con `invoke-usermod --transfer-single-user-work` o desde la página **Users**.
 - `invoke-useradd` en modo interactivo pregunta si un nuevo administrador debe recibir el trabajo del modo de un solo usuario.
-- Todos los comandos aceptan `--root <path>`. Sin él, la raíz es `$INVOKEAI_ROOT`, después la carpeta superior del entorno virtual activo y después `~/invokeai`.
+- Todos los comandos aceptan `--root <path>` y `--config <file>`, como `invokeai-web`. Sin `--root`, la raíz es `$INVOKEAI_ROOT`, después la carpeta superior del entorno virtual activo y después `~/invokeai`. Sin `--config` se usa el `invokeai.yaml` de la raíz.
+- Un comando solo cambia la base de datos que abre. Elige la que usa tu servidor: el mismo `--root` y `--config`, y la misma variable de entorno `INVOKEAI_DB_URL` o `INVOKEAI_DB_DIR` si has definido una para el servidor. En modo multiusuario, el servidor imprime al iniciarse el correo de la cuenta de administrador, su raíz y su base de datos, y su archivo de configuración cuando no es el `invokeai.yaml` de la raíz. Cada comando registra la base de datos que abre (`Initializing database at …` o `Connecting to database …`, sin credenciales), para que puedas compararlas.
+- **Docker.** Ejecuta los comandos dentro del contenedor, por ejemplo `docker exec -it <container> invoke-usermod --root <root>`, donde `<container>` es el nombre que muestra `docker ps` y `<root>` la raíz que imprime el servidor. Con el archivo Compose proporcionado, `docker compose exec invokeai-cuda invoke-usermod` hace lo mismo (el servicio es `invokeai-cuda`, `invokeai-cpu` o `invokeai-rocm`).
+- `invoke-usermod --password-stdin` lee la nueva contraseña de la entrada estándar, una línea, como UTF-8. Requiere `--email`, excluye `--password` y mantiene la contraseña fuera de la lista de procesos y del historial del shell. Si la escribes en un terminal, no se muestra. Windows PowerShell 5.1 envía ASCII a los programas mientras `$OutputEncoding` no esté configurado como UTF-8, así que allí usa `invoke-usermod` interactivo.
 
 <details>
 <summary>Salida de `--help`</summary>
 
 ```text
-usage: invoke-useradd [-h] [--root ROOT] [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
-                      [--transfer-single-user-work]
+usage: invoke-useradd [-h] [--root ROOT] [--config CONFIG_FILE] [--email EMAIL] [--password PASSWORD]
+                      [--name NAME] [--admin] [--transfer-single-user-work]
 
 Add a user to the InvokeAI database
 
@@ -182,22 +185,26 @@ options:
   --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
                         the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
                         directory, or $HOME/invokeai.
+  --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
+                        path is relative to the root). Use the one the server runs with, so the database
+                        matches. If omitted, the root's invokeai.yaml is used.
   --email EMAIL, -e EMAIL
                         User email address
   --password PASSWORD, -p PASSWORD
-                        User password
+                        User password (visible in the process list and shell history; prefer interactive
+                        mode)
   --name NAME, -n NAME  User display name (optional)
   --admin, -a           Make user an administrator
   --transfer-single-user-work
                         With --admin: also give the new administrator the work made in single-user mode
 
-If no arguments are provided, the script will run in interactive mode.
+Without --email, the script runs in interactive mode.
 ```
 
 ```text
-usage: invoke-usermod [-h] [--root ROOT] [--email EMAIL] [--name NAME] [--password PASSWORD]
-                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user]
-                      [--force]
+usage: invoke-usermod [-h] [--root ROOT] [--config CONFIG_FILE] [--email EMAIL] [--name NAME]
+                      [--password PASSWORD | --password-stdin] [--admin | --no-admin]
+                      [--transfer-single-user-work | --return-to-single-user] [--force]
 
 Modify a user in the InvokeAI database
 
@@ -206,11 +213,17 @@ options:
   --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
                         the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
                         directory, or $HOME/invokeai.
+  --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
+                        path is relative to the root). Use the one the server runs with, so the database
+                        matches. If omitted, the root's invokeai.yaml is used.
   --email EMAIL, -e EMAIL
                         User email address
   --name NAME, -n NAME  New display name
   --password PASSWORD, -p PASSWORD
-                        New password
+                        New password (visible in the process list and shell history; prefer --password-stdin
+                        or interactive mode)
+  --password-stdin      Read the new password from standard input (keeps it out of the process list and shell
+                        history)
   --admin, -a           Grant administrator privileges
   --no-admin            Remove administrator privileges
   --transfer-single-user-work
@@ -220,11 +233,11 @@ options:
                         Move this account's work to single-user mode; run it before setting multiuser: false
   --force, -f           With --return-to-single-user: do not ask first
 
-If no arguments are provided, the script will run in interactive mode.
+Without --email, the script runs in interactive mode.
 ```
 
 ```text
-usage: invoke-userdel [-h] [--root ROOT] [--email EMAIL] [--force]
+usage: invoke-userdel [-h] [--root ROOT] [--config CONFIG_FILE] [--email EMAIL] [--force]
 
 Delete a user from the InvokeAI database
 
@@ -233,15 +246,18 @@ options:
   --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
                         the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
                         directory, or $HOME/invokeai.
+  --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
+                        path is relative to the root). Use the one the server runs with, so the database
+                        matches. If omitted, the root's invokeai.yaml is used.
   --email EMAIL, -e EMAIL
                         User email address
   --force, -f           Delete without confirmation prompt
 
-If no arguments are provided, the script will run in interactive mode.
+Without --email, the script runs in interactive mode.
 ```
 
 ```text
-usage: invoke-userlist [-h] [--root ROOT] [--json]
+usage: invoke-userlist [-h] [--root ROOT] [--config CONFIG_FILE] [--json]
 
 List users from the InvokeAI database
 
@@ -250,6 +266,9 @@ options:
   --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
                         the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
                         directory, or $HOME/invokeai.
+  --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
+                        path is relative to the root). Use the one the server runs with, so the database
+                        matches. If omitted, the root's invokeai.yaml is used.
   --json                Output users in JSON format instead of table
 
 Examples:
@@ -449,9 +468,9 @@ Para restaurar una **copia de seguridad manual**, detén InvokeAI y mantén dete
 
 | Síntoma | Solución |
 | --- | --- |
-| "Incorrect email or password" | El servidor imprime al iniciarse el correo de la cuenta de administrador. Comprueba las demás direcciones con `invoke-userlist` y después restablece la contraseña desde **Users** o con `invoke-usermod --email <email> --password <new>`. |
+| "Incorrect email or password" | El servidor imprime al iniciarse el correo de la cuenta de administrador. Comprueba las demás direcciones con `invoke-userlist` y después restablece la contraseña desde **Users**, o ejecuta `invoke-usermod` (con el `--root` y el `--config` del servidor) y responde a sus preguntas. |
 | "User account is disabled" | Vuelve a activar el interruptor **Active** del usuario en **Users**. |
-| Se ha perdido la contraseña del único administrador | El servidor imprime al iniciarse el correo de la cuenta de administrador. Usa **Reset password** en el launcher de Invoke mientras Invoke está detenido, o restablece la contraseña con `invoke-usermod --email <admin-email> --password <new>`. El comando funciona con el servidor detenido o en ejecución. |
+| Se ha perdido la contraseña del único administrador | En modo multiusuario, el servidor imprime al iniciarse el correo de la cuenta de administrador, la raíz y la base de datos. Usa **Reset password** en el launcher de Invoke mientras Invoke está detenido, o ejecuta `invoke-usermod` en el entorno de Invoke: la raíz impresa como `--root` (y el archivo de configuración, si se imprime, como `--config`), con la misma variable `INVOKEAI_DB_URL` o `INVOKEAI_DB_DIR` si el servidor tiene una, y responde a sus preguntas. El comando funciona con el servidor detenido o en ejecución. |
 | "Cannot remove the last administrator" | Asciende antes a otra cuenta. |
 | "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` es propietaria del contenido incluido y de todo lo del modo de un solo usuario que aún no se haya transferido. Déjala como está. Para mover su trabajo a tu cuenta, consulta [Trabajo anterior del modo de un solo usuario](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** vuelve a aparecer | El servidor no encontró ningún administrador activo en su base de datos. Comprueba que usa la misma raíz y la misma base de datos que antes (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |

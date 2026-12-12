@@ -786,12 +786,14 @@ def ensure_prompt_files_dir(prompt_files_path: Path) -> None:
         logger.warning("Unable to initialize prompt files directory at %s", prompt_files_path, exc_info=True)
 
 
-def load_config_from_root(root: Path) -> InvokeAIAppConfig:
-    """The config of the install at `root`, from the environment and its `invokeai.yaml` as `get_config` reads them,
-    for the maintenance scripts. Unlike `get_config` it writes no example or default config file and copies no
-    legacy model configs; like it, it migrates an `invokeai.yaml` of an older schema."""
+def load_config_from_root(root: Path, config_file: Optional[Path] = None) -> InvokeAIAppConfig:
+    """The config of the install at `root`, from the environment and its `invokeai.yaml` (or `config_file`, as the
+    server's `--config`) as `get_config` reads them, for the maintenance scripts. Unlike `get_config` it writes no
+    example or default config file and copies no legacy model configs; like it, it migrates an `invokeai.yaml` of an
+    older schema."""
     config = InvokeAIAppConfig()
     config._root = root
+    config._config_file = config_file
     if config.config_file_path.exists():
         config.update_config(load_and_migrate_config(config.config_file_path), clobber=False)
     return config

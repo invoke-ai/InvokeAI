@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import logging
+import os
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -56,7 +57,7 @@ from invokeai.app.api.routers import (
     working_memory,
 )
 from invokeai.app.api.sockets import SocketIO
-from invokeai.app.services.config.config_default import InvokeAIAppConfig, get_config
+from invokeai.app.services.config.config_default import INIT_FILE, InvokeAIAppConfig, get_config
 from invokeai.app.services.shared.database.errors import TransientDatabaseError
 from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.util.custom_openapi import get_openapi_func
@@ -83,20 +84,46 @@ def _log_always(msg: str) -> None:
     logger.handle(record)
 
 
-def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) -> str | None:
-    """Tell whoever reads the console which account administers a multiuser instance and how to regain it."""
+_PASS_INSTALLATION = (
+    "passing the Root below as --root (and the Config file, if shown, as --config), and answer its prompts."
+)
+
+
+def _database_line(config: InvokeAIAppConfig) -> str:
+    """Which database the server opens, for an operator who must open the same one. Never the URL: it can hold a
+    password."""
+    variable, place = ("INVOKEAI_DB_URL", "external database") if config.db_url else ("INVOKEAI_DB_DIR", None)
+    place = place or str(config.db_path)
+    if any(name.upper() == variable and value for name, value in os.environ.items()):
+        place += f" (set by {variable}; set it the same way for the command)"
+    elif config.db_url:
+        place += " (db_url in the config file)"
+    return f"  Database: {place}"
+
+
+def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) -> list[str]:
+    """Tell whoever reads the console which account administers a multiuser instance, and which installation a
+    command that resets it must use. Values are listed, never built into a command: a shell would expand a `$` in
+    an email or path, and a password on a command line stays in the shell history."""
     if not config.multiuser:
-        return None
+        return []
     email = users.get_admin_email()
     if email is None:
-        return (
-            "No administrator account yet: open Invoke in a browser to create one, or run: "
-            f'invoke-useradd --root "{config.root_path}" --admin'
-        )
-    return (
-        f"Administrator account: {email}. Forgot its password? Use Reset password in the Invoke launcher while Invoke "
-        f'is stopped, or run: invoke-usermod --root "{config.root_path}" --email="{email}" --password="NEW_PASSWORD"'
-    )
+        lines = [
+            "No administrator account yet: open Invoke in a browser to create one, or run invoke-useradd --admin "
+            f"in Invoke's environment, {_PASS_INSTALLATION}"
+        ]
+    else:
+        lines = [
+            f"Administrator account: {email}",
+            "To reset its password: use Reset password in the Invoke launcher while Invoke is stopped, or run "
+            f"invoke-usermod in Invoke's environment, {_PASS_INSTALLATION}",
+        ]
+    lines.append(f"  Root: {config.root_path}")
+    if config.config_file_path != config.root_path / INIT_FILE:
+        lines.append(f"  Config file: {config.config_file_path}")
+    lines.append(_database_line(config))
+    return lines
 
 
 @asynccontextmanager
@@ -112,12 +139,12 @@ async def lifespan(app: FastAPI):
 
     # Only a hint: a failed lookup must not abort startup, which would skip the shutdown in the `finally` below.
     try:
-        admin_message = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
+        admin_lines = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
     except Exception as e:
         logger.warning(f"Could not look up the administrator account: {e}")
     else:
-        if admin_message:
-            _log_always(admin_message)
+        for line in admin_lines:
+            _log_always(line)
 
     # Re-derive open sockets' authorization from the database on a timer. This is what
     # catches user changes made by another process — the `invoke-usermod` / `invoke-userdel`

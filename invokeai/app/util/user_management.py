@@ -14,6 +14,7 @@ import getpass
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 _root_help = (
@@ -21,6 +22,13 @@ _root_help = (
     "the $INVOKEAI_ROOT environment variable, the active virtual environment's parent directory, "
     "or $HOME/invokeai."
 )
+_config_help = (
+    "Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative path is relative to the "
+    "root). Use the one the server runs with, so the database matches. If omitted, the root's invokeai.yaml is used."
+)
+
+# The configuration file the entry point was given with --config; `_cli_config` reads it.
+_config_file: Path | None = None
 
 # These commands write to the database from their own process, so they cannot raise the
 # in-process event that makes a running server re-authorize immediately. What the server
@@ -41,7 +49,28 @@ def _cli_config() -> Any:
     from invokeai.app.services.config import get_config
     from invokeai.app.services.config.config_default import load_config_from_root
 
-    return load_config_from_root(get_config().root_path)
+    return load_config_from_root(get_config().root_path, _config_file)
+
+
+def _add_install_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--root", "-r", help=_root_help)
+    parser.add_argument("--config", dest="config_file", help=_config_help)
+
+
+def _select_install(args: argparse.Namespace) -> None:
+    """Point the command at the installation the arguments name; the server's own `--root` and `--config`."""
+    global _config_file
+    if args.root:
+        os.environ["INVOKEAI_ROOT"] = args.root
+    _config_file = None
+    if args.config_file:
+        from invokeai.app.services.config import get_config
+
+        # The server would write a default file there; here a typo would quietly open another database.
+        _config_file = get_config().root_path / args.config_file
+        if not _config_file.is_file():
+            print(f"❌ Error: Configuration file {_config_file} does not exist")
+            sys.exit(1)
 
 
 def _prepare_deleted_user_fonts(config: Any, db: Any, user_id: str, logger: Any) -> tuple[Any | None, tuple[str, ...]]:
@@ -117,8 +146,8 @@ _TRANSFER_LATER = (
 )
 
 
-def _add_user_interactive() -> bool:
-    """Add a user interactively by prompting for details."""
+def _add_user_interactive(is_admin: bool = False) -> bool:
+    """Add a user interactively by prompting for details. `is_admin` skips asking whether it is an administrator."""
     from invokeai.app.services.auth.password_utils import validate_password_strength
     from invokeai.app.services.shared.database.startup import open_migrated_database
     from invokeai.app.services.users.users_common import UserCreateRequest
@@ -149,8 +178,8 @@ def _add_user_interactive() -> bool:
 
         break
 
-    is_admin_input = input("Make this user an administrator? (y/N): ").strip().lower()
-    is_admin = is_admin_input in ("y", "yes")
+    if not is_admin:
+        is_admin = input("Make this user an administrator? (y/N): ").strip().lower() in ("y", "yes")
     transfer_work = is_admin and input(
         "Transfer the work of single-user mode to this administrator? (y/N): "
     ).strip().lower() in ("y", "yes")
@@ -238,11 +267,15 @@ def useradd() -> None:
     """Entry point for ``invoke-useradd``."""
     parser = argparse.ArgumentParser(
         description="Add a user to the InvokeAI database",
-        epilog="If no arguments are provided, the script will run in interactive mode.",
+        epilog="Without --email, the script runs in interactive mode.",
     )
-    parser.add_argument("--root", "-r", help=_root_help)
+    _add_install_args(parser)
     parser.add_argument("--email", "-e", help="User email address")
-    parser.add_argument("--password", "-p", help="User password")
+    parser.add_argument(
+        "--password",
+        "-p",
+        help="User password (visible in the process list and shell history; prefer interactive mode)",
+    )
     parser.add_argument("--name", "-n", help="User display name (optional)")
     parser.add_argument("--admin", "-a", action="store_true", help="Make user an administrator")
     parser.add_argument(
@@ -255,8 +288,7 @@ def useradd() -> None:
     if args.transfer_single_user_work and not (args.admin and args.email):
         parser.error("--transfer-single-user-work requires --admin and --email")
 
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+    _select_install(args)
 
     if args.email or args.password:
         if not args.email or not args.password:
@@ -265,7 +297,7 @@ def useradd() -> None:
             sys.exit(1)
         success = _add_user_cli(args.email, args.password, args.name, args.admin, args.transfer_single_user_work)
     else:
-        success = _add_user_interactive()
+        success = _add_user_interactive(args.admin)
 
     sys.exit(0 if success else 1)
 
@@ -381,16 +413,15 @@ def userdel() -> None:
     """Entry point for ``invoke-userdel``."""
     parser = argparse.ArgumentParser(
         description="Delete a user from the InvokeAI database",
-        epilog="If no arguments are provided, the script will run in interactive mode.",
+        epilog="Without --email, the script runs in interactive mode.",
     )
-    parser.add_argument("--root", "-r", help=_root_help)
+    _add_install_args(parser)
     parser.add_argument("--email", "-e", help="User email address")
     parser.add_argument("--force", "-f", action="store_true", help="Delete without confirmation prompt")
 
     args = parser.parse_args()
 
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+    _select_install(args)
 
     if args.email:
         success = _delete_user_cli(args.email, args.force)
@@ -486,7 +517,7 @@ Examples:
   invoke-userlist --json
         """,
     )
-    parser.add_argument("--root", "-r", help=_root_help)
+    _add_install_args(parser)
     parser.add_argument(
         "--json",
         action="store_true",
@@ -495,8 +526,7 @@ Examples:
 
     args = parser.parse_args()
 
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+    _select_install(args)
 
     success = _list_users_json() if args.json else _list_users_table()
     sys.exit(0 if success else 1)
@@ -705,16 +735,34 @@ def _move_work_cli(email: str, to_single_user: bool, force: bool = False) -> boo
         return False
 
 
+def _read_password_from_stdin() -> str:
+    """One line from standard input, decoded as UTF-8 whatever the console's code page (a BOM is dropped); typed in a
+    terminal, it is not echoed."""
+    if sys.stdin.isatty():
+        return getpass.getpass("New password: ")
+    return sys.stdin.buffer.readline().decode("utf-8-sig").rstrip("\r\n")
+
+
 def usermod() -> None:
     """Entry point for ``invoke-usermod``."""
     parser = argparse.ArgumentParser(
         description="Modify a user in the InvokeAI database",
-        epilog="If no arguments are provided, the script will run in interactive mode.",
+        epilog="Without --email, the script runs in interactive mode.",
     )
-    parser.add_argument("--root", "-r", help=_root_help)
+    _add_install_args(parser)
     parser.add_argument("--email", "-e", help="User email address")
     parser.add_argument("--name", "-n", help="New display name")
-    parser.add_argument("--password", "-p", help="New password")
+    password_group = parser.add_mutually_exclusive_group()
+    password_group.add_argument(
+        "--password",
+        "-p",
+        help="New password (visible in the process list and shell history; prefer --password-stdin or interactive mode)",
+    )
+    password_group.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="Read the new password from standard input (keeps it out of the process list and shell history)",
+    )
 
     admin_group = parser.add_mutually_exclusive_group()
     admin_group.add_argument("--admin", "-a", action="store_true", help="Grant administrator privileges")
@@ -736,15 +784,30 @@ def usermod() -> None:
 
     args = parser.parse_args()
     moves_work = args.transfer_single_user_work or args.return_to_single_user
+    if args.password_stdin and not args.email:
+        parser.error("--password-stdin requires --email")
     if args.force and not args.return_to_single_user:
         parser.error("--force applies only to --return-to-single-user")
-    if moves_work and (not args.email or args.name or args.password or args.admin or args.no_admin):
+    if moves_work and (
+        not args.email or args.name or args.password or args.password_stdin or args.admin or args.no_admin
+    ):
         parser.error(
             "--transfer-single-user-work and --return-to-single-user need --email and no other change to the account"
         )
 
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+    _select_install(args)
+
+    password = args.password
+    if args.password_stdin:
+        try:
+            password = _read_password_from_stdin()
+        except UnicodeDecodeError:
+            # No exception text: it would contain a byte of the password.
+            print("❌ The password from standard input is not valid UTF-8.")
+            sys.exit(1)
+        if not password:
+            print("❌ Error: No password was given on standard input")
+            sys.exit(1)
 
     is_admin = None
     if args.admin:
@@ -755,7 +818,7 @@ def usermod() -> None:
     if moves_work:
         success = _move_work_cli(args.email, args.return_to_single_user, args.force)
     elif args.email:
-        success = _modify_user_cli(args.email, args.name, args.password, is_admin)
+        success = _modify_user_cli(args.email, args.name, password, is_admin)
     else:
         success = _modify_user_interactive()
 
