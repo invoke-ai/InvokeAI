@@ -110,6 +110,7 @@ export const useCanvasEngine = (): CanvasEngineHandle | null => {
         fonts,
         mutationPort: createCanvasProjectMutationPort(store, projectId),
         readSelectObjectAutoUpdate: () => getWorkbenchPreferences().selectObjectAutoUpdate,
+        readSelectObjectPromptModel: () => getWorkbenchPreferences().selectObjectPromptModel,
         toolMemory: {
           read: () => getWorkbenchPreferences().canvasToolMemory,
           subscribe: (listener) => subscribeWorkbenchPreferences(() => listener()),

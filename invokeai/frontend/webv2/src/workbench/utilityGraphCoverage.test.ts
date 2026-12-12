@@ -18,7 +18,7 @@ type Operations = Record<string, BackendGraphContract[]>;
 const SAM_MODELS = Object.keys({
   'segment-anything-2-large': true,
   'segment-anything-huge': true,
-} satisfies Record<SamModel, true>) as SamModel[];
+} satisfies Record<Extract<SamModel, string>, true>) as Extract<SamModel, string>[];
 const RESAMPLE_MODES = Object.keys({
   bicubic: true,
   bilinear: true,
@@ -43,20 +43,54 @@ const samGraphs = (): Operations => {
   } as const;
   const inputs = { prompt: { prompt: 'a cat', type: 'prompt' }, visual } as const;
 
-  return Object.fromEntries(
-    (['visual', 'prompt'] as const).map((mode) => [
-      `select-object:${mode}`,
-      SAM_MODELS.flatMap((model) =>
-        [false, true].flatMap((invert) =>
-          [false, true].map(
-            (applyPolygonRefinement) =>
-              buildSamGraph({ applyPolygonRefinement, imageName: 'source.png', input: inputs[mode], invert, model })
-                .graph
+  const birefnet = {
+    base: 'any',
+    hash: 'birefnet-hash',
+    key: 'birefnet',
+    name: 'BiRefNet',
+    type: 'birefnet',
+  } as const;
+
+  const sam3 = { base: 'any', hash: 'sam3-hash', key: 'sam3', name: 'SAM 3', type: 'sam3' } as const;
+
+  return {
+    // SAM 3 takes the text prompt directly: no Grounding DINO node, every instance kept.
+    'select-object:prompt-sam3': [false, true].flatMap((invert) =>
+      [false, true].map(
+        (applyPolygonRefinement) =>
+          buildSamGraph({
+            applyPolygonRefinement,
+            imageName: 'source.png',
+            input: inputs.prompt,
+            invert,
+            model: sam3,
+          }).graph
+      )
+    ),
+    'select-object:birefnet': [
+      buildSamGraph({
+        applyPolygonRefinement: false,
+        imageName: 'source.png',
+        input: { model: birefnet, type: 'automatic' },
+        invert: false,
+        model: SAM_MODELS[0],
+      }).graph,
+    ],
+    ...Object.fromEntries(
+      (['visual', 'prompt'] as const).map((mode) => [
+        `select-object:${mode}`,
+        SAM_MODELS.flatMap((model) =>
+          [false, true].flatMap((invert) =>
+            [false, true].map(
+              (applyPolygonRefinement) =>
+                buildSamGraph({ applyPolygonRefinement, imageName: 'source.png', input: inputs[mode], invert, model })
+                  .graph
+            )
           )
-        )
-      ),
-    ])
-  );
+        ),
+      ])
+    ),
+  };
 };
 
 /**
