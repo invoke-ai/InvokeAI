@@ -27,9 +27,29 @@ const paintLayer = (id: string, transform: Partial<CanvasLayerContract['transfor
   type: 'raster',
 });
 
-const makeDoc = (stacks: CanvasStackForests, selectedLayerId: string | null): CanvasDocumentContractV3 => ({
+const imageLayer = (
+  id: string,
+  size: number,
+  transform: Partial<CanvasLayerContract['transform']> = {}
+): CanvasLayerContract => ({
+  blendMode: 'normal',
+  id,
+  isEnabled: true,
+  isLocked: false,
+  name: id,
+  opacity: 1,
+  source: { image: { height: size, imageName: id, width: size }, type: 'image' },
+  transform: { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0, ...transform },
+  type: 'raster',
+});
+
+const makeDoc = (
+  stacks: CanvasStackForests,
+  selectedLayerId: string | null,
+  bbox: Rect = { height: 100, width: 100, x: 0, y: 0 }
+): CanvasDocumentContractV3 => ({
   background: 'transparent',
-  bbox: { height: 100, width: 100, x: 0, y: 0 },
+  bbox,
   height: 100,
   stacks,
   selectedLayerId,
@@ -52,6 +72,7 @@ const RECT: Rect = { height: 10, width: 10, x: 5, y: 5 };
 
 interface HarnessOptions {
   stacks?: CanvasStackForests;
+  bbox?: Rect;
   selectedLayerId?: string | null;
   maskRect?: Rect | null;
   cacheRect?: Rect;
@@ -63,7 +84,7 @@ const createHarness = (options: HarnessOptions = {}) => {
   const stacks = options.stacks ?? stacksFrom([paintLayer('a')]);
   const selectedLayerId =
     options.selectedLayerId === undefined ? (stacks.raster[0]?.id ?? null) : options.selectedLayerId;
-  const h = createLayerOperationHarness(makeDoc(stacks, selectedLayerId), options);
+  const h = createLayerOperationHarness(makeDoc(stacks, selectedLayerId, options.bbox), options);
   const maskRect = options.maskRect === undefined ? { height: 30, width: 30, x: 20, y: 20 } : options.maskRect;
   const mask: PlacedSurface | null = maskRect
     ? { rect: maskRect, surface: h.backend.createSurface(maskRect.width, maskRect.height) }
@@ -202,16 +223,30 @@ describe('NewRasterLayerController: insert', () => {
 });
 
 describe('NewRasterLayerController: pasteImage', () => {
-  it('centres the pasted pixels on the given point', () => {
-    const h = createHarness();
-    h.controller.pasteImage(imageData(20, 10), 'Pasted', 'Paste', { x: 50, y: 50 });
-    expect(createdRaster(h.document(), 'new-1').source).toMatchObject({ offset: { x: 40, y: 45 } });
+  // Content spans (18, 12) to (50, 50).
+  const content = () =>
+    stacksFrom([imageLayer('a', 20, { x: 30, y: 12 }), imageLayer('b', 10, { scaleX: 2, x: 18, y: 40 })]);
+  const bbox: Rect = { height: 100, width: 100, x: 30, y: 50 };
+
+  it('aligns pixels the size of the raster content to it', () => {
+    const h = createHarness({ bbox, stacks: content() });
+    h.controller.pasteImage(imageData(32, 38), 'Pasted', 'Paste');
+    expect(createdRaster(h.document(), 'new-1').source).toMatchObject({ offset: { x: 18, y: 12 } });
   });
 
-  it('places at the origin with no centre given', () => {
-    const h = createHarness();
+  it.each([
+    ['only the width matches the raster content', 32, 10, { x: 64, y: 95 }],
+    ['only the height matches the raster content', 20, 38, { x: 70, y: 81 }],
+  ])('centres on the bbox when %s', (_case, width, height, offset) => {
+    const h = createHarness({ bbox, stacks: content() });
+    h.controller.pasteImage(imageData(width, height), 'Pasted', 'Paste');
+    expect(createdRaster(h.document(), 'new-1').source).toMatchObject({ offset });
+  });
+
+  it('centres on the bbox when no raster layer has content', () => {
+    const h = createHarness({ bbox });
     h.controller.pasteImage(imageData(20, 10), 'Pasted', 'Paste');
-    expect(createdRaster(h.document(), 'new-1').source).toMatchObject({ offset: { x: 0, y: 0 } });
+    expect(createdRaster(h.document(), 'new-1').source).toMatchObject({ offset: { x: 70, y: 95 } });
   });
 
   it('refuses zero-sized pixels', () => {
