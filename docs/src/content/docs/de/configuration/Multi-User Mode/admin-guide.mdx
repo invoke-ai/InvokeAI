@@ -159,7 +159,7 @@ Vier Befehle verwalten Konten über ein Terminal. Führen Sie sie in der InvokeA
 | `invoke-useradd` | Fügt einen Benutzer hinzu. `--admin` macht ihn zum Administrator; zusammen mit `--transfer-single-user-work` erhält der neue Administrator auch die [Arbeit des Einzelbenutzermodus](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
 | `invoke-usermod` | Ändert Anzeigenamen, Passwort oder Rolle (`--admin`, `--no-admin`). Für sich allein gibt `--transfer-single-user-work` einem Administrator die Arbeit des Einzelbenutzermodus, und `--return-to-single-user` [gibt die Arbeit eines Kontos](#return-work-to-single-user-mode) an ihn zurück | `invoke-usermod` |
 | `invoke-userdel` | Löscht einen Benutzer. Fragt nach einer Bestätigung, sofern Sie nicht `--force` übergeben | `invoke-userdel --email ana@example.com` |
-| `invoke-userlist` | Listet alle Konten auf. `--json` gibt JSON aus | `invoke-userlist` |
+| `invoke-userlist` | Listet alle Konten auf. `--json` gibt JSON aus. `--installation` zeigt stattdessen Root, Konfigurationsdatei und Datenbank, auf die die Befehle wirken (`--json` gibt sie als ein Objekt aus, `database_set_by` nennt die Variable `INVOKEAI_DB_URL` oder `INVOKEAI_DB_DIR`, die die Datenbank festlegt, sonst `null`); sie öffnet die Datenbank nie und gibt keine Datenbank-URL aus | `invoke-userlist` |
 
 - **Abfragen.** `invoke-useradd` fragt alles ab, sofern Sie nicht `--email` oder `--password` übergeben, und benötigt dann beides. `invoke-useradd --admin` allein fragt den Rest ab und legt einen Administrator an. `invoke-usermod` und `invoke-userdel` fragen alles ab, sofern Sie nicht `--email` übergeben; ohne diese Option werden andere Optionen wie `--name` ignoriert. `--root` und `--config` schalten die Abfragen nicht ab. `invoke-userlist` fragt nie etwas ab.
 - Hier gesetzte Passwörter müssen immer mindestens 8 Zeichen mit einem Großbuchstaben, einem Kleinbuchstaben und einer Ziffer haben, unabhängig davon, was `strict_password_checking` angibt.
@@ -257,7 +257,7 @@ Without --email, the script runs in interactive mode.
 ```
 
 ```text
-usage: invoke-userlist [-h] [--root ROOT] [--config CONFIG_FILE] [--json]
+usage: invoke-userlist [-h] [--root ROOT] [--config CONFIG_FILE] [--json] [--installation]
 
 List users from the InvokeAI database
 
@@ -270,10 +270,13 @@ options:
                         path is relative to the root). Use the one the server runs with, so the database
                         matches. If omitted, the root's invokeai.yaml is used.
   --json                Output users in JSON format instead of table
+  --installation        Show the installation the user commands act on (root, config file, database) instead
+                        of the users; never opens the database
 
 Examples:
   invoke-userlist
   invoke-userlist --json
+  invoke-userlist --installation --json
 ```
 
 </details>

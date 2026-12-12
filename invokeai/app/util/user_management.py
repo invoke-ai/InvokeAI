@@ -5,13 +5,14 @@ called from the command line after installing the package:
 
     invoke-useradd   -- add a user
     invoke-userdel   -- delete a user
-    invoke-userlist  -- list users
+    invoke-userlist  -- list users, or with --installation show the installation the commands act on
     invoke-usermod   -- modify a user
 """
 
 import argparse
 import getpass
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -45,16 +46,43 @@ _LIVE_SERVER_NOTE = (
 )
 
 
+def _config_failure(error: BaseException, source: Path | None) -> str:
+    """What to tell the user about a configuration that cannot be read. It names the source and the settings at
+    fault, never a value: a validation or YAML error quotes the rejected text, and `db_url` can hold a password.
+    `source` is the configuration file, or None for the environment."""
+    import yaml
+    from pydantic import ValidationError
+
+    where = str(source) if source is not None else "INVOKEAI_ environment variables"
+    for candidate in (error, error.__cause__):
+        if isinstance(candidate, ValidationError):
+            names = sorted({".".join(str(part) for part in e["loc"]) for e in candidate.errors(include_input=False)})
+            return f"{where} has invalid settings: {', '.join(names)}"
+        if isinstance(candidate, yaml.YAMLError):
+            mark = getattr(candidate, "problem_mark", None)
+            line = f" at line {mark.line + 1}" if mark is not None else ""
+            return f"Configuration file {where} is not valid YAML{line}"
+    if isinstance(error, FileNotFoundError):
+        return f"Configuration file {where} does not exist"
+    if isinstance(error, OSError) and error.strerror:
+        return f"Cannot read {where}: {error.strerror}"
+    return f"{where} is not a valid InvokeAI configuration ({type(error).__name__})"
+
+
 def _cli_config() -> Any:
     """The install's config, from the environment and its `invokeai.yaml` as the app reads them: where its database
     is (`db_dir`, `db_url`), and its other paths."""
     from invokeai.app.services.config import get_config
-    from invokeai.app.services.config.config_default import load_config_from_root
+    from invokeai.app.services.config.config_default import INIT_FILE, load_config_from_root
 
     try:
-        return load_config_from_root(get_config().root_path, _config_file)
-    except FileNotFoundError as e:
-        _fail(str(e))
+        root = get_config().root_path
+    except Exception as e:
+        _fail(_config_failure(e, None))
+    try:
+        return load_config_from_root(root, _config_file)
+    except Exception as e:
+        _fail(_config_failure(e, _config_file or root / INIT_FILE))
 
 
 def _add_install_args(parser: argparse.ArgumentParser) -> None:
@@ -81,12 +109,18 @@ def _select_install(args: argparse.Namespace, json_errors: bool = False) -> None
         if not args.root:
             _fail("--root is empty")
         os.environ["INVOKEAI_ROOT"] = args.root
-    if args.config_file is not None:
-        from invokeai.app.services.config import get_config
+    from invokeai.app.services.config import get_config
 
+    # Read once, guarded, before anything imports a module that reads it unguarded (a logger built at import time):
+    # a rejected INVOKEAI_ value must not reach the output as a traceback. It is cached, so later calls reuse it.
+    try:
+        root = get_config().root_path
+    except Exception as e:
+        _fail(_config_failure(e, None))
+    if args.config_file is not None:
         if not args.config_file:
             _fail("--config is empty")
-        _config_file = get_config().root_path / args.config_file
+        _config_file = root / args.config_file
         if not _config_file.is_file():
             _fail(f"Configuration file {_config_file} does not exist")
 
@@ -492,16 +526,42 @@ def _list_users_table() -> bool:
         return False
 
 
+# The JSON output is the command's whole stdout and its errors one JSON object on stderr: nothing may log beside them.
+_silent_logger = logging.getLogger("invokeai.user_management.silent")
+_silent_logger.addHandler(logging.NullHandler())
+_silent_logger.propagate = False
+
+
+def _show_installation(as_json: bool) -> bool:
+    """Print the installation the user commands act on, without opening its database."""
+    from invokeai.app.services.shared.database.startup import database_environment_variable
+
+    config = _cli_config()
+    database = "external database" if config.db_url else str(config.db_path)
+    variable = database_environment_variable(config)
+    if as_json:
+        info = {
+            "root": str(config.root_path),
+            "config_file": str(config.config_file_path),
+            "database": database,
+            "database_set_by": variable,
+        }
+        print(json.dumps(info, indent=2))
+    else:
+        print(f"Root: {config.root_path}")
+        print(f"Config file: {config.config_file_path}")
+        print(f"Database: {database}" + (f" (set by {variable})" if variable else ""))
+    return True
+
+
 def _list_users_json() -> bool:
     """List all users in JSON format."""
     from invokeai.app.services.shared.database.startup import open_migrated_database
     from invokeai.app.services.users.users_default import UserService
-    from invokeai.backend.util.logging import InvokeAILogger
 
     try:
         config = _cli_config()
-        logger = InvokeAILogger.get_logger(config=config)
-        db = open_migrated_database(config, logger)
+        db = open_migrated_database(config, _silent_logger)
         user_service = UserService(db)
         users = user_service.list_users()
 
@@ -533,6 +593,7 @@ def userlist() -> None:
 Examples:
   invoke-userlist
   invoke-userlist --json
+  invoke-userlist --installation --json
         """,
     )
     _add_install_args(parser)
@@ -541,12 +602,21 @@ Examples:
         action="store_true",
         help="Output users in JSON format instead of table",
     )
+    parser.add_argument(
+        "--installation",
+        action="store_true",
+        help="Show the installation the user commands act on (root, config file, database) instead of the users; "
+        "never opens the database",
+    )
 
     args = parser.parse_args()
 
     _select_install(args, json_errors=args.json)
 
-    success = _list_users_json() if args.json else _list_users_table()
+    if args.installation:
+        success = _show_installation(args.json)
+    else:
+        success = _list_users_json() if args.json else _list_users_table()
     sys.exit(0 if success else 1)
 
 

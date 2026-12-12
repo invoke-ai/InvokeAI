@@ -1,5 +1,6 @@
 """Opening the database a config names: the SQLite file in `db_dir`, or the MySQL or MariaDB database of `db_url`."""
 
+import os
 import re
 from logging import Logger
 from typing import Optional
@@ -31,6 +32,13 @@ def open_database(config: InvokeAIAppConfig, logger: Logger) -> Database:
         return Database.open_url(config.db_url, logger)
     db_path = None if config.use_memory_db else config.db_path
     return Database.open_sqlite(db_path, logger, verbose=config.log_sql, synchronous=config.db_synchronous)
+
+
+def database_environment_variable(config: InvokeAIAppConfig) -> Optional[str]:
+    """The environment variable that sets the database the config names, if one does: a process started without it
+    opens another database."""
+    variable = "INVOKEAI_DB_URL" if config.db_url else "INVOKEAI_DB_DIR"
+    return variable if any(name.upper() == variable and value for name, value in os.environ.items()) else None
 
 
 def init_database(config: InvokeAIAppConfig, logger: Logger, image_files: ImageFileStorageBase) -> Database:

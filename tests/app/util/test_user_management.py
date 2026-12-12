@@ -487,3 +487,234 @@ def test_userlist_json_reports_an_unusable_install_as_json(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "error" in json.loads(captured.err)
+
+
+_SECRET_URL = "mysql+pymysql://u:SENTINEL123@h/db"
+
+
+@pytest.fixture
+def real_config_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]):
+    """The commands read the real `get_config`, which caches, from `INVOKEAI_ROOT`."""
+    from invokeai.app.services.config import get_config
+    from invokeai.backend.util.logging import InvokeAILogger
+
+    get_config.cache_clear()
+    monkeypatch.setenv("INVOKEAI_ROOT", str(tmp_path))
+    monkeypatch.setattr(user_management, "_config_file", None)
+    monkeypatch.setattr(user_management, "_json_errors", False)
+    # The app logger got its console handler when a module was imported, bound to pytest's global capture. Replace it
+    # with one bound to this test's stderr, so a log line the command writes reaches `capfd`.
+    app_logger = logging.getLogger("InvokeAI")
+    handlers = list(app_logger.handlers)
+    app_logger.handlers.clear()
+    monkeypatch.setattr(InvokeAILogger, "loggers", {})
+    InvokeAILogger.get_logger()
+    capfd.readouterr()
+    yield tmp_path
+    app_logger.handlers[:] = handlers
+    get_config.cache_clear()
+
+
+_BROKEN_CONFIGS = {
+    "invalid": f'schema_version: "4.0.3"\ndb_url: [ "{_SECRET_URL}" ]\n',
+    "not_yaml": f'schema_version: "4.0.3"\ndb_url: "{_SECRET_URL}\n',
+}
+_COMMANDS = {
+    "userlist_json": ("userlist", ["--json"]),
+    "userlist": ("userlist", []),
+    "usermod": ("usermod", ["--email", "a@test.com", "--password", "NewPassword123"]),
+}
+
+
+@pytest.mark.parametrize("explicit", [True, False], ids=["config_option", "root_file"])
+@pytest.mark.parametrize("command", _COMMANDS)
+@pytest.mark.parametrize("broken", _BROKEN_CONFIGS)
+def test_a_broken_config_file_is_reported_without_the_values_in_it(
+    monkeypatch: pytest.MonkeyPatch,
+    real_config_root: Path,
+    capfd: pytest.CaptureFixture[str],
+    broken: str,
+    command: str,
+    explicit: bool,
+) -> None:
+    name = "bad.yaml" if explicit else "invokeai.yaml"
+    (real_config_root / name).write_text(_BROKEN_CONFIGS[broken])
+    entry, options = _COMMANDS[command]
+
+    assert _run(monkeypatch, getattr(user_management, entry), *(["--config", name] if explicit else []), *options) == 1
+
+    captured = capfd.readouterr()
+    assert "SENTINEL123" not in captured.out + captured.err
+    assert name in captured.out + captured.err
+    if broken == "invalid":
+        assert "db_url" in captured.out + captured.err
+
+
+@pytest.mark.parametrize("config_option", [[], ["--config", "missing.yaml"]], ids=["no_config", "missing_config"])
+def test_userlist_json_reports_an_invalid_environment_as_one_json_object(
+    monkeypatch: pytest.MonkeyPatch,
+    real_config_root: Path,
+    capfd: pytest.CaptureFixture[str],
+    config_option: list[str],
+) -> None:
+    monkeypatch.setenv("INVOKEAI_PORT", "invalid")
+
+    assert _run(monkeypatch, user_management.userlist, "--json", *config_option) == 1
+
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert "port" in json.loads(captured.err)["error"]
+
+
+def test_userlist_json_logs_nothing_before_a_failure(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # A database file that has not been migrated: opening it logs "Initializing database" first.
+    (real_config_root / "databases").mkdir()
+    (real_config_root / "databases" / "invokeai.db").touch()
+
+    assert _run(monkeypatch, user_management.userlist, "--json") == 1
+
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert "error" in json.loads(captured.err)
+
+
+def test_userlist_json_logs_nothing_beside_the_users(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+    capfd.readouterr()
+
+    assert _run(monkeypatch, user_management.userlist, "--json") == 0
+
+    captured = capfd.readouterr()
+    assert "admin@test.com" in [user["email"] for user in json.loads(captured.out)]
+    assert captured.err == ""
+
+
+def _installation(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], *argv: str, as_json: bool = True
+) -> Any:
+    assert _run(monkeypatch, user_management.userlist, "--installation", *(["--json"] if as_json else []), *argv) == 0
+    captured = capfd.readouterr()
+    assert captured.err == ""
+    return json.loads(captured.out) if as_json else captured.out
+
+
+def test_installation_names_the_root_config_file_and_sqlite_database(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    root = real_config_root.resolve()
+
+    assert _installation(monkeypatch, capfd) == {
+        "root": str(root),
+        "config_file": str(root / "invokeai.yaml"),
+        "database": str(root / "databases" / "invokeai.db"),
+        "database_set_by": None,
+    }
+    assert not (root / "databases").exists()
+
+
+def test_installation_follows_the_root_and_config_options(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    other = real_config_root / "other-root"
+    other.mkdir()
+    (other / "alternate.yaml").write_text('schema_version: "4.0.3"\ndb_dir: alternate-db\n')
+
+    info = _installation(monkeypatch, capfd, "--root", str(other), "--config", "alternate.yaml")
+
+    assert info["root"] == str(other.resolve())
+    assert info["config_file"] == str((other / "alternate.yaml").resolve())
+    assert info["database"] == str((other / "alternate-db" / "invokeai.db").resolve())
+
+
+def test_installation_hides_the_url_of_an_external_database(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    (real_config_root / "invokeai.yaml").write_text(f'schema_version: "4.0.3"\ndb_url: "{_SECRET_URL}"\n')
+
+    assert _installation(monkeypatch, capfd, as_json=False).count("external database") == 1
+    info = _installation(monkeypatch, capfd)
+
+    assert info["database"] == "external database"
+    assert info["database_set_by"] is None
+    assert "SENTINEL123" not in json.dumps(info)
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"), [("INVOKEAI_DB_URL", _SECRET_URL), ("INVOKEAI_DB_DIR", "env-databases")]
+)
+def test_installation_names_the_environment_variable_that_sets_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+    real_config_root: Path,
+    capfd: pytest.CaptureFixture[str],
+    variable: str,
+    value: str,
+) -> None:
+    monkeypatch.setenv(variable, value)
+
+    info = _installation(monkeypatch, capfd)
+
+    assert info["database_set_by"] == variable
+    assert "SENTINEL123" not in json.dumps(info)
+
+
+def test_installation_prints_lines_without_json(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    root = real_config_root.resolve()
+    monkeypatch.setenv("INVOKEAI_DB_DIR", "env-databases")
+
+    assert _installation(monkeypatch, capfd, as_json=False).splitlines() == [
+        f"Root: {root}",
+        f"Config file: {root / 'invokeai.yaml'}",
+        f"Database: {root / 'env-databases' / 'invokeai.db'} (set by INVOKEAI_DB_DIR)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("entry", "argv", "stdin"),
+    [
+        ("userlist", ["--json"], ""),
+        ("userlist", [], ""),
+        ("usermod", ["--email=a@b.c", "--password-stdin"], "Passw0rd123\n"),
+    ],
+)
+def test_an_invalid_environment_leaks_no_value_from_a_fresh_process(
+    tmp_path: Path, entry: str, argv: list[str], stdin: str
+) -> None:
+    # The leak was at import time (`users_default` builds a logger from `get_config`), which only a fresh process runs.
+    import os
+    import subprocess
+
+    code = (
+        "import sys; from invokeai.app.util.user_management import %s as command; "
+        "sys.argv = ['invoke-command', *%r]; command()" % (entry, argv)
+    )
+    env = {
+        **os.environ,
+        "INVOKEAI_ROOT": str(tmp_path),
+        "INVOKEAI_PORT": "S3cretPw9",
+        "CUDA_VISIBLE_DEVICES": "-1",
+        "PYTHONUTF8": "1",
+    }
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        input=stdin,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+
+    assert result.returncode == 1
+    assert "S3cretPw9" not in result.stdout + result.stderr
+    if entry == "userlist" and argv:
+        assert result.stdout == ""
+        assert "port" in json.loads(result.stderr)["error"]
+    else:
+        assert "❌" in result.stdout

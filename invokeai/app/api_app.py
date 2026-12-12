@@ -1,7 +1,6 @@
 import asyncio
 import inspect
 import logging
-import os
 import re
 import sys
 from collections.abc import Awaitable, Callable
@@ -60,6 +59,7 @@ from invokeai.app.api.routers import (
 from invokeai.app.api.sockets import SocketIO
 from invokeai.app.services.config.config_default import INIT_FILE, InvokeAIAppConfig, get_config
 from invokeai.app.services.shared.database.errors import TransientDatabaseError
+from invokeai.app.services.shared.database.startup import database_environment_variable
 from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.util.custom_openapi import get_openapi_func
 from invokeai.backend.util.logging import InvokeAILogger
@@ -90,17 +90,11 @@ _PASS_INSTALLATION = (
 )
 
 
-def _database_variable(config: InvokeAIAppConfig) -> str | None:
-    """The environment variable that sets the database the server opens, if one does."""
-    variable = "INVOKEAI_DB_URL" if config.db_url else "INVOKEAI_DB_DIR"
-    return variable if any(name.upper() == variable and value for name, value in os.environ.items()) else None
-
-
 def _database_line(config: InvokeAIAppConfig) -> str:
     """Which database the server opens, for an operator who must open the same one. Never the URL: it can hold a
     password."""
     place = "external database" if config.db_url else str(config.db_path)
-    if variable := _database_variable(config):
+    if variable := database_environment_variable(config):
         place += f" (set by {variable}; set it the same way for the command)"
     elif config.db_url:
         place += " (db_url in the config file)"
@@ -116,7 +110,7 @@ def _launcher_obstacle(config: InvokeAIAppConfig) -> str | None:
         return "root"
     if config.config_file_path != config.root_path / INIT_FILE:
         return "config file"
-    return "database" if _database_variable(config) else None
+    return "database" if database_environment_variable(config) else None
 
 
 def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) -> list[str]:

@@ -159,7 +159,7 @@ Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entor
 | `invoke-useradd` | Añade un usuario. `--admin` lo convierte en administrador; si además se usa `--transfer-single-user-work`, el nuevo administrador también recibe el [trabajo del modo de un solo usuario](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
 | `invoke-usermod` | Cambia el nombre visible, la contraseña o el rol (`--admin`, `--no-admin`). Por sí solo, `--transfer-single-user-work` da a un administrador el trabajo del modo de un solo usuario, y `--return-to-single-user` [devuelve el trabajo de una cuenta](#return-work-to-single-user-mode) a ese modo | `invoke-usermod` |
 | `invoke-userdel` | Elimina un usuario. Pide confirmación a menos que pases `--force` | `invoke-userdel --email ana@example.com` |
-| `invoke-userlist` | Enumera todas las cuentas. `--json` imprime JSON | `invoke-userlist` |
+| `invoke-userlist` | Enumera todas las cuentas. `--json` imprime JSON. `--installation` muestra en su lugar la raíz, el archivo de configuración y la base de datos sobre los que actúan los comandos (`--json` los imprime como un solo objeto, y `database_set_by` nombra la variable `INVOKEAI_DB_URL` o `INVOKEAI_DB_DIR` que fija la base de datos, o `null`); nunca abre la base de datos ni imprime una URL de base de datos | `invoke-userlist` |
 
 - **Preguntas.** `invoke-useradd` pregunta todo a menos que pases `--email` o `--password`, y entonces necesita ambos. `invoke-useradd --admin` a secas pregunta el resto y crea un administrador. `invoke-usermod` e `invoke-userdel` preguntan todo a menos que pases `--email`; sin él, otras opciones como `--name` se ignoran. `--root` y `--config` no desactivan las preguntas. `invoke-userlist` nunca pregunta.
 - Las contraseñas establecidas aquí siempre deben tener al menos 8 caracteres con una mayúscula, una minúscula y un dígito, diga lo que diga `strict_password_checking`.
@@ -257,7 +257,7 @@ Without --email, the script runs in interactive mode.
 ```
 
 ```text
-usage: invoke-userlist [-h] [--root ROOT] [--config CONFIG_FILE] [--json]
+usage: invoke-userlist [-h] [--root ROOT] [--config CONFIG_FILE] [--json] [--installation]
 
 List users from the InvokeAI database
 
@@ -270,10 +270,13 @@ options:
                         path is relative to the root). Use the one the server runs with, so the database
                         matches. If omitted, the root's invokeai.yaml is used.
   --json                Output users in JSON format instead of table
+  --installation        Show the installation the user commands act on (root, config file, database) instead
+                        of the users; never opens the database
 
 Examples:
   invoke-userlist
   invoke-userlist --json
+  invoke-userlist --installation --json
 ```
 
 </details>
