@@ -447,6 +447,42 @@
           "return_type": "list[AnyModelConfig]",
           "returns": "A list of models that match the path.",
           "signature": "(path: Path) -> list[AnyModelConfig]"
+        },
+        {
+          "description": "Admit a temporary CPU allocation on this worker before acquiring a model handle.\nOnly shared host pools evaluate the estimate. Exit the scope before loading a model\nso the construction lock is released.",
+          "name": "temporary_host_allocation",
+          "parameters": [
+            {
+              "default": "",
+              "description": "",
+              "name": "estimate",
+              "type": "Callable[[], int]"
+            }
+          ],
+          "return_type": "AbstractContextManager[None]",
+          "returns": "",
+          "signature": "(estimate: Callable[[], int]) -> AbstractContextManager[None]"
+        },
+        {
+          "description": "Prepare a model that must be built directly on this worker's device outside the cache.\nCall `check_before_read()` before reading the checkpoint, build under `construct()`, and\ncall `release()` after dropping the model and any partial allocations on failure.",
+          "name": "uncached_construction",
+          "parameters": [
+            {
+              "default": "",
+              "description": "",
+              "name": "estimated_bytes",
+              "type": "int"
+            },
+            {
+              "default": "",
+              "description": "",
+              "name": "description",
+              "type": "str"
+            }
+          ],
+          "return_type": "UncachedConstruction",
+          "returns": "",
+          "signature": "(*, estimated_bytes: int, description: str) -> UncachedConstruction"
         }
       ],
       "name": "ModelsInterface"
