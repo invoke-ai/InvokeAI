@@ -174,6 +174,7 @@ describe('Upscale Refine and Model only modes', () => {
 
     const modes = host.querySelector('[aria-label="widgets.upscale.mode"]');
     expect(modes?.querySelector('[data-state="checked"]')?.textContent).toBe('widgets.upscale.modeRefine');
+    expect(host.textContent).toContain('widgets.upscale.modeHelpRefine');
     expect(sectionLabels()).toHaveLength(3);
     expect(host.querySelector('[aria-label="widgets.upscale.presetsLabel"]')).not.toBeNull();
     expect(host.textContent).not.toContain('widgets.upscale.nativeScale');
@@ -181,6 +182,8 @@ describe('Upscale Refine and Model only modes', () => {
     await pickMode('widgets.upscale.modeModelOnly');
 
     expect(storedValues()).toMatchObject({ creativity: 5, mode: 'model-only' });
+    expect(host.textContent).toContain('widgets.upscale.modeHelpModelOnly');
+    expect(host.textContent).not.toContain('widgets.upscale.modeHelpRefine');
     expect(sectionLabels()).toEqual([]);
     expect(host.querySelector('[aria-label="widgets.upscale.presetsLabel"]')).toBeNull();
     expect(host.textContent).not.toContain('widgets.upscale.creativity');

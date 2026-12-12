@@ -1056,7 +1056,10 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
     <GenerationSectionPanel id={instance?.id}>
       <Stack gap={0} minW={0}>
         <Box px="2" pt="3" pb="3">
-          <Field helpText={t('widgets.upscale.modeHelp')} label={t('widgets.upscale.mode')}>
+          <Field
+            helpText={isRefine ? t('widgets.upscale.modeHelpRefine') : t('widgets.upscale.modeHelpModelOnly')}
+            label={t('widgets.upscale.mode')}
+          >
             <SegmentedControl
               ariaLabel={t('widgets.upscale.mode')}
               options={modeOptions}
