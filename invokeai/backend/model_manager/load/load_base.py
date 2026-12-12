@@ -18,6 +18,7 @@ from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRe
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_manager import CompanionResidencyTarget, MemoryManager
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     MODEL_LOAD_LOCK,
     VRAM_MOVE_PASS_BYTES,
@@ -153,7 +154,9 @@ class LoadedModelWithoutConfig:
             if release_hold is not None:
                 release_hold(self._cache_record, hold_epoch)
 
-    def _lock_paced(self, working_mem_bytes: Optional[int], *, max_resident_bytes: Optional[int] = None) -> None:
+    def _lock_paced(
+        self, working_mem_bytes: Optional[int], *, max_resident_bytes: int | CompanionResidencyTarget | None = None
+    ) -> None:
         """Move the model into VRAM in bounded passes, yielding the global load lock between them.
 
         Each pass holds the MODEL_LOAD_LOCK read lock across its slice of the VRAM load (the move
@@ -218,7 +221,7 @@ class LoadedModelWithoutConfig:
         working_mem_bytes: Optional[int],
         *,
         offload_others: bool = False,
-        max_resident_bytes: Optional[int] = None,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> None:
         """Lock the model onto its compute device and repair its required tensors there. Nothing stays locked if this
         raises.
@@ -289,7 +292,7 @@ class LoadedModelWithoutConfig:
         working_mem_bytes: Optional[int] = None,
         *,
         working_memory: Optional[WorkingMemoryEstimate] = None,
-        max_resident_bytes: Optional[int] = None,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> Generator[Tuple[Optional[Dict[str, torch.Tensor]], AnyModel], None, None]:
         """Return a tuple consisting of the model's state dict (if it exists) and the locked model on execution device.
 
@@ -302,8 +305,10 @@ class LoadedModelWithoutConfig:
             operation from the settled lock until the unlock. Host-memory admission refusal may leave a peer resident;
             unexpected transfer failures still propagate.
         :param max_resident_bytes: Best-effort ceiling for this model's resident weights and streaming copies in
-            flight, independent of working memory. Negative values count as zero. Required weights and existing
-            holders take priority, and models without partial loading still load in full.
+            flight, independent of working memory. Negative values count as zero. Pass the plan returned by
+            `companion_residency_target()` in place of a byte count to also reclaim idle weights for system
+            headroom. Required weights and existing holders take priority, and models without
+            partial loading still load in full.
         """
         if isinstance(working_mem_bytes, WorkingMemoryEstimate):
             raise TypeError(
@@ -419,6 +424,39 @@ class LoadedModelWithoutConfig:
         if freed:
             self._pin_streamed_weights_of_a_trimmed_lock(freed)
         return freed
+
+    def residency_target(self, preferred_bytes: int) -> int | None:
+        """Return the preferred weight limit when applicable to this model's compute device."""
+        return MemoryManager.residency_target(self.compute_device, preferred_bytes)
+
+    def companion_residency_target(
+        self, *, companion_bytes: int, working_mem_bytes: int, leave_free_bytes: int, minimum_bytes: int
+    ) -> CompanionResidencyTarget | None:
+        """Plan placement while another model of `companion_bytes` remains in use.
+        Pass the result unchanged to `model_on_device(max_resident_bytes=...)`.
+        """
+        return self._cache.companion_residency_target(
+            self._cache_record,
+            companion_bytes=companion_bytes,
+            working_mem_bytes=working_mem_bytes,
+            leave_free_bytes=leave_free_bytes,
+            minimum_bytes=minimum_bytes,
+        )
+
+    @staticmethod
+    def prepare_for_switch(outgoing: "LoadedModelWithoutConfig | None") -> None:
+        """Release an outgoing model after its context exits and before acquiring the next handle.
+
+        The first load also needs space left in the allocator by the previous operation.
+        """
+        if outgoing is not None:
+            outgoing._release_for_switch()
+            del outgoing
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
+
+    def _release_for_switch(self) -> None:
+        with MODEL_LOAD_LOCK.read_lock():
+            self._cache.release_for_switch(self._cache_record)
 
     def working_mem_for_residency(self, max_resident_bytes: int) -> int:
         """Size a pre-lock working-memory request for a target weight residency under this cache's current budget."""

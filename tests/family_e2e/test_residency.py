@@ -7,7 +7,7 @@ VAE = "4d85e528-e888-4e72-9539-41612778409b"
 
 
 def loaded(key: str, fraction: float, device: str = "cuda device #0", total_mb: float = 7600.0) -> str:
-    # The format of ModelCache._load_locked_model, including its percent formatting.
+    # The format of MemoryManager.load_locked_model, including its percent formatting.
     return (
         f"{PREFIX}Loaded model '{key}' (Krea2Transformer2DModel) onto {device} in 3.21s. "
         f"Total model size: {total_mb:.2f}MB, VRAM: {total_mb * fraction:.2f}MB ({fraction:.1%})\n"

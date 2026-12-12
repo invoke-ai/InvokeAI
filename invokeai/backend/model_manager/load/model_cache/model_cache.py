@@ -29,6 +29,7 @@ from invokeai.backend.model_manager.load.model_cache.memory_manager import (
     RAM_CACHE_BASELINE_BYTES,  # noqa: F401 - public import compatibility
     RAM_CACHE_SYSTEM_FRACTION,  # noqa: F401 - public import compatibility
     CacheClearResult,
+    CompanionResidencyTarget,
     MemoryManager,
     OffloadLedger,
 )
@@ -1707,7 +1708,7 @@ class ModelCache:
                 bytes_requested=0,
                 bytes_freed=bytes_freed,
             )
-            self.memory_manager.reclaim_after_eviction()
+            self.memory_manager.reclaim_unused_memory()
 
     @synchronized
     def _recover_from_dead_worker(self, worker: threading.Thread) -> None:
@@ -1775,7 +1776,7 @@ class ModelCache:
                 bytes_requested=0,
                 bytes_freed=bytes_freed,
             )
-            self.memory_manager.reclaim_after_eviction()
+            self.memory_manager.reclaim_unused_memory()
             _log_best_effort(self._logger, "debug", f"Evicted stale cache entry {key} after its holder was abandoned.")
 
     @synchronized
@@ -1983,7 +1984,7 @@ class ModelCache:
         max_move_bytes: Optional[int] = None,
         offload_ledger: Optional[OffloadLedger] = None,
         *,
-        max_resident_bytes: int | None = None,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> bool:
         """Lock a model for use and move it into VRAM.
 
@@ -2069,7 +2070,7 @@ class ModelCache:
         stream_started_at: Optional[float] = None,
         offload_ledger: Optional[OffloadLedger] = None,
         *,
-        max_resident_bytes: int | None = None,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> bool:
         """Continue a paced VRAM move begun by `lock(..., max_move_bytes=...)` that returned False.
 
@@ -2163,7 +2164,7 @@ class ModelCache:
                 bytes_freed=bytes_freed,
                 cumulative_stats=True,
             )
-            self.memory_manager.reclaim_after_eviction()
+            self.memory_manager.reclaim_unused_memory()
             self._logger.debug(f"Evicted stale cache entry {cache_entry.key} after unlock.")
 
         # If the shared budget is exceeded, this unlock may have just made the offending entry
@@ -2215,6 +2216,30 @@ class ModelCache:
             cache_entry,
             vram_bytes_to_free,
             keep_required_weights_in_vram=keep_required_weights_in_vram,
+        )
+
+    @cuda_device_synchronized
+    def release_for_switch(self, cache_entry: CacheRecord) -> None:
+        """Check the record's holders and move idle weights under one cache lock."""
+        self.memory_manager.release_for_switch(cache_entry)
+
+    @synchronized
+    def companion_residency_target(
+        self,
+        cache_entry: CacheRecord,
+        *,
+        companion_bytes: int,
+        working_mem_bytes: int,
+        leave_free_bytes: int,
+        minimum_bytes: int,
+    ) -> CompanionResidencyTarget | None:
+        """Sample the second model's residency and the available headroom under the same lock."""
+        return self.memory_manager.companion_residency_target(
+            cache_entry,
+            companion_bytes=companion_bytes,
+            working_mem_bytes=working_mem_bytes,
+            leave_free_bytes=leave_free_bytes,
+            minimum_bytes=minimum_bytes,
         )
 
     @synchronized
@@ -2444,7 +2469,7 @@ class ModelCache:
                     bytes_freed=bytes_freed,
                     cumulative_stats=True,
                 )
-                self.memory_manager.reclaim_after_eviction()
+                self.memory_manager.reclaim_unused_memory()
             if not self.memory_manager.shared_budget_satisfied():
                 # Leave the request pending until a lock, handle, or admission hold is released.
                 return
@@ -2641,7 +2666,7 @@ class ModelCache:
                 bytes_requested=0,
                 bytes_freed=bytes_freed,
             )
-            self.memory_manager.reclaim_after_eviction()
+            self.memory_manager.reclaim_unused_memory()
         return len(dropped)
 
     @cuda_device_synchronized

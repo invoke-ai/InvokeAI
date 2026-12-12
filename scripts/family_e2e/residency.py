@@ -1,7 +1,7 @@
 """Model residency read from the server log: was every model a run used fully in VRAM?
 
 The model cache logs one `Loaded model '<key>' (...) ... VRAM: <mb>MB (<p>%)` line (INFO) for every lock that moves
-weights or leaves the model short of fully resident (`ModelCache._load_locked_model`). A lock that finds the model
+weights or leaves the model short of fully resident (`MemoryManager.load_locked_model`). A lock that finds the model
 already fully resident logs that line at DEBUG only, so warm runs usually show no line at all. The tracker therefore
 keeps the latest line per model since the last cache flush: a run is residency-valid when every line in its log
 window is resident (`resident`), no "VRAM budget ... short" warning appears in the window, and at least one of the
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from scripts.family_e2e.records import Residency
 
-# `ModelCache._load_locked_model`. The device label is "cuda device #0", "cuda device", "mps device", ...
+# `MemoryManager.load_locked_model`. The device label is "cuda device #0", "cuda device", "mps device", ...
 LOAD_LINE = re.compile(
     r"Loaded model '(?P<key>[^']+)' \([^)]*\) onto .+? in [\d.]+s\. "
     r"Total model size: (?P<total>[\d.]+)MB, VRAM: (?P<vram>[\d.]+)MB \((?P<percent>[\d.]+)%\)"

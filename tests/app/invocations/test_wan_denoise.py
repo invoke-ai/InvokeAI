@@ -25,19 +25,17 @@ import torch
 import torch.nn as nn
 
 from invokeai.app.invocations.fields import ImageField, LatentsField, WanConditioningField, WanRefImageConditioningField
-from invokeai.app.invocations.model import ModelIdentifierField, VAEField, WanTransformerField
+from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, VAEField, WanTransformerField
 from invokeai.app.invocations.wan.wan_denoise import (
     WanDenoiseInvocation,
     _ExpertSwapper,
 )
 from invokeai.app.invocations.wan.wan_ref_image_encoder import WanRefImageEncoderInvocation
 from invokeai.app.invocations.wan.wan_video_denoise import WanVideoDenoiseInvocation
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
-from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
-    CachedModelWithPartialLoad,
-)
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_cache import memory_manager
+from invokeai.backend.model_manager.load.model_cache.model_cache import MB, ModelCache
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, WanVariantType
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -105,7 +103,9 @@ def _model_on_device_ctx(model: nn.Module):
 
 def _make_loaded_model(model: nn.Module) -> MagicMock:
     """Mock ``LoadedModel`` exposing only the methods the denoise loop touches."""
-    loaded = MagicMock()
+    loaded = MagicMock(spec=LoadedModel, model=model, compute_device=torch.device("cpu"))
+    loaded.config = MagicMock(format=ModelFormat.Diffusers)
+    loaded.residency_target.return_value = None
     loaded.model_on_device = lambda working_mem_bytes=None, working_memory=None: _model_on_device_ctx(model)
     return loaded
 
@@ -326,65 +326,59 @@ class TestWanDenoiseShapes:
         assert ctx.util.sd_step_callback.call_count == 4
 
     @pytest.mark.parametrize(
-        ("cap_gib", "low_headroom_gib"),
-        [(None, 2), (None, 11), (12, 32)],
+        ("cap_mb", "low_pool_mb", "high_resident_mb", "low_resident_mb"),
+        [(None, 1, 2, 1), (None, 12, 2, 2), (1, 12, 1, 1)],
         ids=["forward-limited", "warm-expert", "cache-cap"],
     )
     def test_expert_swapper_prices_shared_memory_after_each_expert_and_lora_load(
-        self, monkeypatch: pytest.MonkeyPatch, cap_gib: int | None, low_headroom_gib: int
+        self, monkeypatch, cap_mb, low_pool_mb, high_resident_mb, low_resident_mb
     ) -> None:
-        gib = 2**30
-        device = torch.device("cuda:0")
-        monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: device)
-        monkeypatch.setattr(TorchDevice, "empty_cache", lambda: None)
-        monkeypatch.setattr("invokeai.app.invocations.wan.wan_denoise.device_is_integrated_cuda", lambda _: True)
-        host_free = 60 * gib
+        # A 2 MiB target and a meta destination exercise real placement with 1 MiB float32 layers.
+        monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _: True)
+        monkeypatch.setattr(LoadedModel, "residency_target", lambda self, preferred: 2 * MB)
+        reserve = estimate_wan_denoise_working_memory(
+            nn.Module(),
+            variant=WanVariantType.T2V_A14B,
+            latent_shape=_LATENT_SHAPE,
+            model_format=ModelFormat.Diffusers,
+            device=torch.device("meta"),
+            dtype=torch.float32,
+        ).reservation_bytes
         cache = ModelCache(
-            execution_device=device,
-            execution_device_working_mem_gb=3,
+            execution_device="cpu",
+            execution_device_working_mem_gb=0,
             enable_partial_loading=True,
-            keep_ram_copy_of_weights=False,
-            max_ram_cache_size_gb=32,
-            max_vram_cache_size_gb=cap_gib,
-            reserve_vram_gb=1,
+            keep_ram_copy_of_weights=True,
+            shared_cpu_weights=None,
+            max_vram_cache_size_gb=None if cap_mb is None else (reserve + cap_mb * MB) / 2**30,
         )
-        monkeypatch.setattr(
-            "invokeai.backend.model_manager.load.model_cache.memory_manager.device_is_integrated_cuda", lambda _: True
-        )
-        monkeypatch.setattr(TorchDevice, "integrated_cuda_memory_limits", lambda _, **kwargs: (host_free, sys.maxsize))
+        pool = 12 * MB
+
+        def used():
+            return sum(entry.cached_model.cur_vram_bytes() for entry in cache._cached_models.values())
+
+        monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", used)
         monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
-
-        forward_estimate = MagicMock(reservation_bytes=3 * gib)
         monkeypatch.setattr(
-            "invokeai.app.invocations.wan.wan_denoise.estimate_wan_denoise_working_memory",
-            lambda *args, **kwargs: forward_estimate,
+            TorchDevice, "integrated_cuda_memory_limits", lambda _, **kwargs: (reserve + pool - used(), sys.maxsize)
         )
-        cached_model = MagicMock(spec=CachedModelWithPartialLoad, compute_device=device)
-        cached_model.model = _ZeroTransformer()
-        loaded = LoadedModel(MagicMock(), CacheRecord("wan", cached_model), cache)
-        on_device = MagicMock()
-        on_device.return_value.__enter__.return_value = (None, cached_model.model)
-        monkeypatch.setattr(loaded, "model_on_device", on_device)
-        trim = MagicMock(return_value=0)
-        monkeypatch.setattr(loaded, "hold_resident_bytes", trim)
-        monkeypatch.setattr(loaded, "unload_from_vram", lambda _: None)
-        monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", lambda: cached_model.cur_vram_bytes())
 
-        loras_loaded = False
-
-        def load(label: str):
-            nonlocal host_free, loras_loaded
-            loras_loaded = False
-            # The high expert consumes 27 GiB during its CPU cast; the low expert has 1 GiB already on device.
-            host_free = (33 if label == "high" else low_headroom_gib) * gib
-            cached_model.cur_vram_bytes.return_value = (0 if label == "high" else 1) * gib
-            return loaded
+        def load(label):
+            nonlocal pool
+            model = nn.Sequential(*(nn.Linear(512, 512, bias=False) for _ in range(4)))
+            cache.put(label, model, execution_device=torch.device("meta"))
+            info = LoadedModel(MagicMock(format=ModelFormat.Diffusers), cache.get(label), cache)
+            if label == "low":
+                # The outgoing expert has left the device. One layer of the incoming expert is warm.
+                assert used() == 0
+                with info.model_on_device(max_resident_bytes=MB):
+                    assert used() == MB
+                pool = (low_pool_mb + 1) * MB
+            return info
 
         def load_loras():
-            nonlocal host_free, loras_loaded
-            if not loras_loaded:
-                host_free -= gib
-                loras_loaded = True
+            nonlocal pool
+            pool = low_pool_mb * MB
             return []
 
         context = MagicMock()
@@ -393,80 +387,71 @@ class TestWanDenoiseShapes:
             context=context,
             high_model="high",
             low_model="low",
-            inference_dtype=torch.bfloat16,
+            inference_dtype=torch.float32,
             variant=WanVariantType.T2V_A14B,
             latent_shape=_LATENT_SHAPE,
-            high_lora_factory=load_loras,
             low_lora_factory=load_loras,
             optimize_memory=True,
         )
         try:
-            with patch("invokeai.app.invocations.wan.wan_denoise.LayerPatcher.apply_smart_model_patches"):
-                swapper.get(_ExpertSwapper.HIGH)
-                # 32 GiB remain after the cold loads. A 12 GiB cap bounds that budget, and 1 GiB is reserved.
-                reserve = (9 if cap_gib else 29) * gib
-                on_device.assert_called_with(working_mem_bytes=reserve)
-                assert cache.memory_manager._get_vram_available(reserve) == 2 * gib
-                swapper.get(_ExpertSwapper.LOW)
-                if low_headroom_gib == 2:
-                    # 1 GiB remains after the loads. The lock must still make room for the 3 GiB forward.
-                    on_device.assert_called_with(working_memory=forward_estimate)
-                else:
-                    # The warm expert needs just 1 GiB more to reach 2 GiB; it already counts against the cap.
-                    reserve = (9 if cap_gib else 8) * gib
-                    on_device.assert_called_with(working_mem_bytes=reserve)
-                    assert cache.memory_manager._get_vram_available(reserve) == gib
-                assert trim.call_count == 2
+            swapper.get(_ExpertSwapper.HIGH)
+            assert used() == high_resident_mb * MB
+            swapper.get(_ExpertSwapper.LOW)
+            assert used() == low_resident_mb * MB
         finally:
             swapper.close()
             cache.shutdown()
 
-    def test_expert_swapper_passes_aggressive_working_memory_to_model_cache(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("optimize", "eligible", "partial", "expected_target", "warnings"),
+        [
+            (False, True, True, None, 0),
+            (True, False, False, None, 0),
+            (True, True, True, 2 * 2**30, 0),
+            (True, True, False, 2 * 2**30, 1),
+        ],
+        ids=["disabled", "non-cuda", "partial", "full-only"],
+    )
+    def test_expert_swapper_keeps_the_forward_estimate_separate_from_residency(
+        self, optimize, eligible, partial, expected_target, warnings
     ) -> None:
-        emptied: list[bool] = []
-        monkeypatch.setattr(TorchDevice, "empty_cache", lambda *args, **kwargs: emptied.append(True))
         transformer = _ZeroTransformer()
-        loaded = MagicMock()
-        loaded.supports_partial_loading = True
-        # `LoadedModel` exposes residency as a property, so a MagicMock must be given a real int
-        # here or the swapper's arithmetic compares against a mock.
-        loaded.resident_weight_bytes = 5 * 2**30
-        loaded.weight_bytes = 14 * 2**30
-        loaded.hold_resident_bytes.return_value = 3 * 2**30
-        device_context = MagicMock()
-        device_context.__enter__.return_value = (None, transformer)
-        loaded.model_on_device.return_value = device_context
+        loaded = MagicMock(spec=LoadedModel, model=transformer, compute_device=torch.device("cpu"))
+        loaded.config = MagicMock(format=ModelFormat.Diffusers)
+        loaded.supports_partial_loading = partial
+        loaded.residency_target = lambda preferred: preferred if eligible else None
+        loaded.model_on_device.side_effect = lambda **kwargs: _model_on_device_ctx(transformer)
         context = MagicMock()
         context.models.load.return_value = loaded
-        monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:0"))
-        monkeypatch.setattr(
-            torch.cuda, "get_device_properties", lambda _: MagicMock(total_memory=24 * 2**30, is_integrated=False)
-        )
         swapper = _ExpertSwapper(
             context=context,
-            high_model=MagicMock(),
-            low_model=None,
+            high_model="high",
+            low_model="low",
             inference_dtype=torch.bfloat16,
             variant=WanVariantType.T2V_A14B,
             latent_shape=_LATENT_SHAPE,
-            optimize_memory=True,
+            optimize_memory=optimize,
         )
-
         try:
-            assert swapper.get(_ExpertSwapper.HIGH) is transformer
+            for label in (_ExpertSwapper.HIGH, _ExpertSwapper.LOW):
+                assert swapper.get(label) is transformer
+                kwargs = loaded.model_on_device.call_args.kwargs
+                estimate = kwargs["working_memory"]
+                assert estimate.estimator == "wan.denoise"
+                assert estimate.reservation_bytes == _reserved_for(
+                    WanVariantType.T2V_A14B, tuple(_LATENT_SHAPE), dtype=torch.bfloat16
+                )
+                if expected_target is None:
+                    assert "max_resident_bytes" not in kwargs
+                else:
+                    assert kwargs["max_resident_bytes"] == expected_target
         finally:
             swapper.close()
-
-        loaded.model_on_device.assert_called_once_with(working_mem_bytes=22 * 2**30)
-        loaded.hold_resident_bytes.assert_called_once_with(2 * 2**30)
-        # One flush when the swapper closes, one more for the weights the trim moved to RAM.
-        assert len(emptied) == 2
+        assert context.logger.warning.call_count == warnings
 
     @pytest.mark.parametrize("packed", [True, False], ids=["gguf", "dense"])
     def test_expert_swapper_reserves_a_gguf_experts_dequant_transient(self, packed: bool) -> None:
-        """Without the aggressive budget the request is the forward's estimate: for a GGUF expert, its per-forward
-        dequantization copy on top of the activations a dense expert asks for."""
+        """The estimate includes the per-forward dequantization copy on top of the dense activations."""
         transformer = _ZeroTransformer()
         linear = torch.nn.Linear(256, 512, bias=False)
         if packed:
@@ -475,12 +460,8 @@ class TestWanDenoiseShapes:
                 GGMLTensor(torch.from_numpy(raw), gguf.GGMLQuantizationType.Q8_0, linear.weight.shape, torch.bfloat16),
                 requires_grad=False,
             )
-        loaded = MagicMock()
-        loaded.model = torch.nn.Sequential(linear)
-        loaded.supports_partial_loading = True
-        loaded.resident_weight_bytes = 0
-        loaded.hold_resident_bytes.return_value = 0
-        loaded.weight_bytes = 0
+        loaded = MagicMock(model=nn.Sequential(linear), compute_device=torch.device("cpu"))
+        loaded.config.format = ModelFormat.GGUFQuantized if packed else ModelFormat.Diffusers
         device_context = MagicMock()
         device_context.__enter__.return_value = (None, transformer)
         loaded.model_on_device.return_value = device_context
@@ -520,12 +501,9 @@ class TestWanDenoiseShapes:
         lora = ModelPatchRaw(
             layers={"lora_transformer-0": LoRALayer(torch.zeros(512, 4), None, torch.zeros(4, 256), None, None)}
         )
-        loaded = MagicMock()
-        loaded.model = torch.nn.Sequential(linear)
-        loaded.config.format = "gguf_quantized"
-        loaded.supports_partial_loading = True
-        loaded.hold_resident_bytes.return_value = 0
-        loaded.weight_bytes = 0
+        loaded = MagicMock(model=nn.Sequential(linear), compute_device=torch.device("cpu"))
+        loaded.config.format = ModelFormat.GGUFQuantized
+        loaded.residency_target.side_effect = lambda preferred: preferred
         device_context = MagicMock()
         device_context.__enter__.return_value = (None, _ZeroTransformer())
         loaded.model_on_device.return_value = device_context
@@ -542,6 +520,7 @@ class TestWanDenoiseShapes:
                 inference_dtype=torch.bfloat16,
                 variant=WanVariantType.T2V_A14B,
                 latent_shape=latent_shape,
+                optimize_memory=True,
                 high_lora_factory=(lambda: iter([(lora, 1.0, None)])) if with_lora else None,
             )
             with patch("invokeai.app.invocations.wan.wan_denoise.LayerPatcher.apply_smart_model_patches"):
@@ -554,83 +533,6 @@ class TestWanDenoiseShapes:
         # The LoRA's tensors and the sidecar's output update, one row of out_features + rank per token, in bf16.
         lora_elements = 512 * 4 + 4 * 256
         assert requested(True) - requested(False) == (5000 * (512 + 4) + lora_elements) * torch.bfloat16.itemsize
-
-    def test_expert_swapper_does_not_trim_when_residency_is_already_targeted(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        emptied: list[bool] = []
-        monkeypatch.setattr(TorchDevice, "empty_cache", lambda *args, **kwargs: emptied.append(True))
-        transformer = _ZeroTransformer()
-        loaded = MagicMock()
-        loaded.supports_partial_loading = True
-        loaded.resident_weight_bytes = 2 * 2**30
-        loaded.hold_resident_bytes.return_value = 0  # Nothing above the limit: the cache moves nothing.
-        device_context = MagicMock()
-        device_context.__enter__.return_value = (None, transformer)
-        loaded.model_on_device.return_value = device_context
-        context = MagicMock()
-        context.models.load.return_value = loaded
-        monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:0"))
-        monkeypatch.setattr(
-            torch.cuda, "get_device_properties", lambda _: MagicMock(total_memory=24 * 2**30, is_integrated=False)
-        )
-        swapper = _ExpertSwapper(
-            context=context,
-            high_model=MagicMock(),
-            low_model=None,
-            inference_dtype=torch.bfloat16,
-            variant=WanVariantType.T2V_A14B,
-            latent_shape=_LATENT_SHAPE,
-            optimize_memory=True,
-        )
-
-        try:
-            assert swapper.get(_ExpertSwapper.HIGH) is transformer
-        finally:
-            swapper.close()
-
-        loaded.model_on_device.assert_called_once_with(working_mem_bytes=22 * 2**30)
-        loaded.hold_resident_bytes.assert_called_once_with(2 * 2**30)
-        assert len(emptied) == 1, "nothing moved to RAM: only the flush of closing the swapper"
-
-    def test_expert_swapper_skips_residency_trim_without_partial_loading(self, monkeypatch) -> None:
-        forward_estimate = MagicMock(reservation_bytes=3 * 2**30)
-        monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:0"))
-        monkeypatch.setattr(
-            torch.cuda, "get_device_properties", lambda _: MagicMock(total_memory=24 * 2**30, is_integrated=False)
-        )
-        monkeypatch.setattr(
-            "invokeai.app.invocations.wan.wan_denoise.estimate_wan_denoise_working_memory",
-            lambda *args, **kwargs: forward_estimate,
-        )
-        transformer = _ZeroTransformer()
-        loaded = MagicMock()
-        loaded.supports_partial_loading = False
-        loaded.resident_weight_bytes = 5 * 2**30
-        device_context = MagicMock()
-        device_context.__enter__.return_value = (None, transformer)
-        loaded.model_on_device.return_value = device_context
-        context = MagicMock()
-        context.models.load.return_value = loaded
-        swapper = _ExpertSwapper(
-            context=context,
-            high_model=MagicMock(),
-            low_model=None,
-            inference_dtype=torch.bfloat16,
-            variant=WanVariantType.T2V_A14B,
-            latent_shape=_LATENT_SHAPE,
-            optimize_memory=True,
-        )
-
-        try:
-            assert swapper.get(_ExpertSwapper.HIGH) is transformer
-        finally:
-            swapper.close()
-
-        # Not the aggressive budget: without partial loading the expert asks for its forward's own estimate.
-        loaded.model_on_device.assert_called_once_with(working_memory=forward_estimate)
-        loaded.hold_resident_bytes.assert_not_called()
-        context.logger.warning.assert_called_once()
 
     def test_cfg_doubles_transformer_calls(self, fake_model_root) -> None:
         """With cfg_scale != 1.0 and a negative prompt, each step runs the model twice."""
@@ -1320,6 +1222,53 @@ class TestWanDenoiseInpaint:
 
 
 class TestLoRAExpertWiring:
+    def test_canceling_optimized_video_restores_lora_and_unlocks_both_models(self, fake_model_root) -> None:
+        expert = _ZeroTransformer()
+        expert.blocks = nn.ModuleList()
+        expert.projection = nn.Linear(1, 1, bias=False)
+        nn.init.zeros_(expert.projection.weight)
+        lora = ModelPatchRaw(
+            layers={"lora_transformer-projection": LoRALayer(torch.ones(1, 1), None, torch.ones(1, 1), None, None)}
+        )
+        field = _wan_transformer_field()
+        field.loras.append(
+            LoRAField(lora={"key": "l", "hash": "h", "name": "adapter", "base": "wan", "type": "lora"}, weight=2.0)
+        )
+        ctx = _build_context(
+            expert,
+            variant=WanVariantType.T2V_A14B,
+            model_root=fake_model_root,
+            pos_cond=_make_conditioning(),
+            neg_cond=None,
+        )
+        ctx.config.get.return_value.wan_memory_optimization = True
+        cache = ModelCache(
+            execution_device="cpu",
+            execution_device_working_mem_gb=0,
+            enable_partial_loading=True,
+            keep_ram_copy_of_weights=False,
+            shared_cpu_weights=None,
+        )
+
+        def cancel(*_args):
+            assert expert.projection(torch.ones(1, 1)).item() == 2
+            raise CanceledException()
+
+        try:
+            cache.put("wan-test", expert)
+            cache.put("l", lora)
+            ctx.models.load.side_effect = lambda model: LoadedModel(
+                MagicMock(format=ModelFormat.Diffusers), cache.get(model.key), cache
+            )
+            ctx.util.sd_step_callback.side_effect = cancel
+            inv = _make_video_invocation(transformer_field=field, num_frames=5, steps=2)
+            with pytest.raises(CanceledException):
+                inv._run_diffusion(ctx)
+            assert cache.locks_held() == 0
+            assert expert.projection(torch.ones(1, 1)).item() == 0
+        finally:
+            cache.shutdown()
+
     def test_high_only_loras_do_not_leak_to_low_expert(self, fake_model_root) -> None:
         """A LoRA routed only to the primary (high-noise) list must not be applied to
         the low-noise expert (PR #9163 review): the old ``loras_low_noise or loras``
@@ -1328,7 +1277,6 @@ class TestLoRAExpertWiring:
         high-only targeting was impossible."""
         from unittest.mock import patch
 
-        from invokeai.app.invocations.model import LoRAField
         from invokeai.app.invocations.wan.wan_denoise import _ExpertSwapper  # noqa: F401 (documents the patch target)
 
         captured: dict = {}
@@ -1827,10 +1775,7 @@ def test_outgoing_expert_is_collectable_when_the_denoise_loop_loads_the_next(
         else:
             expert = _ZeroTransformer(label="high")
             high_ref.append(weakref.ref(expert))
-        loaded = _make_loaded_model(expert)
-        # A plain int, as on the real LoadedModel: a mock attribute would point back at `loaded`.
-        loaded.weight_bytes = 0
-        return loaded
+        return _make_loaded_model(expert)
 
     ctx.models.load.side_effect = load
     field = _wan_transformer_field(dual=True, boundary_ratio=0.5)

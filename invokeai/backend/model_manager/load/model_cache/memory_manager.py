@@ -75,6 +75,14 @@ class CacheClearResult:
     ram_headroom_satisfied: bool = True  # enough configured and live host RAM remained for the request
 
 
+@dataclass(frozen=True)
+class CompanionResidencyTarget:
+    """A weight ceiling and, on dedicated devices, a budget for reclaiming idle allocations."""
+
+    max_resident_bytes: int
+    max_allocated_bytes: int | None = None
+
+
 @dataclass
 class OffloadLedger:
     """Pending allocator releases for one request. A paced lock shares one ledger across `lock` and every
@@ -195,10 +203,11 @@ class MemoryManager:
             in_use = self._get_vram_in_use() if cap_binds else 0
         except Exception:
             pass
-        windows_cuda = sys.platform == "win32" and device_is_integrated_cuda(self._cache.execution_device)
+        device = self._cache.execution_device
+        windows_cuda = sys.platform == "win32" and device_is_integrated_cuda(device)
         resource = "CUDA allocation headroom (including the Windows commit limit)" if windows_cuda else "host memory"
         try:
-            free = self._integrated_cuda_free() if windows_cuda else self.host_memory_available()
+            free = self._integrated_cuda_free(device) if windows_cuda else self.host_memory_available()
             detail = f"{free / MB:.2f}MB of {resource} is free, with {held}"
         except Exception:
             detail = f"{resource} could not be sampled, with {held}"
@@ -257,21 +266,35 @@ class MemoryManager:
         if capped:
             return self._get_vram_cap_room(working_mem_bytes)
 
-        available = TorchDevice.memory_available_to_process(device) - self._get_vram_in_use()
+        return self._device_room(working_mem_bytes)
+
+    def _device_room(
+        self, working_mem_bytes: int | None, max_allocated_bytes: int | None = None, trim_credit: int = 0
+    ) -> int:
+        """Room outside integrated CUDA and explicit cache caps, from one allocation sample."""
+        device = self._cache.execution_device
+        capacity = TorchDevice.memory_available_to_process(device)
+        allocated = self._get_vram_in_use()
         if device_has_dedicated_vram(device):
-            available += self._get_reclaimable_allocator_bytes()
-        return available - self.device_reserve_bytes(working_mem_bytes)
+            capacity += self._get_reclaimable_allocator_bytes()
+        capacity += trim_credit - self.device_reserve_bytes(working_mem_bytes)
+        if max_allocated_bytes is not None:
+            # A desktop allocation or an existing reserve already consumes part of the
+            # requested system share. Compare budgets instead of subtracting it again.
+            capacity = min(capacity, max_allocated_bytes)
+        return capacity - allocated
 
     def _cuda_driver_free(self) -> int:
         device = self._cache.execution_device
         if device_is_integrated_cuda(device):
-            return self._integrated_cuda_free()
+            return self._integrated_cuda_free(device)
         free, _ = TorchDevice.cuda_mem_get_info(device)
         return free
 
-    def _integrated_cuda_free(self) -> int:
+    @staticmethod
+    def _integrated_cuda_free(device: torch.device) -> int:
         return TorchDevice.integrated_cuda_memory_free(
-            self._cache.execution_device, after_pending_pins=weight_streaming.PINNED_STORAGES.host_memory_available
+            device, after_pending_pins=weight_streaming.PINNED_STORAGES.host_memory_available
         )
 
     def _integrated_cuda_budget_limits(
@@ -398,7 +421,7 @@ class MemoryManager:
         device = self._cache.execution_device
         live = 0 if device_has_dedicated_vram(device) else self._get_vram_in_use()
         if device_is_integrated_cuda(device):
-            available = self._integrated_cuda_free() + self._get_reclaimable_allocator_bytes()
+            available = self._integrated_cuda_free(device) + self._get_reclaimable_allocator_bytes()
         else:
             available = TorchDevice.memory_available_to_process(device) - live
         if self._max_vram_cache_size_gb is not None:
@@ -579,9 +602,10 @@ class MemoryManager:
         return cached_model.total_bytes() > 0 and isinstance(cached_model.model, torch.nn.Module)
 
     @staticmethod
-    def reclaim_after_eviction() -> None:
-        """Release unreachable tensors before returning unused allocator blocks."""
-        gc.collect()
+    def reclaim_unused_memory(*, collect_cycles: bool = True) -> None:
+        """Release unused allocator blocks, collecting unreachable tensors after eviction."""
+        if collect_cycles:
+            gc.collect()
         TorchDevice.empty_cache()
 
     def shared_budget_satisfied(self) -> bool:
@@ -1076,6 +1100,7 @@ class MemoryManager:
         all_or_nothing: bool = False,
         honor_cap: bool = True,
         host_scratch: int = 0,
+        max_allocated_bytes: int | None = None,
     ) -> int:
         """Best-effort offload of unlocked models from the execution_device until room is available or all eligible
         entries have been attempted. Host-memory admission refusal may leave an entry resident; unexpected transfer
@@ -1120,6 +1145,8 @@ class MemoryManager:
                     working_mem_bytes, capped, trim_credit, host_scratch=host_scratch
                 )
                 return min(host_room, device_room)
+            if max_allocated_bytes is not None:
+                return self._device_room(working_mem_bytes, max_allocated_bytes, trim_credit)
             return measure(working_mem_bytes) + trim_credit
 
         cache._logger.debug(
@@ -1503,6 +1530,21 @@ class MemoryManager:
         )
         return self._get_physical_vram_available(working_mem_bytes)
 
+    def release_for_switch(self, entry: CacheRecord) -> None:
+        """Offload this handle's idle weights before a replacement loads.
+
+        A prior eviction may have detached the record and admitted another under the same
+        key. Only the record the caller holds belongs to this switch.
+        """
+        if entry.is_locked or entry.in_first_use_window or entry.cached_model.compute_device.type == "cpu":
+            return
+        try:
+            self._move_model_to_ram(entry, entry.cached_model.total_bytes())
+        except Exception as exc:
+            # The replacement still gets normal admission. A log record holding the traceback
+            # would keep this model and a failed transfer's temporary allocations alive.
+            self._cache._logger.warning(f"Could not offload '{entry.key}' before switching models: {exc}")
+
     def offload_model_from_vram(self, model_key: str) -> int:
         """Release one model's idle device weights, retaining the host copy."""
         cache = self._cache
@@ -1544,7 +1586,7 @@ class MemoryManager:
                         continue
                     raise
         if bytes_freed > 0:
-            self.reclaim_after_eviction()
+            self.reclaim_unused_memory()
         return bytes_freed
 
     def placement_policy(self, device: torch.device) -> tuple[bool, bool]:
@@ -1586,7 +1628,7 @@ class MemoryManager:
         stream_started_at: Optional[float] = None,
         offload_ledger: Optional[OffloadLedger] = None,
         *,
-        max_resident_bytes: int | None = None,
+        max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> bool:
         """Place a pinned record on its compute device under the cache lock.
 
@@ -1600,6 +1642,11 @@ class MemoryManager:
 
         cached_model = cache_entry.cached_model
         shared_placement = cache_entry.has_multiple_device_locks
+        max_allocated_bytes = None
+        if isinstance(max_resident_bytes, CompanionResidencyTarget):
+            if self._max_vram_cache_size_gb is None and isinstance(cached_model, CachedModelWithPartialLoad):
+                max_allocated_bytes = max_resident_bytes.max_allocated_bytes
+            max_resident_bytes = max_resident_bytes.max_resident_bytes
         model_cur_vram_bytes = cached_model.cur_vram_bytes()
         model_total_bytes = cached_model.total_bytes()
         model_vram_needed = model_total_bytes - model_cur_vram_bytes
@@ -1627,7 +1674,12 @@ class MemoryManager:
             if model_vram_needed > 0 or (target is not None and target < model_total_bytes):
                 host_scratch = cached_model.transfer_scratch_bytes
 
-        vram_available = self._weight_move_room(working_mem_bytes, host_scratch if target is not None else 0)
+        # The pair's budget governs idle-weight reclamation, including on a warm lock.
+        # Only the measured device room funds the move after that reclamation.
+        if max_allocated_bytes is not None:
+            vram_available = self._device_room(working_mem_bytes, max_allocated_bytes)
+        else:
+            vram_available = self._weight_move_room(working_mem_bytes, host_scratch if target is not None else 0)
         cache._logger.debug(
             f"Before unloading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
         )
@@ -1646,6 +1698,7 @@ class MemoryManager:
             ledger=offload_ledger,
             all_or_nothing=isinstance(cache_entry.cached_model, CachedModelOnlyFullLoad),
             host_scratch=host_scratch,
+            max_allocated_bytes=max_allocated_bytes,
         )
         cache._logger.debug(f"Unloaded models (if necessary): vram_bytes_freed={(vram_bytes_freed / MB):.2f}MB")
 
@@ -1968,6 +2021,60 @@ class MemoryManager:
             if budget <= 0:
                 break
         return weight_bytes, truncated
+
+    @staticmethod
+    def residency_target(device: torch.device, preferred_bytes: int) -> int | None:
+        """Whether this device benefits from the requested streaming preference.
+
+        Report a preference even when partial loading is disabled so callers can explain
+        why the model must still be loaded in full.
+        """
+        if device.type != "cuda":
+            return None
+        if (
+            not device_is_integrated_cuda(device)
+            and torch.cuda.get_device_properties(device).total_memory <= preferred_bytes
+        ):
+            return None
+        return preferred_bytes
+
+    def companion_residency_target(
+        self,
+        entry: CacheRecord,
+        *,
+        companion_bytes: int,
+        working_mem_bytes: int,
+        leave_free_bytes: int,
+        minimum_bytes: int,
+    ) -> CompanionResidencyTarget | None:
+        """Prefer a bounded second model when two concurrent models would crowd the system.
+
+        An explicit cache cap already expresses the user's budget. A shared pool's live
+        headroom already reflects both the companion and this model's resident weights.
+        A dedicated device uses the two models' independent full sizes, even on a warm lock.
+        """
+        model = entry.cached_model
+        device = model.compute_device
+        if (
+            not isinstance(model, CachedModelWithPartialLoad)
+            or device.type != "cuda"
+            or self._max_vram_cache_size_gb is not None
+        ):
+            return None
+        integrated = device_is_integrated_cuda(device)
+        if integrated:
+            capacity = model.cur_vram_bytes() + self._integrated_cuda_free(device)
+        else:
+            _, total = TorchDevice.cuda_mem_get_info(device)
+            capacity = total - companion_bytes
+        room = capacity - leave_free_bytes - self._working_mem_reserve(working_mem_bytes)
+        if room >= model.total_bytes():
+            return None
+        target = max(room, minimum_bytes)
+        return CompanionResidencyTarget(
+            max_resident_bytes=target,
+            max_allocated_bytes=None if integrated else companion_bytes + target,
+        )
 
     def working_mem_for_residency(self, cache_entry: CacheRecord, max_resident_bytes: int) -> int:
         """Working-memory request that leaves room to bring this model up to its resident weight target."""
