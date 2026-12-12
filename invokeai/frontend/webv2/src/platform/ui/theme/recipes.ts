@@ -1434,14 +1434,19 @@ const resizeCapsule = {
   borderWidth: '1px',
   boxShadow: 'xs',
   content: '""',
+  // The line and the resize cursor mark the divider; the capsule shows once the pointer finds it.
+  opacity: 0,
   position: 'absolute',
-  transition: 'border-color var(--wb-motion-duration-fast) ease',
+  transition: 'border-color var(--wb-motion-duration-fast) ease, opacity var(--wb-motion-duration-fast) ease',
 } as const;
 const resizeCapsuleStates = {
-  '&:hover::after, &[data-dragging]::after': { borderColor: 'fg.subtle' },
-  '&:focus-visible::after': { outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
+  '&:hover::after, &[data-dragging]::after': { borderColor: 'fg.subtle', opacity: 1 },
+  '&:focus-visible::after': { opacity: 1, outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
+  // No hover to reveal it.
+  '@media (hover: none), (pointer: coarse)': { '&::after': { opacity: 1 } },
+  '[data-outlined] > &::after': { borderColor: 'accent.solid', opacity: 1 },
+  // Last: an armed collapse hides the capsule over every other state.
   '&[data-collapse-armed]::after': { opacity: 0 },
-  '[data-outlined] > &::after': { borderColor: 'accent.solid' },
 } as const;
 
 /** The hit strip extends toward the end side, away from the previous pane's scrollbar. */
