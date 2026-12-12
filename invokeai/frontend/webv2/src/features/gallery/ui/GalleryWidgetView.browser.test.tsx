@@ -12,33 +12,37 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GalleryUiAdapter } from './GalleryUiContext';
+import type { GalleryWidgetContextValue } from './GalleryWidgetContext';
 
 import { GalleryItemActionsProvider, GalleryUiProvider } from './GalleryUiContext';
 import { GalleryStatusChip, GalleryWidgetView } from './GalleryWidgetView';
 
 const mocks = vi.hoisted(() => ({
-  boardSharing: undefined as boolean | undefined,
   fetchImageIndexAvailability: vi.fn<() => Promise<ImageIndexAvailability>>(),
   galleryData: null as unknown,
   getItemActionContext: null as null | ComponentProps<GalleryUiAdapter['ItemActionsProvider']>['getItemActionContext'],
+  // Never answers, so only the widget can end a Select all run.
+  listGalleryItemNames: vi.fn((_request: { starred?: boolean }) => new Promise(() => {})),
+  widget: null as GalleryWidgetContextValue | null,
 }));
 
 vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchImageIndexAvailability: () => mocks.fetchImageIndexAvailability(),
+  listGalleryItemNames: mocks.listGalleryItemNames,
 }));
 vi.mock('./GalleryBoardDragMonitor', () => ({ GalleryBoardDragMonitor: () => null }));
 vi.mock('./GalleryLayout', async () => {
   const { useGalleryWidget } = await import('./GalleryWidgetContext');
   return {
-    // What the board panel and menus will read: the context as the widget publishes it.
+    // What the grid, board panel and menus will read: the context as the widget publishes it.
     GalleryLayout: () => {
-      mocks.boardSharing = useGalleryWidget().boardSharing;
+      mocks.widget = useGalleryWidget();
       return null;
     },
   };
 });
-vi.mock('./useGalleryActions', () => ({ useGalleryActions: () => ({}) }));
+vi.mock('./useGalleryActions', () => ({ useGalleryActions: () => ({ selectItem: () => undefined }) }));
 vi.mock('./useGalleryData', () => ({ useGalleryData: () => mocks.galleryData }));
 vi.mock('./useGalleryStarredStrip', () => ({
   useGalleryStarredStrip: () => ({
@@ -61,6 +65,7 @@ let root: Root | null = null;
 
 beforeEach(() => {
   mocks.fetchImageIndexAvailability.mockResolvedValue({ modelName: null, state: 'ready' });
+  mocks.listGalleryItemNames.mockClear();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -185,12 +190,12 @@ const createGalleryData = (deepItem: GalleryImageItem) => ({
   total: 181,
 });
 
-const renderGallery = () =>
+const renderGallery = (uiAdapter = adapter) =>
   act(() =>
     root?.render(
       <ChakraProvider value={system}>
         <QueryClientProvider client={new QueryClient()}>
-          <GalleryUiProvider adapter={adapter}>
+          <GalleryUiProvider adapter={uiAdapter}>
             <GalleryWidgetView region="left" runtime={runtime} />
           </GalleryUiProvider>
         </QueryClientProvider>
@@ -236,7 +241,33 @@ it('publishes whether boards can be shared to the board panel and menus', async 
     )
   );
 
-  expect(mocks.boardSharing).toBe(true);
+  expect(mocks.widget?.boardSharing).toBe(true);
+});
+
+const createListedGalleryData = (item: GalleryImageItem) => ({
+  ...createGalleryData(item),
+  filter: { boardId: 'none', galleryView: 'images', searchTerm: '', starred: false },
+});
+
+it('selects no starred item in a window anchored mid-board, which shows no starred strip', async () => {
+  mocks.galleryData = createListedGalleryData(createImageItem('deep-result'));
+  await renderGallery({ ...adapter, galleryValues: resolvedValues({ galleryPage: 3, selectedBoardId: 'none' }) });
+
+  await act(() => mocks.widget?.selectAll.run());
+
+  expect(mocks.listGalleryItemNames.mock.calls.map(([request]) => request.starred)).toEqual([false]);
+});
+
+it('ends a Select all run when the user selects an item', async () => {
+  const item = createImageItem('deep-result');
+  mocks.galleryData = createListedGalleryData(item);
+  await renderGallery();
+
+  await act(() => mocks.widget?.selectAll.run());
+  expect(mocks.widget?.selectAll.pending).toBe(true);
+
+  await act(() => mocks.widget?.actions.selectItem(item));
+  expect(mocks.widget?.selectAll.pending).toBe(false);
 });
 
 const exits = { clearSearch: vi.fn(), setSemanticSearchMode: vi.fn() };

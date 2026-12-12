@@ -12,6 +12,8 @@ import { getGalleryAutoAddBoardId, getGallerySettings, isLegacyFollowAutoAdd } f
 import { GalleryUiProvider } from '@features/gallery/react';
 import { useAuthSession, useCapabilities } from '@features/identity';
 import { useModelInstallStep } from '@features/models';
+import { removeDeletedQueueResultImages } from '@features/queue';
+import { queryClient } from '@platform/query/client';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
@@ -79,13 +81,12 @@ const loadGalleryItemMenu = (ref: GalleryItemRef, item: GalleryItem | undefined,
   import('./GalleryImageActionsBridge').then((module) => module.loadGalleryItemMenu(ref, item, signal));
 
 export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) => {
-  const { projectId, projectName, galleryValues, generateValues, liveFollowEnabled } = useWorkbenchSelector(
+  const { projectId, projectName, galleryValues, generateValues } = useWorkbenchSelector(
     ({ activeProject: project, scopedDefaults }) => ({
       projectId: project.id,
       projectName: project.name,
       galleryValues: getGalleryValues(project, scopedDefaults),
       generateValues: getProjectWidgetInstance(project, 'generate')?.state?.values ?? EMPTY_WIDGET_VALUES,
-      liveFollowEnabled: project.settings.viewerAutoSwitch === 'progress',
     })
   );
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
@@ -137,6 +138,10 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       exportProject,
       gallery: {
         ...gallery,
+        reconcileDeletedBoardOutcome: (outcome) => {
+          gallery.reconcileDeletedBoardOutcome(outcome);
+          removeDeletedQueueResultImages(queryClient, outcome.deletedImageNames);
+        },
         selectItem: (item, selectionPage) =>
           selectionPage === undefined ? gallery.selectItem(item) : gallery.selectItem(item, undefined, selectionPage),
         setItemMultiSelection: (itemKeys, primaryItem, selectionPage) =>
@@ -205,7 +210,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       },
       ItemActionsProvider: GalleryItemActionsAdapter,
       ImageContextMenu: GalleryImageContextMenu,
-      liveFollowEnabled,
+      liveFollowEnabled: livePreview.followsLive,
       ModelInstallStep: GalleryModelInstallStep,
       progressSessions: livePreview.gallerySessions,
       pinnedProgressSessionId: livePreview.pinnedSessionId,
@@ -267,7 +272,6 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       gallery,
       galleryValues,
       generateValues,
-      liveFollowEnabled,
       livePreview,
       notifications,
       notify,

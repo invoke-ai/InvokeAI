@@ -34,7 +34,7 @@ export const QueueHeaderLabel = () => {
           {t('widgets.queue.generating', { count: inProgress })}
         </Text>
         {' · '}
-        {t('widgets.queue.waiting', { count: pending })}
+        {t('widgets.queue.queued', { count: pending })}
         {activity === 'loading-model' ? ` · ${t('widgets.queue.loadingModel', { model: loadingModel })}` : null}
       </Text>
     </HStack>

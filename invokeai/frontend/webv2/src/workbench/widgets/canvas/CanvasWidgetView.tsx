@@ -29,6 +29,7 @@ import {
   useWidgetValuesSelector,
   useWorkbenchCommands,
   useWorkbenchQueries,
+  useWorkbenchSelector,
 } from '@workbench/WorkbenchContext';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -163,6 +164,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   const projectId = useActiveProjectId();
   const canvas = useActiveProjectSelector((project) => project.canvas);
   const queueItems = useActiveProjectSelector((project) => project.queue.items);
+  const isStagingAutoSwitchHeld = useWorkbenchSelector((snapshot) => snapshot.activeAutoSwitchHolds.canvas);
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
   const { document, stagingArea } = canvas;
   const fontReferences = useMemo(() => engine?.fonts.collectReferences(document) ?? [], [document, engine]);
@@ -408,7 +410,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     [engine, notifications, t]
   );
 
-  /** Pastes an image off the system clipboard as a new layer over the bbox. */
+  /** Pastes an image off the system clipboard as a new layer. */
   const pasteFromClipboard = useCallback(() => {
     const mountedEngine = engine;
     if (!mountedEngine) {
@@ -435,8 +437,9 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         notifications.add({ kind: 'error', title: t('widgets.canvas.clipboard.pasteFailed') });
         return;
       }
-      const result = mountedEngine.selection.pasteImage(pixels);
-      if (result.status !== 'created') {
+      const result = await mountedEngine.selection.pasteImage(pixels);
+      // The engine reports a paste under a staged result itself.
+      if (result.status !== 'created' && result.status !== 'staged-result') {
         reportLayerOperation(result.status, notify.error, t);
       }
     })();
@@ -732,6 +735,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
                 antialiasProgressImages={antialiasProgressImages}
                 areThumbnailsVisible={stagingArea.areThumbnailsVisible}
                 autoSwitchMode={stagingArea.autoSwitchMode}
+                autoSwitchPaused={isStagingAutoSwitchHeld}
                 canAccept={canAcceptStagedImage}
                 hasMultipleSlots={hasMultipleStagingSlots}
                 isGenerating={isCanvasGenerationInFlight}

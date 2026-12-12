@@ -46,7 +46,7 @@ const SURFACE_HINTS: Record<string, ShortcutHintSnapshot> = {
     hints: [
       { commandId: 'gallery.galleryNavRight', labelKey: 'workbench.shortcuts.actions.nextImage' },
       { commandId: 'gallery.extendSelectionRight', labelKey: 'workbench.shortcuts.actions.extendSelection' },
-      { commandId: 'gallery.selectAllOnPage', labelKey: 'workbench.shortcuts.actions.selectPage' },
+      { commandId: 'gallery.selectAllOnPage', labelKey: 'workbench.shortcuts.actions.selectAll' },
     ],
   },
   workflow: {

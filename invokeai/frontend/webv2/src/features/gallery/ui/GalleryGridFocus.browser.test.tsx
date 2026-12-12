@@ -203,6 +203,7 @@ const select = (item: GalleryItem | null) =>
   setState({ followedSessionId: null, gallery: { ...state.gallery, ...selectionOf(item) } });
 
 const actions = {
+  clearSelection: () => select(null),
   loadMore: vi.fn(),
   selectItem: select,
   selectItemRange: (refs: GalleryItemRef[], primary: GalleryItem) =>
@@ -322,6 +323,7 @@ const GalleryRegion = ({ runtime }: { runtime: ReturnType<typeof createGalleryRu
     projectName: 'Project',
     region: 'right',
     runtime,
+    selectAll: { pending: false, run: vi.fn(), syncCommitted: vi.fn() },
     starredStrip: {
       items: strip,
       state: { ...READY_LISTING, status: strip.length > 0 ? 'ready' : 'empty' },
@@ -604,7 +606,7 @@ describe('Gallery grid keyboard focus', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it('keeps a starred tile focused as the star moves it into the strip', async () => {
+  it('hands focus to the tile that takes the place of one the star moves into the strip', async () => {
     await renderGrid(createItems(6), { strip: [createItem('starred-0.png', { starred: true })] });
     const star = host!.querySelector<HTMLButtonElement>('button[aria-label="Star image-2.png"]')!;
 
@@ -614,9 +616,46 @@ describe('Gallery grid keyboard focus', () => {
     });
     await settle();
 
-    expect(focusedThumbnail()).toBe('image-2.png');
-    expect(document.activeElement?.closest('[data-gallery-section="starred"]')).not.toBeNull();
+    expect(thumbnail('image-2.png')!.closest('[data-gallery-section="starred"]')).not.toBeNull();
+    expect(focusedThumbnail()).toBe('image-3.png');
     expect(selectedKey()).toBe('image:image-0.png');
+  });
+
+  const moveOffBoard = (name: string) =>
+    setGallery({
+      items: state.gallery.items.filter((item) => item.name !== name),
+      selectedItemKey: null,
+      selectedItemKeys: [],
+    });
+
+  it('hands focus from a tile moved off the board to the one that took its place, which the next arrow selects', async () => {
+    const items = createItems(6);
+    await renderGrid(items, { selected: items[2]! });
+    await tabIntoGallery();
+
+    await act(() => moveOffBoard('image-2.png'));
+    await until(() => expect(focusedThumbnail()).toBe('image-3.png'));
+    await press('{ArrowRight}');
+
+    expect(selectedKey()).toBe('image:image-3.png');
+    await press('{ArrowRight}');
+    expect(selectedKey()).toBe('image:image-4.png');
+  });
+
+  it.each([
+    ['galleryNavRight', 'image-2.png', 'image-3.png'],
+    ['galleryNavLeft', 'image-2.png', 'image-1.png'],
+    ['galleryNavLeft', 'image-5.png', 'image-4.png'],
+  ])('runs %s from the place of a selection moved off the board, not from the top', async (command, moved, landed) => {
+    const items = createItems(6);
+    await renderGrid(items, { selected: items.find((item) => item.name === moved)! });
+    button('Elsewhere').focus();
+
+    await act(() => moveOffBoard(moved));
+    await act(() => runtimeMocks.extensions.commands.executeForSource(`gallery.${command}`, gallerySource));
+    await settle();
+
+    expect(selectedKey()).toBe(`image:${landed}`);
   });
 
   it('steps from a starred selection beyond the strip, as Preview does, not from the first starred tile', async () => {
@@ -1031,7 +1070,7 @@ describe('Gallery grid keyboard focus', () => {
     await until(() => expect(focusedThumbnail()).toBe('image-1.png'));
   });
 
-  it('keeps stepping from the selection as results arrive above it and as it moves into the strip', async () => {
+  it('keeps stepping from the selection as results arrive above it, and from its place once starred into the strip', async () => {
     const strip = [createItem('starred-0.png', { starred: true }), createItem('starred-1.png', { starred: true })];
     const items = createItems(40);
     await renderGrid(items, { sessions: [createSession('running', 'running')], strip });
@@ -1050,9 +1089,10 @@ describe('Gallery grid keyboard focus', () => {
     expect(focusedThumbnail()).toBe('image-6.png');
 
     await press('.');
-    await until(() => expect(document.activeElement?.closest('[data-gallery-section="starred"]')).not.toBeNull());
+    await until(() => expect(focusedThumbnail()).toBe('image-7.png'));
+    expect(thumbnail('image-6.png')!.closest('[data-gallery-section="starred"]')).not.toBeNull();
     await press('{ArrowRight}');
-    expect(selectedKey()).toBe('image:result-0.png');
-    expect(focusedThumbnail()).toBe('result-0.png');
+    expect(selectedKey()).toBe('image:image-7.png');
+    expect(focusedThumbnail()).toBe('image-7.png');
   });
 });

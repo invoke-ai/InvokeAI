@@ -56,8 +56,8 @@ export const getQueueActiveSessions = (
 };
 
 /**
- * Shared by Preview and Canvas staging: `latest` and `progress` select each landed result; `off` only when none is.
- * Only `progress` shows generating slots, from their own first frame; picking a result pauses it (Off).
+ * The user's Auto-switch setting, shared by Preview and Canvas staging: `latest` and `progress` select each landed
+ * result, `off` only when none is selected; only `progress` shows generating slots, from their own first frame.
  */
 export type AutoSwitchMode = 'latest' | 'off' | 'progress';
 
@@ -67,6 +67,14 @@ export interface AutoSwitchLiveSlot {
   state: 'queued' | 'running' | 'settling';
 }
 
+/**
+ * `held`: the user picked a finished result, so following pauses (as Off would) and the setting stays. A hold is
+ * transient view state, released by the user's next submission to the view's destination or any mode chosen.
+ */
+export const isAutoSwitchFollowing = (mode: AutoSwitchMode, held: boolean): boolean => mode !== 'off' && !held;
+
+export const isAutoSwitchFollowingLive = (mode: AutoSwitchMode, held: boolean): boolean => mode === 'progress' && !held;
+
 /** A pin holds only while its slot runs; a slot that settles, ends or never started releases it. */
 export const isAutoSwitchPinHeld = (lives: readonly AutoSwitchLiveSlot[], pinnedId: string | null): boolean =>
   pinnedId !== null && lives.some((live) => live.id === pinnedId && live.state === 'running');
@@ -74,10 +82,11 @@ export const isAutoSwitchPinHeld = (lives: readonly AutoSwitchLiveSlot[], pinned
 /** In progress only: the pinned running slot, else the newest running one with a frame, else a settling one. */
 export const getAutoSwitchFollowedLive = <T extends AutoSwitchLiveSlot>(
   mode: AutoSwitchMode,
+  held: boolean,
   lives: readonly T[],
   pinnedId: string | null
 ): T | null => {
-  if (mode !== 'progress') {
+  if (!isAutoSwitchFollowingLive(mode, held)) {
     return null;
   }
 
@@ -89,13 +98,17 @@ export const getAutoSwitchFollowedLive = <T extends AutoSwitchLiveSlot>(
   );
 };
 
+/** Picking a finished result holds wherever following would move the view; a generating slot chooses In progress. */
 export const pickAutoSwitch = (
+  mode: AutoSwitchMode,
   pick: { kind: 'live'; id: string } | { kind: 'result' }
-): { mode: AutoSwitchMode; pinnedId: string | null } =>
-  pick.kind === 'live' ? { mode: 'progress', pinnedId: pick.id } : { mode: 'off', pinnedId: null };
+): { held: boolean; mode: AutoSwitchMode; pinnedId: string | null } =>
+  pick.kind === 'live'
+    ? { held: false, mode: 'progress', pinnedId: pick.id }
+    : { held: mode !== 'off', mode, pinnedId: null };
 
-export const selectsLandedResult = (mode: AutoSwitchMode, hasSelectedResult: boolean): boolean =>
-  mode !== 'off' || !hasSelectedResult;
+export const selectsLandedResult = (mode: AutoSwitchMode, held: boolean, hasSelectedResult: boolean): boolean =>
+  isAutoSwitchFollowing(mode, held) || !hasSelectedResult;
 
 /** A tile per unfinished batch slot, including work waiting to start. */
 export type QueueProgressSession = Omit<QueueActiveSession, 'backendItemId' | 'hasOwnFrame' | 'state'> & {

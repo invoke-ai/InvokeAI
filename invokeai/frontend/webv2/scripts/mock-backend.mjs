@@ -2205,7 +2205,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(200, scopedItems.find((item) => item.status === 'in_progress') ?? null);
         }
         if (action === 'next') {
-          return json(200, scopedItems.find((item) => item.status === 'pending' || item.status === 'waiting') ?? null);
+          // Like the backend: only a pending item is next; a waiting one has already started.
+          return json(200, scopedItems.find((item) => item.status === 'pending') ?? null);
         }
         if (action === 'list_all') {
           return json(200, scopedItems);
@@ -2310,7 +2311,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
           let canceled = 0;
           for (const item of scopedItems) {
-            if (item.status === 'pending' || item.status === 'in_progress') {
+            if (ACTIVE_QUEUE_STATUSES.has(item.status)) {
               item.status = 'canceled';
               canceled += 1;
             }

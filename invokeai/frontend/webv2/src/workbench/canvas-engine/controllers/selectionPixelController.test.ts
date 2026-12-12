@@ -129,6 +129,7 @@ const createHarness = (
     layers,
     markDirty: calls.markDirty,
     notifyPainted: calls.notifyPainted,
+    refusesUnderStagedResult: () => false,
     reportRefusal: calls.reportRefusal,
     requestRasterization: calls.requestRasterization,
     selection,
