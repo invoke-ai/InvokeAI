@@ -1,0 +1,24 @@
+title: TTS Node
+author: mattelli
+repo: https://github.com/mattelli/tts-node
+summary: Synthesize speech with Qwen3-TTS and turn it into LTX-2 audio conditioning latents.
+description: >-
+  Synthesis runs through the `audiocpp_cli` binary from audio.cpp, so the pack
+  installs no Python packages into InvokeAI's environment: the binary and the
+  quantised GGUF weights are downloaded by the pack itself, and the resulting WAV
+  is read back with the standard library.
+
+  `Qwen3 TTS` covers the whole Qwen3-TTS family. The model dropdown picks the
+  checkpoint, and its variant decides which voice inputs apply: CustomVoice uses
+  one of nine packaged voices, Base clones from a reference WAV, and VoiceDesign
+  invents a voice from a written description. The `backend` input chooses CPU or
+  GPU (Vulkan).
+categories: [video-3d]
+nodes:
+  - name: Qwen3 TTS
+    description: Synthesizes speech from text with a Qwen3-TTS checkpoint, returning a 24 kHz mono waveform.
+  - name: Encode Audio Latents - LTX-2
+    description: Encodes a waveform into LTX-2 audio conditioning latents, so a generated voice can drive an LTX-2 generation.
+links:
+  - label: Example workflow
+    url: https://github.com/mattelli/tts-node/blob/main/workflows/tts_to_video_ltx2.json
