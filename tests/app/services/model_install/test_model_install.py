@@ -4,6 +4,7 @@ Test the model installer
 
 import errno
 import gc
+import io
 import json
 import os
 import platform
@@ -21,6 +22,8 @@ from typing import Any, Callable, Dict, Optional
 from unittest.mock import MagicMock
 
 import pytest
+from filelock import FileLock
+from filelock import Timeout as FileLockTimeout
 from pydantic_core import Url
 from requests import ConnectionError as RequestsConnectionError
 from requests import HTTPError, Request, Response, Timeout
@@ -6738,6 +6741,520 @@ def test_download_and_cache_model_never_looks_up_a_commit(
     assert path.read_bytes() == data
     assert branch.heads == []
     assert len(branch.gets) == 1
+
+
+class _StallMidBodyAdapter(BaseAdapter):
+    """Serves `data`, but its body stops after `first` bytes until `release` is set.
+
+    `first_chunk_sent` is set once the client came back for more, so the first bytes are already written to disk.
+    """
+
+    def __init__(self, data: bytes, first: int) -> None:
+        super().__init__()
+        self._data = data
+        self._first = first
+        self.release = threading.Event()
+        self.first_chunk_sent = threading.Event()
+        self.gets = 0
+
+    def send(self, request, **kwargs):
+        self.gets += 1
+        remaining = [self._data[: self._first], self._data[self._first :]]
+        adapter = self
+
+        class _Body:
+            def read(self, amt: Optional[int] = None) -> bytes:
+                if not remaining:
+                    return b""
+                if len(remaining) == 1:
+                    adapter.first_chunk_sent.set()
+                    adapter.release.wait(timeout=30)
+                return remaining.pop(0)
+
+            def close(self) -> None:
+                pass
+
+        response = Response()
+        response.status_code = 200
+        response.headers["Content-Length"] = str(len(self._data))
+        response.url = request.url
+        response.request = request
+        response.raw = _Body()
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def test_download_and_cache_model_ignores_a_partial_left_by_an_earlier_run(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """A `.downloading` file in the cache, as an older version leaves it, is neither returned nor touched."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    (cache_dir / f"{_TI_FILE}.downloading").write_bytes(b"\x00\x01")
+
+    path = mm2_installer.download_and_cache_model(url)
+
+    assert path == cache_dir / _TI_FILE
+    assert path.read_bytes() == data
+    assert sorted(p.name for p in cache_dir.iterdir()) == [_TI_FILE, f"{_TI_FILE}.downloading"]
+    assert (cache_dir / f"{_TI_FILE}.downloading").read_bytes() == b"\x00\x01"
+
+
+def _staging_root(cache_dir: Path) -> Path:
+    return cache_dir.parent / ".staging"
+
+
+def _staging_dirs(cache_dir: Path) -> list[str]:
+    """Names of the staging directories; lock files, which POSIX leaves behind, are not counted."""
+    root = _staging_root(cache_dir)
+    return sorted(p.name for p in root.iterdir() if p.is_dir()) if root.exists() else []
+
+
+def _seed_interrupted_repo_download(cache_dir: Path, diffusers_dir: Path) -> Path:
+    """The layout an older version left behind: a finished part next to a partial one."""
+    repo_dir = cache_dir / "sdxl-turbo"
+    (repo_dir / "vae").mkdir(parents=True)
+    (repo_dir / "model_index.json").write_bytes((diffusers_dir / "model_index.json").read_bytes())
+    (repo_dir / "vae" / "diffusion_pytorch_model.fp16.safetensors.downloading").write_bytes(b"partial")
+    return repo_dir
+
+
+def _assert_complete_repo(path: Path, cache_dir: Path, diffusers_dir: Path) -> None:
+    assert [p.name for p in (path / "vae").iterdir() if p.name.endswith(".safetensors")]
+    assert (path / "model_index.json").read_bytes() == (diffusers_dir / "model_index.json").read_bytes()
+    assert not [p for p in cache_dir.rglob("*") if p.name.endswith(".downloading")]
+
+
+def test_download_and_cache_model_retries_a_repo_after_its_metadata_was_unavailable(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path
+) -> None:
+    """A failed metadata fetch must not leave a directory the next call returns as a finished download."""
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    api = "https://huggingface.co/api/models/stabilityai/sdxl-turbo"
+    online = mm2_session.get_adapter(api)
+    mm2_session.mount(api, _RaisingAdapter(RequestsConnectionError("offline")))
+
+    with pytest.raises(ModelMetadataUnavailableError):
+        mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+    assert mm2_installer._completed_cache_entry(cache_dir) is None
+    assert _staging_dirs(cache_dir) == []
+
+    mm2_session.mount(api, online)
+    path = mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+
+    assert path == repo_dir
+    _assert_complete_repo(path, cache_dir, diffusers_dir)
+
+
+def test_download_and_cache_model_never_reuses_files_of_an_earlier_attempt(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path
+) -> None:
+    """A stale file of the same size as the current one must not survive from an interrupted attempt."""
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    remote = (diffusers_dir / "model_index.json").read_bytes()
+    stale = bytes([remote[0] ^ 1]) + remote[1:]
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    (repo_dir / "model_index.json").write_bytes(stale)
+    leftover = _staging_root(cache_dir) / "deadbeef" / "sdxl-turbo"
+    leftover.mkdir(parents=True)
+    (leftover / "model_index.json").write_bytes(stale)
+
+    path = mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+
+    assert path == repo_dir
+    assert (path / "model_index.json").read_bytes() == remote
+    # Another attempt's staging directory is not ours to touch.
+    assert (leftover / "model_index.json").read_bytes() == stale
+
+
+def test_download_and_cache_model_waits_for_a_download_that_has_written_a_chunk(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second request for a source whose download is under way waits for it instead of taking its partial file."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    stalled = _StallMidBodyAdapter(data, first=len(data) // 2)
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT, get=stalled))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    results: dict[str, Path] = {}
+    errors: list[BaseException] = []
+    second_waits = threading.Event()
+    entered: list[str] = []
+    in_process_lock = mm2_installer._download_cache_lock
+
+    class _AnnouncedLock:
+        """The per-process lock, announcing the second request that is about to wait on it."""
+
+        def __init__(self, lock: threading.Lock) -> None:
+            self._lock = lock
+
+        def __enter__(self) -> None:
+            entered.append(threading.current_thread().name)
+            if len(entered) == 2:
+                second_waits.set()
+            self._lock.acquire()
+
+        def __exit__(self, *exc: object) -> None:
+            self._lock.release()
+
+    monkeypatch.setattr(mm2_installer, "_download_cache_lock", lambda key: _AnnouncedLock(in_process_lock(key)))
+
+    def _request(name: str) -> None:
+        try:
+            results[name] = mm2_installer.download_and_cache_model(url)
+        except BaseException as excp:  # surfaced by the assertions below
+            errors.append(excp)
+
+    first = threading.Thread(target=_request, args=("first",), name="first")
+    second = threading.Thread(target=_request, args=("second",), name="second")
+    first.start()
+    try:
+        assert stalled.first_chunk_sent.wait(timeout=10)
+        # A download under way lives in a private staging directory, never in the cache directory proper.
+        assert not cache_dir.exists()
+        assert len(_staging_dirs(cache_dir)) == 1
+
+        second.start()
+        # The second request is about to wait on the in-process lock, which the first releases only after it has
+        # published. It started no download of its own (`gets == 1` below).
+        assert second_waits.wait(timeout=10)
+    finally:
+        stalled.release.set()
+        first.join(timeout=10)
+        if second.ident is not None:
+            second.join(timeout=10)
+
+    assert errors == []
+    assert not first.is_alive() and not second.is_alive()
+    assert results["first"] == results["second"]
+    assert results["second"].read_bytes() == data
+    assert stalled.gets == 1
+    assert [p.name for p in cache_dir.iterdir()] == [_TI_FILE]
+
+
+def test_download_and_cache_model_reaps_day_old_orphans_only_on_a_miss(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """A miss removes leftovers nothing has written to for a day, of any source; a hit touches nothing."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    staging_root = _staging_root(cache_dir)
+    two_days_ago = time.time() - 2 * 24 * 3600
+
+    def _seed_orphans() -> None:
+        for name in ("old", "fresh"):
+            (staging_root / name).mkdir(parents=True, exist_ok=True)
+            (staging_root / name / "x.downloading").write_bytes(b"x")
+        for path in (staging_root / "old" / "x.downloading", staging_root / "old"):
+            os.utime(path, (two_days_ago, two_days_ago))
+
+    _seed_orphans()
+    cache_dir.mkdir(parents=True)
+    legacy_partial = cache_dir / "legacy.bin.downloading"
+    legacy_partial.write_bytes(b"x")
+    os.utime(legacy_partial, (two_days_ago, two_days_ago))
+
+    mm2_installer.download_and_cache_model(url)
+
+    assert sorted(p.name for p in cache_dir.iterdir()) == [_TI_FILE]
+    assert _staging_dirs(cache_dir) == ["fresh"]
+
+    _seed_orphans()
+    path = mm2_installer.download_and_cache_model(url)
+
+    assert path.read_bytes() == data
+    assert _staging_dirs(cache_dir) == ["fresh", "old"]
+
+
+def test_download_and_cache_model_keeps_the_staging_directory_of_a_live_writer(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """A day-old staging directory is not reaped while its writer holds its lock file."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    two_days_ago = time.time() - 2 * 24 * 3600
+    for name in ("live", "dead"):
+        directory = _staging_root(cache_dir) / name
+        directory.mkdir(parents=True)
+        (directory / "x.downloading").write_bytes(b"x")
+        os.utime(directory / "x.downloading", (two_days_ago, two_days_ago))
+        os.utime(directory, (two_days_ago, two_days_ago))
+
+    with FileLock(_staging_root(cache_dir) / "live.lock"):
+        mm2_installer.download_and_cache_model(url)
+
+    # The unlocked sibling shows the reaper ran, so the held one was spared by its lock alone.
+    assert _staging_dirs(cache_dir) == ["live"]
+    assert (_staging_root(cache_dir) / "live" / "x.downloading").read_bytes() == b"x"
+
+
+def test_download_and_cache_model_leaves_nothing_behind_when_the_download_fails(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT, get=TestAdapter(b"", status=503)))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+
+    with pytest.raises(Exception, match="SERVICE UNAVAILABLE"):
+        mm2_installer.download_and_cache_model(url)
+
+    assert not cache_dir.exists()
+    assert _staging_dirs(cache_dir) == []
+    if os.name == "nt":  # POSIX leaves lock files behind by design
+        assert list(_staging_root(cache_dir).iterdir()) == []
+
+
+def test_download_and_cache_model_hit_writes_nothing(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    url = _ti_url("main") + "?download=true"
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    (cache_dir / _TI_FILE).write_bytes(b"cached")
+
+    def _listing() -> list[tuple[str, int]]:
+        return sorted(
+            (p.relative_to(cache_dir.parent).as_posix(), p.stat().st_mtime_ns) for p in cache_dir.parent.rglob("*")
+        )
+
+    before = _listing()
+
+    assert mm2_installer.download_and_cache_model(url) == cache_dir / _TI_FILE
+    assert _listing() == before
+    assert not (cache_dir.parent / ".locks").exists() and not (cache_dir.parent / ".staging").exists()
+
+
+def test_download_and_cache_model_publishes_by_rename_and_never_copies(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    monkeypatch.setattr(model_install_default, "_MOVE_RETRY_DELAY_SECONDS", 0.0)
+    real_rename = os.rename
+    failures = {"left": 10**6}
+    publishes: list[int] = []
+
+    def _locked_rename(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(dst).parent == cache_dir:
+            publishes.append(1)
+            if failures["left"] > 0:
+                failures["left"] -= 1
+                raise PermissionError(13, "held by a scanner", str(src))
+        real_rename(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", _locked_rename)
+
+    # A rename that keeps failing propagates: no entry, in particular no copy, appears in the cache directory.
+    with pytest.raises(PermissionError):
+        mm2_installer.download_and_cache_model(url)
+    assert len(publishes) == 5
+    assert not cache_dir.exists() or list(cache_dir.iterdir()) == []
+
+    # A rename that fails once is retried.
+    failures["left"] = 1
+    path = mm2_installer.download_and_cache_model(url)
+    assert path == cache_dir / _TI_FILE
+    assert path.read_bytes() == data
+
+
+class _NumberedPayloadAdapter(BaseAdapter):
+    """Serves a different payload to each request: `payloads[n]` to the n-th GET."""
+
+    def __init__(self, payloads: list[bytes]) -> None:
+        super().__init__()
+        self._payloads = payloads
+        self._count = 0
+        self._guard = threading.Lock()
+
+    def send(self, request, **kwargs):
+        with self._guard:
+            data = self._payloads[self._count % len(self._payloads)] if request.method == "GET" else self._payloads[0]
+            self._count += 1
+        response = Response()
+        response.status_code = 200
+        response.headers["Content-Length"] = str(len(data))
+        response.url = request.url
+        response.request = request
+        response.raw = io.BytesIO(data)
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def _second_installer(mm2_installer: ModelInstallService, mm2_session) -> ModelInstallService:
+    """Another service on the same cache directory: its own in-process lock, as a second server process has."""
+    return ModelInstallService(
+        app_config=mm2_installer.app_config,
+        record_store=MagicMock(),
+        download_queue=mm2_installer._download_queue,
+        session=mm2_session,
+    )
+
+
+def _publish_after(installer: ModelInstallService, event: threading.Event, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the installer, once its download is under way, until `event` is set; it then publishes after the others."""
+    download = installer._multifile_download
+
+    def _held(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        job = download(*args, **kwargs)
+        assert event.wait(timeout=30)
+        return job
+
+    monkeypatch.setattr(installer, "_multifile_download", _held)
+
+
+def _run_two_writers(
+    first: Callable[[], Path],
+    second: Callable[[], Path],
+    first_done: threading.Event,
+    during: Optional[Callable[[], None]] = None,
+) -> tuple[Path, Path]:
+    """Run `second` (held before publishing) and `first` in threads, call `during` from the test thread meanwhile,
+    and return both results."""
+    results: dict[str, Path] = {}
+    errors: list[BaseException] = []
+
+    def _run(name: str, fn: Callable[[], Path]) -> None:
+        try:
+            results[name] = fn()
+        except BaseException as excp:  # surfaced by the assertions below
+            errors.append(excp)
+        if name == "first":
+            first_done.set()
+
+    threads = [
+        threading.Thread(target=_run, args=("second", second)),
+        threading.Thread(target=_run, args=("first", first)),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        if during is not None:
+            during()
+    finally:
+        for thread in threads:
+            thread.join(timeout=30)
+    assert errors == [] and not any(t.is_alive() for t in threads)
+    return results["first"], results["second"]
+
+
+def test_download_and_cache_model_keeps_the_first_published_file_when_a_second_download_finishes(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.test/asset.bin"
+    payloads = [b"first payload", b"second payload!"]
+    mm2_session.mount(url, _NumberedPayloadAdapter(payloads))
+    other = _second_installer(mm2_installer, mm2_session)
+    first_done = threading.Event()
+    _publish_after(other, first_done, monkeypatch)
+
+    published: list[bytes] = []
+
+    def _first() -> Path:
+        path = mm2_installer.download_and_cache_model(url)
+        published.append(path.read_bytes())
+        return path
+
+    first, second = _run_two_writers(_first, lambda: other.download_and_cache_model(url), first_done)
+
+    assert first == second
+    # The second download finished with a different payload, but the bytes the first writer got stay in place.
+    assert published[0] in payloads
+    assert first.read_bytes() == published[0]
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    assert [p.name for p in cache_dir.iterdir()] == ["asset.bin"]
+
+
+def test_download_and_cache_model_keeps_a_repo_published_by_another_writer_recovering_the_same_interruption(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Writer B finds the legacy entry unfinished when it checks before publishing, then writer A tries to publish.
+
+    Without a lock around B's check and move, A sets aside B's finished repo and the path B returned changes under
+    it. Here A cannot enter while B holds the cache's lock, and B's repo, published first, stays as it is.
+    """
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    other = _second_installer(mm2_installer, mm2_session)
+    b_downloaded, b_checked, b_release = threading.Event(), threading.Event(), threading.Event()
+
+    # A starts downloading only once B has made its publish check.
+    a_download = mm2_installer._multifile_download
+
+    def _a_download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        assert b_checked.wait(timeout=30)
+        return a_download(*args, **kwargs)
+
+    monkeypatch.setattr(mm2_installer, "_multifile_download", _a_download)
+
+    b_download = other._multifile_download
+
+    def _b_download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        job = b_download(*args, **kwargs)
+        b_downloaded.set()
+        return job
+
+    monkeypatch.setattr(other, "_multifile_download", _b_download)
+
+    # B's first check after its download is the one before publishing, made under the cache's lock. B stays there,
+    # having found the entry unfinished, until the test releases it.
+    b_check = other._completed_cache_entry
+
+    def _paused_check(model_path: Path) -> Optional[Path]:
+        entry = b_check(model_path)
+        if entry is None and b_downloaded.is_set():
+            b_checked.set()
+            assert b_release.wait(timeout=30)
+        return entry
+
+    monkeypatch.setattr(other, "_completed_cache_entry", _paused_check)
+
+    def _identity(path: Path) -> dict[str, tuple[int, int]]:
+        return {
+            p.relative_to(path).as_posix(): (p.stat().st_ino, p.stat().st_mtime_ns)
+            for p in path.rglob("*")
+            if p.is_file()
+        }
+
+    snapshots: dict[str, dict[str, tuple[int, int]]] = {}
+
+    def _writer(name: str, installer: ModelInstallService) -> Callable[[], Path]:
+        def _run() -> Path:
+            path = installer.download_and_cache_model("stabilityai/sdxl-turbo")
+            snapshots[name] = _identity(path)
+            return path
+
+        return _run
+
+    def _while_b_publishes() -> None:
+        assert b_checked.wait(timeout=30)
+        # Nobody else gets in while B holds the lock, however many instances share the directory.
+        with pytest.raises(FileLockTimeout):
+            ModelInstallService._cache_file_lock(cache_dir).acquire(timeout=0)
+        b_release.set()
+
+    first, second = _run_two_writers(
+        _writer("a", mm2_installer), _writer("b", other), threading.Event(), during=_while_b_publishes
+    )
+
+    assert first == second == repo_dir
+    # The files A returned are the ones B published: nothing was moved away or replaced.
+    assert snapshots["a"] == snapshots["b"] == _identity(first)
+    _assert_complete_repo(first, cache_dir, diffusers_dir)
 
 
 def test_single_file_hugging_face_install_sends_its_configured_token_to_the_pinned_url(
