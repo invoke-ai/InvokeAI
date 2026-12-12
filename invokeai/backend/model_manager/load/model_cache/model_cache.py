@@ -640,11 +640,6 @@ class ModelCache:
         self._budget_counts_store = (
             ram_budget is not None and shared_cpu_weights is not None and ram_budget.counts_store(shared_cpu_weights)
         )
-        self._enable_partial_loading = enable_partial_loading
-        self._keep_ram_copy_of_weights = keep_ram_copy_of_weights
-        # Notices already emitted, keyed by (topic, device), so each is logged once rather than
-        # on every model load.
-        self._warned_once: set[tuple[str, str]] = set()
         self._execution_device: torch.device = torch.device(execution_device)
         self._storage_device: torch.device = torch.device(storage_device)
 
@@ -662,6 +657,8 @@ class ModelCache:
         self.memory_manager = MemoryManager(
             self,
             execution_device_working_mem_gb=execution_device_working_mem_gb,
+            enable_partial_loading=enable_partial_loading,
+            keep_ram_copy_of_weights=keep_ram_copy_of_weights,
             max_ram_cache_size_gb=max_ram_cache_size_gb,
             max_vram_cache_size_gb=max_vram_cache_size_gb,
             reserve_vram_gb=reserve_vram_gb,
@@ -1112,7 +1109,7 @@ class ModelCache:
         # Use the provided execution device, or fall back to the cache's default
         effective_execution_device = execution_device if execution_device is not None else self._execution_device
 
-        supports_partial_loading, keep_ram_copy = self.memory_manager.placement_policy(effective_execution_device)
+        partial_loading, keep_ram_copy = self.memory_manager.placement_policy(effective_execution_device)
 
         store = self._shared_cpu_weights
         if adoption is not None and (store is None or not isinstance(model, torch.nn.Module)):
@@ -1130,7 +1127,7 @@ class ModelCache:
             if isinstance(model, torch.nn.Module):
                 apply_custom_layers_to_model(model)
 
-            if isinstance(model, torch.nn.Module) and supports_partial_loading and self._enable_partial_loading:
+            if isinstance(model, torch.nn.Module) and partial_loading:
                 wrapped_model = CachedModelWithPartialLoad(
                     model,
                     effective_execution_device,
@@ -1247,18 +1244,6 @@ class ModelCache:
             # unreleasable claimed record is ever created.
             cache_record.admission_claim_ref = weakref.ref(admission_claim)
         return admission_claim
-
-    def _warn_once(self, topic: str, device: torch.device, message: str) -> None:
-        """Log `message` the first time `topic` arises for `device`.
-
-        Undecorated on purpose: only ever called from put(), which already holds the cache lock
-        and records activity.
-        """
-        key = (topic, str(device))
-        if key in self._warned_once:
-            return
-        self._warned_once.add(key)
-        self._logger.warning(message)
 
     def cached_model_keys(self) -> set[str]:
         """Return the base model keys of every model currently resident in this cache.

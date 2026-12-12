@@ -28,7 +28,6 @@ from invokeai.backend.util.devices import (
     device_has_dedicated_vram,
     device_is_integrated_cuda,
 )
-from invokeai.backend.util.level_zero import xpu_device_is_integrated
 from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.working_memory import probe
 
@@ -125,7 +124,7 @@ def _is_integrated_xpu(device: torch.device) -> bool:
     Narrower than ``not device_has_dedicated_vram()``: CPU and MPS also share memory, but their
     keep-RAM-copy behaviour is long-standing and out of scope here.
     """
-    return device.type == "xpu" and xpu_device_is_integrated(device) is True
+    return device.type == "xpu" and not device_has_dedicated_vram(device)
 
 
 class MemoryManager:
@@ -142,12 +141,17 @@ class MemoryManager:
         cache: "ModelCache",
         *,
         execution_device_working_mem_gb: float,
+        enable_partial_loading: bool,
+        keep_ram_copy_of_weights: bool,
         max_ram_cache_size_gb: float | None,
         max_vram_cache_size_gb: float | None,
         reserve_vram_gb: float,
     ):
         self._cache_ref = weakref.ref(cache)
         self._execution_device_working_mem_gb = execution_device_working_mem_gb
+        self._enable_partial_loading = enable_partial_loading
+        self._keep_ram_copy_of_weights = keep_ram_copy_of_weights
+        self._warned_ram_copy: set[torch.device] = set()
         self._max_vram_cache_size_gb = max_vram_cache_size_gb
         self._reserve_vram_gb = reserve_vram_gb
         self.local_ram_cache_size_bytes = self._calc_ram_available_to_model_cache(max_ram_cache_size_gb)
@@ -496,15 +500,13 @@ class MemoryManager:
         total_vram_bytes: int | None = None
         device = self._cache.execution_device
         if device.type == "cuda":
-            integrated_cuda = device_is_integrated_cuda(device)
-            properties = torch.cuda.get_device_properties(device)
-            if integrated_cuda:
+            if device_is_integrated_cuda(device):
                 _, total_vram_bytes = TorchDevice.cuda_mem_get_info(device)
                 if self._max_vram_cache_size_gb is not None:
                     total_vram_bytes = min(total_vram_bytes, int(self._max_vram_cache_size_gb * GB))
                     return max(total_vram_bytes - self.working_memory_floor_bytes, 0)
                 return max(total_vram_bytes - self.working_memory_floor_bytes, MIN_RAM_CACHE_BYTES)
-            total_vram_bytes = properties.total_memory
+            total_vram_bytes = torch.cuda.get_device_properties(device).total_memory
         elif device.type == "xpu" and device_has_dedicated_vram(device):
             # A total of 0 means "unknown" (the device couldn't report total_memory). Treat it like
             # the CPU case (None) so the RAM heuristic below doesn't compute a negative cache cap.
@@ -516,12 +518,7 @@ class MemoryManager:
         # Apply heuristic 1.
         # ------------------
         heuristics_applied = [1]
-        total_system_ram_bytes = psutil.virtual_memory().total
-        # Assumed baseline RAM used by InvokeAI for non-model stuff.
-        baseline_ram_used_by_invokeai = RAM_CACHE_BASELINE_BYTES
-        ram_available_to_model_cache = int(
-            total_system_ram_bytes * RAM_CACHE_SYSTEM_FRACTION - baseline_ram_used_by_invokeai
-        )
+        ram_available_to_model_cache = self._system_ram_allowance_bytes()
 
         # Apply heuristic 2.
         # ------------------
@@ -547,6 +544,11 @@ class MemoryManager:
         return ram_available_to_model_cache
 
     @staticmethod
+    def _system_ram_allowance_bytes() -> int:
+        """System share before applying per-device limits or the minimum cache size."""
+        return int(psutil.virtual_memory().total * RAM_CACHE_SYSTEM_FRACTION) - RAM_CACHE_BASELINE_BYTES
+
+    @staticmethod
     def calc_system_ram_headroom_bytes() -> int:
         """The default system-wide cap on TOTAL model-cache RAM, leaving headroom for the OS.
 
@@ -559,11 +561,7 @@ class MemoryManager:
         much RAM and cause the system to swap. The model manager uses this value to cap that sum so a
         safe amount of RAM is always left for the OS and other processes.
         """
-        total_system_ram_bytes = psutil.virtual_memory().total
-        return max(
-            int(total_system_ram_bytes * RAM_CACHE_SYSTEM_FRACTION) - RAM_CACHE_BASELINE_BYTES,
-            MIN_RAM_CACHE_BYTES,
-        )
+        return max(MemoryManager._system_ram_allowance_bytes(), MIN_RAM_CACHE_BYTES)
 
     def _get_ram_in_use(self) -> int:
         """Get the amount of RAM currently in use.
@@ -1661,12 +1659,11 @@ class MemoryManager:
 
     def offload_model_from_vram(self, model_key: str) -> int:
         """Release one model's idle device weights, retaining the host copy."""
-        cache = self._cache
-        device = cache.execution_device
+        device = self._cache.execution_device
         if (
             device.type == "cpu"
-            or (device.type == "xpu" and not device_has_dedicated_vram(device))
-            or (device_is_integrated_cuda(device) and not cache._keep_ram_copy_of_weights)
+            or _is_integrated_xpu(device)
+            or (device_is_integrated_cuda(device) and not self._keep_ram_copy_of_weights)
         ):
             return 0
         prefix = f"{model_key}:"
@@ -1674,11 +1671,10 @@ class MemoryManager:
 
     def offload_unlocked(self, keep_keys: Collection[str], *, keep_submodels: bool, reclaim: bool = True) -> int:
         """Bulk release skips shared pools where moving weights cannot recover memory."""
-        cache = self._cache
-        device = cache.execution_device
+        device = self._cache.execution_device
         integrated_cuda = device_is_integrated_cuda(device)
         if (not device_has_dedicated_vram(device) and not integrated_cuda) or (
-            integrated_cuda and not cache._keep_ram_copy_of_weights
+            integrated_cuda and not self._keep_ram_copy_of_weights
         ):
             return 0
         keep = set(keep_keys)
@@ -1706,8 +1702,7 @@ class MemoryManager:
         return bytes_freed
 
     def placement_policy(self, device: torch.device) -> tuple[bool, bool]:
-        """Return partial-loading support and whether to retain a host copy on this device."""
-        cache = self._cache
+        """Resolve the configured streaming and host-copy settings for this model's compute device."""
         # Partial loading needs a device whose residency is worth bounding.
         # - When running on CPU, there is no 'loading' to do.
         # - When running on MPS, memory is shared with the CPU, so the default OS memory management already handles this
@@ -1716,25 +1711,25 @@ class MemoryManager:
         #   loading path there. partial_load_to_vram() respects vram_available, whereas the full-load path ignores it
         #   ("no choice but to try and fit it all"), and on Linux that overshoot is an uncatchable OOM-kill rather than
         #   a degraded load. Combined with keep_ram_copy=False below, streaming moves weights rather than copying them.
-        running_with_dedicated_vram = device_has_dedicated_vram(device)
         integrated_xpu = _is_integrated_xpu(device)
-        supports_partial_loading = running_with_dedicated_vram or integrated_xpu or device_is_integrated_cuda(device)
+        partial_loading = self._enable_partial_loading and (
+            integrated_xpu or device_has_dedicated_vram(device) or device_is_integrated_cuda(device)
+        )
 
         # The model manager resolves automatic topology policy for CUDA. Integrated XPU always drops
         # the duplicate CPU copy because its device residency is system RAM.
-        keep_ram_copy = cache._keep_ram_copy_of_weights and not integrated_xpu
+        keep_ram_copy = self._keep_ram_copy_of_weights and not integrated_xpu
 
         # Overriding a setting the user turned on is worth saying once, rather than leaving someone
         # to wonder why it made no difference.
-        if cache._keep_ram_copy_of_weights and integrated_xpu:
-            cache._warn_once(
-                "keep_ram_copy",
-                device,
+        if self._keep_ram_copy_of_weights and integrated_xpu and device not in self._warned_ram_copy:
+            self._warned_ram_copy.add(device)
+            self._cache._logger.warning(
                 f"`keep_ram_copy_of_weights` is enabled but is being ignored on {device}: "
                 "it is an integrated GPU, whose VRAM is system RAM, so a RAM copy would double each model's "
                 "footprint against the same memory. Weights are moved rather than copied.",
             )
-        return supports_partial_loading, keep_ram_copy
+        return partial_loading, keep_ram_copy
 
     def load_locked_model(
         self,

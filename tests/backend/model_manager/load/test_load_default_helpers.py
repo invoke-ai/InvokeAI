@@ -320,8 +320,11 @@ class TestGetSizeFs:
         )
 
         selected_source_bytes = (4 + 32) * torch.float32.itemsize
-        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == (
-            selected_source_bytes + (4 + 32) * 2
+        assert self._flux_loader()._get_load_size_estimates(
+            config, checkpoint, SubModelType.Transformer, include_host=True
+        ) == (
+            selected_source_bytes,
+            selected_source_bytes + (4 + 32) * 2,
         )
 
     def test_flux_non_bundle_does_not_reserve_scale_conversion_bytes(self, tmp_path: Path) -> None:
@@ -331,7 +334,9 @@ class TestGetSizeFs:
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None
         )
 
-        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) is None
+        assert self._flux_loader()._get_load_size_estimates(
+            config, checkpoint, SubModelType.Transformer, include_host=True
+        ) == (checkpoint.stat().st_size, None)
 
     def test_flux_bundle_marker_counts_scale_conversion_even_when_all_keys_are_selected(self, tmp_path: Path) -> None:
         checkpoint = tmp_path / "flux-bundle.safetensors"
@@ -348,12 +353,15 @@ class TestGetSizeFs:
         )
 
         selected_source_bytes = (4 + 8) * torch.float32.itemsize
-        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == (
-            selected_source_bytes + (4 + 8) * torch.bfloat16.itemsize
+        assert self._flux_loader()._get_load_size_estimates(
+            config, checkpoint, SubModelType.Transformer, include_host=True
+        ) == (
+            selected_source_bytes,
+            selected_source_bytes + (4 + 8) * torch.bfloat16.itemsize,
         )
 
-    def test_flux_bundle_passes_total_host_peak_to_integrated_cuda_admission(self, tmp_path: Path) -> None:
-        from invokeai.backend.model_manager.load.model_loaders.flux import FluxCheckpointModel
+    def test_flux_bundle_sizes_cache_and_host_peak_from_one_header(self, tmp_path: Path, monkeypatch) -> None:
+        from invokeai.backend.model_manager.load.model_loaders import flux
 
         checkpoint = tmp_path / "flux-bundle.safetensors"
         marker = "model.diffusion_model.double_blocks.0.img_attn.norm.key_norm.scale"
@@ -370,13 +378,16 @@ class TestGetSizeFs:
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None, name="bundle"
         )
         cache = AdmissionCache(integrated=True, headroom=2**20)
-        loader = make_loader(FluxCheckpointModel, cache)
+        loader = make_loader(flux.FluxCheckpointModel, cache)
         loader._load_model = MagicMock(return_value=object())  # type: ignore[method-assign]
+        reads = MagicMock(wraps=flux.read_safetensors_header)
+        monkeypatch.setattr(flux, "read_safetensors_header", reads)
         loader._load_and_cache(config, SubModelType.Transformer)
 
-        selected = loader.get_size_fs(config, checkpoint, SubModelType.Transformer)
+        selected = (4 + 32 + 8) * torch.float32.itemsize
         converted = (4 + 8) * torch.bfloat16.itemsize
         assert cache.requests == [(selected, selected + converted)]
+        assert reads.call_count == 1
 
 
 def test_cpu_path_load_succeeds_when_host_headroom_is_low(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

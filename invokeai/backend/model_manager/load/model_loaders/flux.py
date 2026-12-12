@@ -933,32 +933,35 @@ class FluxCheckpointModel(ModelLoader):
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
-        if submodel_type is SubModelType.Transformer and model_path.is_file() and model_path.suffix == ".safetensors":
-            header = read_safetensors_header(model_path)
-            if _FLUX_BUNDLE_MARKER_KEY in header:
-                return safetensors_payload_bytes(model_path, _transformer_of_flux_bundle(header))
-        return super().get_size_fs(config, model_path, submodel_type)
+        return self._get_load_size_estimates(config, model_path, submodel_type, include_host=False)[0]
 
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
+    def _get_load_size_estimates(
+        self,
+        config: AnyModelConfig,
+        model_path: Path,
+        submodel_type: Optional[SubModelType] = None,
+        *,
+        include_host: bool,
+    ) -> tuple[int, int | None]:
         if (
             submodel_type is not SubModelType.Transformer
             or not model_path.is_file()
             or model_path.suffix != ".safetensors"
         ):
-            return None
+            return super().get_size_fs(config, model_path, submodel_type), None
         header = read_safetensors_header(model_path)
         if _FLUX_BUNDLE_MARKER_KEY not in header:
-            return None
+            return super().get_size_fs(config, model_path, submodel_type), None
         selected = _transformer_of_flux_bundle(header)
         source_bytes = safetensors_payload_bytes(model_path, selected)
+        if not include_host:
+            return source_bytes, None
         converted_scale_bytes = sum(
             math.prod(entry["shape"]) * torch.bfloat16.itemsize
             for key, entry in selected.items()
             if key.endswith("scale") and not is_scale_metadata_key(key) and entry.get("dtype") != "BF16"
         )
-        return source_bytes + converted_scale_bytes
+        return source_bytes, source_bytes + converted_scale_bytes
 
     def _load_model(
         self,

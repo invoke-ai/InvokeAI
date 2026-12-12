@@ -1010,6 +1010,16 @@ The application attaches one `RamBudget` and one `SharedCpuWeightsStore` to all 
 
 `ModelCache.clear_unlocked()` drops eligible entries on one device without an admission check. It preserves locks and active first-use claims. The keep-alive timer clears its own cache. Clear Model Cache visits each distinct cache once and reports any allocator refusal separately from the cache bytes freed.
 
+### Supporting a new memory topology
+
+Cache storage and computation are logical roles. CPU execution uses one pool. Discrete CUDA, ROCm and discrete XPU budget host and device memory separately. Integrated NVIDIA CUDA, integrated XPU and MPS share physical RAM, but each backend has its own allocation limits and transfer capabilities.
+
+1. Report observations for the selected device through `invokeai/backend/util/devices.py` and its platform helpers. Distinguish total capacity, free bytes and bytes already held by the process. Keep independent limits separate. For example, `TorchDevice.integrated_cuda_memory_limits()` reports Windows commit headroom and CUDA free bytes separately because a host staging buffer consumes only the former. Distinguish an unavailable measurement from zero free bytes.
+2. Have `ModelManagerService.build_model_manager()` pass the configured settings to each cache. Use `memory_policy.py` for automatic host-copy defaults and the shared RAM limit. In `MemoryManager`, apply the device cap and physical constraints, decide whether partial loading and retained copies are useful, and account for temporary storage in the pool that supplies it. Moving weights within a shared pool may free no memory. Check headroom again before spending any expected savings.
+3. Keep transfer mechanics in the cached model and transfer backend. Expose capacity for algorithm choices such as tiling through `invokeai/backend/model_manager/memory_capacity.py`. Families supply construction peaks, operation estimates and the lifetimes of components that run together. They can keep the same admission and placement calls across topologies.
+
+Test the limits independently, including a zero cap, and exercise eviction and release with a second cache sharing the host budget. The [memory policy guard](https://github.com/invoke-ai/InvokeAI/blob/main/tests/backend/model_manager/test_memory_policy_guard.py) checks Python consumers in `invokeai/app/invocations/` and `invokeai/backend/` for direct policy access and common model moves. It allows numerical device checks and transfer implementations. This static check cannot verify runtime placement, cleanup or physical memory use.
+
 ### How the cache admits models to memory
 
 On integrated CUDA devices such as DGX Spark and RTX Spark, the CPU and GPU share physical memory. The memory manager checks host headroom when loading weights and considers both host and CUDA limits when deciding how much to move to the GPU. See [Spark Memory Diagnostics](/development/guides/spark-memory-diagnostics/) for how to measure these limits.
@@ -1056,6 +1066,7 @@ The returned `LoadedModel` object contains a copy of the configuration record re
 |----------------|------|-------------|
 | `config` | AnyModelConfig | A copy of the model's configuration record for retrieving base type, etc. |
 | `model_path` | `Path` or `None` | The path resolved by the loader, when available, including on cache hits. |
+| `compute_device` | `torch.device` | The intended execution device, even when all weights are temporarily in RAM. |
 | `model` | AnyModel | The instantiated model (details below) |
 
 ### get_model_by_key(key, [submodel]) -> LoadedModel
@@ -1084,7 +1095,8 @@ estimate = estimate_vae_working_memory_flux2(
     operation="decode", image_tensor=latents, vae=vae_info.model, device=vae_info.compute_device
 )
 with vae_info.model_on_device(working_memory=estimate) as (_, vae):
-    image = vae.decode(latents)[0]
+    latents = latents.to(device=vae_info.compute_device, dtype=vae_compute_dtype(vae))
+    image = vae.decode(latents, return_dict=False)[0]
 ```
 
 An estimator that declares an `EstimatorSpec` returns a `WorkingMemoryEstimate` (`invokeai/backend/working_memory/estimate.py`). It records the reservation, its terms, the input features and the coefficient source. Pass it as `working_memory=estimate`. For a raw byte count, use `working_mem_bytes` or pass the count as the first positional argument. The two options are mutually exclusive. The memory manager applies `device_working_mem_gb` as the minimum working-memory reserve.

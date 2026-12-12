@@ -84,13 +84,7 @@ def _make_cache(
 @contextmanager
 def _patch_integrated(is_integrated: bool | None):
     """Stub the Level Zero probe. None models a device whose type cannot be determined."""
-    with (
-        patch("invokeai.backend.util.devices.xpu_device_is_integrated", return_value=is_integrated),
-        patch(
-            "invokeai.backend.model_manager.load.model_cache.memory_manager.xpu_device_is_integrated",
-            return_value=is_integrated,
-        ),
-    ):
+    with patch("invokeai.backend.util.devices.xpu_device_is_integrated", return_value=is_integrated):
         yield
 
 
@@ -1144,14 +1138,15 @@ def test_native_integrated_cuda_ram_capacity_uses_cuda_allocation_total(mock_log
         cache.shutdown()
 
 
-def test_native_integrated_cuda_ram_capacity_honors_vram_cap(mock_logger: MagicMock):
+@pytest.mark.parametrize(("cap", "expected"), [(4.0, 3), (0.0, 0)])
+def test_native_integrated_cuda_ram_capacity_honors_vram_cap(mock_logger: MagicMock, cap, expected):
     with patch(
         "invokeai.backend.model_manager.load.model_cache.memory_manager.psutil.virtual_memory"
     ) as virtual_memory:
         virtual_memory.return_value.total = 128 * 2**30
-        cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=4.0)
+        cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=cap)
     try:
-        assert cache.local_ram_cache_size_bytes == 3 * 2**30
+        assert cache.local_ram_cache_size_bytes == expected * GB
     finally:
         cache.shutdown()
 

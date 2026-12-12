@@ -118,7 +118,7 @@ def test_integrated_cuda_without_ram_copy_skips_single_model_offload(cache: Mode
     _put(cache, "flux", 1)
     with (
         patch.object(cache, "_execution_device", torch.device("cuda:0")),
-        patch.object(cache, "_keep_ram_copy_of_weights", False),
+        patch.object(cache.memory_manager, "_keep_ram_copy_of_weights", False),
         patch(f"{MODULE}.device_has_dedicated_vram", return_value=False),
         patch(f"{MODULE}.device_is_integrated_cuda", return_value=True),
         patch.object(cache.memory_manager, "_move_model_to_ram", return_value=MB) as move,
@@ -175,7 +175,7 @@ def test_integrated_cuda_bulk_offload_obeys_ram_copy_setting(cache: ModelCache, 
     _put(cache, "flux:transformer", 1)
     with (
         patch.object(cache, "_execution_device", torch.device("cuda:0")),
-        patch.object(cache, "_keep_ram_copy_of_weights", keep_ram_copy),
+        patch.object(cache.memory_manager, "_keep_ram_copy_of_weights", keep_ram_copy),
         patch(f"{MODULE}.device_has_dedicated_vram", return_value=False),
         patch(f"{MODULE}.device_is_integrated_cuda", return_value=True),
         patch.object(cache.memory_manager, "_move_model_to_ram", return_value=MB) as move,

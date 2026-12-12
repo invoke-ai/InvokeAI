@@ -252,7 +252,7 @@ def test_a_corrective_trim_releases_allocator_blocks_only_after_a_positive_move(
 
 
 def test_partial_loading_disabled_still_loads_all_weights_for_a_zero_target(cache):
-    cache._enable_partial_loading = False
+    cache.memory_manager._enable_partial_loading = False
     model = _layers()
     cache.put("m", model, execution_device=torch.device("meta"))
     loaded = LoadedModelWithoutConfig(cache.get("m"), cache)
@@ -316,7 +316,7 @@ def test_paced_continuation_preserves_a_device_holder_that_entered_between_passe
 
 def _preference_handle(cache, monkeypatch, *, device="cuda:1", partial=True):
     """Real cache and handle. Only the physical device and the size of the checkpoint are synthetic."""
-    cache._enable_partial_loading = partial
+    cache.memory_manager._enable_partial_loading = partial
     monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda device: device.type == "cuda")
     cache.put("component", torch.nn.Linear(4, 4), execution_device=torch.device(device))
     entry = cache.get("component")
