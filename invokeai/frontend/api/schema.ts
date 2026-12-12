@@ -66590,6 +66590,14 @@ export interface operations {
                 board_id?: string | null;
                 /** @description Restrict results to items created on this ISO date, as the date-based virtual boards list them. */
                 created_date?: string | null;
+                /** @description Inclusive start date (YYYY-MM-DD) for results. */
+                created_from?: string | null;
+                /** @description Inclusive end date (YYYY-MM-DD) for results. */
+                created_to?: string | null;
+                /** @description Gallery text filter applied before ranking. */
+                search_term?: string | null;
+                /** @description Restrict results to starred or unstarred items. */
+                starred?: boolean | null;
             };
             header?: never;
             path?: never;

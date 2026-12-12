@@ -77,6 +77,9 @@ import {
   getGallerySettings,
   toGalleryMediaKind,
   parseGallerySemanticReference,
+  parseSemanticTokens,
+  getGallerySearchTerm,
+  getGalleryStarredOnly,
   toGallerySemanticTextReference,
   getGalleryAutoAddBoardId,
   getGallerySelectionBoardId,
@@ -553,7 +556,6 @@ type WorkbenchReducerAction =
   | { type: 'clearGallerySelection'; projectId?: string }
   | { type: 'setGalleryView'; galleryView: 'images' | 'assets'; projectId?: string }
   | { type: 'setGallerySearchTerm'; searchTerm: string; projectId?: string }
-  | { type: 'setGallerySemanticSearchMode'; enabled: boolean; projectId?: string }
   /** The semantic field's live text; the ranking follows only on commit. */
   | { type: 'setGallerySemanticSearchText'; text: string; projectId?: string }
   | { type: 'commitGallerySemanticSearch'; text: string; projectId?: string }
@@ -2337,7 +2339,12 @@ const assembleWorkbenchProject = (
     const hasRecentImages = 'recentImages' in instance.state.values;
     // The retired live-follow pause stamp; it leaves stored workspaces on the next save.
     const hasRetiredPause = 'liveFollowPausedAt' in instance.state.values;
-    const settledValues = settleGalleryValues(instance.state.values, strippedValues ?? instance.state.values);
+    // A save can land between the last keystroke and its debounced commit.
+    const restored = strippedValues ?? instance.state.values;
+    const settledValues = settleGalleryValues(
+      instance.state.values,
+      isArriving ? applyGallerySemanticSearch(restored) : restored
+    );
 
     if (settledValues === instance.state.values && !hasRecentImages && !hasRetiredPause) {
       continue;
@@ -4447,6 +4454,27 @@ const getGallerySelectionPage = (values: Record<string, unknown>, selectionPage:
       ? Math.max(0, Math.floor(values.galleryPage))
       : 0;
 
+const applyGallerySemanticSearch = (values: Record<string, unknown>): Record<string, unknown> => {
+  if (typeof values.semanticSearchText !== 'string') {
+    return values;
+  }
+
+  const { query, searchTerm, tokens } = parseSemanticTokens(values.semanticSearchText);
+  // Older workspaces hold just the description and a separate committed reference.
+  const reference = toGallerySemanticTextReference(tokens.length ? query : values.semanticSearchText);
+  const metadata = tokens.length ? searchTerm : getGallerySearchTerm(values);
+
+  if (
+    getGallerySearchTerm(values) === metadata &&
+    gallerySemanticReferenceKey(reference) ===
+      gallerySemanticReferenceKey(parseGallerySemanticReference(values.semanticImageQuery))
+  ) {
+    return values;
+  }
+
+  return { ...values, galleryPage: 0, searchTerm: metadata, semanticImageQuery: reference };
+};
+
 const getRankingStampFields = (
   values: Record<string, unknown>,
   existingNavigationQuery: Record<string, unknown>,
@@ -4460,7 +4488,9 @@ const getRankingStampFields = (
     ? {
         boardId: getGallerySelectionBoardId(values),
         mediaKind: toGalleryMediaKind(getGalleryMediaFilter(values)) ?? null,
+        searchTerm: getGallerySearchTerm(values),
         semanticKey,
+        starredOnly: getGalleryStarredOnly(values),
       }
     : { semanticKey: null };
 };
@@ -6119,7 +6149,11 @@ const reduceWorkbenchAction = (
           galleryView: action.galleryView,
           selectedImageNames: [],
           ...((values.galleryView === 'assets' ? 'assets' : 'images') !== action.galleryView
-            ? { semanticImageQuery: null, semanticSearchText: null }
+            ? {
+                searchTerm: getGallerySearchTerm(applyGallerySemanticSearch(values)),
+                semanticImageQuery: null,
+                semanticSearchText: null,
+              }
             : {}),
         }),
         action.projectId
@@ -6132,6 +6166,8 @@ const reduceWorkbenchAction = (
           ...values,
           galleryPage: 0,
           searchTerm: action.searchTerm,
+          semanticImageQuery: null,
+          semanticSearchText: null,
         }),
         action.projectId
       );
@@ -6147,46 +6183,8 @@ const reduceWorkbenchAction = (
         action.projectId
       );
     }
-    case 'setGallerySemanticSearchMode': {
-      return updateGalleryValues(
-        state,
-        (values) => {
-          const semanticText = typeof values.semanticSearchText === 'string' ? values.semanticSearchText : null;
-
-          if (action.enabled === (semanticText !== null)) {
-            return values;
-          }
-
-          if (action.enabled) {
-            const text = typeof values.searchTerm === 'string' ? values.searchTerm : '';
-
-            return {
-              ...values,
-              galleryPage: 0,
-              searchTerm: '',
-              semanticImageQuery: toGallerySemanticTextReference(text),
-              semanticSearchText: text,
-            };
-          }
-
-          return {
-            ...values,
-            galleryPage: 0,
-            searchTerm: semanticText,
-            semanticImageQuery: null,
-            semanticSearchText: null,
-          };
-        },
-        action.projectId
-      );
-    }
     case 'setGallerySemanticSearchText': {
-      return updateGalleryValues(
-        state,
-        (values) =>
-          typeof values.semanticSearchText === 'string' ? { ...values, semanticSearchText: action.text } : values,
-        action.projectId
-      );
+      return updateGalleryValues(state, (values) => ({ ...values, semanticSearchText: action.text }), action.projectId);
     }
     case 'commitGallerySemanticSearch': {
       return updateGalleryValues(
@@ -6196,16 +6194,7 @@ const reduceWorkbenchAction = (
             return values;
           }
 
-          const reference = toGallerySemanticTextReference(action.text);
-
-          if (
-            gallerySemanticReferenceKey(reference) ===
-            gallerySemanticReferenceKey(parseGallerySemanticReference(values.semanticImageQuery))
-          ) {
-            return values;
-          }
-
-          return { ...values, galleryPage: 0, semanticImageQuery: reference };
+          return applyGallerySemanticSearch(values);
         },
         action.projectId
       );

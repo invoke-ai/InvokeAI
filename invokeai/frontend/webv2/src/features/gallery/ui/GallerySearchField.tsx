@@ -1,13 +1,14 @@
+import type { SemanticToken } from '@features/gallery/core/semanticImageQuery';
 import type { DateTokenParse } from '@platform/search/dateTokens';
 
 import { Box, Icon, Input } from '@chakra-ui/react';
 import { parseDateTokens } from '@platform/search/dateTokens';
 import { InputShell } from '@platform/ui/InputShell';
-import { SearchIcon, SparklesIcon } from 'lucide-react';
+import { SearchIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 
 /** `key:value` runs the date grammar recognizes, matched against the raw value. */
-const TOKEN_PATTERN = /(?:^|\s)(?:from|to|date):\S*/gi;
+const TOKEN_PATTERN = /(?<!\S)(?:from|to|date):\S*/gi;
 
 export interface GallerySearchSegment {
   kind: 'chip' | 'text';
@@ -20,28 +21,38 @@ export interface GallerySearchSegment {
  * Splits the value into plain runs and token chips. Concatenating the segments must reproduce the value exactly — a
  * dropped character shifts every glyph after it out of register with the input behind.
  */
-export const getGallerySearchSegments = (value: string, parse: DateTokenParse): GallerySearchSegment[] => {
+export const getGallerySearchSegments = (
+  value: string,
+  parse: DateTokenParse,
+  semanticTokens: readonly SemanticToken[] = []
+): GallerySearchSegment[] => {
   const invalidRaw = new Set(parse.invalidTokens.map((token) => `${token.key}:${token.raw}`.toLowerCase()));
   const segments: GallerySearchSegment[] = [];
   let lastIndex = 0;
 
+  const chip = (start: number, end: number) => {
+    if (start > lastIndex) {
+      segments.push({ kind: 'text', text: value.slice(lastIndex, start) });
+    }
+
+    const text = value.slice(start, end);
+    segments.push({ isInvalid: invalidRaw.has(text.toLowerCase()), kind: 'chip', text });
+    lastIndex = end;
+  };
+
+  let index = 0;
   for (const match of value.matchAll(TOKEN_PATTERN)) {
-    const matchIndex = match.index;
-    const raw = match[0];
-    // Keep the separating space out of the chip.
-    const leadingSpace = raw.startsWith(' ') ? ' ' : '';
-    const token = raw.slice(leadingSpace.length);
-
-    if (matchIndex > lastIndex) {
-      segments.push({ kind: 'text', text: value.slice(lastIndex, matchIndex) });
+    while (index < semanticTokens.length && semanticTokens[index]!.start < match.index) {
+      const token = semanticTokens[index++]!;
+      chip(token.start, token.end);
     }
-
-    if (leadingSpace) {
-      segments.push({ kind: 'text', text: leadingSpace });
+    if (match.index >= lastIndex) {
+      chip(match.index, match.index + match[0].length);
     }
+  }
 
-    segments.push({ isInvalid: invalidRaw.has(token.toLowerCase()), kind: 'chip', text: token });
-    lastIndex = matchIndex + raw.length;
+  for (const token of semanticTokens.slice(index)) {
+    chip(token.start, token.end);
   }
 
   if (lastIndex < value.length) {
@@ -54,7 +65,6 @@ export const getGallerySearchSegments = (value: string, parse: DateTokenParse): 
 const PLACEHOLDER_PROPS = { color: 'fg.subtle' } as const;
 
 const SEARCH_START_ELEMENT = <Icon as={SearchIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />;
-const SEMANTIC_START_ELEMENT = <Icon as={SparklesIcon} boxSize="3.5" color="fg.warning" flexShrink={0} />;
 
 const MIRROR_CHIP_CSS = {
   borderRadius: 'sm',
@@ -63,7 +73,7 @@ const MIRROR_CHIP_CSS = {
 } as const;
 
 /**
- * Share a zero-padded cell so date chips align with transparent input text; semantic text stays plain, mode-tinted.
+ * Share a zero-padded cell so chips align with the transparent input text.
  */
 export const GallerySearchField = ({
   ariaLabel,
@@ -71,7 +81,7 @@ export const GallerySearchField = ({
   endElement,
   inputProps,
   isInvalid,
-  mode = 'metadata',
+  semanticTokens,
   placeholder,
   ref,
   value,
@@ -87,7 +97,7 @@ export const GallerySearchField = ({
     'aria-activedescendant' | 'aria-controls' | 'onContextMenu' | 'onPointerDown' | 'role'
   >;
   isInvalid?: boolean;
-  mode?: 'metadata' | 'semantic';
+  semanticTokens?: readonly SemanticToken[];
   placeholder: string;
   ref?: Ref<HTMLInputElement>;
   value: string;
@@ -95,11 +105,9 @@ export const GallerySearchField = ({
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
 }) => {
   const mirrorRef = useRef<HTMLDivElement>(null);
-  const isSemantic = mode === 'semantic';
   const segments = useMemo(
-    () =>
-      isSemantic ? [{ kind: 'text', text: value } as const] : getGallerySearchSegments(value, parseDateTokens(value)),
-    [isSemantic, value]
+    () => getGallerySearchSegments(value, parseDateTokens(value), semanticTokens),
+    [semanticTokens, value]
   );
 
   const handleChange = useCallback(
@@ -119,11 +127,9 @@ export const GallerySearchField = ({
   return (
     <InputShell
       aria-invalid={isInvalid || undefined}
-      data-mode={mode}
       endElement={endElement}
       position="relative"
-      startElement={isSemantic ? SEMANTIC_START_ELEMENT : SEARCH_START_ELEMENT}
-      tone={isSemantic ? 'warning' : undefined}
+      startElement={SEARCH_START_ELEMENT}
     >
       {/* Flex-centred: Chakra reads a scale number in `lineHeight` as a
           unitless multiplier, which drops the text out of the field. */}

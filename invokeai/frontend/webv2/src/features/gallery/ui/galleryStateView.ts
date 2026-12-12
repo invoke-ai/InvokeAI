@@ -108,7 +108,7 @@ export interface GalleryStateView {
   /** Members were starred when selected; a selection carried in from another listing says nothing about star flags. */
   selectionStarredOnly: boolean;
   semanticImageQuery: GallerySemanticReference | null;
-  /** Null in metadata mode. */
+  /** The entire input while editing a semantic term, including ordinary filters. */
   semanticSearchText: string | null;
   settings: GallerySettings;
   starredOnly: boolean;

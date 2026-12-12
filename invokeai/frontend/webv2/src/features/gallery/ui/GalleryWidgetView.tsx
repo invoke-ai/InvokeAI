@@ -130,7 +130,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   });
 
   const { loadMore, selectedBoardId, total } = data;
-  // No strip under a ranked result (no starred filter applies), under the starred-only listing (it would repeat the
+  // No strip under a ranked result (stars stay in relevance order), under the starred-only listing (it would repeat the
   // grid), or in a window anchored mid-board (the banner promises a slice, not the top of the board). Select all reads
   // the same answer, so it never selects starred items the view leaves out.
   const showsStarredStrip = semanticQuery === null && !starredOnly && getGalleryAnchoredWindowPage(galleryValues) === 0;

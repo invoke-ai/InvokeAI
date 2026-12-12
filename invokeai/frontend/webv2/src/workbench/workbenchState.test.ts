@@ -1181,6 +1181,24 @@ describe('adopting a project from another realm', () => {
     expect(replacedProject.canvas.stagingArea.pendingImageIds).toEqual([]);
   });
 
+  it('restores the visible filters from a project saved during the debounce', () => {
+    const values = galleryValuesOf(
+      galleryProject({
+        galleryPage: 3,
+        paginationMode: 'paginated',
+        searchTerm: 'date:today',
+        semanticImageQuery: { kind: 'text', query: 'cat' },
+        semanticSearchText: 'from:7d semantic:dog',
+      })
+    );
+
+    expect(values).toMatchObject({
+      galleryPage: 0,
+      searchTerm: 'from:7d',
+      semanticImageQuery: { kind: 'text', query: 'dog' },
+    });
+  });
+
   it('drops a session-scoped search and the rank pages set against it', () => {
     const values = galleryValuesOf(
       galleryProject({
@@ -3906,69 +3924,55 @@ describe('workbenchReducer Phase 5 generation flow', () => {
       vi.useRealTimers();
     }
   });
-  describe('gallery semantic search mode', () => {
+  describe('gallery semantic filters', () => {
     const galleryValues = (state: WorkbenchState) => getProjectWidgetValues(getActiveProject(state), 'gallery');
 
-    it('entering carries the text across and ranks it at once; leaving carries it back', () => {
+    it('commits the description and surrounding filters together, only while the field still holds them', () => {
       let state = createInitialWorkbenchState();
-
-      state = workbenchReducer(state, { searchTerm: ' sunset ', type: 'setGallerySearchTerm' });
-      state = workbenchReducer(state, { page: 3, type: 'setGalleryPage' });
-      state = workbenchReducer(state, { enabled: true, type: 'setGallerySemanticSearchMode' });
-
-      expect(galleryValues(state)).toMatchObject({
-        galleryPage: 0,
-        searchTerm: '',
-        semanticImageQuery: { kind: 'text', query: 'sunset' },
-        semanticSearchText: ' sunset ',
-      });
+      const text = 'watercolor semantic:"dog date:today" from:7d';
 
       state = workbenchReducer(state, { page: 2, type: 'setGalleryPage' });
-      state = workbenchReducer(state, { enabled: false, type: 'setGallerySemanticSearchMode' });
+      state = workbenchReducer(state, { text, type: 'setGallerySemanticSearchText' });
 
+      expect(galleryValues(state).galleryPage).toBe(2);
+      expect(workbenchReducer(state, { text: 'semantic:cat', type: 'commitGallerySemanticSearch' })).toBe(state);
+      state = workbenchReducer(state, { text, type: 'commitGallerySemanticSearch' });
       expect(galleryValues(state)).toMatchObject({
         galleryPage: 0,
-        searchTerm: ' sunset ',
+        semanticImageQuery: { kind: 'text', query: 'dog date:today' },
+        semanticSearchText: text,
+      });
+      expect(galleryValues(state).searchTerm).toMatch(/^watercolor +from:7d$/);
+
+      state = workbenchReducer(state, { page: 4, type: 'setGalleryPage' });
+      expect(workbenchReducer(state, { text, type: 'commitGallerySemanticSearch' })).toBe(state);
+
+      const changed = text.replace('7d', '2d');
+      state = workbenchReducer(state, { text: changed, type: 'setGallerySemanticSearchText' });
+      state = workbenchReducer(state, { text: changed, type: 'commitGallerySemanticSearch' });
+      expect(galleryValues(state).galleryPage).toBe(0);
+      expect(galleryValues(state).searchTerm).toMatch(/^watercolor +from:2d$/);
+
+      state = workbenchReducer(state, { searchTerm: 'watercolor from:2d', type: 'setGallerySearchTerm' });
+      expect(galleryValues(state)).toMatchObject({
+        searchTerm: 'watercolor from:2d',
         semanticImageQuery: null,
         semanticSearchText: null,
       });
+      expect(workbenchReducer(state, { text: changed, type: 'commitGallerySemanticSearch' })).toBe(state);
     });
 
-    it('commits only the text the field still holds', () => {
-      let state = createInitialWorkbenchState();
-
-      state = workbenchReducer(state, { enabled: true, type: 'setGallerySemanticSearchMode' });
-      state = workbenchReducer(state, { text: 'sun', type: 'setGallerySemanticSearchText' });
-      state = workbenchReducer(state, { page: 2, type: 'setGalleryPage' });
-
-      expect(galleryValues(state).semanticSearchText).toBe('sun');
-      expect(workbenchReducer(state, { text: 'su', type: 'commitGallerySemanticSearch' })).toBe(state);
-
-      state = workbenchReducer(state, { text: 'sun', type: 'commitGallerySemanticSearch' });
+    it('retains ordinary filters when switching tabs before the ranking commits', () => {
+      const text = 'semantic:dog date:today';
+      let state = workbenchReducer(createInitialWorkbenchState(), { text, type: 'setGallerySemanticSearchText' });
+      state = workbenchReducer(state, { galleryView: 'assets', type: 'setGalleryView' });
 
       expect(galleryValues(state)).toMatchObject({
-        galleryPage: 0,
-        semanticImageQuery: { kind: 'text', query: 'sun' },
-        semanticSearchText: 'sun',
-      });
-
-      state = workbenchReducer(state, { page: 4, type: 'setGalleryPage' });
-      state = workbenchReducer(state, { text: 'sun ', type: 'setGallerySemanticSearchText' });
-
-      const paged = state;
-
-      state = workbenchReducer(state, { text: 'sun ', type: 'commitGallerySemanticSearch' });
-
-      expect(state).toBe(paged);
-
-      state = workbenchReducer(state, { text: '  ', type: 'setGallerySemanticSearchText' });
-      state = workbenchReducer(state, { text: '  ', type: 'commitGallerySemanticSearch' });
-
-      expect(galleryValues(state)).toMatchObject({
-        galleryPage: 0,
+        searchTerm: 'date:today',
         semanticImageQuery: null,
-        semanticSearchText: '  ',
+        semanticSearchText: null,
       });
+      expect(workbenchReducer(state, { text, type: 'commitGallerySemanticSearch' })).toBe(state);
     });
   });
 });

@@ -42,13 +42,10 @@ export interface GalleryActions {
   setSearchScope: (searchScope: GallerySearchScope) => void;
   /** Resets the page like a search. */
   setStarredOnly: (starredOnly: boolean) => void;
-  /** Clears text, ranking and semantic mode. */
   clearSearch: () => void;
   /** A no-op once the field has moved on. */
   commitSemanticSearch: (text: string) => void;
   setSemanticImageQuery: (reference: GallerySemanticReference | null) => void;
-  /** Keeps the field's text. */
-  setSemanticSearchMode: (enabled: boolean) => void;
   /** Ahead of the debounced commit. */
   setSemanticSearchText: (text: string) => void;
   setView: (galleryView: GalleryView) => void;

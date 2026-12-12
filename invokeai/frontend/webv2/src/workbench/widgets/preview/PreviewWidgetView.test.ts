@@ -24,6 +24,8 @@ describe('getPreviewSelectedPage', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: null,
         navigationSemanticKey: 'text:sunset',
@@ -36,6 +38,8 @@ describe('getPreviewSelectedPage', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: null,
         navigationSemanticKey: 'text:dawn',
@@ -46,6 +50,8 @@ describe('getPreviewSelectedPage', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'different-board',
         navigationMediaKind: null,
         navigationSemanticKey: 'text:sunset',
@@ -58,6 +64,8 @@ describe('getPreviewSelectedPage', () => {
     const pageFor = (stamped: 'image' | 'video' | null, navigated: 'image' | 'video' | null) =>
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: navigated,
         navigationSemanticKey: 'text:sunset',
@@ -71,10 +79,28 @@ describe('getPreviewSelectedPage', () => {
     expect(pageFor('image', 'video')).toBe(0);
   });
 
+  it('follows the filtered ranking when the description stays the same', () => {
+    const pageFor = (navigationSearchTerm: string, navigationStarredOnly: boolean) =>
+      getPreviewSelectedPage({
+        galleryPage: 0,
+        navigationBoardId: 'none',
+        navigationMediaKind: null,
+        navigationSemanticKey: 'text:sunset',
+        navigationSearchTerm,
+        navigationStarredOnly,
+        selectedImageQuery: { ...selectedImageQuery, searchTerm: 'from:7d', starredOnly: true },
+      });
+    expect(pageFor('from:7d', true)).toBe(3);
+    expect(pageFor('from:7d', false)).toBe(0);
+    expect(pageFor('date:today', true)).toBe(0);
+  });
+
   it('keeps an ordinary listing on its stamped page, whose media kind it navigates', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: 'video',
         navigationSemanticKey: '',
@@ -87,6 +113,8 @@ describe('getPreviewSelectedPage', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: null,
         navigationSemanticKey: '',

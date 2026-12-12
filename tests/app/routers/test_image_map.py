@@ -2,6 +2,7 @@
 
 import logging
 import time
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,7 +77,7 @@ class FakeImageIndexService(ImageIndexServiceBase):
         self.search_calls: list[tuple[str | None, int]] = []
         self.search_kinds: list[tuple[str, ...] | None] = []
         self.search_within: list[AbstractSet[str] | None] = []
-        self.search_results: list[tuple[str, float]] = []
+        self.search_results: list[tuple[IndexedItem, float]] = []
         self.text_unavailable = False
         self.embedded_texts: list[str] = []
         self.embedded_images: list = []
@@ -1521,6 +1522,53 @@ def test_search_can_be_scoped_to_a_board_the_uncategorized_items_or_a_date(
     assert [result["image_name"] for result in by_image.json()["results"]] == ["on-board.png"]
 
 
+def test_search_combines_gallery_filters_before_limiting_results(
+    mock_invoker: Invoker, image_index_service: FakeImageIndexService, client: TestClient
+) -> None:
+    board = mock_invoker.services.board_records.save("Dogs", SYSTEM_USER_ID).board_id
+    for name, day, prompt, starred in [
+        ("early.png", 1, "park", True),
+        ("late.png", 4, "park", True),
+        ("other.png", 2, "beach", True),
+        ("unstarred.png", 2, "park", False),
+        ("loose.png", 2, "park", True),
+        ("match.png", 3, "park", True),
+    ]:
+        mock_invoker.services.image_records.save(
+            image_name=name,
+            image_origin=ResourceOrigin.INTERNAL,
+            image_category=ImageCategory.GENERAL,
+            width=16,
+            height=16,
+            has_workflow=False,
+            user_id=SYSTEM_USER_ID,
+            created_at=datetime(2026, 7, day, 17),
+            metadata=f'{{"prompt":"{prompt}"}}',
+            starred=starred,
+        )
+        if name != "loose.png":
+            mock_invoker.services.board_image_records.add_image_to_board(board, name)
+        image_index_service.search_results.append((IndexedItem("image", name), 0.9))
+
+    params = {
+        "q": "a running dog",
+        "created_from": "2026-07-02",
+        "created_to": "2026-07-03",
+        "search_term": "Park",
+        "starred": True,
+        "limit": 1,
+    }
+    response = client.get("/api/v1/image_map/search", params={**params, "board_id": board})
+    assert response.status_code == 200, response.text
+    assert [result["image_name"] for result in response.json()["results"]] == ["match.png"]
+    # A virtual board outside the requested range has no candidates, even without a board id.
+    response = client.get("/api/v1/image_map/search", params={**params, "created_date": "2026-07-01"})
+    assert response.json() == {"results": []}
+    response = client.get("/api/v1/image_map/search", params={**params, "media_kind": "video"})
+    assert response.json() == {"results": []}
+    assert image_index_service.embedded_texts == ["a running dog"]
+
+
 def test_multiuser_board_scoped_search_requires_read_access(
     multiuser, mock_invoker: Invoker, image_index_service: FakeImageIndexService, client: TestClient
 ) -> None:
@@ -1540,6 +1588,31 @@ def test_multiuser_board_scoped_search_requires_read_access(
     # Refused before the query is embedded or ranked.
     assert image_index_service.embedded_texts == []
     assert image_index_service.search_calls == []
+
+
+def test_multiuser_filtered_search_includes_shared_but_not_private_boards(
+    multiuser, mock_invoker: Invoker, image_index_service: FakeImageIndexService, client: TestClient
+) -> None:
+    from invokeai.app.services.board_access.board_access_common import GeneralAccess
+    from invokeai.app.services.board_records.board_records_common import BoardChanges
+
+    _create_user(mock_invoker, "admin@test.com", is_admin=True)
+    owner = _create_user(mock_invoker, "owner@test.com")
+    _create_user(mock_invoker, "reader@test.com")
+    headers = _login(client, "reader@test.com")
+    for name, access in [("private.png", GeneralAccess.Restricted), ("shared.png", GeneralAccess.Viewer)]:
+        _seed_embedded_image(mock_invoker, name, user_id=owner)
+        board = mock_invoker.services.board_records.save(name, owner).board_id
+        mock_invoker.services.board_records.update(board, BoardChanges(general_access=access))
+        mock_invoker.services.board_image_records.add_image_to_board(board, name)
+    image_index_service.search_results = [
+        (IndexedItem("image", "private.png"), 0.9),
+        (IndexedItem("image", "shared.png"), 0.7),
+    ]
+
+    response = client.get("/api/v1/image_map/search", params={"q": "dog", "starred": False}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert [result["image_name"] for result in response.json()["results"]] == ["shared.png"]
 
 
 # --- Cluster labels ---

@@ -50,6 +50,8 @@ export const getPreviewSelectedPage = ({
   navigationBoardId,
   navigationMediaKind,
   navigationSemanticKey,
+  navigationSearchTerm,
+  navigationStarredOnly,
   selectedImageQuery,
 }: {
   galleryPage: number;
@@ -57,6 +59,8 @@ export const getPreviewSelectedPage = ({
   /** The media kind Preview navigates; null lists both. */
   navigationMediaKind: GalleryItemKind | null;
   navigationSemanticKey: string;
+  navigationSearchTerm: string;
+  navigationStarredOnly: boolean;
   selectedImageQuery: ReturnType<typeof getGallerySelectedImageQuery>;
 }): number =>
   navigationSemanticKey === ''
@@ -65,7 +69,9 @@ export const getPreviewSelectedPage = ({
       : 0
     : selectedImageQuery.boardId === navigationBoardId &&
         selectedImageQuery.semanticKey === navigationSemanticKey &&
-        selectedImageQuery.mediaKind === navigationMediaKind
+        selectedImageQuery.mediaKind === navigationMediaKind &&
+        selectedImageQuery.searchTerm === navigationSearchTerm &&
+        selectedImageQuery.starredOnly === navigationStarredOnly
       ? selectedImageQuery.page
       : galleryPage;
 
@@ -201,6 +207,8 @@ export const usePreviewNavigation = ({
   galleryMediaKind,
   galleryPage,
   galleryPaginationMode,
+  gallerySearchTerm,
+  galleryStarredOnly,
   selectGalleryItem,
   selectedImageQuery,
   selectedItem,
@@ -218,6 +226,8 @@ export const usePreviewNavigation = ({
   galleryPage: number;
   /** The gallery's own pagination mode, likewise mirrored by a ranked list. */
   galleryPaginationMode: 'infinite' | 'paginated';
+  gallerySearchTerm: string;
+  galleryStarredOnly: boolean;
   isComparing: boolean;
   /** Recent local generations, already normalized to gallery items. */
   localItems: GalleryImageItem[];
@@ -232,10 +242,6 @@ export const usePreviewNavigation = ({
   semanticQuery: GallerySemanticReference | null;
 }): PreviewNavigationState => {
   const accountScope = captureAccountScope();
-  const selectedImageSearch = useMemo(
-    () => parseDateTokens(selectedImageQuery.searchTerm),
-    [selectedImageQuery.searchTerm]
-  );
   // A ranked filmstrip follows the gallery's current search, board and paging; a listing follows the selection's.
   const navigationSemanticQuery = selectedImageQuery.itemBoard ? null : semanticQuery;
   const navigationBoardId = navigationSemanticQuery ? galleryBoardId : selectedImageQuery.boardId;
@@ -246,7 +252,9 @@ export const usePreviewNavigation = ({
   const navigationMediaKind = navigationSemanticQuery ? galleryMediaKind : selectedImageQuery.mediaKind;
   // The grid partitions: its listing is unstarred-only, with the starred items in the strip above it, unless the
   // starred filter is on.
-  const navigationStarredOnly = selectedImageQuery.starredOnly;
+  const navigationStarredOnly = navigationSemanticQuery ? galleryStarredOnly : selectedImageQuery.starredOnly;
+  const navigationSearchTerm = navigationSemanticQuery ? gallerySearchTerm : selectedImageQuery.searchTerm;
+  const selectedImageSearch = useMemo(() => parseDateTokens(navigationSearchTerm), [navigationSearchTerm]);
   const navigationSemanticKey = gallerySemanticReferenceKey(navigationSemanticQuery);
   const navigationPaginationMode =
     navigationSemanticQuery === null ? selectedImageQuery.paginationMode : galleryPaginationMode;
@@ -255,12 +263,14 @@ export const usePreviewNavigation = ({
     navigationBoardId,
     navigationMediaKind,
     navigationSemanticKey,
+    navigationSearchTerm,
+    navigationStarredOnly,
     selectedImageQuery,
   });
   // Following live has a cursor too, so the listing loads for the step off it.
   const hasNavigationContext = selectedItem !== null || followedSessionId !== null;
-  const navigationContextKey = `${accountScope.epoch}:${followedSessionId ?? ''}:${selectedItemKey ?? ''}:${navigationBoardId}:${navigationGalleryView}:${navigationOrderDir}:${navigationMediaKind ?? ''}:${navigationPaginationMode}:${selectedPage}:${selectedImageQuery.searchTerm}:${navigationStarredOnly}:${navigationSemanticKey}`;
-  const navigationQueryKey = `${accountScope.epoch}:${navigationBoardId}:${navigationGalleryView}:${navigationOrderDir}:${navigationMediaKind ?? ''}:${navigationPaginationMode}:${selectedImageQuery.searchTerm}:${navigationStarredOnly}:${navigationSemanticKey}`;
+  const navigationContextKey = `${accountScope.epoch}:${followedSessionId ?? ''}:${selectedItemKey ?? ''}:${navigationBoardId}:${navigationGalleryView}:${navigationOrderDir}:${navigationMediaKind ?? ''}:${navigationPaginationMode}:${selectedPage}:${navigationSearchTerm}:${navigationStarredOnly}:${navigationSemanticKey}`;
+  const navigationQueryKey = `${accountScope.epoch}:${navigationBoardId}:${navigationGalleryView}:${navigationOrderDir}:${navigationMediaKind ?? ''}:${navigationPaginationMode}:${navigationSearchTerm}:${navigationStarredOnly}:${navigationSemanticKey}`;
   const queryClient = useQueryClient();
 
   // Publish navigation context in layout effect so boundary-fetch continuations cannot observe new UI with a stale
