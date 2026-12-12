@@ -30,7 +30,7 @@ class MLSDDetector:
         """Load the model from a file."""
 
         model = MobileV2_MLSD_Large()
-        model.load_state_dict(torch.load(model_path), strict=True)
+        model.load_state_dict(torch.load(model_path, map_location="cpu"), strict=True)
         model.eval()
         return model
 
@@ -53,7 +53,9 @@ class MLSDDetector:
         img_output = np.zeros_like(np_img)
 
         with torch.no_grad():
-            lines = pred_lines(np_img, self.model, [np_img.shape[0], np_img.shape[1]], score_threshold, distance_threshold)
+            lines = pred_lines(
+                np_img, self.model, [np_img.shape[0], np_img.shape[1]], score_threshold, distance_threshold
+            )
             for line in lines:
                 x_start, y_start, x_end, y_end = [int(val) for val in line]
                 cv2.line(img_output, (x_start, y_start), (x_end, y_end), [255, 255, 255], 1)

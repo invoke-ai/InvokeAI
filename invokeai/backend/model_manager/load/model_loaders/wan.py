@@ -90,7 +90,6 @@ from invokeai.backend.quantization.int8_convrot import (
 from invokeai.backend.quantization.nvfp4 import reject_nvfp4_layers_a_plain_fold_cannot_decode
 from invokeai.backend.t5.t5_encoder import t5_dtype_for_device
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import reserve_host_room
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 # Official local UMT5 construction peaked at +429 MiB (JSON) and +395 MiB (SentencePiece).
@@ -468,7 +467,9 @@ class WanGGUFCheckpointModel(ModelLoader):
         # BF16 or quantized tensor reports its uint8 storage dtype, and diffusers casts the timestep to the dtype of
         # the time embedder's first weight, so a packed weight there fails with "mat1 and mat2 must have the same
         # dtype". Quantized block Linears stay packed and dequantize on demand.
-        unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
 
         incompatible_keys = model.load_state_dict(sd, strict=False, assign=True)
         _raise_for_incompatible_keys(incompatible_keys, source="GGUF state dict")
@@ -712,7 +713,7 @@ class WanCheckpointModel(ModelLoader):
                     resolve_quantized_module_paths(int8_markers, key_map),
                     model_dtype,
                     architecture="Wan 2.2",
-                    reserve=self._ram_cache.make_room,
+                    reserve=self._ram_cache.memory_manager.admit_construction,
                     skip_patterns=skip_patterns,
                     read=read,
                 )
@@ -764,7 +765,7 @@ class WanCheckpointModel(ModelLoader):
                     model=model,
                     skip_patterns=skip_patterns,
                 )
-                reserve_host_room(self._ram_cache.make_room, cache_bytes, host_bytes)
+                self._ram_cache.memory_manager.admit_construction(cache_bytes, host_bytes_needed=host_bytes)
                 fp8_layers = _read_converted(
                     sd,
                     read,
@@ -943,7 +944,7 @@ class WanT5EncoderGGUFLoader(ModelLoader):
         # nearly a fifth of the encoder's weights. transformers keeps those in float32 only for a
         # float16 load, against an overflow this loader never computes in.
         source = "Wan UMT5 GGUF encoder"
-        unpack_ggml_at_load(sd, model, (), self._ram_cache.make_room)
+        unpack_ggml_at_load(sd, model, (), self._ram_cache.memory_manager.admit_construction)
         load_state_dict_ignoring_extras(
             model, sd, source=source, assign=True, allowed_missing={"encoder.embed_tokens.weight"}
         )

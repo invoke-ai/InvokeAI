@@ -7,7 +7,6 @@ make the block-to-position rename observable, and the patch embedding's two temp
 """
 
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -19,6 +18,7 @@ from invokeai.backend.model_manager.load.model_loaders.qwen3_vl_vision_tower imp
 from invokeai.backend.model_manager.taxonomy import Qwen3VLVariantType
 from invokeai.backend.model_manager.util.qwen3_vl_mmproj import mmproj_to_vision_tower_state_dict
 from tests.backend.model_manager.load.qwen3vl_gguf_fixture import tiny_qwen3vl_config
+from tests.fixtures.loader_seams import admission_cache
 
 _MODULE = "invokeai.backend.model_manager.load.model_loaders.qwen3_vl_vision_tower"
 _DEEPSTACK_BLOCKS = [1, 2]
@@ -101,7 +101,7 @@ def _write_mmproj(path: Path, tensors: dict[str, torch.Tensor]) -> Path:
 
 def _load(path: Path) -> torch.nn.Module:
     loader = object.__new__(Qwen3VLVisionTowerGGUFLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     config = Qwen3VLVisionTower_GGUF_Config.model_construct(
         path=str(path), variant=Qwen3VLVariantType.Qwen3VL_8B, name="tiny-mmproj"

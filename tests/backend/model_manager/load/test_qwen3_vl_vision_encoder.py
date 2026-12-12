@@ -37,6 +37,7 @@ from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8C
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.qwen3_vl.qwen3_vl_assets import load_bundled_qwen3_vl_tokenizer
 from tests.backend.model_manager.load.qwen3vl_gguf_fixture import tiny_qwen3vl_config
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.quantized_payloads import (
     MX_BLOCK_SIZE,
     comfy_quant_marker,
@@ -82,7 +83,7 @@ def _assert_same_tower(tower, reference) -> None:
 
 def _loader(cls):
     loader = object.__new__(cls)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     return loader

@@ -33,6 +33,7 @@ from invokeai.backend.quantization.int8_convrot import (
     Int8ConvrotLinear,
     read_comfy_quant_markers,
 )
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
 
 
@@ -122,7 +123,7 @@ def _load(path: Path, *, ram_cache: ModelCache | None = None) -> torch.nn.Module
         path=str(path), variant=MiniMaxH3VariantType.FL2VA, pruned=True, name="h3"
     )
     loader = object.__new__(MiniMaxH3CheckpointModel)
-    loader._ram_cache = ram_cache if ram_cache is not None else SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = ram_cache if ram_cache is not None else admission_cache()
     loader._logger = MagicMock()
     return loader._load_transformer_from_singlefile(config)
 
@@ -304,7 +305,7 @@ def test_the_text_encoder_reads_the_header_the_same_way(tmp_path, monkeypatch) -
         safetensors.torch, "load_file", lambda _path: pytest.fail("the tensors were read for a file refused by name")
     )
     loader = object.__new__(MiniMaxH3TextEncoderCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
 
     with pytest.raises(ValueError, match=r"float8_e4m3fn.*MiniMax H3 text encoder"):
@@ -315,7 +316,7 @@ def _encoder_loader():
     from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3TextEncoderCheckpointModel
 
     loader = object.__new__(MiniMaxH3TextEncoderCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     return loader
 

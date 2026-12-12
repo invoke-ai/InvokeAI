@@ -3,14 +3,17 @@
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import torch
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig, get_config
+from invokeai.app.services.model_load import checkpoint
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.backend.util.devices import TorchDevice
+from tests.fixtures.loader_seams import admission_cache
 
 
 @pytest.fixture(autouse=True)
@@ -157,7 +160,9 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
             # fit must not have destroyed the idle cache first.
             assert "idle" in cache._cached_models
         else:
-            loaded = service.load_model_from_path(checkpoint, loader=loader)
+            loaded = service.load_model_from_path(
+                checkpoint, loader=loader, estimate_host_bytes=lambda _: pytest.fail("unexpected path size walk")
+            )
             loader.assert_called_once_with(checkpoint)
             assert "idle" in cache._cached_models
             # Where the cache applies no host admission, the path load must not ask for it at all
@@ -166,6 +171,35 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
             if loaded._first_use_claim is not None:
                 loaded._first_use_claim.release()
             host_available.assert_not_called()
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("infected_files", "scan_err", "reason"),
+    [(1, False, "potentially infected"), (0, True, "Error scanning")],
+)
+def test_torch_path_load_aborts_on_scan_failure_unless_explicitly_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, infected_files: int, scan_err: bool, reason: str
+) -> None:
+    path = tmp_path / "weights.pth"
+    torch.save({"weight": torch.ones(1)}, path)
+    monkeypatch.setattr(
+        checkpoint, "scan_file_path", lambda _: SimpleNamespace(infected_files=infected_files, scan_err=scan_err)
+    )
+    cache = admission_cache()
+    try:
+        service = ModelLoadService(InvokeAIAppConfig(unsafe_disable_picklescan=False), cache)
+        with pytest.raises(Exception, match=f"{reason}.*Aborting load"):
+            service.load_model_from_path(path)
+
+        service = ModelLoadService(InvokeAIAppConfig(unsafe_disable_picklescan=True), cache)
+        warnings = []
+        monkeypatch.setattr(service._logger, "warning", warnings.append)
+        with service.load_model_from_path(path) as weights:
+            torch.testing.assert_close(weights["weight"], torch.ones(1))
+        assert len(warnings) == 1
+        assert reason in warnings[0] and str(path) in warnings[0] and "picklescan is disabled" in warnings[0]
     finally:
         cache.shutdown()
 

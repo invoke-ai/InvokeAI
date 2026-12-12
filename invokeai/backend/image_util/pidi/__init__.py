@@ -30,7 +30,8 @@ class PIDINetDetector:
         """Load the model from a file."""
 
         model = pidinet()
-        model.load_state_dict({k.replace("module.", ""): v for k, v in torch.load(model_path)["state_dict"].items()})
+        state_dict = torch.load(model_path, map_location="cpu")["state_dict"]
+        model.load_state_dict({k.replace("module.", ""): v for k, v in state_dict.items()})
         model.eval()
         return model
 

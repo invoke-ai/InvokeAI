@@ -145,8 +145,7 @@ def load_safetensors_checkpoint(
     ``owned`` reads with ``pread`` whatever the file stores, for a caller whose tensors stay views of the file even
     though it holds no float8 weight: a bf16 tower, whose cast to bf16 returns the tensor itself.
 
-    The RAM cache's room for the read is not made here: the loader base class asks ``make_room`` for the file's size
-    (``get_size_fs``) before ``_load_model`` runs, and a read is never larger than the file.
+    The loader base class requests admission for the checkpoint read before ``_load_model`` runs.
     """
     from safetensors import safe_open
 
@@ -1380,7 +1379,7 @@ def predict_cast_state_dict_size(
 ) -> int:
     """Bytes the state dict will occupy once the split and :func:`cast_state_dict` have run over it.
 
-    Loaders call this to size their ``make_room()`` reservation. Charging 1 byte/element for every
+    Loaders call this to size their cache reservation. Charging 1 byte/element for every
     fp8 tensor is wrong in the direction that hurts: only 2-D ``nn.Linear`` weights outside the skip
     patterns stay quantized, and everything else — biases, norms, learned pad tokens, the
     deliberately-dequantized precision-sensitive Linears — lands at ``dtype.itemsize``. On a

@@ -233,7 +233,7 @@ class QwenImage21CheckpointModel(ModelLoader):
         # The fused `img_mlp.gate_up` is split with its sidecars, so every quantized layer names a diffusers Linear.
         checkpoint = SingleFileCheckpoint.recover(
             sd,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             what="Qwen-Image-2.1",
             header_layers=header_layers,
             int8_in_header=False,
@@ -258,7 +258,7 @@ class QwenImage21CheckpointModel(ModelLoader):
             model_dtype,
             source_tensors_mapped=source_tensors_mapped,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=self._logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -307,7 +307,9 @@ class QwenImage21GGUFCheckpointModel(ModelLoader):
         model = _build_transformer(sd)
         # What the model reads outside a matmul (the norms, `txt_in.text_norm` among them) and what the GGUF stores
         # unquantized cannot, or need not, stay packed.
-        unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
 
         load_state_dict_ignoring_extras(
             model, sd, source="Qwen-Image-2.1 GGUF checkpoint", assign=True, allow_missing=True

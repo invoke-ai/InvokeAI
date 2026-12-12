@@ -2,7 +2,7 @@
 title: Introduction to the Model Manager
 sidebar:
   label: Model Manager
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 ---
 
 import { FileTree, Code, Steps } from '@astrojs/starlight/components';
@@ -1010,7 +1010,8 @@ The application attaches one `RamBudget` and one `SharedCpuWeightsStore` to all 
 
 On integrated CUDA devices such as DGX Spark and RTX Spark, the CPU and GPU share physical memory. The memory manager checks host headroom when loading weights and considers both host and CUDA limits when deciding how much to move to the GPU. See [Spark Memory Diagnostics](/development/guides/spark-memory-diagnostics/) for how to measure these limits.
 
-- **Cold-load host admission.** Before reading weights, a loader can request room for the estimated peak through `reserve_host_room` and `ModelCache.make_room`. On integrated CUDA, if the manager can establish that even evicting every eligible entry would leave too little host memory, it refuses the load before eviction. The caller receives a `torch.OutOfMemoryError` naming the model. On other devices, the RAM cache cap alone determines eviction.
+- **Cold loads.** On a cache miss that requires reading weights, the loader calls `MemoryManager.admit_load(estimate)`. The manager calls `estimate(include_host)` once outside the cache lock. The estimator returns `(cache_bytes, host_bytes_needed)`, so one metadata read can size both the retained model and the peak additional host allocation. The manager requests the host estimate only on integrated CUDA. With `host_only=True`, it skips the entire check elsewhere, including the file scan for a local load or a fallback to untagged weights.
+- **Construction and conversion.** When the sizes are known, call `MemoryManager.admit_construction(cache_bytes, host_bytes_needed=...)` immediately before the allocation. A host peak of `None` uses the cache size. Zero means no additional host storage. Each check uses the synchronized `ModelCache.make_room` to evict for the cache budget and, on integrated CUDA, recheck live host headroom. If the manager can establish that even evicting every eligible entry would leave too little host memory, it refuses before eviction. The loader reports a `torch.OutOfMemoryError` naming the model.
 - **Working-memory reserve.** The manager subtracts the larger of `device_working_mem_gb` and the operation's working-memory estimate from the budget for resident weights. It also deducts `reserve_vram_gb` and, when applicable, space for asynchronous copies in flight. A lock can succeed with less than the estimated working memory available if the required tensors are already resident. On integrated CUDA, the manager refuses a lock with a positive working-memory reserve if no physical headroom remains for it.
 - **Funded moves on integrated CUDA.** For partial loading, the required weights and non-persistent buffers still to move must fit the budget. The manager measures headroom again between transfer passes. Moving an owned CPU tensor can free its source storage only once the last reference is gone. A retained CPU copy or another alias keeps that storage alive. Released memory can fund more transfers only when it shows up in the next budget. The sample cannot distinguish owned from file-mapped weights. Either can remain partially resident, with the remaining weights streamed from RAM. Full-load-only models must fit all remaining weights before the transfer starts.
 - **Synchronous transfers on Linux integrated CUDA.** A direct CUDA copy can turn file-backed pages into private copies. When copying plain strided weights without changing dtype, `copy_weight_to_device` reads mapped storage through a reusable CPU buffer of at most 4 MiB per blocking transfer, both at lock time and during inference. It takes the same precaution for external storage whose backing is unknown. The manager budgets this buffer against host RAM.
@@ -1421,6 +1422,14 @@ This method loads a local model from the indicated path, returning a `LoadedMode
 The model is cached under its path. When the file holds a part of an installed model that the node reads with its own loader, such as the Anima IP-Adapter's bundled LoRA, pass `part_of=(model key, part name)`. The part is then cached as an entry of that model, so deleting, re-identifying or reconfiguring the model drops it too.
 
 A custom loader can pass `estimate_host_bytes`, a function of the cache path that returns the peak additional bytes needed during construction. Integrated CUDA caches call it on a cold load before reading weights. Use it when the path identifies a selection inside a file, as MiniMax H3 does for hybrid AdaLN overlays.
+
+### `context.models.uncached_construction(*, estimated_bytes, description)`
+
+Use this for a model that must be built directly on the worker's device, such as a quantized Qwen-Image text encoder. The returned `construction` object exposes the worker cache's execution device as `construction.device` and the most recent headroom measurement as `construction.available_bytes`.
+
+1. Call `construction.check_before_read()` to make room before mapping the checkpoint. Read the files after it returns, outside the model load lock.
+2. Build the model inside `with construction.construct():`. The write lock protects process-wide model initialization patches. On integrated CUDA the manager checks capacity again under the device allocation lock because headroom can change during the read. A shortfall at either check raises `torch.OutOfMemoryError`. On a dedicated GPU, a shortfall before the read produces a warning and the build can proceed.
+3. On success or failure, remove patches and drop references to the model and any partial allocations before calling `construction.release()` to reclaim unused memory.
 
 ### context.load_remote_model(source, [loader]) -> LoadedModel
 

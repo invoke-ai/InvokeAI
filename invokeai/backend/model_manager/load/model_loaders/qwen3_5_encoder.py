@@ -153,7 +153,7 @@ def load_qwen3_5_text_encoder(
         model_dtype,
         source_tensors_mapped=mapped_storage_ids,
         keep_fp8=keep_fp8,
-        reserve=loader.ram_cache.make_room,
+        reserve=loader.ram_cache.memory_manager.admit_construction,
         load=load,
         logger=loader._logger,
         skip_patterns=_model_declared_skip_patterns(model),

@@ -158,7 +158,7 @@ class TextLLMCheckpointLoader(_TextLLMLoader):
                 model = qwen3_5_vl_from_state_dict(
                     load_safetensors_checkpoint(path, select=lambda names: self._without_mtp_head(names, what)),
                     self._compute_dtype(config.cpu_only, avoid_float16=True),
-                    reserve=self._ram_cache.make_room,
+                    reserve=self._ram_cache.memory_manager.admit_construction,
                     what=what,
                     logger=self._logger,
                     source_tensors_mapped=safetensors_backend(path) == "mmap",
@@ -209,7 +209,7 @@ def qwen3_5_vl_from_state_dict(
     Args:
         sd: The file's tensors. Consumed: the model takes them over.
         dtype: The compute dtype for every tensor that does not stay int8.
-        reserve: The cache's `make_room`, asked once before anything is widened.
+        reserve: The construction admission callback, called once before anything is widened.
         what: Names the checkpoint in errors and log lines.
         logger: For the dropped and kept counts.
         source_tensors_mapped: Whether the state dict came from a file-backed safetensors mapping. The production

@@ -16,8 +16,8 @@ from invokeai.backend.model_manager.configs.main import Main_Checkpoint_FLUX_Con
 from invokeai.backend.model_manager.load.load_default import put_in_eval_mode, resolve_submodel_path
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
-from invokeai.backend.model_manager.load.model_cache.model_cache import CacheClearResult
 from invokeai.backend.model_manager.taxonomy import FluxVariantType, ModelFormat, ModelType, SubModelType
+from tests.fixtures.tokenizer_admission import AdmissionCache, make_loader
 
 
 class TestPutInEvalMode:
@@ -352,9 +352,9 @@ class TestGetSizeFs:
             selected_source_bytes + (4 + 8) * torch.bfloat16.itemsize
         )
 
-    def test_flux_bundle_passes_total_host_peak_to_integrated_cuda_admission(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_flux_bundle_passes_total_host_peak_to_integrated_cuda_admission(self, tmp_path: Path) -> None:
+        from invokeai.backend.model_manager.load.model_loaders.flux import FluxCheckpointModel
+
         checkpoint = tmp_path / "flux-bundle.safetensors"
         marker = "model.diffusion_model.double_blocks.0.img_attn.norm.key_norm.scale"
         save_file(
@@ -369,23 +369,14 @@ class TestGetSizeFs:
         config = Main_Checkpoint_FLUX_Config.model_construct(
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None, name="bundle"
         )
-        loader = self._flux_loader()
-        loader._ram_cache = MagicMock()
-        loader._ram_cache.shared_cpu_weights = None
-        loader._ram_cache.get_with_first_use_claim.side_effect = [IndexError, IndexError, (MagicMock(), None)]
-        loader._ram_cache.make_room.return_value = CacheClearResult(0, 0, False, True)
-        loader._ram_cache.put.return_value = MagicMock()
-        loader._app_config = SimpleNamespace(log_memory_usage=False)
-        loader._logger = MagicMock()
-        loader.config_check = None
-        loader._get_model_path = lambda _config: checkpoint  # type: ignore[method-assign]
-        loader._get_execution_device = lambda *_args: torch.device("cuda")  # type: ignore[method-assign]
+        cache = AdmissionCache(integrated=True, headroom=2**20)
+        loader = make_loader(FluxCheckpointModel, cache)
         loader._load_model = MagicMock(return_value=object())  # type: ignore[method-assign]
         loader._load_and_cache(config, SubModelType.Transformer)
 
         selected = loader.get_size_fs(config, checkpoint, SubModelType.Transformer)
         converted = (4 + 8) * torch.bfloat16.itemsize
-        loader._ram_cache.make_room.assert_called_once_with(selected, host_bytes_needed=selected + converted)
+        assert cache.requests == [(selected, selected + converted)]
 
 
 def test_cpu_path_load_succeeds_when_host_headroom_is_low(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

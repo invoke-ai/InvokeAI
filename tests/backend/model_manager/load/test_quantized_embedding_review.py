@@ -1,13 +1,11 @@
 """The reservation owns the complete, deduplicated in-flight model and checkpoint."""
 
-from unittest.mock import create_autospec
-
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from tests.backend.model_manager.load.test_quantized_embedding import _q8_0_embedding
+from tests.fixtures.loader_seams import admission_cache
 
 
 @pytest.mark.parametrize("missing", ["model", "state_dict"])
@@ -16,7 +14,7 @@ def test_model_and_checkpoint_are_required_even_for_a_plain_embedding(missing):
     args = {"model": embedding, "state_dict": {}}
     del args[missing]
     with pytest.raises(TypeError, match=missing):
-        materialize_quantized_embedding(embedding, ram_cache=create_autospec(ModelCache, instance=True), **args)
+        materialize_quantized_embedding(embedding, ram_cache=admission_cache(), **args)
 
 
 def test_counts_nonaliased_model_parameters_but_not_meta_storage():
@@ -27,7 +25,7 @@ def test_counts_nonaliased_model_parameters_but_not_meta_storage():
     model.meta = torch.nn.Parameter(torch.empty(10000, device="meta"), requires_grad=False)
     model.register_buffer("buffer", torch.ones(11))
     checkpoint = {"embedding": embedding.weight.detach(), "unused": torch.ones(7)}
-    cache = create_autospec(ModelCache, instance=True)
+    cache = admission_cache()
     packed = embedding.weight.quantized_data.nbytes
     output = embedding.weight.shape.numel() * torch.float32.itemsize
 

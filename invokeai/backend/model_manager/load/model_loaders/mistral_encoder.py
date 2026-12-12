@@ -1162,11 +1162,16 @@ class _MistralEncoderLoader(ModelLoader):
         return super().get_size_fs(config, model_path, submodel_type)
 
     def _get_load_size_estimates(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+        self,
+        config: AnyModelConfig,
+        model_path: Path,
+        submodel_type: Optional[SubModelType] = None,
+        *,
+        include_host: bool,
     ) -> tuple[int, int | None]:
         if submodel_type is SubModelType.Tokenizer:
-            return _mistral_tokenizer_estimates(model_path, include_host=self._ram_cache.host_admission_applies())
-        return super()._get_load_size_estimates(config, model_path, submodel_type)
+            return _mistral_tokenizer_estimates(model_path, include_host=include_host)
+        return super()._get_load_size_estimates(config, model_path, submodel_type, include_host=include_host)
 
 
 @ModelLoaderRegistry.register(
@@ -1335,7 +1340,7 @@ class MistralEncoderCheckpointLoader(_MistralEncoderLoader):
         fp8_layers: dict[str, Any] = {}
         if keep_fp8:
             layer_hints = {**extract_comfy_quant_hints(sd), **header_hints}
-            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.memory_manager.admit_construction)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
 
         # Ministral 3B is a different architecture, not a smaller Mistral Small 3: YaRN RoPE and a
@@ -1385,9 +1390,9 @@ class MistralEncoderCheckpointLoader(_MistralEncoderLoader):
         # every *raw* fp8 weight too -- each charged one byte per element in the reservation above.
         keep_raw_fp8 = bool(fp8_layers)
 
-        # One reservation, before the dequantizing branch or the split widens a single weight -- `make_room` makes
-        # that much room rather than adding to an earlier one. The state dict is sized by the predicate the split and
-        # the cast below decide with, the nvfp4 layers as they will be held.
+        # Admit the full construction peak before dequantizing or splitting widens a single weight.
+        # Size the state dict with the same predicate as the split and cast, and count the nvfp4
+        # layers as they will be held.
         fold_host_bytes = 0
         fold_output_bytes = 0
         folded_keys: set[str] = set()
@@ -1417,7 +1422,7 @@ class MistralEncoderCheckpointLoader(_MistralEncoderLoader):
                 and (is_scale_metadata_key(key) or key.endswith(".scale") or key.startswith("scaled_fp8"))
             )
         reserve_for_load(
-            self._ram_cache.make_room,
+            self._ram_cache.memory_manager.admit_construction,
             sd,
             model_dtype,
             keep_fp8=keep_raw_fp8,

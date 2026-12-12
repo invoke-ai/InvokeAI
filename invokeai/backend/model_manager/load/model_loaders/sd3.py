@@ -76,7 +76,7 @@ class SD3GGUFModel(ModelLoader):
         # No skip patterns: diffusers' own (`pos_embed`, `norm`) match every `norm1.linear` and `norm1_context.linear`
         # modulation Linear, 2.7B of Large's 8B parameters -- 5.3 GB at 16 bits instead of 1.5 GB as Q4_0 -- though
         # they run packed like any other Linear.
-        unpacked = unpack_ggml_at_load(sd, model, (), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(sd, model, (), self._ram_cache.memory_manager.admit_construction)
 
         model.load_state_dict(sd, strict=True, assign=True)
         sd.clear()

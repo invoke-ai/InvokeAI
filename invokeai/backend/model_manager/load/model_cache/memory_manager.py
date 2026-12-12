@@ -28,10 +28,12 @@ from invokeai.backend.util.devices import (
     device_is_integrated_cuda,
 )
 from invokeai.backend.util.level_zero import xpu_device_is_integrated
+from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.working_memory import probe
 
 if TYPE_CHECKING:
     from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+    from invokeai.backend.model_manager.load.model_cache.uncached_construction import UncachedConstruction
 
 # Size of a GB in bytes.
 GB = 2**30
@@ -658,6 +660,38 @@ class MemoryManager:
     def host_admission_applies(self) -> bool:
         """Only integrated CUDA constrains construction by live host headroom."""
         return device_is_integrated_cuda(self._cache.execution_device)
+
+    def admit_load(self, estimate: Callable[[bool], tuple[int, int | None]], *, host_only: bool = False) -> None:
+        """Size a cold load once, before taking the cache lock for admission.
+
+        The estimator receives whether a host peak is needed, so it can share metadata
+        reads with cache sizing. For a host-only check, skip the entire estimate and
+        admission on devices where the extra construction peak is unconstrained.
+        """
+        include_host = self.host_admission_applies()
+        if host_only and not include_host:
+            return
+        cache_bytes, host_bytes = estimate(include_host)
+        self.admit_construction(cache_bytes, host_bytes_needed=host_bytes)
+
+    def admit_construction(self, cache_bytes: int, *, host_bytes_needed: int | None = None) -> None:
+        """Check a construction phase immediately before it allocates.
+
+        Only an unknown host peak defaults to the cache size. A zero peak means the
+        phase needs no new host storage, even when its result counts toward the cap.
+        """
+        peak = cache_bytes if host_bytes_needed is None else host_bytes_needed
+        result = self._cache.make_room(cache_bytes, host_bytes_needed=peak)
+        require_ram_headroom(result, peak)
+
+    def uncached_construction(
+        self, *, estimated_bytes: int, description: str, warn: Callable[[str], None]
+    ) -> "UncachedConstruction":
+        """Bind a direct device build and its admission checks to this worker's cache."""
+        # Construction uses the global locks defined by model_cache, which imports this manager.
+        from invokeai.backend.model_manager.load.model_cache.uncached_construction import UncachedConstruction
+
+        return UncachedConstruction(self._cache, estimated_bytes=estimated_bytes, description=description, warn=warn)
 
     def make_room(
         self, bytes_needed: int, *, check_host_memory: bool = False, host_bytes_needed: int | None = None

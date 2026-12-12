@@ -8,6 +8,8 @@ they build, which replaces that request rather than adding to it (``make_room`` 
 
 import ast
 import json
+import threading
+import weakref
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ import torch
 from safetensors.torch import save_file
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
+from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Anima_Config,
     Main_Checkpoint_Krea2_Config,
@@ -186,6 +189,46 @@ def cold_loader(monkeypatch, tmp_path):
 
     yield build
     cache.shutdown()
+
+
+@pytest.mark.parametrize("local", [False, True], ids=["configured", "local"])
+def test_failed_retrieval_abandons_admission_even_while_traceback_is_retained(cold_loader, tmp_path, local):
+    path = tmp_path / "model.safetensors"
+    save_file({"weight": torch.zeros(1)}, path)
+    loader = cold_loader(_ReadsAnFp8File, 2**20)
+    cache = loader.ram_cache
+
+    cleared = threading.Event()
+    released = threading.Event()
+    model_ref = None
+
+    def fail_lookup(model_key, **_):
+        nonlocal model_ref
+        model_ref = weakref.ref(cache._cached_models[model_key].cached_model.model, lambda _: released.set())
+        # Invalidate during the handoff. The admission shields this record until abandonment.
+        assert cache.drop_model(model_key) == 0
+        raise RuntimeError("failed after insertion")
+
+    cache.on_cache_models_cleared(lambda **_: cleared.set())
+    cache.on_cache_hit(fail_lookup)
+    with pytest.raises(RuntimeError, match="failed after insertion") as error:
+        if local:
+            ModelLoadService(InvokeAIAppConfig(), cache).load_model_from_path(
+                path, loader=lambda _: torch.nn.Linear(1, 1)
+            )
+        else:
+            loader.load_model(
+                Main_Checkpoint_Krea2_Config.model_construct(
+                    key="m", name="m", path=str(path), cpu_only=True, repo_variant=None
+                )
+            )
+
+    assert error.traceback[-1].name == "fail_lookup"
+    assert cleared.wait(timeout=5), "failed retrieval left the stale model shielded"
+    assert not cache._cached_models
+    # The cleanup worker drops its last reference after notifying observers of the eviction.
+    assert released.wait(timeout=5), "the traceback kept the evicted model alive"
+    assert model_ref is not None and model_ref() is None
 
 
 @pytest.mark.parametrize(
@@ -369,3 +412,15 @@ def test_krea_and_zimage_variant_fallbacks_admit_weights_before_retry(
     assert calls == [(checkpoint.stat().st_size, checkpoint.stat().st_size)]
     assert len(FakeDiffusersModel.calls) == 1
     assert FakeDiffusersModel.calls[0]["variant"] == "fp16"
+
+    # A retry without a host limit should read the untagged file without walking its size first.
+    monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: False)
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.generic_diffusers._untagged_weights_size",
+        lambda *_: pytest.fail("unexpected fallback size walk"),
+    )
+    calls.clear()
+    FakeDiffusersModel.calls.clear()
+    loader._load_model(config, SubModelType.Transformer)
+    assert [call.get("variant") for call in FakeDiffusersModel.calls] == ["fp16", None]
+    assert calls == []

@@ -327,7 +327,7 @@ class QwenImageCheckpointModel(ModelLoader):
         )
         checkpoint = SingleFileCheckpoint.recover(
             sd,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             what="Qwen Image",
             header_layers=header_layers,
             int8_in_header=True,
@@ -366,7 +366,7 @@ class QwenImageCheckpointModel(ModelLoader):
             model_dtype,
             source_tensors_mapped=source_tensors_mapped,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=logger,
             skip_patterns=skip_patterns,
@@ -500,7 +500,7 @@ class QwenVLEncoderCheckpointLoader(_QwenVLEncoderTokenizerSizing, ModelLoader):
         # keys, so every sidecar and header entry follows its weight to the layout transformers expects.
         checkpoint = SingleFileCheckpoint.recover(
             sd,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             what="Qwen2.5-VL encoder",
             header_layers=header_layers,
             int8_in_header=True,
@@ -567,7 +567,7 @@ class QwenVLEncoderCheckpointLoader(_QwenVLEncoderTokenizerSizing, ModelLoader):
             model_dtype,
             source_tensors_mapped=source_tensors_mapped,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -649,7 +649,9 @@ class QwenVLEncoderGGUFLoader(_QwenVLEncoderTokenizerSizing, ModelLoader):
         drop_qwen3vl_visual_tower(model.model)
         model.lm_head = OmittedLMHead()
 
-        unpacked = unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
 
         # Strict: with the vision tower and the LM head gone, every remaining parameter comes from the file, so a
         # missing one means an incomplete file and is named here rather than left on the meta device.

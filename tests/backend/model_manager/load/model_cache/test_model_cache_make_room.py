@@ -46,6 +46,81 @@ def _assume_integrated_cuda(cache: ModelCache, monkeypatch: pytest.MonkeyPatch) 
     )
 
 
+@pytest.mark.parametrize("integrated", [False, True])
+def test_load_estimates_once_outside_cache_lock_then_admits_the_cache_size(
+    monkeypatch: pytest.MonkeyPatch, integrated: bool
+):
+    cache = _make_cache()
+    try:
+        manager = cache.memory_manager
+        manager.local_ram_cache_size_bytes = 2 * MB
+        cache.put("idle", DummyModule())
+        estimates = []
+
+        def estimate(include_host: bool) -> tuple[int, int | None]:
+            # Sizing can read checkpoint headers. Only admission should block other cache users.
+            assert not cache._lock._is_owned()
+            estimates.append(include_host)
+            return 2 * MB, MB if include_host else None
+
+        def available() -> int:
+            assert cache._lock._is_owned()
+            return MB
+
+        if integrated:
+            patch_integrated_cuda(monkeypatch, cache=cache, host_available=available)
+        manager.admit_load(estimate)
+
+        assert estimates == [integrated]
+        # The peak fits exactly, but the retained size still requires the whole cache.
+        assert "idle" not in cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+def test_host_only_load_skips_both_file_scan_and_eviction_without_host_admission():
+    cache = _make_cache()
+    try:
+        cache.put("idle", DummyModule())
+        # Even a zero-byte cache request would evict this entry.
+        cache.memory_manager.local_ram_cache_size_bytes = 0
+        cache.memory_manager.admit_load(lambda _: pytest.fail("unexpected file scan"), host_only=True)
+        assert "idle" in cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize(("cache_bytes", "host_peak"), [(0, 3 * MB), (3 * MB, None)])
+def test_host_only_load_refuses_the_effective_peak_before_a_read(
+    monkeypatch: pytest.MonkeyPatch, cache_bytes: int, host_peak: int | None
+):
+    cache = _make_cache()
+    try:
+        cache.put("idle", DummyModule())
+        patch_integrated_cuda(monkeypatch, cache=cache, host_available=MB)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
+        with pytest.raises(MemoryError, match=r"3\.00 MiB model-load allocation"):
+            cache.memory_manager.admit_load(lambda _: (cache_bytes, host_peak), host_only=True)
+        assert "idle" in cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+def test_conversion_accepts_zero_host_growth_but_rechecks_the_next_allocation(monkeypatch: pytest.MonkeyPatch):
+    cache = _make_cache()
+    try:
+        headroom = 0
+        patch_integrated_cuda(monkeypatch, cache=cache, host_available=lambda: headroom)
+        cache.memory_manager.admit_construction(MB, host_bytes_needed=0)
+        headroom = MB
+        cache.memory_manager.admit_construction(0, host_bytes_needed=MB)
+        headroom -= 1
+        with pytest.raises(MemoryError, match=r"1\.00 MiB model-load allocation"):
+            cache.memory_manager.admit_construction(0, host_bytes_needed=MB)
+    finally:
+        cache.shutdown()
+
+
 def test_held_record_survives_sibling_admissions_until_it_locks():
     """Multi-model invocations load their whole set before locking any of it: an earlier
     sibling's wrapper must survive later puts (whose sweep clears the unowned admission grace)

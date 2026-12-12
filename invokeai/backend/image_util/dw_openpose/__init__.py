@@ -11,7 +11,6 @@ from invokeai.backend.image_util.dw_openpose.onnxdet import inference_detector
 from invokeai.backend.image_util.dw_openpose.onnxpose import inference_pose
 from invokeai.backend.image_util.dw_openpose.utils import NDArrayInt, draw_bodypose, draw_facepose, draw_handpose
 from invokeai.backend.image_util.util import np_to_pil
-from invokeai.backend.util.devices import TorchDevice
 
 
 class DWOpenposeDetector:
@@ -35,12 +34,15 @@ class DWOpenposeDetector:
         return huggingface_hub.hf_hub_url(cls.hf_repo_id, cls.hf_filename_onnx_pose)
 
     @staticmethod
-    def create_onnx_inference_session(model_path: Path) -> ort.InferenceSession:
-        """Creates an ONNX Inference Session for the given model path, using the appropriate execution provider based on
-        the device type."""
-
-        device = TorchDevice.choose_torch_device()
-        providers = ["CUDAExecutionProvider"] if device.type == "cuda" else ["CPUExecutionProvider"]
+    def create_onnx_inference_session(model_path: Path, device: torch.device) -> ort.InferenceSession:
+        """Bind a non-movable ONNX session to the device of the cache that will retain it."""
+        providers: list[str | tuple[str, dict[str, int]]] = ["CPUExecutionProvider"]
+        if (
+            device.type == "cuda"
+            and device.index is not None
+            and "CUDAExecutionProvider" in ort.get_available_providers()
+        ):
+            providers.insert(0, ("CUDAExecutionProvider", {"device_id": device.index}))
         return ort.InferenceSession(path_or_bytes=model_path, providers=providers)
 
     def __init__(self, session_det: ort.InferenceSession, session_pose: ort.InferenceSession):

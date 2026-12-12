@@ -30,7 +30,7 @@ from invokeai.backend.model_manager.load.load_default import (
 from invokeai.backend.model_manager.load.model_loaders.anima import AnimaCheckpointModel
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
-from tests.fixtures.loader_seams import assert_fp8_storage_declined, logged_info
+from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined, logged_info
 from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
 from tests.fixtures.safetensors_files import record_reads, served_checkpoint
 
@@ -159,7 +159,7 @@ def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path)
         return model
 
     loader = object.__new__(AnimaCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._apply_fp8_layerwise_casting = _record_cast
     # The real loader gets both from `ModelLoader.__init__`; `_keep_fp8_weights` reads them to ask
     # whether this device can hold fp8 at all.
@@ -193,7 +193,7 @@ def test_mxfp8_decode_headroom_is_checked_before_extraction(monkeypatch, tmp_pat
 
     loader = object.__new__(AnimaCheckpointModel)
     make_room = MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False))
-    loader._ram_cache = SimpleNamespace(make_room=make_room)
+    loader._ram_cache = admission_cache(make_room)
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     extracted = False
@@ -239,7 +239,7 @@ def test_single_file_loader_passes_mapped_source_to_int8_installer(monkeypatch, 
 
     monkeypatch.setattr(checkpoint_module, "install_int8_convrot_layers", _record_install)
     loader = object.__new__(AnimaCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
@@ -298,7 +298,7 @@ def test_fp8_storage_leaves_an_int8_build_as_loaded(monkeypatch, tmp_path) -> No
             default_settings=MainModelDefaultSettings(fp8_storage=fp8_storage),
         )
         loader = object.__new__(AnimaCheckpointModel)
-        loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+        loader._ram_cache = admission_cache()
         loader._torch_device = torch.device("cpu")
         loader._torch_dtype = torch.bfloat16
         loader._logger = MagicMock()
@@ -366,7 +366,7 @@ def test_a_scaled_fp8_build_keeps_or_folds_its_layers_and_reads_the_net_prefixed
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: False)
     monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
     loader = object.__new__(AnimaCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
@@ -430,7 +430,7 @@ def test_an_all_in_ones_vae_text_encoder_and_exporter_metadata_are_never_read(mo
         lambda _device: torch.float32,
     )
     loader = object.__new__(AnimaCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()

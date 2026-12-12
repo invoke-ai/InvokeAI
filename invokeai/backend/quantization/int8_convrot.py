@@ -988,7 +988,7 @@ def predict_int8_cast_size(
 ) -> int:
     """Bytes the state dict will occupy once the split and :func:`cast_unquantized` have run.
 
-    Loaders call this to size their ``make_room()`` reservation, and call it *before* the split so
+    Loaders call this to size their cache reservation *before* the split so
     that the tensors the split widens are already reserved for when they appear. The installer adds
     the split's float32 decode peak separately; this function remains the final state-dict target.
 
@@ -1214,7 +1214,7 @@ def install_int8_convrot_layers(
     Written down once because getting it partially right is silent: Z-Image and the PiD decoder each
     skipped step 1 and loaded a mixed checkpoint's fp8 weights unscaled, with nothing in the log.
 
-    ``reserve`` is the cache's ``make_room``; ``extra_reserved_bytes`` is for a loader whose file
+    ``reserve`` requests construction admission. ``extra_reserved_bytes`` is for a loader whose file
     also holds layers of another scheme -- Krea-2 and Z-Image add what their nvfp4 layers will cost,
     so the one reservation covers the whole load. ``read`` is for a loader that hands over the file's header as
     ``meta`` tensors: steps 1 and 2 need only keys, shapes and dtypes, so each ``meta`` entry is read through it after

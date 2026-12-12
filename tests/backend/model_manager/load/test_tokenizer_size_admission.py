@@ -276,7 +276,7 @@ def test_empty_tokenizer_assets_still_reserve_cold_parser_allowance(tmp_path, in
     if directory_exists:
         (tmp_path / "tokenizer").mkdir()
     loader = make_loader(MiniMaxH3DiffusersModel, AdmissionCache(integrated=integrated, headroom=0))
-    assert loader._get_load_size_estimates(config, tmp_path, SubModelType.Tokenizer) == (
+    assert loader._get_load_size_estimates(config, tmp_path, SubModelType.Tokenizer, include_host=integrated) == (
         0,
         130 * MIB if integrated else None,
     )
@@ -291,7 +291,7 @@ def test_missing_sdnq_tokenizer_directory_has_no_parser_allowance(tmp_path, inte
     loader = make_loader(T5EncoderSDNQLoader, AdmissionCache(integrated=integrated, headroom=0))
 
     # SDNQ rejects a missing tokenizer directory before parsing; no cold allowance is needed.
-    assert loader._get_load_size_estimates(config, tmp_path, SubModelType.Tokenizer2) == (
+    assert loader._get_load_size_estimates(config, tmp_path, SubModelType.Tokenizer2, include_host=integrated) == (
         0,
         0 if integrated else None,
     )
@@ -308,7 +308,7 @@ def test_ltx2_unspecified_submodel_retains_cache_only_estimate(tmp_path):
     loader = make_loader(LTX2Gemma4EncoderModel, AdmissionCache(integrated=True, headroom=0))
     assert loader.get_size_fs(config, tmp_path) == 9
     assert loader._get_host_bytes_needed(config, tmp_path) is None
-    assert loader._get_load_size_estimates(config, tmp_path) == (9, None)
+    assert loader._get_load_size_estimates(config, tmp_path, include_host=True) == (9, None)
 
 
 @pytest.mark.parametrize(

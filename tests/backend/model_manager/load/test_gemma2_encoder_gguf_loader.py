@@ -24,11 +24,18 @@ import pytest
 import torch
 
 import invokeai.backend.quantization.gguf.loaders
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
+from invokeai.backend.model_manager.configs.gemma2_encoder import Gemma2Encoder_GGUF_Config
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.gemma2_encoder import (
+    Gemma2EncoderGGUFLoader,
     _convert_gemma_llamacpp_to_pytorch,
     load_gemma2_model_from_gguf,
 )
+from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.util.devices import TorchDevice
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 
 # A real Gemma-2-2b GGUF for the opt-in end-to-end load/compare test.
 _LOCAL_GGUF_ENV_VAR = "INVOKEAI_TEST_GEMMA2_GGUF"
@@ -162,10 +169,60 @@ def tiny_gguf(monkeypatch: pytest.MonkeyPatch) -> dict[str, GGMLTensor]:
 # --------------------------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def ram_cache():
+    cache = ModelCache(
+        execution_device="cpu",
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        shared_cpu_weights=None,
+    )
+    try:
+        yield cache
+    finally:
+        cache.shutdown()
+
+
+def test_embedding_admission_precedes_decode_and_retry_uses_bounded_slices(
+    tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    path = tmp_path / "gemma.gguf"
+    path.touch()
+    config = Gemma2Encoder_GGUF_Config.model_construct(key="gemma", name="PiD Gemma", path=str(path))
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    loader = Gemma2EncoderGGUFLoader(
+        InvokeAIAppConfig(use_memory_db=True, models_dir=tmp_path), logging.getLogger(__name__), ram_cache
+    )
+    rows = 4
+    monkeypatch.setattr(invokeai.backend.quantization.gguf.loaders, "_UNPACK_CHUNK_ELEMENTS", rows * _HIDDEN)
+    # One dense result plus six temporary copies of a single decoded row slice.
+    headroom = (_VOCAB + 6 * rows) * _HIDDEN * torch.float32.itemsize - 1
+    patch_integrated_cuda(monkeypatch, host_available=lambda: headroom)
+    expected = tiny_gguf["token_embd.weight"].get_dequantized_tensor()
+    decode = GGMLTensor.get_dequantized_tensor
+    decoded = []
+
+    def record_decode(weight):
+        decoded.append(weight.shape.numel())
+        return decode(weight)
+
+    monkeypatch.setattr(GGMLTensor, "get_dequantized_tensor", record_decode)
+    with pytest.raises(torch.OutOfMemoryError, match="PiD Gemma.*Insufficient host memory"):
+        loader.load_model(config, SubModelType.TextEncoder)
+    assert not decoded
+
+    headroom += 1
+    with loader.load_model(config, SubModelType.TextEncoder) as model:
+        assert torch.equal(model.embed_tokens.weight, expected)
+        assert not model.embed_tokens.weight.requires_grad
+        assert max(decoded) == rows * _HIDDEN
+
+
 class TestNativeGgufLoad:
-    def test_projections_stay_quantized(self, tiny_gguf: dict[str, GGMLTensor]) -> None:
+    def test_projections_stay_quantized(self, tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache) -> None:
         """The point of the native loader: the large 2D weights are never dequantized at load time."""
-        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32)
+        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32, ram_cache=ram_cache)
 
         for layer in model.layers:
             for proj in (
@@ -181,8 +238,10 @@ class TestNativeGgufLoad:
                 # The dequantized shape is what the module's math sees, not the packed byte count.
                 assert proj.weight.shape == (proj.out_features, proj.in_features)
 
-    def test_embedding_and_norms_are_materialized(self, tiny_gguf: dict[str, GGMLTensor]) -> None:
-        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32)
+    def test_embedding_and_norms_are_materialized(
+        self, tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache
+    ) -> None:
+        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32, ram_cache=ram_cache)
 
         # nn.Embedding needs indexed access, so the embedding cannot stay quantized.
         assert not isinstance(model.embed_tokens.weight, GGMLTensor)
@@ -200,15 +259,17 @@ class TestNativeGgufLoad:
             assert not isinstance(weight, GGMLTensor)
             torch.testing.assert_close(weight, tiny_gguf[gguf_key].get_dequantized_tensor() - 1.0)
 
-    def test_nothing_is_left_on_the_meta_device(self, tiny_gguf: dict[str, GGMLTensor]) -> None:
+    def test_nothing_is_left_on_the_meta_device(self, tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache) -> None:
         """The model is built with `init_empty_weights`, so a weight the GGUF does not supply would
         silently remain a meta tensor and only fail at the first forward."""
-        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32)
+        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32, ram_cache=ram_cache)
 
         assert not any(p.is_meta for p in model.parameters())
         assert not any(b.is_meta for b in model.buffers())
 
-    def test_meta_buffers_are_repaired(self, monkeypatch: pytest.MonkeyPatch, tiny_gguf: dict[str, GGMLTensor]) -> None:
+    def test_meta_buffers_are_repaired(
+        self, monkeypatch: pytest.MonkeyPatch, tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache
+    ) -> None:
         """The rotary embedding's `inv_freq` is not in the GGUF. Depending on the accelerate version
         `init_empty_weights` also puts buffers on meta, and the loader has to rebuild them."""
         real_init_empty_weights = accelerate.init_empty_weights
@@ -216,7 +277,7 @@ class TestNativeGgufLoad:
             accelerate, "init_empty_weights", lambda include_buffers=True: real_init_empty_weights(include_buffers=True)
         )
 
-        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32)
+        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32, ram_cache=ram_cache)
 
         inv_freq = model.rotary_emb.inv_freq
         assert not inv_freq.is_meta
@@ -227,9 +288,9 @@ class TestNativeGgufLoad:
         )
         torch.testing.assert_close(inv_freq.float(), expected)
 
-    def test_forward_runs_with_quantized_weights(self, tiny_gguf: dict[str, GGMLTensor]) -> None:
+    def test_forward_runs_with_quantized_weights(self, tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache) -> None:
         """End of the line: the quantized projections have to survive an actual forward pass."""
-        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32)
+        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32, ram_cache=ram_cache)
 
         input_ids = torch.tensor([[3, 17, 42, 8]])
         with torch.no_grad():
@@ -241,7 +302,11 @@ class TestNativeGgufLoad:
         assert isinstance(model.layers[0].self_attn.q_proj.weight, GGMLTensor)
 
     def test_unexpected_tensor_is_ignored_and_logged_at_debug(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tiny_gguf: dict[str, GGMLTensor]
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        tiny_gguf: dict[str, GGMLTensor],
+        ram_cache: ModelCache,
     ) -> None:
         """A tensor that maps cleanly but has no home in the configured model (here: a block beyond
         `num_hidden_layers`) is exporter noise, not a broken checkpoint: the load must succeed and
@@ -252,13 +317,17 @@ class TestNativeGgufLoad:
         )
 
         with caplog.at_level(logging.DEBUG, logger="invokeai.backend.util.state_dict_loading"):
-            model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32)
+            model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32, ram_cache=ram_cache)
 
         assert not any(p.is_meta for p in model.parameters())
         assert f"layers.{_LAYERS}.self_attn.q_proj.weight" in caplog.text
 
     def test_unexpected_tensor_is_silent_above_debug(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tiny_gguf: dict[str, GGMLTensor]
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        tiny_gguf: dict[str, GGMLTensor],
+        ram_cache: ModelCache,
     ) -> None:
         """...and nothing at all at the default log level."""
         sd = dict(tiny_gguf) | {f"blk.{_LAYERS}.attn_q.weight": _q8(_HEADS * _HEAD_DIM, _HIDDEN)}
@@ -267,17 +336,17 @@ class TestNativeGgufLoad:
         )
 
         with caplog.at_level(logging.INFO, logger="invokeai.backend.util.state_dict_loading"):
-            load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32)
+            load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32, ram_cache=ram_cache)
 
         assert caplog.text == ""
 
 
 @pytest.mark.skipif(not os.environ.get(_LOCAL_GGUF_ENV_VAR), reason=f"set {_LOCAL_GGUF_ENV_VAR} to a Gemma-2-2b GGUF")
-def test_native_gguf_load_keeps_projections_quantized_and_matches_reference() -> None:
+def test_native_gguf_load_keeps_projections_quantized_and_matches_reference(ram_cache: ModelCache) -> None:
     from transformers import AutoTokenizer, Gemma2ForCausalLM
 
     gguf_path = Path(os.environ[_LOCAL_GGUF_ENV_VAR])
-    model = load_gemma2_model_from_gguf(gguf_path, torch.float32)
+    model = load_gemma2_model_from_gguf(gguf_path, torch.float32, ram_cache=ram_cache)
 
     # Projections stay quantized; embedding and norms are materialized; nothing left on meta.
     assert isinstance(model.layers[1].self_attn.q_proj.weight, GGMLTensor)
