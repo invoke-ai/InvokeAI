@@ -937,6 +937,10 @@ class DefaultSessionProcessor(SessionProcessorBase):
         # One per worker, once `register_generation_devices` resolved them.
         self._devices: Optional[list[Optional[torch.device]]] = None
 
+    @property
+    def generation_devices(self) -> tuple[torch.device, ...]:
+        return tuple(device for device in self._devices or () if device is not None)
+
     def register_generation_devices(self, configuration: InvokeAIAppConfig) -> list[Optional[torch.device]]:
         """Resolve the workers' devices and register them in `GENERATION_DEVICE_POOL`, so the model loader can find
         idle GPUs to borrow. Returns the devices, one per worker.

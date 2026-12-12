@@ -1,5 +1,6 @@
 import type { ModelInstallJob } from '@features/models/core/types';
 
+import { getInstallJobSourceString } from '@features/models/data/installsStore';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -9,7 +10,6 @@ import {
   describeEta,
   getInstallJobDisplayName,
   getInstallJobSourceLabel,
-  getInstallJobSourceString,
   getInstallRowStatus,
   getUnauthorizedPresentation,
   getProblemDownloadParts,

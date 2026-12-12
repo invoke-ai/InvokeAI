@@ -1,14 +1,9 @@
-import type { ModelRecordChanges, StarterModel, StarterModelBundle } from '@features/models/core/types';
+import type { ModelRecordChanges, StarterModel, StarterBuild } from '@features/models/core/types';
 
 /** A source to install plus the curated config metadata to register it with. */
 export interface StarterInstallSource {
   source: string;
   config: ModelRecordChanges;
-}
-
-export interface StarterModelInstallSourceOptions {
-  /** Dependencies visible as their own rows in the active bundle should not be auto-installed by a row action. */
-  dependencySourcesToSkip?: ReadonlySet<string>;
 }
 
 /**
@@ -25,50 +20,41 @@ const buildStarterConfig = (model: StarterModel | Omit<StarterModel, 'dependenci
   ...(model.variant ? { variant: model.variant } : {}),
 });
 
-const appendSource = (sources: StarterInstallSource[], seen: Set<string>, entry: StarterInstallSource): void => {
-  if (seen.has(entry.source)) {
-    return;
+export const getStarterModelInstallSources = (model: StarterModel): StarterInstallSource[] => {
+  const sources = new Map<string, StarterInstallSource>();
+  for (const entry of [...(model.dependencies ?? []), model]) {
+    if (!entry.is_installed) {
+      sources.set(entry.source, { config: buildStarterConfig(entry), source: entry.source });
+    }
   }
-
-  seen.add(entry.source);
-  sources.push(entry);
+  return [...sources.values()];
 };
 
-export const getStarterModelInstallSources = (
-  model: StarterModel,
-  options: StarterModelInstallSourceOptions = {}
-): StarterInstallSource[] => {
-  const sources: StarterInstallSource[] = [];
-  const seen = new Set<string>();
-
-  for (const dependency of model.dependencies ?? []) {
-    if (dependency.is_installed || options.dependencySourcesToSkip?.has(dependency.source)) {
+// The resolved plan is authoritative for reuse. A compatible installed file may have a different source.
+export const getPlanInstallSources = (
+  build: StarterBuild,
+  bySource: ReadonlyMap<string, StarterModel>,
+  fp8Storage: boolean
+): StarterInstallSource[] | null => {
+  const requests: StarterInstallSource[] = [];
+  for (const file of build.files) {
+    // A registered record with missing weights must be repaired in the library before installing again.
+    if (file.missing_key) {
+      return null;
+    }
+    if (file.installed_key !== null) {
       continue;
     }
-
-    appendSource(sources, seen, { config: buildStarterConfig(dependency), source: dependency.source });
-  }
-
-  if (!model.is_installed) {
-    appendSource(sources, seen, { config: buildStarterConfig(model), source: model.source });
-  }
-
-  return sources;
-};
-
-export const getStarterBundleInstallSources = (bundle: StarterModelBundle): StarterInstallSource[] => {
-  const sources: StarterInstallSource[] = [];
-  const seen = new Set<string>();
-
-  for (const model of bundle.models) {
-    if (model.is_installed) {
-      continue;
+    const model = bySource.get(file.source);
+    if (!model) {
+      return null;
     }
-
-    for (const entry of getStarterModelInstallSources(model)) {
-      appendSource(sources, seen, entry);
+    const config = buildStarterConfig(model);
+    if (fp8Storage && file.source === build.source) {
+      config.default_settings = { fp8_storage: true };
     }
+    requests.push({ config, source: file.source });
   }
-
-  return sources;
+  // Queue companions before their main so a partially accepted plan can be completed.
+  return requests.sort((a, b) => Number(a.source === build.source) - Number(b.source === build.source));
 };

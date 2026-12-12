@@ -38,10 +38,11 @@ the minimum for SDXL at 1024×1024. On smaller cards, see
 
 ## Installing
 
-The easiest path is the **SDXL** bundle in the Model Manager's starter models. It installs:
+In **Model Manager → Add Models**, choose **Juggernaut XL v9** for photographs. The install plan
+includes **sdxl-vae-fp16-fix**, an SDXL VAE that works at fp16 precision (see [VAE](#vae)).
 
-- **Juggernaut XL v9** — a photograph-focused main model
-- **sdxl-vae-fp16-fix** — an SDXL VAE that works at fp16 precision (see [VAE](#vae))
+From **Add-ons** you can also install the following models.
+
 - Two **IP-Adapters** for reference images — Standard and Precise — plus their image encoder
 - **ControlNets**: Hard Edge Detection (canny), Depth Map, Soft Edge Detection (softedge),
   Pose Detection (openpose), Contour Detection (scribble) and Tile
@@ -169,9 +170,8 @@ editor, the corresponding node is **Latents to Image - SDXL + PiD (4x SR)**.
 
 ## Upscaling
 
-The **Upscale** tool supports SDXL main models. It requires an SDXL **Tile** or **Union** ControlNet
-(the starter **Tile** ControlNet is part of the bundle), and the bundle's **SwinIR** model can serve as
-the upscaler.
+The **Upscale** tool supports SDXL main models. Install an SDXL **Tile** or **Union** ControlNet
+and an upscaler such as **SwinIR** from **Add-ons**.
 
 ## SDXL Refiner
 

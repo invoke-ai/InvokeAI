@@ -2,7 +2,7 @@ import type { FoundModel } from '@features/models/core/types';
 import type { ReactNode } from 'react';
 
 import { ChakraProvider } from '@chakra-ui/react';
-import { scanFolderForModels } from '@features/models/data/api';
+import { getHuggingFaceModels, scanFolderForModels } from '@features/models/data/api';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { type ModelsUiAdapter, ModelsUiProvider, NO_DEFAULTS_RULES } from '@features/models/ui/ModelsUiContext';
 import { getModelsUiSnapshotForTests, setAddModelsQuery, updateModelsUi } from '@features/models/ui/uiStore';
@@ -23,48 +23,17 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-const INSTALLED_STARTERS = [
-  {
-    base: 'sdxl',
-    description: 'Pulled from its recorded source.',
-    is_installed: true,
-    name: 'Juggernaut XL',
-    source: 'https://example/juggernaut-xl.safetensors',
-    type: 'main',
-  },
-  {
-    base: 'sdxl',
-    description: 'Renamed after install.',
-    is_installed: true,
-    name: 'Dreamshaper XL',
-    previous_names: ['Dreamshaper'],
-    source: 'https://example/dreamshaper-xl.safetensors',
-    type: 'main',
-  },
-];
-
-const DEFAULT_STARTER_RESPONSE = { starter_bundles: {}, starter_models: INSTALLED_STARTERS };
-let starterResponse: object = DEFAULT_STARTER_RESPONSE;
-
 vi.mock('@features/models/data/startersStore', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ensureStartersLoaded: vi.fn(),
-  useStartersSelector: (selector: (snapshot: unknown) => unknown) =>
-    selector({ error: null, response: starterResponse, status: 'loaded' }),
 }));
-
-vi.mock('@features/models/data/externalProvidersStore', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ensureExternalProvidersLoaded: () => Promise.resolve(),
-  useExternalProvidersSelector: (selector: (snapshot: unknown) => unknown) => selector({ configs: [] }),
-}));
-
 vi.mock('@features/models/data/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getHuggingFaceModels: vi.fn(),
   getModelsDir: vi.fn(),
   listMissingModels: vi.fn(),
   listModels: vi.fn(),
+  listModelInstalls: () => Promise.resolve([]),
   scanFolderForModels: vi.fn(),
 }));
 
@@ -139,6 +108,7 @@ describe('AddModelsView search box', () => {
 
   beforeEach(() => {
     host = document.createElement('div');
+    host.style.cssText = 'height:600px;width:950px';
     document.body.append(host);
 
     resetSessionAndPreferences();
@@ -221,7 +191,12 @@ describe('AddModelsView models folder scan', () => {
   };
   const buttonNamed = (label: string) =>
     [...document.querySelectorAll('button')].find((button) => button.textContent === label) ?? null;
-  const scanModelsFolder = () => buttonNamed('models.scanModelsFolder');
+  const scanModelsFolder = async () => {
+    await act(() => userEvent.click(buttonNamed('models.importPanel.heading')!));
+    const item = () => document.querySelector<HTMLElement>('[role="menuitem"][data-value="models-folder"]');
+    await expect.poll(item).not.toBeNull();
+    await act(() => userEvent.click(item()!));
+  };
 
   const holdScan = () => {
     let settle!: (results: FoundModel[]) => void;
@@ -241,6 +216,7 @@ describe('AddModelsView models folder scan', () => {
 
   beforeEach(() => {
     host = document.createElement('div');
+    host.style.cssText = 'height:600px;width:950px';
     document.body.append(host);
     vi.mocked(scanFolderForModels).mockReset();
     notify.error.mockClear();
@@ -303,7 +279,12 @@ describe('AddModelsView models folder scan', () => {
     );
     expect(inplaceInput().checked).toBe(true);
     expect(inplaceInput().disabled).toBe(true);
-    await act(() => userEvent.click(buttonNamed('models.installAllCount')!));
+    await act(() =>
+      userEvent.click(
+        host.querySelector<HTMLInputElement>('input[aria-label="models.importPanel.selectVisible"]')!.closest('label')!
+      )
+    );
+    await act(() => userEvent.click(buttonNamed('models.importPanel.selected')!));
 
     const [requests] = installActions.installMany.mock.lastCall as [{ inplace?: boolean }[]];
     expect(requests.map((request) => request.inplace)).toEqual([true, true]);
@@ -314,12 +295,11 @@ describe('AddModelsView models folder scan', () => {
     const scan = holdScan();
     await mount();
 
-    await act(() => userEvent.click(scanModelsFolder()!));
+    await scanModelsFolder();
     await act(() => userEvent.click(buttonNamed('models.stopScan')!));
 
     expect(scan.signal().aborted).toBe(true);
-    await vi.waitFor(() => expect(scanModelsFolder()).not.toBeNull());
-    expect(scanModelsFolder()).not.toBeDisabled();
+    await vi.waitFor(() => expect(buttonNamed('models.scan')).toBeEnabled());
     expect(notify.error).not.toHaveBeenCalled();
     expect(getModelsUiSnapshotForTests().scan).toBeNull();
   });
@@ -331,117 +311,57 @@ describe('AddModelsView models folder scan', () => {
     );
     await mount();
 
-    await act(() => userEvent.click(scanModelsFolder()!));
+    await scanModelsFolder();
 
     expect(notify.error).toHaveBeenCalledWith(
       'models.scanFailed',
       "models.scanFailedDescription: Permission denied: '/opt/invokeai/models'"
     );
-    await vi.waitFor(() => expect(scanModelsFolder()).not.toBeDisabled());
+    await vi.waitFor(() => expect(buttonNamed('models.scan')).toBeEnabled());
   });
-});
 
-describe('AddModelsView bundle preview decoder', () => {
-  let host: HTMLDivElement;
-  let root: Root;
-
-  const TAEF1 = {
-    base: 'flux',
-    compatible_bases: ['z-image'],
-    description: 'Preview decoder.',
-    is_installed: false,
-    name: 'TAEF1 (FLUX.1 preview decoder)',
-    source: 'https://example/taef1.safetensors',
-    type: 'tiny_autoencoder',
-  };
-  const TAESDXL = { ...TAEF1, base: 'sdxl', compatible_bases: [], name: 'TAESDXL', source: 'https://example/taesdxl' };
-  const FLUX_ONLY_DECODER = { ...TAEF1, compatible_bases: [], name: 'FLUX-only decoder', source: 'https://example/fo' };
-  const Z_IMAGE = {
-    base: 'z-image',
-    description: 'Z-Image main model.',
-    is_installed: false,
-    name: 'Z-Image Turbo',
-    source: 'https://example/z-image-turbo',
-    type: 'main',
-  };
-  const Z_IMAGE_ENCODER = {
-    ...Z_IMAGE,
-    name: 'Z-Image encoder',
-    source: 'https://example/qwen3',
-    type: 'qwen3_encoder',
-  };
-
-  const useCatalog = (decoderInstalled: boolean) => {
-    const decoder = { ...TAEF1, is_installed: decoderInstalled };
-    starterResponse = {
-      starter_bundles: { 'z-image': { models: [Z_IMAGE, Z_IMAGE_ENCODER], name: 'Z-Image' } },
-      starter_models: [...INSTALLED_STARTERS, Z_IMAGE, Z_IMAGE_ENCODER, decoder, TAESDXL, FLUX_ONLY_DECODER],
-    };
-  };
-
-  const mount = async () => {
-    root = createRoot(host);
-    await act(async () => {
-      root.render(
-        <ChakraProvider value={system}>
-          <WithAccountPreferences>
-            <AddModelsView />
-          </WithAccountPreferences>
-        </ChakraProvider>
-      );
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 0);
-      });
-    });
-  };
-  const selectBundle = () =>
-    act(() =>
-      userEvent.click(
-        [...document.querySelectorAll('button')].find((button) => button.textContent?.startsWith('Z-Image'))!
-      )
+  it('discards a superseded lookup before it can install or replace the new query', async () => {
+    installActions.install.mockReset();
+    let complete!: (result: { is_diffusers: boolean; urls: string[] }) => void;
+    vi.mocked(getHuggingFaceModels).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        })
     );
-  const hint = () => document.querySelector<HTMLButtonElement>('button[aria-label="models.showStarterModel"]');
-  const listedNames = () => [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title'));
-  beforeEach(() => {
-    host = document.createElement('div');
-    document.body.append(host);
-  });
-
-  afterEach(async () => {
-    await act(() => root.unmount());
-    host.remove();
-    starterResponse = DEFAULT_STARTER_RESPONSE;
-    updateModelsUi({ selectedBundleName: null });
-    resetSessionAndPreferences();
-  });
-
-  it('points a bundle at its missing decoder, and reveals it in the starters filtered to the family', async () => {
-    useCatalog(false);
-    updateModelsUi({ addModelsTypeSeed: 'main' });
-    setAddModelsQuery('turbo');
     await mount();
-    await selectBundle();
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="models.searchOrAdd"]')!;
+    await act(() => userEvent.fill(field, 'owner/repo'));
+    await act(() => userEvent.click(buttonNamed('models.pull')!));
+    await act(() => userEvent.fill(field, 'other model'));
+    await act(() => complete({ is_diffusers: false, urls: ['https://example.test/model.gguf'] }));
+    expect(installActions.install).not.toHaveBeenCalled();
+    expect(getModelsUiSnapshotForTests()).toMatchObject({ addModelsQuery: 'other model', hfLookup: null });
+  });
 
-    expect(getModelsUiSnapshotForTests().selectedBundleName).toBe('Z-Image');
-    expect(listedNames()).not.toContain(TAEF1.name);
-    expect(hint()?.textContent).toBe(TAEF1.name);
-
-    hint()!.focus();
-    await act(() => userEvent.keyboard('{Enter}'));
-
-    expect(getModelsUiSnapshotForTests().selectedBundleName).toBeNull();
-    expect(hint()).toBeNull();
-    await expect.poll(listedNames).toContain(TAEF1.name);
-    expect(listedNames()).not.toContain(Z_IMAGE.name);
-    expect(listedNames()).not.toContain(Z_IMAGE_ENCODER.name);
-    expect(listedNames()).not.toContain(INSTALLED_STARTERS[0]!.name);
-    expect(listedNames()).not.toContain(TAESDXL.name);
-    expect(listedNames()).not.toContain(FLUX_ONLY_DECODER.name);
-    expect(getModelsUiSnapshotForTests().addModelsQuery).toBe('');
-    await expect
-      .poll(() => document.activeElement?.closest('[data-list-row]')?.getAttribute('data-list-row'))
-      .toBe(TAEF1.source);
-    expect(document.activeElement?.tagName).toBe('BUTTON');
-    expect(installActions.installMany).not.toHaveBeenCalled();
+  it('queues only checked repo files and shows their total, then clears the source on Back', async () => {
+    installActions.installMany.mockReset();
+    const urls = ['https://example.test/a.gguf', 'https://example.test/b.gguf'];
+    vi.mocked(getHuggingFaceModels).mockResolvedValueOnce({
+      is_diffusers: false,
+      urls,
+      sizes: { [urls[0]!]: 2e9, [urls[1]!]: 3e9 },
+    });
+    await mount();
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="models.searchOrAdd"]')!;
+    await act(() => userEvent.fill(field, 'owner/repo'));
+    await act(() => userEvent.click(buttonNamed('models.pull')!));
+    const files = () => host.querySelectorAll<HTMLButtonElement>('[data-list-primary]');
+    await expect.poll(() => files().length).toBe(2);
+    await act(() => userEvent.click(files()[1]!));
+    const pull = [...host.querySelectorAll('button')].find((item) =>
+      item.textContent?.includes('models.importPanel.pull')
+    )!;
+    expect(pull.textContent).toMatch(/3.0.*GB/);
+    await act(() => userEvent.click(pull));
+    expect(installActions.installMany).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ source: urls[1] })]);
+    await act(() => userEvent.click(buttonNamed('models.importPanel.back')!));
+    expect(field).toHaveFocus();
+    expect(getModelsUiSnapshotForTests()).toMatchObject({ addModelsQuery: '', hfLookup: null });
   });
 });

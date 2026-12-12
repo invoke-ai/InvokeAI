@@ -9,7 +9,6 @@ import threading
 import traceback
 import unicodedata
 from collections.abc import Generator
-from copy import deepcopy
 from enum import Enum
 from tempfile import mkdtemp
 from typing import Any, List, Optional, Type
@@ -42,7 +41,7 @@ from invokeai.app.services.model_records import (
     ModelRecordOrderBy,
     UnknownModelException,
 )
-from invokeai.app.services.model_records.missing_models import find_missing_models
+from invokeai.app.services.model_records.missing_models import find_missing_models, is_model_missing
 from invokeai.app.services.orphaned_models import CONVERSION_SCRATCH_DIRNAME, OrphanedModelInfo
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.util.path_safety import is_plain_filename
@@ -56,7 +55,6 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_SDXL_Config,
     Main_Checkpoint_SDXLRefiner_Config,
 )
-from invokeai.backend.model_manager.configs.roles import role_variant, serves_as
 from invokeai.backend.model_manager.load.fp8_capability import Fp8StorageSupport, fp8_storage_support
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
 from invokeai.backend.model_manager.metadata.fetch.huggingface import HuggingFaceMetadataFetch
@@ -66,12 +64,18 @@ from invokeai.backend.model_manager.metadata.metadata_base import (
     UnknownMetadataException,
 )
 from invokeai.backend.model_manager.search import ModelSearch, ModelSearchCancelled
+from invokeai.backend.model_manager.starter_catalog import (
+    InstalledStarters,
+    StarterCatalog,
+    StarterHardware,
+    UnknownGenerationDevice,
+    resolve_catalog,
+)
 from invokeai.backend.model_manager.starter_models import (
     STARTER_BUNDLES,
     STARTER_MODELS,
     StarterModel,
     StarterModelBundle,
-    StarterModelWithoutDependencies,
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 
@@ -566,6 +570,7 @@ async def scan_for_models(
 
 
 class HuggingFaceModels(BaseModel):
+    sizes: dict[str, int] = Field(default_factory=dict, description="Known checkpoint file sizes in bytes, by URL")
     urls: List[AnyHttpUrl] | None = Field(description="URLs for all checkpoint format models in the metadata")
     is_diffusers: bool = Field(description="Whether the metadata is for a Diffusers format model")
 
@@ -594,7 +599,9 @@ def get_hugging_face_models(
 
     assert isinstance(metadata, ModelMetadataWithFiles)
 
+    checkpoints = set(metadata.ckpt_urls or [])
     return HuggingFaceModels(
+        sizes={str(f.url): f.size for f in metadata.files if f.url in checkpoints and f.size},
         urls=metadata.ckpt_urls,
         is_diffusers=metadata.is_diffusers,
     )
@@ -1479,85 +1486,33 @@ def _convert_model(key: str, user_id: str) -> AnyModelConfig:
 class StarterModelResponse(BaseModel):
     starter_models: list[StarterModel]
     starter_bundles: dict[str, StarterModelBundle]
-
-
-def get_is_installed(
-    starter_model: StarterModel | StarterModelWithoutDependencies, installed_models: list[AnyModelConfig]
-) -> bool:
-    from invokeai.backend.model_manager.taxonomy import ModelType
-
-    for model in installed_models:
-        # Check if source matches exactly
-        if model.source == starter_model.source or model.source in starter_model.previous_sources:
-            return True
-        # Check if name (or previous names), base and type match
-        if (
-            (model.name == starter_model.name or model.name in starter_model.previous_names)
-            and model.base == starter_model.base
-            and model.type == starter_model.type
-        ):
-            return True
-
-    # Special handling for Qwen3Encoder models - check by type and variant
-    # This allows renamed models to still be detected as installed
-    if starter_model.type == ModelType.Qwen3Encoder:
-        from invokeai.backend.model_manager.taxonomy import Qwen3VariantType
-
-        # Determine expected variant from source pattern
-        expected_variant: Qwen3VariantType | None = None
-        source = starter_model.source.lower()
-        if "klein-9B" in starter_model.source or "qwen3_8b" in source or "qwen_3_8b" in source:
-            expected_variant = Qwen3VariantType.Qwen3_8B
-        elif (
-            "klein-4B" in starter_model.source
-            or "qwen3_4b" in source
-            or "qwen_3_4b" in source
-            or "Z-Image" in starter_model.source
-        ):
-            expected_variant = Qwen3VariantType.Qwen3_4B
-
-        if expected_variant is not None:
-            for model in installed_models:
-                # A Qwen3 folder installed as a Text LLM serves as the encoder too.
-                if serves_as(model, ModelType.Qwen3Encoder):
-                    model_variant = role_variant(model, ModelType.Qwen3Encoder)
-                    # Handle both enum and string values
-                    if isinstance(model_variant, Qwen3VariantType):
-                        if model_variant == expected_variant:
-                            return True
-                    elif isinstance(model_variant, str):
-                        if model_variant == expected_variant.value:
-                            return True
-
-    return False
+    catalog: StarterCatalog | None = None
 
 
 @model_manager_router.get("/starter_models", operation_id="get_starter_models", response_model=StarterModelResponse)
-def get_starter_models(current_admin: AdminUserOrDefault) -> StarterModelResponse:
-    installed_models = ApiDependencies.invoker.services.model_manager.store.search_by_attr()
-    starter_models = deepcopy(STARTER_MODELS)
-    starter_bundles = deepcopy(STARTER_BUNDLES)
-    for model in starter_models:
-        model.is_installed = get_is_installed(model, installed_models)
-        # Remove already-installed dependencies
-        missing_deps: list[StarterModelWithoutDependencies] = []
+def get_starter_models(
+    current_admin: AdminUserOrDefault,
+    device: Annotated[
+        str | None, Query(description="Preview fit on one generation device without changing scheduling")
+    ] = None,
+) -> StarterModelResponse:
+    services = ApiDependencies.invoker.services
+    models_path = services.configuration.models_path
+    installed = InstalledStarters(
+        services.model_manager.store.search_by_attr(), is_missing=lambda model: is_model_missing(model, models_path)
+    )
+    hardware = StarterHardware.measure(services.session_processor.generation_devices, services.configuration)
+    try:
+        catalog = resolve_catalog(installed, hardware, device)
+    except UnknownGenerationDevice as exc:
+        raise HTTPException(status_code=422, detail="Unknown generation device") from exc
 
-        for dep in model.dependencies or []:
-            if not get_is_installed(dep, installed_models):
-                missing_deps.append(dep)
-        model.dependencies = missing_deps
-
-    for bundle in starter_bundles.values():
-        for model in bundle.models:
-            model.is_installed = get_is_installed(model, installed_models)
-            # Remove already-installed dependencies
-            missing_deps: list[StarterModelWithoutDependencies] = []
-            for dep in model.dependencies or []:
-                if not get_is_installed(dep, installed_models):
-                    missing_deps.append(dep)
-            model.dependencies = missing_deps
-
-    return StarterModelResponse(starter_models=starter_models, starter_bundles=starter_bundles)
+    starters = {model.source: installed.legacy_model(model) for model in STARTER_MODELS}
+    bundles = {
+        base: StarterModelBundle(name=bundle.name, models=[starters[m.source] for m in bundle.models])
+        for base, bundle in STARTER_BUNDLES.items()
+    }
+    return StarterModelResponse(starter_models=list(starters.values()), starter_bundles=bundles, catalog=catalog)
 
 
 @model_manager_router.get(

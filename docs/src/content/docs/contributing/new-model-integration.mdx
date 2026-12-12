@@ -768,19 +768,17 @@ new_model_turbo_gguf_q4_k_m = StarterModel(
 )
 ```
 
-Then import the models in the package's `__init__.py`:
+Then import the models in the package's `__init__.py` and add them to `STARTER_MODELS`. Keep `source` values unique. The webv2 catalog resolves each build and its dependencies independently. `STARTER_BUNDLES` serves the legacy client.
 
-- **Add them to `STARTER_MODELS`.** It is a curated order, the order the install dialog shows, so insert them where they belong instead of appending.
-- **Optionally add a `STARTER_BUNDLES` entry** keyed by the base.
-- **Keep `source` values unique.** The module asserts that.
+In `invokeai/backend/model_manager/starter_metadata.py`, group interchangeable builds in a `Series` in `SERIES`. Use `SINGLES` for standalone files and dependencies that have no series. Record the actual download size in bytes for the files selected by `filter_files`, including a separate FP16 size when it differs. Refresh sizes and access requirements when a source changes. Use `None` for unknown values.
 
-Put license restrictions in the description; the Ideogram 4 and MiniMax H3 descriptions are examples.
+Keep license restrictions in the description. The Ideogram 4 and MiniMax H3 descriptions are examples. Check grouping, required companions and partial installs in `tests/backend/model_manager/test_starter_catalog.py`.
 
 :::tip[Checklist: Starter models]{icon="approve-check"}
 - [ ] `starter_models/new_model.py`
 - [ ] Main model per format worth offering (Diffusers, single-file, quantized), with `format=` and `variant=`
 - [ ] VAE and encoder dependencies, shared ones from `common.py`
-- [ ] Placed in `STARTER_MODELS`; bundle in `STARTER_BUNDLES` if useful
+- [ ] Listed in `STARTER_MODELS` with build and file metadata in `starter_metadata.py`
 - [ ] License notes in descriptions
 :::
 
@@ -994,7 +992,7 @@ A new latent space gets TAE previews only if a TAE exists for it. Then:
 
 - **Config:** a `TinyAutoencoder_Checkpoint_<Base>_Config` in `configs/tiny_autoencoder.py` with its `ARCH`, listed in `_CONFIG_CLASSES` and in `AnyModelConfig` (`configs/factory.py`). Add the TAE's published name, base and latent width to `_TAE_NAMES`. Identification tells TAEs with the same network apart only by that name, read per path segment from the last, so it matters wherever another base's TAE has the same network. A published TAE with a supported network but for latents InvokeAI does not preview with it goes in `_TWINS`, with its name pattern and refusal message: a file named after it is refused even with an explicit base, and an unnamed file with that network needs the supported TAE's name or an explicit base.
 - **Loader:** one more `@ModelLoaderRegistry.register(base=..., type=ModelType.TinyAutoencoder, format=ModelFormat.Checkpoint)` on `TinyAutoencoderLoader` (`load/model_loaders/tiny_autoencoder.py`).
-- **Starter:** next to the family's VAE in its starter module, with a URL pinned to a commit (`resolve/<sha>` on Hugging Face, `raw/<sha>` on GitHub) and the shared `TINY_AUTOENCODER_NOTE` closing the description; listed in `STARTER_MODELS`, not in a bundle. The URL must contain the TAE's `_TAE_NAMES` name: `tiny_autoencoder_starters(space)` finds the starter by it, for the log message that tells a user which starter to install.
+- **Starter** — put it next to the family's VAE in its starter module, with a URL pinned to a commit (`resolve/<sha>` on Hugging Face, `raw/<sha>` on GitHub) and the shared `TINY_AUTOENCODER_NOTE` closing the description. List it in `STARTER_MODELS` and `SINGLES`. The URL must contain the TAE's `_TAE_NAMES` name so `tiny_autoencoder_starters(space)` can find it for the log message that tells a user which starter to install.
 - **Decoder:** two decoder families are vendored in `backend/tiny_autoencoder/`: TAESD (`taesd.py`) for images and TAEHV (`taehv.py`) for video. Both subclass `TinyAutoencoderDecoder` (`decoder.py`), which declares the latent width, the spatial compression, `max_preview_edge` (the preview cap) and `preview_working_memory_bytes`, the working memory the TAE's lock reserves for a decode: the activations its structure keeps live at once, plus the convolution workspace, measured with cuDNN on an RTX 4090 (fp16 and bf16, single latents and two-frame windows; unmeasured on MIOpen, MPS and XPU, where the 3 GB `device_working_mem_gb` floor still covers every bound at the default settings), plus a fixed 5 MiB allowance. A new network of a known family is a new layout in `checkpoint.py` (for TAEHV, a `TaehvLayout` in `SUPPORTED_TAEHV_LAYOUTS`); a new family is vendored as another `TinyAutoencoderDecoder`. Either way `checkpoint.py` learns its fingerprint, so that identification and the loader keep accepting exactly the same files.
 
 The TAE decodes the latent the denoise node hands to the step callback, so check that this is the latent the TAE was trained on, with the same normalization and channel order. The previews must also go through `context.util.sd_step_callback` (or `flux_step_callback`/`flux2_step_callback`); a node that renders its own preview image does not get TAE previews.

@@ -11,6 +11,7 @@ import {
 import { getAccessTokenForSource } from '@features/models/data/apiKeys';
 import {
   addInstallJob,
+  getInstallJobSourceString,
   dismissInstallJob,
   projectInstallCancelled,
   refreshInstalls,
@@ -21,7 +22,7 @@ import { useScopedAction } from '@platform/react/useScopedAction';
 import { assertAccountScopeCurrent, type AccountScope } from '@platform/state/accountLifecycle';
 import { useTranslation } from 'react-i18next';
 
-import { canRestartFailedParts, getInstallJobAccessToken, getInstallJobSourceString } from './queueModel';
+import { canRestartFailedParts, getInstallJobAccessToken } from './queueModel';
 
 const isInstallJob = (value: unknown): value is ModelInstallJob =>
   typeof value === 'object' && value !== null && 'id' in value;

@@ -345,6 +345,25 @@ describe('model manager in a single pane', () => {
     expect(row(B.key).getAttribute('aria-current')).toBe('true');
   });
 
+  it('keeps a single queue entry when resizing from the library to the side-by-side catalog', async () => {
+    const queueBar = page.getByRole('button', { name: /models.installQueue/ });
+    const catalogTrigger = page.getByRole('button', { name: /models.catalog.queue/ });
+    await expect.element(queueBar).toBeVisible();
+    await expect.element(catalogTrigger).not.toBeInTheDocument();
+
+    host.style.width = '1200px';
+    await expect.element(catalogTrigger).toBeVisible();
+    await expect.element(queueBar).not.toBeInTheDocument();
+    await catalogTrigger.click();
+    await expect.element(queueBar).toBeVisible();
+    await queueBar.click();
+    await expect.element(catalogTrigger).toHaveFocus();
+
+    host.style.width = `${String(NARROW_PX)}px`;
+    await expect.element(queueBar).toBeVisible();
+    await expect.element(catalogTrigger).not.toBeInTheDocument();
+  });
+
   it('returns to the library with focus on a row after deleting the open model', async () => {
     api.deleteModel.mockResolvedValue(undefined);
     await click(row(B.key));

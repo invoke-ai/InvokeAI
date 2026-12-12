@@ -28,7 +28,12 @@ export {
   type ModelLoadActivitySink,
   type ModelLoadInfo,
 } from './data/modelLoadStore';
-export { ensureStartersLoaded, getStartersSnapshot, useStartersSelector } from './data/startersStore';
+export {
+  resolveStarterPreset,
+  ensureStartersLoaded,
+  getStartersSnapshot,
+  useStartersSelector,
+} from './data/startersStore';
 export { useInstallActions } from './ui/add-models/useInstallActions';
 export { getStarterModelInstallSources, type StarterInstallSource } from './ui/add-models/starterModelInstallSources';
 export { ModelInstallRuntime } from './ui/ModelInstallRuntime';

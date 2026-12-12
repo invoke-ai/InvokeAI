@@ -20,8 +20,31 @@ const splitLocale = (translations) => {
   if (metadataLabels !== undefined) {
     translation.widgets = { ...translation.widgets, preview };
   }
+  // The first-image setup also renders on Home. Keep its shared labels in the root namespace.
+  const catalog = {};
+  if (translation.models) {
+    const models = { ...translation.models };
+    for (const key of [
+      'catalog',
+      'importPanel',
+      'accessToken',
+      'accessTokenHelp',
+      'accessTokenPlaceholder',
+      'installFp8Storage',
+      'installFp8StorageTooltip',
+      'installInPlace',
+      'installInPlaceLockedTooltip',
+    ]) {
+      if (Object.hasOwn(models, key)) {
+        catalog[key] = models[key];
+        delete models[key];
+      }
+    }
+    translation.models = models;
+  }
   return {
     translation,
+    catalog: Object.keys(catalog).length ? { models: catalog } : {},
     fonts: fonts ? { fonts } : {},
     metadata: metadataLabels === undefined ? {} : { widgets: { preview: { metadataLabels } } },
   };
@@ -36,7 +59,8 @@ const buildLocaleAssets = async (projectRoot) => {
     .map((entry) => entry.name)
     .sort();
   const sources = await Promise.all(names.map((name) => readFile(resolve(directory, name), 'utf8')));
-  return names.flatMap((name, index) => {
+  const catalogs = new Map();
+  const assets = names.flatMap((name, index) => {
     let parsed;
     try {
       parsed = JSON.parse(sources[index]);
@@ -44,16 +68,20 @@ const buildLocaleAssets = async (projectRoot) => {
       throw new Error(`Invalid locale JSON: ${name}`, { cause: error });
     }
     const parts = splitLocale(parsed);
+    const language = name.slice(0, -'.json'.length);
+    catalogs.set(language, catalogKeys(parts.catalog, '', catalogKeys(parts.translation)));
     return [
+      { fileName: `locales/${name.replace('.json', '.catalog.json')}`, source: JSON.stringify(parts.catalog) },
       { fileName: `locales/${name}`, source: JSON.stringify(parts.translation) },
       { fileName: `locales/${name.replace('.json', '.fonts.json')}`, source: JSON.stringify(parts.fonts) },
       { fileName: `locales/${name.replace('.json', '.metadata.json')}`, source: JSON.stringify(parts.metadata) },
     ];
   });
+  return { assets, catalogs };
 };
 
 /**
- * Keep source locales readable; load font-library and metadata labels only when their UI opens. Locale URLs stay the
+ * Keep source locales readable; load font, catalog and metadata labels only when their UI opens. Locale URLs stay the
  * same across releases, so the injected content version tells the client and service worker which files a build
  * carries.
  */
@@ -64,14 +92,12 @@ export const localeAssetsPlugin = ({ projectRoot }) => {
   return {
     name: 'invokeai-locale-assets',
     async config() {
-      assets = await buildLocaleAssets(projectRoot);
-      const catalogs = assets.filter((asset) => !asset.fileName.endsWith('.fonts.json'));
-      const english = catalogKeys(JSON.parse(catalogs.find((asset) => asset.fileName === 'locales/en.json').source));
+      const built = await buildLocaleAssets(projectRoot);
+      assets = built.assets;
+      const english = built.catalogs.get('en');
       availability = Object.fromEntries(
-        catalogs.flatMap((asset) => {
-          const keys = catalogKeys(JSON.parse(asset.source));
+        [...built.catalogs].flatMap(([language, keys]) => {
           const translated = [...keys].filter((key) => english.has(key)).length;
-          const language = asset.fileName.slice('locales/'.length, -'.json'.length);
           // Coverage describes content; readiness is an explicit product declaration, never a percentage threshold.
           return translated ? [[language, { translated, ...(language === 'en' ? { ready: true } : {}) }]] : [];
         })
@@ -95,7 +121,7 @@ export const localeAssetsPlugin = ({ projectRoot }) => {
       // Read per request so edits show without a restart. The version stays at its startup value, which only the
       // production service worker relies on.
       server.middlewares.use(async (request, response, next) => {
-        const match = request.url?.match(/\/locales\/([a-zA-Z0-9_-]+)(?:\.(fonts|metadata))?\.json(?:\?.*)?$/);
+        const match = request.url?.match(/\/locales\/([a-zA-Z0-9_-]+)(?:\.(fonts|metadata|catalog))?\.json(?:\?.*)?$/);
         if (!match) {
           next();
           return;

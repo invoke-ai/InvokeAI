@@ -311,6 +311,7 @@ export interface FoundModel {
 export interface HuggingFaceModels {
   urls: string[] | null;
   is_diffusers: boolean;
+  sizes?: Record<string, number>;
 }
 
 export interface StarterModel {
@@ -335,7 +336,13 @@ export interface StarterModelBundle {
   models: StarterModel[];
 }
 
+export type StarterCatalog = components['schemas']['StarterCatalog'];
+export type StarterDevice = components['schemas']['StarterDevice'];
+export type StarterRow = components['schemas']['StarterRow'];
+export type StarterBuild = components['schemas']['StarterBuild'];
+
 export interface StarterModelResponse {
+  catalog?: StarterCatalog | null;
   starter_models: StarterModel[];
   starter_bundles: Record<string, StarterModelBundle>;
 }

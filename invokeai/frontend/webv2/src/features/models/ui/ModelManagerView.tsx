@@ -1,4 +1,5 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop */
+import { Flex } from '@chakra-ui/react';
 import { ensureModelsLoaded, getModelsSnapshot } from '@features/models/data/modelsStore';
 import { InstallQueueBar } from '@features/models/ui/install-queue/InstallQueueBar';
 import {
@@ -23,6 +24,7 @@ export const ModelManagerView = () => {
   const { t } = useTranslation();
   const detailOpen = useModelsUiSelector((snapshot) => snapshot.detailOpen);
   const queueFillsPane = useModelsUiSelector((snapshot) => snapshot.queueExpanded && snapshot.queueMaximized);
+  const showQueueInDetail = useModelsUiSelector((snapshot) => snapshot.activeTab !== 'add' || snapshot.queueExpanded);
   const addAction = useMemo(() => ({ label: t('models.addModels'), onAdd: openAddModels }), [t]);
 
   useMountEffect(() => {
@@ -44,7 +46,14 @@ export const ModelManagerView = () => {
     <ManagerLayout
       backLabel={t('models.backToList')}
       detail={<DetailPane />}
-      footer={<InstallQueueBar />}
+      footer={
+        // Add Models has its own trigger, except on a narrow manager showing only the library.
+        showQueueInDetail || !detailOpen ? (
+          <Flex data-manager-single-pane-only={showQueueInDetail ? undefined : ''} direction="column" flex="1" minH="0">
+            <InstallQueueBar />
+          </Flex>
+        ) : null
+      }
       footerFills={queueFillsPane}
       isDetailOpen={detailOpen ?? false}
       library={<LibraryColumn addAction={addAction} />}

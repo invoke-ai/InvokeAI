@@ -30,6 +30,7 @@ import type {
   GenerateReferenceImageAsset,
   GenerateReferenceImageConfig,
   GenerateSettings,
+  GenerateWidgetValues,
   MainModelConfig,
   PidMode,
   VaeModelConfig,
@@ -2897,6 +2898,57 @@ export const getGenerateModelSelectionResult = ({
   return {
     ...result,
     settings: { ...result.settings, componentSourceModel },
+  };
+};
+
+// A first image opens in a fresh draft. Apply its companions through the same defaults and slot
+// compatibility checks as manual model selection, without changing the model record.
+export const getStarterGenerateSettings = (
+  {
+    model,
+    companions,
+    width,
+    height,
+    steps,
+  }: {
+    model: ModelConfig;
+    companions: readonly ModelConfig[];
+    width: number;
+    height: number;
+    steps: number;
+  },
+  models: readonly ModelConfig[]
+): GenerateWidgetValues | null => {
+  if (!isMainModelConfig(model) || model.is_missing || !isArchitectureDescribed(model)) {
+    return null;
+  }
+  const components: Record<string, string> = {};
+  const slots = getDefaultComponentSlotPolicies(model, models);
+  let vae: string | undefined;
+  for (const companion of companions) {
+    if (isVaeModelConfig(companion) && isVaeCompatibleWithGenerateModel(model, companion)) {
+      vae = companion.key;
+      continue;
+    }
+    const slot = slots.find((candidate) => candidate.filter(companion));
+    if (!slot || components[slot.persistenceKey]) {
+      return null;
+    }
+    components[slot.persistenceKey] = companion.key;
+  }
+  const { settings } = getGenerateModelSelectionResult({
+    currentValues: null,
+    model: { ...model, default_settings: { ...model.default_settings, components, vae } },
+    models,
+  });
+  return {
+    ...settings,
+    model,
+    width,
+    height,
+    steps,
+    aspectRatioId: deriveAspectRatioId(width, height),
+    aspectRatioValue: width / height,
   };
 };
 
