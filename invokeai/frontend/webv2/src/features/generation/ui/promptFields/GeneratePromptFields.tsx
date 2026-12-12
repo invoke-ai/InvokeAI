@@ -150,11 +150,12 @@ export const GeneratePromptFields = ({
   const applyPromptTemplate = useCallback(
     (promptTemplate: PromptTemplateSnapshot | null, change: PromptTemplateChange = 'chosen') => {
       if (change === 'deleted') {
-        // Read when the delete commits, an Undo window later: another template may apply by then.
+        // Read and written when the delete commits, an Undo window later, in the project it started in: another
+        // template may apply by then, or another project may be open.
         const applied = sanitizePromptTemplateSnapshot(ui.settings.readGenerateValues(projectId)?.promptTemplate);
 
         if (applied && applied.id === promptTemplate?.id) {
-          onCommitImmediate({ promptTemplate: null, promptTemplateViewMode: false });
+          ui.settings.patchGenerateSettings({ promptTemplate: null, promptTemplateViewMode: false }, projectId);
         }
 
         return;
