@@ -113,8 +113,12 @@ class _Harness:
                 finally:
                     self.events.append("unlock")
 
+            def for_generation(resources: Any, **kwargs: Any):
+                return on_device()
+
             loaded.model_on_device = on_device
             loaded.compute_device = torch.device("cpu")
+            loaded.model_for_generation = for_generation
         return loaded
 
     def run(self, **fields: Any) -> str:

@@ -122,6 +122,10 @@ def test_two_single_files_both_take_the_lora_and_give_it_back(cancel: bool) -> N
         def companion_residency_target(self, **kwargs) -> int:
             return self.weight_bytes // 2
 
+        @property
+        def resident_weight_bytes(self) -> int:
+            return self.weight_bytes // 2
+
         @contextmanager
         def model_on_device(self, working_mem_bytes: int = 0, *, max_resident_bytes: int | None = None):
             # The manager can restore weights from the RAM copy at entry. Both branches must still be unpatched.
@@ -136,7 +140,8 @@ def test_two_single_files_both_take_the_lora_and_give_it_back(cancel: bool) -> N
         models=SimpleNamespace(
             load=lambda identifier: handles[identifier.key],
             get_config=lambda identifier: SimpleNamespace(format=model_format),
-        )
+        ),
+        logger=SimpleNamespace(info=lambda _message: None),
     )
 
     with pytest.raises(CanceledException) if cancel else nullcontext(), ExitStack() as stack:

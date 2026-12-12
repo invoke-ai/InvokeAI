@@ -107,19 +107,29 @@ def test_transformers_pipeline_waits_for_cache_placement(monkeypatch, tmp_path, 
 
 
 @pytest.mark.parametrize(
-    ("device", "cuda_available"), [("cuda:1", True), ("cuda:1", False), ("cpu", True), ("mps", True)]
+    ("device", "cuda_available", "expected_device"),
+    [
+        ("cuda:1", True, 1),
+        ("cuda:1", False, 1),
+        ("cuda", True, 2),
+        ("cuda", False, 2),
+        ("cpu", True, None),
+        ("mps", True, None),
+    ],
 )
-def test_openpose_selects_worker_provider_or_cpu(monkeypatch, tmp_path, device, cuda_available):
+def test_openpose_selects_worker_provider_or_cpu(monkeypatch, tmp_path, device, cuda_available, expected_device):
     available = ["CPUExecutionProvider"]
     if cuda_available:
         available.append("CUDAExecutionProvider")
     monkeypatch.setattr(dw_openpose.ort, "get_available_providers", lambda: available)
     monkeypatch.setattr(dw_openpose.ort, "InferenceSession", lambda **kwargs: kwargs["providers"])
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 2)
     providers = dw_openpose.DWOpenposeDetector.create_onnx_inference_session(
         tmp_path / "model.onnx", torch.device(device)
     )
-    if device == "cuda:1" and cuda_available:
-        assert providers[0] == ("CUDAExecutionProvider", {"device_id": 1})
+    if expected_device is not None and cuda_available:
+        assert providers[0] == ("CUDAExecutionProvider", {"device_id": expected_device})
     else:
         assert providers == ["CPUExecutionProvider"]
 

@@ -1,4 +1,9 @@
-"""Model consumers request placement and capacity through the backend's memory APIs."""
+"""Check common direct policy access and model moves in model consumers.
+
+This name-based source guard cannot prove policy ownership or catch every spelling. Aliased policy access and
+variable device maps can escape its patterns. Consumers may also schedule allocator flushes through
+``MemoryManager.reclaim_unused_memory()``, and the guard does not enforce which consumer requests them.
+"""
 
 import ast
 from pathlib import Path

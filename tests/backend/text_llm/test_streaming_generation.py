@@ -3,6 +3,7 @@
 import gc
 import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -12,6 +13,7 @@ from transformers import BatchFeature
 
 from invokeai.app.api.routers import utilities
 from invokeai.app.invocations import llava_onevision_vllm, text_llm
+from invokeai.app.invocations.flux3 import flux3_prompt_upsampler
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend import llava_onevision_pipeline, text_llm_pipeline
@@ -62,6 +64,9 @@ class _Model(torch.nn.Linear):
             return
         if self.mode == "error":
             raise ValueError("generate failed")
+        if self.mode == "partial_error":
+            streamer.on_finalized_text("partial")
+            raise ValueError("generation failed after output")
         if self.mode == "callback":
             streamer.on_finalized_text("a")
         if self.mode == "after_end":
@@ -78,6 +83,32 @@ class _Model(torch.nn.Linear):
 def _load(cache, key="model"):
     record, claim = cache.get_with_first_use_claim(key)
     return LoadedModelWithoutConfig(record, cache, claim)
+
+
+def _signal_generation_wait(record):
+    waiting = threading.Event()
+    original_lock = record._generation_lock
+
+    class SignalingLock:
+        def acquire(self, timeout=-1):
+            waiting.set()
+            return original_lock.acquire(timeout=timeout)
+
+        def release(self):
+            original_lock.release()
+
+    record._generation_lock = SignalingLock()
+    return waiting
+
+
+def _leave_stream_worker_running(cache, model):
+    loaded = _load(cache)
+    model.mode = "timeout"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.05)
+        with pytest.raises(RuntimeError, match="generation stalled"):
+            text_llm_pipeline.TextLLMPipeline(loaded, _Processor()).run("prompt")
+    assert model.worker.is_alive()
 
 
 @pytest.fixture(params=[ModelType.TextLLM, ModelType.LlavaOnevision])
@@ -156,10 +187,17 @@ def test_early_return_keeps_cache_and_loan_until_generation_exits(generation, mo
     assert model.criteria(torch.tensor([[1]]), None).item()
     with monkeypatch.context() as patch:
         patch.setattr(_Processor, "__call__", lambda *a, **kw: pytest.fail("prepared inputs before admission"))
-        with pytest.raises(RuntimeError, match="in use"):
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.05)
+        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.05)
+        with pytest.raises(RuntimeError, match="busy"):
             run()
-    with pytest.raises(RuntimeError, match="in use"):
-        cache.lock(record, None)
+    assert cache.lock(record, None)
+    cache.unlock(record)
+    loaded = _load(cache)
+    with loaded.model_in_ram() as active:
+        assert active is model
+    with loaded.model_on_device() as (_, active):
+        assert active is model
     model.finish()
     assert not GENERATION_DEVICE_POOL.is_lent(GPU1)
     assert cache.locks_held() == 0
@@ -169,10 +207,169 @@ def test_early_return_keeps_cache_and_loan_until_generation_exits(generation, mo
     assert cache.clear_unlocked().models_cleared == 1
 
 
+def test_generation_retry_waits_for_the_previous_worker(generation, monkeypatch):
+    _, record, model, _, run, _ = generation
+    model.mode = "timeout"
+    with monkeypatch.context() as patch:
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.1)
+        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.1)
+        with pytest.raises(RuntimeError, match="generation stalled"):
+            run()
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 5)
+        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 5)
+        model.mode = "healthy"
+        waiting = _signal_generation_wait(record)
+        result = []
+        retry = threading.Thread(target=lambda: result.append(run()))
+        retry.start()
+        assert waiting.wait(2)
+        assert retry.is_alive()
+        model.release.set()
+        retry.join(2)
+        assert not retry.is_alive()
+        assert result == ["ok"]
+
+
+@pytest.mark.parametrize("outcome", ["success", "cancel"])
+@pytest.mark.parametrize("generation", [ModelType.TextLLM], indirect=True)
+def test_flux3_waits_for_the_streaming_turn_on_the_same_record(generation, monkeypatch, outcome):
+    cache, record, model, _, _, _ = generation
+    _leave_stream_worker_running(cache, model)
+    upsampler = _load(cache)
+    if outcome == "cancel":
+        assert cache.drop_model("model") == 0
+        assert record.is_stale
+    waiting = _signal_generation_wait(record)
+    canceled = threading.Event()
+    offloads, calls = [], []
+    context = MagicMock()
+    context.models.get_config.return_value = SimpleNamespace(type=ModelType.TextLLM, name="model", supports_images=True)
+    context.models.load.return_value = upsampler
+    context.models.offload_from_vram.side_effect = lambda identifier: offloads.append(identifier.key)
+    context.util.is_canceled.side_effect = canceled.is_set
+    monkeypatch.setattr(
+        flux3_prompt_upsampler, "load_text_llm_tokenizer_and_processor", lambda *a, **kw: (None, object())
+    )
+    monkeypatch.setattr(
+        flux3_prompt_upsampler,
+        "upsample_flux3_prompt",
+        lambda active, *args, **kwargs: calls.append(active) or "upscaled caption",
+    )
+    node = flux3_prompt_upsampler.Flux3PromptUpsamplerInvocation(
+        id="upsampler",
+        upsampler_model=ModelIdentifierField(key="model", hash="x", name="model", base="any", type=ModelType.TextLLM),
+    )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(node.invoke, context)
+        try:
+            assert waiting.wait(2)
+            if outcome == "cancel":
+                canceled.set()
+                with pytest.raises(CanceledException):
+                    future.result(timeout=2)
+                assert calls == []
+                assert offloads == ["model"]
+                assert record.is_locked
+            else:
+                with pytest.raises(TimeoutError):
+                    future.result(timeout=0.05)
+                assert calls == []
+                model.release.set()
+                assert future.result(timeout=2).value == "upscaled caption"
+                assert calls == [model]
+                assert offloads == ["model"]
+                assert not record.is_locked
+        finally:
+            model.finish()
+    assert cache.locks_held() == 0
+    if outcome == "cancel":
+        assert cache._cached_models.get("model") is None
+
+
+def test_generation_wait_for_model_placement_is_outside_output_timeout(generation, monkeypatch):
+    cache, _, model, _, run, _ = generation
+    entered = threading.Event()
+    release = threading.Event()
+    original_lock = cache.lock
+
+    def slow_lock(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original_lock(*args, **kwargs)
+
+    monkeypatch.setattr(cache, "lock", slow_lock)
+    model.mode = "healthy"
+    result = []
+    with monkeypatch.context() as patch:
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.05)
+        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.05)
+        caller = threading.Thread(target=lambda: result.append(run()))
+        caller.start()
+        assert entered.wait(2)
+        caller.join(0.15)
+        assert caller.is_alive()
+        release.set()
+        caller.join(2)
+    assert not caller.is_alive()
+    assert result == ["ok"]
+
+
+def test_generation_wait_is_cancellable(generation, monkeypatch):
+    cache, record, model, _, _, _ = generation
+    loaded = _load(cache)
+    model.mode = "timeout"
+    with monkeypatch.context() as patch:
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.05)
+        with pytest.raises(RuntimeError, match="generation stalled"):
+            text_llm_pipeline.TextLLMPipeline(loaded, _Processor()).run("prompt")
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 5)
+        canceled = threading.Event()
+        waiting = _signal_generation_wait(record)
+        result = []
+
+        def retry():
+            try:
+                text_llm_pipeline.TextLLMPipeline(loaded, _Processor()).run("prompt", is_canceled=canceled.is_set)
+            except BaseException as error:
+                result.append(error)
+
+        waiter = threading.Thread(target=retry)
+        waiter.start()
+        assert waiting.wait(2)
+        canceled.set()
+        waiter.join(2)
+        assert not waiter.is_alive()
+        assert len(result) == 1 and isinstance(result[0], CanceledException)
+    model.finish()
+
+
+def test_early_return_warns_when_worker_outlives_caller(generation, monkeypatch, caplog):
+    _, _, model, _, run, _ = generation
+    model.mode = "timeout"
+    with monkeypatch.context() as patch:
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.05)
+        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.05)
+        with pytest.raises(RuntimeError, match="generation stalled"):
+            run()
+    assert "for model model on cpu outlived its caller" in caplog.text
+
+
 def test_generation_failure_releases_model_and_borrow(generation):
     cache, _, model, _, run, _ = generation
     model.mode = "error"
     with pytest.raises(ValueError, match="generate failed"):
+        run()
+    assert cache.locks_held() == 0
+    assert not GENERATION_DEVICE_POOL.is_lent(GPU1)
+    assert not model.worker.is_alive()
+    assert cache.clear_unlocked().models_cleared == 1
+
+
+def test_generation_error_after_buffered_output_is_propagated(generation):
+    cache, _, model, _, run, _ = generation
+    model.mode = "partial_error"
+    with pytest.raises(ValueError, match="generation failed after output"):
         run()
     assert cache.locks_held() == 0
     assert not GENERATION_DEVICE_POOL.is_lent(GPU1)
@@ -297,7 +494,11 @@ def test_replaced_pool_keeps_the_new_session_when_a_late_worker_exits(generation
     GENERATION_DEVICE_POOL.release_session(GPU1)
 
 
-def test_unborrowed_worker_does_not_claim_the_busy_device(monkeypatch):
+@pytest.mark.parametrize(("device", "expected_device"), [(torch.device("cuda"), GPU1), (GPU0, GPU0)])
+def test_unborrowed_worker_does_not_claim_the_busy_device(monkeypatch, device, expected_device):
+    caller = threading.current_thread()
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 1 if threading.current_thread() is caller else 0)
     with two_gpu_pool() as pins:
         GENERATION_DEVICE_POOL.set_generation_devices([GPU0])
         GENERATION_DEVICE_POOL.acquire_session(GPU0)
@@ -309,9 +510,9 @@ def test_unborrowed_worker_does_not_claim_the_busy_device(monkeypatch):
             return self
 
         monkeypatch.setattr(BatchFeature, "to", prepare)
-        assert text_llm_pipeline.TextLLMPipeline(model, _Processor()).run("prompt", device=GPU0) == "ok"
+        assert text_llm_pipeline.TextLLMPipeline(model, _Processor()).run("prompt", device=device) == "ok"
         assert model.device_seen is None
-        assert pins == [GPU0]
+        assert pins == [expected_device]
         assert seen == [(False, True)]
 
 

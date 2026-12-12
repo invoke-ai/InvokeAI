@@ -1,4 +1,8 @@
-"""NSFW detection using the invoking worker's model cache."""
+"""NSFW detection through the invoking worker's model cache.
+
+The ``models=None`` path is retained for compatibility. It keeps a standalone checker outside the cache and holds
+``_INIT_LOCK`` across its forward pass. New invocation code should use the managed path.
+"""
 
 import os
 import shutil

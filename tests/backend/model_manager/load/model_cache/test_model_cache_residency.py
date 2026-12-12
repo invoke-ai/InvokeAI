@@ -142,6 +142,37 @@ def test_warm_target_preserves_other_holder_and_trims_on_next_exclusive_lock(cac
     cache.unlock(entry)
 
 
+def test_a_shared_device_lock_does_not_unload_the_weights_another_holder_is_using(cache):
+    model = _layers()
+    cache.put("m", model, execution_device=torch.device("meta"))
+    entry = cache.get("m")
+    assert cache.lock(entry, None)
+    # The 64 MiB cache cap leaves -1 MiB after 4 MiB of weights and a 61 MiB
+    # working-memory request on the second, shared lock.
+    assert cache.lock(entry, 61 * MB)
+    try:
+        assert entry.has_multiple_device_locks
+        assert all(parameter.is_meta for parameter in model.parameters())
+    finally:
+        cache.unlock(entry)
+        cache.unlock(entry)
+
+
+def test_an_explicit_residency_hold_does_not_trim_weights_another_holder_uses(cache):
+    model = _layers()
+    cache.put("m", model, execution_device=torch.device("meta"))
+    entry = cache.get("m")
+    loaded = LoadedModelWithoutConfig(entry, cache)
+    with loaded.model_on_device():
+        assert cache.lock(entry, None)
+        try:
+            assert entry.has_multiple_device_locks
+            assert loaded.hold_resident_bytes(0) == 0
+            assert all(parameter.is_meta for parameter in model.parameters())
+        finally:
+            cache.unlock(entry)
+
+
 @pytest.mark.parametrize("target", [0, MB, 2 * MB])
 def test_tied_required_weight_has_priority_and_nonpersistent_buffer_is_separate(cache, target):
     model = _layers()

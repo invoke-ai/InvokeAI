@@ -381,7 +381,8 @@ def test_invoke_passes_its_own_estimate_into_the_load(monkeypatch) -> None:
     assert reserved == [(invocation._estimate_working_memory(TEXT_TOKENS), TEXT_TOKENS + image_tokens)]
 
 
-def test_only_the_second_lock_gets_the_residency_target_and_both_keep_the_forward_reserve() -> None:
+@pytest.mark.parametrize("fully_resident", [False, True], ids=["partially-resident", "fully-resident"])
+def test_only_the_second_lock_gets_the_residency_target_and_logs_actual_streaming(fully_resident: bool) -> None:
     """The preferred branch is already locked when the manager prices its smaller companion."""
     gib = 2**30
     calls: list[tuple[str, int]] = []
@@ -407,8 +408,15 @@ def test_only_the_second_lock_gets_the_residency_target_and_both_keep_the_forwar
             assert max_resident_bytes == 7 * gib
             return super().model_on_device(working_mem_bytes)
 
-    handles = {"cond": primary, "uncond": LimitedBranch(secondary, calls, released, "uncond")}
-    context = SimpleNamespace(models=SimpleNamespace(load=lambda identifier: handles[identifier.key]))
+    limited = LimitedBranch(secondary, calls, released, "uncond")
+    limited.weight_bytes = 100
+    limited.resident_weight_bytes = 100 if fully_resident else 50
+    handles = {"cond": primary, "uncond": limited}
+    logs: list[str] = []
+    context = SimpleNamespace(
+        models=SimpleNamespace(load=lambda identifier: handles[identifier.key]),
+        logger=SimpleNamespace(info=logs.append),
+    )
     invocation = _invocation(transformer=_field("cond"))
     invocation.unconditional_transformer = _field("uncond")
     with ExitStack() as stack:
@@ -416,6 +424,10 @@ def test_only_the_second_lock_gets_the_residency_target_and_both_keep_the_forwar
         assert calls == [("cond", reservation), ("uncond", reservation)]
         assert not released
     assert released == ["uncond", "cond"]
+    assert len(logs) == (0 if fully_resident else 1)
+    if logs:
+        assert "unconditional" in logs[0].lower()
+        assert "50%" in logs[0]
 
 
 def _mu_the_denoise_runs_with(monkeypatch, **fields) -> float:

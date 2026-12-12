@@ -443,6 +443,15 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         unconditional_cached, unconditional = stack.enter_context(
             unconditional_info.model_on_device(working_mem_bytes=reservation, **residency)
         )
+        if target is not None:
+            resident_bytes = unconditional_info.resident_weight_bytes
+            weight_bytes = unconditional_info.weight_bytes
+            if resident_bytes < weight_bytes:
+                resident_percent = resident_bytes * 100 // weight_bytes
+                context.logger.info(
+                    "Ideogram 4 is streaming the unconditional transformer because VRAM is limited. "
+                    f"{resident_percent}% of its weights are resident, so denoising may be slower."
+                )
         # Both locks must settle first. Trimming a patched weight would restore its unpatched RAM copy.
         locked = {"conditional": (primary, primary_cached), "unconditional": (unconditional, unconditional_cached)}
         for branch, use_sidecar in sidecar.items():

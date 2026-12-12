@@ -2234,6 +2234,7 @@ class MemoryManager:
         # A concurrent release can return these blocks during the move itself.
         epoch = TorchDevice.release_epoch()
         freed = self._move_model_to_ram(cache_entry, excess, keep_required_weights_in_vram=True)
+        # This trim can be the final operation before desktop or system allocations need the released pages.
         if freed and ledger is not None and TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED:
             # Native reusable blocks and a dedicated cap already reflect the move.
             # Integrated CUDA applies credit only to physical limits, before the cap.

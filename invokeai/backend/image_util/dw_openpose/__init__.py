@@ -11,6 +11,7 @@ from invokeai.backend.image_util.dw_openpose.onnxdet import inference_detector
 from invokeai.backend.image_util.dw_openpose.onnxpose import inference_pose
 from invokeai.backend.image_util.dw_openpose.utils import NDArrayInt, draw_bodypose, draw_facepose, draw_handpose
 from invokeai.backend.image_util.util import np_to_pil
+from invokeai.backend.util.devices import TorchDevice
 
 
 class DWOpenposeDetector:
@@ -36,6 +37,7 @@ class DWOpenposeDetector:
     @staticmethod
     def create_onnx_inference_session(model_path: Path, device: torch.device) -> ort.InferenceSession:
         """Bind a non-movable ONNX session to the device of the cache that will retain it."""
+        device = TorchDevice.normalize(device)
         providers: list[str | tuple[str, dict[str, int]]] = ["CPUExecutionProvider"]
         if (
             device.type == "cuda"

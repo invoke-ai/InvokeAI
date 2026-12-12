@@ -1,3 +1,5 @@
+from contextlib import ExitStack
+
 import torch
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
@@ -15,7 +17,8 @@ from invokeai.backend.flux3.prompt_upsampler import (
 )
 from invokeai.backend.flux3.ref_images import FLUX3_MAX_REFERENCE_IMAGES
 from invokeai.backend.model_manager.taxonomy import ModelType
-from invokeai.backend.text_llm_pipeline import load_text_llm_tokenizer_and_processor
+from invokeai.backend.streaming_generation import CANCEL_POLL_INTERVAL
+from invokeai.backend.text_llm_pipeline import STREAM_TIMEOUT, load_text_llm_tokenizer_and_processor
 
 
 @invocation(
@@ -87,7 +90,20 @@ class Flux3PromptUpsamplerInvocation(BaseInvocation):
         context.util.signal_progress("Loading the prompt upsampler")
         try:
             loaded = context.models.load(self.upsampler_model)
-            with loaded.model_on_device() as (_, model):
+
+            def check_canceled() -> None:
+                if context.util.is_canceled():
+                    raise CanceledException
+
+            with (
+                ExitStack() as resources,
+                loaded.model_for_generation(
+                    resources,
+                    timeout=STREAM_TIMEOUT,
+                    check_canceled=check_canceled,
+                    poll_interval=CANCEL_POLL_INTERVAL,
+                ) as (_, model),
+            ):
                 try:
                     caption = upsample_flux3_prompt(
                         model,

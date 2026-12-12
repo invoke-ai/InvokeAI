@@ -22,6 +22,7 @@ from invokeai.app.services.session_processor.session_processor_common import Can
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.util import device_pool
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.logging import InvokeAILogger
 
 ProgressCallback = Callable[[int, int], None]
 
@@ -70,6 +71,9 @@ def stream_generation(
     session_device = TorchDevice.get_session_device()
     stop = _StopGeneration()
     errors: list[BaseException] = []
+    model_ready = threading.Event()
+    logger = InvokeAILogger.get_logger(__name__)
+    model_name = model.key if isinstance(model, LoadedModelWithoutConfig) else type(model).__name__
 
     # Retained tracebacks keep closures even after frame clearing. Pass both owners of the model as arguments.
     def generate(
@@ -83,6 +87,7 @@ def stream_generation(
                     TorchDevice.set_session_device(session_device)
                 device_pool.set_torch_current_device(device)
                 _, active = resources.enter_context(model_context)
+                model_ready.set()
                 if stop.requested.is_set():
                     return
                 inputs = prepare(active)
@@ -98,6 +103,8 @@ def stream_generation(
             if stop.requested.is_set():
                 return
             errors.append(error)
+            if not model_ready.is_set():
+                model_ready.set()
             # Failures do not send the stream terminator. Avoid decoding a failed token again.
             streamer.on_finalized_text("", stream_end=True)
 
@@ -112,12 +119,14 @@ def stream_generation(
 
     resources = worker_resources.pop_all() if worker_resources is not None else ExitStack()
     try:
-        model_context = (
-            model.model_for_generation(resources)
-            if isinstance(model, LoadedModelWithoutConfig)
-            else nullcontext((None, model))
-        )
-        check_canceled()
+        if isinstance(model, LoadedModelWithoutConfig):
+            model_context = model.model_for_generation(
+                resources, timeout=timeout, check_canceled=check_canceled, poll_interval=CANCEL_POLL_INTERVAL
+            )
+        else:
+            check_canceled()
+            model_context = nullcontext((None, model))
+        device = TorchDevice.normalize(device)
         if is_canceled is not None:
             streamer.timeout = min(timeout, CANCEL_POLL_INTERVAL)
         thread = threading.Thread(target=generate, args=(prepare_inputs, model_context), daemon=True)
@@ -129,6 +138,9 @@ def stream_generation(
     chunks: list[str] = []
     last_emit = 0.0
     try:
+        while not model_ready.wait(CANCEL_POLL_INTERVAL):
+            check_canceled()
+        check_canceled()
         iterator = iter(streamer)
         deadline = time.monotonic() + timeout
         while True:
@@ -167,3 +179,5 @@ def stream_generation(
         return "".join(chunks).strip()
     finally:
         stop.requested.set()
+        if thread.is_alive():
+            logger.warning("Generation worker for model %s on %s outlived its caller", model_name, device)

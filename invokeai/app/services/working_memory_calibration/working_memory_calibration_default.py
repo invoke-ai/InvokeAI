@@ -198,7 +198,7 @@ class DeviceMemory:
 
     capacity_bytes: int
     """What the device's model cache can give a calibration's measured lock, the decode's working memory and its VAE
-    together (`ModelCache.calibration_capacity`): with `reserve_vram_gb` and `max_cache_vram_gb` applied, and, on a
+    together (`MemoryManager.calibration_capacity`): with `reserve_vram_gb` and `max_cache_vram_gb` applied, and, on a
     device that shares system memory (MPS, an integrated XPU), what is allocated there now taken off, since nothing
     moves out of the way of the lock."""
     outside_torch_bytes: Optional[int]

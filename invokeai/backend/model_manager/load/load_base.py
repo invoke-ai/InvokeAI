@@ -159,7 +159,6 @@ class LoadedModelWithoutConfig:
         working_mem_bytes: Optional[int],
         *,
         max_resident_bytes: int | CompanionResidencyTarget | None = None,
-        exclusive: bool = False,
     ) -> None:
         """Move the model into VRAM in bounded passes, yielding the global load lock between them.
 
@@ -186,7 +185,6 @@ class LoadedModelWithoutConfig:
         offload_ledger = OffloadLedger()
         # Keep existing cache implementations' call signatures when no special placement is requested.
         residency = {} if max_resident_bytes is None else {"max_resident_bytes": max_resident_bytes}
-        initial = {**residency, "exclusive": True} if exclusive else residency
         owns_pin = False
         try:
             with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(self.compute_device):
@@ -195,7 +193,7 @@ class LoadedModelWithoutConfig:
                     working_mem_bytes,
                     max_move_bytes=VRAM_MOVE_PASS_BYTES,
                     offload_ledger=offload_ledger,
-                    **initial,
+                    **residency,
                 )
                 owns_pin = True
             # A competing load can repeatedly undo a pass. Eventually drop the pacing cap to guarantee termination.
@@ -226,7 +224,6 @@ class LoadedModelWithoutConfig:
         working_mem_bytes: Optional[int],
         *,
         offload_others: bool = False,
-        exclusive: bool = False,
         max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> None:
         """Lock the model onto its compute device and repair its required tensors there. Nothing stays locked if this
@@ -257,7 +254,7 @@ class LoadedModelWithoutConfig:
                 # construction. Device-allocation admission is taken inside the decorated cache method.
                 with MODEL_LOAD_LOCK.read_lock():
                     self._cache.offload_unlocked_models_from_vram(keep_cache_keys=(self._cache_record.key,))
-            self._lock_paced(working_mem_bytes, max_resident_bytes=max_resident_bytes, exclusive=exclusive)
+            self._lock_paced(working_mem_bytes, max_resident_bytes=max_resident_bytes)
             locked = True
             self._end_first_use_window()
             self.repair_required_tensors_on_device()
@@ -298,7 +295,6 @@ class LoadedModelWithoutConfig:
         working_mem_bytes: Optional[int] = None,
         *,
         working_memory: Optional[WorkingMemoryEstimate] = None,
-        exclusive: bool = False,
         max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> Generator[Tuple[Optional[Dict[str, torch.Tensor]], AnyModel], None, None]:
         """Return a tuple consisting of the model's state dict (if it exists) and the locked model on execution device.
@@ -311,7 +307,6 @@ class LoadedModelWithoutConfig:
             unlocked model on the device to RAM, reserves calibration headroom on top, and the probe measures the
             operation from the settled lock until the unlock. Host-memory admission refusal may leave a peer resident;
             unexpected transfer failures still propagate.
-        :param exclusive: Refuse overlapping use of this model while the lock is held.
         :param max_resident_bytes: Best-effort ceiling for this model's resident weights and streaming copies in
             flight, independent of working memory. Negative values count as zero. Pass the plan returned by
             `companion_residency_target()` in place of a byte count to also reclaim idle weights for system
@@ -339,7 +334,6 @@ class LoadedModelWithoutConfig:
             working_mem_bytes,
             offload_others=calibration is not None,
             max_resident_bytes=max_resident_bytes,
-            exclusive=exclusive,
         )
         window = None
         try:
@@ -358,9 +352,14 @@ class LoadedModelWithoutConfig:
             self._unlock()
 
     def model_for_generation(
-        self, resources: ExitStack
+        self,
+        resources: ExitStack,
+        *,
+        timeout: float,
+        check_canceled: Callable[[], None],
+        poll_interval: float,
     ) -> AbstractContextManager[Tuple[Optional[Dict[str, torch.Tensor]], AnyModel]]:
-        """Prepare a worker-owned lock. Even a failed thread start or a refused lock ends this handle's claim."""
+        """Wait cancellably for this record's generation turn, then prepare the worker-owned model lock."""
 
         def abandon_before_lock() -> None:
             if self._first_use_claim is not None or self._first_use_finalizer is not None:
@@ -369,7 +368,21 @@ class LoadedModelWithoutConfig:
                 self._cache.retire_abandoned_record(self._cache_record)
 
         resources.callback(abandon_before_lock)
-        return self.model_on_device(exclusive=True)
+        deadline = time.monotonic() + timeout
+        while True:
+            check_canceled()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"Model {self.key} is busy generating after waiting {timeout}s")
+            if self._cache_record._generation_lock.acquire(timeout=min(remaining, poll_interval)):
+                break
+        resources.callback(self._cache_record._generation_lock.release)
+        check_canceled()
+        return self.model_on_device()
+
+    @property
+    def key(self) -> str:
+        return self._cache_record.key
 
     @property
     def model(self) -> AnyModel:

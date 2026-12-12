@@ -754,7 +754,7 @@ class ModelCache:
     def local_ram_cache_size_bytes(self) -> int:
         """The RAM cache size this cache computed for itself (from max_cache_ram_gb or the heuristic).
 
-        Used by the model manager to seed the global RamBudget cap when no explicit limit is set.
+        Used by memory_policy to seed the global RamBudget cap when uncapped.
         """
         return self.memory_manager.local_ram_cache_size_bytes
 
@@ -1925,21 +1925,16 @@ class ModelCache:
         working_mem_bytes: Optional[int] = None,
         *,
         ram_only: bool = False,
-        exclusive: bool = False,
     ) -> None:
         """Lock `cache_entry` and count the lock in `locks_held`. Caller holds the lock.
 
         A model with a RAM copy first locks its weights' storages in the registry of page-locked memory, which may wait
         for one that another thread is unregistering. That thread needs none of this cache's locks.
         """
-        # A streaming worker can outlive the request. Reject conflicting use before any placement changes.
-        if cache_entry.exclusive or (exclusive and cache_entry.is_locked):
-            raise RuntimeError(f"Model {cache_entry.key} is already in use")
         cached_model = cache_entry.cached_model
         if isinstance(cached_model, CachedModelWithPartialLoad):
             cached_model.begin_streaming_lock(self.memory_manager.device_reserve_bytes(working_mem_bytes))
         cache_entry.lock(ram_only=ram_only)
-        cache_entry.exclusive = exclusive
         self._locks_held += 1
 
     def _unpin(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:
@@ -1989,7 +1984,6 @@ class ModelCache:
         max_move_bytes: Optional[int] = None,
         offload_ledger: Optional[OffloadLedger] = None,
         *,
-        exclusive: bool = False,
         max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> bool:
         """Lock a model for use and move it into VRAM.
@@ -2014,7 +2008,7 @@ class ModelCache:
                 "the RAM cache. This is a sign that the model loading order is non-optimal in the invocation code "
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
-        self._pin(cache_entry, working_mem_bytes, exclusive=exclusive)
+        self._pin(cache_entry, working_mem_bytes)
         # End of the post-admission grace: from here the entry is pinned by its lock count, and
         # after the final unlock it is ordinary evictable cache content.
         cache_entry.awaiting_first_use = False
@@ -2371,7 +2365,7 @@ class ModelCache:
         self,
         is_satisfied: Callable[[], bool],
     ) -> Optional[int]:
-        """Evict this cache's unlocked entries on behalf of another device's cache (best effort).
+        """Evict unlocked entries on behalf of another device cache (best effort).
 
         Called by a peer whose own eviction stack is exhausted while admission still lacks shared-cache
         or host headroom - typically because this cache holds the last reference to shared weights the
@@ -2383,8 +2377,7 @@ class ModelCache:
         it - blocking here could deadlock two caches making room for each other simultaneously.
 
         Returns the number of entries evicted, or None if the lock was contended and nothing could
-        be attempted. If admission remains unsatisfied, the caller either refuses before construction
-        or records a deferred shared-budget reconcile after counting the new model.
+        be attempted. Admission uses the private tuple-returning variant to also account for bytes freed.
 
         """
         result = self._evict_unlocked_for_peer(is_satisfied)
