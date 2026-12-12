@@ -24,7 +24,6 @@ import {
   createControlLayer,
   DEFAULT_INPAINT_MASK_FILL,
   DEFAULT_REGIONAL_GUIDANCE_FILL_COLOR,
-  getSourceContentRect,
   isIdentityAdjustments,
   isMergeableRasterLayer,
   mergeDownEligibility,
@@ -357,20 +356,17 @@ export const DEFAULT_CONTROL_ADAPTER = CONTROL_ADAPTER_DEFAULTS.controlnet;
 /** A new mask modifier's magnitude (legacy defaults): noise level and denoise limit. */
 export const MASK_MODIFIER_DEFAULTS = { denoise: 0.8, noise: 0.25 } as const;
 
-/** Returns the transform that fits the layer's unrotated local content into the bbox. */
+/** The transform that fits the layer-local `rect` (its content, or the Transform tool's frame) into the bbox. */
 export const fitLayerTransformToBbox = (
-  layer: CanvasLayerContract,
+  rect: Rect,
   bbox: Rect,
-  documentRect: Rect = bbox,
   mode: 'contain' | 'cover' | 'fill' = 'contain'
 ): LayerTransform | null => {
-  const doc = { height: documentRect.height, width: documentRect.width } as CanvasDocumentContractV3;
-  const contentRect = getSourceContentRect(layer, doc);
-  if (contentRect.width <= 0 || contentRect.height <= 0) {
+  if (rect.width <= 0 || rect.height <= 0) {
     return null;
   }
-  const widthScale = bbox.width / contentRect.width;
-  const heightScale = bbox.height / contentRect.height;
+  const widthScale = bbox.width / rect.width;
+  const heightScale = bbox.height / rect.height;
   const scale = mode === 'cover' ? Math.max(widthScale, heightScale) : Math.min(widthScale, heightScale);
   const scaleX = mode === 'fill' ? widthScale : scale;
   const scaleY = mode === 'fill' ? heightScale : scale;
@@ -378,8 +374,8 @@ export const fitLayerTransformToBbox = (
     rotation: 0,
     scaleX,
     scaleY,
-    x: bbox.x + (bbox.width - contentRect.width * scaleX) / 2 - contentRect.x * scaleX,
-    y: bbox.y + (bbox.height - contentRect.height * scaleY) / 2 - contentRect.y * scaleY,
+    x: bbox.x + (bbox.width - rect.width * scaleX) / 2 - rect.x * scaleX,
+    y: bbox.y + (bbox.height - rect.height * scaleY) / 2 - rect.y * scaleY,
   };
 };
 

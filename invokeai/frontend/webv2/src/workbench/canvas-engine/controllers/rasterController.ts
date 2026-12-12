@@ -39,6 +39,11 @@ import {
   type SpatialAdjustmentExecutor,
   type SpatialAdjustmentService,
 } from '@workbench/canvas-engine/render/spatial/spatialAdjustmentService';
+import {
+  createWarpRasterService,
+  type WarpRasterExecutor,
+  type WarpRasterService,
+} from '@workbench/canvas-engine/render/warp/warpRasterService';
 
 import { RasterMemoryBudgetController } from './rasterMemoryBudgetController';
 
@@ -61,6 +66,8 @@ export interface RasterControllerOptions {
   readonly onAdjustmentStatus?: (ownerId: string, status: AdjustedSurfaceStatus | null) => void;
   /** Spatial worker factory; Node tests pass `createInlineSpatialExecutor`. Defaults to a module worker. */
   readonly createSpatialExecutor?: () => SpatialAdjustmentExecutor;
+  /** Warp worker factory; Node tests pass `createInlineWarpExecutor`. Defaults to a module worker. */
+  readonly createWarpExecutor?: () => WarpRasterExecutor;
 }
 
 /** Access clocks captured before a frame draws; artifacts read after them are that frame's working set. */
@@ -84,6 +91,8 @@ export class RasterController {
   readonly bitmaps: DecodedBitmapPool;
   /** Evaluates spatial adjustments off the main thread; each job reserves its pixel buffer here. */
   readonly spatial: SpatialAdjustmentService;
+  /** Rasterizes transform-session warps off the main thread; sources and outputs reserve here. */
+  readonly warp: WarpRasterService;
   private readonly diagnostics: CanvasDiagnostics;
   private readonly isLayerHeld: (layerId: string) => boolean;
   private readonly isAdjustmentBaked: (layerId: string) => boolean;
@@ -114,6 +123,10 @@ export class RasterController {
     this.spatial = createSpatialAdjustmentService({
       createExecutor: options.createSpatialExecutor,
       reserve: (bytes) => memory.reserveOperation(bytes, { purpose: 'spatial-adjustment' }),
+    });
+    this.warp = createWarpRasterService({
+      createExecutor: options.createWarpExecutor,
+      reserve: (bytes) => memory.reserveOperation(bytes, { purpose: 'warp' }),
     });
     this.adjustments = createAdjustedSurfaceCache(options.backend, this.derived, {
       damageSince: (layerId, version) => this.layers.damageSince(layerId, version),
@@ -376,6 +389,7 @@ export class RasterController {
     this.layers.dispose();
     this.adjustments.dispose();
     this.spatial.dispose();
+    this.warp.dispose();
     this.groups.clear();
     this.bitmaps.dispose();
     this.memory.dispose();

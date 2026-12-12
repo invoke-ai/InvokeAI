@@ -171,6 +171,14 @@ export const executeCanvasHotkeyCommand = (commandId: string, ctx: CanvasHotkeyC
     engine.layers.vectorEdit.deleteSelection();
     return;
   }
+  if (
+    commandId === 'canvas.deleteSelected' &&
+    engine?.interaction.get('transformSession')?.mode === 'warp' &&
+    engine.interaction.get('transformWarpEdit').selection.length > 0
+  ) {
+    engine.layers.transformEdit.removeSelectedWarpSplits();
+    return;
+  }
   const { selectedLayerId } = document;
   const index = getDocumentIndex(document);
   const selected = selectedLayerId ? index.byId.get(selectedLayerId) : undefined;

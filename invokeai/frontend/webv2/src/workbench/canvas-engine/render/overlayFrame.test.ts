@@ -5,6 +5,7 @@ import type { Mat2d, ToolId } from '@workbench/canvas-engine/types';
 
 import { stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { createEngineStores } from '@workbench/canvas-engine/engineStores';
+import { createWarp } from '@workbench/canvas-engine/transform/warp/warpMap';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FloatingSelectionFrame } from './floatingSelectionFrame';
@@ -135,6 +136,52 @@ describe('the transform frame', () => {
       transform: { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 },
     } as unknown as FloatingSelection;
     expect(describeOverlay().transformFrame).toMatchObject({ corners: expect.any(Array) });
+  });
+});
+
+describe('the transform mode chrome', () => {
+  // Rotated a quarter turn, then scaled 2 × 3: layer-local (x, y) lands at (10 − 3y, 5 + 2x).
+  const transform = { rotation: Math.PI / 2, scaleX: 2, scaleY: 3, x: 10, y: 5 };
+  const near = (x: number, y: number) => ({ x: expect.closeTo(x, 9), y: expect.closeTo(y, 9) });
+
+  const open = (mode: string) => {
+    harness.state.tool = 'transform';
+    harness.stores.transformSession.set({ layerId: 'a', mode, startTransform: transform, transform } as never);
+  };
+
+  it('draws the quad corners and side midpoints in document space instead of the Free frame', () => {
+    open('distort');
+    const warp = createWarp({ height: 8, width: 8, x: 0, y: 0 });
+    harness.stores.transformWarp.set({ ...warp, quad: [warp.quad[0], warp.quad[1], { x: 10, y: 12 }, warp.quad[3]] });
+
+    const overlay = describeOverlay();
+
+    expect(overlay.transformFrame).toBeNull();
+    expect(overlay.transformWarp?.handles.slice(0, 5)).toEqual([
+      near(10, 5),
+      near(10, 21),
+      near(-26, 25),
+      near(-14, 5),
+      near(10, 13),
+    ]);
+  });
+
+  it('draws the mesh anchors with their selection and the armed split at the pointer', () => {
+    open('warp');
+    harness.stores.transformWarp.set(createWarp({ height: 8, width: 8, x: 0, y: 0 }));
+    harness.stores.transformWarpEdit.set({ armedSplit: 'vertical', selection: [3] });
+    harness.stores.transformWarpSplitHover.set({ x: 0.5, y: 0.3 });
+
+    const overlay = describeOverlay().transformWarp!;
+
+    expect(overlay.anchors.map(({ point, selected }) => ({ point, selected }))).toEqual([
+      { point: near(10, 5), selected: false },
+      { point: near(10, 21), selected: false },
+      { point: near(-14, 5), selected: false },
+      { point: near(-14, 21), selected: true },
+    ]);
+    expect(overlay.pendingSplits).toHaveLength(1);
+    expect([overlay.pendingSplits[0]![0], overlay.pendingSplits[0]!.at(-1)]).toEqual([near(10, 13), near(-14, 13)]);
   });
 });
 

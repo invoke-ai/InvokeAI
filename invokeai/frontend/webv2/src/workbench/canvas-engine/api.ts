@@ -24,5 +24,12 @@ export {
   nextMaskFillColor,
   resetMaskFillColors,
 } from './document/layerFactories';
+export { willTransformApplyRasterize } from './controllers/transformBakePlan';
 export { createVectorLayer, nextVectorLayerName } from './document/vectorLayerFactories';
 export { shapeDrawsOnLayer } from './tools/shapeTarget';
+export { transformFrameRect } from './transform/transformFrame';
+export type { LayerWarp, TransformMode, WarpPreset, WarpStyle } from './transform/warp/warpContracts';
+export { type WarpSplitKind, warpGridOf, warpSelectionFacts } from './transform/warp/warpEdits';
+export { isWarpIdentity } from './transform/warp/warpMap';
+export { MAX_WARP_GRID } from './transform/warp/warpMesh';
+export { DEFAULT_WARP_PRESET_VALUES, WARP_STYLES } from './transform/warp/warpPresets';

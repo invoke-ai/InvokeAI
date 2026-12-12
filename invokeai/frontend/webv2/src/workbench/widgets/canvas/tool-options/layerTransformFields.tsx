@@ -14,6 +14,7 @@ import {
   scaleAxis,
   scaleForLength,
   transformedSize,
+  transformFrameRect,
 } from '@workbench/canvas-engine/api';
 import { useNotify } from '@workbench/useNotify';
 import {
@@ -22,6 +23,7 @@ import {
   useCanvasHasFloatingSelection,
   useTransformOptions,
   useTransformSession,
+  useTransformWarp,
 } from '@workbench/widgets/canvas/engineStoreHooks';
 import { FormNumberField, useNumberCommit } from '@workbench/widgets/canvas/tool-presentation/FormControls';
 import { PropertyControlRow, PropertyRowLabel } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
@@ -62,6 +64,7 @@ export const useLayerTransformEditor = (engine: ToolFormProps['engine'], labelKe
   const commitPrepared = usePreparedCommit(engine);
   const notify = useNotify();
   const session = useTransformSession(engine);
+  const warp = useTransformWarp(engine);
   const options = useTransformOptions(engine);
   const activeTool = useCanvasActiveTool(engine);
   const hasFloat = useCanvasHasFloatingSelection(engine);
@@ -94,7 +97,9 @@ export const useLayerTransformEditor = (engine: ToolFormProps['engine'], labelKe
     [documentHeight, documentWidth, layer]
   );
   const transform = session?.transform ?? layer?.transform ?? null;
-  const rect = layer && (!session || session.layerId === layer.id) ? contentRect : null;
+  // A warped session frames its warped bounds, as the handles do.
+  const rect =
+    layer && contentRect && (!session || session.layerId === layer.id) ? transformFrameRect(contentRect, warp) : null;
   const editable =
     !locked &&
     !session?.processing &&

@@ -1,4 +1,4 @@
-import type { CanvasEngine, CanvasInteractionState, ToolId } from '@workbench/canvas-engine/api';
+import type { CanvasEngine, CanvasInteractionState, ToolId, TransformMode } from '@workbench/canvas-engine/api';
 import type { ShortcutHint, ShortcutHintSnapshot, ShortcutHintSource } from '@workbench/hotkeys/hintSources';
 
 import { getCanvasOperations } from '@workbench/canvas-operations/api';
@@ -18,6 +18,47 @@ const POLYGON_HINTS = [gesture('placePoint', [], 'click'), gesture('closePolygon
 const FREE_OF_GRID = gesture('ignoreGrid', ['alt'], 'drag');
 /** C: hold for the Frame tool until release; a quick tap keeps it selected. */
 const FRAME_KEY = gesture('frameKey', ['c']);
+const MIRROR_OPPOSITE = gesture('mirrorOpposite', ['alt'], 'handleDrag');
+
+/** Photoshop's Free Transform conventions; the Mod shortcuts only where the layer can warp. */
+const transformModeHints = (mode: TransformMode, canWarp: boolean): ShortcutHint[] => {
+  switch (mode) {
+    case 'free':
+      return [
+        gesture('constrainTransform', ['shift'], 'drag'),
+        gesture('scaleCenter', ['alt'], 'handleDrag'),
+        ...(canWarp
+          ? [
+              gesture('distortCorner', [MOD_KEY_LABEL], 'handleDrag'),
+              gesture('skewSide', [MOD_KEY_LABEL, 'shift'], 'handleDrag'),
+              gesture('perspectiveCorner', [MOD_KEY_LABEL, 'alt', 'shift'], 'handleDrag'),
+            ]
+          : []),
+      ];
+    case 'skew':
+      return [gesture('skewHandle', [], 'handleDrag'), MIRROR_OPPOSITE];
+    case 'distort':
+      return [
+        gesture('distortHandle', [], 'handleDrag'),
+        gesture('constrainDistort', ['shift'], 'handleDrag'),
+        MIRROR_OPPOSITE,
+      ];
+    case 'perspective':
+      return [
+        gesture('perspectiveHandle', [], 'handleDrag'),
+        gesture('slideSide', [], 'handleDrag'),
+        gesture('mirrorOppositeSide', ['alt'], 'handleDrag'),
+      ];
+    case 'warp':
+      return [
+        gesture('warpMesh', [], 'drag'),
+        gesture('toggleWarpAnchor', ['shift'], 'click'),
+        gesture('selectWarpAnchors', ['shift'], 'drag'),
+        gesture('toggleWarpHandles', ['alt'], 'click'),
+        gesture('splitWarp', [MOD_KEY_LABEL], 'click'),
+      ];
+  }
+};
 
 /** Fixed gestures follow engine tools; configurable commands are resolved by the Workbench host. */
 export const getCanvasShortcutHints = ({
@@ -25,6 +66,8 @@ export const getCanvasShortcutHints = ({
   lassoShape,
   shapeKind,
   hasTransform,
+  transformMode,
+  canWarp,
   hasSelection,
   canUndo,
   operation,
@@ -34,6 +77,9 @@ export const getCanvasShortcutHints = ({
   lassoShape: string;
   shapeKind: string;
   hasTransform: boolean;
+  /** Null without a layer session (a float transforms in Free). */
+  transformMode: TransformMode | null;
+  canWarp: boolean;
   hasSelection: boolean;
   canUndo: boolean;
   operation: 'filter' | 'select-object' | null;
@@ -52,12 +98,7 @@ export const getCanvasShortcutHints = ({
       gesture('samBox', [], 'drag')
     );
   } else if (tool === 'transform' && hasTransform) {
-    hints.push(
-      gesture('apply', ['enter']),
-      CANCEL,
-      gesture('constrainTransform', ['shift'], 'drag'),
-      gesture('scaleCenter', ['alt'], 'handleDrag')
-    );
+    hints.push(gesture('apply', ['enter']), CANCEL, ...transformModeHints(transformMode ?? 'free', canWarp));
   } else if (tool === 'marquee') {
     hints.push(
       gesture('select', [], 'drag'),
@@ -124,6 +165,7 @@ const HINT_STATE_KEYS: readonly (keyof CanvasInteractionState)[] = [
   'lassoOptions',
   'shapeOptions',
   'transformSession',
+  'transformWarp',
   'hasFloatingSelection',
   'hasSelection',
   'canUndo',
@@ -147,6 +189,7 @@ export const createCanvasShortcutHintSource = (
       const nextInputs = {
         activeTool: engine.interaction.get('activeTool'),
         canUndo: engine.interaction.get('canUndo'),
+        canWarp: engine.interaction.get('transformWarp') !== null,
         hasSelection: engine.interaction.get('hasSelection'),
         hasTransform:
           engine.interaction.get('transformSession') !== null || engine.interaction.get('hasFloatingSelection'),
@@ -154,6 +197,7 @@ export const createCanvasShortcutHintSource = (
         operation: operation.status === 'active' ? operation.identity.kind : null,
         samVisual: sam?.input.type === 'visual' && sam.status !== 'committing',
         shapeKind: engine.interaction.get('shapeOptions').kind,
+        transformMode: engine.interaction.get('transformSession')?.mode ?? null,
       } satisfies Parameters<typeof getCanvasShortcutHints>[0];
       if (
         !snapshot ||

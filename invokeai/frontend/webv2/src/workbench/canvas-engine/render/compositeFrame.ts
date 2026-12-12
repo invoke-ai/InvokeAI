@@ -21,6 +21,7 @@ import { getDocumentIndex } from '@workbench/canvas-engine/document/documentInde
 import { isLayerContributing } from '@workbench/canvas-engine/document/layerEligibility';
 import { isOverlayStack } from '@workbench/canvas-engine/document/layerStacks';
 import { getSourceContentRect, isRenderableLayer, renderableSourceOf } from '@workbench/canvas-engine/document/sources';
+import { multiply } from '@workbench/canvas-engine/math/mat2d';
 import { intersect } from '@workbench/canvas-engine/math/rect';
 import {
   compositeDocument,
@@ -33,7 +34,9 @@ import { calculateActiveFrameLayerIds, committedLeafBounds } from '@workbench/ca
 import { FULL_DAMAGE } from '@workbench/canvas-engine/types';
 
 import type { FloatingSelectionFrame } from './floatingSelectionFrame';
+import type { LayerPreviewComposite } from './groupCompositeScopes';
 import type { LayerTransformOverrides } from './overlayFrame';
+import type { WarpPreviewController } from './warp/warpPreview';
 
 export interface CreateCompositeFrameDeps {
   readonly layerCache: LayerCacheStore;
@@ -60,6 +63,8 @@ export interface CreateCompositeFrameDeps {
    * again with its raster layer, under the preview. The frame after the edit ends hides them again.
    */
   readonly isEditingStagingHiddenStack: () => boolean;
+  /** Asked once per screen frame for the transform session's layer while it is drawn. */
+  readonly warpPreview?: Pick<WarpPreviewController, 'get'>;
 }
 
 /**
@@ -247,7 +252,21 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
       const showOverlayStacks = staging ? STAGING_OVERLAY_STACKS : undefined;
       const frame = describeFrame(doc, isolatedGuard?.layerId ?? null, overrides, showOverlayStacks);
       // Snapshot filter previews only when active, avoiding an empty map allocation every frame.
-      const layerPreviews = !isolatedGuard && previews.filterCount() > 0 ? previews.filterSnapshot() : null;
+      let layerPreviews: Map<string, LayerPreviewComposite> | null =
+        !isolatedGuard && previews.filterCount() > 0 ? previews.filterSnapshot() : null;
+      const sessionLayerId = isolatedGuard ? null : (stores.transformSession.get()?.layerId ?? null);
+      const sessionIndex = sessionLayerId === null ? -1 : frame.leaves.findIndex((leaf) => leaf.id === sessionLayerId);
+      const warped =
+        sessionIndex >= 0
+          ? (deps.warpPreview?.get({
+              layerToScreen: multiply(view, frame.matrices[sessionIndex]!),
+              screenRect: { height: screen.height, width: screen.width, x: 0, y: 0 },
+            }) ?? null)
+          : null;
+      if (warped) {
+        layerPreviews ??= new Map();
+        layerPreviews.set(warped.layerId, warped.preview);
+      }
       const visibleRect = visibleDocumentRect(screen);
       const activeFrameLayerIds = calculateActiveFrameLayerIds({
         document: doc,

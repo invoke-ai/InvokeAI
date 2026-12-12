@@ -2,6 +2,7 @@ import type { SelectionState, SelectionStateDeps } from '@workbench/canvas-engin
 
 import { createTestInsertionAnchorCapture } from '@workbench/canvas-engine/document/insertionAnchors.testStub';
 import { createTestEditConcurrency } from '@workbench/canvas-engine/editConcurrency.testStub';
+import { TRANSFORM_WARP_EDIT_AT_REST } from '@workbench/canvas-engine/engineStores';
 import { createHistory } from '@workbench/canvas-engine/history/history';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -41,8 +42,11 @@ const createTransformOptions = () => ({
   canEdit: () => true,
   commitStructural: vi.fn(),
   ctx: {} as never,
+  endControlView: vi.fn(),
   enterTool: vi.fn(),
+  forgetLineEnd: vi.fn(),
   getCache: () => null,
+  cacheVersion: () => 0,
   getDocument: () => null,
   getUserToolId: () => 'brush' as const,
   hasFloatingSelection: () => false,
@@ -53,10 +57,14 @@ const createTransformOptions = () => ({
   peekCacheRect: () => undefined,
   pending: { get: () => null, set: vi.fn() },
   reportRefusal: vi.fn(),
+  readLayerPixels: vi.fn(),
   rebaseLineEnd: vi.fn(),
   select: vi.fn(),
   session: { get: () => null, set: vi.fn() },
   setOverride: vi.fn(),
+  warp: { get: () => null, set: vi.fn() },
+  warpEdit: { get: () => TRANSFORM_WARP_EDIT_AT_REST, set: vi.fn() },
+  warpRaster: {} as never,
 });
 
 const createSelectionPixelOptions = () => ({
