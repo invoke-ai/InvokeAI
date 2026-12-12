@@ -196,9 +196,12 @@ _TRANSIENT_HTTP_STATUSES = frozenset({408, 429})
 # The suffix the download queue gives a file until it is complete (see `in_progress_path`).
 _IN_PROGRESS_SUFFIX = in_progress_path(Path("x")).suffix
 # Beside the cache directories, on the same filesystem: the private directories `download_and_cache_model` downloads
-# into (`<uuid>`, each guarded by a `<uuid>.lock` file held while its writer lives), and the lock files of the cache
-# directories.
+# into (`dl-<uuid>`, each guarded by a `dl-<uuid>.lock` file held while its writer lives), and the lock files of the
+# cache directories (one per cache directory, named like it).
 _CACHE_STAGING_DIR = ".staging"
+# Only entries of `.staging` named like this are the installer's: a cache directory may be shared or custom, so
+# anything else in there is somebody else's and never touched.
+_CACHE_STAGING_NAME = re.compile(r"dl-[0-9a-f]{32}")
 _CACHE_LOCK_DIR = ".locks"
 # Orphans (left by a crashed process) older than this are removed; active writers keep touching their files.
 _CACHE_ORPHAN_MAX_AGE_SECONDS = 24 * 3600
@@ -211,7 +214,17 @@ _CACHE_LOCK_WAIT_SECONDS = 30
 # A lock wait is logged as a warning, naming the lock file, from this round on.
 _CACHE_LOCK_WARN_ROUND = 2
 # Files a file manager adds to a directory; never a model.
-_CACHE_NOISE_FILES = frozenset({"thumbs.db", "desktop.ini"})
+_CACHE_NOISE_FILES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+
+
+def _new_staging_name() -> str:
+    return f"dl-{uuid.uuid4().hex}"
+
+
+def _is_reserved_cache_name(name: str) -> bool:
+    """Whether a file name can never be a cache entry: an unfinished download or a file manager's file. Lookup skips
+    these and publishing refuses them, so what is published is always found again."""
+    return name.endswith(_IN_PROGRESS_SUFFIX) or name.lower() in _CACHE_NOISE_FILES
 
 
 def _newest_mtime(path: Path) -> float:
@@ -1631,7 +1644,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 return cached
             self._reap_staging_orphans(model_path.parent / _CACHE_STAGING_DIR)
 
-            staging = model_path.parent / _CACHE_STAGING_DIR / uuid.uuid4().hex
+            staging = model_path.parent / _CACHE_STAGING_DIR / _new_staging_name()
             staging_lock = FileLock(staging.with_name(f"{staging.name}.lock"), mode=_CACHE_LOCK_MODE)
             try:
                 staging.mkdir(parents=True)
@@ -1662,15 +1675,18 @@ class ModelInstallService(ModelInstallServiceBase):
                 if staging.exists():
                     self._logger.warning(f"Could not remove {staging}; it is removed once it is a day old.")
                 else:
-                    Path(staging_lock.lock_file).unlink(missing_ok=True)
+                    # Best effort: on Windows a reaper that opened the lock file meanwhile denies the unlink, and
+                    # that must neither replace the result nor hide the download's error.
+                    self._discard(Path(staging_lock.lock_file))
 
     @staticmethod
     def _cache_file_lock(model_path: Path) -> FileLock:
         """The cross-process lock of one cache directory. Its file sits in a dot directory beside the cache directories,
-        which no slugified source name can collide with."""
+        which no slugified source name can collide with, and bears the directory's name unchanged: a suffix could push
+        a name that fits the filesystem's limit over it."""
         lock_dir = model_path.parent / _CACHE_LOCK_DIR
         lock_dir.mkdir(parents=True, exist_ok=True)
-        return FileLock(lock_dir / f"{model_path.name}.lock", mode=_CACHE_LOCK_MODE)
+        return FileLock(lock_dir / model_path.name, mode=_CACHE_LOCK_MODE)
 
     @contextmanager
     def _holding_cache_file_lock(self, lock: FileLock, model_path: Path) -> Iterator[None]:
@@ -1697,6 +1713,8 @@ class ModelInstallService(ModelInstallServiceBase):
         cached = self._completed_cache_entry(model_path)
         if cached is not None:
             return cached
+        if _is_reserved_cache_name(downloaded.name):
+            raise ValueError(f"A download named {downloaded.name!r} cannot be cached.")
         target = model_path / downloaded.name
         model_path.mkdir(parents=True, exist_ok=True)
         if target.exists():
@@ -1734,7 +1752,7 @@ class ModelInstallService(ModelInstallServiceBase):
         for entry in entries:
             try:
                 if entry.name.endswith(_IN_PROGRESS_SUFFIX) and _newest_mtime(entry) < cutoff:
-                    trash = model_path.parent / _CACHE_STAGING_DIR / uuid.uuid4().hex
+                    trash = model_path.parent / _CACHE_STAGING_DIR / _new_staging_name()
                     trash.parent.mkdir(parents=True, exist_ok=True)
                     os.rename(entry, trash)
                     set_aside.append(trash)
@@ -1744,10 +1762,18 @@ class ModelInstallService(ModelInstallServiceBase):
 
     @staticmethod
     def _reap_staging_orphans(staging_root: Path) -> None:
-        """Remove staging directories nothing has written to for a day, unless their writer still holds their lock."""
+        """Remove the installer's staging directories nothing has written to for a day, unless their writer still holds
+        their lock. Anything not named like one (see `_CACHE_STAGING_NAME`), a symlink, or a symlinked `.staging` is
+        left alone."""
         cutoff = time.time() - _CACHE_ORPHAN_MAX_AGE_SECONDS
         try:
-            entries = [e for e in staging_root.iterdir() if not e.name.endswith(".lock")]
+            if staging_root.is_symlink():
+                return
+            entries = [
+                e
+                for e in staging_root.iterdir()
+                if _CACHE_STAGING_NAME.fullmatch(e.name) and not e.is_symlink() and e.is_dir()
+            ]
         except OSError:
             return
         for entry in entries:
@@ -1756,14 +1782,14 @@ class ModelInstallService(ModelInstallServiceBase):
                 with lock.acquire(timeout=0):
                     if _newest_mtime(entry) < cutoff:
                         ModelInstallService._discard(entry)
-                reaped = not entry.exists()
-                if reaped:
-                    Path(lock.lock_file).unlink(missing_ok=True)
+                if not entry.exists():
+                    ModelInstallService._discard(Path(lock.lock_file))
             except (Timeout, OSError):
                 continue
 
     @staticmethod
     def _discard(path: Path) -> None:
+        """Remove a file or directory; best effort."""
         try:
             if path.is_dir():
                 rmtree(path, ignore_errors=True)
@@ -1782,13 +1808,16 @@ class ModelInstallService(ModelInstallServiceBase):
         if not model_path.exists():
             return None
         for entry in model_path.iterdir():
-            if (
-                entry.name.endswith(_IN_PROGRESS_SUFFIX)
-                or entry.name.startswith(".")
-                or entry.name.lower() in _CACHE_NOISE_FILES
-            ):
+            if _is_reserved_cache_name(entry.name):
                 continue
-            if entry.is_dir() and any(entry.rglob("*" + _IN_PROGRESS_SUFFIX)):
+            try:
+                # An unfinished entry of an older version can be set aside by a publisher while this runs, and an
+                # entry that vanished is a miss, never a path to return.
+                if entry.is_dir() and any(entry.rglob("*" + _IN_PROGRESS_SUFFIX)):
+                    continue
+                if not entry.exists():
+                    continue
+            except OSError:
                 continue
             return entry
         return None
