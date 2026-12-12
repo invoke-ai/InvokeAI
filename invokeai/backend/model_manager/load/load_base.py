@@ -406,6 +406,10 @@ class LoadedModelWithoutConfig:
         with MODEL_LOAD_LOCK.read_lock():
             with cuda_device_allocation_lock(self.compute_device):
                 freed = self._cache.hold_model_residency(self._cache_record, max_resident_bytes)
+                if not freed and self._cache_record.is_locked and device_is_integrated_cuda(self.compute_device):
+                    cached_model = self._cache_record.cached_model
+                    if isinstance(cached_model, CachedModelWithPartialLoad):
+                        cached_model.pin_streamed_weights(withdraw_only=True)
         self._pin_streamed_weights_of_a_trimmed_lock(freed)
         return freed
 

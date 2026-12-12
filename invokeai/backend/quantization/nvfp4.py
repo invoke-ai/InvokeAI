@@ -61,6 +61,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     iter_weight_scale_pairs,
 )
 from invokeai.backend.quantization.int8_convrot import parse_comfy_quant_marker
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 NVFP4_FORMAT = "nvfp4"
 NVFP4_BLOCK_SIZE = 16
@@ -137,8 +138,10 @@ def _decode(
     """
     device = weight.device
     out_features, blocks = scale_bytes.shape
-    grid = F.embedding(unblock_scale_grid(scale_bytes.to(device)).to(torch.int32), _e4m3_values_on(device))
-    grid = grid.mul_(weight_scale_2.to(device=device, dtype=torch.float32).reshape(())).to(dtype)
+    grid = F.embedding(
+        unblock_scale_grid(copy_weight_to_device(scale_bytes, device)).to(torch.int32), _e4m3_values_on(device)
+    )
+    grid = grid.mul_(copy_weight_to_device(weight_scale_2, device, dtype=torch.float32).reshape(())).to(dtype)
     values = F.embedding(weight.to(torch.int32), _e2m1_pairs_on(device, dtype))
     values = values.view(out_features, blocks, NVFP4_BLOCK_SIZE).mul_(grid)
     return values.view(out_features, blocks * NVFP4_BLOCK_SIZE)
@@ -181,9 +184,7 @@ class NVFP4Linear(DequantizingLinear):
             self.bias = None
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        # `.to(device)` is a no-op when the module is resident; under partial load it streams the packed payload
-        # to the compute device for this call.
-        return _decode(self.weight.to(device), self.weight_scale, self.weight_scale_2, dtype)
+        return _decode(copy_weight_to_device(self.weight, device), self.weight_scale, self.weight_scale_2, dtype)
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
         """The weight in the compute dtype, the int32 byte index it is gathered through, and the scale grid.

@@ -33,7 +33,7 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader, _model
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import (
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
 )
 from invokeai.backend.model_manager.model_on_disk import (
     read_safetensors_header,
@@ -90,7 +90,7 @@ from invokeai.backend.quantization.int8_convrot import (
 from invokeai.backend.quantization.nvfp4 import reject_nvfp4_layers_a_plain_fold_cannot_decode
 from invokeai.backend.t5.t5_encoder import t5_dtype_for_device
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import require_ram_headroom
+from invokeai.backend.util.ram import reserve_host_room
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 # Official local UMT5 construction peaked at +429 MiB (JSON) and +395 MiB (SentencePiece).
@@ -115,12 +115,6 @@ def _wan_t5_tokenizer_path(model_path: Path) -> Path:
     return model_path
 
 
-def _wan_t5_tokenizer_size_at(tokenizer_path: Path, *, cold: bool) -> int:
-    return calc_tokenizer_size_by_fs(
-        tokenizer_path, runtime_overhead_bytes=_WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES if cold else 0
-    )
-
-
 @ModelLoaderRegistry.register(base=BaseModelType.Wan, type=ModelType.Main, format=ModelFormat.Diffusers)
 class WanDiffusersModel(GenericDiffusersLoader):
     """Loader for Wan 2.2 diffusers-format models (T2V-A14B and TI2V-5B).
@@ -132,19 +126,12 @@ class WanDiffusersModel(GenericDiffusersLoader):
 
     _fixed_dtype = torch.bfloat16
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
-            return _wan_t5_tokenizer_size_at(model_path / SubModelType.Tokenizer.value, cold=False)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return _wan_t5_tokenizer_size_at(model_path / SubModelType.Tokenizer.value, cold=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / SubModelType.Tokenizer.value, _WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -777,7 +764,7 @@ class WanCheckpointModel(ModelLoader):
                     model=model,
                     skip_patterns=skip_patterns,
                 )
-                require_ram_headroom(self._ram_cache.make_room(cache_bytes, host_bytes_needed=host_bytes), host_bytes)
+                reserve_host_room(self._ram_cache.make_room, cache_bytes, host_bytes)
                 fp8_layers = _read_converted(
                     sd,
                     read,
@@ -839,19 +826,12 @@ class WanT5EncoderLoader(ModelLoader):
        is loaded from the same folder.
     """
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
-            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=False)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(_wan_t5_tokenizer_path(model_path), _WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -922,20 +902,13 @@ class WanT5EncoderGGUFLoader(ModelLoader):
             return CPU_FLOAT32_STORAGE_VARIANT
         return f"full-{str(decision.dtype).removeprefix('torch.')}"
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # The tokenizer reads the header and does not load tensor payloads.
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        # Tokenizer parsing reads the header, not the tensor payloads.
         if submodel_type is SubModelType.Tokenizer:
-            return 0
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return _WAN_T5_GGUF_TOKENIZER_HOST_BYTES
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(None, _WAN_T5_GGUF_TOKENIZER_HOST_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,

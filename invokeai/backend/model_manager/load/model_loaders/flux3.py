@@ -42,7 +42,7 @@ from invokeai.backend.model_manager.configs.main import (
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
-from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower, normalize_qwen3vl_rope_config
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
@@ -65,7 +65,7 @@ from invokeai.backend.quantization.nvfp4 import NVFP4Payload, is_modelopt_nvfp4
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.ram import HostMemoryReserver, require_ram_headroom
+from invokeai.backend.util.ram import HostMemoryReserver, reserve_host_room
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _QK_NORM_WEIGHTS = (".norm_q.weight", ".norm_k.weight")
@@ -222,23 +222,13 @@ class Flux3DiffusersModel(ModelLoader):
             return TorchDevice.dtype_avoiding_float16(self._torch_dtype, device)
         return super()._select_model_dtype(config, submodel_type, device)
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # The tokenizer lives in `text_encoder/` and has no folder of its own; the generic sizing would fall
-        # back to the folder root, which in a full repo download holds BFL's 11 GB single-file package.
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        # Tokenizer assets share text_encoder/; the enclosing repo can also contain a large single-file package.
         if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(model_path, "text_encoder")
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(
-                model_path, "text_encoder", runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
-            )
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / "text_encoder", TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Diffusers_Flux3_Config):
@@ -362,7 +352,7 @@ class Flux3GGUFCheckpointModel(ModelLoader):
                     adaln.numel() * compute_dtype.itemsize if adaln.dtype != compute_dtype else 0
                 )
             if conversion_bytes:
-                require_ram_headroom(self._ram_cache.make_room(0, host_bytes_needed=conversion_bytes), conversion_bytes)
+                reserve_host_room(self._ram_cache.make_room, 0, conversion_bytes)
         sd = convert_flux3_native_to_diffusers(sd)
         # The output adaLN weight comes back unpacked from the [shift, scale] swap; it joins the compute dtype
         # the packed tensors dequantize to.
