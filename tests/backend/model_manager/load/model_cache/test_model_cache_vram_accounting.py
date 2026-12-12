@@ -1157,6 +1157,58 @@ def test_a_capped_budget_is_not_trimmed_for_and_does_not_count_deferred_trims(mo
     assert pool.trims == [False, False]  # one per offload; none before the first
 
 
+@pytest.mark.parametrize("case", ["capped", "native", "flush-during-move"])
+def test_a_deferred_warm_trim_is_credited_only_once(monkeypatch, case):
+    """Two 4 MiB models must leave just 3 MiB resident. The warm trim releases 3 MiB.
+    Its deferral buys no further space under a cap, with reusable native blocks, or
+    when a release during the move has already returned those pages to the driver.
+    """
+    pool = _Pool(
+        monkeypatch,
+        backend="native" if case == "native" else "cudaMallocAsync",
+        reserved=10 * MB,
+        allocated=8 * MB,
+        fragmented=2 * MB if case == "flush-during-move" else 0,
+        busy="peer",
+    )
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda device: True)
+    cache = _pool_cache(logging.getLogger("warm_trim"))
+    try:
+        for key in ("idle", "warm"):
+            layers = torch.nn.Sequential(*(torch.nn.Linear(512, 512, bias=False) for _ in range(4)))
+            cache.put(key, layers, execution_device=torch.device("meta"))
+            record = cache.get(key)
+            assert cache.lock(record, None)
+            cache.unlock(record)
+        idle, warm = cache.get("idle"), cache.get("warm")
+        if case == "capped":
+            cache.memory_manager._max_vram_cache_size_gb = 1 + 3 / 1024
+        else:
+            pool.total = GB + 3 * MB + pool.fragmented
+
+        move_to_ram = cache.memory_manager._move_model_to_ram
+
+        def move(entry, *args, **kwargs):
+            freed = move_to_ram(entry, *args, **kwargs)
+            pool.allocated -= freed
+            if case == "flush-during-move" and entry is warm and freed == 3 * MB:
+                busy = GENERATION_DEVICE_POOL._device_locks["cuda:1"]
+                busy.release()
+                TorchDevice.empty_cache()
+                busy.acquire()
+            return freed
+
+        monkeypatch.setattr(cache.memory_manager, "_move_model_to_ram", move)
+        assert cache.lock(warm, None, max_resident_bytes=MB)
+        assert warm.cached_model.cur_vram_bytes() == MB
+        assert idle.cached_model.cur_vram_bytes() == 2 * MB
+        assert cache.memory_manager._get_vram_available(None) == 0
+        cache.unlock(warm)
+    finally:
+        cache._execution_device = torch.device("cpu")
+        cache.shutdown()
+
+
 def _paced_victim(monkeypatch: pytest.MonkeyPatch, cache: ModelCache, pool: _Pool, total: int):
     """A cached model of `total` bytes whose moves to the device are faked against `pool`; returns it and a reader of
     how much of it is on the device. As under cudaMallocAsync, its allocations reuse the pool's unused bytes (the
@@ -1177,7 +1229,7 @@ def _paced_victim(monkeypatch: pytest.MonkeyPatch, cache: ModelCache, pool: _Poo
         pool.reserved += moved - reused
         return moved, loaded < total and moved == max_move_bytes
 
-    monkeypatch.setattr(cache, "_move_model_to_vram", move_to_vram)
+    monkeypatch.setattr(cache.memory_manager, "_move_model_to_vram", move_to_vram)
     return victim, lambda: loaded
 
 
@@ -1508,7 +1560,7 @@ def test_a_lock_that_stays_short_after_offloading_still_warns(
         victim = cache.get("victim")
         _resident_models(monkeypatch, cache, pool, {"other": 4 * GB})
         monkeypatch.setattr(
-            cache,
+            cache.memory_manager,
             "_move_model_to_vram",
             lambda entry, available, max_move_bytes=None, working_mem_bytes=None: (0, False),
         )

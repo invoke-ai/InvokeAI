@@ -5,8 +5,9 @@ from unittest.mock import patch
 import pytest
 import torch
 
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.model_manager.load import load_base as load_base_module
-from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.load_base import LoadedModel, LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
@@ -14,7 +15,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_o
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, OffloadLedger
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache, OffloadLedger
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -114,14 +115,43 @@ def test_a_working_memory_estimate_reserves_its_bytes_and_logs_where_they_came_f
     assert "vae.flux2 reserves 3072 MB (shipped:conv_backend=cudnn)" in record.message
 
 
-def test_an_estimate_and_a_byte_count_together_are_refused_before_locking():
+@pytest.mark.parametrize("target", [None, 0])
+def test_an_estimate_and_a_byte_count_together_are_refused_before_locking(target):
     cache = FakeCache()
 
     with pytest.raises(ValueError, match="not both"):
-        with _full_load_model(cache).model_on_device(1024, working_memory=_ESTIMATE):
+        with _full_load_model(cache).model_on_device(1024, working_memory=_ESTIMATE, max_resident_bytes=target):
             pass
 
     assert cache.lock_calls == 0
+
+
+def test_canceled_targeted_lock_releases_the_first_use_hold_and_allows_reentry():
+    cache = ModelCache(
+        execution_device="cpu",
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=False,
+        shared_cpu_weights=None,
+    )
+    try:
+        model = torch.nn.Linear(4, 4)
+        cache.put("m", model)
+        record, claim = cache.get_with_first_use_claim("m")
+        loaded = LoadedModel(None, record, cache, claim)
+        assert record.in_first_use_window
+        with pytest.raises(CanceledException):
+            with loaded.model_on_device(working_mem_bytes=1024, max_resident_bytes=0) as (weights, locked):
+                assert weights is None and locked is model
+                assert record.is_locked and not record.in_first_use_window
+                raise CanceledException()
+
+        assert cache.locks_held() == 0
+        with loaded.model_in_ram() as pinned:
+            assert pinned is model and record.is_locked
+        assert not record.is_locked
+    finally:
+        cache.shutdown()
 
 
 def test_an_estimate_passed_as_a_byte_count_says_where_it_goes():
@@ -235,6 +265,34 @@ def test_integrated_device_pin_waits_for_cold_load_writer(monkeypatch: pytest.Mo
     assert not pin_thread.is_alive() and not writer_thread.is_alive()
     assert pin_started.is_set()
     record.unlock()
+
+
+@pytest.mark.parametrize("integrated", [False, True])
+def test_withdrawing_streaming_demand_holds_the_model_read_lock_only_on_integrated_cuda(monkeypatch, integrated):
+    monkeypatch.setattr(load_base_module, "device_is_integrated_cuda", lambda _device: integrated)
+    cached_model = CachedModelWithPartialLoad(
+        model=torch.nn.Linear(4, 4), compute_device=torch.device("meta"), keep_ram_copy=False
+    )
+    record = CacheRecord(key="partial", cached_model=cached_model)
+
+    class NoMoveCache(FakeCache):
+        def hold_model_residency(self, record, target):
+            return 0
+
+    loaded = LoadedModelWithoutConfig(record, cache=NoMoveCache())
+    read_locks = []
+
+    def withdraw(*, withdraw_only):
+        assert withdraw_only
+        read_locks.append(MODEL_LOAD_LOCK._readers)
+
+    monkeypatch.setattr(cached_model, "pin_streamed_weights", withdraw)
+    record.lock()
+    try:
+        loaded.hold_resident_bytes(0)
+        assert read_locks == [1 if integrated else 0]
+    finally:
+        record.unlock()
 
 
 def test_enter_unlocks_if_repair_raises():

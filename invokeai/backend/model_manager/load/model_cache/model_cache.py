@@ -43,7 +43,6 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data
 from invokeai.backend.model_manager.taxonomy import AnyModel
-from invokeai.backend.util.level_zero import xpu_device_is_integrated
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.prefix_logger_adapter import PrefixedLoggerAdapter
 from invokeai.backend.working_memory import probe
@@ -510,15 +509,6 @@ class CacheModelsClearedCallback(Protocol):
         bytes_freed: int,
         cache_snapshot: dict[str, CacheEntrySnapshot],
     ) -> None: ...
-
-
-def _is_integrated_xpu(device: torch.device) -> bool:
-    """Whether ``device`` is an Intel integrated GPU, i.e. one whose VRAM *is* system RAM.
-
-    Narrower than ``not device_has_dedicated_vram()``: CPU and MPS also share memory, but their
-    keep-RAM-copy behaviour is long-standing and out of scope here.
-    """
-    return device.type == "xpu" and xpu_device_is_integrated(device) is True
 
 
 # shortcut: coordinates one process only; multi-process coordination requires a shared reservation.
@@ -1116,36 +1106,7 @@ class ModelCache:
         # Use the provided execution device, or fall back to the cache's default
         effective_execution_device = execution_device if execution_device is not None else self._execution_device
 
-        # Partial loading needs a device whose residency is worth bounding.
-        # - When running on CPU, there is no 'loading' to do.
-        # - When running on MPS, memory is shared with the CPU, so the default OS memory management already handles this
-        #   well.
-        # - An Intel integrated GPU shares memory the same way, but is deliberately included: it is the only bounded
-        #   loading path there. partial_load_to_vram() respects vram_available, whereas the full-load path ignores it
-        #   ("no choice but to try and fit it all"), and on Linux that overshoot is an uncatchable OOM-kill rather than
-        #   a degraded load. Combined with keep_ram_copy=False below, streaming moves weights rather than copying them.
-        running_with_dedicated_vram = memory_manager.device_has_dedicated_vram(effective_execution_device)
-        integrated_xpu = _is_integrated_xpu(effective_execution_device)
-        supports_partial_loading = (
-            running_with_dedicated_vram
-            or integrated_xpu
-            or memory_manager.device_is_integrated_cuda(effective_execution_device)
-        )
-
-        # The model manager resolves automatic topology policy for CUDA. Integrated XPU always drops
-        # the duplicate CPU copy because its device residency is system RAM.
-        keep_ram_copy = self._keep_ram_copy_of_weights and not integrated_xpu
-
-        # Overriding a setting the user turned on is worth saying once, rather than leaving someone
-        # to wonder why it made no difference.
-        if self._keep_ram_copy_of_weights and integrated_xpu:
-            self._warn_once(
-                "keep_ram_copy",
-                effective_execution_device,
-                f"`keep_ram_copy_of_weights` is enabled but is being ignored on {effective_execution_device}: "
-                "it is an integrated GPU, whose VRAM is system RAM, so a RAM copy would double each model's "
-                "footprint against the same memory. Weights are moved rather than copied.",
-            )
+        supports_partial_loading, keep_ram_copy = self.memory_manager.placement_policy(effective_execution_device)
 
         store = self._shared_cpu_weights
         if adoption is not None and (store is None or not isinstance(model, torch.nn.Module)):
@@ -1961,7 +1922,9 @@ class ModelCache:
         """
         return self._locks_held
 
-    def _pin(self, cache_entry: CacheRecord, working_mem_bytes: Optional[int] = None) -> None:
+    def _pin(
+        self, cache_entry: CacheRecord, working_mem_bytes: Optional[int] = None, *, ram_only: bool = False
+    ) -> None:
         """Lock `cache_entry` and count the lock in `locks_held`. Caller holds the lock.
 
         A model with a RAM copy first locks its weights' storages in the registry of page-locked memory, which may wait
@@ -1970,10 +1933,10 @@ class ModelCache:
         cached_model = cache_entry.cached_model
         if isinstance(cached_model, CachedModelWithPartialLoad):
             cached_model.begin_streaming_lock(self.memory_manager.device_reserve_bytes(working_mem_bytes))
-        cache_entry.lock()
+        cache_entry.lock(ram_only=ram_only)
         self._locks_held += 1
 
-    def _unpin(self, cache_entry: CacheRecord) -> None:
+    def _unpin(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:
         """Release a lock `_pin` took. Caller holds the lock. The record refuses an unlock it has no lock for before
         either count changes, so a double unlock leaves `locks_held` right.
 
@@ -1983,7 +1946,7 @@ class ModelCache:
         is detached or stale: it leaves the cache, and a restore would only allocate on the device outside any
         reservation.
         """
-        cache_entry.unlock()
+        cache_entry.unlock(ram_only=ram_only)
         self._locks_held -= 1
         if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
             cache_entry.cached_model.end_streaming_lock()
@@ -2008,7 +1971,7 @@ class ModelCache:
                 "the RAM cache. This is a sign that the model loading order is non-optimal in the invocation code "
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
-        self._pin(cache_entry)
+        self._pin(cache_entry, ram_only=True)
         cache_entry.awaiting_first_use = False
 
     @synchronized
@@ -2019,8 +1982,13 @@ class ModelCache:
         working_mem_bytes: Optional[int],
         max_move_bytes: Optional[int] = None,
         offload_ledger: Optional[OffloadLedger] = None,
+        *,
+        max_resident_bytes: int | None = None,
     ) -> bool:
         """Lock a model for use and move it into VRAM.
+
+        `max_resident_bytes` limits optional resident weights and copies in flight on a partial load.
+        A model in concurrent use keeps its active weights. Pass the same target to `continue_lock`.
 
         `max_move_bytes` optionally paces the RAM->VRAM stream: at most that many bytes are moved
         in this call. Returns True when the move is settled (the model is as resident as the VRAM
@@ -2070,10 +2038,11 @@ class ModelCache:
             return True
 
         try:
-            settled = self._load_locked_model(
+            settled = self.memory_manager.load_locked_model(
                 cache_entry,
                 working_mem_bytes,
                 max_move_bytes=max_move_bytes,
+                max_resident_bytes=max_resident_bytes,
                 offload_ledger=offload_ledger if offload_ledger is not None else OffloadLedger(),
             )
             self._logger.debug(
@@ -2083,7 +2052,7 @@ class ModelCache:
             self._logger.warning("Insufficient GPU memory to load model. Aborting")
             self._unpin(cache_entry)
             raise
-        except Exception:
+        except BaseException:
             self._unpin(cache_entry)
             raise
 
@@ -2099,6 +2068,8 @@ class ModelCache:
         max_move_bytes: Optional[int] = None,
         stream_started_at: Optional[float] = None,
         offload_ledger: Optional[OffloadLedger] = None,
+        *,
+        max_resident_bytes: int | None = None,
     ) -> bool:
         """Continue a paced VRAM move begun by `lock(..., max_move_bytes=...)` that returned False.
 
@@ -2125,10 +2096,11 @@ class ModelCache:
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
         try:
-            settled = self._load_locked_model(
+            settled = self.memory_manager.load_locked_model(
                 cache_entry,
                 working_mem_bytes,
                 max_move_bytes=max_move_bytes,
+                max_resident_bytes=max_resident_bytes,
                 stream_started_at=stream_started_at,
                 offload_ledger=offload_ledger if offload_ledger is not None else OffloadLedger(peer_trim_left=False),
             )
@@ -2136,7 +2108,7 @@ class ModelCache:
             self._logger.warning("Insufficient GPU memory to load model. Aborting")
             self._unpin(cache_entry)
             raise
-        except Exception:
+        except BaseException:
             self._unpin(cache_entry)
             raise
 
@@ -2146,8 +2118,8 @@ class ModelCache:
 
     @synchronized
     @record_activity
-    def unlock(self, cache_entry: CacheRecord) -> None:
-        """Unlock a model.
+    def unlock(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:
+        """Unlock a model. Use `ram_only=True` to identify a RAM release when device locks may overlap.
 
         The last unlock returns weights a holder cast in place to the dtypes the cache counts them in (see `_unpin`).
         """
@@ -2159,7 +2131,7 @@ class ModelCache:
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
         # cache_entry = self._cached_models[key]
-        self._unpin(cache_entry)
+        self._unpin(cache_entry, ram_only=ram_only)
         self._logger.debug(
             f"Unlocked model {cache_entry.key} (Type: {cache_entry.cached_model.model.__class__.__name__})"
         )
@@ -2226,361 +2198,6 @@ class ModelCache:
             )
             self._delete_cache_entry(cache_entry)
 
-    def _load_locked_model(
-        self,
-        cache_entry: CacheRecord,
-        working_mem_bytes: Optional[int] = None,
-        max_move_bytes: Optional[int] = None,
-        stream_started_at: Optional[float] = None,
-        offload_ledger: Optional[OffloadLedger] = None,
-    ) -> bool:
-        """Helper function for self.lock(). Loads a locked model into VRAM.
-
-        Returns True when the move is settled (fully resident, or as resident as the VRAM budget
-        allows); False when `max_move_bytes` truncated the pass and another pass is needed.
-        """
-        start_time = stream_started_at if stream_started_at is not None else time.time()
-        if offload_ledger is None:
-            offload_ledger = OffloadLedger()
-
-        # Calculate model_vram_needed, the amount of additional VRAM that will be used if we fully load the model into
-        # VRAM.
-        model_cur_vram_bytes = cache_entry.cached_model.cur_vram_bytes()
-        model_total_bytes = cache_entry.cached_model.total_bytes()
-        model_vram_needed = model_total_bytes - model_cur_vram_bytes
-        buffer_bytes_needed = 0
-        host_scratch = 0
-        if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-            buffer_bytes_needed = cache_entry.cached_model.non_persistent_bytes_to_load()
-            model_vram_needed += buffer_bytes_needed
-            if model_vram_needed > 0:
-                host_scratch = cache_entry.cached_model.transfer_scratch_bytes
-
-        vram_available = self.memory_manager._get_vram_available(working_mem_bytes)
-        self._logger.debug(
-            f"Before unloading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
-        )
-
-        # Make room for the model in VRAM.
-        # 1. If the model can fit entirely in VRAM, then make enough room for it to be loaded fully.
-        # 2. If the model can't fit fully into VRAM, then unload all other models and load as much of the model as
-        #    possible.
-        # Only the first pass of a paced lock trims the pool first: later passes would repeat a trim that found
-        # nothing. The ledger carries what earlier passes left pending (see `_offload_unlocked_models`).
-        vram_bytes_freed = self.memory_manager._offload_unlocked_models(
-            model_vram_needed,
-            working_mem_bytes,
-            pretrim=stream_started_at is None,
-            ledger=offload_ledger,
-            all_or_nothing=isinstance(cache_entry.cached_model, CachedModelOnlyFullLoad),
-            host_scratch=host_scratch,
-        )
-        self._logger.debug(f"Unloaded models (if necessary): vram_bytes_freed={(vram_bytes_freed / MB):.2f}MB")
-
-        # Check the updated vram_available after offloading.
-        vram_available = self.memory_manager._weight_move_room(working_mem_bytes, host_scratch)
-        self._logger.debug(
-            f"After unloading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
-        )
-
-        # A model that will run partially loaded with async weight streaming holds copies in flight on top of its
-        # resident weights and the working memory. Plan for them by loading that much less of it; a model that fits
-        # streams nothing and needs no reserve. Other models are already offloaded at this point (it did not fit).
-        integrated_cuda = memory_manager.device_is_integrated_cuda(cache_entry.cached_model.compute_device)
-        move_slack = 0 if integrated_cuda else MB
-        streaming_reserve = 0
-        if (
-            not integrated_cuda
-            and model_vram_needed > vram_available + move_slack
-            and isinstance(cache_entry.cached_model, CachedModelWithPartialLoad)
-        ):
-            streaming_reserve = cache_entry.cached_model.weight_streaming_reserve_bytes()
-            vram_available -= streaming_reserve
-
-        # On integrated CUDA, moving a no-shadow model to the host consumes the same shared pool and cannot
-        # create admission room. Leave it resident; the partial-load minimum check below will refuse only when
-        # required weights truly cannot fit.
-        # A full-load resident with a shadow is already usable; unloading it before a short reload would strand it.
-        can_unload_own_model = not (
-            integrated_cuda
-            and (
-                cache_entry.cached_model.get_cpu_state_dict() is None
-                or (isinstance(cache_entry.cached_model, CachedModelOnlyFullLoad) and model_cur_vram_bytes > 0)
-            )
-        )
-        if vram_available < 0 and can_unload_own_model:
-            # There is insufficient VRAM available. As a last resort, try to unload the model being locked from VRAM,
-            # as it may still be loaded from a previous use.
-            vram_bytes_freed_from_own_model = self.memory_manager._move_model_to_ram(cache_entry, -vram_available)
-            if vram_bytes_freed_from_own_model and isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-                host_scratch = cache_entry.cached_model.transfer_scratch_bytes
-            vram_available = self.memory_manager._weight_move_room(working_mem_bytes, host_scratch) - streaming_reserve
-            self._logger.debug(
-                f"Unloaded {vram_bytes_freed_from_own_model / MB:.2f}MB from the model being locked ({cache_entry.key})."
-            )
-
-        working_mem_reserve = self.memory_manager._working_mem_reserve(working_mem_bytes)
-        # A below-reserve budget can still leave pool headroom; reject only at zero physical capacity, where the next
-        # activation allocation can OOM-kill Linux.
-        if (
-            integrated_cuda
-            and hasattr(cache_entry.cached_model.model, "to")
-            and working_mem_reserve > 0
-            and vram_available < 0
-            and self.memory_manager._get_physical_vram_available(working_mem_bytes) + working_mem_reserve <= 0
-        ):
-            detail, advice = self.memory_manager._shared_memory_diagnostic(working_mem_bytes, streaming_reserve)
-            raise torch.OutOfMemoryError(
-                f"Cannot run model '{cache_entry.key}' on {cache_entry.cached_model.compute_device}: no physical "
-                f"shared memory remains for the working-memory reservation. {detail}. {advice}"
-            )
-
-        if integrated_cuda and isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-            # Even a wholly streamed forward needs one blocking copy buffer. A device cache cap can
-            # prevent residency without limiting that CPU allocation.
-            if (
-                host_scratch
-                and vram_available < 0
-                and (
-                    self.memory_manager._max_vram_cache_size_gb is None
-                    or self.memory_manager._integrated_cuda_budget_limits(
-                        working_mem_bytes, False, host_scratch=host_scratch
-                    )[0]
-                    < 0
-                )
-            ):
-                detail, advice = self.memory_manager._shared_memory_diagnostic(working_mem_bytes, streaming_reserve)
-                raise torch.OutOfMemoryError(
-                    f"Cannot run model '{cache_entry.key}' on {cache_entry.cached_model.compute_device}: "
-                    f"blocking weight copies need {host_scratch / MB:.2f}MB of host scratch. {detail}. {advice}"
-                )
-            required_bytes = cache_entry.cached_model.required_weight_bytes_to_load() + buffer_bytes_needed
-            if required_bytes > max(vram_available, 0):
-                detail, advice = self.memory_manager._shared_memory_diagnostic(working_mem_bytes, host_scratch)
-                raise torch.OutOfMemoryError(
-                    f"Cannot load the minimum required weights for model '{cache_entry.key}' onto "
-                    f"{cache_entry.cached_model.compute_device}: they need {required_bytes / MB:.2f}MB but only "
-                    f"{max(vram_available, 0) / MB:.2f}MB is usable: {detail}. The device shares memory with the "
-                    f"CPU, so proceeding would exhaust system memory. {advice}"
-                )
-            # Copies in flight are optional. Plan only from what the shared pool leaves after the
-            # mandatory move and blocking scratch, including when the entire model can stay on CPU.
-            if model_total_bytes - cache_entry.cached_model.cur_vram_bytes() + buffer_bytes_needed > vram_available:
-                streaming_reserve = cache_entry.cached_model.weight_streaming_reserve_bytes(
-                    vram_available - required_bytes
-                )
-                vram_available -= streaming_reserve
-
-        if (
-            vram_available < 0
-            and stream_started_at is None
-            and model_total_bytes - cache_entry.cached_model.cur_vram_bytes() + buffer_bytes_needed > 0
-        ):
-            # The budget is still short after offloading everything offloadable: the model will run
-            # with its minimum weight set streamed from RAM. Name what is occupying the device —
-            # in particular anything still LOCKED, which the offload pass cannot touch — so a
-            # too-small budget is diagnosable from the default log. First pass only (paced
-            # continuations would repeat it).
-            resident = [
-                f"{entry.key}={entry.cached_model.cur_vram_bytes() / MB:.0f}MB"
-                + (" [locked]" if entry.is_locked else "")
-                for entry in self._cached_models.values()
-                if entry.cached_model.cur_vram_bytes() > 0 and entry.key != cache_entry.key
-            ]
-            # The reservation _get_vram_available actually applied: callers passing None (the
-            # majority) get the configured default, and smaller values are clamped up to it —
-            # printing the raw argument would report 0MB for the very number being diagnosed.
-            effective_working_mem = self.memory_manager._working_mem_reserve(working_mem_bytes) + streaming_reserve
-            self._logger.warning(
-                f"VRAM budget for '{cache_entry.key}' is short by {-vram_available / MB:.0f}MB even after "
-                f"offloading (working memory reservation: {effective_working_mem / MB:.0f}MB); the model will "
-                f"run with minimum weights resident. Other models still in VRAM: {', '.join(resident) or 'none'}."
-            )
-
-        # Move as much of the model as possible into VRAM.
-        # For testing, only allow 10% of the model to be loaded into VRAM.
-        # vram_available = int(model_vram_needed * 0.1)
-        # We add 1 MB to the available VRAM to account for small errors in memory tracking (e.g. off-by-one). A fully
-        # loaded model is much faster than a 95% loaded model.
-        move_budget = max(vram_available, 0) if integrated_cuda else vram_available + move_slack
-        if integrated_cuda and isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-            # A move can release CPU storage. Only the next sample can fund more weights from that release.
-            model_bytes_loaded, truncated = self._move_model_to_vram_funded(
-                cache_entry,
-                move_budget,
-                max_move_bytes,
-                streaming_reserve,
-                working_mem_bytes=working_mem_bytes,
-                host_scratch=host_scratch,
-                buffer_bytes_needed=buffer_bytes_needed,
-            )
-        else:
-            model_bytes_loaded, truncated = self._move_model_to_vram(
-                cache_entry, move_budget, max_move_bytes, working_mem_bytes=working_mem_bytes
-            )
-        if self._cached_models.get(cache_entry.key) is not cache_entry:
-            # A record dropped earlier (see `lock`): no later drop reports the weights this put on the device.
-            probe.dropped(self, cache_entry)
-
-        if truncated:
-            # A paced pass that stopped at max_move_bytes with more weights still to move. Keep the
-            # per-pass logging at DEBUG — the settled pass below emits the one INFO summary line.
-            self._logger.debug(
-                f"Paced VRAM move for {cache_entry.key}: moved {model_bytes_loaded / MB:.2f}MB this pass, "
-                f"{(cache_entry.cached_model.total_bytes() - cache_entry.cached_model.cur_vram_bytes()) / MB:.2f}MB "
-                "still to move."
-            )
-            return False
-
-        model_cur_vram_bytes = cache_entry.cached_model.cur_vram_bytes()
-        if model_cur_vram_bytes == model_total_bytes:
-            host_scratch = 0
-        vram_available = self.memory_manager._weight_move_room(working_mem_bytes, host_scratch) - streaming_reserve
-        loaded_percent = model_cur_vram_bytes / model_total_bytes if model_total_bytes > 0 else 0
-        # Use the model's actual compute_device for logging, not the cache's default
-        model_device = cache_entry.cached_model.compute_device
-        if model_device.type in ("cuda", "xpu") and model_device.index is not None:
-            device_label = f"{model_device.type} device #{model_device.index}"
-        else:
-            device_label = f"{model_device.type} device"
-        # A lock that found the model already fully resident and moved nothing is a no-op: it
-        # reports exactly the state the load that first put it there already reported. Callers
-        # that re-lock in a tight loop (e.g. the image index worker, which loads the model once
-        # per batch of images) would otherwise emit one of these lines per iteration and bury the
-        # log. Genuine loads - anything that moved bytes, or that left the model short of fully
-        # resident - stay at INFO.
-        is_no_op_relock = model_vram_needed <= 0 and model_bytes_loaded == 0
-        log_loaded = self._logger.debug if is_no_op_relock else self._logger.info
-        log_loaded(
-            f"Loaded model '{cache_entry.key}' ({cache_entry.cached_model.model.__class__.__name__}) onto "
-            f"{device_label} in {(time.time() - start_time):.2f}s. "
-            f"Total model size: {model_total_bytes / MB:.2f}MB, "
-            f"VRAM: {model_cur_vram_bytes / MB:.2f}MB ({loaded_percent:.1%})"
-        )
-        self._logger.debug(
-            f"Loaded model onto execution device: model_bytes_loaded={(model_bytes_loaded / MB):.2f}MB, "
-        )
-        self._logger.debug(
-            f"After loading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
-        )
-        self.memory_manager._release_allocator_blocks_for_reserve(
-            self.memory_manager._working_mem_reserve(working_mem_bytes) + streaming_reserve + host_scratch
-            if streaming_reserve or host_scratch
-            else working_mem_bytes,
-            offload_ledger,
-        )
-        return True
-
-    def _move_model_to_vram(
-        self,
-        cache_entry: CacheRecord,
-        vram_available: int,
-        max_move_bytes: Optional[int] = None,
-        *,
-        working_mem_bytes: Optional[int] = None,
-    ) -> tuple[int, bool]:
-        """Move up to `vram_available` bytes of the model into VRAM (at most `max_move_bytes` of it
-        in this call, when set). Returns (bytes_moved, truncated); truncated is only ever True for
-        partial-load models — full-load models move in one indivisible pass. `working_mem_bytes` is
-        the in-flight lock's request, carried only so a shared-memory refusal can price the
-        holdback it actually applied (None: the configured default)."""
-        if isinstance(cache_entry.cached_model, CachedModelOnlyFullLoad):
-            # Partial load is not supported, so the only choice is to try and fit it all into VRAM.
-            #
-            # On an integrated GPU that gamble is not survivable: "VRAM" is system RAM, so
-            # overshooting means the kernel OOM-killer delivers SIGKILL and the process dies with
-            # no exception to catch and nothing useful in the log. vram_available there is read
-            # from actual free system memory, so it is worth trusting -- refuse up front and
-            # leave the caller an error it can act on. Devices with their own VRAM keep the
-            # try-anyway behaviour, where the failure is a catchable allocator error.
-            #
-            # MPS shares memory the same way and would benefit from the same guard, but macOS
-            # degrades differently (compressed memory, a large default swap) and changing Mac
-            # behaviour is out of scope here.
-            #
-            # The comparison must be against the bytes still to be moved, not the model's
-            # total: a resident model's weights already occupy the same DRAM that vram_available
-            # is read from, so its total can exceed "available" precisely because it is loaded.
-            # full_load_to_vram() is a no-op for a resident model; comparing the total would
-            # refuse every re-lock.
-            #
-            # The refusal is raised outside the `try` below: nothing has moved, so the model is not
-            # in a bad state and its cache entry stays for a later retry. It is a plain
-            # torch.OutOfMemoryError because the queue reports the exception's class name as the
-            # item's error type, and the legacy UI keys its out-of-memory help on that name.
-            model_bytes_needed = cache_entry.cached_model.total_bytes() - cache_entry.cached_model.cur_vram_bytes()
-            device = cache_entry.cached_model.compute_device
-            if (
-                hasattr(cache_entry.cached_model.model, "to")
-                and (_is_integrated_xpu(device) or memory_manager.device_is_integrated_cuda(device))
-                and model_bytes_needed > max(vram_available, 0)
-            ):
-                detail, advice = self.memory_manager._shared_memory_diagnostic(working_mem_bytes)
-                raise torch.OutOfMemoryError(
-                    f"Cannot load model '{cache_entry.key}' onto {device}: it needs "
-                    f"{model_bytes_needed / MB:.2f}MB but only {max(vram_available, 0) / MB:.2f}MB is usable: "
-                    f"{detail}. {device} shares memory with the CPU, and models are loaded onto it in full, "
-                    f"so proceeding would exhaust system memory. {advice}"
-                )
-        try:
-            if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-                return cache_entry.cached_model.partial_load_to_vram_chunk(vram_available, max_bytes=max_move_bytes)
-            elif isinstance(cache_entry.cached_model, CachedModelOnlyFullLoad):  # type: ignore
-                return cache_entry.cached_model.full_load_to_vram(), False
-            else:
-                raise ValueError(f"Unsupported cached model type: {type(cache_entry.cached_model)}")
-        except Exception as e:
-            if isinstance(e, torch.OutOfMemoryError):
-                self._logger.warning("Insufficient GPU memory to load model. Aborting")
-            # If an exception occurs, the model could be left in a bad state, so we delete it from the cache entirely.
-            self._delete_cache_entry(cache_entry)
-            raise
-
-    def _move_model_to_vram_funded(
-        self,
-        cache_entry: CacheRecord,
-        initial_budget: int,
-        max_move_bytes: Optional[int],
-        streaming_reserve: int,
-        *,
-        working_mem_bytes: Optional[int] = None,
-        host_scratch: int = 0,
-        buffer_bytes_needed: int = 0,
-    ) -> tuple[int, bool]:
-        """Move an integrated-CUDA partial-load model in funded passes, re-sampling the pool after each.
-
-        A move may return CPU pages, but allocator retention, file mappings and CPU shadows can leave
-        the pool unchanged or reduce it. A fresh sample funds the next pass whenever room remains, without
-        assuming any storage class or final residency. ``max_move_bytes`` bounds this call's total moves;
-        a pass that reaches it with weights still to move reports truncated so the caller continues.
-        """
-        weight_bytes = 0
-        pass_cap = max_move_bytes
-        budget = initial_budget
-        # The first pass always runs, even at a zero budget: a settled lock reports its state (and the
-        # autocast wrappers / buffers settle) whether or not a byte moves. Later passes re-sample.
-        while True:
-            moved, truncated = self._move_model_to_vram(
-                cache_entry, budget, pass_cap, working_mem_bytes=working_mem_bytes
-            )
-            weight_bytes += moved
-            # The first chunk always moves the outstanding buffers. Its return count includes only
-            # resident state-dict weights, but buffers also make progress and consume the pacing cap.
-            transferred = moved + buffer_bytes_needed
-            buffer_bytes_needed = 0
-            if truncated or not transferred:
-                break
-            if cache_entry.cached_model.cur_vram_bytes() >= cache_entry.cached_model.total_bytes():
-                break
-            if pass_cap is not None:
-                pass_cap -= transferred
-                if pass_cap <= 0:
-                    return weight_bytes, True
-            budget = max(self.memory_manager._weight_move_room(working_mem_bytes, host_scratch) - streaming_reserve, 0)
-            if budget <= 0:
-                break
-        return weight_bytes, truncated
-
     @cuda_device_synchronized
     def unload_model_from_vram(
         self,
@@ -2602,64 +2219,18 @@ class ModelCache:
 
     @synchronized
     def working_mem_for_residency(self, cache_entry: CacheRecord, max_resident_bytes: int) -> int:
-        """Working-memory request that leaves room to bring this model up to its resident weight target."""
-        if cache_entry.cached_model.compute_device.type == "cpu":
-            return 0
-        additional_weights = max(0, max_resident_bytes - cache_entry.cached_model.cur_vram_bytes())
-        # The lock will subtract the requested working memory in place of its default reserve.
-        capacity = self.memory_manager._get_vram_available(None) + self.memory_manager._working_mem_reserve(None)
-        return max(0, capacity - additional_weights)
+        """Legacy working-memory request that leaves space for the given resident weight target."""
+        return self.memory_manager.working_mem_for_residency(cache_entry, max_resident_bytes)
 
     @synchronized
     def hold_model_residency(self, cache_entry: CacheRecord, max_resident_bytes: int) -> int:
-        """Trim a locked model that keeps running to at most ``max_resident_bytes`` of resident weights, counting what
-        it streams in: returns the bytes moved to RAM.
-
-        A model that streams from RAM (`async_weight_streaming`) holds up to `weight_streaming_reserve_bytes()` of
-        copies in flight on top of its resident weights, which the caller's limit has to leave room for, whether the
-        lock settled above the limit or already under it by the reserve its own load planned. The reserve is asked for
-        here, which also plans the streaming that follows (a lock that planned none registers nothing new). A model
-        that stays fully resident streams nothing.
-        """
-        cached_model = cache_entry.cached_model
-        resident = cached_model.cur_vram_bytes()
-        if isinstance(cached_model, CachedModelWithPartialLoad) and max_resident_bytes < cached_model.total_bytes():
-            if memory_manager.device_is_integrated_cuda(cached_model.compute_device):
-                # An in-lock trim can introduce streaming. Only current headroom can fund it, since
-                # the trim itself may release no pages. The pin reserve already includes reserve_vram_gb.
-                working_mem = cached_model.pin_reserve_bytes - int(self.memory_manager._reserve_vram_gb * GB)
-                room = self.memory_manager._weight_move_room(working_mem, cached_model.transfer_scratch_bytes)
-                resident += cached_model.weight_streaming_reserve_bytes(min(room, max_resident_bytes))
-            else:
-                resident += cached_model.weight_streaming_reserve_bytes()
-        excess = resident - max_resident_bytes
-        if excess <= 0:
-            return 0
-        freed = self.memory_manager._move_model_to_ram(cache_entry, excess, keep_required_weights_in_vram=True)
-        if (
-            freed < excess
-            and isinstance(cached_model, CachedModelWithPartialLoad)
-            and memory_manager.device_is_integrated_cuda(cached_model.compute_device)
-        ):
-            # Required weights (including tied names) stayed resident. The remaining allowance
-            # cannot cover the planned copies, even though the plan alone fitted the target.
-            cached_model.weight_streaming_reserve_bytes(0)
-        return freed
+        """Trim a locked model to the requested residency, including streaming copies."""
+        return self.memory_manager.hold_model_residency(cache_entry, max_resident_bytes)
 
     def _capture_memory_snapshot(self) -> Optional[MemorySnapshot]:
         if self._log_memory_usage:
             return MemorySnapshot.capture()
         return None
-
-    def _get_vram_state_str(self, model_cur_vram_bytes: int, model_total_bytes: int, vram_available: int) -> str:
-        """Helper function for preparing a VRAM state log string."""
-        model_cur_vram_bytes_percent = model_cur_vram_bytes / model_total_bytes if model_total_bytes > 0 else 0
-        return (
-            f"model_total={model_total_bytes / MB:.0f} MB, "
-            + f"model_vram={model_cur_vram_bytes / MB:.0f} MB ({model_cur_vram_bytes_percent:.1%} %), "
-            # + f"vram_total={int(self._max_vram_cache_size * GB)/MB:.0f} MB, "
-            + f"vram_available={(vram_available / MB):.0f} MB, "
-        )
 
     def _log_cache_state(self, title: str = "Model cache state:", include_entry_details: bool = True):
         if self._logger.getEffectiveLevel() > logging.DEBUG:

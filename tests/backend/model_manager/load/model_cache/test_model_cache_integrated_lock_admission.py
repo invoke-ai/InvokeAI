@@ -104,7 +104,7 @@ def test_integrated_cuda_lock_of_a_no_ram_copy_entry_never_oversells_the_shared_
                 cached._cur_vram_bytes = (cached._cur_vram_bytes or 0) + landed
                 return landed, False
 
-            cache._move_model_to_vram = MagicMock(side_effect=mapped_move)  # type: ignore[method-assign]
+            cache.memory_manager._move_model_to_vram = MagicMock(side_effect=mapped_move)  # type: ignore[method-assign]
             cache.memory_manager._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
             assert cache.lock(entry, None)
@@ -150,7 +150,7 @@ def test_integrated_cuda_lock_asks_for_the_full_move_and_evicts_an_idle_neighbou
             monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: host)
             monkeypatch.setattr(devices, "_windows_commit_available", lambda: 8 * MB)
             monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
-            cache._move_model_to_vram = MagicMock(return_value=(0, False))  # type: ignore[method-assign]
+            cache.memory_manager._move_model_to_vram = MagicMock(return_value=(0, False))  # type: ignore[method-assign]
             cache.memory_manager._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
             entry = cache._cached_models["m"]
@@ -184,7 +184,7 @@ def test_integrated_cuda_lock_refuses_when_required_weights_exceed_the_free_pool
             assert free < total
             cache.memory_manager._get_vram_available = MagicMock(return_value=free)  # type: ignore[method-assign]
             move = MagicMock(return_value=(0, False))
-            cache._move_model_to_vram = move  # type: ignore[method-assign]
+            cache.memory_manager._move_model_to_vram = move  # type: ignore[method-assign]
 
             with pytest.raises(torch.OutOfMemoryError, match="minimum required weights"):
                 cache.lock(entry, None)

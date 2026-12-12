@@ -575,7 +575,7 @@ class TorchDevice:
 
         `force` runs it regardless, for callers whose alternative is worse than stalling a busy peer for the rest of
         its current step: a model about to run without the driver-free working memory it needs, which on Windows
-        hangs instead of failing (see `ModelCache._release_allocator_blocks_for_reserve`), and the opt-in
+        hangs instead of failing (see `MemoryManager._release_allocator_blocks_for_reserve`), and the opt-in
         `clear_vram_after_session` release, whose next session would otherwise budget its first load against memory
         the allocator still holds, and (under cudaMallocAsync) the model cache's offload, once per lock or
         `make_room_in_vram` call and only from a thread that runs a session on the cache's device
@@ -613,7 +613,7 @@ class TorchDevice:
         that asked for it (an eviction, an offload, the Empty Cache request, the release after a session) must still
         complete. A context that stays broken fails the next real operation on its own. A `force` call raises the
         error instead, because its caller cannot proceed as if the release ran: a short working-memory reserve on
-        Windows hangs instead of failing (`ModelCache._release_allocator_blocks_for_reserve`), and the working-memory
+        Windows hangs instead of failing (`MemoryManager._release_allocator_blocks_for_reserve`), and the working-memory
         probe would record a measurement window whose baseline still counts the blocks. (The model cache's trim past a
         busy peer after an offload catches it, since the load after it measures the device for itself; its reserve
         release on Windows does not.) A failed forced call leaves a release that was pending before it pending, so
@@ -832,12 +832,10 @@ class TorchDevice:
         """What this process can hold on a GPU `device`, what it holds there included.
 
         On a device with its own memory (`device_has_dedicated_vram`): what the driver has free plus what torch has
-        allocated. On Windows native CUDA integrated GPUs, ``cudaMemGetInfo`` reports the combined dedicated+shared
-        allocation budget, so that budget is used for GPU transfers. Linux integrated CUDA and integrated XPU use
-        system available RAM plus what the backend holds for this process, since their device totals do not describe
-        host headroom. The model cache budgets from it (`ModelCache._get_vram_available`, which adds the caching
-        allocator's reclaimable blocks on a dedicated device), and a working-memory calibration plan sizes its cases
-        from it. Raises ValueError for a device that is not a GPU.
+        allocated. Integrated CUDA uses `integrated_cuda_memory_free` plus torch's allocations. MPS and integrated
+        XPU use available RAM plus what the backend holds for this process. `MemoryManager._get_vram_available` and
+        `MemoryManager.calibration_capacity` query integrated CUDA separately to account for pending page locks.
+        Raises ValueError for a device that is not a GPU.
         """
         if device.type == "cuda":
             if device_is_integrated_cuda(device):

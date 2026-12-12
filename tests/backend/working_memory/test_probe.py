@@ -174,14 +174,13 @@ class FakeCachedModel:
 
 class FakeCache:
     """A model cache on a `FakeDevice`: a lock puts the model's weights there, through a staging buffer of
-    `staging_bytes`, after offloading the models named in `offloads`; `partial` caps a model's residency."""
+    `staging_bytes`, after offloading the models named in `offloads`."""
 
     def __init__(self, device: FakeDevice, staging_bytes: int = 0):
         self.device = device
         self.staging_bytes = staging_bytes
         self.reserved: list[Optional[int]] = []
         self.offloads: dict[str, list[CacheRecord]] = {}
-        self.partial: dict[str, int] = {}
         self.records: dict[str, CacheRecord] = {}
         self.in_use_at_lock: list[int] = []
         """What the device had allocated when each lock began."""
@@ -203,6 +202,8 @@ class FakeCache:
         working_mem_bytes: Optional[int],
         max_move_bytes: Optional[int] = None,
         offload_ledger: Optional[OffloadLedger] = None,
+        *,
+        max_resident_bytes: Optional[int] = None,
     ) -> bool:
         self.reserved.append(working_mem_bytes)
         self.in_use_at_lock.append(self.device.allocated)
@@ -211,7 +212,7 @@ class FakeCache:
             victim.cached_model.resident = 0
         model = record.cached_model
         if model.compute_device.type != "cpu":
-            target = self.partial.get(record.key, model.total)
+            target = model.total if max_resident_bytes is None else min(max_resident_bytes, model.total)
             if model.resident < target:
                 self.device.alloc(self.staging_bytes)
                 self.device.alloc(target - model.resident)
@@ -223,7 +224,7 @@ class FakeCache:
     def lock_in_ram(self, record: CacheRecord) -> None:
         self._locks[record.key] = self._locks.get(record.key, 0) + 1
 
-    def unlock(self, record: CacheRecord) -> None:
+    def unlock(self, record: CacheRecord, *, ram_only: bool = False) -> None:
         self._locks[record.key] -= 1
 
     def locks_held(self) -> int:
@@ -1501,13 +1502,18 @@ def test_a_window_closed_by_an_error_is_invalid_and_the_error_propagates(
 def test_a_partly_resident_model_is_measured_but_not_fit_eligible(device: FakeDevice):
     """Streamed weights are working memory the estimate does not price."""
     cache = FakeCache(device)
-    cache.partial["transformer"] = 3 * GIB
+    estimate = _estimate(4 * GIB)
+    transformer = _model(cache, "transformer", total_bytes=4 * GIB)
 
     with _scope() as scope:
-        with _model(cache, "transformer", total_bytes=4 * GIB).model_on_device(working_memory=_estimate()):
+        with transformer.model_on_device(working_memory=estimate, max_resident_bytes=3 * GIB):
             pass
 
+    assert cache.locks_held() == 0
+    assert cache.reserved == [6 * GIB]
     (window,) = scope.windows
+    assert (window.reservation_bytes, window.reservation_applied_bytes) == (4 * GIB, 6 * GIB)
+    assert window.features == estimate.features and window.terms == estimate.terms
     assert (window.valid, window.fit_eligible, window.reasons) == (True, False, ["partial_residency"])
     assert window.resident_fraction == 0.75
 

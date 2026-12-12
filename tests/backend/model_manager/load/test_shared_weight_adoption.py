@@ -16,7 +16,7 @@ import pytest
 import torch
 
 from invokeai.backend.model_manager.load.load_default import ModelLoader
-from invokeai.backend.model_manager.load.model_cache import model_cache as cache_module
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
@@ -300,7 +300,7 @@ def test_full_reservation_can_evict_source_without_evicting_warm_peer(
     if policy == "integrated_xpu":
         # Exercise the integrated-device RAM-copy override without selecting an accelerator.
         dest_device = dest._ram_cache._execution_device
-        monkeypatch.setattr(cache_module, "_is_integrated_xpu", lambda device: device is dest_device)
+        monkeypatch.setattr(memory_manager, "_is_integrated_xpu", lambda device: device is dest_device)
     warm_key = "warm"
     source._ram_cache.put(warm_key, torch.nn.Linear(8, 8, bias=False))
     warm = source._ram_cache.get(warm_key)

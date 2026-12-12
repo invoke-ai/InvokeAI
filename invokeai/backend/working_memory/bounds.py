@@ -3,8 +3,8 @@
 One rule, read by the data test (`tests/backend/working_memory/test_shipped_coefficients.py`), which holds the shipped
 data to it, and by `scripts/working_memory/build_shipped.py`, which refuses to write data that breaks it:
 
-- Lower bound. The model cache consumes an estimate as ``free >= estimate``, so the estimate must be at least the point.
-  Where only analytic terms decide it (a materialized score matrix), the cache's `device_working_mem_gb` floor counts.
+- Lower bound. The memory manager reserves the estimate, so the estimate must be at least the point.
+  Where only analytic terms decide it (a materialized score matrix), the `device_working_mem_gb` floor counts.
 - Upper bound, for points that hold one (`MeasuredPoint.holds_upper_bound`) of features that cap their line
   (`fit.Line.caps`; a VAE operation on a tile or an image below `fit.SMALLEST_APP_SIDE` does not): where a fitted term
   decides an in-fit point, the estimate is at most `MAX_OVER_RESERVATION` times the point, its listed
@@ -35,8 +35,8 @@ MAX_OVER_RESERVATION: Final = 1.3
 listed in `UPPER_BOUND_EXCEPTIONS` or carries a tighter `max_ratio`."""
 
 WORKING_MEMORY_FLOOR: Final = int(InvokeAIAppConfig.model_fields["device_working_mem_gb"].default * 2**30)
-"""What `ModelCache._working_mem_reserve` floors every reservation at. The field default, not a config instance an
-environment variable could move."""
+"""Default floor used by `MemoryManager._working_mem_reserve`. Use the field default so environment variables
+cannot change the bound."""
 
 UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
     {

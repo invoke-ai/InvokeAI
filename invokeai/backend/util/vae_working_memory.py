@@ -486,9 +486,9 @@ def _peak_of_two_phases(
 
     Where a max model is weakest is the crossover, where the two terms are near-equal and whatever overlap exists is
     no longer hidden. There is exactly one measured point like that: a 768px encode with cuDNN's linear coefficient and
-    a materializing kernel measures 1.80GB against a 1.35GB max. It is not reachable as a shortfall, because the cache
-    floors every reservation at `device_working_mem_gb` (3GB by default, see `ModelCache._get_vram_available`) and the
-    whole crossover region sits under that floor. On the builds that really do materialize -- gfx1100 and gfx1201 --
+    a materializing kernel measures 1.80GB against a 1.35GB max. `MemoryManager._working_mem_reserve` floors each
+    reservation at `device_working_mem_gb` (3 GiB by default), which covers the whole crossover region with the default
+    setting. On the builds that really do materialize -- gfx1100 and gfx1201 --
     the MIOpen coefficient keeps the linear term above the score term across the measured range, so the crossover does
     not arise there at all.
 

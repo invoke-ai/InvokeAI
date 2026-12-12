@@ -331,9 +331,11 @@ def test_a_paced_lock_failing_after_the_holders_unlock_returns_the_cast(make_cac
     cache.lock_in_ram(record)
     model.to(dtype=torch.float32)
     # The stream's first pass stops at its cap, the next one fails.
-    monkeypatch.setattr(cache, "_load_locked_model", MagicMock(side_effect=[False, RuntimeError("stream failed")]))
+    monkeypatch.setattr(
+        cache.memory_manager, "load_locked_model", MagicMock(side_effect=[False, RuntimeError("stream failed")])
+    )
     assert cache.lock(record, None, max_move_bytes=1) is False
-    cache.unlock(record)
+    cache.unlock(record, ram_only=True)
     assert {t.dtype for t in model.state_dict().values()} == {torch.float32}
 
     with pytest.raises(RuntimeError, match="stream failed"):

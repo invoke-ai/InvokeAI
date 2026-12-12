@@ -14,7 +14,9 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+import invokeai.backend.model_manager.load.load_base as load_base_module
 import invokeai.backend.model_manager.load.model_cache.model_cache as model_cache_module
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
@@ -238,6 +240,7 @@ def test_multi_pass_paced_enter_releases_first_use_claim_exactly_once():
     settled_by_pass = iter([False, False, True])
 
     def pass_runs_with_claim_held(*args, **kwargs):
+        assert "max_resident_bytes" not in kwargs
         releases_seen_by_pass.append(claim.release.call_count)
         return next(settled_by_pass, True)
 
@@ -274,6 +277,46 @@ def test_paced_stream_failure_does_not_release_first_use_claim_synchronously():
     cache.unlock.assert_not_called()
 
 
+def test_cancellation_between_paced_passes_releases_the_pin_and_allows_retry(monkeypatch: pytest.MonkeyPatch):
+    """Interrupt readmission after the cache has returned a still-pinned, partly loaded model."""
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda device: device.type == "meta")
+    monkeypatch.setattr(load_base_module, "VRAM_MOVE_PASS_BYTES", 1024)
+    cache = ModelCache(
+        execution_device="cpu",
+        execution_device_working_mem_gb=0,
+        max_vram_cache_size_gb=1,
+        enable_partial_loading=True,
+        keep_ram_copy_of_weights=True,
+        shared_cpu_weights=None,
+    )
+    try:
+        model = torch.nn.Sequential(*(torch.nn.Linear(16, 16, bias=False, dtype=torch.float32) for _ in range(4)))
+        cache.put("m", model, execution_device=torch.device("meta"))
+        record, claim = cache.get_with_first_use_claim("m")
+        loaded = LoadedModelWithoutConfig(record, cache, claim)
+        monkeypatch.setattr(cache.memory_manager, "_get_vram_in_use", lambda: loaded.resident_weight_bytes)
+        read_lock = MODEL_LOAD_LOCK.read_lock
+
+        def interrupt_next_pass():
+            if record.is_locked:
+                raise CanceledException()
+            return read_lock()
+
+        with monkeypatch.context() as interruption:
+            interruption.setattr(MODEL_LOAD_LOCK, "read_lock", interrupt_next_pass)
+            with pytest.raises(CanceledException), loaded.model_on_device():
+                pytest.fail("the first pass should have been interrupted")
+
+        assert loaded.resident_weight_bytes == 1024
+        assert cache.locks_held() == 0
+        assert record.in_first_use_window
+        with loaded.model_on_device():
+            assert loaded.resident_weight_bytes == 4096
+        assert not record.is_locked and not record.in_first_use_window
+    finally:
+        cache.shutdown()
+
+
 def _multi_pass_stream(device: torch.device) -> tuple[LoadedModelWithoutConfig, MagicMock, MagicMock]:
     cache = MagicMock()
     cache.release_first_use_grace = None
@@ -283,6 +326,17 @@ def _multi_pass_stream(device: torch.device) -> tuple[LoadedModelWithoutConfig, 
     cache.lock.return_value = False
     cache.continue_lock.side_effect = [False, True]
     return loaded, cache, claim
+
+
+def test_paced_lock_keeps_the_residency_target_separate_from_working_memory_on_every_pass():
+    loaded, cache, claim = _multi_pass_stream(torch.device("meta"))
+
+    with loaded.model_on_device(1024, max_resident_bytes=0):
+        claim.release.assert_called_once()
+
+    passes = cache.lock.call_args_list + cache.continue_lock.call_args_list
+    assert [(args[1], kwargs["max_resident_bytes"]) for args, kwargs in passes] == [(1024, 0)] * 3
+    cache.unlock.assert_called_once()
 
 
 def test_integrated_cuda_paced_streams_serialize_across_passes(monkeypatch: pytest.MonkeyPatch):

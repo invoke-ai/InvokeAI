@@ -23,7 +23,6 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
     CustomModuleMixin,
 )
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
-from invokeai.backend.util.devices import device_is_integrated_cuda
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.weight_transfer import synchronous_transfer_reserve_bytes
 
@@ -512,12 +511,17 @@ class CachedModelWithPartialLoad:
             # when it releases it.
             registry.drain_deferred()
 
+    @property
+    def active_streaming_reserve_bytes(self) -> int:
+        """Copies in flight planned for the current holder, without revising its plan."""
+        return self._streaming_reserve or 0
+
     def weight_streaming_reserve_bytes(self, available_bytes: int | None = None) -> int:
         """VRAM a lock that leaves streamed weights in RAM needs beyond the model's resident weights and the working
         memory: the copies in flight, at most `weight_streaming.STREAM_BUDGET_BYTES`. The layer being computed needs
         no reserve, the synchronous path holds it as well.
 
-        Overlapping locks share this wrapper's latest plan. On integrated CUDA, a zero reserve switches
+        Overlapping locks share this wrapper's latest plan. A zero reserve switches
         them to blocking copies even for previously registered weights. A trim that moves no weights can
         withdraw the plan but never starts a new stream.
         """
@@ -547,7 +551,7 @@ class CachedModelWithPartialLoad:
         Only with a RAM copy: its tensors are the ones the parameters point to while offloaded, and they stay put
         across loads and unloads. Without one, offloaded weights are fresh allocations on every unload.
 
-        A trim that moved nothing can still withdraw an integrated lock's streaming plan. In that case
+        A trim that moved nothing can still withdraw a lock's streaming plan. In that case
         `withdraw_only` clears existing demand without starting any new copies or registrations.
         """
         with self._pin_lock:
@@ -574,7 +578,7 @@ class CachedModelWithPartialLoad:
                 self._pins_stale = True
             return
         holder = self._pin_holder
-        if self._streaming_reserve == 0 and device_is_integrated_cuda(self._compute_device):
+        if self._streaming_reserve == 0:
             # Even an existing registration would start copies in flight with no room set aside for them.
             if holder is not None:
                 registry.update(holder, (), register_new=False)
