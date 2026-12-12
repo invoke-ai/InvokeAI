@@ -6777,7 +6777,7 @@ class _StallMidBodyAdapter(BaseAdapter):
 def test_download_and_cache_model_ignores_a_partial_left_by_an_earlier_run(
     mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
 ) -> None:
-    """A `.downloading` file in the cache, as a stopped process leaves it, is not a download that can be returned."""
+    """A `.downloading` file in the cache, as an older version leaves it, is neither returned nor touched."""
     data = embedding_file.read_bytes()
     url = _ti_url("main") + "?download=true"
     mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
@@ -6787,31 +6787,68 @@ def test_download_and_cache_model_ignores_a_partial_left_by_an_earlier_run(
 
     path = mm2_installer.download_and_cache_model(url)
 
-    assert path.name == _TI_FILE
+    assert path == cache_dir / _TI_FILE
     assert path.read_bytes() == data
-    assert [p.name for p in cache_dir.iterdir()] == [_TI_FILE]
+    assert sorted(p.name for p in cache_dir.iterdir()) == [_TI_FILE, f"{_TI_FILE}.downloading"]
+    assert (cache_dir / f"{_TI_FILE}.downloading").read_bytes() == b"\x00\x01"
 
 
-def test_download_and_cache_model_ignores_a_partial_file_in_a_repo_directory_left_by_an_earlier_run(
-    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path
-) -> None:
-    """A repo directory holding a `.downloading` file is not a finished download; the repo is downloaded again."""
-    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
-    # The layout an interrupted repo download leaves: a finished part next to a partial one.
+def _seed_interrupted_repo_download(cache_dir: Path, diffusers_dir: Path) -> Path:
+    """The layout an older version left behind: a finished part next to a partial one."""
     repo_dir = cache_dir / "sdxl-turbo"
     (repo_dir / "vae").mkdir(parents=True)
     (repo_dir / "model_index.json").write_bytes((diffusers_dir / "model_index.json").read_bytes())
     (repo_dir / "vae" / "diffusion_pytorch_model.fp16.safetensors.downloading").write_bytes(b"partial")
+    return repo_dir
+
+
+def _assert_complete_repo(path: Path, cache_dir: Path, diffusers_dir: Path) -> None:
+    assert [p.name for p in (path / "vae").iterdir() if p.name.endswith(".safetensors")]
+    assert (path / "model_index.json").read_bytes() == (diffusers_dir / "model_index.json").read_bytes()
+    assert not [p for p in cache_dir.rglob("*") if p.name.endswith(".downloading") or ".staging-" in str(p)]
+
+
+def test_download_and_cache_model_retries_a_repo_after_its_metadata_was_unavailable(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path
+) -> None:
+    """A failed metadata fetch must not leave a directory the next call returns as a finished download."""
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    api = "https://huggingface.co/api/models/stabilityai/sdxl-turbo"
+    online = mm2_session.get_adapter(api)
+    mm2_session.mount(api, _RaisingAdapter(RequestsConnectionError("offline")))
+
+    with pytest.raises(ModelMetadataUnavailableError):
+        mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+    assert mm2_installer._completed_cache_entry(cache_dir) is None
+    assert not [p for p in cache_dir.iterdir() if p.name.startswith(".staging-")]
+
+    mm2_session.mount(api, online)
+    path = mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+
+    assert path == repo_dir
+    _assert_complete_repo(path, cache_dir, diffusers_dir)
+
+
+def test_download_and_cache_model_never_reuses_files_of_an_earlier_attempt(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path
+) -> None:
+    """A stale file of the same size as the current one must not survive from an interrupted attempt."""
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    remote = (diffusers_dir / "model_index.json").read_bytes()
+    stale = bytes([remote[0] ^ 1]) + remote[1:]
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
+    (repo_dir / "model_index.json").write_bytes(stale)
+    leftover = cache_dir / ".staging-deadbeef" / "sdxl-turbo"
+    leftover.mkdir(parents=True)
+    (leftover / "model_index.json").write_bytes(stale)
 
     path = mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
 
     assert path == repo_dir
-    assert [p.name for p in (path / "vae").iterdir() if p.name.endswith(".safetensors")]
-    assert (path / "model_index.json").read_bytes() == (diffusers_dir / "model_index.json").read_bytes()
-    assert not [p for p in cache_dir.rglob("*") if p.name.endswith(".downloading")]
-    downloaded = {p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()}
-    assert "model_index.json" in downloaded
-    assert all(p.stat().st_size == (diffusers_dir / name).stat().st_size for name in downloaded for p in [path / name])
+    assert (path / "model_index.json").read_bytes() == remote
+    # Another attempt's staging directory is not ours to touch.
+    assert (leftover / "model_index.json").read_bytes() == stale
 
 
 def test_download_and_cache_model_waits_for_a_download_that_has_written_a_chunk(
@@ -6837,7 +6874,8 @@ def test_download_and_cache_model_waits_for_a_download_that_has_written_a_chunk(
     first.start()
     try:
         assert stalled.first_chunk_sent.wait(timeout=10)
-        assert [p.name for p in cache_dir.iterdir()] == [f"{_TI_FILE}.downloading"]
+        # A download under way lives in a private staging directory, never in the cache directory proper.
+        assert [p.name.split("-")[0] for p in cache_dir.iterdir()] == [".staging"]
 
         second.start()
         second.join(timeout=0.5)  # a hang guard in reverse: with the bug, the partial is returned at once
@@ -6853,6 +6891,112 @@ def test_download_and_cache_model_waits_for_a_download_that_has_written_a_chunk(
     assert results["first"] == results["second"]
     assert results["second"].read_bytes() == data
     assert stalled.gets == 1
+    assert [p.name for p in cache_dir.iterdir()] == [_TI_FILE]
+
+
+def test_download_and_cache_model_reaps_only_day_old_orphans(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """Leftovers nothing has written to for a day are removed; a recent staging directory may be a live download."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    old_staging, fresh_staging = cache_dir / ".staging-old", cache_dir / ".staging-fresh"
+    for staging in (old_staging, fresh_staging):
+        staging.mkdir(parents=True)
+        (staging / "x.downloading").write_bytes(b"x")
+    old_partial = cache_dir / "legacy.bin.downloading"
+    old_partial.write_bytes(b"x")
+    two_days_ago = time.time() - 2 * 24 * 3600
+    for path in (old_staging / "x.downloading", old_staging, old_partial):
+        os.utime(path, (two_days_ago, two_days_ago))
+
+    mm2_installer.download_and_cache_model(url)
+
+    assert sorted(p.name for p in cache_dir.iterdir()) == [".staging-fresh", _TI_FILE]
+
+
+_CACHE_WORKER = """
+import hashlib, sys
+from pathlib import Path
+import requests
+from invokeai.app.services.config import InvokeAIAppConfig
+from invokeai.app.services.download import DownloadQueueService
+from invokeai.app.services.model_install import ModelInstallService
+
+cache_dir, url, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+config = InvokeAIAppConfig(download_cache_dir=cache_dir, allow_private_download_urls=True)
+queue = DownloadQueueService(app_config=config, requests_session=requests.Session(), requests_session_is_trusted=True)
+queue.start()
+try:
+    installer = ModelInstallService(app_config=config, record_store=None, download_queue=queue)
+    path = installer.download_and_cache_model(url)
+    out.write_text(f"{path.name}:{hashlib.sha256(path.read_bytes()).hexdigest()}")
+finally:
+    queue.stop()
+"""
+
+
+def test_download_and_cache_model_in_two_processes_sharing_a_cache_directory(tmp_path: Path) -> None:
+    """Two server processes fetching one asset at once both succeed; neither disturbs the other's partial file."""
+    import hashlib
+    import subprocess
+    import sys
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    payload = os.urandom(64 * 1024)
+    arrived = threading.Barrier(2, timeout=60)
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def do_HEAD(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            # Hold both requests until each process has started its download, then trickle the body, so
+            # the two downloads overlap however long the processes take to start.
+            arrived.wait()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            for start in range(0, len(payload), 16 * 1024):
+                self.wfile.write(payload[start : start + 16 * 1024])
+                self.wfile.flush()
+                time.sleep(0.2)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/asset.bin"
+    cache_dir = tmp_path / "cache"
+    script = tmp_path / "worker.py"
+    script.write_text(_CACHE_WORKER, encoding="utf-8")
+    procs = [
+        subprocess.Popen(
+            [sys.executable, str(script), str(cache_dir), url, str(tmp_path / f"out{i}.txt")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        for i in range(2)
+    ]
+    try:
+        outputs = [proc.communicate(timeout=120)[0] for proc in procs]
+    finally:
+        for proc in procs:
+            proc.kill()
+        server.shutdown()
+        server.server_close()
+
+    assert [proc.returncode for proc in procs] == [0, 0], outputs
+    expected = f"asset.bin:{hashlib.sha256(payload).hexdigest()}"
+    assert [(tmp_path / f"out{i}.txt").read_text() for i in range(2)] == [expected, expected]
+    (entry_dir,) = cache_dir.iterdir()
+    assert [p.name for p in entry_dir.iterdir()] == ["asset.bin"]
 
 
 def test_single_file_hugging_face_install_sends_its_configured_token_to_the_pinned_url(

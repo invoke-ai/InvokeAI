@@ -9,6 +9,7 @@ import re
 import ssl
 import threading
 import time
+import uuid
 from copy import deepcopy
 from pathlib import Path
 from queue import Empty, Queue
@@ -190,6 +191,12 @@ _TRANSIENT_HTTP_STATUSES = frozenset({408, 429})
 
 # The suffix the download queue gives a file until it is complete (see `in_progress_path`).
 _IN_PROGRESS_SUFFIX = in_progress_path(Path("x")).suffix
+# Prefix of the private directories that `download_and_cache_model` downloads into, inside the cache directory.
+_CACHE_STAGING_PREFIX = ".staging-"
+# Orphans in a download cache directory (left by a crashed process) older than this are removed; active writers keep
+# touching their files.
+_CACHE_ORPHAN_MAX_AGE_SECONDS = 24 * 3600
+_PUBLISH_RENAME_RETRIES = 5
 
 
 def _is_certificate_failure(excp: BaseException) -> bool:
@@ -1556,70 +1563,118 @@ class ModelInstallService(ModelInstallServiceBase):
         """Download the model file located at source to the models cache and return its Path."""
         model_path = self._download_cache_path(str(source), self._app_config)
 
-        # We expect the cache directory to contain one and only one downloaded file or directory.
-        # We don't know the file's name in advance, as it is set by the download
-        # content-disposition header.
+        # The cache directory holds one and only one downloaded file or directory, named by the download (the
+        # content-disposition header, or the repo folder), so its name is not known in advance.
         #
-        # Look the entry up only under the lock. A multi-file source (a Hugging Face repo) downloads its parts one
-        # after another, so between parts the directory holds finished files and no `.downloading` entry, and a
-        # lookup outside the lock would take that incomplete directory for a finished download.
+        # Every call downloads into a private staging directory of its own and moves the finished top-level entry
+        # into the cache directory with one rename. So an entry this version writes is always complete: a partial
+        # download or a metadata failure leaves nothing there that a later call could take for a finished model, and
+        # no two writers (threads or server processes) ever share a file. (An older version could leave a repo
+        # directory interrupted between parts; it cannot be told apart from a finished one.) Whoever renames first
+        # wins; a later one finds the completed entry and discards its own download. On POSIX a rename onto an
+        # existing file replaces it silently, which is benign: both hold the same content.
         #
-        # The lock also serializes concurrent downloads of the same source. Parallel multi-GPU sessions can each
-        # request the same remote model (e.g. the LaMa infill model) at once; without it they both download into the
-        # same cache directory and collide on the final rename, which fails on Windows with "WinError 32: the file
-        # is being used by another process". It is keyed by the cache directory, so every spelling of one source
-        # shares it. The other waiters find the completed download below and skip downloading.
+        # Outside its own staging directory a call only sets aside an unfinished entry of an older version that
+        # blocks its target name, and reaps orphans (staging directories and `.downloading` files) that nothing
+        # has written to for a day; an active writer touches its files continuously.
+        #
+        # The per-process lock only avoids downloading the same source twice in one process (parallel multi-GPU
+        # sessions requesting the same model, e.g. the LaMa infill model). It is keyed by the cache directory, so
+        # every spelling of one source shares it.
         with self._download_cache_lock(str(model_path)):
             cached = self._completed_cache_entry(model_path)
             if cached is not None:
                 return cached
+            self._reap_cache_orphans(model_path)
 
-            # Only partial files are left, by a download that stopped before it finished. The download queue would
-            # continue the one it finds with a Range request, but this job has no validator to prove the server's
-            # file is still the one the partial holds, so the continuation could splice two revisions together.
-            # The lock keeps other downloads of this source in this process from writing them.
-            model_path.mkdir(parents=True, exist_ok=True)
-            for partial in list(model_path.rglob("*" + _IN_PROGRESS_SUFFIX)):
-                try:
-                    partial.unlink(missing_ok=True)
-                except OSError as e:
-                    raise InstallDownloadConflictError(
-                        f"Could not delete {partial.name} to restart its download; retry once no other program is "
-                        f"using it: {e}"
-                    ) from e
-
-            model_source = self._guess_source(str(source))
-            remote_files, _ = self._remote_files_from_source(model_source)
-            # Handle multiple subfolders for HFModelSource
-            subfolders = model_source.subfolders if isinstance(model_source, HFModelSource) else []
-            job = self._multifile_download(
-                dest=model_path,
-                remote_files=remote_files,
-                subfolder=model_source.subfolder
-                if isinstance(model_source, HFModelSource) and len(subfolders) <= 1
-                else None,
-                subfolders=subfolders if len(subfolders) > 1 else None,
-            )
-            files_string = "file" if len(remote_files) == 1 else "files"
-            self._logger.info(f"Queuing model download: {source} ({len(remote_files)} {files_string})")
-            self._download_queue.wait_for_job(job)
-            if job.complete:
+            staging = model_path / f"{_CACHE_STAGING_PREFIX}{uuid.uuid4().hex}"
+            try:
+                staging.mkdir(parents=True)
+                model_source = self._guess_source(str(source))
+                remote_files, _ = self._remote_files_from_source(model_source)
+                # Handle multiple subfolders for HFModelSource
+                subfolders = model_source.subfolders if isinstance(model_source, HFModelSource) else []
+                job = self._multifile_download(
+                    dest=staging,
+                    remote_files=remote_files,
+                    subfolder=model_source.subfolder
+                    if isinstance(model_source, HFModelSource) and len(subfolders) <= 1
+                    else None,
+                    subfolders=subfolders if len(subfolders) > 1 else None,
+                )
+                files_string = "file" if len(remote_files) == 1 else "files"
+                self._logger.info(f"Queuing model download: {source} ({len(remote_files)} {files_string})")
+                self._download_queue.wait_for_job(job)
+                if not job.complete:
+                    raise Exception(job.error)
                 assert job.download_path is not None
-                return job.download_path
-            else:
-                raise Exception(job.error)
+                return self._publish_cache_entry(job.download_path, model_path / job.download_path.name, staging)
+            finally:
+                rmtree(staging, ignore_errors=True)
+                if staging.exists():
+                    self._logger.warning(f"Could not remove {staging}; it is removed once it is a day old.")
+
+    def _publish_cache_entry(self, downloaded: Path, target: Path, staging: Path) -> Path:
+        """Move a finished download into the cache directory, or return the entry another process put there first."""
+        for attempt in range(2):
+            for lock_retry in range(_PUBLISH_RENAME_RETRIES):
+                try:
+                    os.rename(downloaded, target)
+                    return target
+                except OSError as e:
+                    # Windows raises FileExistsError or PermissionError for an existing target, POSIX ENOTEMPTY or
+                    # EEXIST for a directory. A finished entry from a concurrent download makes ours redundant.
+                    if target.exists():
+                        break
+                    # Without a target, a PermissionError is a transient lock (e.g. a virus scanner) on Windows.
+                    if lock_retry == _PUBLISH_RENAME_RETRIES - 1 or not isinstance(e, PermissionError):
+                        raise
+                    time.sleep(0.2)
+            cached = self._completed_cache_entry(target.parent)
+            if cached is not None:
+                return cached
+            if attempt == 1:
+                break
+            # An unfinished entry of the same name, left by an older version: set it aside into our staging
+            # directory (removed with it) and publish again. Another process may have moved it already.
+            try:
+                os.rename(target, staging / "stale")
+            except FileNotFoundError:
+                pass
+        raise OSError(f"Could not publish the downloaded model to {target}: an unfinished entry is in the way.")
+
+    @staticmethod
+    def _reap_cache_orphans(model_path: Path) -> None:
+        """Remove staging directories and legacy `.downloading` files nothing has written to for a day."""
+        cutoff = time.time() - _CACHE_ORPHAN_MAX_AGE_SECONDS
+        try:
+            for entry in list(model_path.iterdir()):
+                is_staging = entry.name.startswith(_CACHE_STAGING_PREFIX)
+                if not (is_staging or entry.name.endswith(_IN_PROGRESS_SUFFIX)):
+                    continue
+                newest = max(
+                    (p.stat().st_mtime for p in [entry, *entry.rglob("*")] if p.exists()),
+                    default=0.0,
+                )
+                if newest < cutoff:
+                    if entry.is_dir():
+                        rmtree(entry, ignore_errors=True)
+                    else:
+                        entry.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     @staticmethod
     def _completed_cache_entry(model_path: Path) -> Optional[Path]:
         """The finished download in a cache directory, or None.
 
-        An entry still being written (or left by a download that stopped) is a `.downloading` file, or a directory
-        holding one; neither is a usable model.
+        Staging directories hold downloads under way. Older versions downloaded into the cache directory itself and
+        left `.downloading` files, or directories holding one, when stopped; none of these is a usable model.
         """
         if not model_path.exists():
             return None
         for entry in model_path.iterdir():
-            if entry.name.endswith(_IN_PROGRESS_SUFFIX):
+            if entry.name.startswith(_CACHE_STAGING_PREFIX) or entry.name.endswith(_IN_PROGRESS_SUFFIX):
                 continue
             if entry.is_dir() and any(entry.rglob("*" + _IN_PROGRESS_SUFFIX)):
                 continue
