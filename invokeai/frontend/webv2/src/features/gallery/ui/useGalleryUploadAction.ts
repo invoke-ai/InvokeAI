@@ -266,7 +266,7 @@ export const uploadGalleryFiles = async (
       .filter(Boolean)
       .join(' ');
     notifications.add({
-      kind: 'success',
+      kind: failedCount > 0 ? 'info' : 'success',
       message,
       title: t(
         failedCount > 0 ? 'widgets.gallery.uploadPartialTitle' : 'widgets.gallery.uploadSuccessTitle',

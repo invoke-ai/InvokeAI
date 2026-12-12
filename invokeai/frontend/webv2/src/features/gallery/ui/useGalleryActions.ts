@@ -263,7 +263,7 @@ export const useGalleryActions = ({
           )
             .filter(Boolean)
             .join(' ');
-          recordSuccess(title, message || undefined);
+          notifications.add({ kind: failedCount > 0 ? 'info' : 'success', message: message || undefined, title });
 
           gallery.reconcileDeletedBoardOutcome(outcome);
           refresh();

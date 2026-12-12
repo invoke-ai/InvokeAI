@@ -2,9 +2,8 @@
 import { Icon } from '@chakra-ui/react';
 import { GenerationSectionJumpMenu } from '@features/generation/components';
 import { useModelsSelector } from '@features/models';
-import { normalizeVideoWidgetValues } from '@features/video/core/settings';
 import { getVideoSettingsWithModelDefaults } from '@features/video/core/videoPolicies';
-import { syncVideoWidgetValuesWithModels } from '@features/video/core/widgetValues';
+import { resolveVideoWidgetValues } from '@features/video/core/widgetValues';
 import { IconButton, Tooltip } from '@platform/ui';
 import { RotateCcwIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -21,20 +20,17 @@ export const VideoHeaderActions = ({ instance }: { instance?: { id: string } }) 
   const models = useModelsSelector((snapshot) => snapshot.models);
   // Wait for authoritative catalog data so reset cannot remove a valid accelerator pair.
   const modelsLoaded = useModelsSelector((snapshot) => snapshot.status) === 'loaded';
-  // Match the panel's reconciled model; raw state may still reference an uninstalled model.
-  const normalized = normalizeVideoWidgetValues(rawValues);
-  const values = normalized && modelsLoaded ? syncVideoWidgetValuesWithModels(normalized, models) : normalized;
-  const model = values?.model ?? null;
+  const values = resolveVideoWidgetValues(rawValues, modelsLoaded ? models : undefined);
+  const model = values.model;
   const defaults =
-    modelsLoaded && values && model ? { ...getVideoSettingsWithModelDefaults(values, model, models), model } : null;
+    modelsLoaded && model ? { ...getVideoSettingsWithModelDefaults(values, model, models), model } : null;
   // LoRA order is insertion history, not a model-governed setting; compare as sets.
-  const isAtModelDefaults =
-    values && defaults
-      ? areVideoValuesEqual(
-          { ...values, loras: sortLorasByKey(values.loras) },
-          { ...defaults, loras: sortLorasByKey(defaults.loras) }
-        )
-      : true;
+  const isAtModelDefaults = defaults
+    ? areVideoValuesEqual(
+        { ...values, loras: sortLorasByKey(values.loras) },
+        { ...defaults, loras: sortLorasByKey(defaults.loras) }
+      )
+    : true;
   const label = t('widgets.video.resetAllToModelDefaults');
 
   const resetToModelDefaults = () => {

@@ -1,3 +1,4 @@
+import type { AutoSwitchMode } from '@features/queue/contracts';
 import type { CanvasStagingSlot } from '@workbench/canvasStagingView';
 import type { Project } from '@workbench/projectContracts';
 
@@ -64,8 +65,8 @@ import {
 export type { CanvasLayerBasePatch, CanvasLayerConfigPatch, CanvasProjectMutation } from '@workbench/canvas-engine/api';
 
 /** Auto-switch after the user picks this slot: the one pick rule, shared with Preview. */
-export const pickStagedSlotAutoSwitch = (slot: CanvasStagingSlot) =>
-  pickAutoSwitch(slot.kind === 'placeholder' ? { id: slot.id, kind: 'live' } : { kind: 'result' });
+export const pickStagedSlotAutoSwitch = (slot: CanvasStagingSlot, mode: AutoSwitchMode) =>
+  pickAutoSwitch(mode, slot.kind === 'placeholder' ? { id: slot.id, kind: 'live' } : { kind: 'result' });
 
 /** A deliberate pick (never Tab focus); picking the slot already selected still counts. */
 const pickStagedSlot = (project: Project, imageIndex: number): Project => {
@@ -73,7 +74,9 @@ const pickStagedSlot = (project: Project, imageIndex: number): Project => {
   const selectedImageIndex = clampStagedImageIndex(imageIndex, slots.length);
   const slot = slots[selectedImageIndex];
   const { stagingArea } = project.canvas;
-  const autoSwitchMode = slot ? pickStagedSlotAutoSwitch(slot).mode : stagingArea.autoSwitchMode;
+  const autoSwitchMode = slot
+    ? pickStagedSlotAutoSwitch(slot, stagingArea.autoSwitchMode).mode
+    : stagingArea.autoSwitchMode;
 
   return selectedImageIndex === stagingArea.selectedImageIndex && autoSwitchMode === stagingArea.autoSwitchMode
     ? project

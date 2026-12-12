@@ -11,13 +11,14 @@ import type { InfiniteData, Query, QueryClient, QueryKey } from '@tanstack/react
 
 import { canOnBoard } from '@features/gallery/core/boardAccess';
 import { toGalleryItemKey } from '@features/gallery/core/items';
+import { doesGalleryChangeLeaveListing } from '@features/gallery/core/selection';
 import { pruneImageClusterMembers } from '@features/gallery/core/semanticImageQuery';
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { rollBackUnclaimedEntries } from '@platform/state/compareAndSwapRollback';
-import { hashKey } from '@tanstack/react-query';
+import { hashKey, matchQuery } from '@tanstack/react-query';
 
-import { ALL_READABLE_BOARDS_ID, isDateBoardId } from './backend';
+import { isDateBoardId } from './backend';
 import {
   fetchGalleryItemsRange,
   GALLERY_PAGE_SIZE,
@@ -131,22 +132,11 @@ const mapPageItems = (
   };
 };
 
-const patchRemovesItems = (filter: CanonicalGalleryItemsFilter, patch: GalleryItemCachePatch): boolean => {
-  if (patch.kind === 'delete') {
-    return true;
-  }
-
-  if (patch.kind === 'star') {
-    return filter.starred !== undefined && filter.starred !== patch.starred;
-  }
-
-  return (
-    filter.semantic?.kind !== 'cluster' &&
-    filter.boardId !== ALL_READABLE_BOARDS_ID &&
-    filter.boardId !== patch.boardId &&
-    !isDateBoardId(filter.boardId)
+const patchRemovesItems = (filter: CanonicalGalleryItemsFilter, patch: GalleryItemCachePatch): boolean =>
+  doesGalleryChangeLeaveListing(
+    { boardId: filter.boardId, isCluster: filter.semantic?.kind === 'cluster', starred: filter.starred },
+    patch
   );
-};
 
 const patchItemPage = (
   page: GalleryItemsPage,
@@ -472,6 +462,31 @@ export const canAddToCachedGalleryBoard = (boardId: string, client: QueryClient 
     isMissingFromNewerLiveListing = true;
   }
   return false;
+};
+
+/**
+ * As `canAddToCachedGalleryBoard`, but a board no listing has ruled on yet counts: for surfaces that describe or offer
+ * a run before its submission reads the listing and decides.
+ */
+export const mayAddToCachedGalleryBoard = (boardId: string, client: QueryClient = queryClient): boolean =>
+  canAddToCachedGalleryBoard(boardId, client) ||
+  !getCachedGalleryBoardListings(client).some(
+    (listing) =>
+      isArchivedBoardsListing(listing) || (listing.state.data as GalleryBoard[]).some((board) => board.id === boardId)
+  );
+
+/** Hears every event on a cached board listing, so a reader of the predicates above can answer again. */
+export const subscribeGalleryBoardListings = (
+  listener: () => void,
+  client: QueryClient = queryClient
+): (() => void) => {
+  const filters = { queryKey: galleryKeys.boardsRoot() };
+
+  return client.getQueryCache().subscribe(({ query }) => {
+    if (matchQuery(filters, query)) {
+      listener();
+    }
+  });
 };
 
 export const getGalleryBoardDestinationIds = (client: QueryClient = queryClient): readonly string[] => {

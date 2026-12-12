@@ -28,6 +28,39 @@ test('empty and representative fixtures have exact, distinct workloads', () => {
   assert.notDeepEqual(createMockBackendFixture('empty'), createMockBackendFixture('representative'));
 });
 
+test('missingImageFiles makes an image answer 410 for its files while its record stays listed, until reset', async () => {
+  const backend = await startMockBackend(0, { profile: 'representative' });
+
+  try {
+    const name = 'fixture-image-0010.png';
+    const status = async (path, method = 'GET') => (await fetch(`${backend.origin}${path}`, { method })).status;
+    const setMissing = (missingImageFiles) =>
+      fetch(`${backend.origin}/__faults`, {
+        body: JSON.stringify({ missingImageFiles }),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+      });
+
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 200);
+    assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 200);
+
+    assert.equal((await setMissing([name])).status, 200);
+    assert.equal(await status(`/api/v1/images/i/${name}`), 200);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`, 'HEAD'), 410);
+    assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 410);
+    assert.equal(await status('/api/v1/images/i/fixture-image-0001.png/full'), 200);
+
+    assert.equal((await setMissing(['unknown.png'])).status, 400);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
+
+    await fetch(`${backend.origin}/__reset`, { method: 'POST' });
+    assert.equal(await status(`/api/v1/images/i/${name}/full`, 'HEAD'), 200);
+  } finally {
+    await backend.close();
+  }
+});
+
 test('video fixtures are additive without changing the profile-count contract', () => {
   const empty = createMockBackendFixture('empty');
   const representative = createMockBackendFixture('representative');

@@ -136,6 +136,16 @@ class ImageServiceABC(ABC):
         pass
 
     @abstractmethod
+    def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
+        """Gets the path of an image or thumbnail to serve.
+
+        Raises `ImageRecordNotFoundException` when there is no record and `ImageFileNotFoundException` when the
+        record exists but its original file does not (the thumbnail alone cannot stand in for it), and
+        `ImageStorageUnavailableException` when the storage folder itself is missing.
+        """
+        pass
+
+    @abstractmethod
     def validate_path(self, path: str) -> bool:
         """Validates an image's path."""
         pass

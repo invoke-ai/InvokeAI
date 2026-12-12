@@ -736,6 +736,38 @@ export const syncUpscaleWidgetValuesWithModels = (
   return { ...values, ...components, cfgScale, loras, model, steps, tileControlnetModel, upscaleModel, vae };
 };
 
+/** Upscale's effective values for every reader: stored values healed, then fitted to the installed models once known. */
+export const resolveUpscaleWidgetValues = (
+  storedValues: unknown,
+  models: readonly ModelConfig[] | undefined
+): UpscaleWidgetValues => {
+  const values = normalizeUpscaleWidgetValues(storedValues) ?? createDefaultUpscaleWidgetValues();
+
+  return models ? syncUpscaleWidgetValuesWithModels(values, models) : values;
+};
+
+/**
+ * The stored fields the installed models change, compared by content since catalog refreshes return new objects. Null
+ * until the served table loads: a picked model takes its served CFG and steps, and stored fallbacks would stick.
+ */
+export const getUpscaleModelSyncPatch = (
+  storedValues: unknown,
+  models: readonly ModelConfig[]
+): Partial<UpscaleWidgetValues> | null => {
+  if (!hasArchitectureCapabilities()) {
+    return null;
+  }
+
+  const stored = resolveUpscaleWidgetValues(storedValues, undefined);
+  const patch = Object.fromEntries(
+    Object.entries(syncUpscaleWidgetValuesWithModels(stored, models)).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(stored[key as keyof UpscaleWidgetValues])
+    )
+  );
+
+  return Object.keys(patch).length > 0 ? patch : null;
+};
+
 export const selectUpscaleMainModel = (
   values: UpscaleWidgetValues,
   model: MainModelConfig,
@@ -994,6 +1026,12 @@ export const getUpscaleValidationIssues = (
 
 export const getUpscaleValidationReasons = (values: UpscaleWidgetValues, models?: readonly ModelConfig[]): string[] =>
   getUpscaleValidationIssues(values, models).map((issue) => issue.message);
+
+/** Invoke's reasons for stored values, judged as resolved; without a model list, as stored, the way Generate is. */
+export const getUpscaleReadinessReasons = (
+  storedValues: unknown,
+  models: readonly ModelConfig[] | undefined
+): string[] => getUpscaleValidationReasons(resolveUpscaleWidgetValues(storedValues, models), models);
 
 /** The upscaler's recorded native scale, or null for a record installed before the probe recorded it. */
 export const getSpandrelNativeScale = (model: SpandrelModelConfig | null | undefined): number | null =>

@@ -2,7 +2,7 @@
 title: Introduction to the Model Manager
 sidebar:
   label: Model Manager
-lastUpdated: 2026-10-31
+lastUpdated: 2026-12-11
 ---
 
 import { FileTree, Code, Steps } from '@astrojs/starlight/components';
@@ -973,31 +973,53 @@ An application-wide model loader is created at API initialization time and store
 
 ### Creating a ModelLoadService object
 
-The class is defined in `invokeai.app.services.model_load`. It is initialized with an InvokeAIAppConfig object, from which it gets configuration information such as the user's desired GPU and precision, and with a previously-created `ModelRecordServiceBase` object, from which it loads the requested model's configuration information.
+The class is defined in `invokeai.app.services.model_load`. It is initialized with an InvokeAIAppConfig object and a `ModelCache`; in multi-GPU mode it also takes a map of one cache per generation device (`ram_caches`) and resolves the calling thread's cache per request.
 
-Here is a typical initialization pattern:
+Here is the shape the application builds (`ModelManagerService.build_model_manager`), reduced to one device:
 
 ```py
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.model_load import ModelLoadService, ModelLoaderRegistry
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 
 config = InvokeAIAppConfig.get_config()
 
+device = TorchDevice.choose_torch_device()
+
 ram_cache = ModelCache(
-  max_cache_size=config.ram_cache_size, max_vram_cache_size=config.vram_cache_size, logger=logger
+  execution_device_working_mem_gb=config.device_working_mem_gb,
+  enable_partial_loading=config.enable_partial_loading,
+  # Unset resolves to "off on integrated CUDA, on elsewhere".
+  keep_ram_copy_of_weights=(
+    config.keep_ram_copy_of_weights
+    if config.keep_ram_copy_of_weights is not None
+    else not device_is_integrated_cuda(device)
+  ),
+  max_ram_cache_size_gb=config.max_cache_ram_gb,
+  max_vram_cache_size_gb=config.max_cache_vram_gb,
+  reserve_vram_gb=config.reserve_vram_gb,
+  execution_device=device,
+  storage_device="cpu",
+  keep_alive_minutes=config.model_cache_keep_alive_min,
 )
 
-convert_cache = ModelConvertCache(
-  cache_path=config.models_convert_cache_path, max_size=config.convert_cache_size
-)
-
-loader = ModelLoadService(
-  app_config=config,
-  ram_cache=ram_cache,
-  convert_cache=convert_cache,
-  registry=ModelLoaderRegistry
-)
+loader = ModelLoadService(app_config=config, ram_cache=ram_cache, registry=ModelLoaderRegistry)
 ```
+
+The application builds one cache per generation device, shares one `SharedCpuWeightsStore` across them so a model loaded on several GPUs occupies its CPU weights once, and attaches one global `RamBudget` to every cache (`set_ram_budget`): an explicit `max_cache_ram_gb` caps the process, and where every cache is integrated CUDA the automatic cap is the largest single cache size, because the caches share one physical pool and summing it once per device would over-commit it.
+
+### How the cache admits models to memory
+
+On integrated CUDA devices such as DGX Spark and RTX Spark, the CPU and GPU share physical memory. The cache checks host headroom when loading weights and considers both host and CUDA limits when deciding how much to move to the GPU. See [Spark Memory Diagnostics](/development/guides/spark-memory-diagnostics/) for how to measure these limits.
+
+- **Cold-load host admission.** Before reading weights, a loader can request room for the estimated peak through `reserve_host_room` and `ModelCache.make_room`. On integrated CUDA, if the cache can establish that even evicting every eligible entry would leave too little host memory, it refuses the load before eviction. The caller receives a `torch.OutOfMemoryError` naming the model. On other devices, the RAM cache cap alone determines eviction.
+- **Working-memory reserve.** The cache subtracts the larger of `device_working_mem_gb` and the operation's working-memory estimate from the budget for resident weights. It also deducts `reserve_vram_gb` and, when applicable, space for asynchronous copies in flight. A lock can succeed with less than the estimated working memory available if the required tensors are already resident. On integrated CUDA, the cache refuses a lock with a positive working-memory reserve if no physical headroom remains for it.
+- **Funded moves on integrated CUDA.** For partial loading, the required weights and non-persistent buffers still to move must fit the budget. The cache takes a fresh headroom sample between transfer passes (`_move_model_to_vram_funded`). Moving an owned CPU tensor can free its source storage only once the last reference is gone. A retained CPU copy or another alias keeps that storage alive. Released memory can fund more transfers only when it shows up in the next budget. The sample cannot distinguish owned from file-mapped weights. Either can remain partially resident, with the remaining weights streamed from RAM. Full-load-only models must fit all remaining weights before the transfer starts.
+- **Synchronous transfers on Linux integrated CUDA.** A direct CUDA copy can turn file-backed pages into private copies. When copying plain strided weights without changing dtype, `copy_weight_to_device` reads mapped storage through a reusable CPU buffer of at most 4 MiB per blocking transfer, both at lock time and during inference. It takes the same precaution for external storage whose backing is unknown. The partial-load cache budgets this buffer against host RAM.
+- **Asynchronous streaming on integrated CUDA.** Before faulting in pages and again before registering them with CUDA, the pin registry checks live headroom and accounts for pending registrations. New pins must leave room for the lock's working memory, `reserve_vram_gb`, copies in flight and any synchronous staging buffer. Linux uses host headroom. Windows also checks the system commit limit and CUDA-reported free memory. If the required tensors and staging buffer fit only without the reserve for copies in flight, the cache can load synchronously without reactivating earlier registrations. Unregistered weights, even small ones, transfer synchronously to avoid allocating extra pinned buffers.
+- **Paced locks.** For long partial loads, the loader targets 1 GiB per call and releases the global model load lock between calls to let queued model construction proceed. `ModelCache.continue_lock()` checks the budget again, so an intervening load can reduce final residency.
+- **Cold-load eviction on integrated CUDA.** With expandable segments or `cudaMallocAsync`, the allocator's unused bytes can overstate what it can return. Before refusing a load or evicting entries, `make_room` can try a bounded allocator release and measure host headroom again. If a busy device defers `empty_cache()`, eviction continues until the cache has enough capacity and pending releases from the current release epoch cover any remaining host shortfall. Only measured host headroom counts toward admitting the load.
 
 ### load_model(model_config, [submodel_type], [context]) -> LoadedModel
 

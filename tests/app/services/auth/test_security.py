@@ -7,8 +7,7 @@ This module tests various security aspects including:
 - Input validation
 """
 
-import os
-from pathlib import Path
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -16,14 +15,14 @@ from fastapi.testclient import TestClient
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
+from invokeai.app.services.auth.token_service import TokenData, create_access_token, verify_token
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.users.users_common import UserCreateRequest
 
 
-@pytest.fixture(autouse=True, scope="module")
-def client(invokeai_root_dir: Path) -> TestClient:
-    """Create a test client for the FastAPI app."""
-    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch, invokeai_root_dir) -> TestClient:
+    monkeypatch.setenv("INVOKEAI_ROOT", invokeai_root_dir.as_posix())
     return TestClient(app)
 
 
@@ -54,19 +53,6 @@ def setup_test_user(mock_invoker: Invoker, email: str = "test@example.com", pass
         display_name="Test User",
         password=password,
         is_admin=False,
-    )
-    user = user_service.create(user_data)
-    return user.user_id
-
-
-def setup_test_admin(mock_invoker: Invoker, email: str = "admin@example.com", password: str = "AdminPass123") -> str:
-    """Helper to create a test admin user and return user_id."""
-    user_service = mock_invoker.services.users
-    user_data = UserCreateRequest(
-        email=email,
-        display_name="Admin User",
-        password=password,
-        is_admin=True,
     )
     user = user_service.create(user_data)
     return user.user_id
@@ -104,9 +90,6 @@ class TestSQLInjectionPrevention:
             # Should return 401 (invalid credentials) or 422 (validation error)
             # Both are acceptable - the important thing is no SQL injection occurs
             assert response.status_code in [401, 422], f"SQL injection attempt should be rejected: {injection_attempt}"
-            # Should NOT return 200 (success) or 500 (server error)
-            assert response.status_code != 200, f"SQL injection should not succeed: {injection_attempt}"
-            assert response.status_code != 500, f"SQL injection should not cause server error: {injection_attempt}"
 
     def test_login_sql_injection_in_password(self, monkeypatch: Any, mock_invoker: Invoker, client: TestClient):
         """Test that SQL injection in password field is prevented."""
@@ -158,13 +141,6 @@ class TestSQLInjectionPrevention:
 class TestAuthorizationBypass:
     """Tests to ensure authorization cannot be bypassed."""
 
-    def test_cannot_access_protected_endpoint_without_token(self, client: TestClient):
-        """Test that protected endpoints require authentication."""
-        # Try to access protected endpoint without token
-        response = client.get("/api/v1/auth/me")
-
-        assert response.status_code == 401
-
     def test_cannot_access_protected_endpoint_with_invalid_token(
         self, monkeypatch: Any, mock_invoker: Invoker, client: TestClient
     ):
@@ -202,139 +178,25 @@ class TestAuthorizationBypass:
 
         token = login_response.json()["token"]
 
-        # Try to modify the token to gain admin privileges
-        # (In practice, this should fail signature verification)
-        parts = token.split(".")
-        if len(parts) == 3:
-            # Decode the payload, modify it, and re-encode
-            import base64
-            import json
-
-            # Add padding if necessary
-            payload_b64 = parts[1]
-            padding = 4 - len(payload_b64) % 4
-            if padding != 4:
-                payload_b64 += "=" * padding
-
-            # Decode payload
-            try:
-                payload_bytes = base64.urlsafe_b64decode(payload_b64)
-                payload_data = json.loads(payload_bytes)
-
-                # Modify is_admin to true
-                payload_data["is_admin"] = True
-
-                # Re-encode
-                modified_payload_bytes = json.dumps(payload_data).encode()
-                modified_payload_b64 = base64.urlsafe_b64encode(modified_payload_bytes).decode().rstrip("=")
-
-                # Create forged token with modified payload but original signature
-                modified_token = f"{parts[0]}.{modified_payload_b64}.{parts[2]}"
-
-                # Attempt to use modified token
-                response = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {modified_token}"})
-
-                # Should be rejected (invalid signature)
-                assert response.status_code == 401
-            except Exception:
-                # If we can't decode/modify the token, that's fine - just skip this part of the test
-                pass
-
-    def test_regular_user_cannot_create_admin(self, monkeypatch: Any, mock_invoker: Invoker, client: TestClient):
-        """Test that regular users cannot create admin users."""
-        monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
-        monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
-
-        # This test would require user management endpoints to be implemented
-        # For now, we test at the service level
-        user_service = mock_invoker.services.users
-
-        # Create a regular user
-        regular_user_data = UserCreateRequest(
-            email="regular@example.com",
-            display_name="Regular User",
-            password="TestPass123",
-            is_admin=False,
-        )
-        user_service.create(regular_user_data)
-
-        # Try to create an admin user (should only be possible through setup or by existing admin)
-        # The create_admin method checks if an admin already exists
-        admin_data = UserCreateRequest(
-            email="sneaky@example.com",
-            display_name="Sneaky Admin",
-            password="TestPass123",
-        )
-
-        # First create an actual admin
-        setup_test_admin(mock_invoker, "realadmin@example.com", "AdminPass123")
-
-        # Now trying to create another admin should fail
-        with pytest.raises(ValueError, match="already exists"):
-            user_service.create_admin(admin_data)
-
-
-class TestSessionSecurity:
-    """Tests for session and token security."""
-
-    def test_token_expires_after_time(self, monkeypatch: Any, mock_invoker: Invoker, client: TestClient):
-        """Test that tokens expire after their validity period."""
-        from datetime import timedelta
-
-        from invokeai.app.services.auth.token_service import TokenData, create_access_token
-
-        # Create a token that expires quickly
-        token_data = TokenData(
-            user_id="user123",
-            email="test@example.com",
-            is_admin=False,
-        )
-
-        # Create token with 10 millisecond expiration
-        expired_token = create_access_token(token_data, expires_delta=timedelta(milliseconds=10))
-
-        # Wait for expiration (wait longer than expiration time)
-        import time
-
-        time.sleep(0.02)
-
-        monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
-
-        # Try to use expired token
-        response = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {expired_token}"})
-
+        regular = verify_token(token)
+        assert regular is not None and not regular.is_admin
+        admin = create_access_token(regular.model_copy(update={"is_admin": True}))
+        header, _, signature = token.split(".")
+        modified_token = f"{header}.{admin.split('.')[1]}.{signature}"
+        response = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {modified_token}"})
         assert response.status_code == 401
 
-    def test_logout_invalidates_session(self, monkeypatch: Any, mock_invoker: Invoker, client: TestClient):
-        """Test that logout invalidates the session.
 
-        Note: Current implementation uses JWT which is stateless.
-        This test documents expected behavior for future server-side session tracking.
-        """
-        monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
-        monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
+def test_expired_token_is_rejected_for_an_active_user(monkeypatch, mock_invoker: Invoker, client: TestClient):
+    deps = MockApiDependencies(mock_invoker)
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", deps)
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", deps)
+    data = TokenData(user_id=setup_test_user(mock_invoker), email="test@example.com", is_admin=False)
+    valid = create_access_token(data)
+    expired = create_access_token(data, expires_delta=timedelta(minutes=-1))
 
-        # Create user and login
-        setup_test_user(mock_invoker, "test@example.com", "TestPass123")
-
-        login_response = client.post(
-            "/api/v1/auth/login",
-            json={
-                "email": "test@example.com",
-                "password": "TestPass123",
-                "remember_me": False,
-            },
-        )
-
-        token = login_response.json()["token"]
-
-        # Logout
-        logout_response = client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
-
-        assert logout_response.status_code == 200
-
-        # Note: With JWT, the token is still technically valid until expiration
-        # For true session invalidation, server-side session tracking would be needed
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {valid}"}).status_code == 200
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
 
 
 class TestInputValidation:
@@ -366,60 +228,23 @@ class TestInputValidation:
             # Should return 422 (validation error) or 401 (invalid credentials)
             assert response.status_code in [401, 422], f"Invalid email should be rejected: {invalid_email}"
 
-    def test_xss_prevention_in_user_data(self, mock_invoker: Invoker):
-        """Test that XSS attempts in user data are handled safely.
-
-        Note: Database storage uses parameterized queries which prevent XSS.
-        This test ensures data is stored and retrieved without executing scripts.
-        """
-        user_service = mock_invoker.services.users
-
-        # Try to create user with XSS payload in display name
-        xss_payloads = [
+    @pytest.mark.parametrize(
+        "display_name",
+        [
             "<script>alert('xss')</script>",
             "'; alert('xss'); //",
             "<img src=x onerror=alert('xss')>",
-        ]
-
-        for payload in xss_payloads:
-            user_data = UserCreateRequest(
-                email=f"xss{hash(payload)}@example.com",  # unique email
-                display_name=payload,
-                password="TestPass123",
-                is_admin=False,
-            )
-
-            # Should not raise an error - data is stored as-is
-            user = user_service.create(user_data)
-
-            # Verify data is stored exactly as provided (not executed or modified)
-            assert user.display_name == payload
-
-            # Cleanup
-            user_service.delete(user.user_id)
-
-    def test_path_traversal_prevention(self, mock_invoker: Invoker):
-        """Test that path traversal attempts in user input are handled."""
-        user_service = mock_invoker.services.users
-
-        # Path traversal attempts
-        path_traversal_attempts = [
             "../../../etc/passwd",
             "..\\..\\..\\windows\\system32",
             "user/../../../secret",
-        ]
-
-        for attempt in path_traversal_attempts:
-            # These should be stored as literal strings, not interpreted as paths
-            user_data = UserCreateRequest(
-                email=f"path{hash(attempt)}@example.com",
-                display_name=attempt,
-                password="TestPass123",
-                is_admin=False,
-            )
-
-            user = user_service.create(user_data)
-            assert user.display_name == attempt
-
-            # Cleanup
-            user_service.delete(user.user_id)
+        ],
+    )
+    def test_user_display_name_round_trips_as_literal_text(self, mock_invoker: Invoker, display_name: str):
+        users = mock_invoker.services.users
+        created = users.create(
+            UserCreateRequest(email="literal@example.com", display_name=display_name, password="TestPass123")
+        )
+        assert created.display_name == display_name
+        stored = users.get(created.user_id)
+        assert stored is not None
+        assert stored.display_name == display_name

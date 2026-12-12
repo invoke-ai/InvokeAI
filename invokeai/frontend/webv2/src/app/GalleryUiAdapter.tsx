@@ -5,7 +5,9 @@ import type { ReactNode } from 'react';
 
 import { getGalleryAutoAddBoardId, getGallerySettings, isLegacyFollowAutoAdd } from '@features/gallery/contracts';
 import { GalleryUiProvider } from '@features/gallery/react';
-import { useAuthSession } from '@features/identity';
+import { useAuthSession, useCapabilities } from '@features/identity';
+import { removeDeletedQueueResultImages } from '@features/queue';
+import { queryClient } from '@platform/query/client';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
@@ -13,6 +15,7 @@ import { useWorkbenchFocus } from '@workbench/focusRegions';
 import { useProjectLibrarySelector } from '@workbench/projects/library';
 import { getProjectSyncSnapshot } from '@workbench/projects/syncStore';
 import { useExportLibraryProject } from '@workbench/projects/useProjectFileActions';
+import { openGalleryMaintenanceSettings } from '@workbench/settings/settingsDialogStore';
 import {
   areWorkbenchPreferencesReady,
   getWorkbenchPreferences,
@@ -69,18 +72,18 @@ const loadGalleryItemMenu = (ref: GalleryItemRef, item: GalleryItem | undefined,
   import('./GalleryImageActionsBridge').then((module) => module.loadGalleryItemMenu(ref, item, signal));
 
 export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) => {
-  const { projectId, projectName, galleryValues, generateValues, liveFollowEnabled } = useWorkbenchSelector(
+  const { projectId, projectName, galleryValues, generateValues } = useWorkbenchSelector(
     ({ activeProject: project, scopedDefaults }) => ({
       projectId: project.id,
       projectName: project.name,
       galleryValues: getGalleryValues(project, scopedDefaults),
       generateValues: getProjectWidgetInstance(project, 'generate')?.state?.values ?? EMPTY_WIDGET_VALUES,
-      liveFollowEnabled: project.settings.viewerAutoSwitch === 'progress',
     })
   );
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
   const livePreview = useLivePreviewFollow();
   const boardSharing = useAuthSession().multiuserEnabled;
+  const { canManageAppConfig } = useCapabilities();
   const { gallery, notifications, widgets } = useWorkbenchCommands();
   const notify = useNotify();
   const { i18n, t } = useTranslation();
@@ -126,6 +129,10 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       exportProject,
       gallery: {
         ...gallery,
+        reconcileDeletedBoardOutcome: (outcome) => {
+          gallery.reconcileDeletedBoardOutcome(outcome);
+          removeDeletedQueueResultImages(queryClient, outcome.deletedImageNames);
+        },
         selectItem: (item, selectionPage) =>
           selectionPage === undefined ? gallery.selectItem(item) : gallery.selectItem(item, undefined, selectionPage),
         setItemMultiSelection: (itemKeys, primaryItem, selectionPage) =>
@@ -194,7 +201,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       },
       ItemActionsProvider: GalleryItemActionsAdapter,
       ImageContextMenu: GalleryImageContextMenu,
-      liveFollowEnabled,
+      liveFollowEnabled: livePreview.followsLive,
       progressSessions: livePreview.gallerySessions,
       pinnedProgressSessionId: livePreview.pinnedSessionId,
       followedProgressSessionId: livePreview.followedSessionId,
@@ -225,6 +232,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
         reportError: notifications.reportError,
         undoable: (title, notice) => notify.undoable(title, { ...notice, projectId }),
       },
+      openGalleryMaintenance: canManageAppConfig ? openGalleryMaintenanceSettings : null,
       openItemContextMenu,
       projectId,
       projectName,
@@ -247,13 +255,13 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       accountScope,
       antialiasProgressImages,
       boardSharing,
+      canManageAppConfig,
       exportProject,
       focusFloating,
       focusRegion,
       gallery,
       galleryValues,
       generateValues,
-      liveFollowEnabled,
       livePreview,
       notifications,
       notify,

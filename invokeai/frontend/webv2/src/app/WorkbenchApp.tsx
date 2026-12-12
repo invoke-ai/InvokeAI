@@ -21,6 +21,7 @@ import { GalleryRealtimeRuntime } from './GalleryRealtimeRuntime';
 import { GenerateWidgetSyncRuntime } from './GenerateWidgetSyncRuntime';
 import { QueueRuntimeAdapter } from './QueueRuntimeAdapter';
 import { RecallParametersRuntime } from './RecallParametersRuntime';
+import { WidgetModelSyncRuntime } from './WidgetModelSyncRuntime';
 import { WorkbenchUiPorts } from './workbenchPorts';
 
 /**
@@ -42,6 +43,7 @@ export const WorkbenchApp = () => {
       <WorkbenchWidgetRegistryProvider getWidgetById={getWidgetById} getWidgetsForRegion={getWidgetsForRegion}>
         <BootWidgetHintController />
         <GenerateWidgetSyncRuntime />
+        <WidgetModelSyncRuntime />
         <LLMTaskProgressRuntime />
         <RecallParametersRuntime />
         {/* Above the UI ports, the hotkey runtime, and the shell: they all read and move the same focus. */}

@@ -19,7 +19,15 @@ describe('shouldToastNotification', () => {
     ['suppresses enqueue toasts when the preference is off', note({ category: 'enqueue' }), false, false],
     ['always toasts uncategorized notifications', note({ kind: 'error', title: 'Error' }), false, true],
   ])('%s', (_, notification, notifyOnEnqueue, expected) => {
-    expect(shouldToastNotification(notification, { notifyOnEnqueue })).toBe(expected);
+    expect(shouldToastNotification(notification, { notifyOnEnqueue, notifyOnSuccess: true })).toBe(expected);
+  });
+
+  it.each([
+    ['hides success toasts, enqueue included, when success notices are off', note({ category: 'enqueue' }), false],
+    ['still toasts errors when success notices are off', note({ kind: 'error', title: 'Error' }), true],
+    ['still toasts info notices when success notices are off', note({ kind: 'info', title: 'Layer locked' }), true],
+  ])('%s', (_, notification, expected) => {
+    expect(shouldToastNotification(notification, { notifyOnEnqueue: true, notifyOnSuccess: false })).toBe(expected);
   });
 });
 
