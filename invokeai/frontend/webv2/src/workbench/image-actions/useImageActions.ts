@@ -359,17 +359,36 @@ export const useImageActions = ({
       boardId?: string,
       onUndo?: (() => void) | null
     ) => {
-      if (result.failed.length > 0) {
+      // The backend lists the starred items it kept in `failed` too, so that rollback restores them.
+      const keptStarredCount = result.starredSkipped?.length ?? 0;
+      const failedCount = result.failed.length - keptStarredCount;
+
+      if (failedCount > 0) {
         recordError(
           new Error(
             t(`widgets.gallery.itemActions.${action}.${result.succeeded.length > 0 ? 'partial' : 'failure'}`, {
               board: boardId ? getBoardName(boardId) : undefined,
-              count: requestedCount,
-              failed: result.failed.length,
+              count: requestedCount - keptStarredCount,
+              failed: failedCount,
               succeeded: result.succeeded.length,
             })
           )
         );
+        return;
+      }
+
+      // The backend keeps a starred item the listing did not show as starred, so the user was never asked about it.
+      // Say so: the next delete knows the star and asks.
+      if (keptStarredCount > 0) {
+        notifications.add({
+          kind: 'info',
+          title: t(
+            result.succeeded.length > 0
+              ? 'widgets.gallery.itemActions.delete.starredKept'
+              : 'widgets.gallery.itemActions.delete.starredOnly',
+            { count: keptStarredCount, succeeded: result.succeeded.length }
+          ),
+        });
         return;
       }
 
@@ -445,7 +464,7 @@ export const useImageActions = ({
         result.failed.length === 0 ? getUndo?.(result.succeeded) : null
       );
     };
-    const deleteItemsConfirmed = (items: GalleryItemRef[]): Promise<void> => {
+    const deleteItemsConfirmed = (items: GalleryItemRef[], deleteStarred: boolean): Promise<void> => {
       // Capture successor context before optimistic removal.
       const deletionContext = getItemActionContext?.() ?? null;
       let orderedRefs: GalleryItemRef[] | null = null;
@@ -585,7 +604,7 @@ export const useImageActions = ({
           }
 
           signal.throwIfAborted();
-          return galleryItemOrganization.delete(items, signal);
+          return galleryItemOrganization.delete(items, signal, { deleteStarred });
         },
         requested: items,
         rollback: () => {
@@ -647,6 +666,22 @@ export const useImageActions = ({
         return;
       }
 
+      // Stars as the grid and caches know them; the backend settles any star they do not show.
+      const starredByKey = new Map<GalleryItemKey, boolean>();
+
+      if (confirmImageDeletion !== 'never') {
+        for (const [key, fields] of collectGalleryStoreKnownItemFields(queries.getSnapshot().projects, items)) {
+          starredByKey.set(key, fields.starred);
+        }
+
+        for (const [key, cachedStarred] of getGalleryItemStarredFromCaches(queryClient, items)) {
+          starredByKey.set(key, cachedStarred);
+        }
+      }
+
+      const starredCount = items.filter((item) => starredByKey.get(toGalleryItemKey(item)) === true).length;
+      // Under Only for starred media a star the listing did not show stays: nobody was asked about it.
+      const deleteStarred = confirmImageDeletion !== 'starred' || starredCount > 0;
       const usageHost: MediaUsageHost = {
         getLoadedProjects: () => queries.getSnapshot().projects,
         getSyncBase: (targetProjectId) => getProjectSyncSnapshot().projects[targetProjectId],
@@ -665,10 +700,10 @@ export const useImageActions = ({
       );
       const executeDeletion =
         markedNames.length === 0
-          ? () => deleteItemsConfirmed(items)
+          ? () => deleteItemsConfirmed(items, deleteStarred)
           : async () => {
               if (await areStillMissing(markedNames, options?.returnFocus)) {
-                await deleteItemsConfirmed(items);
+                await deleteItemsConfirmed(items, deleteStarred);
               }
             };
       const confirm = (usage?: GalleryMediaUsageReport) =>
@@ -676,6 +711,7 @@ export const useImageActions = ({
           canSkipFutureConfirmations,
           checkUsage,
           returnFocus: options?.returnFocus,
+          starredCount,
           usage,
         });
 
@@ -691,10 +727,15 @@ export const useImageActions = ({
             canSkipFutureConfirmations: false,
             checkUsage,
             returnFocus: options?.returnFocus,
+            starredCount,
           });
         }
 
-        if (confirmImageDeletion || !canSkipFutureConfirmations) {
+        if (
+          confirmImageDeletion === 'always' ||
+          (confirmImageDeletion === 'starred' && starredCount > 0) ||
+          !canSkipFutureConfirmations
+        ) {
           return await confirm();
         }
 
@@ -732,7 +773,7 @@ export const useImageActions = ({
           return isAccountScopeCurrent(owner) ? await confirm() : undefined;
         }
 
-        return isUnused ? await deleteItemsConfirmed(items) : await confirm(usage);
+        return isUnused ? await deleteItemsConfirmed(items, deleteStarred) : await confirm(usage);
       } finally {
         release();
       }

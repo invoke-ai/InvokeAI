@@ -179,8 +179,8 @@ class ImageServiceABC(ABC):
         pass
 
     @abstractmethod
-    def delete(self, image_name: str):
-        """Deletes an image."""
+    def delete(self, image_name: str, delete_starred: bool = True) -> bool:
+        """Deletes an image, returning ``False`` when a starred image is protected."""
         pass
 
     @abstractmethod
@@ -195,8 +195,10 @@ class ImageServiceABC(ABC):
         pass
 
     @abstractmethod
-    def delete_many(self, image_names: list[str]) -> MediaBatchOutcome:
-        """Deletes these images' records and files in journaled units, classifying every name (see `media_batch`)."""
+    def delete_many(self, image_names: list[str], delete_starred: bool = True) -> MediaBatchOutcome:
+        """Deletes these images' records and files in journaled units, classifying every name (see `media_batch`).
+
+        With ``delete_starred=False`` starred images stay and are reported in ``starred_skipped``."""
         pass
 
     @abstractmethod

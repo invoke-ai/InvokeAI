@@ -41,6 +41,9 @@ vi.mock('react-i18next', () => ({
         'widgets.gallery.deleteItemsConfirmBody':
           count === 1 ? 'Permanently delete the item.' : 'Permanently delete these items.',
         'widgets.gallery.deleteItemsConfirmTitle': count === 1 ? 'Delete item?' : `Delete ${count} items?`,
+        'widgets.gallery.deleteStarredNoticeSingle': 'This item is starred.',
+        'widgets.gallery.deleteStarredNotice':
+          count === 1 ? '1 of these is starred.' : `${count} of these are starred.`,
         'widgets.gallery.deleteInUse.checking': 'Checking where this media is used…',
         'widgets.gallery.deleteInUse.failed': 'Couldn’t check where this media is used.',
         'widgets.gallery.deleteInUse.group.openProject': 'This project',
@@ -190,7 +193,7 @@ describe('useDeletionConfirmation', () => {
 
     expect(document.querySelector('[role="alertdialog"][data-state="open"]')).toBeNull();
     // Confirming without the skip option leaves confirmation on.
-    expect(getWorkbenchPreferences().confirmImageDeletion).toBe(true);
+    expect(getWorkbenchPreferences().confirmImageDeletion).toBe('always');
   });
 
   it('opens at once while it checks where the items are used, then lists each place grouped by owner', async () => {
@@ -610,7 +613,7 @@ describe('useDeletionConfirmation', () => {
   });
 
   it('offers no opt-out when routine confirmations are already off and the media is in use', async () => {
-    await patchWorkbenchPreferences({ confirmImageDeletion: false });
+    await patchWorkbenchPreferences({ confirmImageDeletion: 'starred' });
 
     await act(() => {
       void confirmationRef.current!.requestDeletionConfirmation(
@@ -629,6 +632,21 @@ describe('useDeletionConfirmation', () => {
     await vi.waitFor(() => expect(openDialog()?.textContent).toContain('Still in use:'), REPORT_WAIT);
     expect(skipCheckbox()).toBeNull();
     expect(openDialog()?.textContent).not.toContain('You can turn this confirmation back on in Settings.');
+  });
+
+  it.each([
+    [imageRefs, 1, 'This item is starred.'],
+    [mixedRefs, 2, '2 of these are starred.'],
+  ])('says the starred items are starred (%#)', async (refs, starredCount, notice) => {
+    await act(() => {
+      void confirmationRef.current!.requestDeletionConfirmation(
+        refs,
+        vi.fn(async () => {}),
+        { starredCount }
+      );
+    });
+
+    expect(openDialog()?.textContent).toContain(notice);
   });
 
   it('offers no opt-out to a request that cannot skip it, such as a batch or an item off screen', async () => {
@@ -822,12 +840,12 @@ describe('useDeletionConfirmation', () => {
     });
     await act(() => userEvent.click(skipLabel()!));
     expect(skipCheckbox()?.checked).toBe(true);
-    expect(getWorkbenchPreferences().confirmImageDeletion).toBe(true);
+    expect(getWorkbenchPreferences().confirmImageDeletion).toBe('always');
 
     await clickButton('Delete');
 
     expect(executeDeletion).toHaveBeenCalledOnce();
-    expect(getWorkbenchPreferences().confirmImageDeletion).toBe(false);
+    expect(getWorkbenchPreferences().confirmImageDeletion).toBe('starred');
   });
 
   it.each(['Cancel', 'Escape', 'the close button'] as const)(
@@ -854,7 +872,7 @@ describe('useDeletionConfirmation', () => {
       await request;
 
       expect(executeDeletion).not.toHaveBeenCalled();
-      expect(getWorkbenchPreferences().confirmImageDeletion).toBe(true);
+      expect(getWorkbenchPreferences().confirmImageDeletion).toBe('always');
     }
   );
 

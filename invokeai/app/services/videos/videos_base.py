@@ -152,8 +152,8 @@ class VideoServiceABC(ABC):
         pass
 
     @abstractmethod
-    def delete(self, video_name: str) -> None:
-        """Deletes a video."""
+    def delete(self, video_name: str, delete_starred: bool = True) -> bool:
+        """Deletes a video, returning ``False`` when a starred video is protected."""
         pass
 
     @abstractmethod
@@ -168,8 +168,10 @@ class VideoServiceABC(ABC):
         pass
 
     @abstractmethod
-    def delete_many(self, video_names: list[str]) -> MediaBatchOutcome:
-        """Deletes these videos' records and files in journaled units, classifying every name (see `media_batch`)."""
+    def delete_many(self, video_names: list[str], delete_starred: bool = True) -> MediaBatchOutcome:
+        """Deletes these videos' records and files in journaled units, classifying every name (see `media_batch`).
+
+        With ``delete_starred=False`` starred videos stay and are reported in ``starred_skipped``."""
         pass
 
     @abstractmethod

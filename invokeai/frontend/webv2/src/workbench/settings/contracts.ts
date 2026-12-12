@@ -25,6 +25,9 @@ export type WorkflowLibraryThumbnailFit = 'cover' | 'contain';
 
 export type StartupDestination = 'launchpad' | 'recentProject';
 
+/** `starred` asks only when the deletion includes starred media; `never` skips the question for everything. */
+export type ImageDeletionConfirmation = 'always' | 'starred' | 'never';
+
 /** Exported with the project; personal choices belong in {@link WorkbenchPreferences} so imports cannot overwrite them. */
 export interface ProjectSettings {
   /** Generation flags are pins: absent follows the user's default, then built-in (`getEffectiveProjectSettings`). */
@@ -70,7 +73,8 @@ export interface WorkbenchPreferences {
   themeId: WorkbenchThemeId;
   reduceMotion: boolean;
   showFocusRegionHighlight: boolean;
-  confirmImageDeletion: boolean;
+  /** Starred media asks in every mode but `never`. */
+  confirmImageDeletion: ImageDeletionConfirmation;
   galleryDestinationNoticeShown: boolean;
   /** Auto-switch the Invoke source/destination to match the surface being edited; locks always win. */
   autoSwitchInvocationRoute: boolean;

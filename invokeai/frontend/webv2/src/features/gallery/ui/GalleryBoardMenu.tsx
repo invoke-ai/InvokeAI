@@ -5,11 +5,11 @@ import type {
 } from '@features/gallery/core/mediaUsage';
 import type { GalleryBoard, GalleryBoardAction, GalleryGeneralAccess } from '@features/gallery/core/types';
 
-import { chakra, Checkbox, HStack, Icon, Input, Menu, Portal, Stack, Text } from '@chakra-ui/react';
+import { chakra, HStack, Icon, Input, Menu, Portal, RadioGroup, Stack, Text } from '@chakra-ui/react';
 import { canOnBoard, isOwnGalleryBoard } from '@features/gallery/core/boardAccess';
 import { getGalleryBoardLabel } from '@features/gallery/core/boardLabels';
 import { formatGalleryMediaCounts } from '@features/gallery/core/mediaCounts';
-import { galleryBoardMediaUsageQueryOptions } from '@features/gallery/data/queries';
+import { galleryBoardMediaUsageQueryOptions, galleryBoardStarredCountOptions } from '@features/gallery/data/queries';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { Button } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
@@ -139,9 +139,9 @@ export const GalleryBoardMenu = ({
   const handleCancelDelete = useCallback(() => setDeleteTarget(null), []);
 
   const handleDelete = useCallback(
-    (includeMedia: boolean) => {
+    (includeMedia: boolean, keepStarred: boolean) => {
       if (deleteTarget) {
-        void actions.deleteBoard(deleteTarget.id, includeMedia);
+        void actions.deleteBoard(deleteTarget.id, includeMedia, keepStarred);
       }
 
       setDeleteTarget(null);
@@ -252,7 +252,10 @@ export const GalleryBoardMenu = ({
 
 export const BOARD_DELETE_TYPED_CONFIRMATION_MIN_ITEMS = 50;
 
-/** Deleting a board keeps its media by default (moved to Uncategorized); deleting the media too is the opt-in. */
+/** What a board delete does with the board's media: all of it moves, only the starred part moves, or none of it does. */
+type BoardMediaChoice = 'move' | 'keepStarred' | 'deleteAll';
+
+/** Deleting a board keeps its media by default (moved to Uncategorized); deleting media, starred or not, is the opt-in. */
 const BoardDeleteDialog = ({
   board,
   getMediaUsage,
@@ -263,7 +266,7 @@ const BoardDeleteDialog = ({
   board: GalleryBoard | null;
   getMediaUsage: (boardId: string, signal: AbortSignal) => Promise<GalleryMediaUsageReport>;
   onCancel: () => void;
-  onDelete: (includeMedia: boolean) => void;
+  onDelete: (includeMedia: boolean, keepStarred: boolean) => void;
   onOpenChange: (event: { open: boolean }) => void;
 }) => {
   const { t } = useTranslation();
@@ -272,7 +275,11 @@ const BoardDeleteDialog = ({
   const [shownBoard, setShownBoard] = useState(board);
   const [openedBoardId, setOpenedBoardId] = useState(board?.id ?? null);
   // `hasTyped` stays once set this opening (see `needsTypedName`).
-  const [choices, setChoices] = useState({ hasTyped: false, includeMedia: false, typedName: '' });
+  const [choices, setChoices] = useState<{ choice: BoardMediaChoice; hasTyped: boolean; typedName: string }>({
+    choice: 'move',
+    hasTyped: false,
+    typedName: '',
+  });
   const [opening, setOpening] = useState(0);
   if (board !== null && board !== shownBoard) {
     setShownBoard(board);
@@ -280,14 +287,31 @@ const BoardDeleteDialog = ({
   if ((board?.id ?? null) !== openedBoardId) {
     setOpenedBoardId(board?.id ?? null);
     if (board !== null) {
-      setChoices({ hasTyped: false, includeMedia: false, typedName: '' });
+      setChoices({ choice: 'move', hasTyped: false, typedName: '' });
       setOpening((current) => current + 1);
     }
   }
-  const { hasTyped, includeMedia, typedName } = choices;
+  const { choice: pickedChoice, hasTyped, typedName } = choices;
   const isOpen = board !== null;
-  const checksUsage = includeMedia && shownBoard !== null;
   const boardId = shownBoard?.id ?? '';
+  const counts = shownBoard ? getBoardCounts(shownBoard) : null;
+  const itemCount = counts?.items ?? 0;
+  // Read while the dialog is open; "keep the starred ones" is offered only once the count says there are some.
+  const {
+    data: starredCount,
+    isError: starredCountFailed,
+    isFetching: starredCountFetching,
+    isSuccess: starredCountLoaded,
+  } = useQuery({
+    ...galleryBoardStarredCountOptions(boardId),
+    enabled: isOpen && itemCount > 0,
+    // The open dialog keeps one answer: a refocus must not change what is offered under the user's hand.
+    refetchOnWindowFocus: false,
+  });
+  // A count from an earlier opening of the dialog is not an answer while the new one is on its way.
+  const starredCountKnown = starredCountLoaded && !starredCountFetching;
+  const starredCountPending = itemCount > 0 && !starredCountFailed && !starredCountKnown;
+  const starred = starredCount ?? 0;
   const owner = captureAccountScope();
   // Each opening's check has its own key; however the dialog closes, Query stops a check still running there.
   const usageOptions = useMemo(
@@ -295,17 +319,26 @@ const BoardDeleteDialog = ({
     [boardId, getMediaUsage, isOpen, opening, owner]
   );
   const { queryKey: usageQueryKey } = usageOptions;
+  // Kept while moving and as the dialog closes, so the report and counts do not come and go.
+  const [keptAnswer, setKeptAnswer] = useState<{ check: GalleryMediaUsageSettledCheck; opening: number } | null>(null);
+  const keptCheck = keptAnswer?.opening === opening ? keptAnswer.check : null;
+  const keptReport = keptCheck?.status === 'ready' ? keptCheck.report : undefined;
+  // On a shared board only the caller's own items go; an administrator override takes everything.
+  const ownCount = keptReport?.checkedCount ?? itemCount;
+  const deletedWhenKeepingStarred = Math.max(0, ownCount - starred);
+  const canKeepStarred = starredCountKnown && starred > 0 && deletedWhenKeepingStarred > 0;
+  // A pick the count no longer allows falls back to the safe choice instead of staying selected while muted.
+  const choice: BoardMediaChoice = pickedChoice === 'keepStarred' && !canKeepStarred ? 'move' : pickedChoice;
+  const includeMedia = choice !== 'move';
+  const checksUsage = includeMedia && shownBoard !== null;
   const usageQuery = useQuery({ ...usageOptions, enabled: isOpen && checksUsage });
   const { data: usageReport, isFetching: isCheckingUsage, refetch: refetchUsage, status: usageStatus } = usageQuery;
-  // Kept while unticked and as the dialog closes, so the report and counts do not come and go.
-  const [keptAnswer, setKeptAnswer] = useState<{ check: GalleryMediaUsageSettledCheck; opening: number } | null>(null);
   const answer: GalleryMediaUsageSettledCheck | null =
     usageStatus === 'success' && usageReport
       ? { report: usageReport, status: 'ready' }
       : usageStatus === 'error'
         ? { status: 'failed' }
         : null;
-  const keptCheck = keptAnswer?.opening === opening ? keptAnswer.check : null;
   if (
     isOpen &&
     answer &&
@@ -315,7 +348,7 @@ const BoardDeleteDialog = ({
   ) {
     setKeptAnswer({ check: answer, opening });
   }
-  // Unticking stops a running check too; an answer stays for the opening.
+  // Moving stops a running check too; an answer stays for the opening.
   const cancelUsageCheck = useCallback(
     () => void queryClient.cancelQueries({ exact: true, queryKey: usageQueryKey }),
     [queryClient, usageQueryKey]
@@ -336,53 +369,58 @@ const BoardDeleteDialog = ({
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const mediaHintId = useId();
   const nameInputId = useId();
+  const keepStarredHintId = useId();
   const boardName = shownBoard ? getGalleryBoardLabel(shownBoard, t) : '';
-  const counts = shownBoard ? getBoardCounts(shownBoard) : null;
-  const itemCount = counts?.items ?? 0;
   const media = formatGalleryMediaCounts(t, {
     images: counts?.images ?? 0,
     uploads: counts?.uploads ?? 0,
     videos: counts?.videos ?? 0,
   });
-  // On a shared board only the caller's own items go; an administrator override takes everything.
-  const keptReport = keptCheck?.status === 'ready' ? keptCheck.report : undefined;
-  const deletedCount = keptReport?.checkedCount ?? itemCount;
-  const deletesOwnMedia = deletedCount < itemCount && shownBoard?.access?.adminOverride !== true;
-  const deletesNoMedia = deletesOwnMedia && deletedCount === 0;
-  const deletedMedia =
-    deletedCount === itemCount || !keptReport
+  const deletesOwnMedia = ownCount < itemCount && shownBoard?.access?.adminOverride !== true;
+  const deletesNoMedia = deletesOwnMedia && ownCount === 0;
+  const deletesMedia = includeMedia && !deletesNoMedia;
+  const deletedCount = !deletesMedia ? 0 : choice === 'keepStarred' ? deletedWhenKeepingStarred : ownCount;
+  const ownMedia =
+    ownCount === itemCount || !keptReport
       ? media
       : t(keptReport.onlyImages ? 'widgets.gallery.imageCount' : 'widgets.gallery.deleteInUse.itemCount', {
-          count: deletedCount,
+          count: ownCount,
         });
-  const includeMediaLabel = deletesNoMedia
-    ? t('widgets.gallery.deleteBoardIncludeOwnMediaNone')
-    : t(deletesOwnMedia ? 'widgets.gallery.deleteBoardIncludeOwnMedia' : 'widgets.gallery.deleteBoardIncludeMedia', {
+  const withOwnMediaDescription = deletesNoMedia
+    ? t('widgets.gallery.deleteBoardWithNoOwnMediaDescription')
+    : t('widgets.gallery.deleteBoardWithOwnMediaDescription', { count: ownCount, media: ownMedia });
+  const keepStarredHint = starredCountFailed
+    ? t('widgets.gallery.deleteBoardStarredUnknown')
+    : starredCountKnown && starred === 0
+      ? t('widgets.gallery.deleteBoardNoStarred')
+      : starredCountKnown && deletedWhenKeepingStarred === 0
+        ? t('widgets.gallery.deleteBoardAllStarred')
+        : null;
+  const deleteAllLabel = deletesNoMedia
+    ? t('widgets.gallery.deleteBoardDeleteOwnNone')
+    : deletesOwnMedia
+      ? t('widgets.gallery.deleteBoardDeleteOwn', { count: ownCount })
+      : starred > 0
+        ? t('widgets.gallery.deleteBoardDeleteAllWithStarred', { count: ownCount, starred })
+        : t('widgets.gallery.deleteBoardDeleteAll', { count: ownCount });
+  const deleteLabel = !deletesMedia
+    ? t('widgets.gallery.deleteBoard')
+    : t(deletesOwnMedia ? 'widgets.gallery.deleteBoardAndOwnMedia' : 'widgets.gallery.deleteBoardAndMedia', {
         count: deletedCount,
       });
-  const withMediaDescription = deletesNoMedia
-    ? t('widgets.gallery.deleteBoardWithNoOwnMediaDescription')
-    : t(
-        deletesOwnMedia
-          ? 'widgets.gallery.deleteBoardWithOwnMediaDescription'
-          : 'widgets.gallery.deleteBoardWithMediaDescription',
-        { count: deletedCount, media: deletedMedia }
-      );
-  const deleteLabel =
-    !includeMedia || deletesNoMedia
-      ? t('widgets.gallery.deleteBoard')
-      : t(deletesOwnMedia ? 'widgets.gallery.deleteBoardAndOwnMedia' : 'widgets.gallery.deleteBoardAndMedia', {
-          count: deletedCount,
-        });
   // Once the user has typed, the requirement stays: an answer arriving mid-typing never takes their text.
-  const needsTypedName = includeMedia && (hasTyped || deletedCount >= BOARD_DELETE_TYPED_CONFIRMATION_MIN_ITEMS);
-  const canDelete = !needsTypedName || typedName.trim() === boardName.trim();
-  const handleIncludeMediaChange = useCallback(
-    (details: { checked: boolean | 'indeterminate' }) => {
-      if (details.checked !== true) {
+  const needsTypedName = deletesMedia && (hasTyped || deletedCount >= BOARD_DELETE_TYPED_CONFIRMATION_MIN_ITEMS);
+  // Deleting media waits for the count, so the label and the warning name the starred items it takes along.
+  const canDelete =
+    !(includeMedia && starredCountPending) && (!needsTypedName || typedName.trim() === boardName.trim());
+  const handleChoiceChange = useCallback(
+    (details: { value: string | null }) => {
+      const next = (details.value ?? 'move') as BoardMediaChoice;
+
+      if (next === 'move') {
         cancelUsageCheck();
       }
-      setChoices((current) => ({ ...current, includeMedia: details.checked === true }));
+      setChoices((current) => ({ ...current, choice: next }));
     },
     [cancelUsageCheck]
   );
@@ -392,11 +430,13 @@ const BoardDeleteDialog = ({
     setChoices((current) => ({ ...current, hasTyped: current.hasTyped || typed !== '', typedName: typed }));
   }, []);
   const getInitialFocus = useCallback(() => cancelRef.current, []);
-  const deletesMedia = includeMedia && !deletesNoMedia;
-  const handleConfirm = useCallback(() => onDelete(deletesMedia), [deletesMedia, onDelete]);
+  const handleConfirm = useCallback(
+    () => onDelete(deletesMedia, deletesMedia && choice === 'keepStarred'),
+    [choice, deletesMedia, onDelete]
+  );
 
   return (
-    // Cancel takes focus, not the checkbox that would delete the media.
+    // Cancel takes focus, not a choice that would delete media.
     <Dialog.Root initialFocusEl={getInitialFocus} open={board !== null} role="alertdialog" onOpenChange={onOpenChange}>
       <Portal>
         <Dialog.Backdrop />
@@ -410,32 +450,64 @@ const BoardDeleteDialog = ({
                 <Dialog.Description color="fg" fontSize="md" lineHeight="inherit">
                   {itemCount === 0
                     ? t('widgets.gallery.deleteBoardEmptyDescription')
-                    : includeMedia
-                      ? withMediaDescription
-                      : t('widgets.gallery.deleteBoardDescription', { count: itemCount, media })}
+                    : includeMedia && deletesOwnMedia
+                      ? withOwnMediaDescription
+                      : t('widgets.gallery.deleteBoardDescription', { media })}
                 </Dialog.Description>
                 {itemCount > 0 ? (
                   <Stack gap="1">
-                    <Checkbox.Root
-                      checked={includeMedia}
+                    <RadioGroup.Root
+                      aria-describedby={mediaHintId}
+                      aria-label={t('widgets.gallery.deleteBoardChoices')}
                       colorPalette="red"
                       size="sm"
-                      onCheckedChange={handleIncludeMediaChange}
+                      value={choice}
+                      onValueChange={handleChoiceChange}
                     >
-                      <Checkbox.HiddenInput aria-describedby={mediaHintId} />
-                      <Checkbox.Control>
-                        <Checkbox.Indicator />
-                      </Checkbox.Control>
-                      <Checkbox.Label fontSize="md">{includeMediaLabel}</Checkbox.Label>
-                    </Checkbox.Root>
-                    <Text color="fg.muted" fontSize="sm" id={mediaHintId} ps="5">
+                      <Stack gap="2">
+                        <RadioGroup.Item value="move">
+                          <RadioGroup.ItemHiddenInput />
+                          <RadioGroup.ItemIndicator />
+                          <RadioGroup.ItemText fontSize="md">
+                            {t('widgets.gallery.deleteBoardMoveAll', { count: itemCount })}
+                          </RadioGroup.ItemText>
+                        </RadioGroup.Item>
+                        <RadioGroup.Item alignItems="start" disabled={!canKeepStarred} value="keepStarred">
+                          <RadioGroup.ItemHiddenInput
+                            aria-describedby={keepStarredHint ? keepStarredHintId : undefined}
+                          />
+                          <RadioGroup.ItemIndicator mt="0.5" />
+                          <Stack gap="0">
+                            <RadioGroup.ItemText fontSize="md">
+                              {canKeepStarred
+                                ? t('widgets.gallery.deleteBoardKeepStarred', {
+                                    count: deletedWhenKeepingStarred,
+                                    starred,
+                                  })
+                                : t('widgets.gallery.deleteBoardKeepStarredUnavailable')}
+                            </RadioGroup.ItemText>
+                            {keepStarredHint ? (
+                              <Text color="fg.muted" fontSize="sm" id={keepStarredHintId}>
+                                {keepStarredHint}
+                              </Text>
+                            ) : null}
+                          </Stack>
+                        </RadioGroup.Item>
+                        <RadioGroup.Item value="deleteAll">
+                          <RadioGroup.ItemHiddenInput />
+                          <RadioGroup.ItemIndicator />
+                          <RadioGroup.ItemText fontSize="md">{deleteAllLabel}</RadioGroup.ItemText>
+                        </RadioGroup.Item>
+                      </Stack>
+                    </RadioGroup.Root>
+                    <Text color="fg.muted" fontSize="sm" id={mediaHintId}>
                       {t('widgets.gallery.deleteBoardIncludeMediaHint')}
                     </Text>
                   </Stack>
                 ) : null}
                 {itemCount > 0 && usageCheck ? (
                   <GalleryMediaUsagePanel
-                    announcement={deletesNoMedia ? withMediaDescription : undefined}
+                    announcement={deletesNoMedia ? withOwnMediaDescription : undefined}
                     check={usageCheck}
                     isRetryDisabled={!isOpen}
                     onRetry={handleRetryUsage}

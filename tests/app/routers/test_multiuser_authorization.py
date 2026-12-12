@@ -1440,7 +1440,7 @@ class TestImageMutationAuth:
         response = client.delete("/api/v1/images/uncategorized", headers=_auth(user1_token))
 
         assert response.status_code == status.HTTP_200_OK
-        delete_many.assert_called_once_with(["deleted.png", "stuck.png"])
+        delete_many.assert_called_once_with(["deleted.png", "stuck.png"], delete_starred=True)
         assert response.json()["deleted_images"] == ["deleted.png"]
         assert response.json()["failed_images"] == ["stuck.png"]
 
@@ -1682,7 +1682,7 @@ class TestImageMutationAuth:
         body = r.json()
         # Auth failure must not advertise the foreign image as deleted, and the image must never reach the service.
         assert body["deleted_images"] == []
-        delete_many.assert_called_once_with([])
+        delete_many.assert_called_once_with([], delete_starred=True)
         mock_invoker.services.image_records.get("user1-batch-del")
 
     def test_non_owner_cannot_delete_image_from_a_board_everyone_can_contribute_to(
