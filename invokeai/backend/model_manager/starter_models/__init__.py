@@ -5,6 +5,8 @@ the sequence someone decided on. It stays written out here rather than assembled
 per-architecture modules, because assembling it would lose that sequence and nothing could
 reconstruct it.
 
+External API models are not listed here: the external generation catalog owns them.
+
 The package exports the two catalogues and the types. Individual models are not API: import one
 from the module that defines it, the way `sd/ip_adapter.py` and `flux/flux_redux.py` do.
 """
@@ -93,37 +95,6 @@ from invokeai.backend.model_manager.starter_models.ernie_image import (
     ernie_image_turbo_gguf_q4_k_m,
     ernie_image_turbo_gguf_q8_0,
     ernie_image_turbo_single_file,
-)
-from invokeai.backend.model_manager.starter_models.external import (
-    alibabacloud_qwen_image_2,
-    alibabacloud_qwen_image_2_pro,
-    alibabacloud_qwen_image_edit_max,
-    alibabacloud_qwen_image_max,
-    alibabacloud_wan26_t2i,
-    atlascloud_flux_2_pro,
-    atlascloud_flux_dev,
-    atlascloud_flux_schnell,
-    atlascloud_grok_imagine_image_2,
-    atlascloud_hidream_o1_1_5,
-    atlascloud_ideogram_v4_quality,
-    atlascloud_ideogram_v4_turbo,
-    atlascloud_krea_2_turbo,
-    atlascloud_mai_image_2_5,
-    atlascloud_nano_banana_2,
-    atlascloud_qwen_image_3,
-    atlascloud_z_image_turbo,
-    gemini_3_1_flash_image_preview,
-    gemini_flash_image,
-    gemini_pro_image_preview,
-    openai_dall_e_3,
-    openai_gpt_image_1,
-    openai_gpt_image_1_5,
-    openai_gpt_image_1_mini,
-    openai_gpt_image_2,
-    seedream_4_0,
-    seedream_4_5,
-    seedream_5_0,
-    seedream_5_0_lite,
 )
 from invokeai.backend.model_manager.starter_models.flux import (
     flux_canny_control_lora,
@@ -684,35 +655,6 @@ STARTER_MODELS: list[StarterModel] = [
     ltx2_5_prompt_enhancer,
     ltx2_5_duration_head,
     taeltx2_3,
-    gemini_flash_image,
-    gemini_pro_image_preview,
-    gemini_3_1_flash_image_preview,
-    atlascloud_flux_schnell,
-    atlascloud_flux_dev,
-    atlascloud_flux_2_pro,
-    atlascloud_qwen_image_3,
-    atlascloud_z_image_turbo,
-    atlascloud_mai_image_2_5,
-    atlascloud_ideogram_v4_turbo,
-    atlascloud_ideogram_v4_quality,
-    atlascloud_krea_2_turbo,
-    atlascloud_hidream_o1_1_5,
-    atlascloud_grok_imagine_image_2,
-    atlascloud_nano_banana_2,
-    openai_gpt_image_2,
-    openai_gpt_image_1_5,
-    openai_gpt_image_1,
-    openai_gpt_image_1_mini,
-    openai_dall_e_3,
-    seedream_5_0,
-    seedream_5_0_lite,
-    seedream_4_5,
-    seedream_4_0,
-    alibabacloud_qwen_image_2_pro,
-    alibabacloud_qwen_image_2,
-    alibabacloud_qwen_image_max,
-    alibabacloud_wan26_t2i,
-    alibabacloud_qwen_image_edit_max,
     anima_base,
     anima_base_int8,
     anima_base_fp8,
@@ -932,6 +874,7 @@ STARTER_BUNDLES: dict[str, StarterModelBundle] = {
     BaseModelType.Ideogram4: StarterModelBundle(name="Ideogram 4", models=ideogram_bundle),
     BaseModelType.MossImage: StarterModelBundle(name="MOSS-Image", models=moss_image_bundle),
 }
+
 
 assert len(STARTER_MODELS) == len({m.source for m in STARTER_MODELS}), "Duplicate starter models"
 

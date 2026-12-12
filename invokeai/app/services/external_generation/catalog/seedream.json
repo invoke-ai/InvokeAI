@@ -1,0 +1,327 @@
+{
+  "schema_version": 1,
+  "provider": {
+    "id": "seedream",
+    "name": "BytePlus Seedream",
+    "protocol": "seedream",
+    "base_url": "https://ark.ap-southeast.bytepluses.com"
+  },
+  "models": [
+    {
+      "provider_model_id": "seedream-5-0-260128",
+      "name": "Seedream 5.0",
+      "description": "BytePlus Seedream 5.0 flagship image generation model (external API). Supports 2K and 4K resolutions, txt2img and img2img with multi-image reference input.",
+      "capabilities": {
+        "modes": [
+          "txt2img",
+          "img2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "max_images_per_request": 15,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 2048,
+            "height": 2048
+          },
+          "3:4": {
+            "width": 1728,
+            "height": 2304
+          },
+          "4:3": {
+            "width": 2304,
+            "height": 1728
+          },
+          "16:9": {
+            "width": 2848,
+            "height": 1600
+          },
+          "9:16": {
+            "width": 1600,
+            "height": 2848
+          },
+          "3:2": {
+            "width": 2496,
+            "height": 1664
+          },
+          "2:3": {
+            "width": 1664,
+            "height": 2496
+          },
+          "21:9": {
+            "width": 3136,
+            "height": 1344
+          }
+        },
+        "max_reference_images": 14
+      },
+      "default_settings": {
+        "width": 2048,
+        "height": 2048,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "batch": true
+      }
+    },
+    {
+      "provider_model_id": "seedream-5-0-lite-260128",
+      "name": "Seedream 5.0 Lite",
+      "description": "BytePlus Seedream 5.0 Lite image generation model (external API). Supports 2K and 4K resolutions, txt2img and img2img with multi-image reference input.",
+      "capabilities": {
+        "modes": [
+          "txt2img",
+          "img2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "max_images_per_request": 15,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 2048,
+            "height": 2048
+          },
+          "3:4": {
+            "width": 1728,
+            "height": 2304
+          },
+          "4:3": {
+            "width": 2304,
+            "height": 1728
+          },
+          "16:9": {
+            "width": 2848,
+            "height": 1600
+          },
+          "9:16": {
+            "width": 1600,
+            "height": 2848
+          },
+          "3:2": {
+            "width": 2496,
+            "height": 1664
+          },
+          "2:3": {
+            "width": 1664,
+            "height": 2496
+          },
+          "21:9": {
+            "width": 3136,
+            "height": 1344
+          }
+        },
+        "max_reference_images": 14
+      },
+      "default_settings": {
+        "width": 2048,
+        "height": 2048,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "batch": true
+      }
+    },
+    {
+      "provider_model_id": "seedream-4-5-251128",
+      "name": "Seedream 4.5",
+      "description": "BytePlus Seedream 4.5 image generation model (external API). Supports 2K and 4K resolutions, txt2img, img2img, batch generation, and multi-image reference input.",
+      "capabilities": {
+        "modes": [
+          "txt2img",
+          "img2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "max_images_per_request": 15,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 2048,
+            "height": 2048
+          },
+          "3:4": {
+            "width": 1728,
+            "height": 2304
+          },
+          "4:3": {
+            "width": 2304,
+            "height": 1728
+          },
+          "16:9": {
+            "width": 2848,
+            "height": 1600
+          },
+          "9:16": {
+            "width": 1600,
+            "height": 2848
+          },
+          "3:2": {
+            "width": 2496,
+            "height": 1664
+          },
+          "2:3": {
+            "width": 1664,
+            "height": 2496
+          },
+          "21:9": {
+            "width": 3136,
+            "height": 1344
+          }
+        },
+        "max_reference_images": 14
+      },
+      "default_settings": {
+        "width": 2048,
+        "height": 2048,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "batch": true
+      }
+    },
+    {
+      "provider_model_id": "seedream-4-0-250828",
+      "name": "Seedream 4.0",
+      "description": "BytePlus Seedream 4.0 image generation model (external API). Supports 1K, 2K, and 4K resolutions, txt2img, img2img, batch generation, and multi-image reference input.",
+      "capabilities": {
+        "modes": [
+          "txt2img",
+          "img2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "max_images_per_request": 15,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 2048,
+            "height": 2048
+          },
+          "3:4": {
+            "width": 1728,
+            "height": 2304
+          },
+          "4:3": {
+            "width": 2304,
+            "height": 1728
+          },
+          "16:9": {
+            "width": 2848,
+            "height": 1600
+          },
+          "9:16": {
+            "width": 1600,
+            "height": 2848
+          },
+          "3:2": {
+            "width": 2496,
+            "height": 1664
+          },
+          "2:3": {
+            "width": 1664,
+            "height": 2496
+          },
+          "21:9": {
+            "width": 3136,
+            "height": 1344
+          }
+        },
+        "max_reference_images": 14
+      },
+      "default_settings": {
+        "width": 2048,
+        "height": 2048,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "batch": true
+      }
+    }
+  ]
+}

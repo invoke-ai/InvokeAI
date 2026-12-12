@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from pathlib import Path
@@ -9,6 +10,8 @@ from PIL import Image
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
+from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
+from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalModelCapabilities,
@@ -16,6 +19,7 @@ from invokeai.backend.model_manager.configs.external_api import (
 )
 from invokeai.backend.model_manager.configs.textual_inversion import TI_File_SD1_Config
 from invokeai.backend.model_manager.taxonomy import ModelSourceType, ModelType
+from tests.fixtures.external_catalog import CATALOG
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -57,6 +61,7 @@ def test_model_manager_external_config_round_trip(
     services.model_manager = mm2_model_manager
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
 
     invoker = DummyInvoker(services)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
@@ -100,6 +105,7 @@ def test_model_manager_external_config_preserves_custom_panel_schema(
     services.model_manager = mm2_model_manager
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
 
     invoker = DummyInvoker(services)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
@@ -132,6 +138,7 @@ def test_model_manager_external_starter_model_applies_panel_schema_overrides(
     services.model_manager = mm2_model_manager
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
 
     invoker = DummyInvoker(services)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
@@ -163,6 +170,7 @@ def test_model_manager_gemini_starter_model_applies_reference_and_resolution_ove
     services.model_manager = mm2_model_manager
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
 
     invoker = DummyInvoker(services)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
@@ -189,6 +197,61 @@ def test_model_manager_gemini_starter_model_applies_reference_and_resolution_ove
         "9:16",
         "16:9",
         "21:9",
+    ]
+
+
+def test_starter_models_list_the_external_models_of_the_services_catalog(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "openai.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "provider": {"id": "openai", "name": "OpenAI", "protocol": "openai_images", "base_url": "https://x"},
+                "models": [
+                    {
+                        "provider_model_id": name,
+                        "name": name,
+                        "description": "d",
+                        "capabilities": {"modes": ["txt2img"]},
+                    }
+                    for name in ("catalog-one", "catalog-two")
+                ],
+            }
+        )
+    )
+    mm2_model_manager.store.add_model(
+        ExternalApiModelConfig(
+            key="installed_catalog_one",
+            name="catalog-one",
+            provider_id="openai",
+            provider_model_id="catalog-one",
+            source="external://openai/catalog-one",
+            capabilities=ExternalModelCapabilities(modes=["txt2img"]),
+        )
+    )
+    services = type("Services", (), {})()
+    services.model_manager = mm2_model_manager
+    services.model_images = DummyModelImages()
+    services.configuration = mm2_app_config
+    services.external_generation = ExternalGenerationService(
+        {}, logging.getLogger("test"), catalog=ExternalCatalog.load(tmp_path, logging.getLogger("test"), "7.1.0")
+    )
+    invoker = DummyInvoker(services)
+    monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(invoker))
+
+    response = client.get("/api/v2/models/starter_models")
+
+    assert response.status_code == 200
+    starters = response.json()["starter_models"]
+    external = [(m["source"], m["is_installed"]) for m in starters if m["source"].startswith("external://")]
+    assert external == [("external://openai/catalog-one", True), ("external://openai/catalog-two", False)]
+    # The catalog's models follow all local starters, contiguously.
+    assert [m["source"].startswith("external://") for m in starters] == [
+        *[False] * (len(starters) - 2),
+        True,
+        True,
     ]
 
 

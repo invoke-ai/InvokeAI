@@ -471,6 +471,7 @@ def _sync_external_starter_models_for_provider(provider_id: str) -> None:
     invoker = ApiDependencies.invoker
     try:
         sync_configured_external_starter_models(
+            catalog=invoker.services.external_generation.catalog,
             configured_provider_ids={provider_id},
             model_manager=invoker.services.model_manager,
             logger=invoker.services.logger,
