@@ -1,3 +1,4 @@
+import type { components } from '@api/schema';
 import type {
   BulkDeleteModelsResponse,
   BulkReidentifyModelsResponse,
@@ -191,6 +192,16 @@ export const scanFolderForModels = (scanPath: string, signal?: AbortSignal): Pro
 
 export const getHuggingFaceModels = (repo: string, signal?: AbortSignal): Promise<HuggingFaceModels> =>
   requestJson<HuggingFaceModels>(`${MODELS_BASE}/hugging_face?hugging_face_repo=${encodeURIComponent(repo)}`, {
+    signal,
+  });
+
+export const previewStarterModelInstalls = (
+  sources: string[],
+  signal?: AbortSignal
+): Promise<components['schemas']['StarterInstallPreview']> =>
+  requestJson(`${MODELS_BASE}/starter_models/install_preview`, {
+    body: JSON.stringify({ sources }),
+    method: 'POST',
     signal,
   });
 
