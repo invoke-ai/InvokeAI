@@ -1555,14 +1555,21 @@ describe('CurrentImageFlowNode', () => {
   });
 
   it('does not render again for gallery changes that leave the shown image alone', async () => {
-    const renders = vi.spyOn(exportMocks, 'progressImage', 'get');
     const project = createGalleryProject({ recentImages: [recent], selectedBoardId: 'a' });
     await render(project);
     await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
-    const settled = renders.mock.calls.length;
+    // React Flow renders the node again once its initial measurement is available.
+    await expect.element(host.querySelector<HTMLElement>('.react-flow__node')!).toBeVisible();
 
-    await act(() => project.setGalleryValues({ recentImages: [recent], selectedBoardId: 'b', galleryPage: 3 }));
-    expect(renders.mock.calls.length).toBe(settled);
-    renders.mockRestore();
+    const renders = vi.spyOn(exportMocks, 'progressImage', 'get');
+    try {
+      await act(() => project.setGalleryValues({ recentImages: [recent], selectedBoardId: 'b', galleryPage: 3 }));
+      expect(renders).not.toHaveBeenCalled();
+
+      await act(() => project.setGalleryValues({ recentImages: [chosen] }));
+      expect(renders).toHaveBeenCalled();
+    } finally {
+      renders.mockRestore();
+    }
   });
 });

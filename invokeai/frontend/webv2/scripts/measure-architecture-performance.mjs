@@ -3,7 +3,12 @@ import { dirname, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium } from 'playwright';
 
-import { observeBrowserDiagnostics, waitForRenderedMedia, runSustainedWorkload } from './browser-validation.mjs';
+import {
+  observeBrowserDiagnostics,
+  waitForEmptyProjectInbox,
+  waitForRenderedMedia,
+  runSustainedWorkload,
+} from './browser-validation.mjs';
 import { startMockBackend } from './mock-backend.mjs';
 import {
   BROWSER_RESOURCE_METRIC_KEYS,
@@ -266,6 +271,7 @@ const measureLayoutReturnSwitch = async (page, fixture) => {
   }, fixture.layoutReturnReadyMark);
   await awayTab.click();
   await waitForSemanticMark(page, fixture.layoutReturnReadyMark);
+  await waitForEmptyProjectInbox(page);
   await settleMainThread(page);
 
   const interactionMark = `invokeai:interaction:${fixture.id}:${fixture.stateProfile}:layout-return-switch`;
@@ -384,6 +390,7 @@ const runSample = async (browser, fixture, sample) => {
         ? page.getByRole('tab', { exact: true, name: fixture.layoutPreset })
         : page.getByRole('button', { name: /^Center view:/ });
       await activationTrigger.waitFor({ timeout: 10_000 });
+      await waitForEmptyProjectInbox(page);
       const beforeActivation = await resourceCollector.settle();
       const beforePaths = new Set(beforeActivation.map((resource) => resource.path));
       const interactionMark = `invokeai:interaction:${fixture.id}:${fixture.stateProfile}:layout-switch`;
@@ -481,6 +488,7 @@ const runSample = async (browser, fixture, sample) => {
 
     let projectSwitchMs = 0;
     if (fixture.measureProjectSwitch) {
+      await waitForEmptyProjectInbox(page);
       const projectSwitcher = page.getByRole('button', { name: /^Switch project\. Current project:/ });
       const originalProjectName = (await projectSwitcher.textContent())?.trim();
       if (!originalProjectName) {
@@ -488,27 +496,22 @@ const runSample = async (browser, fixture, sample) => {
       }
 
       await projectSwitcher.click();
-      const newProjectSave = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/projects/',
-        { timeout: 10_000 }
-      );
-      await diagnostics.withGalleryProjectSwitch(() =>
-        page.getByRole('menuitem', { exact: true, name: /new project/i }).click()
-      );
+      const [newProjectSave] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/projects/',
+          { timeout: 10_000 }
+        ),
+        diagnostics.withGalleryProjectSwitch(() =>
+          page.getByRole('menuitem', { exact: true, name: /new project/i }).click()
+        ),
+      ]);
+      await newProjectSave.finished();
       await page.waitForFunction(
         (name) => document.querySelector('button[aria-label^="Switch project."]')?.textContent?.trim() !== name,
         originalProjectName
       );
-      // Wait for first autosave reconciliation and paint so layout-switch timing excludes board assignment.
-      const newProjectSaveResponse = await newProjectSave;
-      await newProjectSaveResponse.finished();
-      await page.evaluate(
-        () =>
-          new Promise((resolvePaint) => {
-            requestAnimationFrame(() => requestAnimationFrame(resolvePaint));
-          })
-      );
+      await waitForEmptyProjectInbox(page);
       await projectSwitcher.click();
       const originalProject = page.getByRole('menuitemradio').filter({ hasText: originalProjectName });
       await originalProject.waitFor({ timeout: 10_000 });
