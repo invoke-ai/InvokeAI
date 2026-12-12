@@ -127,6 +127,9 @@ describe('hotkey keys', () => {
       // Finnish: the key at US [ types å.
       expect(firing(press({ code: 'BracketLeft', key: 'å' }))).toEqual([]);
       expect(firing(press({ code: 'BracketLeft', ctrlKey: true, key: 'å' }))).toEqual(['mod+[']);
+      // German: ] is AltGr+9, so Ctrl+] is reached at the US ] key, which types +.
+      expect(isHotkeyPress(press({ code: 'BracketRight', ctrlKey: true, key: '+' }), 'mod+]', false, false)).toBe(true);
+      expect(isHotkeyPress(press({ code: 'NumpadDecimal', key: '.' }), '.', false, false)).toBe(false);
     });
 
     it('fires only the binding whose modifiers are held on a US layout', () => {
@@ -138,6 +141,14 @@ describe('hotkey keys', () => {
       const cmdShift = press({ code: 'BracketLeft', key: '[', metaKey: true, shiftKey: true });
       expect(acceptsHotkeyPress(cmdShift, 'mod+shift+[', true)).toBe(true);
       expect(acceptsHotkeyPress(cmdShift, 'mod+[', true)).toBe(false);
+      // Windows can report AltGr for a real Ctrl+Alt.
+      const ctrlAlt = {
+        ...press({ altKey: true, code: 'BracketLeft', ctrlKey: true, key: '[' }),
+        getModifierState: (modifier: string) => ['Alt', 'AltGraph', 'Control'].includes(modifier),
+      } as unknown as KeyboardEvent;
+      expect(isHotkeyPress(ctrlAlt, 'mod+alt+[', false, true)).toBe(true);
+      expect(isHotkeyPress(ctrlAlt, '[', false, true)).toBe(false);
+      expect(eventToHotkeyString(ctrlAlt, false, true)).toBe('mod+alt+[');
     });
 
     it('dispatches to the accepting binding, by character before position, though tinykeys runs its first match', () => {

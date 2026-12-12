@@ -81,7 +81,10 @@ const IS_WINDOWS = typeof navigator !== 'undefined' && navigator.platform === 'W
 const HELD_MODIFIER_ORDER = ['ctrl', 'meta', 'shift', 'alt'] as const;
 type HeldModifier = (typeof HELD_MODIFIER_ORDER)[number];
 
-/** Held modifiers, less the Shift and AltGr (macOS: Option) that typed `symbol`: they pick the character, not a chord. */
+/**
+ * Held modifiers, less the Shift and AltGr (macOS: Option) that typed `symbol` away from its US position. At that
+ * position the symbol is unmodified, so every modifier there is a chord (Windows may report AltGr for Ctrl+Alt).
+ */
 const pressModifiers = (
   event: KeyboardEvent,
   symbol: string | undefined,
@@ -96,11 +99,8 @@ const pressModifiers = (
   };
   const held = new Set(HELD_MODIFIER_ORDER.filter((modifier) => flags[modifier]));
 
-  if (symbol !== undefined && event.key === symbol) {
-    // At its own US position the symbol is unshifted, so Shift there is a chord (macOS un-shifts `key` under Cmd).
-    if (event.code !== SYMBOL_CODES.get(symbol)) {
-      held.delete('shift');
-    }
+  if (symbol !== undefined && event.key === symbol && event.code !== SYMBOL_CODES.get(symbol)) {
+    held.delete('shift');
     if (event.getModifierState?.('AltGraph') === true || (isMacOs && event.altKey)) {
       held.delete('alt');
       if (isWindows) {
@@ -144,7 +144,7 @@ export const eventToHotkeyString = (event: KeyboardEvent, isMacOs = IS_MAC_OS, i
     return normalizeHotkeyString([...modifiers, (physical[1] ?? physical[2]!).toLowerCase()].join('+'));
   }
 
-  // A symbol records without the Shift or AltGr that typed it, as `acceptsHotkeyPress` matches it.
+  // A symbol records as `acceptsHotkeyPress` matches it, without the Shift or AltGr that typed it.
   const typed = SYMBOL_CODES.has(event.key) ? pressModifiers(event, event.key, isMacOs, isWindows) : held;
   return normalizeHotkeyString([...toBindingModifiers(typed, isMacOs), event.key].join('+'));
 };
@@ -202,8 +202,8 @@ const toModifierKey = (modifiers: Iterable<string>): string => {
 };
 
 /**
- * A symbol matches by character with exact modifiers, the Shift or AltGr that typed it aside; a chord also matches its
- * US position.
+ * A symbol matches by character with exact `pressModifiers`, never from the numpad; a chord also matches its US position,
+ * which is the only way to reach it where AltGr types the symbol and Windows reports AltGr as Ctrl+Alt.
  * A letter's positional match requires no typed Latin character and no AltGr, so other layouts keep their letters.
  */
 export const acceptsHotkeyPress = (
@@ -217,6 +217,9 @@ export const acceptsHotkeyPress = (
   const symbolCode = SYMBOL_CODES.get(key);
 
   if (symbolCode !== undefined) {
+    if ((event.code ?? '').startsWith('Numpad')) {
+      return false;
+    }
     const wanted = parts.slice(0, -1).map((part) => (part === 'mod' ? (isMacOs ? 'meta' : 'ctrl') : part));
 
     return (
