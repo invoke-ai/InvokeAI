@@ -186,6 +186,7 @@ class HuggingFaceMetadataFetch(ModelMetadataFetchBase):
                         ".pth",
                         ".pt",
                         ".ckpt",
+                        ".gguf",
                     )
                 )
             ]

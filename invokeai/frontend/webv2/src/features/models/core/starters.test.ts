@@ -1,143 +1,115 @@
 import { describe, expect, it } from 'vitest';
 
-import type { StarterModel } from './types';
+import type { StarterBuild, StarterModel, StarterRow } from './types';
 
-import { DEFAULT_STARTER_MODEL_FILTERS, filterStarterModels, findBundlePreviewDecoder } from './starters';
+import { DEFAULT_FILTERS, filterStarters, indexStarters } from './starters';
 
-const createStarter = (overrides: Partial<StarterModel>): StarterModel => ({
-  base: 'sdxl',
-  description: 'A starter model',
+const config = (name: string, base: string, type: string, source = name): StarterModel => ({
+  base,
+  name,
+  source,
+  type,
+  description: '',
   is_installed: false,
-  name: 'Model',
-  source: 'owner/repo',
-  type: 'main',
-  ...overrides,
 });
 
-const catalog: StarterModel[] = [
-  createStarter({ base: 'sdxl', name: 'Juggernaut XL', type: 'main' }),
-  createStarter({ base: 'flux', description: 'Fast FLUX finetune', name: 'Alpha FLUX', type: 'main' }),
-  createStarter({ base: 'sd-1', name: 'Detail Tweaker', type: 'lora', variant: 'inpaint' }),
+const build = (source: string, label: string, download_bytes: number): StarterBuild => ({
+  source,
+  label,
+  download_bytes,
+  memory_bytes: null,
+  fit: 'fits',
+  reason: null,
+  estimated: true,
+  gated: false,
+  meaning: '',
+  files: [{ source, installed_key: null, role: 'Model', size_bytes: download_bytes }],
+});
+
+const configs = [
+  config('Krea Turbo (int8)', 'krea-2', 'main', 'int8'),
+  config('Krea Turbo (GGUF)', 'krea-2', 'main', 'gguf'),
+  config('Krea Control', 'krea-2', 'controlnet'),
+  config('Universal upscale', 'any', 'spandrel_image_to_image'),
+  { ...config('Preview', 'flux', 'tiny_autoencoder'), compatible_bases: ['krea-2'] },
+  config('Krea hosted', 'external', 'external_image_generator', 'external://openai/krea'),
+  config('Other hosted', 'external', 'external_image_generator', 'external://openai/other'),
 ];
+const rows: StarterRow[] = [
+  {
+    name: 'Krea Turbo',
+    scope: 'models',
+    task: 'Image',
+    license: 'Restricted',
+    summary: '',
+    builds: [build('int8', 'int8', 10), build('gguf', 'GGUF Q8_0', 20)],
+  },
+  {
+    name: 'Krea Control',
+    scope: 'addons',
+    task: 'Control',
+    license: null,
+    summary: '',
+    builds: [build('Krea Control', 'Full', 3)],
+  },
+  {
+    name: 'Universal upscale',
+    scope: 'addons',
+    task: 'Upscale',
+    license: null,
+    summary: '',
+    builds: [build('Universal upscale', 'Full', 1)],
+  },
+  {
+    name: 'Preview',
+    scope: 'components',
+    task: 'Live previews',
+    license: null,
+    summary: '',
+    builds: [build('Preview', 'Full', 2)],
+  },
+];
+const index = indexStarters(configs);
 
-describe('filterStarterModels', () => {
-  it('sorts by name, ignoring case, unless the user picks another order', () => {
-    const mixedCase = [...catalog, createStarter({ name: 'bright LoRA', type: 'lora' })];
-
-    expect(filterStarterModels(mixedCase, DEFAULT_STARTER_MODEL_FILTERS, '').map((m) => m.name)).toEqual([
-      'Alpha FLUX',
-      'bright LoRA',
-      'Detail Tweaker',
-      'Juggernaut XL',
-    ]);
-    expect(
-      filterStarterModels(mixedCase, { ...DEFAULT_STARTER_MODEL_FILTERS, sortDirection: 'desc' }, '').map((m) => m.name)
-    ).toEqual(['Juggernaut XL', 'Detail Tweaker', 'bright LoRA', 'Alpha FLUX']);
+describe('Add Models scopes', () => {
+  it('retargets a specific build without losing the other options or mixing terms from separate builds', () => {
+    const result = filterStarters(rows, index, 'krea q8', DEFAULT_FILTERS, []);
+    expect(result.matches.models[0]?.build.download_bytes).toBe(20);
+    expect(result.matches.models[0]?.row.builds.map((option) => option.label)).toEqual(['int8', 'GGUF Q8_0']);
+    expect(filterStarters(rows, index, 'krea q8 int8', DEFAULT_FILTERS, []).counts.models).toBe(0);
   });
 
-  it('keeps catalog order under the catalog sort', () => {
-    const catalogOrder = { ...DEFAULT_STARTER_MODEL_FILTERS, sortField: 'default' as const };
-
-    expect(filterStarterModels(catalog, catalogOrder, '').map((m) => m.name)).toEqual([
-      'Juggernaut XL',
-      'Alpha FLUX',
-      'Detail Tweaker',
-    ]);
-  });
-
-  it('matches search terms against name, description, taxonomy, and variant', () => {
-    expect(filterStarterModels(catalog, DEFAULT_STARTER_MODEL_FILTERS, 'finetune').map((m) => m.name)).toEqual([
-      'Alpha FLUX',
-    ]);
-    expect(filterStarterModels(catalog, DEFAULT_STARTER_MODEL_FILTERS, 'inpaint lora').map((m) => m.name)).toEqual([
-      'Detail Tweaker',
-    ]);
-    expect(filterStarterModels(catalog, DEFAULT_STARTER_MODEL_FILTERS, 'nonexistent')).toEqual([]);
-  });
-
-  it('filters by type and base', () => {
-    expect(
-      filterStarterModels(catalog, { ...DEFAULT_STARTER_MODEL_FILTERS, typeFilter: 'lora' }, '').map((m) => m.name)
-    ).toEqual(['Detail Tweaker']);
-    expect(
-      filterStarterModels(catalog, { ...DEFAULT_STARTER_MODEL_FILTERS, baseFilter: 'flux' }, '').map((m) => m.name)
-    ).toEqual(['Alpha FLUX']);
-  });
-
-  it('shows a model under the other bases it serves, as well as its own', () => {
-    const withDecoder = [
-      ...catalog,
-      createStarter({ base: 'flux', compatible_bases: ['z-image'], name: 'TAEF1', type: 'tiny_autoencoder' }),
-      createStarter({ base: 'z-image', name: 'Z-Image Turbo', type: 'main' }),
-    ];
-    const byBase = (baseFilter: string) =>
-      filterStarterModels(withDecoder, { ...DEFAULT_STARTER_MODEL_FILTERS, baseFilter }, '').map((m) => m.name);
-
-    expect(byBase('z-image')).toEqual(['TAEF1', 'Z-Image Turbo']);
-    expect(byBase('flux')).toEqual(['Alpha FLUX', 'TAEF1']);
-  });
-
-  it('sorts by base', () => {
-    expect(
-      filterStarterModels(catalog, { ...DEFAULT_STARTER_MODEL_FILTERS, sortField: 'base' as const }, '').map(
-        (m) => m.base
-      )
-    ).toEqual(['flux', 'sd-1', 'sdxl']);
-  });
-
-  it('sorts unknown bases deterministically via their fallback labels', () => {
-    const withUnknown = [...catalog, createStarter({ base: 'zeta-arch', name: 'Zeta Model' })];
-
-    expect(
-      filterStarterModels(withUnknown, { ...DEFAULT_STARTER_MODEL_FILTERS, sortField: 'base' as const }, '').map(
-        (m) => m.base
-      )
-    ).toEqual(['flux', 'sd-1', 'sdxl', 'zeta-arch']);
-  });
-});
-
-describe('findBundlePreviewDecoder', () => {
-  const taef1 = createStarter({
-    base: 'flux',
-    compatible_bases: ['z-image'],
-    name: 'TAEF1',
-    source: 'taef1',
-    type: 'tiny_autoencoder',
-  });
-  const taesdxl = createStarter({ base: 'sdxl', name: 'TAESDXL', source: 'taesdxl', type: 'tiny_autoencoder' });
-  const starters = [taesdxl, taef1];
-  const bundle = (...models: StarterModel[]) => ({ models, name: 'Bundle' });
-  const encoder = createStarter({ base: 'any', name: 'Encoder', type: 'qwen3_encoder' });
-
-  it('finds the decoder a family shares through its compatible bases', () => {
-    expect(findBundlePreviewDecoder(bundle(createStarter({ base: 'z-image' }), encoder), starters)).toEqual({
-      decoder: taef1,
-      family: 'z-image',
+  it('scopes add-ons to owned families until search reaches across scopes and counts hosted models by name', () => {
+    const owned = ['sdxl'];
+    expect(filterStarters(rows, index, '', DEFAULT_FILTERS, owned).matches.addons.map((item) => item.row.name)).toEqual(
+      ['Universal upscale']
+    );
+    expect(filterStarters(rows, index, 'krea', DEFAULT_FILTERS, owned).counts).toEqual({
+      models: 1,
+      addons: 1,
+      components: 0,
+      hosted: 1,
     });
+    const providers = filterStarters(rows, index, 'OpenAI', DEFAULT_FILTERS, owned);
+    expect(providers.counts.hosted).toBe(2);
+    expect([...providers.hosted.keys()]).toEqual(['openai']);
   });
 
-  it('finds the decoder filed under the family itself', () => {
-    expect(findBundlePreviewDecoder(bundle(createStarter({ base: 'flux' })), starters)?.decoder).toBe(taef1);
+  it('includes the SDXL refiner for SDXL owners and in SDXL family filters', () => {
+    const refiner = config('SDXL refiner', 'sdxl-refiner', 'main');
+    const refinerRow: StarterRow = { ...rows[1]!, name: refiner.name, builds: [build(refiner.source, 'Full', 10)] };
+    const starters = indexStarters([refiner]);
+    expect(filterStarters([refinerRow], starters, '', DEFAULT_FILTERS, ['sdxl']).counts.addons).toBe(1);
+    expect(filterStarters([refinerRow], starters, '', { ...DEFAULT_FILTERS, family: 'sdxl' }, []).counts.addons).toBe(
+      1
+    );
+    expect(filterStarters([refinerRow], starters, '', DEFAULT_FILTERS, ['flux']).counts.addons).toBe(0);
   });
 
-  it('gives nothing once the decoder is installed', () => {
-    const installed = [taesdxl, { ...taef1, is_installed: true }];
-    expect(findBundlePreviewDecoder(bundle(createStarter({ base: 'flux' })), installed)).toBeNull();
-  });
-
-  it('names the next missing decoder when a family has two', () => {
-    const taew2_1 = createStarter({ base: 'wan', is_installed: true, name: 'TAEW2.1', type: 'tiny_autoencoder' });
-    const taew2_2 = createStarter({ base: 'wan', name: 'TAEW2.2', type: 'tiny_autoencoder' });
-    expect(findBundlePreviewDecoder(bundle(createStarter({ base: 'wan' })), [taew2_1, taew2_2])?.decoder).toBe(taew2_2);
-  });
-
-  it('gives nothing for a family without a decoder', () => {
-    expect(findBundlePreviewDecoder(bundle(createStarter({ base: 'cogview4' })), starters)).toBeNull();
-  });
-
-  it('gives nothing when the main models name no single family', () => {
-    const mixed = bundle(createStarter({ base: 'flux' }), createStarter({ base: 'sdxl' }));
-    expect(findBundlePreviewDecoder(mixed, starters)).toBeNull();
-    expect(findBundlePreviewDecoder(bundle(encoder), starters)).toBeNull();
+  it('finds cross-family decoders and sorts by missing bytes when asked', () => {
+    const filters = { ...DEFAULT_FILTERS, family: 'krea-2', type: 'tiny_autoencoder' };
+    expect(filterStarters(rows, index, '', filters, []).matches.components[0]?.row.name).toBe('Preview');
+    const sorted = filterStarters(rows, index, '', { ...DEFAULT_FILTERS, sort: 'size' }, []);
+    expect(sorted.matches.addons.map((item) => item.row.name)).toEqual(['Universal upscale', 'Krea Control']);
   });
 });

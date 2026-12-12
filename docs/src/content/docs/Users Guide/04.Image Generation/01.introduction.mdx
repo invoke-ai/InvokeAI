@@ -31,7 +31,7 @@ When you switch models, the panel keeps your prompt and settings and adjusts onl
 
 Many newer models are installed as a single file that holds only the main network, and need companion models, such as a text encoder and a VAE, to generate. For these models the panel shows a **Components** section with a slot for each companion model. A Diffusers install of the same model carries its own components and leaves the slots on **Model default**. [Submodels](/users-guide/models/model-families/#submodels) explains what each component does, and each model family's page under [Local Models](/users-guide/models/model-families/#model-families) lists the ones it needs.
 
-If a required component is missing, **Invoke** is disabled and its tooltip names the slot to fill, for example *"Generate needs a VAE for FLUX models."* Pick an installed model in the slot, or install the family's starter bundle from the Model Manager, which includes everything the family needs.
+If a required component is missing, **Invoke** is disabled and its tooltip names the slot to fill, for example *"Generate needs a VAE for FLUX models."* Pick an installed model in the slot. To install missing files, open **Model Manager → Add Models** and select your model and build. You can also install a VAE or encoder directly from **Components**.
 
 ## Your first image
 

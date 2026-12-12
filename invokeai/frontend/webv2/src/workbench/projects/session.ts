@@ -17,6 +17,7 @@ export interface WorkbenchSearch {
   new?: true;
   project?: string;
   intent?: LaunchpadIntentId;
+  starter?: string;
 }
 
 export interface WorkbenchSessionBlob {

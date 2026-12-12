@@ -2,6 +2,8 @@ from abc import ABC, abstractmethod
 from threading import Event
 from typing import Optional, Protocol
 
+import torch
+
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput
 from invokeai.app.services.invocation_services import InvocationServices
 from invokeai.app.services.session_processor.session_processor_common import SessionProcessorStatus
@@ -54,6 +56,12 @@ class SessionProcessorBase(ABC):
     checking the session queue for new sessions to execute. It must coordinate with the
     invocation queue to ensure only one session is executing at a time.
     """
+
+    @property
+    @abstractmethod
+    def generation_devices(self) -> tuple[torch.device, ...]:
+        """Devices assigned to workers at startup. Pending configuration changes apply only after restart."""
+        ...
 
     @abstractmethod
     def resume(self) -> SessionProcessorStatus:

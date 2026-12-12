@@ -43,17 +43,16 @@ and [Low-VRAM mode](/configuration/optimization/low-vram-mode/).
 
 ## Installing
 
-The simplest path is the **FLUX.1** bundle in the Model Manager. It installs:
+In **Model Manager → Add Models**, choose **FLUX.1 schnell** for fast generation, or choose a
+**dev**, **Kontext**, **Krea** or **Fill** model. Select a build to see the matching T5 encoder,
+CLIP-L encoder and FLUX VAE. The SDNQ pipeline already contains its components.
 
-- FLUX.1 schnell (quantized) and FLUX.1 dev (quantized)
-- FLUX.1 Kontext dev (quantized) and FLUX.1 Krea dev (quantized)
-- FLUX Fill and FLUX Redux
-- the FLUX VAE, the int8 T5 encoder and the CLIP-L encoder
-- the InstantX Union ControlNet, the Canny and Depth Control LoRAs, and the XLabs IP-Adapter
+Install FLUX Redux, the InstantX Union ControlNet, the Canny and Depth Control LoRAs or the XLabs
+IP-Adapter separately from **Add-ons**.
 
-Only FLUX.1 schnell, the VAE and the encoders (T5, CLIP, and the SigLIP image encoder FLUX Redux uses) in
-the bundle allow commercial use. Its other models are FLUX.1 [dev] models or add-ons built on it, under
-non-commercial terms. Some download from gated repositories; see [License](#license).
+FLUX.1 schnell, the VAE and the encoders (including the SigLIP image encoder FLUX Redux uses) allow
+commercial use. The **dev** models and add-ons built on them have non-commercial terms.
+Some download from gated repositories. See [License](#license).
 
 Individual starter models for the main model:
 

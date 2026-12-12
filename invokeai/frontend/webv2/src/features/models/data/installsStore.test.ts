@@ -13,11 +13,15 @@ const dependencies = vi.hoisted(() => ({
   listModelInstalls: vi.fn(),
   refreshModels: vi.fn(),
   refreshStartersIfLoaded: vi.fn(),
+  invalidateStarterPlan: vi.fn(),
 }));
 
 vi.mock('./api', () => ({ listModelInstalls: dependencies.listModelInstalls }));
 vi.mock('./modelsStore', () => ({ refreshModels: dependencies.refreshModels }));
-vi.mock('./startersStore', () => ({ refreshStartersIfLoaded: dependencies.refreshStartersIfLoaded }));
+vi.mock('./startersStore', () => ({
+  invalidateStarterPlan: dependencies.invalidateStarterPlan,
+  refreshStartersIfLoaded: dependencies.refreshStartersIfLoaded,
+}));
 
 beforeEach(() => {
   vi.resetModules();
@@ -25,6 +29,7 @@ beforeEach(() => {
   dependencies.listModelInstalls.mockReset().mockResolvedValue([]);
   dependencies.refreshModels.mockReset().mockResolvedValue(undefined);
   dependencies.refreshStartersIfLoaded.mockReset();
+  dependencies.invalidateStarterPlan.mockReset();
 });
 
 describe('model install event interpretation', () => {
@@ -577,12 +582,25 @@ describe('model install event interpretation', () => {
       modelName: 'Installed Model',
       source: 'org/model',
     });
+    expect(dependencies.invalidateStarterPlan).toHaveBeenCalledOnce();
     expect(dependencies.refreshModels).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(250);
     expect(dependencies.refreshModels).toHaveBeenCalledTimes(1);
     expect(dependencies.refreshStartersIfLoaded).toHaveBeenCalledTimes(1);
     expect(dependencies.listModelInstalls).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalidates the plan when REST learns a completion even without a socket event', async () => {
+    const store = await import('./installsStore');
+    store.addInstallJob({ id: 7, source: 'org/model', status: 'running' });
+    dependencies.listModelInstalls.mockResolvedValue([{ id: 7, source: 'org/model', status: 'completed' }]);
+    await store.refreshInstalls();
+    await store.refreshInstalls();
+    expect(dependencies.invalidateStarterPlan).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(dependencies.refreshStartersIfLoaded).toHaveBeenCalledOnce();
   });
 
   it('coalesces a burst of completions into one library refetch', async () => {

@@ -48,7 +48,7 @@ Expand Prompt samples its rewrite, so repeated expansions differ; Black Forest L
 
 LTX-2.5 was trained on long, single-paragraph audio-visual captions, and its own text encoder is not trained to write them. Lightricks pairs the model with a small dedicated enhancer, and InvokeAI offers the same pairing through Expand Prompt:
 
-* Install **LTX-2.5 Prompt Enhancer (Gemma-4 E2B)** from the starter models (`google/gemma-4-E2B-it`, ~10 GB). It is optional and not part of the LTX 2.5 bundle.
+* Install **LTX-2.5 Prompt Enhancer (Gemma-4 E2B)** from **Add Models → Components** (`google/gemma-4-E2B-it`, ~10 GB). It is optional.
 * Two system prompts ship with InvokeAI: **LTX-2.5 Text-to-Video** and **LTX-2.5 Image-to-Video**, the release's own texts.
 
 In the Video panel with an LTX-2 model selected, Expand Prompt preselects the matching system prompt. For the model, a pick in the open popover comes first, then the model saved for the project, then the enhancer when it was installed from the starter models or as `google/gemma-4-E2B-it`, then the first available model. When the enhancer is installed but another model is selected, the popover shows **Recommended for this model** with a **Use it** button, which saves it like any other pick; when it is not installed, the popover points you to the starter models. With a **first frame** set it shows the frame with **Describe from the first frame** ticked and uses the Image-to-Video prompt, so the caption begins from what the image shows. Untick it, or pick a model that cannot read images (the popover says so), and it uses the Text-to-Video prompt instead. A model or system prompt you pick in the open popover overrides the suggestion.

@@ -1,7 +1,7 @@
 ---
 title: Managing media generation models
 description: Install, add API keys for, edit and maintain image and video models in the Model Manager.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-11
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -54,53 +54,53 @@ Some models carry license terms that limit commercial use or use on public serve
 
 ## Install your first model
 
-The Model Manager is for administrators: in [multi-user mode](/configuration/multi-user-mode/admin-guide/) other accounts don't see it. Open it from the Invoke menu at the top left (**Manage › Models**) or from **Models** in the Launchpad. While no models are installed, the Launchpad's home page also shows the starter bundles.
+In [multi-user mode](/configuration/multi-user-mode/admin-guide/) only administrators can manage models. Open **Manage › Models** from the Invoke menu or choose **Models** in the Launchpad. If you still need a model to generate an image, you can also start from **Make your first image** on **Home**.
 
-<ModelManagerSketch label="Sketch of the Model Manager: the installed model library on the left, and on the right the Add Models tab with a search field, a Scan models folder button, starter bundle chips, an Install button named after the bundle and starter models with Install buttons, above the install queue. Numbered callouts mark the controls described below.">
+<ModelManagerSketch label="The installed model library is on the left. The Add Models tab on the right shows hardware and queue status, search and import, first image setup and a catalog of models and builds. Numbered callouts explain the controls.">
   <Callout x={24.2} y={40} labelSide="right" label="Library">Your installed models, with their base and format. Search, filter and sort them above the list; click one to open it in the model's tab.</Callout>
   <Callout x={28.4} y={4.25} labelSide="bottom" label="Library menu">**Refresh model list**, **Clean up orphaned models…** and **Empty model cache**, which unloads every model from RAM and VRAM.</Callout>
-  <Callout x={61.9} y={4.25} labelSide="bottom" label="Add Models">Starter models and every other way to install. It opens here while the library is empty.</Callout>
+  <Callout x={61.9} y={4.25} labelSide="bottom" label="Add Models">Browse the catalog or import your own files. This tab opens when the library is empty.</Callout>
   <Callout x={75.6} y={4.25} labelSide="bottom" label="API Keys">Keys for external providers, a HuggingFace token and a Civitai key.</Callout>
-  <Callout x={83} y={14.75} labelSide="top" label="Search or add">Type to search the starter models, or paste a URL, a HuggingFace repo ID or a path on the server. See [Other ways to install](#other-ways-to-install).</Callout>
-  <Callout x={74} y={22.5} labelSide="bottom" label="Scan models folder">Lists the model files in the server's models folder, whose path is shown beside the button, so you can register files copied there. The button turns into **Stop** while the scan runs. If the server can't report the folder, a message says so with **Retry**.</Callout>
-  <Callout x={90} y={29.75} labelSide="top" label="Bundles">**All** lists every starter model; each bundle chip lists the recommended models for one family. A check mark means the whole bundle is installed. The menu at the end filters and sorts the list.</Callout>
-  <Callout x={81.25} y={37} labelSide="left" label="Install bundle">**Install** followed by the bundle's name, such as **Install SDXL**. Queues every model of the chosen bundle that isn't installed yet.</Callout>
-  <Callout x={87.2} y={47.25} labelSide="left" label="Install">Installs one starter model and any models it depends on, such as its VAE or text encoder.</Callout>
-  <Callout x={82.5} y={94.5} labelSide="left" label="Install queue">Download and install progress. Expand it to pause, resume, retry or cancel installs and to clear finished ones.</Callout>
+  <Callout x={83} y={14.75} labelSide="top" label="Runs on and Queue">Check available memory and disk space. If you have several devices, you can preview how well models fit on one without changing where jobs run. **Queue** opens download and install progress.</Callout>
+  <Callout x={74} y={22.5} labelSide="bottom" label="Search and Import">Search the catalog or paste a URL, a Hugging Face repo ID or a path on the server. **Import** also lets you scan the models folder. See [Other ways to install](#other-ways-to-install).</Callout>
+  <Callout x={90} y={29.75} labelSide="top" label="First image setup">Check the suggested model, image size and step count. Use **First image setup** under **Runs on** to return to this suggestion.</Callout>
+  <Callout x={81.25} y={37} labelSide="left" label="See files and Install">Review the files needed for this setup and the size of the download. **Install** queues the missing files together.</Callout>
+  <Callout x={87.2} y={47.25} labelSide="left" label="Catalog">Choose **Models**, **Add-ons**, **Components** or **Hosted**. Filters help narrow the list to a family or task.</Callout>
+  <Callout x={82.5} y={94.5} labelSide="left" label="Builds">Compare versions of the same model by download size, memory use and how well they fit your hardware. Select a build to review its files.</Callout>
 </ModelManagerSketch>
 
 <Steps>
 
-1. Open the Model Manager. It shows **Add Models** when nothing is installed; otherwise open that tab.
+1. Open **Add Models**. If **Make your first image** suggests a local model, choose **See files** to check which files you already have and what each one does. If no local setup is verified for your hardware, you can browse local models or use a hosted provider.
 
-2. Choose the bundle chip for the model family you want, such as **FLUX.2**, **SDXL** or **Z-Image**. The [model family pages](/users-guide/models/model-families/#model-families) list what each family needs.
+2. To choose a different model, browse **Models** and open its **Builds**. Fit ratings assume one image or clip at the standard size. **est.** means the rating is an estimate. The [model family pages](/users-guide/models/model-families/#model-families) list what each family needs.
 
-3. Press **Install** followed by the bundle's name, such as **Install SDXL**, or **Install** on single models. Dependencies are queued with them.
+3. Choose **Install** to queue the model and its required components together. If you already have some files, **Repair** finishes an incomplete first image setup.
 
-4. Follow the downloads in the **Install queue**. Large models take a while. A finished model appears in the library and in every model picker. Each row's stop button cancels its install; the **X** on a finished row only removes it from the list. Cancelling a download that has already fetched data asks first, since that data is discarded, and **Cancel all…** confirms how many installs it stops.
+4. Open **Queue** to track progress, pause, resume or retry. Cancelling a partial download discards the downloaded data after you confirm. The **X** on a finished row removes it from the list. Once the first image setup is ready, **Open in Generate** starts a new draft with the model and preset. Your existing canvas stays unchanged.
 
 </Steps>
 
 Use **Visit source** on a starter model to open its model page in a new tab. If it has several source pages, choose one from the menu. These links stay in the installed model's details after downloading, including for dependencies installed with it.
 
-Until a model that can generate is installed, the Launchpad's **Home** page says so. Administrators can install the recommended starter bundle there in one click (it says what the bundle suits and links the hardware requirements) or open another bundle in the Model Manager; other users see a notice to ask an administrator. Home also counts installs that failed or need attention, with **Review** to open the install queue.
+On **Home**, administrators can use the same first image setup or choose another model. Other users see a notice to ask an administrator if they need a model. **Review** opens the queue for failed installs and those that need attention.
 
 ## Other ways to install
 
-Paste a source into **Search or add**. The field recognizes what you typed and offers the matching button:
+Paste a source into the search field or open **Import** for a list of sources. **Scan models folder** shows the location on the server and finds model files you copied there. If the server cannot report that location, choose **Retry**. **Back to catalog** clears the source and returns to browsing.
 
 | You enter | Example | Button | Result |
 | --- | --- | --- | --- |
 | A search term | `flux` | None | Filters the starter models. |
-| A download URL | `https://civitai.com/api/download/models/…` | **Pull** | Downloads and installs the file. A key button beside the field attaches a one-off access token to this download. |
-| A HuggingFace repo ID | `stabilityai/sdxl-turbo` | **Pull** | A diffusers repo installs whole and a repo with one model file installs that file. A repo with several files lists them so you can install one or all. |
+| A download URL | `https://civitai.com/api/download/models/…` | **Pull** | Downloads and installs the file. Choose **Access token not set** to attach a token to this download only. |
+| A Hugging Face repo ID | `stabilityai/sdxl-turbo` | **Pull** | Installs a diffusers repo as a whole or a single model file directly. For several files, select the ones to pull. The total appears when all selected sizes are known. |
 | A file on the server, by absolute path | `/data/loras/style.safetensors` | **Pull** | Installs the file. |
-| A folder on the server, by absolute path | `/data/loras/` | **Scan** | Lists the model files in the folder and which are installed, to install one or all. **Stop** cancels a slow scan. |
+| A folder on the server, by absolute path | `/data/loras/` | **Scan** | Lists model files and marks installed ones. Choose one or more files, or select all visible results after filtering. **Stop** cancels a slow scan. |
 
-Text starting with `./` or `../`, or ending in a model file extension such as `.safetensors`, is treated as a search term unless it is an absolute path or URL. Other text shaped like `owner/name` is taken as a HuggingFace repo ID, so use absolute paths for local files. Two options appear before an install:
+Text starting with `./` or `../`, or ending in a file extension such as `.safetensors`, is a search term unless it is an absolute path or URL. Other text shaped like `owner/name` is a Hugging Face repo ID. Use absolute paths for local files.
 
-- **Install in place** (local files): registers the file where it is. It is on by default and always on inside the models folder. Turned off, Invoke moves the file into its models folder.
-- **FP8 storage**: stores the weights in FP8 to roughly halve VRAM use, where the model's loader supports it.
+- **Install in place** registers a local file where it is. It is on by default and always on inside the models folder. Turn it off to move a file into the models folder.
+- **FP8 storage** stores weights in FP8 where the loader supports it. This can reduce memory use.
 
 :::tip[A model in a repo subfolder]
 Add `::` and the subfolder to the repo ID. For the model in the `v2` folder of `monster-labs/control_v1p_sd15_qrcode_monster`, enter `monster-labs/control_v1p_sd15_qrcode_monster::v2`.
@@ -118,11 +118,11 @@ An external model has no weights to download. Saving a provider's API key adds t
 
 1. Get an API key from the provider's account page.
 
-2. In the Model Manager, open **API Keys** and find the provider: Alibaba Cloud (Qwen), Atlas Cloud, Google Gemini, OpenAI or Seedream. In **Add Models**, **Configure** on an external starter model opens the same card.
+2. In the Model Manager, open **API Keys** and find the provider. You can also choose **Add key** under **Add Models › Hosted**.
 
 3. Paste the key and press **Save**. **Override base URL** is optional, for a proxy or regional endpoint.
 
-4. Invoke queues the provider's starter models right away. Once added, they show as **Installed** in Add Models and appear in the model pickers.
+4. Invoke queues the provider's models. Once added, they appear in the model pickers.
 
 </Steps>
 

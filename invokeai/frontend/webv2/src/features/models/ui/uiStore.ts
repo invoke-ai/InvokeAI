@@ -15,12 +15,15 @@ export type ModelManagerTab = 'details' | 'add' | 'keys';
 export interface HFLookupState {
   repo: string;
   urls: string[];
+  sizes?: Record<string, number>;
 }
 
 export interface ModelsUiSnapshot {
   activeTab: ModelManagerTab;
   /** Add Models' search / URL / path box, kept while the manager is closed or another tab shows. */
   addModelsQuery: string;
+  /** A new destination cancels any scan, repo lookup or token belonging to the previous field. */
+  addModelsRequest: number;
   /** One-shot starter type filter for links identifying a missing model kind rather than a name. */
   addModelsTypeSeed: ModelTaxonomyType | null;
   activeModelKey: string | null;
@@ -37,8 +40,8 @@ export interface ModelsUiSnapshot {
   scan: { path: string; results: FoundModel[] } | null;
   /** Last HuggingFace repo lookup, kept across tab switches. */
   hfLookup: HFLookupState | null;
-  /** Starter bundle selected in Add Models, kept across tab switches. */
-  selectedBundleName: string | null;
+  addModelsScope: 'models' | 'addons' | 'components' | 'hosted';
+  firstImageOpen: boolean | null;
   queueExpanded: boolean;
   /** Whether the expanded queue fills the detail pane instead of docking as a footer. */
   queueMaximized: boolean;
@@ -54,8 +57,10 @@ const createInitialModelsUiSnapshot = (): ModelsUiSnapshot => ({
   activeModelKey: null,
   activeTab: 'add',
   addModelsQuery: '',
+  addModelsRequest: 0,
   addModelsTypeSeed: null,
   detailOpen: null,
+  firstImageOpen: null,
   filters: { ...DEFAULT_LIBRARY_FILTERS },
   hfLookup: null,
   highlightProviderId: null,
@@ -65,7 +70,7 @@ const createInitialModelsUiSnapshot = (): ModelsUiSnapshot => ({
   queueExpanded: false,
   queueMaximized: false,
   scan: null,
-  selectedBundleName: null,
+  addModelsScope: 'models',
   selectedKeys: new Set(),
 });
 
@@ -162,15 +167,10 @@ export const clearHighlightedProvider = (): void => {
   updateModelsUi({ highlightProviderId: null });
 };
 
-/** Clear scan/repo results when opening a bundle because those panels otherwise hide it. */
-export const openAddModelsWithBundle = (bundleName: string): void => {
-  updateModelsUi({
-    activeTab: 'add',
-    hfLookup: null,
-    queueMaximized: false,
-    scan: null,
-    selectedBundleName: bundleName,
-  });
+// A new Generate draft keeps this setup separate from the user's open projects.
+export const openStarterInGenerate = (modelKey: string): void => {
+  updateModelsUi({ firstImageOpen: false });
+  window.location.hash = `#/app?new=true&intent=generate&starter=${encodeURIComponent(modelKey)}`;
 };
 
 /**
@@ -180,12 +180,13 @@ export const openAddModelsWithBundle = (bundleName: string): void => {
 export const requestAddModelsSearch = (query: string): void => {
   updateModelsUi({
     activeTab: 'add',
+    addModelsRequest: store.getSnapshot().addModelsRequest + 1,
     addModelsQuery: query,
     addModelsTypeSeed: null,
     hfLookup: null,
     queueMaximized: false,
     scan: null,
-    selectedBundleName: null,
+    addModelsScope: 'models',
   });
 };
 
@@ -193,18 +194,19 @@ export const requestAddModelsSearch = (query: string): void => {
 export const requestAddModelsTypeFilter = (typeFilter: ModelTaxonomyType): void => {
   updateModelsUi({
     activeTab: 'add',
+    addModelsRequest: store.getSnapshot().addModelsRequest + 1,
     // Old search text would hide the very models the link asks for.
     addModelsQuery: '',
     addModelsTypeSeed: typeFilter,
     hfLookup: null,
     queueMaximized: false,
     scan: null,
-    selectedBundleName: null,
+    addModelsScope: 'models',
   });
 };
 
 export const setAddModelsQuery = (addModelsQuery: string): void => {
-  updateModelsUi({ addModelsQuery });
+  updateModelsUi({ addModelsQuery, hfLookup: null, scan: null });
 };
 
 /** Reads the pending type seed without consuming it, so a `useState` initializer StrictMode runs twice sees it. */

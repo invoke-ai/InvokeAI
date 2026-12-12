@@ -17,11 +17,16 @@ from invokeai.backend.model_manager.taxonomy import (
     PiDDecoderVariantType,
 )
 
+# The ungated Z-Image release carries the identical BFL autoencoder (SHA-256 afc8e282…529e38).
 flux_vae = StarterModel(
-    source_urls=["https://huggingface.co/black-forest-labs/FLUX.1-schnell"],
+    source_urls=[
+        "https://huggingface.co/Comfy-Org/Z-Image-Turbo",
+        "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
+    ],
     name="FLUX.1-schnell_ae",
     base=BaseModelType.Flux,
-    source="black-forest-labs/FLUX.1-schnell::ae.safetensors",
+    source="https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors",
+    previous_sources=["black-forest-labs/FLUX.1-schnell::ae.safetensors"],
     description="FLUX VAE compatible with both schnell and dev variants.",
     type=ModelType.VAE,
 )
@@ -333,5 +338,6 @@ flux_fill = StarterModel(
     base=BaseModelType.Flux,
     source="black-forest-labs/FLUX.1-Fill-dev::flux1-fill-dev.safetensors",
     description="FLUX Fill model (for inpainting).",
+    dependencies=[t5_base_encoder, flux_vae, clip_l_encoder],
     type=ModelType.Main,
 )

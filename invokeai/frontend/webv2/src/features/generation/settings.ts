@@ -64,6 +64,7 @@ export {
   isDefaultVaeLoaded,
   pruneClosedDefaultComponents,
   getGenerateModelSelectionResult,
+  getStarterGenerateSettings,
   getModelDefaultComponents,
   getModelDefaultFills,
   isComponentCompatibleWithModel,

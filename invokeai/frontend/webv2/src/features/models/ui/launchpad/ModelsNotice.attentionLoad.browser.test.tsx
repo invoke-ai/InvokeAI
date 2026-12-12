@@ -1,5 +1,5 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
-import type { ModelInstallJob, StarterModelResponse } from '@features/models/core/types';
+import type { ModelInstallJob } from '@features/models/core/types';
 import type { ModelsUiAdapter } from '@features/models/ui/ModelsUiContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
@@ -39,16 +39,7 @@ vi.mock('./importQueueModel', async (importOriginal) => {
 vi.mock('@features/models/data/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getModelsDir: () => Promise.resolve('/models'),
-  getStarterModels: () =>
-    Promise.resolve({
-      starter_bundles: {
-        sdxl: {
-          models: [{ base: 'sdxl', name: 'SDXL base', source: 'sdxl-source', type: 'main' }],
-          name: 'SDXL',
-        },
-      },
-      starter_models: [],
-    } as unknown as StarterModelResponse),
+  getStarterModels: () => Promise.reject(new Error('Catalog unavailable')),
   listMissingModels: () => Promise.resolve([]),
   listModelInstalls: () =>
     Promise.resolve([
@@ -116,7 +107,7 @@ it('keeps the notice up when the attention count cannot load, without retrying o
   });
 
   await expect.element(page.getByText(i18n.t('models.launchpad.installsCheckFailed'))).toBeVisible();
-  await expect.element(page.getByRole('button', { exact: true, name: 'Install SDXL' })).toBeVisible();
+  await expect.element(page.getByRole('button', { exact: true, name: 'Browse models' })).toBeVisible();
   await act(
     () =>
       new Promise<void>((resolve) => {
@@ -125,7 +116,8 @@ it('keeps the notice up when the attention count cannot load, without retrying o
   );
   expect(queueModel.loads).toBe(1);
 
-  await userEvent.click(page.getByRole('button', { name: i18n.t('common.retry') }));
+  const attention = page.getByText(i18n.t('models.launchpad.installsCheckFailed')).element().parentElement!;
+  await userEvent.click(attention.querySelector('button')!);
 
   await expect.element(page.getByText('2 installs failed or need attention.')).toBeVisible();
   expect(page.getByText(i18n.t('models.launchpad.installsCheckFailed')).query()).toBeNull();

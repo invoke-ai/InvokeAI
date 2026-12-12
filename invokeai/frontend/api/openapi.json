@@ -6138,6 +6138,31 @@
         "tags": ["model_manager"],
         "summary": "Get Starter Models",
         "operationId": "get_starter_models",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "device",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Preview fit on one generation device without changing scheduling",
+              "title": "Device"
+            },
+            "description": "Preview fit on one generation device without changing scheduling"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6148,13 +6173,18 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v2/models/stats": {
@@ -51052,6 +51082,14 @@
       },
       "HuggingFaceModels": {
         "properties": {
+          "sizes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Sizes",
+            "description": "Known checkpoint file sizes in bytes, by URL"
+          },
           "urls": {
             "anyOf": [
               {
@@ -119195,6 +119233,237 @@
         "required": ["affected_boards", "starred_videos", "failed_videos"],
         "title": "StarredVideosResult"
       },
+      "StarterBuild": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "meaning": {
+            "type": "string",
+            "title": "Meaning"
+          },
+          "memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Bytes"
+          },
+          "download_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Bytes"
+          },
+          "fit": {
+            "type": "string",
+            "enum": ["fits", "slower", "blocked", "unknown"],
+            "title": "Fit"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "estimated": {
+            "type": "boolean",
+            "title": "Estimated"
+          },
+          "gated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gated"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/StarterFile"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "storage_format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelFormat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "label",
+          "meaning",
+          "memory_bytes",
+          "download_bytes",
+          "fit",
+          "reason",
+          "estimated",
+          "gated",
+          "files"
+        ],
+        "title": "StarterBuild"
+      },
+      "StarterCatalog": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/StarterDevice"
+            },
+            "type": "array",
+            "title": "Devices"
+          },
+          "ram_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ram Bytes"
+          },
+          "free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Bytes"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/StarterRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StarterOffer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": ["devices", "ram_bytes", "free_bytes", "rows", "offer"],
+        "title": "StarterCatalog"
+      },
+      "StarterDevice": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Bytes"
+          }
+        },
+        "type": "object",
+        "required": ["id", "name", "kind", "memory_bytes"],
+        "title": "StarterDevice"
+      },
+      "StarterFile": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "installed_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Key"
+          },
+          "missing_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Key"
+          }
+        },
+        "type": "object",
+        "required": ["source", "role", "size_bytes", "installed_key"],
+        "title": "StarterFile"
+      },
       "StarterModel": {
         "properties": {
           "description": {
@@ -119414,6 +119683,16 @@
             },
             "type": "object",
             "title": "Starter Bundles"
+          },
+          "catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StarterCatalog"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -119591,6 +119870,75 @@
         "type": "object",
         "required": ["description", "source", "name", "base", "type"],
         "title": "StarterModelWithoutDependencies"
+      },
+      "StarterOffer": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "steps": {
+            "type": "integer",
+            "title": "Steps"
+          },
+          "evidence": {
+            "type": "string",
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": ["source", "width", "height", "steps", "evidence"],
+        "title": "StarterOffer"
+      },
+      "StarterRow": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["models", "addons", "components"],
+            "title": "Scope"
+          },
+          "task": {
+            "type": "string",
+            "title": "Task"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "builds": {
+            "items": {
+              "$ref": "#/components/schemas/StarterBuild"
+            },
+            "type": "array",
+            "title": "Builds"
+          }
+        },
+        "type": "object",
+        "required": ["name", "summary", "scope", "task", "license", "builds"],
+        "title": "StarterRow"
       },
       "StateEmptyInvocation": {
         "category": "workflow",

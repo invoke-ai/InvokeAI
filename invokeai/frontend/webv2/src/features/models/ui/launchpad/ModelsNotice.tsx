@@ -1,50 +1,43 @@
-import type { ModelBase, ModelConfig, ModelInstallJob, StarterModelBundle } from '@features/models/core/types';
+import type { ModelInstallJob } from '@features/models/core/types';
 
-import { Flex, Icon, Link, Spinner, Stack, Text, Wrap } from '@chakra-ui/react';
-import { ensureInstallsLoaded, isActiveInstallStatus, useInstallsSelector } from '@features/models/data/installsStore';
-import { ensureModelsLoaded, useModelsSelector } from '@features/models/data/modelsStore';
-import { ensureStartersLoaded, useStartersSelector } from '@features/models/data/startersStore';
-import { getStarterBundleInstallSources } from '@features/models/ui/add-models/starterModelInstallSources';
-import { useInstallActions } from '@features/models/ui/add-models/useInstallActions';
-import { useModelsUi } from '@features/models/ui/ModelsUiContext';
-import { openAddModelsWithBundle, openInstallQueue } from '@features/models/ui/uiStore';
-import { useNotify } from '@features/models/ui/useModelsNotify';
-import { useMountEffect } from '@platform/react/useMountEffect';
-import { DOCS_URL } from '@platform/runtime/appMetadata';
-import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
-import { Button } from '@platform/ui/Button';
-import { Tooltip } from '@platform/ui/Tooltip';
-import { useNavigate } from '@tanstack/react-router';
-import { ArrowRightIcon, BoxIcon, DownloadIcon, ExternalLinkIcon, TriangleAlertIcon } from 'lucide-react';
+import { Flex, Icon, Spinner, Stack, Text } from '@chakra-ui/react';
 import {
-  Component,
-  Suspense,
-  use,
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+  getInstallJobSourceString,
+  ensureInstallsLoaded,
+  isActiveInstallStatus,
+  useInstallsSelector,
+} from '@features/models/data/installsStore';
+import { ensureModelsLoaded, useModelsSelector } from '@features/models/data/modelsStore';
+import {
+  hasGenerator,
+  offerBuild,
+  ensureStartersLoaded,
+  refreshStarters,
+  useStartersSelector,
+} from '@features/models/data/startersStore';
+import { useModelsUi } from '@features/models/ui/ModelsUiContext';
+import {
+  openExternalProviderKeys,
+  openInstallQueue,
+  openModelDetail,
+  requestAddModelsSearch,
+  updateModelsUi,
+  useModelsUiSelector,
+} from '@features/models/ui/uiStore';
+import { useMountEffect } from '@platform/react/useMountEffect';
+import { Button } from '@platform/ui/Button';
+import { useNavigate } from '@tanstack/react-router';
+import { ArrowRightIcon, BoxIcon, TriangleAlertIcon } from 'lucide-react';
+import { Component, Suspense, use, useCallback, useMemo, lazy, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { importQueueModel } from './importQueueModel';
 
-/**
- * Home's first-run model guidance. Generation needs a main or hosted generator model; until one exists, managers get a
- * one-click install of the recommended starter bundle (and the others in the Model Manager), everyone else a read-only
- * notice naming who can add them. Managers also see installs in progress and installs that need attention.
- */
+const FirstImageOffer = lazy(() =>
+  import('@features/models/ui/add-models/FirstImageOffer').then(({ FirstImageOffer }) => ({ default: FirstImageOffer }))
+);
 
-const EMPTY_BUNDLES: Record<string, StarterModelBundle> = {};
-
-/**
- * First one the server offers wins: modest hardware needs and the broadest add-on support. Each has a "good for" line
- * (`models.launchpad.bundleGoodFor.<key>`); hardware figures live only in the docs' system requirements, linked here.
- */
-const RECOMMENDED_BUNDLE_KEYS = ['sdxl', 'sd-1', 'z-image'] as const satisfies readonly ModelBase[];
-const HARDWARE_REQUIREMENTS_URL = `${DOCS_URL}start-here/system-requirements/`;
+const LOADING = <Spinner color="fg.muted" />;
 
 const PANEL_STYLE = {
   bg: 'bg.subtle',
@@ -65,8 +58,12 @@ const reloadQueueModel = (): void => {
   queueModelLoad = null;
 };
 
-/** Models a generation can run on; encoders, adapters and upscalers alone cannot generate. */
-const canGenerate = (model: ModelConfig): boolean => model.type === 'main' || model.type === 'external_image_generator';
+const useNeedsModel = () => {
+  const response = useStartersSelector((snapshot) => snapshot.response);
+  const models = useModelsSelector((snapshot) => snapshot.models);
+  const loaded = useModelsSelector((snapshot) => snapshot.status === 'loaded');
+  return useMemo(() => loaded && !hasGenerator(models, response), [loaded, models, response]);
+};
 
 export const ModelsNotice = () => {
   const { canManageModels } = useModelsUi();
@@ -75,10 +72,7 @@ export const ModelsNotice = () => {
     void ensureModelsLoaded();
   });
 
-  const hasGenerator = useModelsSelector((snapshot) => snapshot.models.some(canGenerate));
-  const modelsStatus = useModelsSelector((snapshot) => snapshot.status);
-  // Wait for authoritative library data before claiming no models are installed.
-  const isMissingModels = modelsStatus === 'loaded' && !hasGenerator;
+  const isMissingModels = useNeedsModel();
 
   if (!canManageModels) {
     return isMissingModels ? <NoModelsReadOnly /> : null;
@@ -91,9 +85,7 @@ export const ModelsNotice = () => {
 export const ModelsRequiredHint = () => {
   const { t } = useTranslation();
   const { canManageModels } = useModelsUi();
-  const isMissingModels = useModelsSelector(
-    (snapshot) => snapshot.status === 'loaded' && !snapshot.models.some(canGenerate)
-  );
+  const isMissingModels = useNeedsModel();
   // The models panel loads installs for managers; nothing here asks the admin-only endpoint.
   const isInstalling = useInstallsSelector((snapshot) =>
     snapshot.jobs.some((job) => isActiveInstallStatus(job.status))
@@ -134,14 +126,12 @@ const NoModelsReadOnly = () => {
   );
 };
 
-const NoticeTitle = ({ titleRef }: { titleRef?: RefObject<HTMLHeadingElement | null> }) => {
+const NoticeTitle = () => {
   const { t } = useTranslation();
-
   return (
     <Flex align="center" gap="2">
       <Icon as={BoxIcon} boxSize="4" color="fg.muted" />
-      {/* Focusable by script only: it takes focus when the control the viewer used goes away. */}
-      <Text as="h2" fontSize="lg" fontWeight="700" outline="none" ref={titleRef} tabIndex={-1}>
+      <Text as="h2" fontSize="lg" fontWeight="700">
         {t('models.launchpad.noModelsTitle')}
       </Text>
     </Flex>
@@ -151,19 +141,52 @@ const NoticeTitle = ({ titleRef }: { titleRef?: RefObject<HTMLHeadingElement | n
 /** Starters and installs are admin-only endpoints, so only this branch loads them. */
 const ManagerModelsNotice = ({ isMissingModels }: { isMissingModels: boolean }) => {
   const { t } = useTranslation();
-  const bundles = useStartersSelector((snapshot) => snapshot.response?.starter_bundles ?? EMPTY_BUNDLES);
+  const showSetup = useModelsUiSelector((snapshot) => snapshot.firstImageOpen === true) || isMissingModels;
+  const openQueue = useOpenInstallQueue();
+  const navigate = useNavigate();
+  const browse = useCallback(
+    (addModelsScope: 'models' | 'hosted', query: string) => {
+      requestAddModelsSearch(query);
+      updateModelsUi({ addModelsScope, firstImageOpen: false });
+      void navigate({ to: '/models' });
+    },
+    [navigate]
+  );
+  const showMissing = useCallback(
+    (key: string) => {
+      openModelDetail(key);
+      void navigate({ to: '/models' });
+    },
+    [navigate]
+  );
+  const addKey = useCallback(
+    (provider: string) => {
+      openExternalProviderKeys(provider);
+      void navigate({ to: '/models' });
+    },
+    [navigate]
+  );
+  const browseModels = useCallback(() => browse('models', ''), [browse]);
+  const response = useStartersSelector((snapshot) => snapshot.response);
+  const unavailable = useStartersSelector(
+    (snapshot) => snapshot.status === 'error' || (snapshot.status === 'loaded' && !snapshot.response?.catalog)
+  );
   const jobs = useInstallsSelector((snapshot) => snapshot.jobs);
   const dismissedJobIds = useInstallsSelector((snapshot) => snapshot.dismissedJobIds);
-  const activeInstallCount = useMemo(() => jobs.filter((job) => isActiveInstallStatus(job.status)).length, [jobs]);
+  const activeInstallCount = useMemo(() => {
+    // The setup card already shows its own progress and queue link.
+    const files = showSetup ? offerBuild(response)?.build.files : undefined;
+    return jobs.filter(
+      (job) =>
+        isActiveInstallStatus(job.status) &&
+        (!files || !files.some((file) => file.source === getInstallJobSourceString(job)))
+    ).length;
+  }, [response, jobs, showSetup]);
   // Only failed and paused jobs can need attention; the queue model decides which paused ones do.
   const mayNeedAttention = useMemo(
     () => jobs.some((job) => !dismissedJobIds.has(job.id) && (job.status === 'error' || job.status === 'paused')),
     [dismissedJobIds, jobs]
   );
-
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  // Queuing swaps the bundles for install progress; focus stays in the panel instead of falling to the page.
-  const focusTitle = useCallback(() => titleRef.current?.focus(), []);
 
   useMountEffect(() => {
     ensureStartersLoaded();
@@ -173,7 +196,7 @@ const ManagerModelsNotice = ({ isMissingModels }: { isMissingModels: boolean }) 
   const progress = activeInstallCount > 0 ? <InstallProgress count={activeInstallCount} /> : null;
   // Without models or progress to frame it, the attention row brings its own panel, so a count of zero leaves none.
   const attention = mayNeedAttention ? (
-    <AttentionSlot dismissedJobIds={dismissedJobIds} framed={!isMissingModels && !progress} jobs={jobs} />
+    <AttentionSlot dismissedJobIds={dismissedJobIds} framed={!showSetup && !progress} jobs={jobs} />
   ) : null;
   const activity = progress ? (
     <Stack gap="2">
@@ -184,22 +207,30 @@ const ManagerModelsNotice = ({ isMissingModels }: { isMissingModels: boolean }) 
     attention
   );
 
-  if (!isMissingModels) {
+  if (!showSetup) {
     return progress ? <Stack {...PANEL_STYLE}>{activity}</Stack> : activity;
   }
 
   return (
-    <Stack {...PANEL_STYLE}>
-      <NoticeTitle titleRef={titleRef} />
-      <Text color="fg.muted" fontSize="md">
-        {t('models.launchpad.noModelsDescription')}{' '}
-        <Link color="fg" fontSize="md" href={HARDWARE_REQUIREMENTS_URL} rel="noreferrer" target="_blank">
-          {t('models.launchpad.hardwareRequirements')}
-          <ExternalLinkIcon size={12} />
-        </Link>
-      </Text>
+    <Stack gap="2">
+      {unavailable ? (
+        <Flex {...PANEL_STYLE} align="center" wrap="wrap">
+          <Text role="alert">{t('models.launchpad.catalogUnavailable')}</Text>
+          <Button size="sm" variant="outline" onClick={refreshStarters}>
+            {t('common.retry')}
+          </Button>
+          <Button size="sm" onClick={browseModels}>
+            {t('models.launchpad.browse')}
+          </Button>
+        </Flex>
+      ) : response?.catalog ? (
+        <Suspense fallback={LOADING}>
+          <FirstImageOffer onMissing={showMissing} onOpenQueue={openQueue} onBrowse={browse} onAddKey={addKey} />
+        </Suspense>
+      ) : (
+        LOADING
+      )}
       {activity}
-      {activeInstallCount > 0 ? null : <StarterBundles bundles={bundles} onQueued={focusTitle} />}
     </Stack>
   );
 };
@@ -209,6 +240,7 @@ const useOpenInstallQueue = () => {
   const navigate = useNavigate();
 
   return useCallback(() => {
+    updateModelsUi({ detailOpen: true });
     openInstallQueue();
     void navigate({ to: '/models' });
   }, [navigate]);
@@ -309,134 +341,4 @@ const InstallsNeedAttention = ({ dismissedJobIds, framed, jobs }: AttentionProps
       </Flex>
     </MaybePanel>
   );
-};
-
-const StarterBundles = ({
-  bundles,
-  onQueued,
-}: {
-  bundles: Record<string, StarterModelBundle>;
-  onQueued: () => void;
-}) => {
-  const { t } = useTranslation();
-  const entries = useMemo(() => Object.entries(bundles), [bundles]);
-  const recommendedKey = RECOMMENDED_BUNDLE_KEYS.find((key) => bundles[key] !== undefined) ?? null;
-  const others = entries.filter(([key]) => key !== recommendedKey);
-
-  if (entries.length === 0) {
-    return null;
-  }
-
-  return (
-    <Stack gap="3">
-      {recommendedKey ? (
-        <RecommendedBundle bundle={bundles[recommendedKey]!} bundleKey={recommendedKey} onQueued={onQueued} />
-      ) : null}
-      {others.length > 0 ? (
-        <Stack gap="2">
-          <Text color="fg.muted" fontSize="xs" fontWeight="600" textTransform="uppercase">
-            {recommendedKey ? t('models.launchpad.otherBundles') : t('models.launchpad.starterBundles')}
-          </Text>
-          <Wrap gap="2">
-            {others.map(([key, bundle]) => (
-              <StarterBundleButton bundle={bundle} bundleKey={key} key={key} />
-            ))}
-          </Wrap>
-        </Stack>
-      ) : null}
-    </Stack>
-  );
-};
-
-/** One click queues every model of the bundle that is not installed yet, as Add Models' "Install bundle" does. */
-const RecommendedBundle = ({
-  bundle,
-  bundleKey,
-  onQueued,
-}: {
-  bundle: StarterModelBundle;
-  bundleKey: string;
-  onQueued: () => void;
-}) => {
-  const { i18n, t } = useTranslation();
-  const notify = useNotify();
-  const { installMany } = useInstallActions();
-  const [isInstalling, setIsInstalling] = useState(false);
-  const name = bundle.name || bundleKey;
-  const goodForKey = `models.launchpad.bundleGoodFor.${bundleKey}`;
-
-  const install = useCallback(async () => {
-    const owner = captureAccountScope();
-
-    setIsInstalling(true);
-
-    try {
-      const queued = await installMany(getStarterBundleInstallSources(bundle));
-
-      if (queued > 0 && isAccountScopeCurrent(owner)) {
-        notify.success(
-          t('models.bundleInstallQueued'),
-          t('models.bundleInstallQueuedDescription', { count: queued, name })
-        );
-        onQueued();
-      }
-    } finally {
-      if (isAccountScopeCurrent(owner)) {
-        setIsInstalling(false);
-      }
-    }
-  }, [bundle, installMany, name, notify, onQueued, t]);
-  const handleInstall = useCallback(() => void install(), [install]);
-
-  return (
-    <Flex
-      align="center"
-      bg="bg"
-      borderColor="border.subtle"
-      borderWidth="1px"
-      gap="3"
-      justify="space-between"
-      p="3"
-      rounded="md"
-      wrap="wrap"
-    >
-      <Stack gap="0.5" minW="0">
-        <Text color="fg.muted" fontSize="xs" fontWeight="600" textTransform="uppercase">
-          {t('models.launchpad.recommended')}
-        </Text>
-        <Text fontSize="md" fontWeight="600">
-          {name} · {t('models.modelCount', { count: bundle.models.length })}
-        </Text>
-        {i18n.exists(goodForKey) ? (
-          <Text color="fg.muted" fontSize="md">
-            {t(goodForKey)}
-          </Text>
-        ) : null}
-      </Stack>
-      <Button flexShrink={0} loading={isInstalling} variant="solid" onClick={handleInstall}>
-        <DownloadIcon />
-        {t('models.installNamedBundle', { name })}
-      </Button>
-    </Flex>
-  );
-};
-
-const StarterBundleButton = ({ bundle, bundleKey }: { bundle: StarterModelBundle; bundleKey: string }) => {
-  const { i18n, t } = useTranslation();
-  const navigate = useNavigate();
-  const goodForKey = `models.launchpad.bundleGoodFor.${bundleKey}`;
-
-  const handleOpen = useCallback(() => {
-    openAddModelsWithBundle(bundle.name || bundleKey);
-    void navigate({ to: '/models' });
-  }, [bundle.name, bundleKey, navigate]);
-
-  const button = (
-    <Button variant="outline" onClick={handleOpen}>
-      {bundle.name || bundleKey}
-      <Icon as={ArrowRightIcon} boxSize="3" color="fg.muted" />
-    </Button>
-  );
-
-  return i18n.exists(goodForKey) ? <Tooltip content={t(goodForKey)}>{button}</Tooltip> : button;
 };

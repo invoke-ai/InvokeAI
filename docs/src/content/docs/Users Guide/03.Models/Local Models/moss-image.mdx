@@ -49,9 +49,8 @@ pipeline for the same seed and settings (51–53 dB PSNR).
 
 ## Installing
 
-The easiest path is the **MOSS-Image** bundle in the Model Manager. It installs **MOSS-Image Base** as a
-Diffusers pipeline. **MOSS-Image SFT** is left out of the bundle and can be installed individually from the
-starter models.
+In **Model Manager → Add Models**, choose **MOSS-Image Base** or **MOSS-Image SFT**.
+Select **Full pipeline** to install the complete Diffusers folder.
 
 | Starter          | Source                                   | Also installs                  |
 | ---------------- | ---------------------------------------- | ------------------------------ |
@@ -296,7 +295,7 @@ again or fix the JSON.
 #### Recommended language model
 
 Install **Gemma 4 E4B (Prompt Enhancer)** from the starter models (`google/gemma-4-E4B-it`, ~16 GB). It is
-optional and not part of the MOSS-Image bundle. In InvokeAI's tests on an RTX 4090 in bf16, it chose
+optional and listed separately in **Components**. In InvokeAI's tests on an RTX 4090 in bf16, it chose
 between caption and layout correctly for all 10 test requests and every draft it wrote was valid. A request
 took 8 to 26 s and peaked at about 15 GiB of VRAM.
 

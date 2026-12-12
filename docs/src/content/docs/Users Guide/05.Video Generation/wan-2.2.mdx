@@ -51,14 +51,14 @@ The stock A14B variants need ~40–50 denoise steps. The **Lightning distillatio
 
 #### Installing Wan models
 
-The **Wan 2.2** starter bundle (~56 GB) installs the UMT5-XXL text encoder, both VAEs, TI2V-5B Q4_K_M, T2V-A14B Q4_K_M (high + low) with T2V Lightning (high + low), and I2V-A14B Q4_K_M (high + low) with I2V Lightning (high + low).
+In **Model Manager → Add Models**, choose **Wan 2.2 TI2V-5B**, **T2V A14B** or **I2V A14B**. Select the full Diffusers pipeline or a **GGUF Q4_K_M** or **GGUF Q8_0** build. GGUF plans include the matching VAE and UMT5-XXL encoder. Each A14B GGUF plan also includes both high- and low-noise transformers.
 
-Higher-quality Q8_0 quantizations and full Diffusers builds are available a-la-carte in the starter models list.
+For four-step generation, install the T2V or I2V **Lightning** pair for your A14B model from **Add-ons**.
 
 The UMT5-XXL encoder also comes as a GGUF file: **Wan T5 Encoder (UMT5-XXL, GGUF Q8_0)** in the starter models (~6 GB, about half the Diffusers encoder), or any other quantization from [city96's `umt5-xxl-encoder-gguf`](https://huggingface.co/city96/umt5-xxl-encoder-gguf). It carries its own tokenizer; select it in the **Wan T5 Encoder** slot. Lower quantizations change the text conditioning: among the quantized builds, Q8_0 stays closest to the Diffusers encoder, while Q4_K_M deviates by about 21 % (relative L2 error, worst-token cosine 0.40). A UMT5 GGUF installed by an older InvokeAI is listed as a FLUX/SD 3 T5 encoder: use **Re-identify model** in the Model Manager to make it a Wan T5 encoder.
 
 :::tip
-**On a 12 GB VRAM card**: use TI2V-5B — it covers both text-to-video and image-to-video and fits comfortably. The bundle includes it; to skip the A14B downloads, install the **Wan 2.2 TI2V-5B (Q4_K_M)** starter model on its own, which brings its VAE and the UMT5-XXL encoder. The A14B variants will technically run via aggressive offloading but are slow and prone to OOM.
+**On a 12 GB VRAM card**, choose **Wan 2.2 TI2V-5B** with **GGUF Q4_K_M** for both text-to-video and image-to-video. The A14B variants can run via aggressive offloading but are slow and prone to running out of memory.
 :::
 
 #### GGUF text encoder RAM on CPU

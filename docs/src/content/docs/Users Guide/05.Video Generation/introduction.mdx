@@ -36,7 +36,7 @@ Open the **Video** entry in the editor's left rail (next to Generate and Upscale
 
 <Steps>
 
-1. **Install a video model.** Open the **Model Manager** and install a starter bundle: **Wan 2.2**, **MiniMax H3**, or **LTX 2.5**. See [the models](#the-models) below for what each contains and what fits your hardware.
+1. **Install a video model.** In **Model Manager → Add Models**, choose a **Wan 2.2**, **MiniMax H3** or **LTX-2.5** model, then pick a build. See [the models](#the-models) below for what each contains and what fits your hardware.
 
    With no video model installed, the panel's model picker offers **Install a model**, which opens Add Models filtered to main models; users who cannot manage models are asked to contact an administrator.
 
@@ -129,30 +129,20 @@ number of steps needed to generate a final video, at the cost of loss
 of diversity. We use the names that the model authors prefer, so fast
 mode is variously called "Lightning," "Turbo,"  and "Distilled."
 
-* **Wan 2.2** A _Lightning (fast)_ toggle appears in the Render
-    section of the Video Panel when any of the A14B models are
-    chosen. Activating this toggle does several things. It loads two
-    bundled "lightning" LoRAs (one each for the high and low noise
-    render phases), it reduces the default steps from 40 to 4, and it
-    sets CFG to 1. You may, if you wish, swap out the lightning LoRAs
-    for other accelerated LoRAs.
+* **Wan 2.2** Install the matching A14B Lightning pair from **Add-ons** and turn on _Lightning (fast)_
+    in the Render section. The toggle loads one LoRA for each noise phase, reduces the default steps
+    from 40 to 4 and sets CFG to 1. You can swap these LoRAs for other accelerated LoRAs.
 
-* **MiniMax H3** A _Turbo (fast)_ toggle appears in the Render
-    section. Activating this loads a bundled "Turbo" LoRA and reduces
-    the number of steps to 8. There are two different LoRAs: one for
-    H3 FL2VA and one for H3 Ref2VA.
+* **MiniMax H3** Install a Turbo LoRA for FL2VA or Ref2VA from **Add-ons**.
+    Turn on _Turbo (fast)_ in the Render section to load the LoRA and reduce the schedule to eight steps.
 
-* **LTX-2** We bundle a distilled LTX-2.5 transformer model with the
-    starter models. Select this model will reduce the step
-    requirements to 8. Alternatively, you can select the Dev
+* **LTX-2** Select **LTX-2.5 Distilled** for an eight-step schedule. Alternatively, select the Dev
     transformer and activate fast mode using a toggle labeled
     _Distilled (fast)_ in the Render section of the panel. This will
     load an LTX-2 distilled LoRA and reduce steps to 8. The former is
     fast but less flexible. The latter produces higher quality videos
     and gives you the flexibility to adjust the distillation strength
-    or fine-tune the model. Note that the distilled LoRA is not
-    installed with the LTX 2.5 bundle, but can be found among Starter
-    Models by searching for "LTX-2.5 Distilled LoRA."
+    or fine-tune the model. Install **LTX-2.5 Distilled LoRA** separately from **Add-ons**.
 
 <Image src={videoRender} alt="The Render section of the Video panel for Wan 2.2: the Lightning (fast) switch, Steps, CFG, CFG (Low Noise) and Seed." width={420} />
 
@@ -167,7 +157,7 @@ What appears here depends on the model:
 * **Wan single-file (GGUF/checkpoint) mains** need their supporting pieces: either a **Component Source** (any Diffusers Wan install, which supplies the text encoder and VAE) or a standalone **VAE** and **Wan T5 Encoder**. A14B mains also get a **Transformer (Low Noise)** slot for the second expert — without it, the high-noise expert runs the whole schedule.
 * **Wan Diffusers mains** bundle everything; the section stays collapsed.
 * **LTX-2** transformer mains always need two components: **Model components**, an LTX-2 components install supplying the VAEs, vocoder, text connectors and latent upscaler, and a **Gemma-4 encoder** — no LTX-2 model carries its own text encoder.
-* **MiniMax H3** single-file transformer mains need **Model components** — a Diffusers H3 install that supplies the tokenizer, processor, and VAEs — plus a single-file **Text encoder** when that install carries no text-encoder weights (the starter bundle's does not). A **Ref2VA** main also offers the optional **Hybrid quality base (FL2VA)** slot and, once a base is picked, a **Ref2VA AdaLN from block** slider — see [the hybrid](/users-guide/video-generation/minimax-h3/#the-hybrid-fl2va-quality-with-ref2va-conditioning).
+* **MiniMax H3** single-file transformer mains need **Model components** — a Diffusers H3 install that supplies the tokenizer, processor, and VAEs — plus a single-file **Text encoder** when that install carries no text-encoder weights. The starter model installs both. A **Ref2VA** main also offers the optional **Hybrid quality base (FL2VA)** slot and, once a base is picked, a **Ref2VA AdaLN from block** slider — see [the hybrid](/users-guide/video-generation/minimax-h3/#the-hybrid-fl2va-quality-with-ref2va-conditioning).
 
 If a Wan A14B pairing looks mis-wired — for example a low-noise-tagged file in the main slot — the panel shows a **non-blocking advisory** beneath the slots with a one-click **Swap experts** action. The tags come from a filename heuristic and your explicit wiring always wins, so deliberate cross-wiring still runs (the backend logs the same warning at generation time).
 

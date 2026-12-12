@@ -30,15 +30,16 @@ Anima is small by current standards: the transformer is a ~4.5 GB download (1.0�
 
 ## Installing
 
-Install the **Anima** bundle from the Model Manager's Starter Models. It contains:
+In **Model Manager → Add Models**, choose **Anima Base 1.0**. The full checkpoint needs three files.
 
 - **Anima Base 1.0** — the main model (single-file checkpoint, ~4.5 GB)
 - **Anima Qwen3 0.6B Text Encoder** (~1.2 GB)
 - **Anima QwenImage VAE** (~200 MB)
-- **Anima LLLite Inpainting** and **Anima LLLite Sketch** — ControlNet-LLLite adapters (see
-  [below](#controlnet-lllite-adapters))
 
-Installing *Anima Base 1.0* on its own also installs the encoder and VAE as dependencies. Anima is
+For extra control, install **Anima LLLite Inpainting** or **Anima LLLite Sketch** from **Add-ons** (see
+[below](#controlnet-lllite-adapters)).
+
+The install plan includes the encoder and VAE for each build. Anima is
 distributed as single files only, a checkpoint or a GGUF, so the three components are always separate models:
 
 | Component    | Model                                                          |
@@ -56,7 +57,7 @@ Anima also needs a T5-XXL tokenizer, which ships with InvokeAI; no T5 model has 
 
 ## Community finetunes
 
-Both finetunes keep Anima's VAE, schedulers and Canvas support, and install from the Starter Models.
+Both finetunes keep Anima's VAE, schedulers and Canvas support, and install from **Add Models**.
 
 | Model | What changes | Components |
 | ----- | ------------ | ---------- |
@@ -261,7 +262,7 @@ transformer on an image. Each adapter model may be used only once per generation
 
 :::caution[Preview3 adapters]
 The four *Preview3* adapters were trained on an earlier Anima build and give reduced quality on Anima
-Base 1.0; the pose adapter is notably weak. Only the Inpainting and Sketch adapters are in the bundle.
+Base 1.0. The pose adapter is notably weak. Install each adapter separately from **Add-ons**.
 :::
 
 ## Workflow nodes

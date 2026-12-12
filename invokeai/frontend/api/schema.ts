@@ -20175,6 +20175,13 @@ export type components = {
         /** HuggingFaceModels */
         HuggingFaceModels: {
             /**
+             * Sizes
+             * @description Known checkpoint file sizes in bytes, by URL
+             */
+            sizes?: {
+                [key: string]: number;
+            };
+            /**
              * Urls
              * @description URLs for all checkpoint format models in the metadata
              */
@@ -52444,6 +52451,69 @@ export type components = {
              */
             failed_videos: string[];
         };
+        /** StarterBuild */
+        StarterBuild: {
+            /** Source */
+            source: string;
+            /** Label */
+            label: string;
+            /** Meaning */
+            meaning: string;
+            /** Memory Bytes */
+            memory_bytes: number | null;
+            /** Download Bytes */
+            download_bytes: number | null;
+            /**
+             * Fit
+             * @enum {string}
+             */
+            fit: "fits" | "slower" | "blocked" | "unknown";
+            /** Reason */
+            reason: string | null;
+            /** Estimated */
+            estimated: boolean;
+            /** Gated */
+            gated: boolean | null;
+            /** Files */
+            files: components["schemas"]["StarterFile"][];
+            storage_format?: components["schemas"]["ModelFormat"] | null;
+        };
+        /** StarterCatalog */
+        StarterCatalog: {
+            /** Devices */
+            devices: components["schemas"]["StarterDevice"][];
+            /** Ram Bytes */
+            ram_bytes: number | null;
+            /** Free Bytes */
+            free_bytes: number | null;
+            /** Rows */
+            rows: components["schemas"]["StarterRow"][];
+            offer: components["schemas"]["StarterOffer"] | null;
+        };
+        /** StarterDevice */
+        StarterDevice: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Memory Bytes */
+            memory_bytes: number | null;
+        };
+        /** StarterFile */
+        StarterFile: {
+            /** Source */
+            source: string;
+            /** Role */
+            role: string;
+            /** Size Bytes */
+            size_bytes: number | null;
+            /** Installed Key */
+            installed_key: string | null;
+            /** Missing Key */
+            missing_key?: string | null;
+        };
         /** StarterModel */
         StarterModel: {
             /** Description */
@@ -52504,6 +52574,7 @@ export type components = {
             starter_bundles: {
                 [key: string]: components["schemas"]["StarterModelBundle"];
             };
+            catalog?: components["schemas"]["StarterCatalog"] | null;
         };
         /** StarterModelWithoutDependencies */
         StarterModelWithoutDependencies: {
@@ -52547,6 +52618,37 @@ export type components = {
              * @default []
              */
             compatible_bases?: components["schemas"]["BaseModelType"][];
+        };
+        /** StarterOffer */
+        StarterOffer: {
+            /** Source */
+            source: string;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Steps */
+            steps: number;
+            /** Evidence */
+            evidence: string;
+        };
+        /** StarterRow */
+        StarterRow: {
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "models" | "addons" | "components";
+            /** Task */
+            task: string;
+            /** License */
+            license: string | null;
+            /** Builds */
+            builds: components["schemas"]["StarterBuild"][];
         };
         /**
          * Empty Loop State
@@ -64889,7 +64991,10 @@ export interface operations {
     };
     get_starter_models: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Preview fit on one generation device without changing scheduling */
+                device?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -64903,6 +65008,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StarterModelResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

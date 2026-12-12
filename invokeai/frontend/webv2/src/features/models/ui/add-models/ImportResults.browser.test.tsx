@@ -11,7 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
-import { ScanResults } from './ScanResults';
+import { ImportResults } from './ImportResults';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -49,21 +49,11 @@ const WINDOWS_SCAN = {
 
 const Harness = () => (
   <ChakraProvider value={system}>
-    <ScanResults
-      fp8Storage={false}
-      inplace
-      pendingSources={NO_PENDING}
-      scan={SCAN}
-      onClear={noop}
-      onInstall={noop}
-      onInstallAll={noop}
-      onSetFp8Storage={noop}
-      onSetInplace={noop}
-    />
+    <ImportResults busy={false} options={null} pendingSources={NO_PENDING} results={SCAN} onInstall={noop} />
   </ChakraProvider>
 );
 
-describe('ScanResults install badge lifecycle', () => {
+describe('ImportResults install badge lifecycle', () => {
   let host: HTMLDivElement;
   let root: Root;
 
@@ -71,6 +61,7 @@ describe('ScanResults install badge lifecycle', () => {
     accountLifecycle.activate('scan-results-test-a', ':user:scan-results-test-a');
     setModelsSnapshotForTests({ models: [], status: 'loaded' });
     host = document.createElement('div');
+    host.style.cssText = 'display:flex;flex-direction:column;height:600px;width:1000px';
     document.body.append(host);
     root = createRoot(host);
 
@@ -86,7 +77,7 @@ describe('ScanResults install badge lifecycle', () => {
   });
 
   it('walks Install -> Installing -> Installed as the job progresses', async () => {
-    expect(host.textContent).toContain('models.install');
+    expect(host.querySelector('[data-list-row] input[type=checkbox]')).toBeEnabled();
     expect(host.textContent).not.toContain('models.installing');
 
     await act(async () => {
@@ -95,6 +86,7 @@ describe('ScanResults install badge lifecycle', () => {
     });
 
     expect(host.textContent).toContain('models.installing');
+    expect(host.querySelector('[data-list-row] input[type=checkbox]')).toBeNull();
 
     await act(async () => {
       replaceInstallJob({ ...queuedJob, status: 'completed' });
@@ -113,7 +105,7 @@ describe('ScanResults install badge lifecycle', () => {
   });
 });
 
-describe('ScanResults on Windows paths', () => {
+describe('ImportResults on Windows paths', () => {
   let host: HTMLDivElement;
   let root: Root;
 
@@ -127,21 +119,18 @@ describe('ScanResults on Windows paths', () => {
     accountLifecycle.activate('scan-results-windows', ':user:scan-results-windows');
     setModelsSnapshotForTests({ models: [], status: 'loaded' });
     host = document.createElement('div');
+    host.style.cssText = 'display:flex;flex-direction:column;height:600px;width:1000px';
     document.body.append(host);
     root = createRoot(host);
     await act(() => {
       root.render(
         <ChakraProvider value={system}>
-          <ScanResults
-            fp8Storage={false}
-            inplace
+          <ImportResults
+            busy={false}
+            options={null}
             pendingSources={NO_PENDING}
-            scan={WINDOWS_SCAN}
-            onClear={noop}
+            results={WINDOWS_SCAN}
             onInstall={noop}
-            onInstallAll={noop}
-            onSetFp8Storage={noop}
-            onSetInplace={noop}
           />
         </ChakraProvider>
       );
@@ -168,10 +157,10 @@ describe('ScanResults on Windows paths', () => {
   });
 });
 
-describe('ScanResults row context menu', () => {
+describe('ImportResults row context menu', () => {
   let host: HTMLDivElement;
   let root: Root;
-  const onInstall = vi.fn<(path: string) => void>();
+  const onInstall = vi.fn<(paths: string[]) => void>();
 
   const menuItem = (value: string) => document.querySelector<HTMLElement>(`[role="menuitem"][data-value="${value}"]`);
   const openRowMenu = async (value: string) => {
@@ -185,23 +174,14 @@ describe('ScanResults row context menu', () => {
     updateModelsUi({ activeModelKey: null, activeTab: 'add', queueExpanded: false });
     onInstall.mockClear();
     host = document.createElement('div');
+    host.style.cssText = 'display:flex;flex-direction:column;height:600px;width:1000px';
     document.body.append(host);
     root = createRoot(host);
 
     await act(() => {
       root.render(
         <ChakraProvider value={system}>
-          <ScanResults
-            fp8Storage={false}
-            inplace
-            pendingSources={NO_PENDING}
-            scan={SCAN}
-            onClear={noop}
-            onInstall={onInstall}
-            onInstallAll={noop}
-            onSetFp8Storage={noop}
-            onSetInplace={noop}
-          />
+          <ImportResults busy={false} options={null} pendingSources={NO_PENDING} results={SCAN} onInstall={onInstall} />
         </ChakraProvider>
       );
     });
@@ -213,15 +193,15 @@ describe('ScanResults row context menu', () => {
     accountLifecycle.invalidate();
   });
 
-  it('keeps the row out of the tab order beside its Install button', async () => {
-    const installButton = [...host.querySelectorAll('button')].find(
-      (button) => button.textContent === 'models.install'
+  it('selects a file with the keyboard and queues it through the selection action', async () => {
+    const file = host.querySelector<HTMLElement>('[data-list-primary]')!;
+    file.focus();
+    await act(() => userEvent.keyboard('{Enter}'));
+    const submit = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'models.importPanel.selected'
     )!;
-    installButton.focus();
-
-    await userEvent.tab({ shift: true });
-
-    expect(document.activeElement).not.toBe(host.querySelector('[data-list-primary]'));
+    await act(() => userEvent.click(submit));
+    expect(onInstall).toHaveBeenCalledExactlyOnceWith([SCANNED_PATH]);
   });
 
   it('installs the row from its context menu', async () => {
@@ -229,7 +209,7 @@ describe('ScanResults row context menu', () => {
 
     await act(() => userEvent.click(menuItem('install')!));
 
-    expect(onInstall).toHaveBeenCalledExactlyOnceWith(SCANNED_PATH);
+    expect(onInstall).toHaveBeenCalledExactlyOnceWith([SCANNED_PATH]);
   });
 
   it('follows an install that starts while the menu is open to the queue', async () => {

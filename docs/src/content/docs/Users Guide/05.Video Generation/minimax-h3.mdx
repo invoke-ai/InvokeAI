@@ -94,7 +94,7 @@ This is a summary, not legal advice. Read the full license on the model's Huggin
 
 #### Installing MiniMax H3
 
-The **MiniMax H3** starter bundle (~85 GB) installs the working set:
+In **Model Manager → Add Models**, choose **MiniMax H3 FL2VA** or **MiniMax H3 Ref2VA**. Each plan includes one transformer, the shared components and the text encoder. Install the second transformer for hybrid generation and any optional Turbo LoRAs from **Add-ons**.
 
 * **MiniMax H3 FL2VA Transformer (int8, pruned)** and **MiniMax H3 Ref2VA Transformer (int8, pruned)** (~21 GB each) — single-file transformer builds. **One of these is the model you select in the Video panel**, and the one you pick decides the task: FL2VA for the frame/extend modes, Ref2VA for reference conditioning (with FL2VA optionally in the hybrid base slot).
 * **MiniMax H3 Components** (~11 GB) — the Diffusers-format install of the tokenizer, processor, and video + audio VAEs, which goes in the panel's **Model components** slot — plus **MiniMax H3 Text Encoder (int8)** (~27 GB), the single-file build for its **Text encoder** slot (the Components install carries no text-encoder weights). The bundled templates wire them the same way.

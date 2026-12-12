@@ -5,24 +5,6 @@ describe('models ui store', () => {
     vi.resetModules();
   });
 
-  it('opens Add Models with a bundle preselected and clears stale results', async () => {
-    const store = await import('./uiStore');
-
-    store.updateModelsUi({
-      activeTab: 'keys',
-      hfLookup: { repo: 'owner/repo', urls: ['a'] },
-      scan: { path: '/models', results: [] },
-    });
-
-    store.openAddModelsWithBundle('Essentials');
-
-    const snapshot = store.getModelsUiSnapshotForTests();
-    expect(snapshot.activeTab).toBe('add');
-    expect(snapshot.selectedBundleName).toBe('Essentials');
-    expect(snapshot.hfLookup).toBeNull();
-    expect(snapshot.scan).toBeNull();
-  });
-
   it('opens Add Models searching for one model, with nothing else in the way', async () => {
     const store = await import('./uiStore');
 
@@ -30,7 +12,7 @@ describe('models ui store', () => {
       activeTab: 'details',
       hfLookup: { repo: 'owner/repo', urls: ['a'] },
       scan: { path: '/models', results: [] },
-      selectedBundleName: 'Essentials',
+      addModelsScope: 'hosted',
     });
 
     store.requestAddModelsSearch('Juggernaut XL');
@@ -41,7 +23,7 @@ describe('models ui store', () => {
     expect(snapshot.addModelsQuery).toBe('Juggernaut XL');
     expect(snapshot.hfLookup).toBeNull();
     expect(snapshot.scan).toBeNull();
-    expect(snapshot.selectedBundleName).toBeNull();
+    expect(snapshot.addModelsScope).toBe('models');
   });
 
   it('keeps the Add Models box text until a search request replaces it or the account changes', async () => {
@@ -78,17 +60,6 @@ describe('models ui store', () => {
     store.requestAddModelsTypeFilter('llava_onevision');
     store.clearAddModelsTypeSeed();
     expect(store.getAddModelsTypeSeed()).toBeNull();
-  });
-
-  it('keeps the bundle selection until it is explicitly replaced', async () => {
-    const store = await import('./uiStore');
-
-    store.openAddModelsWithBundle('Essentials');
-    store.openModelManagerTab('details');
-    expect(store.getModelsUiSnapshotForTests().selectedBundleName).toBe('Essentials');
-
-    store.updateModelsUi({ selectedBundleName: null });
-    expect(store.getModelsUiSnapshotForTests().selectedBundleName).toBeNull();
   });
 
   it('prunes deleted keys from selection and the active slot', async () => {

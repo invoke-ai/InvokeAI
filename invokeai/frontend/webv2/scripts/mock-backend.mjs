@@ -357,40 +357,121 @@ const EXTERNAL_STARTER_MODEL = {
 
 const MOCK_APP_VERSION = 'fixture';
 
-const STARTER_MODELS_RESPONSE = {
-  starter_bundles: {
-    'sd-1': { models: [STARTER_MODEL], name: 'Stable Diffusion 1.5' },
-    sdxl: {
-      models: [
-        {
-          ...STARTER_MODEL,
-          base: 'sdxl',
-          name: 'Fixture Starter XL',
-          source_urls: [
-            'https://example.invalid/models/fixture-starter-xl',
-            'https://example.invalid/models/fixture-starter-xl-quantized',
-          ],
-        },
-      ],
-      name: 'SDXL',
-    },
-  },
-  starter_models: [STARTER_MODEL, EXTERNAL_STARTER_MODEL],
+const STARTER_XL = {
+  ...STARTER_MODEL,
+  base: 'sdxl',
+  name: 'Fixture Starter XL',
+  source: 'https://example.invalid/fixture-starter-xl.safetensors',
+  source_urls: ['https://example.invalid/models/fixture-starter-xl'],
+};
+const STARTER_ENCODER = {
+  ...STARTER_MODEL,
+  base: 'z-image',
+  name: 'Z-Image Qwen3',
+  source: 'https://example.invalid/fixture-encoder.safetensors',
+  type: 'qwen3_encoder',
+};
+const STARTER_VAE = {
+  ...STARTER_MODEL,
+  base: 'flux',
+  name: 'FLUX VAE',
+  source: 'https://example.invalid/fixture-vae.safetensors',
+  type: 'vae',
+};
+const STARTER_INT8 = {
+  ...STARTER_MODEL,
+  base: 'z-image',
+  dependencies: [STARTER_ENCODER, STARTER_VAE],
+  format: 'checkpoint',
+  name: 'Z-Image Turbo (int8)',
+  source: 'https://example.invalid/z-image-turbo-int8.safetensors',
+};
+const STARTER_Q8 = {
+  ...STARTER_INT8,
+  format: 'gguf_quantized',
+  name: 'Z-Image Turbo (Q8)',
+  source: 'https://example.invalid/z-image-turbo-Q8.gguf',
+};
+const STARTER_CONTROL = {
+  ...STARTER_MODEL,
+  base: 'z-image',
+  name: 'Z-Image ControlNet Union',
+  source: 'https://example.invalid/fixture-control.safetensors',
+  type: 'controlnet',
 };
 
-/** Starters read as installed when a library record carries their source, as the backend reports them. */
+/** A small catalog with shared companions. Seed /__models by source to exercise partial and complete installs. */
 const getStarterModelsResponse = (state) => {
-  const installedSources = new Set([...state.models.values()].map((model) => model.source));
-  const withInstalled = (starter) => ({ ...starter, is_installed: installedSources.has(starter.source) });
-
+  const installed = new Map([...state.models.values()].map((model) => [model.source, model.key]));
+  const withInstalled = (starter) => ({
+    ...starter,
+    is_installed: installed.has(starter.source),
+    dependencies: starter.dependencies?.map(withInstalled),
+  });
+  const sizes = new Map([
+    [STARTER_MODEL, 2.1],
+    [STARTER_XL, 6.9],
+    [STARTER_INT8, 6.2],
+    [STARTER_Q8, 6.6],
+    [STARTER_ENCODER, 3.5],
+    [STARTER_VAE, 0.3],
+    [STARTER_CONTROL, 3.3],
+  ]);
+  const build = (model, label, meaning) => {
+    const files = [model, ...(model.dependencies ?? [])].map((file) => ({
+      source: file.source,
+      role: file.type === 'qwen3_encoder' ? 'Text encoder' : file.type === 'vae' ? 'VAE' : 'Model',
+      size_bytes: sizes.get(file) * 1e9,
+      installed_key: installed.get(file.source) ?? null,
+    }));
+    return {
+      source: model.source,
+      label,
+      meaning,
+      memory_bytes: files[0].size_bytes,
+      files,
+      download_bytes: files.reduce((total, file) => total + (file.installed_key ? 0 : file.size_bytes), 0),
+      fit: 'fits',
+      estimated: model !== STARTER_INT8,
+      reason: null,
+      gated: false,
+    };
+  };
+  const single = (model, scope, task, summary) => ({
+    name: model.name,
+    scope,
+    task,
+    summary,
+    license: null,
+    builds: [build(model, 'Full', summary)],
+  });
   return {
-    starter_bundles: Object.fromEntries(
-      Object.entries(STARTER_MODELS_RESPONSE.starter_bundles).map(([base, bundle]) => [
-        base,
-        { ...bundle, models: bundle.models.map(withInstalled) },
-      ])
-    ),
-    starter_models: STARTER_MODELS_RESPONSE.starter_models.map(withInstalled),
+    starter_bundles: {},
+    starter_models: [...sizes.keys(), EXTERNAL_STARTER_MODEL].map(withInstalled),
+    catalog: {
+      devices: [{ id: 'cuda:0', kind: 'cuda', name: 'NVIDIA RTX 4070', memory_bytes: 12 * 2 ** 30 }],
+      ram_bytes: 32 * 2 ** 30,
+      free_bytes: 412e9,
+      offer: { source: STARTER_INT8.source, width: 1024, height: 1024, steps: 8, evidence: 'Fixture · 12 GB NVIDIA' },
+      rows: [
+        {
+          name: 'Z-Image Turbo',
+          scope: 'models',
+          task: 'Image',
+          summary: 'Fast 8-step text to image',
+          license: 'Apache-2.0',
+          builds: [
+            build(STARTER_INT8, 'int8', 'Half size, near-full quality'),
+            build(STARTER_Q8, 'GGUF Q8', 'Near-full quality, slower per step'),
+          ],
+        },
+        single(STARTER_XL, 'models', 'Image', 'Photoreal SDXL checkpoint'),
+        single(STARTER_MODEL, 'models', 'Image', 'Versatile SD 1.5 checkpoint'),
+        single(STARTER_CONTROL, 'addons', 'Control', 'Pose, depth, edges'),
+        single(STARTER_ENCODER, 'components', 'Text encoder', 'Reads your prompt'),
+        single(STARTER_VAE, 'components', 'VAE', 'Decodes the result'),
+      ],
+    },
   };
 };
 
@@ -2429,6 +2510,23 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       }
       if (method === 'GET' && path === '/api/v2/models/starter_models') {
         return json(200, getStarterModelsResponse(state));
+      }
+      if (method === 'GET' && path === '/api/v2/models/fp8_storage_support') {
+        return json(200, [{ base: 'z-image', type: 'main', format: 'checkpoint', supported: true }]);
+      }
+      if (method === 'GET' && path === '/api/v2/models/hugging_face') {
+        const urls = ['Q8', 'Q4'].map((label) => `https://example.invalid/fixture/resolve/main/model-${label}.gguf`);
+        return json(200, { is_diffusers: false, urls, sizes: { [urls[0]]: 6.6e9, [urls[1]]: 4e9 } });
+      }
+      if (method === 'GET' && path === '/api/v2/models/scan_folder') {
+        const root = url.searchParams.get('scan_path');
+        return json(
+          200,
+          ['main/example.safetensors', 'lora/example.safetensors', 'third.safetensors'].map((file, index) => ({
+            path: `${root}/${file}`,
+            is_installed: index === 2,
+          }))
+        );
       }
       if (method === 'GET' && path === '/api/v2/models/hf_login') {
         return json(200, 'unknown');

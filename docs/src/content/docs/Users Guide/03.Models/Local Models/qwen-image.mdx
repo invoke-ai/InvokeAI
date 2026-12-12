@@ -55,11 +55,10 @@ refused at install for the transformer and when the encoder loads. Int4 builds a
 
 ## Installing
 
-The easiest path is the **Qwen Image** bundle in the Model Manager's Starter Models. It installs the
-standalone VAE and fp8 encoder, the Diffusers and the Q4_K_M / Q8_0 GGUF builds of both *Qwen Image
-2512* and *Qwen Image Edit 2511*, the Lightning LoRAs for each, and the *Qwen Image ControlNet Union*.
-The other GGUF builds (Q2_K, Q6_K) and the fp8 single files, *Qwen Image 2512 (fp8)* and *Qwen Image Edit
-2511 (fp8 mixed)*, are available as individual starter models.
+In **Model Manager → Add Models**, choose **Qwen Image 2512** for generation or
+**Qwen Image Edit 2511** for editing. Select **Full pipeline** for Diffusers or pick an fp8
+or GGUF build to install the transformer, VAE and encoder separately. Find the matching Lightning
+LoRAs and ControlNets under **Add-ons**.
 
 Qwen Image needs three components:
 
@@ -82,8 +81,8 @@ Qwen Image needs three components:
   keep part of it in RAM. The 2512 file is plain fp8 without scales: loading it briefly needs about 41 GB of
   free system RAM, because it is widened to bf16 before FP8 Storage casts it back.
 
-Four Qwen2.5-VL encoder builds are available as starter models: **fp8 scaled** (~9.4 GB, the one the
-bundle installs), **NVFP4** (~5.7 GB download, about 6.1 GB once loaded), **GGUF Q4_K_M** (~4.7 GB, text
+Four Qwen2.5-VL encoder builds are available in **Components**. Choose **fp8 scaled** (~9.4 GB, included
+with the single-file starters), **NVFP4** (~5.7 GB download, about 6.1 GB once loaded), **GGUF Q4_K_M** (~4.7 GB, text
 only) and **Diffusers** (~16 GB, full precision). The single-file and GGUF encoders ship with their
 tokenizer and config inside InvokeAI. The fp8 scaled encoder stays fp8 in memory on a GPU that can hold it, about
 8.3 GB instead of the about 15.5 GB it takes widened to bf16; on a CPU it is widened.
