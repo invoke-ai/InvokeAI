@@ -1,0 +1,56 @@
+---
+title: Servidor MCP
+sidebar:
+  order: 4
+---
+
+InvokeAI puede ofrecer un servidor de Model Context Protocol (MCP) para listar flujos de trabajo compartidos, enviar la ejecución de un flujo de trabajo y consultar su estado y los resultados de imágenes. El servidor es opcional y utiliza el listener de API existente de InvokeAI.
+
+## Activar el servidor
+
+Para un servidor manual o sin interfaz gráfica, inicia InvokeAI con el servidor MCP activado:
+
+```bash
+invokeai-web --enable-mcp-server
+```
+
+El endpoint HTTP Streamable es `/api/mcp`. Utiliza el host y el puerto del listener de API existentes; no abre otro puerto. Si InvokeAI se sirve bajo `base_url: /invoke`, el endpoint es `/invoke/api/mcp`. Reinicia InvokeAI después de activar la opción.
+
+## Autenticación
+
+En el modo multiusuario, cada solicitud debe incluir un token bearer de InvokeAI del usuario que la realiza. MCP no ofrece un inicio de sesión OAuth ni un proceso para renovar tokens. La API de InvokeAI añade el encabezado `X-Refreshed-Token` a las respuestas autenticadas correctas de `POST`, `PUT`, `PATCH` y `DELETE`, incluidas las respuestas correctas de solicitudes HTTP `POST` de MCP. Un cliente que adopte este token de reemplazo puede mantener activa su sesión. En una comprobación local con Codex CLI 0.166.0 y `bearer_token_env_var` configurado, Codex reutilizó el token bearer anterior después de recibir `X-Refreshed-Token`. Con esta configuración, vuelve a conectarte o configura Codex de nuevo cuando caduque el token. No se han verificado otros clientes MCP.
+
+En el modo de usuario único, InvokeAI proporciona su identidad del sistema y no exige un token. Cualquier cliente que pueda acceder al endpoint MCP recibe esa identidad, así que protege el acceso a la red con el mismo cuidado que el de la API, incluido TLS y los controles de acceso del proxy inverso.
+
+## Acceso remoto y proxies inversos
+
+El transporte MCP comprueba el encabezado de solicitud `Host` y, cuando está presente, `Origin`, para limitar las solicitudes de DNS rebinding. Los hosts locales y el host de enlace configurado de InvokeAI se permiten de forma predeterminada. Para permitir un nombre de host público, añade su origen exacto a `allow_origins` en `invokeai.yaml`:
+
+```yaml
+allow_origins:
+  - "https://invoke.example.com"
+```
+
+Usa el esquema público, el nombre de host y el puerto si no es el estándar; los valores de `Origin` no incluyen una ruta. Esto también configura CORS. No uses un comodín para el nombre de host de MCP.
+
+Si un proxy inverso sirve InvokeAI bajo una ruta como `/invoke`, establece `base_url: /invoke` cuando el proxy conserve esa ruta en las solicitudes a InvokeAI. Si el proxy elimina el prefijo, `base_url` es opcional, pero puedes configurarlo para que las URL de API y documentación generadas incluyan el prefijo público. Si configuras `base_url`, establece `forwarded_allow_ips` con la IP del proxy inverso para que InvokeAI confíe en sus encabezados `X-Forwarded-*`.
+
+Las herramientas MCP utilizan los permisos de InvokeAI de quien las llama. El catálogo de flujos de trabajo incluye los de la categoría Default y los públicos. Ser propietario del sistema por sí solo no hace visible un flujo de trabajo privado.
+
+## Buscar y enviar flujos de trabajo
+
+`list_shared_workflows` enumera los flujos de trabajo disponibles para quien realiza la solicitud. `describe_workflow` informa de la revisión actual y de las entradas expuestas compatibles, incluido el esquema, si cada entrada es obligatoria y su valor predeterminado. Un valor guardado se anuncia como predeterminado si es válido para ese esquema; de lo contrario, se utiliza el valor predeterminado del esquema. Las entradas de semilla también indican el modo de semilla guardado; si falta, se considera `fixed`.
+
+Envía un flujo de trabajo descrito con su revisión y los valores de sus parámetros expuestos. El envío rechaza una revisión obsoleta, parámetros desconocidos y valores que no coinciden con los esquemas de entrada. Pone en cola una ejecución. Los ID de recibo devueltos identifican únicamente la admisión de la ejecución raíz; las llamadas a flujos de trabajo secundarios definidas por el autor pueden poner trabajo secundario en cola conforme a los permisos y límites de cola habituales de InvokeAI. Los nodos de expansión de lotes de la cola y los nodos generadores no son compatibles, incluidos los que están desconectados; los nodos de colección comunes, como `range`, siguen permitidos. Se admiten los modos de semilla `fixed` y `random`. Se rechazan los modos de incremento y decremento. Si se omite la semilla, se genera una semilla aleatoria una sola vez; un valor de semilla explícito actúa como una sustitución fija.
+
+Asigna una clave de idempotencia a cada envío lógico. Si se repite una solicitud aceptada con la misma clave y los mismos valores, devuelve los ID de lote y de elemento originales en vez de compilar o poner en cola otra ejecución. Una solicitud distinta con esa clave entra en conflicto. Guarda la respuesta aceptada y luego llama a `acknowledge_submission`; los recibos confirmados se pueden reproducir durante siete días. Un reintento ya aceptado sigue devolviendo su recibo durante el mantenimiento del almacenamiento de imágenes, mientras que los envíos nuevos esperan a que termine el mantenimiento.
+
+## Consultar trabajos y resultados de imágenes
+
+`get_job_status` y `get_job_results` reciben el ID de lote y los ID exactos de los elementos devueltos al enviar el trabajo. Solo informan de elementos de la cola predeterminada que pertenecen a quien realizó la solicitud autenticada y a ese lote. Los elementos desconocidos, depurados o inaccesibles devuelven un resultado no disponible sin detalles del elemento. Tras transferir trabajo del modo de usuario único, el nuevo propietario de la cola puede consultar el trabajo con sus ID exactos, sujeto a los permisos de imagen; los reintentos y la confirmación siguen correspondiendo a la cuenta que lo envió.
+
+Los resultados proceden de esos elementos de la cola, no de las imágenes más recientes de la galería. Incluyen las salidas finales de imagen accesibles; se omiten las imágenes intermedias. Antes de devolver metadatos, URL o datos de imagen, se comprueba que quien realiza la solicitud tenga acceso a la imagen. Los registros o archivos eliminados se marcan como no disponibles. Un trabajo con éxito parcial puede incluir tanto imágenes disponibles como estados de elementos fallidos. Se conservan el estado del trabajo y el tipo de error, pero se omiten los mensajes de error sin procesar.
+
+Cada llamada de resultados incrusta como máximo cuatro imágenes y un total máximo de 16 MiB de datos de imagen sin procesar. Las salidas accesibles que superan esos límites siguen incluyendo las URL de imagen y miniatura, pero no los datos de imagen incrustados. En modo multiusuario, para obtener esas URL se necesita el mismo token bearer válido. Durante el mantenimiento del almacenamiento de imágenes, la herramienta de resultados devuelve un error reintentable; vuelve a intentarlo cuando termine.
+
+El catálogo de flujos de trabajo todavía no indica la compatibilidad con modelos, LoRA o ControlNet. Por ello, un flujo puede aparecer en la lista y aceptarse en la cola aunque sus recursos no estén disponibles o sean incompatibles cuando se ejecute.
