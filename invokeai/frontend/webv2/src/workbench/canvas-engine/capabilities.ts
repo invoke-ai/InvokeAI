@@ -471,8 +471,11 @@ export interface CanvasSelectionCapability {
   invertSelection(): void;
   /** Null if empty. The widget owns system clipboard writes. */
   exportSelectionBlob(): Promise<Blob | null>;
-  /** A `staged-result` refusal was already reported through `tools.onEditRefused`. */
-  pasteImage(pixels: ImageData, center?: Vec2): NewRasterLayerResult | CanvasStagedResultRefusal;
+  /**
+   * Settles pending paint uploads first, so placement sees the bounds a content composite export would. A
+   * `staged-result` refusal was already reported through `tools.onEditRefused`.
+   */
+  pasteImage(pixels: ImageData): Promise<PasteImageResult>;
   liftSelectionToLayer(): NewRasterLayerResult;
   replaceSelectionFromImage(
     guard: LayerExportGuard,
@@ -484,6 +487,9 @@ export interface CanvasSelectionCapability {
 }
 
 export type { NewRasterLayerResult };
+
+/** `stale`: the engine or its document moved on while uploads settled. */
+export type PasteImageResult = NewRasterLayerResult | CanvasStagedResultRefusal | { readonly status: 'stale' };
 
 export type ReplaceSelectionFromImageResult =
   | { status: 'selected' }

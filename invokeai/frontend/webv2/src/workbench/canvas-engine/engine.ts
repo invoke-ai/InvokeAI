@@ -1,6 +1,5 @@
 import type {
   CanvasEditRefusal,
-  CanvasStagedResultRefusal,
   CanvasHistoryReplayStatus,
   CanvasHistoryCapability,
   CanvasDiagnosticsCapability,
@@ -33,6 +32,7 @@ import type {
   MergeInpaintMasksResult,
   MergeVisibleResult,
   NewRasterLayerResult,
+  PasteImageResult,
   PsdExportResult,
   RasterizeLayerResult,
   StructuralCommitOptions,
@@ -2553,16 +2553,36 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     return lifted ? backend.encodeSurface(lifted.pixels.surface) : Promise.resolve(null);
   };
 
-  const pasteImage = (pixels: ImageData, center?: Vec2): NewRasterLayerResult | CanvasStagedResultRefusal => {
-    const doc = mirror.getDocument();
-    const target =
-      center ?? (doc ? { x: doc.bbox.x + doc.bbox.width / 2, y: doc.bbox.y + doc.bbox.height / 2 } : undefined);
+  const pasteImage = async (pixels: ImageData): Promise<PasteImageResult> => {
+    const refusesPaste = (): boolean => {
+      const doc = mirror.getDocument();
+      return doc !== null && refusesRasterEditUnderStagedResult(pastedRect(doc, pixels));
+    };
     // Decided before the float lands, so a refused paste changes nothing.
-    if (refusesRasterEditUnderStagedResult(pastedRect(pixels, target))) {
+    if (refusesPaste()) {
       return { status: 'staged-result' };
     }
     floatingSelection.commit();
-    return layerController.newRasterLayer.pasteImage(pixels, 'Pasted', 'Paste', target);
+    const documentGeneration = rasterController.getDocumentGeneration();
+    const generation = lifecycleGeneration;
+    try {
+      // Held pixels belong to an open edit; paste must not wait for it to end.
+      await persistenceController.flush({ waitForHeldPixels: false });
+    } catch {
+      // Unpersisted paint only narrows the bounds; paste still lands at the best known content origin.
+    }
+    if (
+      disposed ||
+      lifecycleGeneration !== generation ||
+      rasterController.getDocumentGeneration() !== documentGeneration
+    ) {
+      return { status: 'stale' };
+    }
+    // Asked again: the placement or the staged result may have changed while uploads settled.
+    if (refusesPaste()) {
+      return { status: 'staged-result' };
+    }
+    return layerController.newRasterLayer.pasteImage(pixels, 'Pasted', 'Paste');
   };
 
   const liftSelectionToLayer = (): NewRasterLayerResult => {

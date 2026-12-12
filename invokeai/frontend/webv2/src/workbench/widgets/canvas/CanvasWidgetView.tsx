@@ -409,7 +409,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     [engine, notifications, t]
   );
 
-  /** Pastes an image off the system clipboard as a new layer over the bbox. */
+  /** Pastes an image off the system clipboard as a new layer. */
   const pasteFromClipboard = useCallback(() => {
     const mountedEngine = engine;
     if (!mountedEngine) {
@@ -436,7 +436,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         notifications.add({ kind: 'error', title: t('widgets.canvas.clipboard.pasteFailed') });
         return;
       }
-      const result = mountedEngine.selection.pasteImage(pixels);
+      const result = await mountedEngine.selection.pasteImage(pixels);
       // The engine reports a paste under a staged result itself.
       if (result.status !== 'created' && result.status !== 'staged-result') {
         reportLayerOperation(result.status, notify.error, t);

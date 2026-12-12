@@ -8231,6 +8231,81 @@ describe('engine selection: document replace clears the selection', () => {
   });
 });
 
+describe('pasteImage', () => {
+  const pixels = { colorSpace: 'srgb', data: new Uint8ClampedArray(20 * 10 * 4), height: 10, width: 20 } as ImageData;
+  const pastedOffset = (engine: CanvasEngine, layerId: string) => {
+    const layer = getDocumentLayer(engine.document.getDocument(), layerId);
+    return layer?.type === 'raster' && layer.source.type === 'paint' ? layer.source.offset : undefined;
+  };
+
+  it('aligns to paint whose upload lands while pending uploads settle', async () => {
+    const { store } = createFakeStore(paintDoc());
+    const mutationPort = createTestMutationPort(store, 'p1');
+    const bitmapStore = createSpyBitmapStore();
+    vi.mocked(bitmapStore.flushPendingUploads).mockImplementationOnce(() => {
+      mutationPort.dispatch(
+        {
+          id: 'paint1',
+          source: { bitmap: { height: 10, imageName: 'stroke', width: 20 }, offset: { x: 30, y: 20 }, type: 'paint' },
+          type: 'updateCanvasLayerSource',
+        },
+        'system'
+      );
+      return Promise.resolve();
+    });
+    const engine = createCanvasEngine({
+      backend: createTestStubRasterBackend(),
+      bitmapStore,
+      imageResolver: () => Promise.resolve(new Blob()),
+      mutationPort,
+      projectId: 'p1',
+      store,
+    });
+
+    const result = await engine.selection.pasteImage(pixels);
+    expect(result.status === 'created' && pastedOffset(engine, result.layerId)).toEqual({ x: 30, y: 20 });
+    engine.lifecycle.dispose();
+  });
+
+  it('still pastes when pending uploads cannot settle', async () => {
+    const { store } = createFakeStore(paintDoc());
+    const bitmapStore = createSpyBitmapStore();
+    vi.mocked(bitmapStore.flushPendingUploads).mockRejectedValueOnce(new Error('offline'));
+    const engine = createCanvasEngine({
+      backend: createTestStubRasterBackend(),
+      bitmapStore,
+      imageResolver: () => Promise.resolve(new Blob()),
+      projectId: 'p1',
+      store,
+    });
+
+    const result = await engine.selection.pasteImage(pixels);
+    expect(result.status === 'created' && pastedOffset(engine, result.layerId)).toEqual({ x: 40, y: 45 });
+    engine.lifecycle.dispose();
+  });
+
+  it('drops the paste when the document is replaced while pending uploads settle', async () => {
+    const { setDocument, store } = createReactiveStore(paintDoc());
+    const bitmapStore = createSpyBitmapStore();
+    const flush = createDeferred<void>();
+    vi.mocked(bitmapStore.flushPendingUploads).mockReturnValueOnce(flush.promise);
+    const engine = createCanvasEngine({
+      backend: createTestStubRasterBackend(),
+      bitmapStore,
+      imageResolver: () => Promise.resolve(new Blob()),
+      projectId: 'p1',
+      store,
+    });
+
+    const pasting = engine.selection.pasteImage(pixels);
+    setDocument(paintDoc(), 1);
+    flush.resolve();
+    await expect(pasting).resolves.toEqual({ status: 'stale' });
+    expect(getDocumentLeaves(engine.document.getDocument()).map((layer) => layer.id)).toEqual(['paint1']);
+    engine.lifecycle.dispose();
+  });
+});
+
 describe('text edit session', () => {
   const textSource = (over: Partial<Extract<CanvasLayerSourceContract, { type: 'text' }>> = {}) => ({
     align: 'left' as const,
@@ -9486,6 +9561,7 @@ describe('edit feedback on the surface', () => {
     const { dispatch, projectId, store } = createReducerBackedStore(document);
     const stubBackend = createTestStubRasterBackend();
     const surfaces: StubRasterSurface[] = [];
+    const bitmapStore = createSpyBitmapStore();
     const engine = createCanvasEngine({
       backend: {
         ...stubBackend,
@@ -9495,7 +9571,7 @@ describe('edit feedback on the surface', () => {
           return surface;
         },
       },
-      bitmapStore: createSpyBitmapStore(),
+      bitmapStore,
       imageResolver: () => Promise.resolve(new Blob()),
       projectId,
       store,
@@ -9508,7 +9584,7 @@ describe('edit feedback on the surface', () => {
       windowListeners
         .get(type)
         ?.forEach((listener) => listener({ code, key: code, preventDefault: () => {}, target: null, type }));
-    return { dispatch, engine, key, overlay, refusals, surfaces };
+    return { bitmapStore, dispatch, engine, key, overlay, refusals, surfaces };
   };
 
   it('says why a stroke on a locked layer did nothing, and shows not-allowed until the layer is unlocked', () => {
@@ -9597,12 +9673,27 @@ describe('edit feedback on the surface', () => {
       const steps = h.engine.history.getEntries().past;
 
       h.engine.selection.fillSelection();
-      expect(h.engine.selection.pasteImage({ height: 10, width: 10 } as ImageData, { x: 20, y: 20 })).toEqual({
+      await expect(h.engine.selection.pasteImage({ height: 60, width: 60 } as ImageData)).resolves.toEqual({
         status: 'staged-result',
       });
       expect(h.refusals).toEqual([{ status: 'staged-result' }, { status: 'staged-result' }]);
       expect(h.engine.history.getEntries().past).toEqual(steps);
       expect(h.engine.document.getDocument()).toBe(document);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('refuses a Paste whose result is shown while pending uploads settle', async () => {
+      const h = await stagedEngine({ hidden: true, imageName: 'staged.png', placement });
+      const flush = createDeferred<void>();
+      vi.mocked(h.bitmapStore.flushPendingUploads).mockReturnValueOnce(flush.promise);
+      const pasting = h.engine.selection.pasteImage({ height: 60, width: 60 } as ImageData);
+      h.engine.previews.setStagedPreview({ imageName: 'staged.png', placement });
+      await flushMicrotasks();
+      flush.resolve();
+
+      await expect(pasting).resolves.toEqual({ status: 'staged-result' });
+      expect(h.refusals).toEqual([{ status: 'staged-result' }]);
+      expect(getDocumentLeaves(h.engine.document.getDocument())).toHaveLength(2);
       h.engine.lifecycle.dispose();
     });
 
