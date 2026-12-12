@@ -6,6 +6,7 @@ const queueReadMethods = new Map([
   ['/api/v1/queue/default/item_ids', 'GET'],
   ['/api/v1/queue/default/active_ids', 'GET'],
   ['/api/v1/queue/default/items_by_ids', 'POST'],
+  ['/api/v1/queue/default/item_summaries_by_ids', 'POST'],
 ]);
 export const isQueueReadRequest = (event, origin) => {
   const url = new URL(event.url);
