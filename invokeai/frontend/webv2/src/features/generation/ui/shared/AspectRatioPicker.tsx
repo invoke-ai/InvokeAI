@@ -6,10 +6,10 @@ import type {
   AspectRatioTerms,
 } from '@features/generation/core/aspectRatioPresets';
 import type { AspectRatioId } from '@features/generation/core/types';
-import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 
 import {
-  Flex,
+  Box,
   Grid,
   HStack,
   Icon,
@@ -36,13 +36,24 @@ import {
 import { ASPECT_RATIO_MAP, ASPECT_RATIO_OPTIONS } from '@features/generation/core/settings';
 import { Button, IconButton } from '@platform/ui/Button';
 import { useFieldLabelId } from '@platform/ui/Field';
+import {
+  focusListRow,
+  ListItem,
+  ListItemEditForm,
+  ListItemUndo,
+  type PendingDeleteController,
+  usePendingDeleteController,
+  usePendingDeletes,
+} from '@platform/ui/list/ListItem';
+import { ListStack } from '@platform/ui/list/ListStack';
 import { PopoverContent } from '@platform/ui/Popover';
 import { Row } from '@platform/ui/Row';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { ClippedTooltip, Tooltip } from '@platform/ui/Tooltip';
 import { dropdownContent, dropdownGroupLabel, formControlInteraction } from '@theme/recipes';
-import { CheckIcon, ChevronDownIcon, LockIcon, LockOpenIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import { ChevronDownIcon, LockIcon, LockOpenIcon, PlusIcon } from 'lucide-react';
 import { useCallback, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { AspectRatioPreview } from './AspectRatioPreview';
@@ -86,17 +97,9 @@ type FormSubject = { mode: 'add' } | { mode: 'edit'; preset: AspectRatioPreset }
 
 const POSITIONING = { placement: 'bottom-start' } as const;
 const GRID_COLUMNS = 5;
-// A gutter for the overlay scrollbar, which a long list would otherwise draw over the Delete column.
-const SAVED_LIST_CONTENT_PROPS = { pe: '2.5' } as const;
 // A literal of references, not a spread: a module-scope property read would make this barrel-exported module impure.
 const TRIGGER_CSS = [formControlInteraction, { _expanded: { borderColor: 'accent.solid' } }];
 const TILE_CSS = { flexDirection: 'column', gap: '0.5', justifyContent: 'center', px: '0.5', py: '1' } as const;
-/** Edit and delete stay in the tab order; they show on hover and whenever focus is in the row (or with no hover). */
-const PRESET_ROW_CSS = {
-  '& [data-row-action]': { opacity: 0, transitionDuration: 'fast', transitionProperty: 'opacity' },
-  '&:hover [data-row-action], &:focus-within [data-row-action]': { opacity: 1 },
-  '@media (hover: none)': { '& [data-row-action]': { opacity: 1 } },
-} as const;
 
 const formatSize = (size: Size): string => `${Math.round(size.width)}×${Math.round(size.height)}`;
 
@@ -133,38 +136,11 @@ const readTerm = (value: string): number | TermError => {
   return (match[1]?.length ?? 0) > MAX_TERM_DECIMALS ? 'decimals' : term;
 };
 
-/** Focus targets are keyed, so a control that mounts after the change that needs it can still take focus. */
-const useDeferredFocus = () => {
-  const pendingRef = useRef<string | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  const focus = useCallback((key: string) => {
-    const target = containerRef.current?.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`);
-
-    if (target) {
-      pendingRef.current = null;
-      target.focus();
-    } else {
-      pendingRef.current = key;
-    }
-  }, []);
-
-  // Stable, so React calls it only as a target mounts: the moment a pending focus can land on it.
-  const registerTarget = useCallback((element: HTMLElement | null) => {
-    if (element && element.dataset.focusKey === pendingRef.current) {
-      pendingRef.current = null;
-      element.focus();
-    }
-  }, []);
-
-  return { containerRef, focus, registerTarget };
-};
-
-type DeferredFocus = ReturnType<typeof useDeferredFocus>;
+/** Puts the caret in the form's first field as it opens. */
+const focusOnMount = (element: HTMLElement | null) => element?.focus();
 
 const PresetForm = ({
   getSizeForRatio,
-  registerFocusTarget,
   initial,
   submitLabel,
   title,
@@ -172,7 +148,6 @@ const PresetForm = ({
   onSubmit,
 }: {
   getSizeForRatio: (ratio: number) => Size;
-  registerFocusTarget: DeferredFocus['registerTarget'];
   initial: { label: string; terms: AspectRatioTerms };
   submitLabel: string;
   title: string;
@@ -222,20 +197,17 @@ const PresetForm = ({
   const describeTerm = (isInvalid: boolean) =>
     isInvalid ? termsErrorId : !showsTermsError && hintText ? hintId : undefined;
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    // The popover is portalled, so a submit would otherwise reach forms around the picker in the React tree.
-    event.stopPropagation();
+  const handleSubmit = (form: HTMLFormElement) => {
     setHasSubmitted(true);
 
     if (nameError || termsError) {
       const target = nameError
-        ? '[data-focus-key="form-name"]'
+        ? '[data-field="name"]'
         : widthTerm === termsErrorKind || termsErrorKind === 'range'
           ? '[data-term="width"]'
           : '[data-term="height"]';
 
-      event.currentTarget.querySelector<HTMLElement>(target)?.focus();
+      form.querySelector<HTMLElement>(target)?.focus();
       return;
     }
 
@@ -243,176 +215,223 @@ const PresetForm = ({
   };
 
   return (
-    <Stack asChild gap="2" py="1">
-      <form aria-label={title} noValidate onSubmit={handleSubmit}>
-        {/* Fixed-size preview and an always-filled hint line, so errors never move the layout. */}
-        <HStack alignItems="flex-start" gap="2">
-          <Flex
-            alignItems="center"
-            borderColor="border.muted"
-            borderWidth="1px"
-            boxSize="5.5rem"
-            data-preview-well=""
-            flexShrink={0}
-            justifyContent="center"
-            p="1.5"
-            rounded="l2"
-          >
-            <AspectRatioPreview boxSize="full" ratio={previewRatio} />
-          </Flex>
-          <Stack flex="1" gap="2" minW="0">
-            <Stack gap="1">
-              <Input
-                ref={registerFocusTarget}
-                aria-describedby={hasSubmitted && nameError ? nameErrorId : undefined}
-                aria-invalid={(hasSubmitted && nameError !== null) || undefined}
-                aria-label={t('widgets.generate.aspectRatioName')}
-                autoComplete="off"
-                data-focus-key="form-name"
-                maxLength={MAX_ASPECT_RATIO_PRESET_LABEL_LENGTH}
-                placeholder={t('widgets.generate.aspectRatioName')}
-                value={label}
-                onChange={(event) => setLabel(event.currentTarget.value)}
-              />
-              {hasSubmitted && nameError ? (
-                <Text color="fg.error" fontSize="xs" id={nameErrorId} role="alert">
-                  {nameError}
-                </Text>
-              ) : null}
-            </Stack>
-            <Stack gap="1">
-              <HStack alignItems="center" gap="1.5">
-                <Input
-                  aria-describedby={describeTerm(isWidthInvalid)}
-                  aria-invalid={isWidthInvalid || undefined}
-                  aria-label={t('widgets.generate.aspectRatioWidthTerm')}
-                  data-term="width"
-                  flex="1"
-                  inputMode="decimal"
-                  minW="0"
-                  textAlign="end"
-                  value={width}
-                  onChange={(event) => setWidth(event.currentTarget.value)}
-                />
-                <Text aria-hidden color="fg.muted" fontSize="md">
-                  :
-                </Text>
-                <Input
-                  aria-describedby={describeTerm(isHeightInvalid)}
-                  aria-invalid={isHeightInvalid || undefined}
-                  aria-label={t('widgets.generate.aspectRatioHeightTerm')}
-                  data-term="height"
-                  flex="1"
-                  inputMode="decimal"
-                  minW="0"
-                  value={height}
-                  onChange={(event) => setHeight(event.currentTarget.value)}
-                />
-              </HStack>
-              {showsTermsError ? (
-                <Text color="fg.error" fontSize="xs" id={termsErrorId} role="alert">
-                  {termsError}
-                </Text>
-              ) : (
-                // A blank line keeps its height while the terms make no ratio to describe.
-                <Text color="fg.muted" fontSize="xs" id={hintId} minH="1lh">
-                  {hintText}
-                </Text>
-              )}
-            </Stack>
-          </Stack>
+    <ListItemEditForm label={title} submitLabel={submitLabel} onCancel={onCancel} onSubmit={handleSubmit}>
+      <Stack gap="1">
+        <HStack gap="2">
+          {/* The row's leading mark, live: the ratio the terms make, blank while they make none. */}
+          <AspectRatioPreview boxSize="5" ratio={previewRatio} />
+          <Input
+            ref={focusOnMount}
+            aria-describedby={hasSubmitted && nameError ? nameErrorId : undefined}
+            aria-invalid={(hasSubmitted && nameError !== null) || undefined}
+            aria-label={t('widgets.generate.aspectRatioName')}
+            autoComplete="off"
+            data-field="name"
+            maxLength={MAX_ASPECT_RATIO_PRESET_LABEL_LENGTH}
+            placeholder={t('widgets.generate.aspectRatioName')}
+            value={label}
+            onChange={(event) => setLabel(event.currentTarget.value)}
+          />
         </HStack>
-        <HStack gap="1.5" justifyContent="end">
-          <Button type="button" variant="ghost" onClick={onCancel}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit">{submitLabel}</Button>
+        {hasSubmitted && nameError ? (
+          <Text color="fg.error" fontSize="xs" id={nameErrorId} role="alert">
+            {nameError}
+          </Text>
+        ) : null}
+      </Stack>
+      <Stack gap="1">
+        <HStack alignItems="center" gap="1.5">
+          <Input
+            aria-describedby={describeTerm(isWidthInvalid)}
+            aria-invalid={isWidthInvalid || undefined}
+            aria-label={t('widgets.generate.aspectRatioWidthTerm')}
+            data-term="width"
+            flex="1"
+            inputMode="decimal"
+            minW="0"
+            textAlign="end"
+            value={width}
+            onChange={(event) => setWidth(event.currentTarget.value)}
+          />
+          <Text aria-hidden color="fg.muted" fontSize="md">
+            :
+          </Text>
+          <Input
+            aria-describedby={describeTerm(isHeightInvalid)}
+            aria-invalid={isHeightInvalid || undefined}
+            aria-label={t('widgets.generate.aspectRatioHeightTerm')}
+            data-term="height"
+            flex="1"
+            inputMode="decimal"
+            minW="0"
+            value={height}
+            onChange={(event) => setHeight(event.currentTarget.value)}
+          />
         </HStack>
-      </form>
-    </Stack>
+        {showsTermsError ? (
+          <Text color="fg.error" fontSize="xs" id={termsErrorId} role="alert">
+            {termsError}
+          </Text>
+        ) : (
+          // A blank line keeps its height while the terms make no ratio to describe, so errors never move the layout.
+          <Text color="fg.muted" fontSize="xs" id={hintId} minH="1lh">
+            {hintText}
+          </Text>
+        )}
+      </Stack>
+    </ListItemEditForm>
   );
 };
 
-const PresetRow = ({
-  registerFocusTarget,
-  isCurrent,
-  preset,
-  ratioText,
-  sizeText,
+const getRatioKey = (preset: AspectRatioPreset) => preset.id;
+
+/** The account's saved ratios: chosen, edited in place, and deleted with an Undo, inside the open picker. */
+const SavedRatios = ({
+  currentPresetId,
+  deleteController,
+  getSizeForRatio,
+  newTerms,
+  presets,
   onChoose,
-  onDelete,
-  onEdit,
 }: {
-  registerFocusTarget: DeferredFocus['registerTarget'];
-  isCurrent: boolean;
-  preset: AspectRatioPreset;
-  ratioText: string;
-  sizeText: string;
-  onChoose: () => void;
-  onDelete: () => void;
-  onEdit: () => void;
+  currentPresetId: string | null;
+  deleteController: PendingDeleteController<AspectRatioPreset>;
+  getSizeForRatio: (ratio: number) => Size;
+  /** The Add form's starting terms. */
+  newTerms: AspectRatioTerms;
+  presets: AspectRatioPresetsPort;
+  onChoose: (preset: AspectRatioPreset) => void;
 }) => {
-  const { t } = useTranslation();
-  const names = { name: preset.label, ratio: ratioText };
+  const { i18n, t } = useTranslation();
+  const [form, setForm] = useState<FormSubject | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const deletes = usePendingDeletes(deleteController, { commit: (preset) => presets.remove(preset.id) });
+  // A pending delete frees its place: adding then commits it first.
+  const isFull = presets.isFull && !presets.presets.some((preset) => deletes.status(preset.id));
+  const yourRatios = t('widgets.generate.aspectRatioYourRatios');
+
+  /** Back to the list, focus on the row the form was for (else Add ratio): the row mounts in the same commit. */
+  const closeForm = (rowKey: string | null) => {
+    flushSync(() => setForm(null));
+
+    if (rowKey === null || !focusListRow(listRef.current, rowKey)) {
+      addRef.current?.focus();
+    }
+  };
+
+  const submit = (subject: FormSubject, draft: AspectRatioPresetDraft) => {
+    if (subject.mode === 'edit') {
+      presets.update(subject.preset.id, draft);
+      closeForm(subject.preset.id);
+      return;
+    }
+
+    if (presets.isFull) {
+      deleteController.flush();
+    }
+
+    // A full list saves nothing; focus goes to its last row instead.
+    closeForm(presets.save(draft)?.id ?? presets.presets.at(-1)?.id ?? null);
+  };
+
+  const formFor = (subject: FormSubject) => (
+    <PresetForm
+      key={subject.mode === 'edit' ? subject.preset.id : 'add'}
+      getSizeForRatio={getSizeForRatio}
+      initial={
+        subject.mode === 'edit'
+          ? { label: subject.preset.label, terms: subject.preset }
+          : { label: '', terms: newTerms }
+      }
+      submitLabel={subject.mode === 'edit' ? t('common.save') : t('common.add')}
+      title={subject.mode === 'edit' ? t('widgets.generate.aspectRatioEdit') : t('widgets.generate.aspectRatioAdd')}
+      onCancel={() => closeForm(subject.mode === 'edit' ? subject.preset.id : null)}
+      onSubmit={(draft) => submit(subject, draft)}
+    />
+  );
+
+  const rows = presets.presets.map((preset) => {
+    if (form?.mode === 'edit' && form.preset.id === preset.id) {
+      return formFor(form);
+    }
+
+    const status = deletes.status(preset.id);
+
+    if (status) {
+      return (
+        <ListItemUndo
+          key={preset.id}
+          deletes={deletes}
+          density="compact"
+          itemKey={preset.id}
+          leading={<AspectRatioPreview boxSize="4" ratio={getAspectRatioPresetRatio(preset)} />}
+          title={preset.label}
+        />
+      );
+    }
+
+    const ratioText = formatAspectRatioTerms(preset, i18n.resolvedLanguage);
+    const sizeText = formatSize(getSizeForRatio(getAspectRatioPresetRatio(preset)));
+
+    return (
+      <ListItem
+        key={preset.id}
+        density="compact"
+        isActive={preset.id === currentPresetId}
+        itemKey={preset.id}
+        leading={<AspectRatioPreview boxSize="4" ratio={getAspectRatioPresetRatio(preset)} />}
+        marksActive
+        meta={ratioText}
+        pressLabel={t('widgets.generate.aspectRatioPresetOption', {
+          name: preset.label,
+          ratio: ratioText,
+          size: sizeText,
+        })}
+        title={preset.label}
+        onDelete={(row) => deletes.remove(preset, row)}
+        onEdit={() => setForm({ mode: 'edit', preset })}
+        onPress={() => onChoose(preset)}
+      />
+    );
+  });
 
   return (
-    <HStack css={PRESET_ROW_CSS} gap="0.5">
-      <Row active={isCurrent ? 'emphasized' : 'none'} asChild flex="1" gap="1.5" minH="10" minW="0" px="1.5" py="1">
-        <button
-          ref={registerFocusTarget}
-          data-focus-key={`choose:${preset.id}`}
-          aria-current={isCurrent || undefined}
-          aria-label={t('widgets.generate.aspectRatioPresetOption', { ...names, size: sizeText })}
-          data-picker-current={isCurrent || undefined}
-          type="button"
-          onClick={onChoose}
-        >
-          <AspectRatioPreview boxSize="5" ratio={getAspectRatioPresetRatio(preset)} />
-          <Stack as="span" flex="1" gap="0" minW="0" textAlign="start">
-            <ClippedText fontWeight={isCurrent ? '600' : undefined} textStyle="md">
-              {preset.label}
-            </ClippedText>
-            <HStack as="span" gap="1.5" fontVariantNumeric="tabular-nums" textStyle="sm">
-              <Text as="span" color="fg.muted" flexShrink={0}>
-                {ratioText}
-              </Text>
-              <Text as="span" color="fg.subtle" flexShrink={0}>
-                {sizeText}
-              </Text>
-            </HStack>
-          </Stack>
-          <Icon as={CheckIcon} aria-hidden boxSize="3" color="accent.fg" flexShrink={0} opacity={isCurrent ? 1 : 0} />
-        </button>
-      </Row>
-      <IconButton
-        ref={registerFocusTarget}
-        data-focus-key={`edit:${preset.id}`}
-        aria-label={t('widgets.generate.aspectRatioEditNamed', names)}
-        data-row-action=""
-        tooltip={t('widgets.generate.aspectRatioEdit')}
-        variant="ghost"
-        onClick={onEdit}
-      >
-        <PencilIcon />
-      </IconButton>
-      <IconButton
-        ref={registerFocusTarget}
-        data-focus-key={`delete:${preset.id}`}
-        aria-label={t('widgets.generate.aspectRatioDeleteNamed', names)}
-        colorPalette="red"
-        data-row-action=""
-        tooltip={t('common.delete')}
-        variant="ghost"
-        onClick={onDelete}
-      >
-        <Trash2Icon />
-      </IconButton>
-    </HStack>
+    <>
+      <HStack justifyContent="space-between">
+        <GroupLabel>{yourRatios}</GroupLabel>
+        {isFull ? null : (
+          <Button ref={addRef} size="sm" variant="ghost" onClick={() => setForm({ mode: 'add' })}>
+            <PlusIcon />
+            {t('widgets.generate.aspectRatioAdd')}
+          </Button>
+        )}
+      </HStack>
+      {rows.length === 0 && form?.mode !== 'add' ? (
+        <Text color="fg.subtle" fontSize="sm" pb="1" px="2">
+          {t('widgets.generate.aspectRatioYourRatiosEmpty')}
+        </Text>
+      ) : (
+        <Scrollable maxH="12rem">
+          <Box ref={listRef}>
+            <ListStack label={yourRatios}>
+              {form?.mode === 'add' ? formFor(form) : null}
+              {rows}
+            </ListStack>
+          </Box>
+        </Scrollable>
+      )}
+      {isFull ? (
+        <Text color="fg.subtle" fontSize="sm" pb="1" px="2">
+          {t('widgets.generate.aspectRatioListFull', { count: MAX_ASPECT_RATIO_PRESETS })}
+        </Text>
+      ) : null}
+    </>
   );
 };
 
-const GroupLabel = ({ children, id }: { children: ReactNode; id: string }) => (
-  <Text css={dropdownGroupLabel} id={id} px="1">
+const GroupLabel = ({ children, id }: { children: ReactNode; id?: string }) => (
+  <Text css={dropdownGroupLabel} id={id} px="2">
     {children}
   </Text>
 );
@@ -428,14 +447,14 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
   const { i18n, t } = useTranslation();
   const locale = i18n.resolvedLanguage;
   const [isOpen, setIsOpen] = useState(false);
-  const [form, setForm] = useState<FormSubject | null>(null);
-  const { containerRef, focus: focusKey, registerTarget } = useDeferredFocus();
+  const containerRef = useRef<HTMLDivElement>(null);
   const hiddenLabelId = useId();
   const labelId = fieldLabelId ?? hiddenLabelId;
   const valueId = useId();
   const builtInsId = useId();
-  const savedId = useId();
   const tileRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  // Outlives the popover, so a delete keeps its Undo window after the picker closes.
+  const ratioDeletes = usePendingDeleteController({ getKey: getRatioKey });
 
   const currentRatio = full
     ? full.currentSize.height > 0
@@ -483,9 +502,7 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
   const handleOpenChange = ({ open }: { open: boolean }) => {
     setIsOpen(open);
 
-    if (!open) {
-      setForm(null);
-    } else {
+    if (open) {
       setFocusedTile(Math.max(currentTileIndex, 0));
     }
   };
@@ -497,57 +514,6 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
     }
 
     setIsOpen(false);
-    setForm(null);
-  };
-
-  const openForm = (subject: FormSubject) => {
-    setForm(subject);
-    focusKey('form-name');
-  };
-
-  const closeForm = () => {
-    if (!form) {
-      return;
-    }
-
-    setForm(null);
-    focusKey(form.mode === 'edit' ? `edit:${form.preset.id}` : 'add');
-  };
-
-  const submitForm = (draft: AspectRatioPresetDraft) => {
-    if (!full) {
-      return;
-    }
-
-    const { presets } = full;
-
-    if (form?.mode === 'edit') {
-      presets.update(form.preset.id, draft);
-      setForm(null);
-      focusKey(`choose:${form.preset.id}`);
-      return;
-    }
-
-    const saved = presets.save(draft);
-    // A full list saves nothing and shows no Add button; focus goes to its last row instead.
-    const last = presets.presets.at(-1);
-
-    setForm(null);
-    focusKey(saved ? `choose:${saved.id}` : last ? `choose:${last.id}` : 'add');
-  };
-
-  // Deleting is undoable, so it asks nothing; focus moves to the next delete, else the previous, else Add ratio.
-  const deletePreset = (preset: AspectRatioPreset) => {
-    if (!full) {
-      return;
-    }
-
-    const { presets } = full;
-    const index = presets.presets.findIndex((candidate) => candidate.id === preset.id);
-    const neighbour = presets.presets[index + 1] ?? presets.presets[index - 1];
-
-    focusKey(neighbour ? `delete:${neighbour.id}` : 'add');
-    presets.remove(preset.id);
   };
 
   const handleTileKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -571,36 +537,12 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
     tileRefs.current[next]?.focus();
   };
 
+  // The current saved ratio, else the current tile, else the first tile.
   const getInitialFocus = () =>
-    containerRef.current?.querySelector<HTMLElement>('[data-focus-key][data-picker-current]') ??
+    containerRef.current?.querySelector<HTMLElement>('[data-list-primary][aria-current="true"]') ??
     containerRef.current?.querySelector<HTMLElement>('[data-picker-current]') ??
     tileRefs.current[0] ??
     null;
-
-  const formFor = (subject: FormSubject, getSizeForRatio: (ratio: number) => Size) =>
-    subject.mode === 'edit' ? (
-      <PresetForm
-        key={subject.preset.id}
-        getSizeForRatio={getSizeForRatio}
-        registerFocusTarget={registerTarget}
-        initial={{ label: subject.preset.label, terms: subject.preset }}
-        submitLabel={t('common.save')}
-        title={t('widgets.generate.aspectRatioEdit')}
-        onCancel={closeForm}
-        onSubmit={submitForm}
-      />
-    ) : (
-      <PresetForm
-        getSizeForRatio={getSizeForRatio}
-        registerFocusTarget={registerTarget}
-        // A new ratio starts from the locked ratio (a snapped size is only close to it), else from the size itself.
-        initial={{ label: '', terms: getAspectRatioTerms(lockedRatio ?? currentRatio) }}
-        submitLabel={t('common.add')}
-        title={t('widgets.generate.aspectRatioAdd')}
-        onCancel={closeForm}
-        onSubmit={submitForm}
-      />
-    );
 
   return (
     <Popover.Root
@@ -611,13 +553,6 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
       open={isOpen}
       positioning={POSITIONING}
       unmountOnExit
-      // Escape inside the form cancels the form, not the popover.
-      onEscapeKeyDown={(event) => {
-        if (form) {
-          event.preventDefault();
-          closeForm();
-        }
-      }}
       onOpenChange={handleOpenChange}
     >
       {fieldLabelId ? null : (
@@ -659,8 +594,8 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
             showArrow={false}
             w="21.5rem"
           >
-            <Popover.Body p="1.5">
-              <Stack gap="1.5">
+            <Popover.Body p="1">
+              <Stack gap="1">
                 <GroupLabel id={builtInsId}>{t('widgets.generate.aspectRatioBuiltIns')}</GroupLabel>
                 <Grid
                   aria-labelledby={builtInsId}
@@ -673,7 +608,7 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
                     const isCurrent = index === currentTileIndex;
 
                     return (
-                      <Row key={tile.id} active={isCurrent ? 'emphasized' : 'none'} asChild css={TILE_CSS}>
+                      <Row key={tile.id} active={isCurrent ? 'active' : 'none'} asChild css={TILE_CSS}>
                         <button
                           ref={(element) => {
                             tileRefs.current[index] = element;
@@ -704,56 +639,16 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
                 </Grid>
                 {full ? (
                   <>
-                    <Separator borderColor="border.subtle" />
-                    <GroupLabel id={savedId}>{t('widgets.generate.aspectRatioYourRatios')}</GroupLabel>
-                    {full.presets.presets.length === 0 && form?.mode !== 'add' ? (
-                      <Text color="fg.subtle" fontSize="sm" px="1">
-                        {t('widgets.generate.aspectRatioYourRatiosEmpty')}
-                      </Text>
-                    ) : full.presets.presets.length > 0 ? (
-                      <Scrollable contentProps={SAVED_LIST_CONTENT_PROPS} maxH="12rem">
-                        <Stack aria-labelledby={savedId} gap="0.5" role="group">
-                          {full.presets.presets.map((preset) =>
-                            form?.mode === 'edit' && form.preset.id === preset.id ? (
-                              formFor(form, full.getSizeForRatio)
-                            ) : (
-                              <PresetRow
-                                key={preset.id}
-                                registerFocusTarget={registerTarget}
-                                isCurrent={preset.id === currentPresetId}
-                                preset={preset}
-                                ratioText={formatPresetRatio(preset)}
-                                sizeText={formatSize(full.getSizeForRatio(getAspectRatioPresetRatio(preset)))}
-                                onChoose={() =>
-                                  choose(getAspectRatioPresetRatio(preset), preset.id === currentPresetId)
-                                }
-                                onDelete={() => deletePreset(preset)}
-                                onEdit={() => openForm({ mode: 'edit', preset })}
-                              />
-                            )
-                          )}
-                        </Stack>
-                      </Scrollable>
-                    ) : null}
-                    {form?.mode === 'add' ? (
-                      formFor(form, full.getSizeForRatio)
-                    ) : full.presets.isFull ? (
-                      <Text color="fg.subtle" fontSize="sm" px="1">
-                        {t('widgets.generate.aspectRatioListFull', { count: MAX_ASPECT_RATIO_PRESETS })}
-                      </Text>
-                    ) : (
-                      <Button
-                        ref={registerTarget}
-                        data-focus-key="add"
-                        justifyContent="start"
-                        px="1.5"
-                        variant="ghost"
-                        onClick={() => openForm({ mode: 'add' })}
-                      >
-                        <PlusIcon />
-                        {t('widgets.generate.aspectRatioAdd')}
-                      </Button>
-                    )}
+                    <Separator borderColor="border.subtle" mx="-1" />
+                    <SavedRatios
+                      currentPresetId={currentPresetId}
+                      deleteController={ratioDeletes}
+                      getSizeForRatio={full.getSizeForRatio}
+                      // A new ratio starts from the locked ratio (a snapped size is only close to it), else the size's.
+                      newTerms={getAspectRatioTerms(lockedRatio ?? currentRatio)}
+                      presets={full.presets}
+                      onChoose={(preset) => choose(getAspectRatioPresetRatio(preset), preset.id === currentPresetId)}
+                    />
                   </>
                 ) : null}
               </Stack>
@@ -778,7 +673,7 @@ export const AspectRatioLockButton = ({ isLocked, size = 'md', onToggle }: Aspec
 
   return (
     <Tooltip content={label}>
-      <IconButton aria-label={label} size={size} variant={isLocked ? 'solid' : 'outline'} onClick={onToggle}>
+      <IconButton aria-label={label} size={size} variant={isLocked ? 'subtle' : 'outline'} onClick={onToggle}>
         {isLocked ? <LockIcon /> : <LockOpenIcon />}
       </IconButton>
     </Tooltip>

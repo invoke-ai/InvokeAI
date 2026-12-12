@@ -41,6 +41,7 @@ import {
 import {
   type GalleryItemLocation,
   type GalleryItemNames,
+  type ImageIndexAvailability,
   fetchImageIndexAvailability,
   getGalleryImageMetadata,
   getGalleryImageWorkflow,
@@ -328,7 +329,7 @@ export const fetchGalleryVideoMetadata = (
 
 const galleryItemNamesOptionsForOwner = (owner: AccountScope, filter: CanonicalGalleryItemsFilter) =>
   queryOptions({
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ client, signal }) => {
       const requestSignal = AbortSignal.any([signal, owner.signal]);
       const result = await (filter.semantic
         ? listSemanticGalleryItemNames({
@@ -336,6 +337,12 @@ const galleryItemNamesOptionsForOwner = (owner: AccountScope, filter: CanonicalG
             mediaKind: filter.mediaKind,
             query: filter.semantic,
             signal: requestSignal,
+          }).catch((error: unknown) => {
+            // The index cannot search now (its model is missing or being switched); availability is cached for minutes.
+            if (error instanceof ApiError && error.status === 409) {
+              void client.invalidateQueries({ queryKey: galleryKeys.imageIndexAvailability(owner) });
+            }
+            throw error;
           })
         : isDateBoardId(filter.boardId)
           ? listGalleryDateBoardItemNames({ ...filter, signal: requestSignal })
@@ -1097,6 +1104,21 @@ export const imageIndexAvailabilityOptions = () => {
         : false,
     staleTime: IMAGE_INDEX_STALE_MS,
   });
+};
+
+/** Calls `onModelMissing` now and on each later read while the index's model is not installed; fetches and polls as a view would. */
+export const subscribeImageIndexModelMissing = (client: QueryClient, onModelMissing: () => void): (() => void) => {
+  const observer = new QueryObserver(client, imageIndexAvailabilityOptions());
+  const check = ({ data }: { data?: ImageIndexAvailability }) => {
+    if (data?.state === 'model_missing') {
+      onModelMissing();
+    }
+  };
+  const unsubscribe = observer.subscribe(check);
+
+  check(observer.getCurrentResult());
+
+  return unsubscribe;
 };
 
 export const galleryBoardsOptions = (query: GalleryBoardsQuery = {}) => {

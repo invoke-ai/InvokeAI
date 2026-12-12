@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 
-import { Icon, Separator, Stack, type StackProps } from '@chakra-ui/react';
+import { HStack, Icon, Separator, Stack, Text, type StackProps } from '@chakra-ui/react';
 
 import { IconButton } from './Button';
 
@@ -43,7 +43,7 @@ export const ToolbarButton = ({
     aria-pressed={isActive}
     tooltip={tooltip ?? label}
     tooltipPlacement={TOOLBAR_TOOLTIP_PLACEMENT}
-    variant={isActive ? 'solid' : 'ghost'}
+    variant={isActive ? 'subtle' : 'ghost'}
     {...buttonProps}
   >
     <Icon as={icon} boxSize="3.5" />
@@ -51,5 +51,35 @@ export const ToolbarButton = ({
 );
 
 export const ToolbarSeparator = ({ direction = 'column' }: { direction?: 'column' | 'row' }) => (
-  <Separator borderColor="border.subtle" orientation={direction === 'column' ? 'horizontal' : 'vertical'} />
+  // Plus the toolbar's 2px gap, this sits as far from its neighbours as the buttons sit from the toolbar's edge.
+  <Separator
+    borderColor="border.subtle"
+    my={direction === 'column' ? '0.5' : undefined}
+    mx={direction === 'row' ? '0.5' : undefined}
+    orientation={direction === 'column' ? 'horizontal' : 'vertical'}
+  />
+);
+
+/** A tool's tooltip: its name with the key that selects it as keycaps, over an optional help line. */
+export const ToolbarTooltip = ({
+  children,
+  description,
+  label,
+}: {
+  /** Keycaps for the tool's binding; nothing while unbound. */
+  children?: ReactNode;
+  description?: string;
+  label: string;
+}) => (
+  <Stack gap="1" maxW="16rem">
+    <HStack gap="1.5">
+      <Text>{label}</Text>
+      {children}
+    </HStack>
+    {description ? (
+      <Text color="fg.muted" fontSize="sm">
+        {description}
+      </Text>
+    ) : null}
+  </Stack>
 );

@@ -1909,7 +1909,7 @@ export const GalleryImageGrid = ({
             </Button>
           </Flex>
         ) : null}
-        <ScrollArea.Root h="full" minH="0" variant="hover" w="full">
+        <ScrollArea.Root h="full" minH="0" overflow="visible" size="lg" variant="hover" w="full">
           {/* Focusable from script only, for when the grid has no tiles. */}
           <ScrollArea.Viewport
             ref={viewportRef}
@@ -2191,7 +2191,8 @@ export const GalleryImageGrid = ({
               )}
             </ScrollArea.Content>
           </ScrollArea.Viewport>
-          <ScrollArea.Scrollbar>
+          {/* In the panel's 8px edge gap, clear of the last column. */}
+          <ScrollArea.Scrollbar me="-7px">
             <ScrollArea.Thumb />
           </ScrollArea.Scrollbar>
         </ScrollArea.Root>

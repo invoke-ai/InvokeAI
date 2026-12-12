@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 
 import { HStack, Icon, Menu, NumberInput, Portal, Stack, Text, useFieldContext } from '@chakra-ui/react';
 import { SEED_MAX, SEED_MODES } from '@platform/core/seed';
-import { ChevronDownIcon, DicesIcon, LocateFixedIcon, MinusIcon, PlusIcon, ShuffleIcon } from 'lucide-react';
+import { ChevronDownIcon, DicesIcon, MinusIcon, PlusIcon, ShuffleIcon, LockIcon } from 'lucide-react';
 import { useId, useMemo, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -18,7 +18,7 @@ const TABULAR_NUMS = { fontVariantNumeric: 'tabular-nums' } as const;
 const selectInputText = (event: MouseEvent<HTMLInputElement>) => event.currentTarget.select();
 const SEED_MODE_ICONS: Record<SeedMode, LucideIcon> = {
   decrement: MinusIcon,
-  fixed: LocateFixedIcon,
+  fixed: LockIcon,
   increment: PlusIcon,
   random: ShuffleIcon,
 };
@@ -180,12 +180,7 @@ export const SeedInput = ({
           }}
         >
           <NumberInput.Control />
-          <NumberInput.Input
-            aria-describedby={describedBy}
-            aria-label={ariaLabel}
-            css={TABULAR_NUMS}
-            onDoubleClick={selectInputText}
-          />
+          <NumberInput.Input aria-describedby={describedBy} aria-label={ariaLabel} onDoubleClick={selectInputText} />
         </NumberInput.Root>
         {/* Keep the button's accessible name independent of the tooltip's open state. */}
         <Tooltip content={t('common.newSeed')}>

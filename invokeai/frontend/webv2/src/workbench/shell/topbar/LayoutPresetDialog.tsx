@@ -278,13 +278,12 @@ const IconOption = ({
       <IconButton
         aria-checked={isSelected}
         aria-label={label}
-        colorPalette={isSelected ? 'accent' : undefined}
         data-icon-id={iconId}
         role="radio"
         size="lg"
         tabIndex={isSelected ? 0 : -1}
         type="button"
-        variant={isSelected ? 'solid' : 'ghost'}
+        variant={isSelected ? 'subtle' : 'ghost'}
         onClick={handleClick}
       >
         <Icon as={icon} />

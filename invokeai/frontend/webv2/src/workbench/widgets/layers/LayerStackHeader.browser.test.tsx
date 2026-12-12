@@ -1,4 +1,5 @@
 import { ChakraProvider } from '@chakra-ui/react';
+import { getHintButton, getHintCard, openHintCard } from '@platform/ui/hints/featureHint.testing';
 import { FeatureHintsProvider, type FeatureHintsAdapter } from '@platform/ui/hints/hintsContext';
 import { applyThemeToRoot } from '@theme/applyTheme';
 import { system } from '@theme/system';
@@ -9,7 +10,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
 
 import type { LayerRowCommands } from './layerRowCommands';
 
@@ -59,15 +59,6 @@ let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const wait = (ms: number): Promise<void> =>
-  act(
-    () =>
-      new Promise<void>((resolve) => {
-        globalThis.setTimeout(resolve, ms);
-      })
-  );
-const hintCard = (): Element | null => document.querySelector('[data-scope="hover-card"][data-part="content"]');
-
 const settle = (action: () => void): Promise<void> =>
   act(async () => {
     action();
@@ -115,44 +106,17 @@ afterEach(async () => {
 });
 
 describe('LayerStackHeader hint', () => {
-  it('describes the tree item persistently and opens the informational popover on keyboard focus', async () => {
+  it('describes the tree item persistently and opens the card from the title without toggling the stack', async () => {
+    const toggleCollapse = vi.spyOn(commands, 'toggleCollapse');
     await render();
     const header = host!.querySelector<HTMLElement>('[role="treeitem"]')!;
     const description = document.getElementById(header.getAttribute('aria-describedby')!);
     expect(header.contains(description)).toBe(true);
     expect(description!.textContent).toBe(GIST);
 
-    await act(async () => {
-      await userEvent.tab();
-    });
-    expect(document.activeElement).toBe(header);
-    await wait(900);
-    const card = hintCard();
-    expect(card?.textContent).toContain(HEADING);
-    expect(card?.textContent).toContain(GIST);
-  });
+    await openHintCard(getHintButton(header)!);
 
-  it('opens over the title but never while the pointer rests on a stack action', async () => {
-    await render();
-    const action = host!.querySelector<HTMLElement>('button[aria-label="New layer"]')!;
-    const title = [...host!.querySelectorAll<HTMLElement>('[role="treeitem"] *')].find(
-      (element) => element.textContent === 'Raster Layers (0)'
-    )!;
-
-    await act(() => userEvent.hover(action));
-    await wait(900);
-    expect(hintCard()).toBeNull();
-
-    await act(() => userEvent.hover(title));
-    await wait(900);
-    expect(hintCard()?.textContent).toContain(HEADING);
-
-    await act(() => userEvent.hover(action));
-    await wait(900);
-    expect(hintCard()).toBeNull();
-
-    await act(() => userEvent.unhover(action));
-    await wait(900);
-    expect(hintCard()).toBeNull();
+    expect(getHintCard()?.textContent).toContain(HEADING);
+    expect(toggleCollapse).not.toHaveBeenCalled();
   });
 });

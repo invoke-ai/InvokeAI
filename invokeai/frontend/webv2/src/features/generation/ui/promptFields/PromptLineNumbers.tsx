@@ -7,8 +7,8 @@ import { Box } from '@chakra-ui/react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 const TABULAR_NUMS: CSSProperties = { fontVariantNumeric: 'tabular-nums' };
-/** Enough for the digits plus breathing room on either side, in `ch`. */
-const GUTTER_PADDING_CH = 2;
+/** The gap between the numbers and the text, in `ch`. The widest number itself starts on the field's text column. */
+const GUTTER_GAP_CH = 1.5;
 
 export interface PromptLineNumbersMetrics {
   fontFamily: BoxProps['fontFamily'];
@@ -23,7 +23,7 @@ export interface PromptLineNumbersMetrics {
 
 /** Width the textarea must reserve on its leading edge for `lineCount` numbers. */
 export const getLineNumberGutterCh = (lineCount: number): number =>
-  String(Math.max(lineCount, 1)).length + GUTTER_PADDING_CH;
+  String(Math.max(lineCount, 1)).length + GUTTER_GAP_CH;
 
 export const PromptLineNumbers = ({ metrics, value }: { metrics: PromptLineNumbersMetrics; value: string }) => {
   const mirrorRef = useRef<HTMLDivElement | null>(null);
@@ -89,7 +89,11 @@ export const PromptLineNumbers = ({ metrics, value }: { metrics: PromptLineNumbe
       {/* ch units use the gutter container's own font metrics. */}
       <Box
         aria-hidden="true"
+        // The textarea's own border width, so each number shares its line's baseline.
+        borderColor="transparent"
+        borderWidth="1px"
         bottom="0"
+        boxSizing="content-box"
         fontFamily={metrics.fontFamily}
         fontSize={metrics.fontSize}
         left="0"
@@ -107,7 +111,7 @@ export const PromptLineNumbers = ({ metrics, value }: { metrics: PromptLineNumbe
           transform={`translateY(${-metrics.scrollTop}px)`}
           w="full"
           {...sharedTextStyles}
-          paddingInlineEnd="0.75ch"
+          paddingInlineEnd={`${GUTTER_GAP_CH}ch`}
           style={TABULAR_NUMS}
         >
           {lines.map((_, index) => (

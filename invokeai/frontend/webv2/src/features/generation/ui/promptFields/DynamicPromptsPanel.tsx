@@ -112,7 +112,7 @@ export const DynamicPromptsPanel = ({
 
   if (!config.enabled) {
     return (
-      <Stack gap="2.5">
+      <Stack gap="2.5" pb="3" px="3">
         <PromptPanelHeader label={t('widgets.generate.dynamicPrompts.title')} />
         {enabledSwitch}
       </Stack>
@@ -120,7 +120,7 @@ export const DynamicPromptsPanel = ({
   }
 
   return (
-    <Stack gap="2.5">
+    <Stack gap="2.5" pb="3" px="3">
       <PromptPanelHeader label={t('widgets.generate.dynamicPrompts.title')}>
         {/* Use a literal multiplication sign and tabular figures. */}
         <Badge

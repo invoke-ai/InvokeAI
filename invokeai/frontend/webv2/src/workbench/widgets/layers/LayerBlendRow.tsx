@@ -1,9 +1,4 @@
-import type {
-  NumberInput as ChakraNumberInput,
-  SelectHighlightChangeDetails,
-  SelectOpenChangeDetails,
-  SelectValueChangeDetails,
-} from '@chakra-ui/react';
+import type { SelectHighlightChangeDetails, SelectOpenChangeDetails, SelectValueChangeDetails } from '@chakra-ui/react';
 import type {
   CanvasBlendMode,
   CanvasDocumentContractV3,
@@ -11,30 +6,16 @@ import type {
   CanvasNodeContract,
 } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
-import type { KeyboardEvent } from 'react';
 
-import {
-  chakra,
-  createListCollection,
-  Flex,
-  HStack,
-  Icon,
-  InputGroup,
-  NumberInput,
-  Popover,
-  Portal,
-} from '@chakra-ui/react';
+import { chakra, createListCollection, Flex, HStack, Icon } from '@chakra-ui/react';
 import { Select } from '@platform/ui';
-import { IconButton } from '@platform/ui/Button';
-import { PopoverContent } from '@platform/ui/Popover';
-import { Slider } from '@platform/ui/Slider';
-import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
+import { ScrubberField } from '@platform/ui/ScrubberField';
 import { getDocumentIndex, isGroupNode } from '@workbench/canvas-engine/api';
 import { useCanvasDocumentEditingLocked } from '@workbench/widgets/canvas/engineStoreHooks';
 import { baselinePatch, useStructuralPreview } from '@workbench/widgets/canvas/useStructuralCommit';
 import { CANVAS_BLEND_MODES } from '@workbench/widgets/layers/layerOps';
 import { useActiveProjectSelector } from '@workbench/WorkbenchContext';
-import { BlendIcon, ChevronDownIcon, OpacityIcon } from 'lucide-react';
+import { BlendIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -42,33 +23,7 @@ type LayerBlendRowEngine = Pick<CanvasEngineHandle, 'document' | 'exports' | 'in
 
 const SELECT_POSITIONING = { placement: 'bottom-start', sameWidth: true } as const;
 const BLEND_TRIGGER_PROPS = { fontSize: 'md', h: 'control.md', minH: 'control.md' } as const;
-const OPACITY_INPUT_PROPS = { fontSize: 'md', h: 'control.md' } as const;
-const OPACITY_ICON_SLOT_PROPS = { color: 'fg.muted', ps: '2' } as const;
-const SLIDER_TRIGGER_SLOT_PROPS = { pe: '0.5', pointerEvents: 'auto' } as const;
-const SLIDER_POPOVER_POSITIONING = { placement: 'bottom-end' } as const;
-// Lucide has no dedicated opacity glyph; two overlapping translucent circles read as opacity, and the Workflow editor's
-// node-opacity control uses the same one.
-const OPACITY_ICON = <Icon aria-hidden as={OpacityIcon} boxSize="3.5" />;
-// Keys that step the slider; their release ends the gesture.
-const SLIDER_STEP_KEYS = new Set([
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'End',
-  'Home',
-  'PageDown',
-  'PageUp',
-]);
-// Keys Zag's number input steps or commits on (Home/End only without Ctrl/Alt/Meta).
-const FIELD_COMMIT_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Enter']);
-const FIELD_BOUND_KEYS = new Set(['End', 'Home']);
-
-const isFieldCommitKey = (event: { altKey: boolean; ctrlKey: boolean; key: string; metaKey: boolean }): boolean =>
-  FIELD_COMMIT_KEYS.has(event.key) ||
-  (FIELD_BOUND_KEYS.has(event.key) && !event.ctrlKey && !event.altKey && !event.metaKey);
-
-const getPercentValueText = ({ value }: { value: number }): string => `${value}%`;
+const formatPercent = (value: number): string => `${value}%`;
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 
@@ -245,7 +200,7 @@ const BlendModeControl = ({
   );
 };
 
-/** Every change previews; each completed gesture (Enter, blur, key release, pointer lift) records once. */
+/** Every change previews; each completed gesture (a typed value, a key release, a pointer lift) records once. */
 const OpacityRow = ({
   editingLocked,
   engine,
@@ -257,19 +212,10 @@ const OpacityRow = ({
 }) => {
   const { commit: commitPrepared, preview: previewStructural } = useStructuralPreview(engine);
   const { t } = useTranslation();
-  const sliderTriggerIds = useTooltipTriggerIds();
   // Track latest writes outside render closures so same-event commits record current values.
   const pendingRef = useRef<{ id: string; latest: number } | null>(null);
-  // A slider key settles on its release, as in the field, so a held key records once.
-  const sliderKeyHeldRef = useRef(false);
-  // The closing popover's slider can keep tracking a drag through its exit; closing already recorded the gesture, so
-  // nothing the slider reports after it may preview or become pending.
-  const sliderOpenRef = useRef(false);
   const disabled = isLayerEditingDisabled(layer, editingLocked);
   const percent = Math.round((layer?.opacity ?? 1) * 100);
-  const opacityPercent = String(percent);
-  const sliderValue = useMemo(() => [percent], [percent]);
-  const sliderLabel = useMemo(() => [t('widgets.layers.actions.opacity')], [t]);
 
   // Record one history entry per completed opacity gesture.
   const commitPending = useCallback(() => {
@@ -303,160 +249,20 @@ const OpacityRow = ({
     [commitPending, previewStructural, layer]
   );
 
-  const handleInputChange = useCallback(
-    ({ valueAsNumber }: ChakraNumberInput.ValueChangeDetails) => previewOpacity(valueAsNumber),
-    [previewOpacity]
-  );
-
-  // Commit on a step key's release, Enter, or typed-value blur.
-  const handleInputKeyUp = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      if (isFieldCommitKey(event)) {
-        commitPending();
-      }
-    },
-    [commitPending]
-  );
-
-  const handleSliderChange = useCallback(
-    ({ value: [next] }: { value: number[] }) => {
-      if (next !== undefined && sliderOpenRef.current) {
-        previewOpacity(next);
-      }
-    },
-    [previewOpacity]
-  );
-
-  // Zag ends a value change on every key press, from the thumb's own keydown; the capture-phase key flag lets a held
-  // key settle on its release instead. A drag ends once, when the pointer lifts.
-  const handleSliderChangeEnd = useCallback(() => {
-    if (!sliderKeyHeldRef.current) {
-      commitPending();
-    }
-  }, [commitPending]);
-
-  const handleSliderKeyDown = useCallback((event: { key: string }) => {
-    if (SLIDER_STEP_KEYS.has(event.key)) {
-      sliderKeyHeldRef.current = true;
-    }
-  }, []);
-
-  const handleSliderKeyUp = useCallback(
-    (event: { key: string }) => {
-      if (SLIDER_STEP_KEYS.has(event.key)) {
-        sliderKeyHeldRef.current = false;
-        commitPending();
-      }
-    },
-    [commitPending]
-  );
-
-  const handlePopoverOpenChange = useCallback(
-    ({ open }: { open: boolean }) => {
-      sliderOpenRef.current = open;
-      sliderKeyHeldRef.current = false;
-      commitPending();
-    },
-    [commitPending]
-  );
-
-  // Flush a still-pending edit if the row unmounts mid-gesture (e.g. the panel closes mid-drag or right after an arrow
-  // key) so the edit is never lost to history.
-  const flushOnUnmountRef = useCallback(
-    (node: HTMLDivElement | null) => (node ? commitPending : undefined),
-    [commitPending]
-  );
-
-  const sliderTrigger = useMemo(
-    () => (
-      <Popover.Root
-        ids={sliderTriggerIds}
-        lazyMount
-        positioning={SLIDER_POPOVER_POSITIONING}
-        unmountOnExit
-        onOpenChange={handlePopoverOpenChange}
-      >
-        <Tooltip content={t('widgets.layers.actions.opacitySlider')} ids={sliderTriggerIds}>
-          <Popover.Trigger asChild>
-            <IconButton
-              aria-label={t('widgets.layers.actions.opacitySlider')}
-              color="fg.muted"
-              disabled={disabled}
-              minW="5"
-              size="sm"
-              variant="ghost"
-              w="5"
-            >
-              <Icon as={ChevronDownIcon} boxSize="3" />
-            </IconButton>
-          </Popover.Trigger>
-        </Tooltip>
-        <Portal>
-          <Popover.Positioner>
-            <PopoverContent aria-label={t('widgets.layers.actions.opacity')} w="auto">
-              <Popover.Body px="3" py="2.5">
-                <Slider
-                  aria-label={sliderLabel}
-                  disabled={disabled}
-                  getAriaValueText={getPercentValueText}
-                  max={100}
-                  min={0}
-                  step={1}
-                  value={sliderValue}
-                  w="36"
-                  withThumbTooltip={false}
-                  onKeyDownCapture={handleSliderKeyDown}
-                  onKeyUp={handleSliderKeyUp}
-                  onValueChange={handleSliderChange}
-                  onValueChangeEnd={handleSliderChangeEnd}
-                />
-              </Popover.Body>
-            </PopoverContent>
-          </Popover.Positioner>
-        </Portal>
-      </Popover.Root>
-    ),
-    [
-      disabled,
-      handlePopoverOpenChange,
-      handleSliderChange,
-      handleSliderChangeEnd,
-      handleSliderKeyDown,
-      handleSliderKeyUp,
-      sliderLabel,
-      sliderTriggerIds,
-      sliderValue,
-      t,
-    ]
-  );
-
   return (
-    <HStack ref={flushOnUnmountRef} flexShrink={0} gap="2">
-      <NumberInput.Root
-        disabled={disabled}
-        max={100}
-        min={0}
-        size="lg"
-        step={1}
-        value={opacityPercent}
-        w="24"
-        onValueChange={handleInputChange}
-      >
-        <InputGroup
-          endElement={sliderTrigger}
-          endElementProps={SLIDER_TRIGGER_SLOT_PROPS}
-          startElement={OPACITY_ICON}
-          startElementProps={OPACITY_ICON_SLOT_PROPS}
-        >
-          <NumberInput.Input
-            aria-label={t('widgets.layers.actions.opacity')}
-            css={OPACITY_INPUT_PROPS}
-            fontVariantNumeric="tabular-nums"
-            onBlur={commitPending}
-            onKeyUp={handleInputKeyUp}
-          />
-        </InputGroup>
-      </NumberInput.Root>
-    </HStack>
+    <ScrubberField
+      defaultValue={100}
+      disabled={disabled}
+      flexShrink={0}
+      formatValue={formatPercent}
+      label={t('widgets.layers.actions.opacity')}
+      max={100}
+      min={0}
+      step={1}
+      value={percent}
+      w="32"
+      onChange={previewOpacity}
+      onChangeEnd={commitPending}
+    />
   );
 };

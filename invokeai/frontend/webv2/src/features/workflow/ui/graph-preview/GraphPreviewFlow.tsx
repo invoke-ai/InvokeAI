@@ -106,7 +106,7 @@ export const GraphPreviewFlow = ({
   );
 
   return (
-    <Box bg="bg.inset" css={flowThemeCss} h="full" rounded="md" w="full">
+    <Box bg="bg.inset" css={flowThemeCss} h="full" rounded="sm" w="full">
       <ReactFlow
         colorMode={getFlowColorMode(themeId)}
         edges={edges}

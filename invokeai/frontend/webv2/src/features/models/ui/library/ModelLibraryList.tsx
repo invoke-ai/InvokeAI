@@ -143,7 +143,7 @@ export const ModelLibraryList = ({
             }
             icon={<Icon as={CircleAlert} />}
           >
-            <Button onClick={openAddModels} size="lg">
+            <Button onClick={openAddModels}>
               {t('models.addModels')}
               <Icon as={ArrowRightIcon} />
             </Button>
@@ -280,7 +280,7 @@ const ModelRowThumbnail = ({
         color="fg.subtle"
         flexShrink={0}
         justify="center"
-        rounded="md"
+        rounded="xs"
       >
         <Icon as={BoxIcon} boxSize="4" />
       </Flex>
@@ -294,7 +294,7 @@ const ModelRowThumbnail = ({
       fit="cover"
       flexShrink={0}
       loading="lazy"
-      rounded="md"
+      rounded="xs"
       src={getModelImageUrl(modelKey, imageVersion ? String(imageVersion) : undefined)}
       onError={() => setHasImageError(true)}
     />

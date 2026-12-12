@@ -391,7 +391,7 @@ const ModelDetailActions = ({
           {t('models.convertToDiffusers')}
         </Button>
       ) : null}
-      <Button variant={isEditing ? 'solid' : 'outline'} onClick={onToggleEditing}>
+      <Button variant={isEditing ? 'subtle' : 'outline'} onClick={onToggleEditing}>
         <Icon as={PencilIcon} boxSize="3" />
         {isEditing ? t('models.editing') : t('common.edit')}
       </Button>
@@ -582,8 +582,9 @@ const ModelAttributes = ({ isMissing, model }: { isMissing: boolean; model: Mode
     | { links: readonly string[] }
   ))[] = [
     { label: t('models.fileSize'), value: formatBytes(model.file_size) },
-    { label: t('models.variant'), value: model.variant ?? '—' },
-    { label: t('models.predictionType'), value: model.prediction_type ?? '—' },
+    // Like the format-specific rows below, an unrecorded fact is left out rather than shown as a dash.
+    ...(model.variant ? [{ label: t('models.variant'), value: model.variant }] : []),
+    ...(model.prediction_type ? [{ label: t('models.predictionType'), value: model.prediction_type }] : []),
     ...(model.roles?.length
       ? [
           {

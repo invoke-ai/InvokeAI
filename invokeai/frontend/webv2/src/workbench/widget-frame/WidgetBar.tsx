@@ -138,6 +138,7 @@ export const WidgetBar = ({
         <RailGroup
           key={group.region}
           group={group}
+          menuItemId={instanceMenuTarget?.item.id}
           separated={
             index > 0 && group.railItems.length > 0 && groups.slice(0, index).some((g) => g.railItems.length > 0)
           }
@@ -172,12 +173,15 @@ export const WidgetBar = ({
 /** One dock's slots in the rail: its own sortable strip and drop target. */
 const RailGroup = ({
   group,
+  menuItemId,
   onContextMenu,
   onSelect,
   separated,
   side,
 }: {
   group: WidgetBarGroup;
+  /** The slot whose context menu is open. */
+  menuItemId: string | undefined;
   onContextMenu: (item: WidgetBarItem, event: MouseEvent) => void;
   onSelect: (region: WidgetBarGroup['region'], instanceId: WidgetInstanceId) => void;
   separated: boolean;
@@ -212,6 +216,7 @@ const RailGroup = ({
           key={item.id}
           item={item}
           isActive={item.id === group.activeId}
+          isMenuOpen={item.id === menuItemId}
           region={group.region}
           tooltipPlacement={side === 'left' ? 'right' : 'left'}
           onContextMenu={onContextMenu}
@@ -222,22 +227,23 @@ const RailGroup = ({
   );
 };
 
-/** Use brand color on active icons over neutral fill for cross-theme contrast. */
 export const WIDGET_ITEM_SX: SystemStyleObject = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  rounded: 'md',
+  rounded: 'sm',
   h: 9,
   w: 9,
   color: 'fg.muted',
-  '&[aria-pressed="false"]:hover, &[data-floating]:hover': {
+  '&:is([aria-pressed="false"], [data-floating]):is(:hover, [data-menu-open])': {
     bg: 'bg.hover',
     color: 'fg',
   },
+  // The ring keeps pressed distinct from hover; their fills are too close on the light theme.
   '&[aria-pressed="true"]': {
     bg: 'bg.emphasized',
-    color: 'brand.fg',
+    boxShadow: 'inset 0 0 0 1px {colors.border.emphasized}',
+    color: 'fg',
   },
   // A floating marker reads as a placeholder for the window: outlined, not filled, with a popped-out badge.
   '&[data-floating]': {
@@ -256,6 +262,7 @@ export const WIDGET_ITEM_SX: SystemStyleObject = {
 const WidgetSlot = ({
   item,
   isActive,
+  isMenuOpen,
   onContextMenu,
   onSelect,
   region,
@@ -263,6 +270,7 @@ const WidgetSlot = ({
 }: {
   item: WidgetBarItem;
   isActive: boolean;
+  isMenuOpen: boolean;
   onContextMenu: (item: WidgetBarItem, event: MouseEvent) => void;
   onSelect: (instanceId: WidgetInstanceId) => void;
   region: WidgetRegion;
@@ -309,6 +317,7 @@ const WidgetSlot = ({
           as="button"
           data-disabled={isDisabled ? '' : undefined}
           data-floating={item.isFloating ? '' : undefined}
+          data-menu-open={isMenuOpen || undefined}
           tabIndex={isDisabled ? -1 : undefined}
           {...intentPreloadProps}
           onClick={handleClick}

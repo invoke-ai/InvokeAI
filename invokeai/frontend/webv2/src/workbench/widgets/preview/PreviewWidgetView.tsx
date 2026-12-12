@@ -323,6 +323,7 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
   const [contextMenuTarget, setContextMenuTarget] = useState<ImageContextMenuTarget | null>(null);
   // The header's ⋮ beside its Edit and Use menus opens without their groups; every other opening shows them all.
   const [contextMenuVariant, setContextMenuVariant] = useState<ImageContextMenuVariant>('full');
+  const [isHeaderMenu, setIsHeaderMenu] = useState(false);
   const getItemActionContext = useCallback(
     () => ({
       filterIdentity: navigationQueryKey,
@@ -489,6 +490,7 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
   const showContextMenu = useCallback((target: ImageContextMenuTarget, variant: ImageContextMenuVariant) => {
     contextMenuOpenerRef.current = getFocusedElement();
     setContextMenuVariant(variant);
+    setIsHeaderMenu(false);
     setContextMenuTarget(target);
   }, []);
   const getNavigationBoundary = useCallback(() => navigationBoundaryRef.current, []);
@@ -523,6 +525,14 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
     },
     [contextMenuItem, showContextMenu]
   );
+  const openHeaderItemMenu = useCallback(
+    (x: number, y: number, variant: ImageContextMenuVariant) => {
+      openItemContextMenu(x, y, variant);
+      setIsHeaderMenu(true);
+    },
+    [openItemContextMenu]
+  );
+  const isHeaderItemMenuOpen = isHeaderMenu && contextMenuTarget !== null;
   const closeContextMenu = useCallback(() => {
     // Only while the closing menu still holds focus: an action that moved it on (into a dialog it opened, say) keeps it
     // there.
@@ -577,9 +587,10 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
       cancelCompare: isCompareArmed ? exitCompare : null,
       copyCurrentVideoFrame: !shouldFollowLive && contextMenuItem?.kind === 'video' ? copyCurrentVideoFrame : null,
       getRegion: getNavigationBoundary,
+      isItemMenuOpen: isHeaderItemMenuOpen,
       isVideoFrameCopyAvailable: !shouldFollowLive && isVideoFrameCopyAvailable,
       itemName: headerItemName,
-      openItemMenu: shouldFollowLive ? null : openItemContextMenu,
+      openItemMenu: shouldFollowLive ? null : openHeaderItemMenu,
       position: hasHeaderItem
         ? { boardItemCount: position.total, isLoadingBoard, selectedIndex: position.index }
         : null,
@@ -597,9 +608,10 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
     imageActions,
     isCompareArmed,
     isComparing,
+    isHeaderItemMenuOpen,
     isLoadingBoard,
     isVideoFrameCopyAvailable,
-    openItemContextMenu,
+    openHeaderItemMenu,
     position,
     shouldFollowLive,
     zoomCommands,

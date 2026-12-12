@@ -460,7 +460,7 @@ const ZoomControls = ({ onFit }: { onFit: () => void }) => {
         p="0.5"
         role="group"
         aria-label={t('workflowLibrary.preview.zoomControls')}
-        rounded="md"
+        rounded="sm"
         shadow="sm"
       >
         <Tooltip content={t('workflowLibrary.preview.zoomOut')}>
@@ -1339,7 +1339,7 @@ const GraphView = ({
                 borderWidth="1px"
                 overflow="hidden"
                 pannable
-                rounded="md"
+                rounded="sm"
                 shadow="sm"
                 style={MINIMAP_STYLE}
                 zoomable
@@ -1355,7 +1355,7 @@ const GraphView = ({
               ps="3"
               pe={model.simplified ? '1' : '3'}
               py="0.5"
-              rounded="md"
+              rounded="sm"
               shadow="sm"
             >
               <Text color="fg.muted" fontSize="md">

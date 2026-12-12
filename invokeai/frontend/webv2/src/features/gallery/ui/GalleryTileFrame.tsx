@@ -10,11 +10,21 @@ import { useMemo } from 'react';
 
 /**
  * Hover tints the whole square cell; the media box keeps the border, selection and focus ring. Overlays stay on the
- * cell's corners, on solid badge fills that read over the tint as well as over the image.
+ * cell's corners, on the scrim below.
  */
 const TILE_CSS: SystemStyleObject = {
   _hover: { bg: 'bg.hover' },
   '&:hover .gallery-thumb-overlay, &:focus-within .gallery-thumb-overlay': { opacity: 1 },
+};
+
+/**
+ * Overlays sit on media of any colour, in either theme: a dark scrim with white text reads over all of it without the
+ * glare of a light chip on every tile. No backdrop blur: the grid shows hundreds of these while it scrolls.
+ */
+export const GALLERY_OVERLAY_CSS: SystemStyleObject = {
+  bg: 'blackAlpha.700',
+  color: 'white',
+  _hover: { bg: 'blackAlpha.800' },
 };
 
 /** The box drawn around the media's own rect, inside the square cell. */
@@ -34,23 +44,19 @@ export const getGalleryTileMediaRatio = (
     ? Math.min(MAX_MEDIA_RATIO, Math.max(1 / MAX_MEDIA_RATIO, width / height))
     : null;
 
-/** An inner ring over the image thickens the selected edge without resizing the tile content. */
-const SELECTED_TILE_CSS: SystemStyleObject = {
-  _after: {
-    borderRadius: 'sm',
-    boxShadow: 'inset 0 0 0 2px {colors.accent.solid}',
-    content: '""',
-    inset: 0,
-    pointerEvents: 'none',
-    position: 'absolute',
-    zIndex: 1,
-  },
-};
-
 const MEDIA_CSS: SystemStyleObject = {
   '&:focus-within': { outline: '2px solid {colors.accent.solid}', outlineOffset: '-2px' },
 };
-const SELECTED_MEDIA_CSS: SystemStyleObject = { ...MEDIA_CSS, ...SELECTED_TILE_CSS };
+/**
+ * One band over the border and 1px of the media: a ring drawn inside the border shows a seam at each corner. An outline
+ * paints beneath positioned children, so those step behind it within the box's own stacking context.
+ */
+const SELECTED_MEDIA_CSS: SystemStyleObject = {
+  '& > *': { zIndex: -1 },
+  isolation: 'isolate',
+  outline: '3px solid {colors.accent.solid}',
+  outlineOffset: '-3px',
+};
 
 export interface GalleryTileMediaProps {
   children?: ReactNode;
@@ -83,7 +89,7 @@ export const GalleryTileMedia = ({ children, fit, height, isSelected, width }: G
       flexShrink={0}
       overflow="hidden"
       position="relative"
-      rounded="md"
+      rounded="sm"
       style={style}
     >
       {children}
@@ -122,7 +128,7 @@ export const GalleryTileFrame = ({
       justifyContent="center"
       minW="0"
       position="relative"
-      rounded="md"
+      rounded="sm"
       transition="background-color var(--wb-motion-duration-fast) ease"
       // A shift-click beside the image extends the selection; it must not select badge or nearby text.
       userSelect="none"
@@ -133,6 +139,7 @@ export const GalleryTileFrame = ({
         <Badge
           bottom="1"
           className="gallery-thumb-overlay"
+          css={GALLERY_OVERLAY_CSS}
           insetInlineStart="1"
           opacity={alwaysShowDimensions ? 1 : 0}
           pointerEvents="none"
@@ -147,6 +154,7 @@ export const GalleryTileFrame = ({
       {duration !== null ? (
         <Badge
           bottom="1"
+          css={GALLERY_OVERLAY_CSS}
           display="flex"
           fontVariantNumeric="tabular-nums"
           gap="1"
@@ -156,7 +164,7 @@ export const GalleryTileFrame = ({
           variant="solid"
           zIndex="1"
         >
-          <PlayIcon aria-hidden="true" fill="currentColor" />
+          <PlayIcon aria-hidden="true" fill="currentColor" size="1em" />
           {duration}
         </Badge>
       ) : null}

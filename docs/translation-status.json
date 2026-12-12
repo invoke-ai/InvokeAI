@@ -4,7 +4,7 @@
     "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "262c73e3542ee4863b8d66cebb979694bcd0cd8e",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "5bef8437416809b1a86e411862387f59ec3716c0",
-    "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",
+    "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "ed4707eef1d84072c3caa22f7c0363735d02ccfb",
     "src/content/docs/Users Guide/03.Models/03.model-format-support.mdx": "cb785dfcff412db7f3e5217fafdefd9c78e37167",
     "src/content/docs/Users Guide/03.Models/External Models/01.introduction.mdx": "91d83a792a0b79235f49ac1aca042308dd3aec9e",
     "src/content/docs/Users Guide/03.Models/External Models/alibabacloud.mdx": "0809b60442d605641f630bdfe111d081aaa749f0",
@@ -75,7 +75,7 @@
     "src/content/docs/configuration/Optimization/patchmatch.mdx": "58934529034ac2259faab5be155f10432cb6a617",
     "src/content/docs/configuration/Optimization/sage-attention.mdx": "0879c96d211c2369fb02f1455a197286c22b2ca1",
     "src/content/docs/configuration/Optimization/sdnq-quantization.mdx": "3efc8cd2795ad88e7761e6908a6820e7367ba825",
-    "src/content/docs/index.mdx": "a86389dc7693cda6301d33b9cf6ddf62f709034b",
+    "src/content/docs/index.mdx": "4fdb0f1cae55629e16f2b4ebf0734540f2f6e174",
     "src/content/docs/start-here/installation.mdx": "ae76eb800a0426fad6096070afbe32b9c8530ddd",
     "src/content/docs/start-here/manual.mdx": "35958554b3a1cbc1b50b343e8970cc20e170f12a",
     "src/content/docs/start-here/system-requirements.mdx": "5937a7a1d11927d768c3734faf39dcebc4251c81",
@@ -83,14 +83,14 @@
     "src/content/docs/troubleshooting/faq.mdx": "404c8cbc1d336059c9bf6fd6d145122909140d85",
     "src/content/docs/troubleshooting/known-bugs.mdx": "41b59507b19888354bd7234e34c7c362cbe3c125",
     "src/content/docs/troubleshooting/videos.mdx": "078555e4e979474c64406938138c90da98102352",
-    "src/content/i18n/en.json": "2f7a8373447723e4e192cc5f318f31a8b2a349c5"
+    "src/content/i18n/en.json": "805119caa00a741c3e1ed98745d6570a69bdfb77"
   },
   "es": {
     "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "a716fde25720711948e33a09ebc665fa915133e6",
     "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "262c73e3542ee4863b8d66cebb979694bcd0cd8e",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "5bef8437416809b1a86e411862387f59ec3716c0",
-    "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",
+    "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "ed4707eef1d84072c3caa22f7c0363735d02ccfb",
     "src/content/docs/Users Guide/03.Models/03.model-format-support.mdx": "cb785dfcff412db7f3e5217fafdefd9c78e37167",
     "src/content/docs/Users Guide/03.Models/External Models/01.introduction.mdx": "91d83a792a0b79235f49ac1aca042308dd3aec9e",
     "src/content/docs/Users Guide/03.Models/External Models/alibabacloud.mdx": "0809b60442d605641f630bdfe111d081aaa749f0",
@@ -161,7 +161,7 @@
     "src/content/docs/configuration/Optimization/patchmatch.mdx": "58934529034ac2259faab5be155f10432cb6a617",
     "src/content/docs/configuration/Optimization/sage-attention.mdx": "0879c96d211c2369fb02f1455a197286c22b2ca1",
     "src/content/docs/configuration/Optimization/sdnq-quantization.mdx": "3efc8cd2795ad88e7761e6908a6820e7367ba825",
-    "src/content/docs/index.mdx": "a86389dc7693cda6301d33b9cf6ddf62f709034b",
+    "src/content/docs/index.mdx": "4fdb0f1cae55629e16f2b4ebf0734540f2f6e174",
     "src/content/docs/start-here/installation.mdx": "ae76eb800a0426fad6096070afbe32b9c8530ddd",
     "src/content/docs/start-here/manual.mdx": "35958554b3a1cbc1b50b343e8970cc20e170f12a",
     "src/content/docs/start-here/system-requirements.mdx": "5937a7a1d11927d768c3734faf39dcebc4251c81",
@@ -169,14 +169,14 @@
     "src/content/docs/troubleshooting/faq.mdx": "404c8cbc1d336059c9bf6fd6d145122909140d85",
     "src/content/docs/troubleshooting/known-bugs.mdx": "41b59507b19888354bd7234e34c7c362cbe3c125",
     "src/content/docs/troubleshooting/videos.mdx": "078555e4e979474c64406938138c90da98102352",
-    "src/content/i18n/en.json": "2f7a8373447723e4e192cc5f318f31a8b2a349c5"
+    "src/content/i18n/en.json": "805119caa00a741c3e1ed98745d6570a69bdfb77"
   },
   "hi": {
     "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "a716fde25720711948e33a09ebc665fa915133e6",
     "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "262c73e3542ee4863b8d66cebb979694bcd0cd8e",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "5bef8437416809b1a86e411862387f59ec3716c0",
-    "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",
+    "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "ed4707eef1d84072c3caa22f7c0363735d02ccfb",
     "src/content/docs/Users Guide/03.Models/03.model-format-support.mdx": "cb785dfcff412db7f3e5217fafdefd9c78e37167",
     "src/content/docs/Users Guide/03.Models/External Models/01.introduction.mdx": "91d83a792a0b79235f49ac1aca042308dd3aec9e",
     "src/content/docs/Users Guide/03.Models/External Models/alibabacloud.mdx": "0809b60442d605641f630bdfe111d081aaa749f0",
@@ -247,7 +247,7 @@
     "src/content/docs/configuration/Optimization/patchmatch.mdx": "58934529034ac2259faab5be155f10432cb6a617",
     "src/content/docs/configuration/Optimization/sage-attention.mdx": "0879c96d211c2369fb02f1455a197286c22b2ca1",
     "src/content/docs/configuration/Optimization/sdnq-quantization.mdx": "3efc8cd2795ad88e7761e6908a6820e7367ba825",
-    "src/content/docs/index.mdx": "a86389dc7693cda6301d33b9cf6ddf62f709034b",
+    "src/content/docs/index.mdx": "4fdb0f1cae55629e16f2b4ebf0734540f2f6e174",
     "src/content/docs/start-here/installation.mdx": "ae76eb800a0426fad6096070afbe32b9c8530ddd",
     "src/content/docs/start-here/manual.mdx": "35958554b3a1cbc1b50b343e8970cc20e170f12a",
     "src/content/docs/start-here/system-requirements.mdx": "5937a7a1d11927d768c3734faf39dcebc4251c81",
@@ -255,6 +255,6 @@
     "src/content/docs/troubleshooting/faq.mdx": "404c8cbc1d336059c9bf6fd6d145122909140d85",
     "src/content/docs/troubleshooting/known-bugs.mdx": "41b59507b19888354bd7234e34c7c362cbe3c125",
     "src/content/docs/troubleshooting/videos.mdx": "078555e4e979474c64406938138c90da98102352",
-    "src/content/i18n/en.json": "2f7a8373447723e4e192cc5f318f31a8b2a349c5"
+    "src/content/i18n/en.json": "805119caa00a741c3e1ed98745d6570a69bdfb77"
   }
 }

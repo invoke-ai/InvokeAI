@@ -27,7 +27,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, SMALL_BUTTON_RADIUS } from '@platform/ui/Button';
 import { MenuContent, MenuHeadingGroup } from '@platform/ui/Menu';
 import { HIDDEN_SCROLLBAR_CSS } from '@platform/ui/scrollStripEdges';
 import { Tabs } from '@platform/ui/Tabs';
@@ -321,6 +321,7 @@ export const LayoutPresetStrip = () => {
                         <PresetTab
                           key={preset.id}
                           isActive={preset.id === selectedPresetId}
+                          isMenuOpen={menuTarget?.preset.id === preset.id}
                           isUnsaved={isPresetUnsaved(preset.id)}
                           preset={preset}
                           workingArrangement={
@@ -405,6 +406,7 @@ export const LayoutPresetStrip = () => {
 
 const PresetTab = ({
   isActive,
+  isMenuOpen,
   isUnsaved,
   onOpenMenu,
   onRequest,
@@ -412,6 +414,7 @@ const PresetTab = ({
   workingArrangement,
 }: {
   isActive: boolean;
+  isMenuOpen: boolean;
   isUnsaved: boolean;
   preset: LayoutPreset;
   /** This project's working copy, which switching to the preset lays out and so is what preloading warms. */
@@ -511,16 +514,19 @@ const PresetTab = ({
         ref={setNodeRef}
         {...attributes}
         {...listeners}
+        // ArrowDown opens the menu on the active tab alone.
+        aria-expanded={isActive ? isMenuOpen : undefined}
+        aria-haspopup={isActive ? 'menu' : undefined}
         aria-label={isUnsaved ? `${preset.label}, ${unsavedLabel}` : preset.label}
         aria-keyshortcuts={keyShortcuts}
         css={PRESET_TAB_CSS}
         cursor={isDragging ? 'grabbing' : 'default'}
         data-layout-preset-id={preset.id}
+        data-menu-open={isMenuOpen || undefined}
         gap="1.5"
         style={dndStyle}
         touchAction="pan-x"
         value={preset.id}
-        _hover={PRESET_TAB_HOVER_PROPS}
         _selected={PRESET_TAB_SELECTED_PROPS}
         onClick={handleClick}
         onContextMenu={handleContextMenu}
@@ -530,7 +536,7 @@ const PresetTab = ({
         onPointerEnter={handlePreload}
       >
         <Box as="span" display="inline-flex" flexShrink={0} position="relative">
-          <Icon as={icon} boxSize="3.5" color={isActive ? 'brand.fg' : undefined} />
+          <Icon as={icon} boxSize="3.5" />
           {isUnsaved ? <UnsavedDot /> : null}
         </Box>
         <Text as="span" css={HIDE_BELOW_PRESET_LABEL_WIDTH}>
@@ -543,11 +549,11 @@ const PresetTab = ({
             aria-hidden="true"
             as="span"
             color="fg.subtle"
+            css={MENU_AFFORDANCE_CSS}
             display="inline-flex"
             me="-1"
             p="0.5"
-            rounded="sm"
-            _hover={MENU_AFFORDANCE_HOVER_PROPS}
+            rounded={SMALL_BUTTON_RADIUS}
           >
             <Icon as={ChevronDownIcon} boxSize="3.5" />
           </Box>
@@ -557,13 +563,17 @@ const PresetTab = ({
   );
 };
 
-const MENU_AFFORDANCE_HOVER_PROPS = { bg: 'bg.hover', color: 'fg' } as const;
+const MENU_AFFORDANCE_CSS = { '&:hover, [data-menu-open] > &': { bg: 'bg.hover', color: 'fg' } } as const;
 
 // A pointed inactive preset takes the shared tinted hover; the active one keeps the widget rail's active fill.
 const PRESET_TAB_SURFACE = '--preset-tab-surface';
-const PRESET_TAB_CSS = { [PRESET_TAB_SURFACE]: '{colors.bg.subtle}' } as const;
-const PRESET_TAB_HOVER_PROPS = {
-  '&:not([data-selected])': { bg: 'bg.hover', color: 'fg', [PRESET_TAB_SURFACE]: '{colors.bg.hover}' },
+const PRESET_TAB_CSS = {
+  [PRESET_TAB_SURFACE]: '{colors.bg.subtle}',
+  '&:is(:hover, [data-menu-open]):not([data-selected])': {
+    bg: 'bg.hover',
+    color: 'fg',
+    [PRESET_TAB_SURFACE]: '{colors.bg.hover}',
+  },
 } as const;
 const PRESET_TAB_SELECTED_PROPS = {
   bg: 'bg.emphasized',

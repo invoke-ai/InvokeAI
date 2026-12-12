@@ -34,7 +34,6 @@ await i18n.use(initReactI18next).init({
             referenceDetailMax: 'Max detail',
             referenceFromInitialVideo: 'Initial video',
             referenceImageCost: '{{width}}×{{height}} · {{rows}} rows per step',
-            referencesHelp: 'help',
             removeReference: 'Remove reference',
             sampleLength: 'Sample Length',
             sampleLengthWithSeconds: 'Sample Length ({{seconds}}s)',

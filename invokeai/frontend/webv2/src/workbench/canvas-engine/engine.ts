@@ -150,6 +150,7 @@ import {
 import {
   createEngineStores,
   type EngineStores,
+  getPaintedCheckerColors,
   type LayerAdjustmentStatus,
   type ScalarStore,
   type TextStylePatch,
@@ -389,6 +390,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     lassoOptions: stores.lassoOptions,
     layerQuickSwitch: stores.layerQuickSwitch,
     marqueeOptions: stores.marqueeOptions,
+    neutralSurround: stores.neutralSurround,
     layerPixelEpoch: stores.layerPixelEpoch,
     documentEpoch: stores.documentEpoch,
     ruleOfThirds: stores.ruleOfThirds,
@@ -473,7 +475,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
 
   let checkerboardTile: RasterSurface | null = null;
   const getCheckerboardTile = (): RasterSurface => {
-    checkerboardTile ??= createCheckerboardTile(backend, stores.checkerColors.get());
+    checkerboardTile ??= createCheckerboardTile(backend, getPaintedCheckerColors(stores));
     return checkerboardTile;
   };
 
@@ -1868,10 +1870,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       controlView.clear();
     }
   });
-  const unsubscribeCheckerColors = stores.checkerColors.subscribe(() => {
+  const resetCheckerboardTile = (): void => {
     checkerboardTile = null;
     scheduler.invalidate({ all: true });
-  });
+  };
+  const unsubscribeCheckerColors = stores.checkerColors.subscribe(resetCheckerboardTile);
+  const unsubscribeNeutralSurround = stores.neutralSurround.subscribe(resetCheckerboardTile);
   const unsubscribeShowGrid = stores.showGrid.subscribe(() => scheduler.invalidate({ overlay: true }));
   const unsubscribeBboxGrid = stores.bboxGrid.subscribe(() => {
     if (stores.showGrid.get()) {
@@ -2634,6 +2638,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(unsubscribeFloatReveal);
     cleanup.run(unsubscribeControlViewLock);
     cleanup.run(unsubscribeCheckerColors);
+    cleanup.run(unsubscribeNeutralSurround);
     cleanup.run(unsubscribeShowGrid);
     cleanup.run(unsubscribeBboxGrid);
     cleanup.run(unsubscribeShowBbox);

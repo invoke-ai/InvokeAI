@@ -31,7 +31,6 @@ await i18n.use(initReactI18next).init({
             referenceConditioningVideoAudio: 'Video + audio',
             referenceDetailMatch: 'Match generation size',
             referenceDetailMax: 'Max detail',
-            referencesHelp: 'help',
             removeReference: 'Remove reference',
             sampleLength: 'Sample Length',
             sampleLengthWithSeconds: 'Sample Length ({{seconds}}s)',

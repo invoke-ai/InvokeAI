@@ -197,7 +197,7 @@ const GalleryPickerPlaceholder = ({
       minW="0"
       overflow="hidden"
       role="option"
-      rounded="md"
+      rounded="sm"
     >
       {error && retry ? (
         <Stack align="center" gap="1" maxW="full" px="1">
@@ -209,7 +209,7 @@ const GalleryPickerPlaceholder = ({
           </Button>
         </Stack>
       ) : isLoading ? (
-        <Skeleton aspectRatio={1} h="full" rounded="md" w="full" />
+        <Skeleton aspectRatio={1} h="full" rounded="none" w="full" />
       ) : null}
     </Box>
   );

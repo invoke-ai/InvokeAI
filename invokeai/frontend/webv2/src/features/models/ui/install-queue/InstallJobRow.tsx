@@ -16,16 +16,16 @@ import { Tooltip } from '@platform/ui/Tooltip';
 import {
   CheckIcon,
   CircleStopIcon,
-  ClockIcon,
   ExternalLinkIcon,
   LockIcon,
   MinusIcon,
   PauseIcon,
   PlayIcon,
-  RotateCcwIcon,
   SquareArrowOutUpRightIcon,
   TriangleAlertIcon,
   XIcon,
+  HourglassIcon,
+  RotateCwIcon,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -55,7 +55,7 @@ const STATUS_GLYPHS: Record<InstallRowStatus, ManagerQueueGlyph> = {
   installed: { color: 'fg.success', icon: CheckIcon },
   installing: 'active',
   paused: { color: 'fg.muted', icon: PauseIcon },
-  queued: { color: 'fg.muted', icon: ClockIcon },
+  queued: { color: 'fg.muted', icon: HourglassIcon },
   unauthorized: { color: 'fg.warning', icon: LockIcon },
 };
 
@@ -160,7 +160,7 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
                 {part.url ? (
                   <ManagerQueueRowAction
                     disabled={actions.isBusy}
-                    icon={RotateCcwIcon}
+                    icon={RotateCwIcon}
                     label={t('models.restartThisFile')}
                     onClick={() => actions.restartFile(part.url!)}
                   />
@@ -196,7 +196,7 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
           {status === 'paused' && canRestartFailedParts(job) ? (
             <ManagerQueueRowAction
               disabled={actions.isBusy}
-              icon={RotateCcwIcon}
+              icon={RotateCwIcon}
               label={t('models.retryFailedDownload')}
               onClick={actions.retry}
             />
@@ -204,7 +204,7 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
           {isSettledRowStatus(status) && status !== 'installed' ? (
             <ManagerQueueRowAction
               disabled={actions.isBusy}
-              icon={RotateCcwIcon}
+              icon={RotateCwIcon}
               label={t('models.retryInstall')}
               onClick={actions.retry}
             />

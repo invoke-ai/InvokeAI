@@ -17,7 +17,8 @@ export const KeyCardShell = ({
   title,
 }: {
   children: ReactNode;
-  description: string;
+  /** Absent where the section's intro already says it for every card of the kind. */
+  description?: string;
   icon: ElementType;
   isHighlighted?: boolean;
   ref?: Ref<HTMLDivElement>;
@@ -34,7 +35,8 @@ export const KeyCardShell = ({
     rounded="lg"
     transition="border-color var(--wb-motion-duration-fast) ease"
   >
-    <HStack align="start" gap="2.5">
+    {/* A title alone centres on the icon; with a description beneath, the title lines up with the icon's top. */}
+    <HStack align={description ? 'start' : 'center'} gap="2.5">
       <Flex
         align="center"
         bg="bg.emphasized"
@@ -44,7 +46,7 @@ export const KeyCardShell = ({
         color="fg.muted"
         flexShrink={0}
         justify="center"
-        rounded="md"
+        rounded="sm"
       >
         <Icon as={icon} boxSize="4" />
       </Flex>
@@ -59,9 +61,11 @@ export const KeyCardShell = ({
             </Badge>
           ) : null}
         </HStack>
-        <Text color="fg.subtle" fontSize="xs" lineClamp={2}>
-          {description}
-        </Text>
+        {description ? (
+          <Text color="fg.subtle" fontSize="xs" lineClamp={2}>
+            {description}
+          </Text>
+        ) : null}
       </Stack>
     </HStack>
     {children}

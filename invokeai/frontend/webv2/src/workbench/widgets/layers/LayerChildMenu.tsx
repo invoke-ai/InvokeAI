@@ -7,11 +7,11 @@ import {
   ArrowRightIcon,
   ArrowUpIcon,
   ChevronRightIcon,
-  CircleIcon,
-  CircleOffIcon,
   CopyIcon,
   PencilIcon,
   XIcon,
+  EyeIcon,
+  EyeOffIcon,
 } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -78,7 +78,7 @@ export const LayerChildMenu = ({
           <MenuContent minW="10rem">
             <ChildMenuItem
               disabled={editingLocked}
-              icon={child.isEnabled ? CircleOffIcon : CircleIcon}
+              icon={child.isEnabled ? EyeOffIcon : EyeIcon}
               label={t(child.isEnabled ? 'widgets.layers.modifiers.disable' : 'widgets.layers.modifiers.enable')}
               value="toggle"
               onSelect={handleToggle}

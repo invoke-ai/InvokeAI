@@ -39,6 +39,12 @@ const toastNamed = (title: string): HTMLElement | null =>
     (toast) => toast.querySelector('[data-part="title"]')?.textContent === title
   ) ?? null;
 
+/** A toast slides in from past the edge: a pointer put on it earlier is left outside once it settles. */
+const settled = async (toast: HTMLElement) => {
+  await expect.poll(() => toast.hasAttribute('data-mounted')).toBe(true);
+  await settleAnimations(toast);
+};
+
 const isGone = (title: string) => toastNamed(title)?.getAttribute('data-state') !== 'open';
 
 afterEach(async () => {
@@ -100,7 +106,7 @@ describe('AppToaster', () => {
 
     const front = toastNamed(titles[4]!)!;
 
-    await settleAnimations(front);
+    await settled(front);
     await act(() => userEvent.hover(front));
     await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles);
 
@@ -123,6 +129,7 @@ describe('AppToaster', () => {
     expect(document.activeElement).toBe(close);
 
     const newest = toastNamed(titles[3]!)!;
+    await settled(newest);
     await act(() => userEvent.hover(newest));
     await act(() => userEvent.unhover(newest));
 
@@ -170,7 +177,7 @@ describe('AppToaster', () => {
     expect(getComputedStyle(back).overflowY).toBe('hidden');
     expect([...back.children].every((child) => getComputedStyle(child).opacity === '0')).toBe(true);
 
-    await settleAnimations(front);
+    await settled(front);
     await act(() => userEvent.hover(front));
 
     await expect.poll(() => back.hasAttribute('data-stack')).toBe(true);
@@ -302,6 +309,24 @@ describe('AppToaster', () => {
     expect(close.getAttribute('aria-label')).toBe('Close this notice');
     await act(() => userEvent.click(close));
     await expect.poll(() => isGone('Invocation failed')).toBe(true);
+  });
+
+  it("anchors the close button's tooltip to the button", async () => {
+    await renderToaster();
+    await act(() => {
+      toaster.create({ duration: Number.POSITIVE_INFINITY, title: 'Saved', type: 'success' });
+    });
+    await settled(toastNamed('Saved')!);
+    const close = toastNamed('Saved')!.querySelector<HTMLButtonElement>('[data-part="close-trigger"]')!;
+
+    await act(() => userEvent.hover(close));
+
+    const gap = () => {
+      const tip = document.querySelector('[data-scope="tooltip"][data-part="content"]')?.getBoundingClientRect();
+      const button = close.getBoundingClientRect();
+      return tip ? Math.max(button.top - tip.bottom, tip.top - button.bottom) : Number.POSITIVE_INFINITY;
+    };
+    await expect.poll(gap, { timeout: 3000 }).toBeLessThan(24);
   });
 
   it('dismisses an action toast when the scope its buttons act for ends', async () => {

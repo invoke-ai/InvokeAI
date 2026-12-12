@@ -192,7 +192,6 @@ export const GenerateConditioningRebalanceField = ({
     <>
       <GenerateToggleSwitch
         checked={isEnabled}
-        helpText={isEnabled ? undefined : t('widgets.generate.krea2RebalanceHelp')}
         hint="conditioningRebalance"
         label={t('widgets.generate.krea2Rebalance')}
         preview={<ConditioningRebalanceSparkline muted={!isEnabled} weights={committedWeights} />}

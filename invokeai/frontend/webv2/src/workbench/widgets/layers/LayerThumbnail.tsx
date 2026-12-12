@@ -87,7 +87,7 @@ const LayerThumbnailContent = ({
       h="full"
       overflow="hidden"
       position="relative"
-      rounded="sm"
+      rounded="xs"
       w="full"
     >
       {/* A ref callback runs only when its element or identity changes, so the version keys the element. */}

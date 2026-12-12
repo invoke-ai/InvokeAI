@@ -1,4 +1,5 @@
 import { VisuallyHidden } from '@chakra-ui/react';
+import { INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { ToggleDot } from '@platform/ui/ToggleDot';
 import { useId } from 'react';
 
@@ -30,11 +31,11 @@ const DOT_GATED = {
 // Off is the faintest state of an on/off control, so its ring keeps at least 3:1 against every row fill in every theme
 // (LayerActiveDot.browser.test.tsx measures it); grey and hollow, it still reads apart from the filled accent of on.
 const DOT_UNCHECKED = { ...DOT_BASE, bg: 'transparent', borderColor: 'fg.muted' };
-// The button fills like the ghost icon buttons beside it.
+// The button fills like the ghost icon buttons beside it; the `bg` shorthand would reset the inset fill's clip.
 const HOVER_FILL = 'gray.hoverTint/10';
-const HOVER_CHECKED = { bg: HOVER_FILL };
-const HOVER_GATED = { bg: HOVER_FILL };
-const HOVER_UNCHECKED = { _before: { borderColor: 'fg' }, bg: HOVER_FILL };
+const HOVER_CHECKED = { bgColor: HOVER_FILL };
+const HOVER_GATED = { bgColor: HOVER_FILL };
+const HOVER_UNCHECKED = { _before: { borderColor: 'fg' }, bgColor: HOVER_FILL };
 // Read-only while editing is locked: the dot dims as disabled icon buttons do and takes no hover fill.
 const HOVER_NONE = {};
 const dimmed = (style: typeof DOT_BASE) => ({ ...style, opacity: 0.5 });
@@ -70,15 +71,14 @@ export const LayerActiveDot = ({
       <ToggleDot
         _before={disabled ? dimmed(dotStyle(checked, gated)) : dotStyle(checked, gated)}
         _hover={disabled ? HOVER_NONE : hoverStyle(checked, gated)}
+        {...INSET_BUTTON_PROPS.css}
         bg="transparent"
-        borderWidth="0"
         aria-describedby={gated ? descriptionId : undefined}
         checked={checked}
         disabled={disabled}
         h={LAYER_ACTIVE_DOT_SIZE}
         label={label}
         position="relative"
-        rounded="control"
         tabIndex={-1}
         tooltip={gated ? gatedReason : tooltip}
         transition={DOT_TRANSITION}

@@ -55,10 +55,23 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
-import { PopoverContent } from '@platform/ui/Popover';
+import {
+  PopoverContent,
+  PopoverFooter,
+  PopoverListHeader,
+  PopoverListSearch,
+  PopoverTitle,
+} from '@platform/ui/Popover';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { ArrowUpLeftIcon, HistoryIcon, ImageUpIcon, PencilSparklesIcon, PlusIcon, TrashIcon } from 'lucide-react';
+import {
+  ArrowUpLeftIcon,
+  HistoryIcon,
+  PencilSparklesIcon,
+  PlusIcon,
+  Trash2Icon,
+  FileTextSparklesIcon,
+} from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -75,7 +88,7 @@ const OpenModelManagerButton = ({ modelType }: { modelType?: string }) => {
   );
 
   return (
-    <Button alignSelf="start" px="1.5" variant="plain" onClick={handleClick}>
+    <Button alignSelf="start" size="sm" variant="outline" onClick={handleClick}>
       {t('widgets.generate.openModelManager')}
     </Button>
   );
@@ -327,19 +340,27 @@ export const PromptTriggerPopover = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="22rem">
-            <Popover.Body p="2.5">
+            <Popover.Body p={options.length === 0 ? '3' : '0'}>
               {options.length === 0 ? (
                 <PromptTriggerEmptyState />
               ) : (
-                <Stack gap="2" maxH="18rem">
-                  <Input
-                    aria-label={t('widgets.generate.searchPromptTriggers')}
-                    placeholder={t('widgets.generate.searchPromptTriggers')}
-                    value={searchTerm}
-                    onChange={handleSearchChange}
-                  />
-                  <Separator />
-                  <Scrollable flex="1" label={t('widgets.generate.promptTriggerOptions')} minH="0">
+                <Stack gap="0" maxH="18rem">
+                  <PopoverListHeader>
+                    <PopoverListSearch>
+                      <Input
+                        aria-label={t('widgets.generate.searchPromptTriggers')}
+                        placeholder={t('widgets.generate.searchPromptTriggers')}
+                        value={searchTerm}
+                        onChange={handleSearchChange}
+                      />
+                    </PopoverListSearch>
+                  </PopoverListHeader>
+                  <Scrollable
+                    contentProps={POPOVER_LIST_CONTENT_PROPS}
+                    flex="1"
+                    label={t('widgets.generate.promptTriggerOptions')}
+                    minH="0"
+                  >
                     {filteredOptions.length === 0 ? (
                       <PromptHistoryEmptyText>{t('widgets.generate.noMatchingTriggers')}</PromptHistoryEmptyText>
                     ) : (
@@ -376,9 +397,7 @@ const PromptTriggerEmptyState = () => {
 
   return (
     <Stack align="start" gap="2.5">
-      <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
-        {t('widgets.generate.addPromptTrigger')}
-      </Text>
+      <PopoverTitle>{t('widgets.generate.addPromptTrigger')}</PopoverTitle>
       <Text color="fg.subtle" fontSize="md">
         {t('widgets.generate.noPromptTriggersAvailable')}
       </Text>
@@ -386,6 +405,8 @@ const PromptTriggerEmptyState = () => {
     </Stack>
   );
 };
+
+const POPOVER_LIST_CONTENT_PROPS = { p: '1' } as const;
 
 const PromptTriggerOptionButton = ({
   onSelect,
@@ -553,7 +574,7 @@ const StopWaitingButton = ({ rewrite }: { rewrite: PromptRewrite }) => {
   const { t } = useTranslation();
 
   return rewrite.isRunning ? (
-    <Button alignSelf="start" px="1.5" variant="plain" onClick={rewrite.abandon}>
+    <Button alignSelf="start" size="sm" variant="outline" onClick={rewrite.abandon}>
       {t('widgets.generate.stopWaiting')}
     </Button>
   ) : null;
@@ -729,11 +750,9 @@ const ExpandPromptButton = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="22rem">
-            <Popover.Body p="2.5">
+            <Popover.Body>
               <Stack gap="2.5">
-                <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
-                  {t('widgets.generate.expandPrompt')}
-                </Text>
+                <PopoverTitle>{t('widgets.generate.expandPrompt')}</PopoverTitle>
                 {textLlmModels.length === 0 ? (
                   <>
                     <Text color="fg.subtle" fontSize="md">
@@ -838,7 +857,7 @@ const ExpandPromptImageOption = ({
         flexShrink="0"
         objectFit="cover"
         opacity={canReadImages && isIncluded ? 1 : 0.5}
-        rounded="md"
+        rounded="sm"
         src={galleryImageUrls.thumbnail(image.image_name)}
       />
       {canReadImages ? (
@@ -943,18 +962,16 @@ const ImageToPromptButton = ({
             size="sm"
             variant="ghost"
           >
-            {rewrite.isRunning ? <Spinner /> : <ImageUpIcon />}
+            {rewrite.isRunning ? <Spinner /> : <FileTextSparklesIcon />}
           </IconButton>
         </Popover.Trigger>
       </Tooltip>
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="22rem">
-            <Popover.Body p="2.5">
+            <Popover.Body>
               <Stack gap="2.5">
-                <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
-                  {t('widgets.generate.imageToPrompt')}
-                </Text>
+                <PopoverTitle>{t('widgets.generate.imageToPrompt')}</PopoverTitle>
                 {llavaModels.length === 0 ? (
                   <>
                     <Text color="fg.subtle" fontSize="md">
@@ -978,7 +995,7 @@ const ImageToPromptButton = ({
                           boxSize="10"
                           flexShrink="0"
                           objectFit="cover"
-                          rounded="md"
+                          rounded="sm"
                           src={image.thumbnailUrl || image.imageUrl}
                         />
                         <MiddleTruncate color="fg.subtle" fontSize="md" text={image.imageName} />
@@ -1072,31 +1089,35 @@ const PositivePromptHistoryButton = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="24rem">
-            <Popover.Body p="2.5">
-              <Stack gap="2" maxH="18rem">
-                <HStack justify="space-between">
-                  <Input
-                    aria-label={t('widgets.generate.searchPromptHistory')}
-                    disabled={promptHistory.length === 0}
-                    placeholder={t('widgets.generate.searchPromptHistory')}
-                    value={searchTerm}
-                    onChange={onChangeSearchTerm}
-                  />
-                  <Button disabled={promptHistory.length === 0} variant="ghost" onClick={clearHistory}>
-                    <Icon as={TrashIcon} boxSize="3" />
-                    {t('common.clear')}
-                  </Button>
-                </HStack>
-                <Separator />
+            <Popover.Body p="0">
+              <Stack gap="0" maxH="18rem">
+                <PopoverListHeader>
+                  <PopoverListSearch>
+                    <HStack gap="1">
+                      <Input
+                        aria-label={t('widgets.generate.searchPromptHistory')}
+                        disabled={promptHistory.length === 0}
+                        flex="1"
+                        placeholder={t('widgets.generate.searchPromptHistory')}
+                        value={searchTerm}
+                        onChange={onChangeSearchTerm}
+                      />
+                      <Button disabled={promptHistory.length === 0} variant="ghost" onClick={clearHistory}>
+                        <Icon as={Trash2Icon} boxSize="3" />
+                        {t('common.clear')}
+                      </Button>
+                    </HStack>
+                  </PopoverListSearch>
+                </PopoverListHeader>
                 <Scrollable flex="1" label={t('widgets.generate.promptHistoryEntries')} minH="0">
                   {promptHistory.length === 0 ? (
                     <PromptHistoryEmptyText>{t('widgets.generate.noPromptHistoryYet')}</PromptHistoryEmptyText>
                   ) : filteredPrompts.length === 0 ? (
                     <PromptHistoryEmptyText>{t('widgets.generate.noMatchingPrompts')}</PromptHistoryEmptyText>
                   ) : (
-                    <Stack gap="1">
+                    <Stack gap="0" separator={PROMPT_HISTORY_SEPARATOR}>
                       {filteredPrompts.map((prompt, index) => (
-                        <PromptHistoryItemWithSeparator
+                        <PromptHistoryItemRow
                           key={`${prompt.positivePrompt}-${prompt.negativePrompt ?? ''}-${index}`}
                           prompt={prompt}
                           onUsePrompt={usePrompt}
@@ -1105,9 +1126,11 @@ const PositivePromptHistoryButton = ({
                     </Stack>
                   )}
                 </Scrollable>
-                <Text color="fg.subtle" fontSize="xs" textAlign="center">
-                  {t('widgets.generate.promptHistoryKeyboardHelp')}
-                </Text>
+                <PopoverFooter>
+                  <Text color="fg.subtle" flex="1" fontSize="xs" px="2" py="1">
+                    {t('widgets.generate.promptHistoryKeyboardHelp')}
+                  </Text>
+                </PopoverFooter>
               </Stack>
             </Popover.Body>
           </PopoverContent>
@@ -1117,18 +1140,7 @@ const PositivePromptHistoryButton = ({
   );
 };
 
-const PromptHistoryItemWithSeparator = ({
-  onUsePrompt,
-  prompt,
-}: {
-  onUsePrompt: (prompt: PromptHistoryItem) => void;
-  prompt: PromptHistoryItem;
-}) => (
-  <>
-    <PromptHistoryItemRow prompt={prompt} onUsePrompt={onUsePrompt} />
-    <Separator />
-  </>
-);
+const PROMPT_HISTORY_SEPARATOR = <Separator borderColor="border.subtle" />;
 
 const PromptHistoryEmptyText = ({ children }: { children: string }) => (
   <HStack h="full" justify="center" minH="9rem">
@@ -1151,13 +1163,13 @@ const PromptHistoryItemRow = ({
   const handleDelete = useCallback(() => removePromptFromHistory(prompt), [prompt, removePromptFromHistory]);
 
   return (
-    <HStack align="start" gap="1.5" pr="1">
+    <HStack align="start" gap="1.5" p="1">
       <Tooltip content={t('widgets.generate.usePrompt')}>
         <IconButton aria-label={t('widgets.generate.usePrompt')} size="sm" variant="ghost" onClick={handleUsePrompt}>
           <Icon as={ArrowUpLeftIcon} boxSize="3.5" />
         </IconButton>
       </Tooltip>
-      <Stack flex="1" gap="0.5" minW="0">
+      <Stack flex="1" gap="0.5" minW="0" py="1">
         {prompt.positivePrompt ? (
           <Text color="fg" fontSize="xs" wordBreak="break-word">
             <Text as="span" color="fg.subtle" fontWeight="600">
@@ -1184,7 +1196,7 @@ const PromptHistoryItemRow = ({
           variant="ghost"
           onClick={handleDelete}
         >
-          <Icon as={TrashIcon} boxSize="3.5" />
+          <Icon as={Trash2Icon} boxSize="3.5" />
         </IconButton>
       </Tooltip>
     </HStack>

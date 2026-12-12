@@ -34,6 +34,13 @@ vi.mock('react-i18next', () => {
   return { useTranslation: () => ({ i18n: { resolvedLanguage: 'en' }, t }) };
 });
 
+const { deletePromptTemplate } = vi.hoisted(() => ({ deletePromptTemplate: vi.fn(() => Promise.resolve()) }));
+
+vi.mock('@features/generation/data/promptTemplates', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  deletePromptTemplate,
+}));
+
 vi.mock('@features/models/data/architectureCapabilitiesApi', () => ({
   getArchitectureCapabilities: () => Promise.resolve(architectureCapabilitiesFixture),
 }));
@@ -845,6 +852,37 @@ describe('GenerateSettingsForm prompt changes past the prompt text', () => {
       negativePrompt: 'blurry',
       positivePrompt: 'a fox in deep snow',
     });
+  });
+
+  it('stops applying a deleted template in the project it was deleted from, not the one open when it commits', async () => {
+    const template = (id: string, name: string) => ({
+      hasImage: false,
+      id,
+      isDefault: false,
+      isPublic: false,
+      name,
+      negativePrompt: '',
+      positivePrompt: `{prompt}, ${name}`,
+      userId: 'user-1',
+    });
+    const cinematic = template('cinematic', 'Cinematic');
+    const noir = template('noir', 'Noir');
+    queryClient.setQueryData(promptTemplatesQueryOptions().queryKey, [cinematic, noir]);
+    storedValues('project-1').patchSnapshot({ promptTemplate: cinematic });
+    storedValues('project-2').patchSnapshot({ promptTemplate: noir });
+    await renderAdapter(buildAdapter());
+
+    await act(() => userEvent.click(buttonNamed('widgets.generate.promptTemplates.title')));
+    await act(() => userEvent.click(buttonNamed('common.delete: Cinematic')));
+    await act(() => userEvent.keyboard('{Escape}'));
+    // Another project opens inside the Undo window; leaving Generate then ends the window.
+    await renderAdapter(buildAdapter('project-2'));
+    await act(() => root?.unmount());
+    root = null;
+
+    await vi.waitFor(() => expect(deletePromptTemplate).toHaveBeenCalledExactlyOnceWith('cinematic'));
+    await vi.waitFor(() => expect(storedValues('project-1').getSnapshot().promptTemplate).toBeNull());
+    expect(storedValues('project-2').getSnapshot().promptTemplate).toMatchObject({ id: 'noir' });
   });
 
   it('merges a template into both prompts, keeping negative typing the debounce still holds', async () => {

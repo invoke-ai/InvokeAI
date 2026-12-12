@@ -15,6 +15,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
+import type { GalleryModelInstallStep, GalleryModelInstallStepProps } from './GalleryUiContext';
 import type { GalleryWidgetContextValue } from './GalleryWidgetContext';
 
 import { GalleryItemSearch, SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS } from './GalleryItemSearch';
@@ -41,9 +42,16 @@ let root: Root | null = null;
 let queryClient: QueryClient | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const notificationsAdd = vi.fn();
 const noop = vi.fn();
 const NoopProvider = ({ children }: { children: ReactNode }) => children;
+const openAddModelsSearch = vi.fn();
+let installStepKind: GalleryModelInstallStep['kind'] = 'install';
+const ModelInstallStep = ({ children, modelName }: GalleryModelInstallStepProps) =>
+  children(
+    installStepKind === 'install'
+      ? { kind: 'install', open: () => openAddModelsSearch(modelName) }
+      : { kind: installStepKind }
+  );
 const adapter: GalleryUiAdapter = {
   ItemActionsProvider: NoopProvider,
   ImageContextMenu: () => null,
@@ -75,11 +83,12 @@ const adapter: GalleryUiAdapter = {
   generateValues: {},
   getItemLabel: () => Promise.resolve(null),
   liveFollowEnabled: false,
+  ModelInstallStep,
   progressSessions: [],
   pinnedProgressSessionId: null,
   followedProgressSessionId: null,
   followProgressSession: noop,
-  notifications: { add: notificationsAdd, reportError: noop },
+  notifications: { add: noop, reportError: noop },
   openItemContextMenu: noop,
   projectId: 'project-1',
   projectName: 'Project',
@@ -225,7 +234,8 @@ beforeEach(() => {
   root = createRoot(host);
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   Object.values(actions).forEach((action) => action.mockClear());
-  notificationsAdd.mockClear();
+  openAddModelsSearch.mockClear();
+  installStepKind = 'install';
   mocks.fetchImageIndexAvailability.mockReset();
 });
 
@@ -264,13 +274,6 @@ describe('GalleryItemSearch semantic mode', () => {
     expect(getToggle()).toBeNull();
   });
 
-  it('offers the toggle when indexing is configured, even without the model installed', async () => {
-    await renderSearch({}, { modelName: 'clip', state: 'model_missing' });
-
-    expect(getToggle()).not.toBeNull();
-    expect(getToggle()?.getAttribute('aria-pressed')).toBe('false');
-  });
-
   it('keeps the toggle reachable for a field already in semantic mode while availability is unknown', async () => {
     await renderSearch({ semanticSearchText: 'sunset' }, 'unresolved');
 
@@ -284,20 +287,6 @@ describe('GalleryItemSearch semantic mode', () => {
 
     expect(actions.setSemanticSearchMode).toHaveBeenCalledWith(true);
     expect(document.activeElement).toBe(getInput());
-    expect(notificationsAdd).not.toHaveBeenCalled();
-  });
-
-  it('tells the user which model to install when the toggle is pressed without one', async () => {
-    await renderSearch({}, { modelName: 'DFN2B-CLIP', state: 'model_missing' });
-
-    await act(() => getToggle()?.click());
-
-    expect(actions.setSemanticSearchMode).toHaveBeenCalledWith(true);
-    expect(notificationsAdd).toHaveBeenCalledWith({
-      kind: 'info',
-      message: 'widgets.gallery.semanticSearchInstallModel:DFN2B-CLIP',
-      title: 'widgets.gallery.semanticSearchModelMissingTitle',
-    });
   });
 
   it('marks the field, keeps the typed text live, and ranks it only after a typing pause', async () => {
@@ -356,21 +345,6 @@ describe('GalleryItemSearch semantic mode', () => {
     );
 
     expect(actions.clearSearch).toHaveBeenCalledOnce();
-  });
-
-  it('explains a missing model under the field, and still ranks the text so nothing is left to reconcile', async () => {
-    await renderSearch({ semanticSearchText: '' }, { modelName: 'DFN2B-CLIP', state: 'model_missing' });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-    const hint = host?.querySelector('[role="status"]');
-
-    expect(hint?.textContent).toBe('widgets.gallery.semanticSearchModelMissing:DFN2B-CLIP');
-    expect(getInput().getAttribute('aria-describedby')).toBe(hint?.id);
-
-    await typeInto('sun');
-    await act(() => vi.advanceTimersByTime(SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS));
-
-    expect(actions.commitSemanticSearch.mock.calls).toEqual([['sun']]);
   });
 
   // A semantic search in an archived board finds nothing, so the field says why; a cluster lists its members and a
@@ -462,6 +436,79 @@ describe('GalleryItemSearch semantic mode', () => {
     await act(() => host?.querySelector<HTMLButtonElement>('button[aria-label="common.clearSearch"]')?.click());
 
     expect(actions.clearSearch).toHaveBeenCalledOnce();
+  });
+});
+
+describe('GalleryItemSearch without the index model', () => {
+  const MISSING: ImageIndexAvailability = { modelName: 'DFN2B-CLIP', state: 'model_missing' };
+  const popoverText = () =>
+    document.querySelector('[data-scope="popover"][data-part="content"][data-state="open"]')?.textContent ?? '';
+
+  it('stays focusable without entering the mode, and opens Add Models on the model from its note', async () => {
+    await renderSearch({}, MISSING);
+    const toggle = getToggle();
+
+    expect(toggle?.getAttribute('aria-disabled')).toBe('true');
+    expect(toggle?.hasAttribute('aria-pressed')).toBe(false);
+
+    toggle?.focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(actions.setSemanticSearchMode).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(popoverText()).toContain('widgets.gallery.semanticSearchModelMissing:DFN2B-CLIP'));
+
+    await page.getByRole('button', { name: 'widgets.gallery.semanticSearchOpenAddModels' }).click();
+
+    expect(openAddModelsSearch).toHaveBeenCalledExactlyOnceWith('DFN2B-CLIP');
+  });
+
+  it.each<{ kind: Exclude<GalleryModelInstallStep['kind'], 'install'>; note: string }>([
+    { kind: 'ask-admin', note: 'widgets.gallery.semanticSearchModelAskAdmin' },
+    { kind: 'installing', note: 'widgets.gallery.semanticSearchModelInstalling' },
+  ])('says what to do next when the step is $kind', async ({ kind, note }) => {
+    installStepKind = kind;
+    await renderSearch({}, MISSING);
+
+    await act(() => getToggle()?.click());
+
+    await vi.waitFor(() => expect(popoverText()).toContain(note));
+    expect(popoverText()).not.toContain('widgets.gallery.semanticSearchOpenAddModels');
+  });
+
+  it('keeps focus on the same button when the model arrives with its note open, and then toggles', async () => {
+    await renderSearch({}, MISSING);
+    const toggle = getToggle();
+
+    toggle?.focus();
+    await userEvent.keyboard('{Enter}');
+    await vi.waitFor(() => expect(popoverText()).not.toBe(''));
+
+    mocks.fetchImageIndexAvailability.mockResolvedValue({ modelName: null, state: 'ready' });
+    await act(() => queryClient?.refetchQueries());
+    await vi.waitFor(() => expect(toggle?.getAttribute('aria-pressed')).toBe('false'));
+
+    expect(getToggle()).toBe(toggle);
+    expect(toggle?.hasAttribute('aria-disabled')).toBe(false);
+    expect(popoverText()).toBe('');
+    // Focus was in the note; the popover hands it back on the next frame.
+    await vi.waitFor(() => expect(document.activeElement).toBe(toggle));
+
+    await userEvent.keyboard('{Enter}');
+
+    expect(actions.setSemanticSearchMode).toHaveBeenCalledWith(true);
+  });
+
+  it.each([
+    { availability: { modelName: null, state: 'ready' } as const, searches: true },
+    { availability: MISSING, searches: false },
+  ])('searches by a dropped file only with the model ($availability.state)', async ({ availability, searches }) => {
+    await renderSearch({}, availability);
+    const transfer = new DataTransfer();
+
+    transfer.items.add(new File(['x'], 'ref.png', { type: 'image/png' }));
+    await act(() => getInput().dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer })));
+
+    expect(actions.setSemanticImageQuery.mock.calls.length > 0).toBe(searches);
   });
 });
 

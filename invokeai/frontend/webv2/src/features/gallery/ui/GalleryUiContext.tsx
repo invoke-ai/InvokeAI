@@ -119,6 +119,18 @@ export interface GalleryNotificationsPort {
   undoable?(title: string, notice: { message?: string; onUndo: () => void; supersedes?: string }): void;
 }
 
+/** How this session can get a model the gallery needs installed. */
+export type GalleryModelInstallStep =
+  | { kind: 'ask-admin' }
+  | { kind: 'manual' }
+  | { kind: 'installing' }
+  | { kind: 'install'; open: () => void };
+
+export interface GalleryModelInstallStepProps {
+  children: (step: GalleryModelInstallStep) => ReactNode;
+  modelName: string;
+}
+
 export interface GalleryWidgetRuntime {
   commands: {
     register(command: { handler: () => unknown; id: string; title: string }): () => void;
@@ -174,6 +186,8 @@ export interface GalleryUiAdapter {
   /** An arrow step must not move the layout, so only a tile click reveals Preview. */
   followProgressSession(sessionId: string, options: { revealPreview: boolean }): void;
   liveFollowEnabled: boolean;
+  /** Absent where the host has no Model Manager; the gallery then names the missing model alone. */
+  ModelInstallStep?: ComponentType<GalleryModelInstallStepProps>;
   widgets: {
     /** False when no region can host it. */
     openGallery(): boolean;

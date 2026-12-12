@@ -24,7 +24,7 @@ Takes your short prompt and expands it into a detailed, vivid description suitab
 
 InvokeAI ships with a **Default** system prompt and several tuned for particular model families, such as FLUX.2, Z-Image, Qwen Image, Krea-2, MOSS-Image and the FLUX.3 prompt upsampler. To add your own, click the gear button next to the System prompt selector (**Manage system prompts**) and choose **New**. A system prompt has a **Name**, the **Instructions** given to the language model, and an optional **Max output length** in tokens (300 by default).
 
-You can duplicate, edit and delete your own system prompts. Shared system prompts, including the built-in ones, are marked **Shared**. On a multi-user installation only administrators can edit them, and changes apply to every user.
+You can duplicate, edit and delete your own system prompts from the buttons on a prompt's row or its right-click menu. A deleted prompt leaves an **Undo** in its place for a few seconds. Shared system prompts, including the built-in ones, are marked **Shared**. On a multi-user installation only administrators can edit them, and changes apply to every user.
 
 **Compatible models:** Any HuggingFace model with a `ForCausalLM` architecture, plus Gemma-4 (`Gemma4ForConditionalGeneration`) and Qwen3.5 vision-language models (`Qwen3_5ForConditionalGeneration`), which can also read an image. The FLUX.3 prompt upsampler is one of these, as a folder or as ComfyUI's single file; see [Model Format Support](/users-guide/models/model-format-support/#text-llms). Recommended options:
 

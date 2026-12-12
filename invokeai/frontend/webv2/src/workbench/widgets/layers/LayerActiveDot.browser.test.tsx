@@ -9,6 +9,7 @@ import { THEMES } from '@theme/themes';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { userEvent } from 'vitest/browser';
 
 import { LayerActiveDot } from './LayerActiveDot';
 
@@ -36,7 +37,7 @@ const FILLS: readonly { id: string; active?: RowProps['active']; pointed?: boole
   { id: 'rest' },
   { id: 'hover', pointed: true },
   { id: 'selected', active: 'selected' },
-  { id: 'primary', active: 'emphasized' },
+  { id: 'primary', active: 'active' },
   { id: 'muted', active: 'muted' },
 ];
 
@@ -101,5 +102,15 @@ describe('LayerActiveDot', () => {
     const gated = (await renderDots(true, 'Left out of generation by a group'))('rest').ring;
     expect(gated.borderTopStyle).toBe('dashed');
     expect(offRing.style).toBe('solid');
+  });
+
+  it('keeps its hover fill inset like the icon buttons beside it', async () => {
+    await renderDots(false);
+    const button = host!.querySelector('button')!;
+    const fill = () => getComputedStyle(button).backgroundColor;
+    expect(fill()).toBe('rgba(0, 0, 0, 0)');
+    await userEvent.hover(button);
+    await expect.poll(fill).not.toBe('rgba(0, 0, 0, 0)');
+    expect(getComputedStyle(button).backgroundClip).toBe('padding-box');
   });
 });

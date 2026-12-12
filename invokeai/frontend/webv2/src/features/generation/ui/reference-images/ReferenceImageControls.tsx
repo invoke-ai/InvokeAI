@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 import { Box, chakra, createListCollection, HStack, SegmentGroup, Stack, Text } from '@chakra-ui/react';
 import { DEFAULT_KREA2_STYLE_STRENGTH, MAX_KREA2_STYLE_STRENGTH } from '@features/generation/core/settings';
 import { Field, FieldLabel, INSIDE_LABEL_INSET } from '@platform/ui/Field';
-import { FeatureHint } from '@platform/ui/hints';
+import { FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Select } from '@platform/ui/Select';
 import { Slider } from '@platform/ui/Slider';
@@ -87,27 +87,21 @@ export const ControlSurface = ({ children, ...props }: { children: ReactNode } &
     data-control-surface=""
     flex="1"
     minW="0"
-    rounded="control"
+    rounded="sm"
     {...props}
   >
     {children}
   </Box>
 );
 
-const FieldHeader = ({ children, hint, label }: { children?: ReactNode; hint?: FeatureHintId; label: string }) => {
-  const labelText = (
+const FieldHeader = ({ children, hint, label }: { children?: ReactNode; hint?: FeatureHintId; label: string }) => (
+  <HStack justify="space-between" minH="4">
     <Text color="fg.muted" fontSize="xs" fontWeight="medium">
-      {label}
+      {hint ? <FeatureHint hint={hint}>{label}</FeatureHint> : label}
     </Text>
-  );
-
-  return (
-    <HStack justify="space-between" minH="4">
-      {hint ? <FeatureHint hint={hint}>{labelText}</FeatureHint> : labelText}
-      {children}
-    </HStack>
-  );
-};
+    {children}
+  </HStack>
+);
 
 /** The adapter's weight, its one control on the row; `strengthOnly` adapters (Anima) take a non-negative strength. */
 export const IPAdapterWeightField = ({
@@ -296,13 +290,14 @@ const ActiveStepsField = ({
       pe="3"
       ps={INSIDE_LABEL_INSET}
       role="group"
-      rounded="control"
+      rounded="sm"
+      {...FEATURE_HINT_FIELD_PROPS}
     >
-      <FeatureHint hint="stepRange">
-        <chakra.span flexShrink={0}>
-          <FieldLabel>{t('widgets.generate.activeStepsShort')}</FieldLabel>
-        </chakra.span>
-      </FeatureHint>
+      <chakra.span flexShrink={0}>
+        <FieldLabel>
+          <FeatureHint hint="stepRange">{t('widgets.generate.activeStepsShort')}</FeatureHint>
+        </FieldLabel>
+      </chakra.span>
       <Slider
         aria-label={ariaLabel}
         disabled={disabled}
@@ -464,7 +459,7 @@ export const Krea2ReferenceModeControl = ({
   );
 
   return (
-    <Stack gap="1">
+    <Stack gap="1" {...FEATURE_HINT_FIELD_PROPS}>
       <FieldHeader hint="krea2ReferenceMode" label={t('widgets.generate.mode')} />
       <ControlSurface>
         <SegmentGroup.Root

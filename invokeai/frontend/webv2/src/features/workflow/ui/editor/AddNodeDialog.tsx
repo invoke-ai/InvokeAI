@@ -1,23 +1,25 @@
 import type { InvocationTemplate, InvocationTemplates } from '@features/workflow/contracts';
-import type { WorkflowEdge, WorkflowNode } from '@features/workflow/core/types';
+import type { FieldType, WorkflowEdge, WorkflowNode } from '@features/workflow/core/types';
 import type { AddNodeConnectionFilter } from '@features/workflow/ui/workflowUiStore';
 
-import { Badge, Box, HStack, Icon, Input, Portal, ScrollArea, Spinner, Stack, Text } from '@chakra-ui/react';
+import { Box, chakra, HStack, Icon, Portal, ScrollArea, Spinner, Stack, Text } from '@chakra-ui/react';
 import { ensureInvocationTemplatesLoaded, useInvocationTemplatesSelector } from '@features/workflow/react';
 import { useWorkflowPreferencesSelector, useWorkflowUi } from '@features/workflow/ui/WorkflowUiContext';
 import {
   getCompatibleInputTemplate,
   getCompatibleOutputTemplate,
+  getFieldTypeColor,
   getFieldTypeLabel,
   LOOP_LINKAGE_FIELD,
   resolveConnectorSource,
 } from '@features/workflow/utility';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
-import { Button, IconButton, Tooltip } from '@platform/ui';
+import { Button, CloseButton, IconButton, Tooltip } from '@platform/ui';
 import { Dialog } from '@platform/ui/Dialog';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
-import { ChevronDownIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, HammerIcon } from 'lucide-react';
+import { dropdownGroupLabel } from '@theme/recipes';
+import { ChevronDownIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, HammerIcon, SearchIcon } from 'lucide-react';
 import {
   startTransition,
   useCallback,
@@ -26,6 +28,7 @@ import {
   useState,
   type ChangeEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from 'react';
 import { useVirtualizer } from 'react-hook-tanstack-virtual';
@@ -37,12 +40,27 @@ import { useTranslation } from 'react-i18next';
  */
 
 const CATEGORY_ROW_HEIGHT_PX = 28;
+const GROUP_LABEL_HEIGHT_PX = 26;
 const NODE_ROW_HEIGHT_PX = 44;
+/** A category row's 8px inset, 16px chevron and 10px gap. */
+const NODE_INDENT_PX = 34;
 const RESULT_LIST_ID = 'add-node-dialog-results';
-const ROW_HOVER_PROPS = { bg: 'bg.hover' };
+const CONNECTION_TYPE_ID = 'add-node-dialog-connection-type';
+const CORE_NODE_PACK = 'invokeai';
+const PLACEHOLDER_PROPS = { color: 'fg.subtle' };
 const VIRTUALIZER_INITIAL_RECT = { height: 384, width: 0 };
 
+/** Names that title case would misspell. */
+const CATEGORY_LABELS: Record<string, string> = {
+  controlnet_preprocessors: 'ControlNet Preprocessors',
+  llm: 'LLM',
+};
+
+/** Clicking a row or toggle leaves the caret in the search, so typing and arrows carry on. */
+const keepSearchFocus = (event: MouseEvent) => event.preventDefault();
+
 const toCategoryLabel = (value: string): string =>
+  CATEGORY_LABELS[value] ??
   value
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (char) => char.toUpperCase())
@@ -149,11 +167,8 @@ const isForIterationOutputConnection = (
 };
 
 /** The field type a pending connection needs; null when it starts at a connector whose type is still unresolved. */
-const getConnectionFilterTypeLabel = (connectionFilter: AddNodeConnectionFilter): string | null => {
-  const type = connectionFilter.kind === 'source' ? connectionFilter.sourceType : connectionFilter.targetType;
-
-  return type ? getFieldTypeLabel(type) : null;
-};
+const getConnectionFilterType = (connectionFilter: AddNodeConnectionFilter): FieldType | null =>
+  (connectionFilter.kind === 'source' ? connectionFilter.sourceType : connectionFilter.targetType) ?? null;
 
 interface NodeRow {
   description: string;
@@ -200,12 +215,15 @@ const getResultRowId = (index: number): string => `${RESULT_LIST_ID}-${index}`;
 const NodeResultRow = ({
   id,
   isActive,
+  isIndented,
   level,
   onActive,
   row,
 }: {
   id: string;
   isActive: boolean;
+  /** Under a category row, the name lines up with the category's. */
+  isIndented: boolean;
   level: 1 | 2;
   onActive: () => void;
   row: NodeRow;
@@ -213,45 +231,52 @@ const NodeResultRow = ({
   const { t } = useTranslation();
 
   return (
-    <Box
+    <HStack
       id={id}
       as="button"
       aria-level={level}
       aria-selected={isActive}
       bg={isActive ? 'bg.hover' : undefined}
-      role="treeitem"
-      tabIndex={-1}
-      _hover={ROW_HOVER_PROPS}
-      ps={level === 1 ? '1.5' : '5'}
-      pe="1.5"
+      gap="3"
+      pe="2"
+      ps={isIndented ? `${NODE_INDENT_PX}px` : '2'}
       py="1.5"
-      rounded="md"
+      role="treeitem"
+      rounded="sm"
+      tabIndex={-1}
       textAlign="start"
       w="full"
       onClick={row.onAdd}
-      onMouseEnter={onActive}
+      onPointerMove={onActive}
     >
-      <HStack gap="2" justify="space-between" alignItems="start">
-        <Stack gap="0" minW="0">
-          <HStack gap="1.5" minW="0">
-            {row.isBeta ? (
-              <Tooltip content={t('widgets.workflow.addNodeDialog.betaNode')}>
-                <Icon as={HammerIcon} boxSize="3" color="fg.subtle" flexShrink={0} />
-              </Tooltip>
-            ) : null}
-            <MiddleTruncate fontSize="md" fontWeight="600" text={row.title} />
-          </HStack>
-          {row.description ? (
-            <Text color="fg.subtle" fontSize="xs" lineClamp={2} lineHeight="1.4">
-              {row.description}
-            </Text>
+      <Stack flex="1" gap="0" minW="0">
+        <HStack gap="1.5" minW="0">
+          <MiddleTruncate fontSize="md" fontWeight="500" text={row.title} />
+          {row.isBeta ? (
+            <Tooltip content={t('widgets.workflow.addNodeDialog.betaNode')}>
+              <Icon
+                as={HammerIcon}
+                aria-label={t('widgets.workflow.addNodeDialog.betaNode')}
+                boxSize="3"
+                color="fg.subtle"
+                flexShrink={0}
+                role="img"
+              />
+            </Tooltip>
           ) : null}
-        </Stack>
-        <Badge variant="outline" fontFamily="mono">
+        </HStack>
+        {row.description ? (
+          <Text color="fg.subtle" fontSize="xs" lineClamp={2} lineHeight="shorter">
+            {row.description}
+          </Text>
+        ) : null}
+      </Stack>
+      {row.nodePack === CORE_NODE_PACK ? null : (
+        <Text color="fg.subtle" flexShrink={0} fontSize="xs" maxW="35%" truncate>
           {row.nodePack}
-        </Badge>
-      </HStack>
-    </Box>
+        </Text>
+      )}
+    </HStack>
   );
 };
 
@@ -273,44 +298,60 @@ const CategoryHeaderRow = ({
   const toggle = useCallback(() => onToggle(group.label), [group.label, onToggle]);
 
   return (
-    <Box
+    <HStack
       id={id}
       as="button"
       aria-expanded={isExpanded}
       aria-level={1}
       aria-selected={isActive}
       bg={isActive ? 'bg.hover' : undefined}
+      gap="2.5"
+      h={`${CATEGORY_ROW_HEIGHT_PX}px`}
+      px="2"
       role="treeitem"
+      rounded="sm"
       tabIndex={-1}
-      _hover={ROW_HOVER_PROPS}
-      ps="1"
-      pe="2"
-      py="1"
       textAlign="start"
       w="full"
       onClick={toggle}
-      onMouseEnter={onActive}
-      rounded="md"
+      onPointerMove={onActive}
     >
-      <HStack gap="1.5">
-        <Icon
-          as={ChevronDownIcon}
-          boxSize="3"
-          color="fg.subtle"
-          flexShrink={0}
-          transform={isExpanded ? 'rotate(0deg)' : 'rotate(-90deg)'}
-          transition="transform var(--wb-motion-duration-fast) ease-out"
-        />
-        <Text flex="1" fontSize="md" fontWeight="700">
-          {group.label}
-        </Text>
-        <Badge size="lg" variant="surface" fontFamily="mono">
-          {group.rows.length}
-        </Badge>
-      </HStack>
-    </Box>
+      <Icon
+        as={ChevronDownIcon}
+        boxSize="4"
+        color="fg.subtle"
+        flexShrink={0}
+        p="0.5"
+        transform={isExpanded ? 'rotate(0deg)' : 'rotate(-90deg)'}
+        transition="transform var(--wb-motion-duration-fast) ease-out"
+      />
+      <Text flex="1" fontSize="md" fontWeight="600" truncate>
+        {group.label}
+      </Text>
+      <Text color="fg.subtle" fontSize="sm" fontVariantNumeric="tabular-nums">
+        {group.rows.length}
+      </Text>
+    </HStack>
   );
 };
+
+/** While searching, every group is open and its header is a plain label the arrow keys pass over. */
+const SearchGroupLabel = ({ id, label }: { id: string; label: string }) => (
+  <Text
+    css={dropdownGroupLabel}
+    id={id}
+    aria-expanded
+    aria-level={1}
+    aria-selected={false}
+    pb="1"
+    pt="2"
+    px="2"
+    role="treeitem"
+    truncate
+  >
+    {label}
+  </Text>
+);
 
 export const AddNodeDialog = ({
   connectionFilter,
@@ -419,7 +460,7 @@ const AddNodeDialogContent = ({
         description: t('widgets.workflow.addNodeDialog.connectorDescription'),
         isBeta: false,
         key: 'utility:connector',
-        nodePack: 'invokeai',
+        nodePack: CORE_NODE_PACK,
         onAdd: () => {
           onAddConnector();
           close();
@@ -433,7 +474,7 @@ const AddNodeDialogContent = ({
               description: t('widgets.workflow.addNodeDialog.notesDescription'),
               isBeta: false,
               key: 'utility:notes',
-              nodePack: 'invokeai',
+              nodePack: CORE_NODE_PACK,
               onAdd: () => {
                 onAddNote();
                 close();
@@ -444,7 +485,7 @@ const AddNodeDialogContent = ({
               description: t('widgets.workflow.addNodeDialog.currentImageDescription'),
               isBeta: false,
               key: 'utility:current_image',
-              nodePack: 'invokeai',
+              nodePack: CORE_NODE_PACK,
               onAdd: () => {
                 onAddCurrentImage();
                 close();
@@ -564,22 +605,20 @@ const AddNodeDialogContent = ({
 
     return rows;
   }, [expandedCategories, groupByCategory, groups, isSearching]);
-  // While searching, Enter adds the best match rather than toggling the category header above it.
-  const defaultActiveIndex = isSearching
-    ? Math.max(
-        0,
-        resultRows.findIndex((row) => row.kind === 'node')
-      )
-    : 0;
+  const navigableIndexes = useMemo(
+    () => resultRows.flatMap((row, index) => (isSearching && row.kind === 'category' ? [] : [index])),
+    [isSearching, resultRows]
+  );
   const effectiveActiveIndex =
-    resultRows.length === 0
-      ? null
-      : activeIndex === null
-        ? defaultActiveIndex
-        : Math.min(activeIndex, resultRows.length - 1);
+    activeIndex !== null && navigableIndexes.includes(activeIndex) ? activeIndex : (navigableIndexes[0] ?? null);
   const estimateVirtualRowSize = useCallback(
-    (index: number) => (resultRows[index]?.kind === 'category' ? CATEGORY_ROW_HEIGHT_PX : NODE_ROW_HEIGHT_PX),
-    [resultRows]
+    (index: number) =>
+      resultRows[index]?.kind !== 'category'
+        ? NODE_ROW_HEIGHT_PX
+        : isSearching
+          ? GROUP_LABEL_HEIGHT_PX
+          : CATEGORY_ROW_HEIGHT_PX,
+    [isSearching, resultRows]
   );
   const getVirtualItemKey = useCallback((index: number) => resultRows[index]?.id ?? index, [resultRows]);
   const getVirtualScrollElement = useCallback(() => scrollElement, [scrollElement]);
@@ -607,6 +646,7 @@ const AddNodeDialogContent = ({
   }, []);
 
   const toggleAllCategories = useCallback(() => {
+    setActiveIndex(null);
     startTransition(() => {
       setExpandedCategories((prev) => {
         const shouldCollapse = groups.length > 0 && groups.every((group) => prev.has(group.label));
@@ -618,23 +658,18 @@ const AddNodeDialogContent = ({
 
   const moveActiveIndex = useCallback(
     (direction: 1 | -1) => {
-      setActiveIndex((prev) => {
-        if (resultRows.length === 0) {
-          return null;
-        }
+      if (effectiveActiveIndex === null) {
+        return;
+      }
 
-        const nextIndex =
-          prev === null
-            ? direction > 0
-              ? Math.min(defaultActiveIndex + 1, resultRows.length - 1)
-              : resultRows.length - 1
-            : (prev + direction + resultRows.length) % resultRows.length;
+      const position = navigableIndexes.indexOf(effectiveActiveIndex) + direction;
+      const nextIndex = navigableIndexes.at(position % navigableIndexes.length) ?? effectiveActiveIndex;
 
-        virtualizer.scrollToIndex(nextIndex, { align: 'auto' });
-        return nextIndex;
-      });
+      setActiveIndex(nextIndex);
+      // The first result brings its group label into view with it.
+      virtualizer.scrollToIndex(nextIndex === navigableIndexes[0] ? 0 : nextIndex, { align: 'auto' });
     },
-    [defaultActiveIndex, resultRows.length, virtualizer]
+    [effectiveActiveIndex, navigableIndexes, virtualizer]
   );
 
   const activateResultRow = useCallback(
@@ -678,10 +713,19 @@ const AddNodeDialogContent = ({
     },
     [activateResultRow, effectiveActiveIndex, moveActiveIndex, resultRows]
   );
-  const onSearchChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setSearchTerm(event.currentTarget.value);
-    setActiveIndex(null);
-  }, []);
+  const search = useCallback(
+    (value: string) => {
+      setSearchTerm(value);
+      setActiveIndex(null);
+      scrollElement?.scrollTo({ top: 0 });
+    },
+    [scrollElement]
+  );
+  const onSearchChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => search(event.currentTarget.value),
+    [search]
+  );
+  const clearSearch = useCallback(() => search(''), [search]);
 
   // The failure stays on screen, with its Retry busy, until the retried load settles; a later reload started elsewhere
   // shows as plain loading.
@@ -715,14 +759,15 @@ const AddNodeDialogContent = ({
     });
   }, []);
 
-  const connectionTypeLabel = connectionFilter ? getConnectionFilterTypeLabel(connectionFilter) : null;
+  const connectionType = connectionFilter ? getConnectionFilterType(connectionFilter) : null;
+  const connectionTypeLabel = connectionType ? getFieldTypeLabel(connectionType) : null;
   // Status messages sit beside the result tree rather than inside it: a tree may only own tree items.
   let statusMessage: ReactNode = null;
   let body: ReactNode = null;
 
   if (status === 'error' || isRetrying) {
     statusMessage = (
-      <Stack alignItems="start" aria-busy={isRetrying || undefined} gap="2" px="1" py="4" role="alert">
+      <Stack alignItems="start" aria-busy={isRetrying || undefined} gap="2" px="2" py="4" role="alert">
         <Text color="fg.error" fontSize="md">
           {t('widgets.workflow.addNodeDialog.loadFailed')}
         </Text>
@@ -747,13 +792,13 @@ const AddNodeDialogContent = ({
     );
   } else if (status !== 'loaded') {
     statusMessage = (
-      <Text color="fg.subtle" fontSize="md" px="1" py="4">
+      <Text color="fg.subtle" fontSize="md" px="2" py="10" textAlign="center">
         {t('widgets.workflow.addNodeDialog.loading')}
       </Text>
     );
   } else if (totalCount === 0) {
     statusMessage = (
-      <Text color="fg.subtle" fontSize="md" px="1" py="4" textAlign="center">
+      <Text color="fg.subtle" fontSize="md" px="10" py="10" textAlign="center" textWrap="balance">
         {!connectionFilter
           ? t('widgets.workflow.addNodeDialog.noMatches')
           : connectionTypeLabel === null
@@ -768,6 +813,7 @@ const AddNodeDialogContent = ({
           <VirtualResultRow
             key={virtualRow.key}
             activeIndex={effectiveActiveIndex}
+            isSearching={isSearching}
             measureElement={virtualizer.measureElement}
             resultRows={resultRows}
             virtualIndex={virtualRow.index}
@@ -782,36 +828,68 @@ const AddNodeDialogContent = ({
 
   return (
     <Portal>
-      <Dialog.Backdrop />
-      <Dialog.Positioner>
-        <Dialog.Content h="min(512px, calc(100dvh - 4rem))">
-          <Dialog.Body display="flex" minH="0" p="3">
-            <Stack gap="2" flex="1" minH="0">
-              <HStack gap="2" flexShrink={0}>
-                <Input
+      <Dialog.Backdrop bg="blackAlpha.300" />
+      <Dialog.Positioner alignItems="flex-start" pt="15vh">
+        <Dialog.Content h="min(512px, calc(85dvh - 2rem))" maxW="none" my="0" w="min(640px, calc(100vw - 32px))">
+          <Dialog.Title srOnly>{t('widgets.workflow.addNode')}</Dialog.Title>
+          <Dialog.Body display="flex" minH="0" p="0">
+            <Stack gap="0" flex="1" minH="0" minW="0">
+              <HStack borderBottomWidth="1px" borderColor="border.subtle" flexShrink={0} gap="2.5" h="12" px="3">
+                <Icon as={SearchIcon} boxSize="4" color="fg.muted" flexShrink={0} />
+                {connectionType ? (
+                  <HStack
+                    bg="bg.emphasized"
+                    flexShrink={0}
+                    fontSize="md"
+                    fontWeight="500"
+                    gap="1.5"
+                    id={CONNECTION_TYPE_ID}
+                    maxW="45%"
+                    px="2"
+                    py="0.5"
+                    rounded="sm"
+                  >
+                    <Box bg={getFieldTypeColor(connectionType)} boxSize="2" flexShrink={0} rounded="full" />
+                    <Text truncate>{connectionTypeLabel}</Text>
+                  </HStack>
+                ) : null}
+                <chakra.input
                   ref={searchRef}
                   autoFocus
                   aria-activedescendant={
                     effectiveActiveIndex === null ? undefined : getResultRowId(effectiveActiveIndex)
                   }
                   aria-controls={RESULT_LIST_ID}
+                  aria-describedby={connectionType ? CONNECTION_TYPE_ID : undefined}
                   aria-expanded="true"
                   aria-label={t('widgets.workflow.addNodeDialog.search')}
+                  autoComplete="off"
+                  bg="transparent"
+                  color="fg"
                   flex="1"
+                  fontSize="lg"
+                  minW="0"
+                  outline="none"
                   placeholder={
-                    !connectionFilter
-                      ? t('widgets.workflow.addNodeDialog.searchPlaceholder')
-                      : connectionTypeLabel === null
-                        ? t('widgets.workflow.addNodeDialog.searchCompatiblePlaceholderAnyType')
-                        : t('widgets.workflow.addNodeDialog.searchCompatiblePlaceholder', { type: connectionTypeLabel })
+                    connectionFilter
+                      ? t('widgets.workflow.addNodeDialog.searchCompatiblePlaceholder')
+                      : t('widgets.workflow.addNodeDialog.searchPlaceholder')
                   }
                   role="combobox"
-                  size="lg"
                   value={searchTerm}
+                  _placeholder={PLACEHOLDER_PROPS}
                   onChange={onSearchChange}
                   onKeyDown={onSearchKeyDown}
                 />
-                {groupByCategory ? (
+                {/* Outdented to sit as far from the side as from the top and bottom. */}
+                {searchTerm ? (
+                  <CloseButton
+                    aria-label={t('common.clearSearch')}
+                    me="-0.5"
+                    onClick={clearSearch}
+                    onMouseDown={keepSearchFocus}
+                  />
+                ) : groupByCategory && groups.length > 0 ? (
                   <Tooltip
                     content={
                       isAllExpanded
@@ -825,24 +903,26 @@ const AddNodeDialogContent = ({
                           ? t('widgets.workflow.addNodeDialog.collapseAllCategories')
                           : t('widgets.workflow.addNodeDialog.expandAllCategories')
                       }
-                      size="lg"
+                      me="-0.5"
                       variant="ghost"
                       onClick={toggleAllCategories}
+                      onMouseDown={keepSearchFocus}
                     >
-                      <Icon as={isAllExpanded ? ChevronsUpDownIcon : ChevronsDownUpIcon} />
+                      <Icon as={isAllExpanded ? ChevronsDownUpIcon : ChevronsUpDownIcon} boxSize="3.5" />
                     </IconButton>
                   </Tooltip>
                 ) : null}
               </HStack>
               <ScrollArea.Root flex="1" minH="0" variant="hover" w="full">
                 <ScrollArea.Viewport ref={setScrollElement} h="full" w="full">
-                  <ScrollArea.Content w="full">
+                  <ScrollArea.Content p="1" w="full">
                     {statusMessage}
                     <Box
                       id={RESULT_LIST_ID}
                       aria-label={t('widgets.workflow.addNodeDialog.results')}
                       role="tree"
                       w="full"
+                      onMouseDown={keepSearchFocus}
                     >
                       {body}
                     </Box>
@@ -862,6 +942,7 @@ const AddNodeDialogContent = ({
 
 const VirtualResultRow = ({
   activeIndex,
+  isSearching,
   measureElement,
   resultRows,
   virtualIndex,
@@ -870,6 +951,7 @@ const VirtualResultRow = ({
   onToggleCategory,
 }: {
   activeIndex: number | null;
+  isSearching: boolean;
   measureElement: (node: Element | null) => void;
   resultRows: ResultRow[];
   virtualIndex: number;
@@ -897,7 +979,9 @@ const VirtualResultRow = ({
       transform={`translateY(${virtualStart}px)`}
       w="full"
     >
-      {row.kind === 'category' ? (
+      {row.kind === 'category' && isSearching ? (
+        <SearchGroupLabel id={id} label={row.group.label} />
+      ) : row.kind === 'category' ? (
         <CategoryHeaderRow
           id={id}
           group={row.group}
@@ -907,7 +991,14 @@ const VirtualResultRow = ({
           onToggle={onToggleCategory}
         />
       ) : (
-        <NodeResultRow id={id} isActive={isActive} level={row.level} onActive={onActive} row={row.row} />
+        <NodeResultRow
+          id={id}
+          isActive={isActive}
+          isIndented={row.level === 2 && !isSearching}
+          level={row.level}
+          onActive={onActive}
+          row={row.row}
+        />
       )}
     </Box>
   );

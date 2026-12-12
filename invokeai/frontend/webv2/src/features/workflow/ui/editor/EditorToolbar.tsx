@@ -1,10 +1,20 @@
-import { Box, Icon, Popover, Portal, Slider, Stack, Text } from '@chakra-ui/react';
+import { Box, Icon, Popover, Portal } from '@chakra-ui/react';
 import {
   useWorkflowNotifications,
   useWorkflowPreferencesSelector,
   useWorkflowProjectSelector,
+  useWorkflowUi,
 } from '@features/workflow/ui/WorkflowUiContext';
-import { IconButton, PopoverContent, Toolbar, ToolbarButton, ToolbarSeparator, Tooltip } from '@platform/ui';
+import {
+  IconButton,
+  PopoverContent,
+  Toolbar,
+  ToolbarButton,
+  ToolbarSeparator,
+  ToolbarTooltip,
+  Tooltip,
+} from '@platform/ui';
+import { ScrubberField } from '@platform/ui/ScrubberField';
 import { useReactFlow } from '@xyflow/react';
 import {
   BlendIcon,
@@ -31,15 +41,41 @@ import { exportWorkflowPng, useWorkflowPngExportState } from './workflowPngExpor
  */
 export type EditorTool = 'pan' | 'box-select' | 'lasso' | 'eraser';
 
-const TOOLS: { icon: typeof HandIcon; id: EditorTool; labelKey: string }[] = [
-  { icon: HandIcon, id: 'pan', labelKey: 'widgets.workflow.toolbar.pan' },
-  { icon: BoxSelectIcon, id: 'box-select', labelKey: 'widgets.workflow.toolbar.boxSelect' },
-  { icon: LassoIcon, id: 'lasso', labelKey: 'widgets.workflow.toolbar.lasso' },
-  { icon: EraserIcon, id: 'eraser', labelKey: 'widgets.workflow.toolbar.eraser' },
+const TOOLS: { helpKey: string; hotkeyId: string; icon: typeof HandIcon; id: EditorTool; labelKey: string }[] = [
+  {
+    helpKey: 'widgets.workflow.toolbar.panHelp',
+    hotkeyId: 'workflows.panTool',
+    icon: HandIcon,
+    id: 'pan',
+    labelKey: 'widgets.workflow.toolbar.pan',
+  },
+  {
+    helpKey: 'widgets.workflow.toolbar.boxSelectHelp',
+    hotkeyId: 'workflows.boxSelectTool',
+    icon: BoxSelectIcon,
+    id: 'box-select',
+    labelKey: 'widgets.workflow.toolbar.boxSelect',
+  },
+  {
+    helpKey: 'widgets.workflow.toolbar.lassoHelp',
+    hotkeyId: 'workflows.lassoTool',
+    icon: LassoIcon,
+    id: 'lasso',
+    labelKey: 'widgets.workflow.toolbar.lasso',
+  },
+  {
+    helpKey: 'widgets.workflow.toolbar.eraserHelp',
+    hotkeyId: 'workflows.eraserTool',
+    icon: EraserIcon,
+    id: 'eraser',
+    labelKey: 'widgets.workflow.toolbar.eraser',
+  },
 ];
 
 const POPOVER_POSITIONING = { placement: 'right' } as const;
 const TOOLTIP_POSITIONING = { placement: 'right-start' } as const;
+
+const formatPercent = (value: number): string => `${value}%`;
 
 /**
  * Clears the center region's floating chrome, whose inset already includes the gap below the islands. In the left and
@@ -78,7 +114,6 @@ export const EditorToolbar = ({
   const { isExporting: isExportingWorkflow } = useWorkflowPngExportState();
   const fitViewDuration = reduceMotion ? 0 : 300;
   const opacityIds = useMemo(() => ({ trigger: opacityTriggerId }), [opacityTriggerId]);
-  const opacityValue = useMemo(() => [Math.round(nodeOpacity * 100)], [nodeOpacity]);
   const onZoomInClick = useCallback(() => void zoomIn(), [zoomIn]);
   const onZoomOutClick = useCallback(() => void zoomOut(), [zoomOut]);
   const onFitViewClick = useCallback(
@@ -101,17 +136,16 @@ export const EditorToolbar = ({
     fitViewRef.current?.focus();
     onUpdateNodes?.();
   }, [onUpdateNodes]);
-  const onSliderValueChange = useCallback(
-    (event: { value: number[] }) => onNodeOpacityChange((event.value[0] ?? 100) / 100),
-    [onNodeOpacityChange]
-  );
+  const onOpacityChange = useCallback((percent: number) => onNodeOpacityChange(percent / 100), [onNodeOpacityChange]);
 
   return (
     <Box data-workflow-export-control="true" left="2" position="absolute" top={EDITOR_TOOLBAR_TOP} zIndex="5">
       <Toolbar>
-        {TOOLS.map(({ icon, id, labelKey }) => (
+        {TOOLS.map(({ helpKey, hotkeyId, icon, id, labelKey }) => (
           <EditorToolButton
             key={id}
+            help={t(helpKey)}
+            hotkeyId={hotkeyId}
             icon={icon}
             id={id}
             isActive={tool === id}
@@ -171,7 +205,7 @@ export const EditorToolbar = ({
               <IconButton
                 aria-label={t('widgets.workflow.toolbar.nodeOpacity')}
                 aria-pressed={nodeOpacity < 1}
-                variant={nodeOpacity < 1 ? 'solid' : 'ghost'}
+                variant={nodeOpacity < 1 ? 'subtle' : 'ghost'}
               >
                 <Icon as={BlendIcon} boxSize="3.5" />
               </IconButton>
@@ -180,20 +214,17 @@ export const EditorToolbar = ({
           <Portal>
             <Popover.Positioner>
               <PopoverContent w="12rem">
-                <Popover.Body p="3">
-                  <Stack gap="1.5">
-                    <Text color="fg.muted" fontSize="xs" fontWeight="600">
-                      {t('widgets.workflow.toolbar.nodeOpacityValue', { value: opacityValue[0] })}
-                    </Text>
-                    <Slider.Root max={100} min={20} step={5} value={opacityValue} onValueChange={onSliderValueChange}>
-                      <Slider.Control>
-                        <Slider.Track>
-                          <Slider.Range />
-                        </Slider.Track>
-                        <Slider.Thumbs />
-                      </Slider.Control>
-                    </Slider.Root>
-                  </Stack>
+                <Popover.Body p="1">
+                  <ScrubberField
+                    defaultValue={100}
+                    formatValue={formatPercent}
+                    label={t('widgets.workflow.toolbar.nodeOpacity')}
+                    max={100}
+                    min={20}
+                    step={5}
+                    value={Math.round(nodeOpacity * 100)}
+                    onChange={onOpacityChange}
+                  />
                 </Popover.Body>
               </PopoverContent>
             </Popover.Positioner>
@@ -204,20 +235,34 @@ export const EditorToolbar = ({
   );
 };
 
+/** A tool button whose tooltip names the tool and the key that selects it over a help line, as on the Canvas. */
 const EditorToolButton = ({
+  help,
+  hotkeyId,
   icon,
   id,
   isActive,
   label,
   onToolChange,
 }: {
+  help: string;
+  hotkeyId: string;
   icon: typeof HandIcon;
   id: EditorTool;
   isActive: boolean;
   label: string;
   onToolChange: (tool: EditorTool) => void;
 }) => {
+  const { CommandShortcut } = useWorkflowUi();
   const onClick = useCallback(() => onToolChange(id), [id, onToolChange]);
+  const tooltip = useMemo(
+    () => (
+      <ToolbarTooltip description={help} label={label}>
+        <CommandShortcut commandId={hotkeyId} />
+      </ToolbarTooltip>
+    ),
+    [CommandShortcut, help, hotkeyId, label]
+  );
 
-  return <ToolbarButton icon={icon} isActive={isActive} label={label} onClick={onClick} />;
+  return <ToolbarButton icon={icon} isActive={isActive} label={label} tooltip={tooltip} onClick={onClick} />;
 };

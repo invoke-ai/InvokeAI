@@ -20,9 +20,10 @@ import { useGalleryUploadInput } from '@features/gallery/ui/useGalleryUploadInpu
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { isKeyboardContextMenu } from '@platform/react/contextMenuPoint';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { Button, CloseButton, IconButton } from '@platform/ui/Button';
+import { Button, CloseButton, INSET_BUTTON_PROPS, IconButton } from '@platform/ui/Button';
 import { LoadError } from '@platform/ui/LoadError';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
+import { PopoverFooter } from '@platform/ui/Popover';
 import { segmentTabsPanelId, segmentTabsTabId } from '@platform/ui/SegmentTabs';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, ExternalLinkIcon, ImageIcon, UploadIcon } from 'lucide-react';
@@ -455,7 +456,7 @@ export const GalleryPickerView = ({
     () => (
       <HStack flexShrink={0} gap="0">
         {scope.searchTerm ? (
-          <CloseButton aria-label={t('common.clearSearch')} size="sm" onClick={handleClearSearch} />
+          <CloseButton {...INSET_BUTTON_PROPS} aria-label={t('common.clearSearch')} onClick={handleClearSearch} />
         ) : null}
         {scope.pane === 'items' ? <GallerySearchHelp /> : null}
       </HStack>
@@ -522,7 +523,8 @@ export const GalleryPickerView = ({
   return (
     <Stack borderRadius="inherit" flex="1" gap="0" minH="0" overflow="hidden">
       <input {...uploadInputProps} />
-      <HStack gap="1" minW="0" pt="2" px="2">
+      {/* The view tabs' strip adds 2px above its tabs. */}
+      <HStack gap="1" minW="0" pt="1.5" px="2">
         <Button
           _expanded={BOARD_BUTTON_EXPANDED_PROPS}
           aria-controls={scope.pane === 'boards' ? boardsId : undefined}
@@ -564,8 +566,7 @@ export const GalleryPickerView = ({
           </IconButton>
         </Tooltip>
       </HStack>
-      {/* The same space below as above: the grid's own padding scrolls away, which would leave tiles under the field. */}
-      <Box pb="1.5" pt="1.5" px="2">
+      <Box borderBottomWidth="1px" borderColor="border.subtle" pb="1.5" pt="1" px="2">
         <GallerySearchField
           ref={attachSearchInput}
           ariaLabel={searchLabel}
@@ -662,8 +663,7 @@ export const GalleryPickerView = ({
             borderColor="border.subtle"
             borderTopWidth="1px"
             message={t(pickerNotice.message)}
-            pe="1"
-            ps="2"
+            px="2"
             py="1"
             read={data.listing}
             retryLabel={t(pickerNotice.retryLabel)}
@@ -671,8 +671,17 @@ export const GalleryPickerView = ({
           />
         ) : null}
       </Stack>
-      <HStack borderColor="border.subtle" borderTopWidth="1px" gap="2" justify="space-between" pe="1" ps="2" py="1">
-        <Text color="fg.subtle" fontSize="xs" fontVariantNumeric="tabular-nums" minW="0" role="status" truncate>
+      <PopoverFooter>
+        <Text
+          color="fg.subtle"
+          flex="1"
+          fontSize="xs"
+          fontVariantNumeric="tabular-nums"
+          minW="0"
+          ps="2"
+          role="status"
+          truncate
+        >
           {status}
         </Text>
         {isMultiple ? (
@@ -685,7 +694,7 @@ export const GalleryPickerView = ({
             <Icon as={ExternalLinkIcon} boxSize="3" />
           </Button>
         ) : null}
-      </HStack>
+      </PopoverFooter>
       <GalleryAnnouncer message={pickerNotice ? t(pickerNotice.message) : ''} />
     </Stack>
   );

@@ -28,7 +28,8 @@ export const RecentProjectsRow = ({
     <Flex direction="column" gap="3">
       <Flex align="center" justify="space-between">
         <Text fontWeight="700">{t('launchpad.home.recentProjects')}</Text>
-        <Button asChild variant="ghost">
+        {/* Outdented by its own padding, so the label ends on the cards' edge. */}
+        <Button asChild me="-3" variant="ghost">
           <Link to="/projects">
             {t('launchpad.home.viewAllProjects')}
             <ArrowRightIcon />

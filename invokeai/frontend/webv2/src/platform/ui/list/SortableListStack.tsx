@@ -13,7 +13,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useMountEffect } from '@platform/react/useMountEffect';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { GripVerticalIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -175,6 +175,7 @@ const ROW_CSS = {
 } as const;
 
 const HANDLE_CSS = {
+  ...INSET_BUTTON_PROPS.css,
   color: 'fg.subtle',
   cursor: 'grab',
   flexShrink: 0,
@@ -229,7 +230,7 @@ export const SortableListItem = ({
                 aria-label={handleLabel}
                 css={isDragging ? DRAGGING_HANDLE_CSS : HANDLE_CSS}
                 disabled={isDisabled}
-                size="sm"
+                size={INSET_BUTTON_PROPS.size}
                 variant="ghost"
               >
                 <Icon as={GripVerticalIcon} boxSize="3.5" />

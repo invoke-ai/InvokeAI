@@ -30,6 +30,7 @@ import {
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { shallowEqual } from '@platform/state/selectors';
+import { Button } from '@platform/ui/Button';
 import {
   Background,
   BackgroundVariant,
@@ -52,6 +53,7 @@ import {
   type OnConnectEnd,
   type Viewport,
 } from '@xyflow/react';
+import { PlusIcon } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -64,6 +66,7 @@ import {
   startTransition,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -120,6 +123,93 @@ import { WORKFLOW_HOTKEYS } from './workflowHotkeys';
 import { registerWorkflowPngExportHost } from './workflowPngExport';
 import { WorkflowSelectionRequestRuntime } from './WorkflowSelectionRequestRuntime';
 import { getWorkflowViewport, getWorkflowViewportKey, setWorkflowViewport } from './workflowViewportStore';
+
+const FIELD_SELECTOR =
+  'input, textarea, select, [contenteditable="true"], [role="combobox"], [role="spinbutton"], [role="textbox"]';
+const CONTROL_SELECTOR = [
+  'button',
+  'a[href]',
+  'summary',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="gridcell"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="option"]',
+  '[role="radio"]',
+  '[role="slider"]',
+  '[role="switch"]',
+  '[role="tab"]',
+  '[role="treeitem"]',
+].join(', ');
+
+/** Holding Space while over or inside the editor turns any left drag into a pan, as on the Canvas. */
+const useSpacePan = (
+  editorRef: RefObject<HTMLElement | null>,
+  pointerRef: RefObject<{ isOverEditor: boolean }>
+): boolean => {
+  const [isHeldState, setIsHeldState] = useState(false);
+
+  useMountEffect(() => {
+    let isHeld = false;
+    // Only focus in the editor, or nowhere with the pointer over it, can claim Space: dialogs, menus and other widgets
+    // keep it. Fields and inputs always keep it; a control only when reached by keyboard. A tool button just clicked
+    // yields it, as on the Canvas, so picking a tool and then holding Space pans instead of pressing it again. Read at
+    // focus time: Chromium turns on `:focus-visible` for the focused element at the keydown itself.
+    let pointerFocused: Element | null = null;
+    const onFocusIn = (event: FocusEvent) => {
+      pointerFocused = event.target instanceof Element && !event.target.matches(':focus-visible') ? event.target : null;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        event.code !== 'Space' ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        target?.closest(FIELD_SELECTOR) ||
+        (target?.closest(CONTROL_SELECTOR) && target !== pointerFocused)
+      ) {
+        return;
+      }
+      const isUnfocused = target === null || target === document.body || target === document.documentElement;
+      if (isUnfocused ? !pointerRef.current.isOverEditor : !editorRef.current?.contains(target)) {
+        return;
+      }
+      // Holding Space would otherwise scroll the page or press the focused button.
+      event.preventDefault();
+      isHeld = true;
+      setIsHeldState(true);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space' && isHeld) {
+        event.preventDefault();
+        isHeld = false;
+        setIsHeldState(false);
+      }
+    };
+    const onBlur = () => {
+      isHeld = false;
+      setIsHeldState(false);
+    };
+
+    window.addEventListener('focusin', onFocusIn);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+
+    return () => {
+      window.removeEventListener('focusin', onFocusIn);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  });
+
+  return isHeldState;
+};
 
 const nodeTypes: NodeTypes = {
   connector: ConnectorFlowNode,
@@ -286,6 +376,24 @@ export const WorkflowEditorPreparingState = ({ edgeCount, nodeCount }: { edgeCou
           {t('widgets.workflow.loadingGraph', { edgeCount, nodeCount })}
         </Text>
       </Stack>
+    </Flex>
+  );
+};
+
+const openAddNode = () => setAddNodeOpen(true);
+
+/** Only its button takes the pointer, so an empty canvas still pans, pastes and opens its menu. */
+const EmptyGraphPrompt = () => {
+  const { t } = useTranslation();
+  const { CommandShortcut } = useWorkflowUi();
+
+  return (
+    <Flex align="center" inset="0" justify="center" pointerEvents="none" position="absolute">
+      <Button data-empty-graph-prompt="" pointerEvents="auto" variant="outline" onClick={openAddNode}>
+        <PlusIcon />
+        {t('widgets.workflow.addNode')}
+        <CommandShortcut commandId="workflows.addNode" />
+      </Button>
     </Flex>
   );
 };
@@ -466,6 +574,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     client: null,
     isOverEditor: false,
   });
+  const isSpacePanning = useSpacePan(editorRef, pointerRef);
 
   const selectNodes = useCallback(
     (nodeIds: string[]) => {
@@ -497,7 +606,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   );
 
   const { lassoHandlers, lassoOverlay } = useLasso({
-    enabled: tool === 'lasso',
+    enabled: tool === 'lasso' && !isSpacePanning,
     flowInstance,
     onSelect: selectNodes,
   });
@@ -528,7 +637,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     [editGraph, projectGraph.edges, projectGraph.nodes]
   );
   const { eraserHandlers, eraserOverlay } = useEraser({
-    enabled: tool === 'eraser',
+    enabled: tool === 'eraser' && !isSpacePanning,
     flowInstance,
     onErase: eraseElements,
   });
@@ -820,6 +929,22 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     switch (commandId) {
       case 'workflows.addNode': {
         setAddNodeOpen(true);
+        return;
+      }
+      case 'workflows.panTool': {
+        setTool('pan');
+        return;
+      }
+      case 'workflows.boxSelectTool': {
+        setTool('box-select');
+        return;
+      }
+      case 'workflows.lassoTool': {
+        setTool('lasso');
+        return;
+      }
+      case 'workflows.eraserTool': {
+        setTool('eraser');
         return;
       }
       case 'workflows.copySelection': {
@@ -1275,14 +1400,23 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       },
       // The edge layer is its own stacking context, so sinking it keeps every edge, even elevated ones, under nodes.
       ...(workflowEdgesBehindNodes ? { '& .react-flow__edges': { zIndex: -1 } } : {}),
-      ...(tool === 'eraser'
-        ? { '& .react-flow__edge, & .react-flow__node, & .react-flow__pane': { cursor: 'crosshair' } }
-        : {}),
-      ...(tool === 'lasso' ? { '& .react-flow__pane': { cursor: 'crosshair' } } : {}),
+      // Pass a Space-held drag through to the pane, which pans it. Important: XYFlow sets nodes' pointer events inline,
+      // and handles opt back in by themselves.
+      ...(isSpacePanning
+        ? {
+            '& .react-flow__edge, & .react-flow__node, & .react-flow__node *, & .react-flow__nodesselection-rect': {
+              pointerEvents: 'none !important',
+            },
+          }
+        : tool === 'eraser'
+          ? { '& .react-flow__edge, & .react-flow__node, & .react-flow__pane': { cursor: 'crosshair' } }
+          : tool === 'lasso'
+            ? { '& .react-flow__pane': { cursor: 'crosshair' } }
+            : {}),
     }),
-    [nodeOpacity, tool, workflowEdgesBehindNodes]
+    [isSpacePanning, nodeOpacity, tool, workflowEdgesBehindNodes]
   );
-  const panOnDrag = useMemo(() => (tool === 'pan' ? true : [1, 2]), [tool]);
+  const panOnDrag = useMemo(() => (tool === 'pan' || isSpacePanning ? true : [1, 2]), [isSpacePanning, tool]);
   const proOptions = useMemo(() => ({ hideAttribution: true }), []);
   const flowStyle = useMemo(() => ({ background: 'transparent' }), []);
   const onContextMenuAddConnector = useCallback(
@@ -1445,10 +1579,11 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         nodes={renderedFlowNodes}
         nodeTypes={nodeTypes}
         onlyRenderVisibleElements={isLargeGraph}
+        panActivationKeyCode={null}
         panOnDrag={panOnDrag}
         proOptions={proOptions}
         selectionMode={SelectionMode.Partial}
-        selectionOnDrag={tool === 'box-select'}
+        selectionOnDrag={tool === 'box-select' && !isSpacePanning}
         snapGrid={SNAP_GRID}
         snapToGrid={workflowSnapToGrid || isSnapHeld}
         style={flowStyle}
@@ -1518,6 +1653,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           workflowId={workflowId}
         />
       ) : null}
+      {projectGraph.nodes.length === 0 ? <EmptyGraphPrompt /> : null}
       {lassoOverlay}
       {eraserOverlay}
       <NodeContextMenu

@@ -57,9 +57,7 @@ export const NodePackList = ({
     <ListItem
       {...rowProps}
       isMenuOpen={contextMenuTarget?.pack.name === pack.name}
-      leading={
-        <Icon as={BlocksIcon} boxSize="4" color={rowProps.isActive ? 'accent.contrast' : 'fg.subtle'} flexShrink={0} />
-      }
+      leading={<Icon as={BlocksIcon} boxSize="4" color="fg.subtle" flexShrink={0} />}
       title={pack.name}
       trailing={
         isProblemPack(pack) ? (
@@ -70,11 +68,7 @@ export const NodePackList = ({
             </Badge>
           </Tooltip>
         ) : (
-          <Badge
-            colorPalette={rowProps.isActive ? undefined : 'gray'}
-            fontSize="xs"
-            variant={rowProps.isActive ? 'solid' : 'surface'}
-          >
+          <Badge colorPalette="gray" fontSize="xs" variant="surface">
             {pack.nodeCount}
           </Badge>
         )
@@ -85,8 +79,8 @@ export const NodePackList = ({
   );
 
   return (
-    <Stack flex="1" gap="2" minH="0" pt="3">
-      <Flex gap="1.5" px="3">
+    <Stack flex="1" gap="2" minH="0" pt="2">
+      <Flex gap="1.5" px="2">
         <ManagerSearchField
           label={t('nodes.searchPacks')}
           placeholder={t('nodes.searchPacksPlaceholder')}
@@ -105,7 +99,7 @@ export const NodePackList = ({
               icon={<Icon as={PackageOpenIcon} />}
               title={t('nodes.noPacks')}
             >
-              <Button size="lg" onClick={() => openNodesManagerTab('add')}>
+              <Button onClick={() => openNodesManagerTab('add')}>
                 {t('nodes.addNodes')}
                 <Icon as={ArrowRightIcon} />
               </Button>
@@ -116,7 +110,7 @@ export const NodePackList = ({
               icon={<Icon as={SearchIcon} />}
               title={t('nodes.noPacksMatch')}
             >
-              <Button size="lg" variant="outline" onClick={() => openNodesManagerTab('add')}>
+              <Button variant="outline" onClick={() => openNodesManagerTab('add')}>
                 {t('nodes.addNodes')}
                 <Icon as={ArrowRightIcon} />
               </Button>
@@ -130,7 +124,7 @@ export const NodePackList = ({
             icon={<Icon as={TriangleAlertIcon} />}
             title={t('nodes.couldNotLoadPacks')}
           >
-            <Button size="lg" variant="outline" onClick={() => void refreshCustomNodePacks()}>
+            <Button variant="outline" onClick={() => void refreshCustomNodePacks()}>
               {t('common.retry')}
             </Button>
           </EmptyState>

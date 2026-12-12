@@ -10,7 +10,7 @@ import { getBatchCount, isBatchCountFixed } from './useInvocationState';
 
 /** Invoke's corners overlap this field; a zero-width edge, not a transparent one, so state colors cannot repaint it. */
 const RUN_UNDER_INVOKE_CSS = {
-  '& input': { borderInlineEndWidth: '0', width: 'calc(100% + {radii.control})' },
+  '& input': { borderInlineEndWidth: '0', width: 'calc(100% + {radii.sm})' },
 } as const;
 
 export const IterationsField = () => {
@@ -63,7 +63,7 @@ export const IterationsField = () => {
         opacity={isFixed ? 0.55 : undefined}
         readOnly={isFixed}
         min={MIN_BATCH_COUNT}
-        rounded="control"
+        rounded="sm"
         size="lg"
         value={String(batchCount)}
         w="14"

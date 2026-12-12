@@ -116,7 +116,7 @@ export const QueueItemRow = memo(
         data-queue-recall-item={canExpand ? item.id : undefined}
         overflow="hidden"
         role="listitem"
-        rounded="md"
+        rounded="sm"
       >
         <ListItem
           actions={
@@ -154,7 +154,12 @@ export const QueueItemRow = memo(
           }
           isExpanded={canExpand ? expanded : undefined}
           isMenuOpen={menu.anchor !== null}
-          leading={<QueueItemThumbnail boxSize="8" imageName={resultImageName} liveImage={liveImage} />}
+          leading={
+            // Tops the row's 6px up to the 8px the thumbnail has at its side.
+            <Box flexShrink={0} my="0.5">
+              <QueueItemThumbnail boxSize="8" imageName={resultImageName} liveImage={liveImage} />
+            </Box>
+          }
           role="presentation"
           title={itemLabel || t('widgets.queue.itemTitle', { id: item.id })}
           trailing={

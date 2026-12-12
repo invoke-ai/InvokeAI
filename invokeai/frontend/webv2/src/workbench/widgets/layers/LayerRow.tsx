@@ -3,19 +3,10 @@ import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent } from 'react
 
 import { Badge, Box, chakra, HStack, Icon, Input, Text } from '@chakra-ui/react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import { IconButton, Tooltip } from '@platform/ui';
+import { INSET_BUTTON_PROPS, IconButton, Tooltip, SMALL_BUTTON_RADIUS } from '@platform/ui';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { isGroupNode, isNodeHidden, isOverlayStack } from '@workbench/canvas-engine/api';
-import {
-  ChevronRightIcon,
-  EyeIcon,
-  EyeOffIcon,
-  FolderIcon,
-  FolderOpenIcon,
-  ImageIcon,
-  LockIcon,
-  LockOpenIcon,
-} from 'lucide-react';
+import { ChevronRightIcon, EyeIcon, EyeOffIcon, FolderIcon, FolderOpenIcon, ImageIcon, LockIcon } from 'lucide-react';
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -186,6 +177,10 @@ const LayerRowComponent = ({
   );
   const handleContextMenu = useCallback(
     (event: MouseEvent<HTMLElement>) => {
+      // The rename field keeps the browser's own menu, for paste and spelling.
+      if (event.target === nameInput.current) {
+        return;
+      }
       event.preventDefault();
       if (!selected) {
         commands.select(row.id, { additive: false, range: false });
@@ -278,7 +273,7 @@ const LayerRowComponent = ({
   const tone = primary
     ? childSelected
       ? 'muted'
-      : 'emphasized'
+      : 'active'
     : selected
       ? 'selected'
       : ancestorOfPrimary
@@ -341,7 +336,7 @@ const LayerRowComponent = ({
             display="flex"
             flexShrink={0}
             justifyContent="center"
-            rounded="sm"
+            rounded="xs"
           >
             <Icon as={ImageIcon} boxSize="4" />
           </Box>
@@ -380,7 +375,7 @@ const LayerRowComponent = ({
               display="flex"
               h="3"
               justifyContent="center"
-              rounded="xs"
+              rounded={SMALL_BUTTON_RADIUS}
               tabIndex={-1}
               type="button"
               w="4"
@@ -434,9 +429,28 @@ const LayerRowComponent = ({
         {layer?.type === 'control' ? (
           <ControlLayerStatusIcon contributing={vm.contributionEnabled} engine={engine} layer={layer} />
         ) : null}
-        {/* Trailing cluster on the stack header's rhythm: the eye sits left of the lock as an overlay header's eye sits
-            left of its New button, so eyes and locks each form one column at every depth. */}
+        {/* [lock badge][dot][eye]: the eye ends the row, so dot and eye form one column at every depth. */}
         <HStack flexShrink="0" gap={LAYER_PANEL_CONTROL_GAP} onClick={stopPropagation} onMouseDown={keepRowFocus}>
+          {vm.effectiveLocked ? (
+            <Tooltip
+              content={
+                lockedByAncestor ? t('widgets.layers.actions.groupLocked') : t('widgets.layers.actions.toggleLock')
+              }
+            >
+              <IconButton
+                {...INSET_BUTTON_PROPS}
+                aria-label={t('widgets.layers.actions.toggleLock')}
+                color={node.isLocked ? 'fg' : 'fg.muted'}
+                disabled={editingLocked || lockedByAncestor}
+                tabIndex={-1}
+                variant="ghost"
+                onClick={handleToggleLock}
+                onPointerDown={stopPropagation}
+              >
+                <LockIcon />
+              </IconButton>
+            </Tooltip>
+          ) : null}
           {overlay ? (
             // Overlays keep two axes: the dot says whether the layer takes part in generation (off, it is neither drawn
             // nor generated) and the eye only whether it is drawn, so a mask can be out of view yet still used.
@@ -463,13 +477,13 @@ const LayerRowComponent = ({
                 }
               >
                 <IconButton
+                  {...INSET_BUTTON_PROPS}
                   aria-label={t('widgets.layers.actions.showOnCanvas')}
                   aria-pressed={!vm.documentHidden}
                   // Out of generation the layer is not drawn either; the eye keeps its own state, dimmed, for when the
                   // dot comes back on.
                   color={vm.contributionEnabled && !vm.documentHidden ? 'fg.muted' : 'fg.subtle'}
                   disabled={editingLocked || hiddenByAncestor}
-                  size="sm"
                   tabIndex={-1}
                   variant="ghost"
                   onClick={handleToggleHidden}
@@ -493,11 +507,11 @@ const LayerRowComponent = ({
                 }
               >
                 <IconButton
+                  {...INSET_BUTTON_PROPS}
                   aria-label={t('widgets.layers.actions.toggleActive')}
                   aria-pressed={node.isEnabled}
                   color={vm.contributionEnabled ? 'fg.muted' : 'fg.subtle'}
                   disabled={editingLocked}
-                  size="sm"
                   tabIndex={-1}
                   variant="ghost"
                   onClick={handleToggleVisible}
@@ -508,24 +522,6 @@ const LayerRowComponent = ({
               </Tooltip>
             </>
           )}
-          <Tooltip
-            content={
-              lockedByAncestor ? t('widgets.layers.actions.groupLocked') : t('widgets.layers.actions.toggleLock')
-            }
-          >
-            <IconButton
-              aria-label={t('widgets.layers.actions.toggleLock')}
-              color={node.isLocked ? 'fg' : 'fg.muted'}
-              disabled={editingLocked || lockedByAncestor}
-              size="sm"
-              tabIndex={-1}
-              variant="ghost"
-              onClick={handleToggleLock}
-              onPointerDown={stopPropagation}
-            >
-              {vm.effectiveLocked ? <LockIcon /> : <LockOpenIcon />}
-            </IconButton>
-          </Tooltip>
         </HStack>
       </LayerRowSurface>
     </Box>
@@ -589,7 +585,7 @@ const GroupPreview = ({
         display="flex"
         flexShrink={0}
         justifyContent="center"
-        rounded="sm"
+        rounded="xs"
       >
         <Icon as={expanded ? FolderOpenIcon : FolderIcon} boxSize="4" />
       </Box>
@@ -599,7 +595,7 @@ const GroupPreview = ({
     <Box boxSize={THUMBNAIL_SIZE} flexShrink={0} position="relative">
       {leaves
         .map((leaf, index) => (
-          <Box key={leaf.id} overflow="hidden" position="absolute" rounded="sm" style={cardStyles[index]}>
+          <Box key={leaf.id} overflow="hidden" position="absolute" rounded="xs" style={cardStyles[index]}>
             <LayerThumbnail engine={engine} layer={leaf} />
           </Box>
         ))

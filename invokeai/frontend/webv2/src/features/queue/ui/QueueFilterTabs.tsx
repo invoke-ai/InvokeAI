@@ -42,7 +42,6 @@ export const QueueFilterTabs = ({
                 as="span"
                 color={filter.id === 'failed' && count > 0 ? 'fg.error' : 'currentColor'}
                 fontVariantNumeric="tabular-nums"
-                opacity={filter.id === 'failed' && count > 0 ? 1 : 0.8}
               >
                 {formatCount(count)}
               </Text>

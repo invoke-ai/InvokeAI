@@ -8,9 +8,7 @@ import {
   patchWorkbenchPreferences,
   useWorkbenchPreferenceSelector,
 } from '@workbench/settings/store';
-import { useNotify } from '@workbench/useNotify';
 import { useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 const writePresets = (aspectRatioPresets: StoredAspectRatioPreset[]): void => {
   void patchWorkbenchPreferences({ aspectRatioPresets });
@@ -26,49 +24,20 @@ const writePresets = (aspectRatioPresets: StoredAspectRatioPreset[]): void => {
  * id; what remains unlisted here is a ratio this build rejects, which a newer build may list.
  */
 export const useAspectRatioPresets = (): AspectRatioPresetsPort => {
-  const { t } = useTranslation();
-  const notify = useNotify();
   const stored = useWorkbenchPreferenceSelector((preferences) => preferences.aspectRatioPresets);
 
   return useMemo<AspectRatioPresetsPort>(() => {
     const read = () => getWorkbenchPreferences().aspectRatioPresets;
-    const restore = (preset: StoredAspectRatioPreset, index: number) => {
-      const current = read();
-
-      if (current.some((candidate) => candidate.id === preset.id)) {
-        return;
-      }
-
-      if (current.length >= MAX_ASPECT_RATIO_PRESETS) {
-        notify.error(
-          t('widgets.generate.aspectRatioRestoreFailed', { name: preset.label.trim() }),
-          t('widgets.generate.aspectRatioListFullNotice')
-        );
-        return;
-      }
-
-      const next = [...current];
-
-      next.splice(Math.min(index, next.length), 0, preset);
-      writePresets(next);
-    };
 
     return {
       isFull: stored.length >= MAX_ASPECT_RATIO_PRESETS,
       presets: normalizeAspectRatioPresets(stored),
       remove: (presetId) => {
         const current = read();
-        const index = current.findIndex((candidate) => candidate.id === presetId);
-        const preset = current[index];
 
-        if (!preset) {
-          return;
+        if (current.some((candidate) => candidate.id === presetId)) {
+          writePresets(current.filter((candidate) => candidate.id !== presetId));
         }
-
-        writePresets(current.filter((candidate) => candidate.id !== presetId));
-        notify.undoable(t('widgets.generate.aspectRatioPresetDeleted', { name: preset.label.trim() }), {
-          onUndo: () => restore(preset, index),
-        });
       },
       save: (draft) => {
         const current = read();
@@ -93,5 +62,5 @@ export const useAspectRatioPresets = (): AspectRatioPresetsPort => {
         writePresets(current.map((preset) => (preset.id === presetId ? { ...preset, ...draft } : preset)));
       },
     };
-  }, [notify, stored, t]);
+  }, [stored]);
 };

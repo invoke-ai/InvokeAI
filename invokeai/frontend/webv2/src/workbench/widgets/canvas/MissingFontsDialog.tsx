@@ -209,7 +209,7 @@ const RecoveryRow = ({ group, engine }: { group: FontGroup; engine: CanvasEngine
       ? [selected, ...(catalog.data?.items ?? [])]
       : (catalog.data?.items ?? []);
   return (
-    <Stack borderWidth="1px" borderRadius="md" p="3" gap="2">
+    <Stack borderWidth="1px" borderRadius="sm" p="3" gap="2">
       <Text fontSize="lg" fontWeight="medium">
         {group.fontRef.label}
       </Text>

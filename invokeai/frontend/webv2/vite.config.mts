@@ -144,6 +144,7 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/workbench/widget-frame/compactWidgetCapacity.tsx',
   '/platform/react/isEventFromOwnDom.ts',
   '/features/gallery/ui/GalleryItemSearch.tsx',
+  '/features/gallery/ui/GallerySemanticSearchToggle.tsx',
   '/workbench/image-actions/GalleryBoardDestinationGroups.tsx',
   '/workbench/widgets/layers/layerTypeIcon.ts',
   '/platform/ui/ScrollableMenuContent.tsx',
@@ -495,6 +496,10 @@ const getLegacyChunkName = (id: string): string | null => {
       '/platform/search/dateTokens.ts',
       '/platform/performance/semanticReady.ts',
       '/platform/core/seed.ts',
+      // Import-free and on every route; ungrouped, each is its own boot request of 2 KB or less.
+      '/platform/browser/randomUuid.ts',
+      '/platform/browser/sha256.ts',
+      '/workbench/canvasSchemaVersion.ts',
     ])
   ) {
     return 'shared';

@@ -5,7 +5,7 @@ import type { ListRowProps } from '@platform/ui/list/List';
 import type { ListRow } from '@platform/ui/list/listRows';
 import type { ChangeEvent } from 'react';
 
-import { Box, Field as ChakraField, HStack, Input, Separator, Stack, Text } from '@chakra-ui/react';
+import { Box, Field as ChakraField, HStack, Input, Stack, Text } from '@chakra-ui/react';
 import {
   getWildcardNameError,
   getWildcardValuesError,
@@ -13,7 +13,7 @@ import {
 } from '@features/generation/core/dynamicPrompts';
 import { filterWildcards, groupWildcardsByPrefix } from '@features/generation/core/wildcardCatalog';
 import { useGenerationUi } from '@features/generation/ui/GenerationUiContext';
-import { PANEL_HEADER_CONTROL_HEIGHT, PromptPanelHeader } from '@features/generation/ui/promptFields/PromptPanelHeader';
+import { PromptPanelHeader } from '@features/generation/ui/promptFields/PromptPanelHeader';
 import { PromptTextarea } from '@features/generation/ui/promptFields/PromptTextarea';
 import { WildcardTransferActions } from '@features/generation/ui/promptFields/WildcardTransferActions';
 import { WildcardDeleteError } from '@features/generation/ui/useWildcards';
@@ -22,11 +22,12 @@ import { Button, IconButton } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Field } from '@platform/ui/Field';
 import { getListContentHeight, List } from '@platform/ui/list/List';
-import { ListItem } from '@platform/ui/list/ListItem';
+import { ListItem, ListItemUndo, type PendingDeleteController, usePendingDeletes } from '@platform/ui/list/ListItem';
 import { ListSelectionBar } from '@platform/ui/list/ListSelectionBar';
 import { LoadError } from '@platform/ui/LoadError';
+import { PopoverFooter, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { CheckIcon, PencilIcon, PlusIcon, TrashIcon, XIcon } from 'lucide-react';
+import { CheckIcon, PlusIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { memo, useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -70,10 +71,13 @@ interface WildcardDraft {
 
 export const WildcardsPanel = ({
   catalog,
+  deleteController,
   onInsert,
   showSyntaxHighlighting,
 }: {
   catalog: WildcardCatalog;
+  /** Owned by the popover, so a delete keeps its Undo window while this panel is closed or on another tab. */
+  deleteController: PendingDeleteController<WildcardRecord>;
   showSyntaxHighlighting: boolean;
   /** Splices `__name__` into the prompt at the caret. */
   onInsert: (reference: string) => void;
@@ -83,7 +87,6 @@ export const WildcardsPanel = ({
   const nameFieldId = useId();
   const [draft, setDraft] = useState<WildcardDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<WildcardRecord | null>(null);
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(NO_SELECTION);
   const [searchTerm, setSearchTerm] = useState('');
@@ -97,18 +100,37 @@ export const WildcardsPanel = ({
     () => getListContentHeight(toRows(groupWildcardsByPrefix(catalog.wildcards)), LIST_DENSITY),
     [catalog.wildcards]
   );
-  // Ids the catalog no longer returns (deleted here, elsewhere, or by another tab) drop out of the selection.
+  const commitDelete = useCallback((wildcard: WildcardRecord) => catalog.remove(wildcard.id), [catalog]);
+  const reportDeleteError = useCallback(
+    (caught: unknown) =>
+      notifications.reportError({
+        area: 'delete-wildcard',
+        message: getApiErrorMessage(caught, t('widgets.generate.dynamicPrompts.couldNotDeleteWildcard')),
+        namespace: 'generation',
+      }),
+    [notifications, t]
+  );
+  const deletes = usePendingDeletes(deleteController, { commit: commitDelete, onError: reportDeleteError });
+  // Ids the catalog no longer returns (deleted here, elsewhere, or by another tab), or that wait out a single delete's
+  // Undo, drop out of the selection, so a bulk delete never races them.
   const selection = useMemo(() => {
-    const liveIds = new Set(catalog.wildcards.map((wildcard) => wildcard.id));
+    const liveIds = new Set(
+      catalog.wildcards.filter((wildcard) => !deletes.status(wildcard.id)).map((wildcard) => wildcard.id)
+    );
 
     return [...selectedIds].every((id) => liveIds.has(id))
       ? selectedIds
       : new Set([...selectedIds].filter((id) => liveIds.has(id)));
-  }, [catalog.wildcards, selectedIds]);
+  }, [catalog.wildcards, deletes, selectedIds]);
   const hasSelection = selection.size > 0;
+  // Rows waiting out an Undo cannot be selected.
+  const selectableFiltered = useMemo(
+    () => filtered.filter((wildcard) => !deletes.status(wildcard.id)),
+    [deletes, filtered]
+  );
   const hasUnselectedFiltered = useMemo(
-    () => filtered.some((wildcard) => !selection.has(wildcard.id)),
-    [filtered, selection]
+    () => selectableFiltered.some((wildcard) => !selection.has(wildcard.id)),
+    [selectableFiltered, selection]
   );
   const nameError = draft
     ? getWildcardNameError(draft.name, new Set(catalog.wildcards.filter((w) => w.id !== draft.id).map((w) => w.name)))
@@ -158,7 +180,6 @@ export const WildcardsPanel = ({
     []
   );
 
-  const closeDeleteDialog = useCallback(() => setPendingDelete(null), []);
   const closeBulkDeleteDialog = useCallback(() => setIsBulkDeleteOpen(false), []);
 
   const toggleSelected = useCallback((id: string) => {
@@ -181,8 +202,8 @@ export const WildcardsPanel = ({
     }
 
     // Union: selections made under an earlier search survive, so the delete confirm counts every selected wildcard.
-    setSelectedIds(new Set([...selection, ...filtered.map((wildcard) => wildcard.id)]));
-  }, [filtered, hasSelection, hasUnselectedFiltered, selection]);
+    setSelectedIds(new Set([...selection, ...selectableFiltered.map((wildcard) => wildcard.id)]));
+  }, [hasSelection, hasUnselectedFiltered, selectableFiltered, selection]);
 
   /**
    * Where focus goes once the selection's own controls are gone: select all, or, with no rows left to select, the
@@ -198,8 +219,11 @@ export const WildcardsPanel = ({
     setSelectedIds(NO_SELECTION);
     // The Clear selection button leaves with the selection; keep focus in the panel. With nothing listed, select all
     // turns disabled once the selection is gone, so the search field takes focus instead.
-    (filtered.length === 0 ? (searchInputRef.current ?? newWildcardRef.current) : getSelectionFocusTarget())?.focus();
-  }, [filtered.length, getSelectionFocusTarget]);
+    (selectableFiltered.length === 0
+      ? (searchInputRef.current ?? newWildcardRef.current)
+      : getSelectionFocusTarget()
+    )?.focus();
+  }, [getSelectionFocusTarget, selectableFiltered.length]);
 
   /** Keeps what was not deleted selected, so a retry acts on exactly that. */
   const confirmBulkDelete = useCallback(async () => {
@@ -227,35 +251,19 @@ export const WildcardsPanel = ({
     }
   }, [catalog, notifications, selection, t]);
 
-  /** Notify on failure because the confirmation dialog closes. */
-  const confirmDelete = useCallback(async () => {
-    if (!pendingDelete) {
-      return;
-    }
-
-    try {
-      await catalog.remove(pendingDelete.id);
-    } catch (caught) {
-      notifications.reportError({
-        area: 'delete-wildcard',
-        message: getApiErrorMessage(caught, t('widgets.generate.dynamicPrompts.couldNotDeleteWildcard')),
-        namespace: 'generation',
-      });
-    }
-  }, [catalog, notifications, pendingDelete, t]);
-
   // Read failed with nothing to show: the list says so, and controls that act on it go.
   const isUnreadable = catalog.isError && catalog.wildcards.length === 0;
 
   if (draft) {
     return (
-      <Stack gap="2.5">
+      <Stack gap="2.5" pb="3" px="3">
         <PromptPanelHeader
           label={
             draft.id === null
               ? t('widgets.generate.dynamicPrompts.newWildcard')
               : t('widgets.generate.dynamicPrompts.editWildcard')
           }
+          onBack={cancel}
         />
         {/* Empty initial names disable save without premature validation errors. */}
         <Field
@@ -308,31 +316,29 @@ export const WildcardsPanel = ({
   }
 
   return (
-    <Stack gap="2.5">
-      <PromptPanelHeader label={t('widgets.generate.dynamicPrompts.wildcards')}>
-        <Button ref={newWildcardRef} h={PANEL_HEADER_CONTROL_HEIGHT} size="sm" variant="ghost" onClick={startCreate}>
-          <PlusIcon />
-          {t('widgets.generate.dynamicPrompts.newWildcard')}
-        </Button>
-      </PromptPanelHeader>
-
-      {/* A failed refresh keeps the wildcards read before; only a failure with nothing to show fills the list. */}
-      {catalog.isError && catalog.wildcards.length > 0 ? (
-        <LoadError
-          detail={catalog.errorDetail}
-          isRetrying={catalog.isRetrying}
-          layout="inline"
-          message={t('widgets.generate.dynamicPrompts.couldNotRefreshWildcards')}
-          onRetry={catalog.retry}
-        />
-      ) : null}
-
-      {/* Search, bar, rows and transfer actions read as one block, spaced at the row rhythm rather than the panel's. */}
-      <Stack gap="1.5">
+    <Stack gap="0">
+      <PopoverListHeader>
+        <PopoverListTitle label={t('widgets.generate.dynamicPrompts.wildcards')}>
+          <Button ref={newWildcardRef} size="sm" variant="ghost" onClick={startCreate}>
+            <PlusIcon />
+            {t('widgets.generate.dynamicPrompts.newWildcard')}
+          </Button>
+        </PopoverListTitle>
         {catalog.wildcards.length > 0 ? (
-          <>
+          <PopoverListSearch>
+            {/* A failed refresh keeps the wildcards read before; only a failure with nothing to show fills the list. */}
+            {catalog.isError ? (
+              <LoadError
+                detail={catalog.errorDetail}
+                isRetrying={catalog.isRetrying}
+                layout="inline"
+                message={t('widgets.generate.dynamicPrompts.couldNotRefreshWildcards')}
+                onRetry={catalog.retry}
+              />
+            ) : null}
+
             {/* Its own field: the panel opens from the prompt's label, whose Field would otherwise lend this input its id,
-              description and invalid state. */}
+                description and invalid state. */}
             <ChakraField.Root>
               <Input
                 ref={searchInputRef}
@@ -342,114 +348,111 @@ export const WildcardsPanel = ({
                 onChange={handleSearchChange}
               />
             </ChakraField.Root>
-          </>
+          </PopoverListSearch>
         ) : null}
+      </PopoverListHeader>
 
-        {/* The last row's slot already ends in a row gap, so 1.5 here puts the footer divider 2 off the last row, as the
-          templates panel's footer sits off its list. */}
-        <Stack gap="1.5">
-          {/* The bar heads the list it selects in: it sits off the first row by the rows' own gap. */}
-          <Stack gap="0.5">
-            {/* Nothing to select while the list could not be read. */}
-            {isUnreadable ? null : (
-              <Box ref={selectionBarRef}>
-                <ListSelectionBar
-                  // No visible matches means indeterminate, not all selected; clicking clears the hidden selection.
-                  checked={
-                    hasSelection ? (hasUnselectedFiltered || filtered.length === 0 ? 'indeterminate' : true) : false
-                  }
-                  inset="none"
-                  isDisabled={filtered.length === 0 && !hasSelection}
-                  label={t('widgets.generate.dynamicPrompts.selectAllWildcards')}
-                  summary={
-                    hasSelection
-                      ? t('widgets.generate.dynamicPrompts.selectedWildcardCount', { count: selection.size })
-                      : undefined
-                  }
-                  onCheckedChange={handleToggleSelectAll}
-                >
-                  {hasSelection ? (
-                    <>
-                      <Button colorPalette="red" size="sm" variant="ghost" onClick={() => setIsBulkDeleteOpen(true)}>
-                        <TrashIcon />
-                        {t('common.delete')}
-                      </Button>
-                      <Tooltip content={t('widgets.generate.dynamicPrompts.clearWildcardSelection')}>
-                        <IconButton
-                          aria-label={t('widgets.generate.dynamicPrompts.clearWildcardSelection')}
-                          size="sm"
-                          variant="ghost"
-                          onClick={clearSelection}
-                        >
-                          <XIcon />
-                        </IconButton>
-                      </Tooltip>
-                    </>
-                  ) : null}
-                </ListSelectionBar>
-              </Box>
-            )}
+      {/* Nothing to select while the list could not be read. */}
+      {isUnreadable ? null : (
+        <Box ref={selectionBarRef}>
+          <ListSelectionBar
+            // No visible matches means indeterminate, not all selected; clicking clears the hidden selection.
+            checked={
+              hasSelection ? (hasUnselectedFiltered || selectableFiltered.length === 0 ? 'indeterminate' : true) : false
+            }
+            isDisabled={selectableFiltered.length === 0 && !hasSelection}
+            label={t('widgets.generate.dynamicPrompts.selectAllWildcards')}
+            summary={
+              hasSelection
+                ? t('widgets.generate.dynamicPrompts.selectedWildcardCount', { count: selection.size })
+                : undefined
+            }
+            onCheckedChange={handleToggleSelectAll}
+          >
+            {hasSelection ? (
+              <>
+                <Button colorPalette="red" size="sm" variant="ghost" onClick={() => setIsBulkDeleteOpen(true)}>
+                  <Trash2Icon />
+                  {t('common.delete')}
+                </Button>
+                <Tooltip content={t('widgets.generate.dynamicPrompts.clearWildcardSelection')}>
+                  <IconButton
+                    aria-label={t('widgets.generate.dynamicPrompts.clearWildcardSelection')}
+                    size="sm"
+                    variant="ghost"
+                    onClick={clearSelection}
+                  >
+                    <XIcon />
+                  </IconButton>
+                </Tooltip>
+              </>
+            ) : null}
+          </ListSelectionBar>
+        </Box>
+      )}
 
-            {/* Fits its rows up to the cap; empty, loading and error states take their own height. */}
-            <Box h={listHeightPx > 0 ? `min(${LIST_MAX_HEIGHT}, ${listHeightPx}px)` : undefined}>
-              <List
-                density={LIST_DENSITY}
-                inset="none"
-                emptyState={
-                  catalog.isError && catalog.wildcards.length === 0 ? (
-                    <LoadError
-                      detail={catalog.errorDetail}
-                      isRetrying={catalog.isRetrying}
-                      layout="state"
-                      message={t('widgets.generate.dynamicPrompts.couldNotLoadWildcards')}
-                      onRetry={catalog.retry}
-                    />
-                  ) : (
-                    <Text color="fg.subtle" fontSize="xs">
-                      {catalog.isLoading
-                        ? t('widgets.generate.dynamicPrompts.loadingWildcards')
-                        : catalog.wildcards.length === 0
-                          ? t('widgets.generate.dynamicPrompts.noWildcardsYet')
-                          : t('widgets.generate.dynamicPrompts.noMatchingWildcards')}
-                    </Text>
-                  )
-                }
-                label={t('widgets.generate.dynamicPrompts.wildcards')}
-                renderItem={(wildcard: WildcardRecord, rowProps: ListRowProps) => (
-                  // Show full wildcard paths because rows display exact insertion syntax.
-                  <WildcardRow
-                    {...rowProps}
-                    isSelected={selection.has(wildcard.id)}
-                    wildcard={wildcard}
-                    onDelete={setPendingDelete}
-                    onEdit={startEdit}
-                    onInsert={onInsert}
-                    onToggleSelected={toggleSelected}
-                  />
-                )}
-                rows={rows}
+      {/* Fits its rows up to the cap; empty, loading and error states take their own height. */}
+      <Box h={listHeightPx > 0 ? `min(${LIST_MAX_HEIGHT}, ${listHeightPx}px)` : undefined} mb="0.5" mt="1">
+        <List
+          density={LIST_DENSITY}
+          emptyState={
+            catalog.isError && catalog.wildcards.length === 0 ? (
+              <LoadError
+                detail={catalog.errorDetail}
+                isRetrying={catalog.isRetrying}
+                layout="state"
+                message={t('widgets.generate.dynamicPrompts.couldNotLoadWildcards')}
+                onRetry={catalog.retry}
               />
-            </Box>
-          </Stack>
+            ) : (
+              <Text color="fg.subtle" fontSize="xs">
+                {catalog.isLoading
+                  ? t('widgets.generate.dynamicPrompts.loadingWildcards')
+                  : catalog.wildcards.length === 0
+                    ? t('widgets.generate.dynamicPrompts.noWildcardsYet')
+                    : t('widgets.generate.dynamicPrompts.noMatchingWildcards')}
+              </Text>
+            )
+          }
+          label={t('widgets.generate.dynamicPrompts.wildcards')}
+          renderItem={(wildcard: WildcardRecord, rowProps: ListRowProps) => {
+            const deleteStatus = deletes.status(wildcard.id);
 
-          {isUnreadable ? null : (
-            <Stack gap="2">
-              <Separator />
-              <WildcardTransferActions catalog={catalog} />
-            </Stack>
-          )}
-        </Stack>
-      </Stack>
+            return deleteStatus ? (
+              <ListItemUndo
+                deletes={deletes}
+                density={rowProps.density}
+                itemKey={rowProps.itemKey}
+                positionInSet={rowProps.positionInSet}
+                reservesCheck
+                setSize={rowProps.setSize}
+                tabIndex={rowProps.tabIndex}
+                title={`__${wildcard.name}__`}
+              />
+            ) : (
+              // Show full wildcard paths because rows display exact insertion syntax.
+              <WildcardRow
+                {...rowProps}
+                isSelected={selection.has(wildcard.id)}
+                wildcard={wildcard}
+                onDelete={deletes.remove}
+                onEdit={startEdit}
+                onInsert={onInsert}
+                onToggleSelected={toggleSelected}
+              />
+            );
+          }}
+          rows={rows}
+        />
+      </Box>
 
-      {/* Confirm irreversible deletion of handwritten values. */}
-      <ConfirmDialog
-        body={t('widgets.generate.dynamicPrompts.deleteWildcardBody', { name: pendingDelete?.name ?? '' })}
-        confirmLabel={t('common.delete')}
-        isOpen={pendingDelete !== null}
-        title={t('widgets.generate.dynamicPrompts.deleteWildcardTitle')}
-        onClose={closeDeleteDialog}
-        onConfirm={confirmDelete}
-      />
+      {isUnreadable ? null : (
+        <PopoverFooter>
+          <WildcardTransferActions catalog={catalog} />
+        </PopoverFooter>
+      )}
+
+      {/* A single delete waits out its Undo row; deleting a whole selection at once asks first. */}
       <ConfirmDialog
         body={t('widgets.generate.dynamicPrompts.bulkDeleteWildcardsBody', { count: selection.size })}
         confirmLabel={t('widgets.generate.dynamicPrompts.bulkDeleteWildcardsConfirm', { count: selection.size })}
@@ -466,7 +469,7 @@ export const WildcardsPanel = ({
 interface WildcardRowProps extends ListRowProps {
   wildcard: WildcardRecord;
   isSelected: boolean;
-  onDelete: (wildcard: WildcardRecord) => void;
+  onDelete: (wildcard: WildcardRecord, row: HTMLElement | null) => void;
   onEdit: (wildcard: WildcardRecord) => void;
   onInsert: (reference: string) => void;
   onToggleSelected: (id: string) => void;
@@ -488,26 +491,6 @@ const WildcardRow = memo(function WildcardRow({
   return (
     <ListItem
       {...rowProps}
-      actions={
-        <>
-          <Tooltip content={t('common.edit')}>
-            <IconButton aria-label={t('common.edit')} size="sm" variant="ghost" onClick={() => onEdit(wildcard)}>
-              <PencilIcon />
-            </IconButton>
-          </Tooltip>
-          <Tooltip content={t('common.delete')}>
-            <IconButton
-              aria-label={t('common.delete')}
-              colorPalette="red"
-              size="sm"
-              variant="ghost"
-              onClick={() => onDelete(wildcard)}
-            >
-              <TrashIcon />
-            </IconButton>
-          </Tooltip>
-        </>
-      }
       description={
         wildcard.values.length > 0
           ? wildcard.values.join(', ')
@@ -516,6 +499,8 @@ const WildcardRow = memo(function WildcardRow({
       isChecked={isSelected}
       title={reference}
       onCheckedChange={() => onToggleSelected(wildcard.id)}
+      onDelete={(row) => onDelete(wildcard, row)}
+      onEdit={() => onEdit(wildcard)}
       pressLabel={`${t('widgets.generate.dynamicPrompts.insertWildcard')}: ${reference}`}
       onPress={() => onInsert(reference)}
     />

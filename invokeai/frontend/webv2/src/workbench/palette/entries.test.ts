@@ -56,7 +56,7 @@ const settingsEntryDeps = {
   languageOptions: [{ label: 'English', value: 'en' as const }],
   openSettingsSection: vi.fn(),
   patchPreferences: vi.fn(),
-  themes: [{ id: 'classic' as const, label: 'Classic' }],
+  themes: [{ id: 'studio' as const, label: 'Studio' }],
 };
 
 const makeEntry = (overrides: Partial<PaletteEntry> & Pick<PaletteEntry, 'id' | 'title' | 'group'>): PaletteEntry => ({
@@ -190,7 +190,7 @@ describe('buildSettingsEntries', () => {
     const theme = entries.find((entry) => entry.id === 'setting.themeId');
     const workflowSection = entries.find((entry) => entry.id === 'settings.section.workflow');
 
-    expect(theme?.subtitle).toBe('Classic');
+    expect(theme?.subtitle).toBe('Studio');
 
     theme?.run();
     expect(openSettingsSection).toHaveBeenCalledWith({ entryId: 'themeId', sectionId: 'appearance' });

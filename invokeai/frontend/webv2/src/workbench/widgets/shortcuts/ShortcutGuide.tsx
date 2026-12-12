@@ -3,8 +3,9 @@ import type { ShortcutHint, ShortcutHintSnapshot } from '@workbench/hotkeys/hint
 import type { ResolvedShortcutHint } from '@workbench/hotkeys/shortcutHints';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 
-import { Box, Flex, Icon, Popover, Stack, Text, usePopoverContext, VisuallyHidden } from '@chakra-ui/react';
+import { Box, Flex, Icon, Stack, Text, usePopoverContext, VisuallyHidden } from '@chakra-ui/react';
 import { Button } from '@platform/ui';
+import { PopoverTitle } from '@platform/ui/Popover';
 import { chipLabelStyles } from '@theme/recipes';
 import { useCurrentWorkbenchFocusTarget } from '@workbench/focusRegions';
 import { firstPartyHotkeyCatalog } from '@workbench/hotkeys/catalog';
@@ -52,12 +53,7 @@ const SURFACE_HINTS: Record<string, ShortcutHintSnapshot> = {
     titleKey: 'widgets.labels.workflow',
     hints: [
       { commandId: 'workflows.addNode', labelKey: 'workbench.shortcuts.actions.addNode' },
-      // The editor pans on a middle or right drag; a left drag selects.
-      {
-        labelKey: 'workbench.shortcuts.actions.pan',
-        parts: [],
-        pointerKey: 'workbench.shortcuts.pointer.middleOrRightDrag',
-      },
+      { labelKey: 'workbench.shortcuts.actions.pan', parts: ['space'], pointerKey: 'workbench.shortcuts.pointer.drag' },
       { commandId: 'workflows.selectAll', labelKey: 'workbench.shortcuts.actions.selectNodes' },
     ],
   },
@@ -221,9 +217,7 @@ export const ShortcutGuideContent = ({
   if (presentation !== 'compact') {
     return (
       <Box data-shortcut-guide data-workbench-focus-preserve p="3" onKeyDown={stopKeyPropagation}>
-        <Popover.Title fontSize="md" fontWeight="semibold">
-          {title}
-        </Popover.Title>
+        <PopoverTitle>{title}</PopoverTitle>
         <Stack
           as="ul"
           gap="3"

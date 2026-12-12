@@ -1,8 +1,9 @@
 import type { ViewerAutoSwitchMode } from '@workbench/settings/contracts';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 
-import { Box, HStack } from '@chakra-ui/react';
+import { HStack } from '@chakra-ui/react';
 import { galleryImageItemToGalleryImage, isGalleryImageItem } from '@features/gallery/contracts';
+import { HeaderActionDivider } from '@platform/ui/PanelHeader';
 import { AutoSwitchMenu } from '@workbench/widgets/shared/AutoSwitchMenu';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
@@ -14,8 +15,6 @@ import { PreviewDetailsPanel } from './PreviewDetailsPanel';
 import { usePreviewHeaderContext, usePreviewStageContext, type PreviewZoomControls } from './previewHeaderStore';
 import { getPreviewMetadataOpen } from './previewSettings';
 import { PreviewZoomMenu } from './PreviewZoomMenu';
-
-const Divider = () => <Box bg="border.subtle" flexShrink={0} h="4" w="1px" />;
 
 const AUTO_SWITCH_POSITIONING = { placement: 'bottom-end' } as const;
 
@@ -29,6 +28,7 @@ export const PreviewHeaderActions = (_props: WidgetViewProps) => {
     cancelCompare,
     copyCurrentVideoFrame,
     getRegion,
+    isItemMenuOpen,
     isVideoFrameCopyAvailable,
     openItemMenu,
     position,
@@ -60,7 +60,7 @@ export const PreviewHeaderActions = (_props: WidgetViewProps) => {
   const hasItem = actionItem !== null && actions !== null;
 
   return (
-    <HStack gap="1">
+    <HStack gap="0.5">
       {hasItem ? (
         <>
           <PreviewActionStrip
@@ -68,13 +68,14 @@ export const PreviewHeaderActions = (_props: WidgetViewProps) => {
             // The strip has a band of its own below compact; until the view measures, it is compact.
             density={density ?? 'compact'}
             getRegion={getRegion ?? undefined}
+            isMenuOpen={isItemMenuOpen}
             isVideoFrameCopyAvailable={isVideoFrameCopyAvailable}
             item={actionItem}
             onCancelCompare={cancelCompare ?? undefined}
             onCopyCurrentFrame={copyCurrentVideoFrame ?? undefined}
             onOpenMenu={openItemMenu}
           />
-          <Divider />
+          <HeaderActionDivider />
         </>
       ) : null}
       {/* Compact chrome has no room for a readout at fit, but a zoomed image must

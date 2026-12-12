@@ -18,7 +18,7 @@ export const REBALANCE_TRACK_HEIGHT_PX = 80;
 /** Fractional-pixel gaps make separators uneven; use a continuous track. */
 const TRACK_PROPS: SystemStyleObject = {
   bg: 'bg.subtle',
-  borderRadius: 'md',
+  borderRadius: 'sm',
   borderWidth: 1,
   h: `${REBALANCE_TRACK_HEIGHT_PX}px`,
   overflow: 'hidden',

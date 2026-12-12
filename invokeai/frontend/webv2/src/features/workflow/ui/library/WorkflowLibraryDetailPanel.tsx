@@ -584,21 +584,20 @@ export const WorkflowLibraryDetailPanel = memo(function WorkflowLibraryDetailPan
           </Scrollable>
 
           {/* The pinned footer ends in the primary action; the narrow sheet's summary carries Open and More. */}
-          <Stack borderColor="border.subtle" borderTopWidth="1px" gap="2" minW="0" p="2.5">
+          <HStack borderColor="border.subtle" borderTopWidth="1px" gap="2" minW="0" p="2.5">
             <Button
               css={WORKFLOW_PREVIEW_TRIGGER_CSS}
               data-workflow-preview-trigger=""
               minW="0"
-              size="lg"
               variant="outline"
-              w="full"
+              flex="1"
               onClick={handlePreview}
             >
               <WorkflowIcon />
               {t('workflowLibrary.preview.action')}
             </Button>
-            <HStack css={WORKFLOW_DETAIL_WIDE_ONLY_CSS} gap="2" minW="0">
-              <Button data-workflow-detail-open flex="1" minW="0" size="lg" onClick={handleOpen}>
+            <Box css={WORKFLOW_DETAIL_WIDE_ONLY_CSS} display="contents">
+              <Button data-workflow-detail-open flex="1" minW="0" onClick={handleOpen}>
                 {openLabel}
               </Button>
               <Menu.Root
@@ -609,7 +608,7 @@ export const WorkflowLibraryDetailPanel = memo(function WorkflowLibraryDetailPan
                 {/* The tooltip must sit inside the menu trigger in a dialog, or the menu never takes focus. */}
                 <Menu.Trigger asChild>
                   <Tooltip content={t('workflowLibrary.moreActions')} ids={moreActionsIds}>
-                    <IconButton aria-label={t('workflowLibrary.moreActions')} size="lg" variant="outline">
+                    <IconButton aria-label={t('workflowLibrary.moreActions')} variant="outline">
                       <EllipsisIcon />
                     </IconButton>
                   </Tooltip>
@@ -622,8 +621,8 @@ export const WorkflowLibraryDetailPanel = memo(function WorkflowLibraryDetailPan
                   </Menu.Positioner>
                 </Portal>
               </Menu.Root>
-            </HStack>
-          </Stack>
+            </Box>
+          </HStack>
         </WorkflowDetailSheet>
       ) : (
         <WorkflowDetailRailPlaceholder />

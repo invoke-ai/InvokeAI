@@ -177,13 +177,7 @@ export const VideoModelField = ({
   return (
     <>
       <Field
-        error={
-          values.model
-            ? undefined
-            : hasVideoModels === false
-              ? t('widgets.video.modelNotInstalled')
-              : t('widgets.video.modelRequired')
-        }
+        error={values.model || hasVideoModels === false ? undefined : t('widgets.video.modelRequired')}
         hint="model"
         label={t('widgets.video.mainModel')}
       >
@@ -194,6 +188,7 @@ export const VideoModelField = ({
             invalid={!values.model}
             modelTypes={MAIN_MODEL_TYPES}
             placeholder={t('widgets.video.selectModel')}
+            scopeLabel={t('widgets.video.modelsScope')}
             value={values.model?.key ?? null}
             pickerHeader={
               hasH3Checkpoints ? (
@@ -206,7 +201,7 @@ export const VideoModelField = ({
                       <Button
                         key={mode}
                         size="sm"
-                        variant={loadMode === mode ? 'solid' : 'outline'}
+                        variant={loadMode === mode ? 'subtle' : 'outline'}
                         aria-pressed={loadMode === mode}
                         onClick={() => setLoadMode(mode)}
                       >

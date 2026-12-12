@@ -14,7 +14,7 @@ export const BoardCoverIcon = ({ icon }: { icon: LucideIcon }) => (
     color="fg.subtle"
     flexShrink={0}
     justify="center"
-    rounded="sm"
+    rounded="xs"
   >
     <Icon as={icon} boxSize="3" />
   </Flex>
@@ -31,7 +31,7 @@ export const BoardCover = ({ board }: { board: GalleryBoard }) => {
           borderWidth="1px"
           boxSize="5"
           objectFit="cover"
-          rounded="sm"
+          rounded="xs"
           src={board.coverThumbnailUrl}
         />
         {board.coverVideoName ? (

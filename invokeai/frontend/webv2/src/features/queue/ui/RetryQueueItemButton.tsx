@@ -4,9 +4,9 @@ import { Icon } from '@chakra-ui/react';
 import { describeQueueRetry } from '@features/queue/core/retryReport';
 import { queueCommands } from '@features/queue/publicApi';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { RotateCcwIcon } from 'lucide-react';
+import { RotateCwIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -51,14 +51,14 @@ export const RetryQueueItemButton = ({
   return (
     <Tooltip content={t('widgets.queue.retryItem', { id: itemId })}>
       <IconButton
+        {...INSET_BUTTON_PROPS}
         aria-label={t('widgets.queue.retryItem', { id: itemId })}
         color="fg.muted"
         loading={busy}
-        size="sm"
         variant="ghost"
         onClick={onRetry}
       >
-        <Icon as={RotateCcwIcon} boxSize="3.5" />
+        <Icon as={RotateCwIcon} boxSize="3.5" />
       </IconButton>
     </Tooltip>
   );

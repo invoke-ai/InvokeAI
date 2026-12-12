@@ -120,7 +120,7 @@ export const MapHoverCard = ({
       pointerEvents="none"
       position="fixed"
       ref={cardRef}
-      rounded="md"
+      rounded="lg"
       shadow="lg"
       top={`${position?.top ?? 0}px`}
       visibility={position ? 'visible' : 'hidden'}
@@ -134,7 +134,7 @@ export const MapHoverCard = ({
         mx="auto"
         onError={handleImageSettled}
         onLoad={handleImageSettled}
-        rounded="l2"
+        rounded="sm"
         src={preview.thumbnail.url}
       />
       <HStack gap="1.5">

@@ -363,6 +363,7 @@ describe('curves entry editor', () => {
 
 const MENU_ANCHOR = { height: 1, width: 1, x: 300, y: 10 };
 const closeMenu = (): void => undefined;
+const startRename = (): void => undefined;
 
 describe('spatial adjustment editors', () => {
   type SpatialEntry = Extract<CanvasAdjustmentEntry, { type: 'clarity' | 'texture' | 'dehaze' }>;
@@ -379,6 +380,7 @@ describe('spatial adjustment editors', () => {
           group={owner as unknown as CanvasGroupContract}
           stack="raster"
           onClose={closeMenu}
+          onRename={startRename}
         />
         {last ? (
           <AdjustmentSettings engine={stub.engine as unknown as AdjustmentsEngine} entryId={last.id} layer={owner} />

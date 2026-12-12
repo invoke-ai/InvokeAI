@@ -10,8 +10,13 @@ const StyledMiniMap = chakra(MiniMap);
 export const FLOW_MINIMAP_ERROR_CLASS = 'workflow-minimap-error';
 export const FLOW_MINIMAP_RUNNING_CLASS = 'workflow-minimap-running';
 
-const MINIMAP_STATE_CSS = {
-  [`& .react-flow__minimap-node.${FLOW_MINIMAP_ERROR_CLASS}`]: { fill: '{colors.border.error}' },
+const MINIMAP_CSS = {
+  // Past xyflow's own panel margin, so the map sits as far from the edges as the toolbars do.
+  '&.react-flow__panel': { m: '2' },
+  [`& .react-flow__minimap-node.${FLOW_MINIMAP_ERROR_CLASS}`]: {
+    // A flat error fill outweighs the nodes it stands for.
+    fill: 'color-mix(in oklab, {colors.border.error} 45%, {colors.bg.emphasized})',
+  },
   [`& .react-flow__minimap-node.${FLOW_MINIMAP_RUNNING_CLASS}`]: { fill: '{colors.accent.solid}' },
 };
 
@@ -19,13 +24,12 @@ export const FlowMiniMap = ({ nodeClassName }: Pick<ComponentProps<typeof MiniMa
   <StyledMiniMap
     borderColor="border.subtle"
     borderWidth="1px"
-    css={MINIMAP_STATE_CSS}
-    m="3"
+    css={MINIMAP_CSS}
     nodeClassName={nodeClassName}
     overflow="hidden"
     pannable
     position="bottom-right"
-    rounded="md"
+    rounded="lg"
     shadow="sm"
     zoomable
   />

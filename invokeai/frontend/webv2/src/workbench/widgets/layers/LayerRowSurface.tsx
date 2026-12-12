@@ -20,6 +20,16 @@ export const LAYER_ROW_INSET_PX = 3;
 /** Layer and group rows lead with a box this wide: thumbnail, group pile or degraded placeholder. */
 export const LAYER_LEADING_BOX_PX = 32;
 
+/**
+ * The selection fill costs the muted greys their contrast, so on it they become tints of the foreground, which keep
+ * their order and read at 4.5:1 in every theme (LayerRowSurface.browser.test.tsx).
+ */
+// Chakra's variable names keep the token's dot, escaped.
+const ACTIVE_ROW_CSS = {
+  '--chakra-colors-fg\\.muted': 'color-mix(in oklab, {colors.fg} 88%, transparent)',
+  '--chakra-colors-fg\\.subtle': 'color-mix(in oklab, {colors.fg} 74%, transparent)',
+};
+
 export const LayerRowSurface = ({
   active,
   children,
@@ -37,6 +47,7 @@ export const LayerRowSurface = ({
     <Row
       active={active}
       alignItems="center"
+      css={active === 'active' ? ACTIVE_ROW_CSS : undefined}
       cursor={cursor}
       data-layer-row-surface=""
       display="flex"

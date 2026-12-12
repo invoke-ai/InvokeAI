@@ -1,11 +1,17 @@
 import type { GalleryItem, GalleryItemRef } from '@features/gallery/contracts';
-import type { GalleryItemContextMenuRequest, GalleryProjectRef, GalleryUiAdapter } from '@features/gallery/react';
+import type {
+  GalleryItemContextMenuRequest,
+  GalleryModelInstallStepProps,
+  GalleryProjectRef,
+  GalleryUiAdapter,
+} from '@features/gallery/react';
 import type { ProjectLibrarySnapshot } from '@workbench/projects/library';
 import type { ReactNode } from 'react';
 
 import { getGalleryAutoAddBoardId, getGallerySettings, isLegacyFollowAutoAdd } from '@features/gallery/contracts';
 import { GalleryUiProvider } from '@features/gallery/react';
 import { useAuthSession, useCapabilities } from '@features/identity';
+import { useModelInstallStep } from '@features/models';
 import { removeDeletedQueueResultImages } from '@features/queue';
 import { queryClient } from '@platform/query/client';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -61,6 +67,9 @@ const getItemLabel = (item: GalleryItemRef): Promise<string | null> =>
     .then((labels) => labels?.label ?? null)
     // A chunk that fails to load (stale deploy, dropped network) means no label, not an unhandled rejection.
     .catch(() => null);
+
+const GalleryModelInstallStep = ({ children, modelName }: GalleryModelInstallStepProps) =>
+  children(useModelInstallStep(modelName));
 
 const GalleryItemActionsAdapter = lazy(() =>
   import('./GalleryImageActionsBridge').then((module) => ({ default: module.GalleryItemActionsAdapter }))
@@ -202,6 +211,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       ItemActionsProvider: GalleryItemActionsAdapter,
       ImageContextMenu: GalleryImageContextMenu,
       liveFollowEnabled: livePreview.followsLive,
+      ModelInstallStep: GalleryModelInstallStep,
       progressSessions: livePreview.gallerySessions,
       pinnedProgressSessionId: livePreview.pinnedSessionId,
       followedProgressSessionId: livePreview.followedSessionId,

@@ -5,14 +5,13 @@ import { MenuContent } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { DiscordIcon, GithubIcon } from '@platform/ui/VendoredIcon';
 import { useQueryClient } from '@tanstack/react-query';
-import { BookOpenTextIcon, ChevronRightIcon, ClapperboardIcon, CircleQuestionMarkIcon } from 'lucide-react';
+import { BookOpenTextIcon, ChevronRightIcon, CircleQuestionMarkIcon, CirclePlayIcon } from 'lucide-react';
 import { useCallback, useState, type ComponentType, type ElementType } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const MENU_POSITIONING = { placement: 'right-end' } as const;
 /** fg.muted: fg.subtle falls below 4.5:1 on the menu surface at this size. */
 const GROUP_LABEL_PROPS = { color: 'fg.muted', fontSize: 'xs', textTransform: 'uppercase' } as const;
-const TRIGGER_JUSTIFY = { justifyContent: 'space-between' } as const;
 // Loaded on trigger hover or focus, so neither the chunk nor its request is part of route startup.
 const loadDonationMenuItem = () => import('@workbench/shell/DonationMenuItem');
 
@@ -33,7 +32,7 @@ const GUIDES: HelpLink[] = [
   },
   {
     href: 'https://www.youtube.com/@invokeai',
-    icon: ClapperboardIcon,
+    icon: CirclePlayIcon,
     labelKey: 'launchpad.help.youtube',
     value: 'youtube',
   },
@@ -100,7 +99,6 @@ export const HelpMenu = ({ compact = false }: { compact?: boolean }) => {
           <Menu.Trigger asChild>
             <IconButton
               aria-label={t('launchpad.help.label')}
-              color="fg.muted"
               size="lg"
               variant="ghost"
               onFocus={preloadDonationMenuItem}
@@ -114,8 +112,8 @@ export const HelpMenu = ({ compact = false }: { compact?: boolean }) => {
         <Menu.Trigger asChild>
           <Button
             aria-label={t('launchpad.help.label')}
-            color="fg.muted"
-            css={TRIGGER_JUSTIFY}
+            justifyContent="start"
+            size="lg"
             variant="ghost"
             w="full"
             onFocus={preloadDonationMenuItem}

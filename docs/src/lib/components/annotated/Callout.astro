@@ -176,9 +176,9 @@ const id = calloutMarker();
     }
 
     :global(a) {
-      color: var(--docs-accent-text);
+      color: var(--docs-text-strong);
       text-decoration: underline;
-      text-decoration-color: color-mix(in oklab, var(--docs-accent) 40%, transparent);
+      text-decoration-color: var(--docs-link-underline);
       text-underline-offset: 0.2em;
 
       &:hover {
@@ -188,7 +188,7 @@ const id = calloutMarker();
 
     :global(code) {
       padding: 0.0625rem 0.25rem;
-      border-radius: 4px;
+      border-radius: var(--docs-radius-xs);
       background-color: var(--docs-control);
       font-size: 0.875em;
     }

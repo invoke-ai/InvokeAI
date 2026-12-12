@@ -10,6 +10,7 @@ vi.mock('./deploymentBase', () => ({
 
 import {
   ApiError,
+  apiDeleteIfPresent,
   RequestDeadlineError,
   withRequestDeadline,
   apiFetch,
@@ -232,6 +233,21 @@ describe('media cookie credentials', () => {
     await apiFetch('/api/v1/auth/login', { method: 'POST' });
 
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ credentials: 'same-origin' });
+  });
+});
+
+describe('deletes that may find the item gone', () => {
+  beforeEach(() => {
+    const identity = {};
+    configureTestAuth(() => ({ identity, token: null }));
+  });
+
+  it('counts a 404 as deleted and still rejects other failures', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Not found', { status: 404 })));
+    await expect(apiDeleteIfPresent('/api/v1/wildcards/w1')).resolves.toBeUndefined();
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Forbidden', { status: 403 })));
+    await expect(apiDeleteIfPresent('/api/v1/wildcards/w1')).rejects.toMatchObject({ status: 403 });
   });
 });
 

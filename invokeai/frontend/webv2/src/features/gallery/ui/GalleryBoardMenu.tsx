@@ -15,6 +15,7 @@ import { Button } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
 import { MenuContent } from '@platform/ui/Menu';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
+import { RenameDialog } from '@platform/ui/RenameDialog';
 import { ScrollableMenuContent } from '@platform/ui/ScrollableMenuContent';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -45,10 +46,13 @@ export interface GalleryBoardMenuTarget {
 
 /** Actions need not select the board. */
 export const GalleryBoardMenu = ({
+  getFocusReturn,
   target,
   onBoardRelocated,
   onClose,
 }: {
+  /** Where focus goes as a board's dialog closes; the menu item that opened it is gone by then. */
+  getFocusReturn?: (boardId: string) => HTMLElement | null;
   target: GalleryBoardMenuTarget | null;
   onBoardRelocated?: (boardId: string) => void;
   onClose: () => void;
@@ -57,9 +61,9 @@ export const GalleryBoardMenu = ({
   const { actions, boardSharing = false, gallery } = useGalleryWidget();
   const [renameTarget, setRenameTarget] = useState<GalleryBoard | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GalleryBoard | null>(null);
-  const [renameValue, setRenameValue] = useState('');
   const accessHeaderId = useId();
   const targetRef = useRef(target);
+  const dialogBoardId = useRef<string | null>(null);
 
   // eslint-disable-next-line react/refs
   targetRef.current = target;
@@ -98,37 +102,30 @@ export const GalleryBoardMenu = ({
     [onClose]
   );
 
-  const submitRename = useCallback(() => {
-    const trimmedName = renameValue.trim();
-
-    if (renameTarget && trimmedName && trimmedName !== renameTarget.name) {
-      void actions.renameBoard(renameTarget.id, trimmedName);
-    }
-
-    setRenameTarget(null);
-  }, [actions, renameTarget, renameValue]);
-
-  const handleRenameDialogOpenChange = useCallback((event: { open: boolean }) => {
-    if (!event.open) {
-      setRenameTarget(null);
-    }
+  const openRename = useCallback((dialogBoard: GalleryBoard) => {
+    dialogBoardId.current = dialogBoard.id;
+    setRenameTarget(dialogBoard);
   }, []);
-
-  const handleRenameValueChange = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    setRenameValue(event.currentTarget.value);
+  const openDelete = useCallback((dialogBoard: GalleryBoard) => {
+    dialogBoardId.current = dialogBoard.id;
+    setDeleteTarget(dialogBoard);
   }, []);
-
-  const handleRenameKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        submitRename();
-      }
-    },
-    [submitRename]
+  const getDialogFinalFocus = useCallback(
+    () => (dialogBoardId.current === null ? null : (getFocusReturn?.(dialogBoardId.current) ?? null)),
+    [getFocusReturn]
   );
 
-  const handleCancelRename = useCallback(() => setRenameTarget(null), []);
+  // The rename shows at once and rolls back with its own error report, so the dialog need not wait for it.
+  const submitRename = useCallback(
+    (name: string) => {
+      if (renameTarget) {
+        void actions.renameBoard(renameTarget.id, name);
+      }
+    },
+    [actions, renameTarget]
+  );
+
+  const handleCloseRename = useCallback(() => setRenameTarget(null), []);
 
   const handleDeleteDialogOpenChange = useCallback((event: { open: boolean }) => {
     if (!event.open) {
@@ -183,9 +180,7 @@ export const GalleryBoardMenu = ({
                   <BoardAutoAddMenuItem boardId={board.id} label={t('widgets.gallery.autoAddToBoard')} />
                 ) : null}
                 <BoardDownloadMenuItem board={board} />
-                {can('rename') && (
-                  <BoardRenameMenuItem board={board} onRename={setRenameTarget} onRenameValue={setRenameValue} />
-                )}
+                {can('rename') && <BoardRenameMenuItem board={board} onRename={openRename} />}
                 {boardSharing && can('set_general_access') && <BoardGeneralAccessSubMenu board={board} />}
                 {isMovableGalleryBoard(board, gallery.projectBoardId) && (
                   <BoardMoveSubMenu board={board} onBoardMoved={onBoardRelocated} />
@@ -196,7 +191,7 @@ export const GalleryBoardMenu = ({
                 {can('delete') && (
                   <>
                     <Menu.Separator />
-                    <BoardDeleteMenuItem board={board} onDelete={setDeleteTarget} />
+                    <BoardDeleteMenuItem board={board} onDelete={openDelete} />
                   </>
                 )}
               </MenuContent>
@@ -204,43 +199,20 @@ export const GalleryBoardMenu = ({
           </Menu.Positioner>
         </Portal>
       </Menu.Root>
-      <Dialog.Root
-        initialFocusEl={undefined}
-        open={renameTarget !== null}
-        onOpenChange={handleRenameDialogOpenChange}
-        size="sm"
-      >
-        <Portal>
-          <Dialog.Backdrop />
-          <Dialog.Positioner>
-            <Dialog.Content>
-              <Dialog.Header>
-                <Dialog.Title>{t('widgets.gallery.renameBoard')}</Dialog.Title>
-              </Dialog.Header>
-              <Dialog.Body>
-                <Input
-                  aria-label={t('widgets.gallery.boardName')}
-                  autoFocus
-                  size="lg"
-                  value={renameValue}
-                  onChange={handleRenameValueChange}
-                  onKeyDown={handleRenameKeyDown}
-                />
-              </Dialog.Body>
-              <Dialog.Footer>
-                <Button variant="ghost" onClick={handleCancelRename}>
-                  {t('common.cancel')}
-                </Button>
-                <Button disabled={renameValue.trim().length === 0} onClick={submitRename}>
-                  {t('common.rename')}
-                </Button>
-              </Dialog.Footer>
-            </Dialog.Content>
-          </Dialog.Positioner>
-        </Portal>
-      </Dialog.Root>
+      <RenameDialog
+        cancelLabel={t('common.cancel')}
+        finalFocusEl={getDialogFinalFocus}
+        initialName={renameTarget?.name ?? ''}
+        isOpen={renameTarget !== null}
+        label={t('widgets.gallery.boardName')}
+        submitLabel={t('common.rename')}
+        title={t('widgets.gallery.renameBoard')}
+        onClose={handleCloseRename}
+        onSubmit={submitRename}
+      />
       <BoardDeleteDialog
         board={deleteTarget}
+        finalFocusEl={getDialogFinalFocus}
         getMediaUsage={actions.getBoardMediaUsage}
         onCancel={handleCancelDelete}
         onDelete={handleDelete}
@@ -255,12 +227,14 @@ export const BOARD_DELETE_TYPED_CONFIRMATION_MIN_ITEMS = 50;
 /** Deleting a board keeps its media by default (moved to Uncategorized); deleting the media too is the opt-in. */
 const BoardDeleteDialog = ({
   board,
+  finalFocusEl,
   getMediaUsage,
   onCancel,
   onDelete,
   onOpenChange,
 }: {
   board: GalleryBoard | null;
+  finalFocusEl: () => HTMLElement | null;
   getMediaUsage: (boardId: string, signal: AbortSignal) => Promise<GalleryMediaUsageReport>;
   onCancel: () => void;
   onDelete: (includeMedia: boolean) => void;
@@ -397,7 +371,13 @@ const BoardDeleteDialog = ({
 
   return (
     // Cancel takes focus, not the checkbox that would delete the media.
-    <Dialog.Root initialFocusEl={getInitialFocus} open={board !== null} role="alertdialog" onOpenChange={onOpenChange}>
+    <Dialog.Root
+      finalFocusEl={finalFocusEl}
+      initialFocusEl={getInitialFocus}
+      open={board !== null}
+      role="alertdialog"
+      onOpenChange={onOpenChange}
+    >
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
@@ -613,31 +593,17 @@ const BoardDownloadMenuItem = ({ board }: { board: GalleryBoard }) => {
   return (
     <BoardMenuItem
       icon={DownloadIcon}
-      label={
-        board.videoCount > 0
-          ? t('widgets.gallery.downloadBoardWithOmission', { count: board.videoCount })
-          : t('widgets.gallery.downloadBoard')
-      }
+      // Archives hold images only; the toast that starts one counts the videos left out.
+      label={board.videoCount > 0 ? t('widgets.gallery.downloadBoardImages') : t('widgets.gallery.downloadBoard')}
       value="download-board"
       onClick={handleClick}
     />
   );
 };
 
-const BoardRenameMenuItem = ({
-  board,
-  onRename,
-  onRenameValue,
-}: {
-  board: GalleryBoard;
-  onRename: React.Dispatch<React.SetStateAction<GalleryBoard | null>>;
-  onRenameValue: React.Dispatch<React.SetStateAction<string>>;
-}) => {
+const BoardRenameMenuItem = ({ board, onRename }: { board: GalleryBoard; onRename: (board: GalleryBoard) => void }) => {
   const { t } = useTranslation();
-  const handleClick = useCallback(() => {
-    onRenameValue(board.name);
-    onRename(board);
-  }, [board, onRename, onRenameValue]);
+  const handleClick = useCallback(() => onRename(board), [board, onRename]);
 
   return (
     <BoardMenuItem
@@ -675,13 +641,7 @@ const BoardArchiveMenuItem = ({
   );
 };
 
-const BoardDeleteMenuItem = ({
-  board,
-  onDelete,
-}: {
-  board: GalleryBoard;
-  onDelete: React.Dispatch<React.SetStateAction<GalleryBoard | null>>;
-}) => {
+const BoardDeleteMenuItem = ({ board, onDelete }: { board: GalleryBoard; onDelete: (board: GalleryBoard) => void }) => {
   const { t } = useTranslation();
   const handleClick = useCallback(() => onDelete(board), [board, onDelete]);
 

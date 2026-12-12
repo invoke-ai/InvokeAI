@@ -9,6 +9,8 @@ import type { LayerStackRows, LayerStackRowsByKind, LayerTreeRow } from './layer
 export const LAYER_ROW_HEIGHT_PX = 40;
 export const LAYER_CHILD_ROW_HEIGHT_PX = 32;
 export const LAYER_HEADER_HEIGHT_PX = 28;
+/** Empty space above every section but the first. */
+const LAYER_SECTION_GAP_PX = 10;
 /** Offset per nesting level in CSS px; the drag projection uses the same step. */
 export const LAYER_TREE_INDENT_PX = 28;
 /** Above this many nodes the panel drops thumbnails and drag reordering to stay deterministic. */
@@ -155,9 +157,14 @@ export const flattenPanelRows = (
   return rows;
 };
 
+/** The part of a row's slot left empty above it. */
+export const panelRowGap = (row: PanelRow): number =>
+  row.kind === 'header' && row.posInSet > 1 ? LAYER_SECTION_GAP_PX : 0;
+
+/** The row's whole slot, its gap included. */
 export const panelRowHeight = (row: PanelRow): number =>
   row.kind === 'header'
-    ? LAYER_HEADER_HEIGHT_PX
+    ? LAYER_HEADER_HEIGHT_PX + panelRowGap(row)
     : row.kind === 'child'
       ? LAYER_CHILD_ROW_HEIGHT_PX
       : LAYER_ROW_HEIGHT_PX;

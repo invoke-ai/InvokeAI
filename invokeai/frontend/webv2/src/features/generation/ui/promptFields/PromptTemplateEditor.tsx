@@ -272,7 +272,7 @@ export const PromptTemplateEditor = ({
             : t('widgets.generate.promptTemplates.insertPlaceholderHelp')
         }
       >
-        <Button disabled={isPlaceholderPresent} size="sm" variant="ghost" onClick={insertPlaceholder}>
+        <Button disabled={isPlaceholderPresent} me="-2" size="sm" variant="ghost" onClick={insertPlaceholder}>
           {PROMPT_TEMPLATE_PLACEHOLDER}
         </Button>
       </Tooltip>
@@ -288,6 +288,7 @@ export const PromptTemplateEditor = ({
             ? t('widgets.generate.promptTemplates.editTemplate')
             : t('widgets.generate.promptTemplates.newTemplate')
         }
+        onBack={onCancel}
       />
 
       <Field
