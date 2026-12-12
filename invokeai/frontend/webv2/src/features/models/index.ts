@@ -32,6 +32,7 @@ export { ensureStartersLoaded, getStartersSnapshot, useStartersSelector } from '
 export { useInstallActions } from './ui/add-models/useInstallActions';
 export { getStarterModelInstallSources, type StarterInstallSource } from './ui/add-models/starterModelInstallSources';
 export { ModelInstallRuntime } from './ui/ModelInstallRuntime';
+export { useModelInstallStep, type ModelInstallStep } from './ui/useModelInstallStep';
 export { ModelsPage } from './ui/ModelsPage';
 export { openModelManager } from './ui/openModelManager';
 export type { CalibrationGraph, CalibrationGraphCompiler, WorkingMemoryCase } from './core/workingMemory';
@@ -39,7 +40,6 @@ export {
   CalibrationGraphCompilerProvider,
   ModelsUiProvider,
   useModelsUi,
-  useOpenAddModelsSearch,
   useOpenModelInManager,
   type DefaultComponentPruner,
   type DefaultComponentSlotModel,

@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { GALLERY_SEMANTIC_SEARCH_DROP_ID, useGalleryImageDroppable } from './galleryDnd';
 import { GallerySearchField } from './GallerySearchField';
 import { GallerySearchHelp } from './GallerySearchHelp';
-import { useGalleryUi } from './GalleryUiContext';
+import { GallerySemanticSearchToggle } from './GallerySemanticSearchToggle';
 import { useGalleryWidget } from './GalleryWidgetContext';
 
 const SEARCH_HINT_ID = 'gallery-search-hint';
@@ -64,13 +64,13 @@ const getSemanticReferenceName = (reference: GallerySemanticReference): string =
 export const GalleryItemSearch = () => {
   const { i18n, t } = useTranslation();
   const { actions, gallery } = useGalleryWidget();
-  const { notifications } = useGalleryUi();
   const { data: indexAvailability } = useQuery(imageIndexAvailabilityOptions());
   const isSemanticMode = gallery.semanticSearchText !== null;
   const semanticText = gallery.semanticSearchText ?? '';
   // A persisted mode keeps the toggle reachable so users can exit.
   const isIndexConfigured = indexAvailability !== undefined && indexAvailability.state !== 'disabled';
   const showSemanticToggle = isIndexConfigured || isSemanticMode;
+  const missingModelName = indexAvailability?.state === 'model_missing' ? (indexAvailability.modelName ?? '') : null;
 
   // A timer that outlives the field is cleared; one that outlives its text is refused by the reducer.
   const inputRef = useRef<HTMLInputElement>(null);
@@ -93,7 +93,6 @@ export const GalleryItemSearch = () => {
 
       actions.setSemanticSearchText(value);
       cancelPendingCommit();
-      // Commit even without the model: listing errors explain the unavailable search.
       commitTimerRef.current = window.setTimeout(() => {
         commitTimerRef.current = null;
         actions.commitSemanticSearch(value);
@@ -121,21 +120,11 @@ export const GalleryItemSearch = () => {
       // Rendered before focus moves: a name change on a focused element is not read out again.
       flushSync(() => actions.setSemanticSearchMode(enabled));
 
-      if (!enabled) {
-        return;
-      }
-
-      inputRef.current?.focus();
-
-      if (indexAvailability?.state === 'model_missing') {
-        notifications.add({
-          kind: 'info',
-          message: t('widgets.gallery.semanticSearchInstallModel', { model: indexAvailability.modelName ?? '' }),
-          title: t('widgets.gallery.semanticSearchModelMissingTitle'),
-        });
+      if (enabled) {
+        inputRef.current?.focus();
       }
     },
-    [actions, cancelPendingCommit, indexAvailability, notifications, t]
+    [actions, cancelPendingCommit]
   );
 
   const handleClearSearch = useCallback(() => {
@@ -169,22 +158,36 @@ export const GalleryItemSearch = () => {
     [gallery.isSearchActive, handleSearchScopeChange, isSearchingAllBoards, t]
   );
 
+  // Similarity search needs the model too, so neither kind of drop is taken without it.
+  const acceptsSemanticDrop = missingModelName === null;
   // In-app drags resolve through GalleryBoardDragMonitor; this only registers the target and reports hover.
   const { isOver: isItemDragOver, setNodeRef: setSemanticDropRef } = useGalleryImageDroppable({
+    disabled: !acceptsSemanticDrop,
     id: GALLERY_SEMANTIC_SEARCH_DROP_ID,
   });
 
   // Native drops handle OS files and external image URLs outside dnd-kit.
   const [isNativeDropOver, setIsNativeDropOver] = useState(false);
 
-  const handleNativeDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
-    const types = event.dataTransfer.types;
+  const handleNativeDragOver = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      const types = event.dataTransfer.types;
 
-    if (types.includes('Files') || types.includes('text/uri-list')) {
+      if (!types.includes('Files') && !types.includes('text/uri-list')) {
+        return;
+      }
+
       event.preventDefault();
-      setIsNativeDropOver(true);
-    }
-  }, []);
+
+      if (acceptsSemanticDrop) {
+        setIsNativeDropOver(true);
+      } else {
+        // Refused, not left to the browser, which would open a dropped file in place of the app.
+        event.dataTransfer.dropEffect = 'none';
+      }
+    },
+    [acceptsSemanticDrop]
+  );
 
   const handleNativeDragLeave = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -205,13 +208,13 @@ export const GalleryItemSearch = () => {
       event.preventDefault();
       setIsNativeDropOver(false);
 
-      const reference = semanticReferenceFromDataTransfer(event.dataTransfer);
+      const reference = acceptsSemanticDrop ? semanticReferenceFromDataTransfer(event.dataTransfer) : null;
 
       if (reference) {
         actions.setSemanticImageQuery(reference);
       }
     },
-    [actions]
+    [acceptsSemanticDrop, actions]
   );
 
   const isDropTargetActive = isItemDragOver || isNativeDropOver;
@@ -234,12 +237,7 @@ export const GalleryItemSearch = () => {
   const isArchivedBoard =
     gallery.searchScope === 'board' &&
     gallery.boards.some((board) => board.id === gallery.selectedBoardId && board.archived);
-  const semanticHint =
-    isSemanticMode && indexAvailability?.state === 'model_missing'
-      ? t('widgets.gallery.semanticSearchModelMissing', { model: indexAvailability.modelName ?? '' })
-      : isRankedSearch && isArchivedBoard
-        ? t('widgets.gallery.semanticSearchArchivedBoard')
-        : null;
+  const semanticHint = isRankedSearch && isArchivedBoard ? t('widgets.gallery.semanticSearchArchivedBoard') : null;
 
   const hint = invalidHint ?? semanticHint;
 
@@ -269,22 +267,16 @@ export const GalleryItemSearch = () => {
     }
   }, [gallery.searchTerm, i18n.language, t]);
 
-  // One name in both states; the pressed state says which.
   const semanticToggle = useMemo(
     () =>
       showSemanticToggle ? (
-        <ToggleIconButton
-          {...INSET_BUTTON_PROPS}
+        <GallerySemanticSearchToggle
           checked={isSemanticMode}
-          color={isSemanticMode ? 'fg.warning' : 'fg.muted'}
-          icon={SearchSparklesIcon}
-          label={t('widgets.gallery.semanticSearchAriaLabel')}
-          tooltip={isSemanticMode ? t('widgets.gallery.exitSemanticSearch') : t('widgets.gallery.searchSemantically')}
-          variant="ghost"
+          missingModelName={missingModelName}
           onCheckedChange={handleToggleSemanticMode}
         />
       ) : null,
-    [handleToggleSemanticMode, isSemanticMode, showSemanticToggle, t]
+    [handleToggleSemanticMode, isSemanticMode, missingModelName, showSemanticToggle]
   );
 
   const chipToggles = useMemo(
@@ -357,20 +349,26 @@ export const GalleryItemSearch = () => {
             onKeyDown={handleKeyDown}
           />
         )}
+        {/* A lasting state, so it takes its own wrapped lines; it would run under the grid if overlaid. */}
+        {hint && !invalidHint ? (
+          <Text color="fg.warning" fontSize="xs" id={SEARCH_HINT_ID} role="status">
+            {hint}
+          </Text>
+        ) : null}
       </Stack>
-      {hint ? (
+      {invalidHint ? (
         <Text
-          color={invalidHint ? 'fg.error' : 'fg.warning'}
+          color="fg.error"
           fontSize="xs"
           id={SEARCH_HINT_ID}
           insetInlineStart="0"
-          // Inert: never shift the header row or swallow clicks meant for the grid.
+          // Inert, and overlaid while it is typed: never shift the header row or swallow clicks meant for the grid.
           pointerEvents="none"
           position="absolute"
           role="status"
           top="100%"
         >
-          {hint}
+          {invalidHint}
         </Text>
       ) : null}
       {appliedRange ? (
