@@ -135,3 +135,23 @@ def test_chunking_a_square_image_finds_nothing_and_does_not_fetch_the_model(monk
     )
 
     assert faces == []
+
+
+def test_unchunked_detection_falls_back_to_chunks_when_the_full_image_has_no_face(monkeypatch):
+    # A 250x100 image has chunks at x = 0, 30, 60, 90, 120 and 150. Detection runs on the full image first (call 0),
+    # then on the chunks in order, so the chunk at x = 90 is call 4. Its face is centered in the chunk: x = 90 + 50.
+    script = [[], [], [], [], [_mesh_around(0.5, 0.5)]]
+    _use_landmarker(monkeypatch, ScriptedLandmarker(script))
+
+    faces = get_faces_list(
+        RecordingContext(lambda _url: "model.task"),
+        Image.new("RGB", (250, 100)),
+        should_chunk=False,
+        minimum_confidence=0.5,
+        x_offset=0.0,
+        y_offset=0.0,
+    )
+
+    assert [f["face_id"] for f in faces] == [0]
+    assert faces[0]["x_center"] == pytest.approx(140, abs=0.01)
+    assert faces[0]["y_center"] == pytest.approx(50, abs=0.01)
