@@ -3,7 +3,7 @@ from typing import Any
 import torch
 from PIL.Image import Image
 from pydantic import field_validator
-from transformers import LlavaOnevisionForConditionalGeneration, LlavaOnevisionProcessor
+from transformers import LlavaOnevisionProcessor
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
 from invokeai.app.invocations.fields import FieldDescriptions, ImageField, InputField, UIComponent
@@ -13,6 +13,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.llava_onevision_pipeline import LlavaOnevisionPipeline
 from invokeai.backend.model_manager.load.model_loaders.llava_onevision import load_llava_processor
 from invokeai.backend.model_manager.taxonomy import ModelType
+from invokeai.backend.streaming_generation import release_generation_on_error
 
 
 @invocation(
@@ -54,6 +55,7 @@ class LlavaOnevisionVllmInvocation(BaseInvocation):
         return [context.images.get_pil(image_field.image_name, "RGB") for image_field in image_fields]
 
     @torch.no_grad()
+    @release_generation_on_error
     def invoke(self, context: InvocationContext) -> StringOutput:
         images = self._get_images(context)
         model_config = context.models.get_config(self.vllm_model)
@@ -69,15 +71,10 @@ class LlavaOnevisionVllmInvocation(BaseInvocation):
         assert isinstance(processor, LlavaOnevisionProcessor)
 
         loaded = context.models.load(self.vllm_model)
-        with loaded.model_on_device() as (_, model):
-            assert isinstance(model, LlavaOnevisionForConditionalGeneration)
-
-            pipeline = LlavaOnevisionPipeline(model, processor)
-            output = pipeline.run(
-                prompt=self.prompt,
-                images=images,
-                device=loaded.compute_device,
-                dtype=model.dtype,
-            )
-
+        output = LlavaOnevisionPipeline(loaded, processor).run(
+            prompt=self.prompt,
+            images=images,
+            device=loaded.compute_device,
+            is_canceled=context.util.is_canceled,
+        )
         return StringOutput(value=output)

@@ -169,10 +169,15 @@ class MemoryManager:
         """Live host headroom after accounting for pending page locks."""
         return weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
 
+    @property
+    def working_memory_floor_bytes(self) -> int:
+        """Minimum working memory reserved by a lock on this device."""
+        return int(self._execution_device_working_mem_gb * GB)
+
     def _working_mem_reserve(self, working_mem_bytes: Optional[int]) -> int:
         """The working memory a lock keeps free: the request, but never less than `device_working_mem_gb`."""
-        default = int(self._execution_device_working_mem_gb * GB)
-        return max(working_mem_bytes or default, default)
+        floor = self.working_memory_floor_bytes
+        return max(working_mem_bytes or floor, floor)
 
     def working_memory_with_extra(self, extra_bytes: int, *, working_mem_bytes: int | None = None) -> int:
         """Add simultaneous allocations above both the operation estimate and the working-memory floor."""
@@ -497,8 +502,8 @@ class MemoryManager:
                 _, total_vram_bytes = TorchDevice.cuda_mem_get_info(device)
                 if self._max_vram_cache_size_gb is not None:
                     total_vram_bytes = min(total_vram_bytes, int(self._max_vram_cache_size_gb * GB))
-                    return max(total_vram_bytes - int(self._execution_device_working_mem_gb * GB), 0)
-                return max(total_vram_bytes - int(self._execution_device_working_mem_gb * GB), MIN_RAM_CACHE_BYTES)
+                    return max(total_vram_bytes - self.working_memory_floor_bytes, 0)
+                return max(total_vram_bytes - self.working_memory_floor_bytes, MIN_RAM_CACHE_BYTES)
             total_vram_bytes = properties.total_memory
         elif device.type == "xpu" and device_has_dedicated_vram(device):
             # A total of 0 means "unknown" (the device couldn't report total_memory). Treat it like
@@ -525,7 +530,7 @@ class MemoryManager:
             if self._max_vram_cache_size_gb is not None:
                 max_ram_cache_size_bytes = int(self._max_vram_cache_size_gb * GB)
             else:
-                max_ram_cache_size_bytes = total_vram_bytes - int(self._execution_device_working_mem_gb * GB)
+                max_ram_cache_size_bytes = total_vram_bytes - self.working_memory_floor_bytes
         if ram_available_to_model_cache > max_ram_cache_size_bytes:
             heuristics_applied.append(2)
             ram_available_to_model_cache = max_ram_cache_size_bytes
@@ -610,14 +615,31 @@ class MemoryManager:
         return cached_model.total_bytes() > 0 and isinstance(cached_model.model, torch.nn.Module)
 
     @staticmethod
-    def reclaim_unused_memory(*, collect_cycles: bool = True, force: bool = False) -> None:
+    def reclaim_unused_memory(*, collect_cycles: bool = True, force: bool = False) -> EmptyCacheOutcome:
         """Release unused allocator blocks. Only force recovery when it must wait for busy peers."""
         if collect_cycles:
             gc.collect()
         if force:
-            TorchDevice.empty_cache(force=True)
+            return TorchDevice.empty_cache(force=True)
+        return TorchDevice.empty_cache()
+
+    @classmethod
+    def release_after_session(cls, *, offload_cache: "ModelCache | None", interrupted: bool) -> None:
+        """An interrupted node can leave its working set in the allocator. A normal finish only owes a peer's trim.
+
+        An explicit offload must return the blocks even with a busy peer, so the next session can budget against
+        them. Trim once, outside the transfer locks, even when there were no resident weights.
+        """
+        if offload_cache is not None:
+            from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+
+            with MODEL_LOAD_LOCK.read_lock():
+                freed = offload_cache.offload_models_from_vram_except((), reclaim=False)
+            cls.reclaim_unused_memory(collect_cycles=freed > 0, force=True)
+        elif interrupted:
+            cls.reclaim_unused_memory(collect_cycles=False)
         else:
-            TorchDevice.empty_cache()
+            TorchDevice.flush_deferred_empty_cache()
 
     def shared_budget_satisfied(self) -> bool:
         budget = self._cache._ram_budget
@@ -636,13 +658,24 @@ class MemoryManager:
             for peer in budget.peer_caches(exclude=cache):
                 peer.request_budget_reconcile()
 
-    def evict_for_budget(self, is_satisfied: Callable[[], bool], reason: str) -> tuple[int, int]:
-        """Drop idle LRU entries for a peer or pending reconcile. Caller holds this cache's lock."""
+    def clear_unlocked(self) -> CacheClearResult:
+        """Drop all eligible local records without testing admission or asking peers to evict."""
+        models_cleared, bytes_freed = self.evict_unlocked(None, "to clear the local cache")
+        refused = False
+        if models_cleared:
+            self._cache._notify_models_cleared(models_cleared, bytes_requested=0, bytes_freed=bytes_freed)
+            refused = self.reclaim_unused_memory() is EmptyCacheOutcome.REFUSED
+        else:
+            self._cache._sync_current_stats()
+        return CacheClearResult(models_cleared, bytes_freed, vram_release_refused=refused)
+
+    def evict_unlocked(self, is_satisfied: Callable[[], bool] | None, reason: str) -> tuple[int, int]:
+        """Drop idle LRU entries under the cache lock. Only peer and budget sweeps honor unclaimed put() grace."""
         cache = self._cache
         models_cleared = bytes_freed = pos = 0
-        while pos < len(cache._cache_stack) and not is_satisfied():
+        while pos < len(cache._cache_stack) and (is_satisfied is None or not is_satisfied()):
             entry = cache._cached_models[cache._cache_stack[pos]]
-            if entry.is_locked or entry.live_handles or entry.in_first_use_window:
+            if not self._is_evictable_by_make_room(entry) or (is_satisfied is not None and entry.awaiting_first_use):
                 pos += 1
                 continue
             cache._logger.debug(
@@ -869,6 +902,7 @@ class MemoryManager:
             else:
                 pos += 1
 
+        local_models_cleared, local_bytes_freed = models_cleared, ram_bytes_freed
         needs_peer_eviction = not has_room() if check_host_memory else bytes_needed > self._get_ram_available()
         if cache._ram_budget is not None and needs_peer_eviction:
             # The local sweep stopped, but admission is still short on either shared-cache or
@@ -879,11 +913,12 @@ class MemoryManager:
             for peer in cache._ram_budget.peer_caches(exclude=cache):
                 if has_room():
                     break
-                peer_cleared = peer.evict_unlocked_for_peer(
-                    is_satisfied=has_room,
-                )
-                models_cleared += peer_cleared or 0
-            # A peer whose lock was contended (peer_cleared is None) could not be evicted here. In
+                peer_result = peer._evict_unlocked_for_peer(has_room)
+                if peer_result is not None:
+                    peer_models, peer_bytes = peer_result
+                    models_cleared += peer_models
+                    ram_bytes_freed += peer_bytes
+            # A peer whose lock was contended (peer_result is None) could not be evicted here. In
             # host-headroom mode the caller reports admission failure before construction; in the
             # shared-cap-only path, put() re-checks the budget after counting the new model and records
             # a reconcile request on every peer (see request_budget_reconcile).
@@ -906,10 +941,11 @@ class MemoryManager:
             #
             # Keep in mind that gc is only responsible for handling reference cycles. Most objects should be cleaned up
             # immediately when their reference count hits 0.
+            # Each peer already notified its own observers. Only the admission result spans devices.
             cache._notify_models_cleared(
-                models_cleared=models_cleared,
+                models_cleared=local_models_cleared,
                 bytes_requested=bytes_needed,
-                bytes_freed=ram_bytes_freed,
+                bytes_freed=local_bytes_freed,
             )
             gc.collect()
 
@@ -1636,7 +1672,7 @@ class MemoryManager:
         prefix = f"{model_key}:"
         return self._offload_entries_from_vram(lambda key: key == model_key or key.startswith(prefix))
 
-    def offload_unlocked(self, keep_keys: Collection[str], *, keep_submodels: bool) -> int:
+    def offload_unlocked(self, keep_keys: Collection[str], *, keep_submodels: bool, reclaim: bool = True) -> int:
         """Bulk release skips shared pools where moving weights cannot recover memory."""
         cache = self._cache
         device = cache.execution_device
@@ -1646,13 +1682,15 @@ class MemoryManager:
         ):
             return 0
         keep = set(keep_keys)
-        if keep_submodels:
-            return self._offload_entries_from_vram(
-                lambda key: key.split(":", 1)[0] not in keep, skip_host_refusals=True
-            )
-        return self._offload_entries_from_vram(lambda key: key not in keep, skip_host_refusals=True)
+        return self._offload_entries_from_vram(
+            lambda key: (key.split(":", 1)[0] if keep_submodels else key) not in keep,
+            skip_host_refusals=True,
+            reclaim=reclaim,
+        )
 
-    def _offload_entries_from_vram(self, select: Callable[[str], bool], *, skip_host_refusals: bool = False) -> int:
+    def _offload_entries_from_vram(
+        self, select: Callable[[str], bool], *, skip_host_refusals: bool = False, reclaim: bool = True
+    ) -> int:
         cache = self._cache
         bytes_freed = 0
         for key, entry in list(cache._cached_models.items()):
@@ -1663,7 +1701,7 @@ class MemoryManager:
                     if skip_host_refusals and isinstance(exc.__cause__, HostMemoryAdmissionError):
                         continue
                     raise
-        if bytes_freed > 0:
+        if reclaim and bytes_freed > 0:
             self.reclaim_unused_memory()
         return bytes_freed
 

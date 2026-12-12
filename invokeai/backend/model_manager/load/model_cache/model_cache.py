@@ -23,7 +23,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
     CachedModelWithPartialLoad,
 )
 from invokeai.backend.model_manager.load.model_cache.memory_manager import (
-    GB,
+    GB,  # noqa: F401 - public import compatibility
     MB,
     MIN_RAM_CACHE_BYTES,  # noqa: F401 - public import compatibility
     RAM_CACHE_BASELINE_BYTES,  # noqa: F401 - public import compatibility
@@ -847,26 +847,12 @@ class ModelCache:
                 )
                 return
 
-        # Check if there are any unlocked models that can be cleared
-        unlocked_models = [key for key, entry in self._cached_models.items() if not entry.is_locked]
-
-        if len(unlocked_models) > 0:
+        result = self.memory_manager.clear_unlocked()
+        if result.models_cleared:
             self._logger.info(
                 f"Model cache keep-alive timeout of {self._keep_alive_minutes} minutes expired. "
-                f"Clearing {len(unlocked_models)} unlocked model(s) from cache."
+                f"Cleared {result.models_cleared} idle model(s) from cache."
             )
-            # Clear the cache by requesting a very large amount of space.
-            # This is the same logic used by the "Clear Model Cache" button.
-            # Using 1000 GB ensures all unlocked models are removed.
-            self.memory_manager.make_room(1000 * GB)
-        elif len(self._cached_models) > 0:
-            # All models are locked, don't log at info level
-            self._logger.debug(
-                f"Model cache timeout fired but all {len(self._cached_models)} model(s) are locked. "
-                f"Skipping cache clear."
-            )
-        else:
-            self._logger.debug("Model cache timeout fired but cache is already empty.")
 
     @synchronized
     def shutdown(self) -> None:
@@ -1715,6 +1701,7 @@ class ModelCache:
             if entry.is_stale and not entry.is_locked and not entry.in_first_use_window:
                 key = entry.key
                 bytes_freed += self._delete_cache_entry(entry)
+                del entry  # Release the final loop reference before reclaiming allocator blocks.
                 evicted += 1
                 _log_best_effort(
                     self._logger,
@@ -1783,6 +1770,11 @@ class ModelCache:
         """
         if held_first_use and cache_entry.first_use_holds > 0 and cache_entry.first_use_holds_epoch == hold_epoch:
             cache_entry.first_use_holds -= 1
+        self.retire_abandoned_record(cache_entry)
+
+    @synchronized
+    def retire_abandoned_record(self, cache_entry: CacheRecord) -> None:
+        """Clear admission grace and retire a stale record after its last holder leaves."""
         if self._cached_models.get(cache_entry.key) is not cache_entry:
             return
         if not cache_entry.is_locked:
@@ -1943,17 +1935,26 @@ class ModelCache:
         return self._locks_held
 
     def _pin(
-        self, cache_entry: CacheRecord, working_mem_bytes: Optional[int] = None, *, ram_only: bool = False
+        self,
+        cache_entry: CacheRecord,
+        working_mem_bytes: Optional[int] = None,
+        *,
+        ram_only: bool = False,
+        exclusive: bool = False,
     ) -> None:
         """Lock `cache_entry` and count the lock in `locks_held`. Caller holds the lock.
 
         A model with a RAM copy first locks its weights' storages in the registry of page-locked memory, which may wait
         for one that another thread is unregistering. That thread needs none of this cache's locks.
         """
+        # A streaming worker can outlive the request. Reject conflicting use before any placement changes.
+        if cache_entry.exclusive or (exclusive and cache_entry.is_locked):
+            raise RuntimeError(f"Model {cache_entry.key} is already in use")
         cached_model = cache_entry.cached_model
         if isinstance(cached_model, CachedModelWithPartialLoad):
             cached_model.begin_streaming_lock(self.memory_manager.device_reserve_bytes(working_mem_bytes))
         cache_entry.lock(ram_only=ram_only)
+        cache_entry.exclusive = exclusive
         self._locks_held += 1
 
     def _unpin(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:
@@ -2003,6 +2004,7 @@ class ModelCache:
         max_move_bytes: Optional[int] = None,
         offload_ledger: Optional[OffloadLedger] = None,
         *,
+        exclusive: bool = False,
         max_resident_bytes: int | CompanionResidencyTarget | None = None,
     ) -> bool:
         """Lock a model for use and move it into VRAM.
@@ -2027,8 +2029,7 @@ class ModelCache:
                 "the RAM cache. This is a sign that the model loading order is non-optimal in the invocation code "
                 "(See https://github.com/invoke-ai/InvokeAI/issues/7513)."
             )
-        # cache_entry = self._cached_models[key]
-        self._pin(cache_entry, working_mem_bytes)
+        self._pin(cache_entry, working_mem_bytes, exclusive=exclusive)
         # End of the post-admission grace: from here the entry is pinned by its lock count, and
         # after the final unlock it is ordinary evictable cache content.
         cache_entry.awaiting_first_use = False
@@ -2361,6 +2362,11 @@ class ModelCache:
         return self.memory_manager.host_admission_applies()
 
     @synchronized
+    def clear_unlocked(self) -> CacheClearResult:
+        """Clear idle entries on this device only, regardless of available memory."""
+        return self.memory_manager.clear_unlocked()
+
+    @synchronized
     def make_room(
         self, bytes_needed: int, *, host_bytes_needed: int | None = None, force: bool = False
     ) -> CacheClearResult:
@@ -2370,9 +2376,7 @@ class ModelCache:
         external references to the model, there's nothing that the cache can do about it, and those models will not be
         garbage-collected.
 
-        `force=True` asks for eviction, not admission: it skips the integrated-CUDA host-admission
-        checks so a caller that means "empty the cache" (the Clear Model Cache route's 1000GB ask)
-        is not refused up front without dropping anything.
+        `force=True` skips integrated-CUDA host admission. Use clear_unlocked() for local cache maintenance.
         """
         return self.memory_manager.make_room(
             bytes_needed, check_host_memory=not force, host_bytes_needed=host_bytes_needed
@@ -2398,10 +2402,15 @@ class ModelCache:
         or records a deferred shared-budget reconcile after counting the new model.
 
         """
+        result = self._evict_unlocked_for_peer(is_satisfied)
+        return result[0] if result is not None else None
+
+    def _evict_unlocked_for_peer(self, is_satisfied: Callable[[], bool]) -> tuple[int, int] | None:
+        """Admission needs both the count and bytes released while this cache's lock was held."""
         if not self._lock.acquire(blocking=False):
             return None
         try:
-            models_cleared, bytes_freed = self.memory_manager.evict_for_budget(
+            models_cleared, bytes_freed = self.memory_manager.evict_unlocked(
                 is_satisfied, "on behalf of a peer device cache"
             )
             # Cumulative: a peer request can follow this cache's own make_room within one session.
@@ -2411,7 +2420,7 @@ class ModelCache:
                 bytes_freed=bytes_freed,
                 cumulative_stats=True,
             )
-            return models_cleared
+            return models_cleared, bytes_freed
         finally:
             self._lock.release()
             # This manual release must honor a pending budget reconcile just like the
@@ -2475,7 +2484,7 @@ class ModelCache:
                 # hook, which re-runs this reconcile with the flag still set.
                 return
             try:
-                models_cleared, bytes_freed = self.memory_manager.evict_for_budget(
+                models_cleared, bytes_freed = self.memory_manager.evict_unlocked(
                     self.memory_manager.shared_budget_satisfied, "to reconcile the shared RAM budget"
                 )
             finally:
@@ -2536,7 +2545,7 @@ class ModelCache:
         # the last device releases them.
         uses_shared = cache_entry.cached_model.uses_shared_weights
         total_bytes = cache_entry.cached_model.total_bytes()
-        cache_entry.cached_model.release_shared_weights()
+        shared_bytes_freed = cache_entry.cached_model.release_shared_weights()
         # Drop the matching non-shared contribution from the global budget (shared weights are
         # released via the store above). Captured before release_shared_weights() flips the flag.
         if self._ram_budget is not None and not uses_shared:
@@ -2554,7 +2563,8 @@ class ModelCache:
                     "it again locks them again. If that happens between images, raise max_cache_ram_gb so the models "
                     "of one generation fit."
                 )
-        return total_bytes
+        # The shared budget only recovers canonical bytes when their last owner releases them.
+        return shared_bytes_freed if uses_shared and self._budget_counts_store else total_bytes
 
     def _register_loaded_model_handle(self, cache_entry: CacheRecord, handle: Any) -> bool:
         if not memory_manager.device_is_integrated_cuda(self._execution_device):
@@ -2652,13 +2662,10 @@ class ModelCache:
         stale do not count).
         """
         prefix = f"{model_key}:"
-        matching: list[CacheRecord] = [
-            entry for key, entry in self._cached_models.items() if key == model_key or key.startswith(prefix)
-        ]
-
-        dropped: list[CacheRecord] = []
-        bytes_freed = 0
-        for entry in matching:
+        matching = [key for key in self._cached_models if key == model_key or key.startswith(prefix)]
+        dropped = bytes_freed = 0
+        for key in matching:
+            entry = self._cached_models[key]
             # A record with a first-use hold or live admission claim is deferred exactly like a
             # locked one: a live wrapper is about to lock it, or its loader is about to retrieve
             # it, and evicting now would detach the record mid-window. The stale mark makes the
@@ -2668,10 +2675,9 @@ class ModelCache:
             if entry.is_locked or entry.first_use_holds > 0 or entry.admission_in_flight:
                 entry.is_stale = True
                 continue
-            released = self._delete_cache_entry(entry)
-            bytes_freed += released
-            if self._cached_models.get(entry.key) is not entry:
-                dropped.append(entry)
+            bytes_freed += self._delete_cache_entry(entry)
+            dropped += 1
+            del entry  # The last dropped model must be reclaimable before the allocator trim.
 
         # Also forget this model's canonical shared CPU weights. A locked (stale-marked) entry keeps
         # its shared-store reference alive until unlock; without this, another device's rebuild of
@@ -2681,12 +2687,12 @@ class ModelCache:
 
         if dropped:
             self._notify_models_cleared(
-                models_cleared=len(dropped),
+                models_cleared=dropped,
                 bytes_requested=0,
                 bytes_freed=bytes_freed,
             )
             self.memory_manager.reclaim_unused_memory()
-        return len(dropped)
+        return dropped
 
     @cuda_device_synchronized
     def prepare_full_residency(self, entry: CacheRecord, working_mem_bytes: int) -> bool:
@@ -2740,18 +2746,19 @@ class ModelCache:
         return self.memory_manager.offload_model_from_vram(model_key)
 
     @cuda_device_synchronized
-    def offload_models_from_vram_except(self, keep_model_keys: Collection[str]) -> int:
+    def offload_models_from_vram_except(self, keep_model_keys: Collection[str], *, reclaim: bool = True) -> int:
         """Move every model whose key is not in `keep_model_keys` from VRAM to RAM, keeping it cached.
 
         The caller must hold `MODEL_LOAD_LOCK`'s read lock before entering the cache lock.
 
         `keep_model_keys` are plain model keys; a kept model keeps its submodels too. As with
         `offload_model_from_vram`, the entries stay resident in RAM, so a later use re-streams weights instead of
-        rebuilding from disk, and locked (in-use) entries are skipped.
+        rebuilding from disk, and locked (in-use) entries are skipped. The end-of-session release sets
+        `reclaim=False` to perform its own forced allocator trim outside the transfer locks.
 
         Returns the number of VRAM bytes freed.
         """
-        return self.memory_manager.offload_unlocked(keep_model_keys, keep_submodels=True)
+        return self.memory_manager.offload_unlocked(keep_model_keys, keep_submodels=True, reclaim=reclaim)
 
     @cuda_device_synchronized
     def offload_unlocked_models_from_vram(self, keep_cache_keys: Collection[str] = ()) -> int:

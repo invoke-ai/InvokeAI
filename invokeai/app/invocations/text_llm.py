@@ -14,14 +14,15 @@ from invokeai.app.services.system_prompt_records.system_prompt_records_common im
 )
 from invokeai.app.util.misc import SEED_MAX
 from invokeai.backend.model_manager.taxonomy import ModelType
+from invokeai.backend.streaming_generation import release_generation_on_error
 from invokeai.backend.text_llm_pipeline import (
     DEFAULT_SYSTEM_PROMPT,
     TextLLMPipeline,
     load_text_llm_tokenizer_and_processor,
 )
-from invokeai.backend.util.devices import TorchDevice
 
 
+@release_generation_on_error
 def _run_text_llm(
     context: InvocationContext,
     text_llm_model: ModelIdentifierField,
@@ -38,17 +39,15 @@ def _run_text_llm(
     )
 
     loaded = context.models.load(text_llm_model)
-    with loaded.model_on_device() as (_, model):
-        pipeline = TextLLMPipeline(model, tokenizer)
-        model_device = loaded.compute_device
-        return pipeline.run(
-            prompt=prompt,
-            system_prompt=system_prompt,
-            max_new_tokens=max_tokens,
-            seed=seed,
-            device=model_device,
-            dtype=TorchDevice.choose_torch_dtype(model_device),
-        )
+    model_device = loaded.compute_device
+    return TextLLMPipeline(loaded, tokenizer).run(
+        prompt=prompt,
+        system_prompt=system_prompt,
+        max_new_tokens=max_tokens,
+        seed=seed,
+        device=model_device,
+        is_canceled=context.util.is_canceled,
+    )
 
 
 @invocation(

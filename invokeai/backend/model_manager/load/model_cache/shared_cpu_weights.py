@@ -218,8 +218,8 @@ class SharedCpuWeightsStore:
             entry = self._entries.get(key)
             return entry.shell if entry is not None else None
 
-    def release(self, key: str, state_dict: dict[str, torch.Tensor] | None = None) -> None:
-        """Release one reference to `key`'s canonical state dict, freeing it when the count hits 0.
+    def release(self, key: str, state_dict: dict[str, torch.Tensor] | None = None) -> int:
+        """Release a reference and return the canonical bytes freed by this release, zero until the last holder.
 
         A `release()` for a key that is not present is a no-op (e.g. a cached model that never
         acquired shared weights, or a double eviction guard).
@@ -234,7 +234,7 @@ class SharedCpuWeightsStore:
         """
         with self._lock:
             self._drain_deferred_locked()
-            self._release_locked(key, state_dict)
+            return self._release_locked(key, state_dict)
 
     def release_deferred(self, key: str, state_dict: dict[str, torch.Tensor] | None = None) -> None:
         """Post a release to be applied by the next store operation, WITHOUT taking the store lock.
@@ -257,27 +257,28 @@ class SharedCpuWeightsStore:
                 return
             self._release_locked(key, state_dict)
 
-    def _release_locked(self, key: str, state_dict: dict[str, torch.Tensor] | None) -> None:
+    def _release_locked(self, key: str, state_dict: dict[str, torch.Tensor] | None) -> int:
         """The body of release(). Caller must hold self._lock."""
         entry = self._entries.get(key)
         if entry is not None and (state_dict is None or entry.state_dict is state_dict):
-            self._release_entry_locked(key, entry)
-            return
+            return self._release_entry_locked(key, entry)
         # Not the live canonical for `key` — it may be a retired (invalidated) entry whose
         # tensors are still being counted against the RAM budget.
         if state_dict is not None:
             for retired in self._retired:
                 if retired.state_dict is state_dict:
-                    self._release_entry_locked(key, retired)
-                    return
+                    return self._release_entry_locked(key, retired)
+        return 0
 
-    def _release_entry_locked(self, key: str, entry: _SharedWeightsEntry) -> None:
+    def _release_entry_locked(self, key: str, entry: _SharedWeightsEntry) -> int:
         entry.refcount -= 1
         if entry.refcount == 0:
             if self._entries.get(key) is entry:
                 del self._entries[key]
             else:
                 self._retired.remove(entry)
+            return entry.total_bytes
+        return 0
 
     def invalidate(self, model_key: str) -> int:
         """Forget the canonical entries (and shells) for `model_key` and all of its submodels, so no

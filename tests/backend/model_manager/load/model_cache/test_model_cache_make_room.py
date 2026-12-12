@@ -147,8 +147,7 @@ def test_held_record_survives_sibling_admissions_until_it_locks():
 
 
 def test_make_room_reports_what_it_cleared():
-    """The clear-model-cache route sums each device cache's result, so make_room must report
-    the entries it dropped and the bytes they held."""
+    """Report the entries dropped for a new admission and the bytes they held."""
     cache = _make_cache()
     cache.put("fresh", DummyModule())
     record = cache.get("fresh")
@@ -487,13 +486,7 @@ def test_make_room_host_sample_rises_when_the_evicted_model_actually_dies(monkey
         cache.shutdown()
 
 
-def test_make_room_force_bypasses_the_host_admission_ceiling_to_empty_the_cache(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """The "Clear Model Cache" route empties each device cache by asking make_room for 1000GB —
-    an admission-shaped request that on integrated CUDA is by definition impossible to fit. Its
-    intent is eviction, not admission, so force=True must evict every unlocked entry even when
-    the up-front ceiling would otherwise refuse without touching the cache."""
+def test_make_room_force_bypasses_the_host_admission_ceiling(monkeypatch: pytest.MonkeyPatch):
     cache = _make_cache()
     try:
         cache.memory_manager.local_ram_cache_size_bytes = 64 * GB
@@ -505,7 +498,7 @@ def test_make_room_force_bypasses_the_host_admission_ceiling_to_empty_the_cache(
         monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: 12 * GB)
         monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 0)
 
-        result = cache.make_room(1000 * GB, force=True)
+        result = cache.make_room(64 * GB, force=True)
 
         assert result.models_cleared == 2
         assert "idle1" not in cache._cached_models
@@ -852,6 +845,7 @@ def test_make_room_asks_idle_peer_cache_to_release_host_ram(monkeypatch: pytest.
         result = owner.make_room(25 * GB)
 
         assert result.ram_headroom_satisfied
+        assert (result.models_cleared, result.bytes_freed) == (1, 20 * GB)
         assert "idle" not in peer._cached_models
     finally:
         owner.shutdown()

@@ -30,7 +30,7 @@ def test_llava_uses_the_cpu_only_handle_even_on_an_accelerator_worker(node, monk
     handle = context.models.load.return_value
     handle.compute_device = torch.device("cpu")
     model = MagicMock(spec=LlavaOnevisionForConditionalGeneration, dtype=torch.float32)
-    handle.model_on_device.return_value.__enter__.return_value = (None, model)
+    handle.model = model
     monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("meta"))
     monkeypatch.setattr(TorchDevice, "choose_torch_dtype", lambda: torch.float16)
     monkeypatch.setattr(
@@ -42,7 +42,7 @@ def test_llava_uses_the_cpu_only_handle_even_on_an_accelerator_worker(node, monk
 
     assert node.invoke(context).value == "a fox"
     assert pipeline.return_value.run.call_args.kwargs["device"] == torch.device("cpu")
-    assert pipeline.return_value.run.call_args.kwargs["dtype"] == torch.float32
+    assert pipeline.call_args.args[0] is handle
 
 
 @pytest.mark.parametrize(

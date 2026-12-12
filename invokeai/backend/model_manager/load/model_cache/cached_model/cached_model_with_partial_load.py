@@ -431,8 +431,8 @@ class CachedModelWithPartialLoad:
         """
         return self._shared_store is not None
 
-    def release_shared_weights(self) -> None:
-        """Release this model's reference to its shared canonical CPU weights, if any.
+    def release_shared_weights(self) -> int:
+        """Release this model's reference and return any canonical CPU bytes freed.
 
         Must be called exactly once when the cache entry is evicted. Idempotent: a second call is a
         no-op. After release, the shared store frees the canonical tensors once the last device that
@@ -444,9 +444,11 @@ class CachedModelWithPartialLoad:
             self._shared_release_finalizer.detach()
             self._shared_release_finalizer = None
         if self._shared_store is not None and self._shared_key is not None:
-            self._shared_store.release(self._shared_key, self._cpu_state_dict)
+            released = self._shared_store.release(self._shared_key, self._cpu_state_dict)
             self._shared_store = None
             self._shared_key = None
+            return released
+        return 0
 
     def release_pinned_weights(self) -> bool:
         """Release this model's page-locked CPU weights (see `pin_streamed_weights`); whether it had any. Called on

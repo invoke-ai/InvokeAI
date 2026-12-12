@@ -201,9 +201,8 @@ def test_expand_prompt_with_an_image_runs_it_through_the_processor() -> None:
 def _services_recording_devices(model: object, seen: list[object]) -> MagicMock:
     """Model-manager services whose load and image read record the thread's session device."""
     loaded_model = MagicMock(compute_device=GPU1)
-    loaded_model.model_on_device.return_value.__enter__.return_value = (None, model)
-    loaded_model.model = MagicMock(spec=PreTrainedTokenizerBase)
-    loaded_model.model_in_ram.return_value = nullcontext(loaded_model.model)
+    loaded_model.model = model
+    loaded_model.model_in_ram.return_value = nullcontext(MagicMock(spec=PreTrainedTokenizerBase))
     services = MagicMock()
 
     def load_model(*args: object, **kwargs: object) -> MagicMock:
@@ -233,9 +232,9 @@ def _borrow_recording_load_lock(seen: list[object]) -> Callable[[str], object]:
     """The real off-queue borrow, noting whether the model-load lock was already held."""
     real = GENERATION_DEVICE_POOL.try_borrow_off_queue
 
-    def borrow(device_type: str) -> object:
+    def borrow(device_type: str, **kwargs) -> object:
         seen.append(("borrow under load lock", _model_load_lock.locked()))
-        return real(device_type)
+        return real(device_type, **kwargs)
 
     return borrow
 
@@ -300,7 +299,7 @@ def test_image_to_prompt_loads_and_runs_on_the_idle_gpu(tmp_path: Path, shared: 
         assert TorchDevice.get_session_device() is None
         assert pipeline_class.return_value.run.call_args.kwargs["device"] == GPU1
 
-    assert pipeline_class.return_value.run.call_args.kwargs["dtype"] == torch.float32
+    assert pipeline_class.call_args.args[0].model is model
     if not shared:
         cache.make_room.assert_not_called()
     assert seen == [

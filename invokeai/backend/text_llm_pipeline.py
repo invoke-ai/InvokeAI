@@ -1,21 +1,21 @@
 import copy
 import math
-import queue
 import threading
-import time
 import traceback
-from typing import TYPE_CHECKING, Any, Callable
+from collections.abc import Mapping
+from contextlib import ExitStack
+from functools import partial
+from typing import Any, Callable
 
 import torch
 from PIL.Image import Image, Resampling
 from transformers import PreTrainedModel, PreTrainedTokenizerBase, ProcessorMixin, TextIteratorStreamer
 from transformers.generation.logits_process import LogitsProcessor
 
+from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.streaming_generation import ProgressCallback, stream_generation
 from invokeai.backend.util.ram import model_load_oom_boundary
-
-if TYPE_CHECKING:
-    from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are an expert prompt writer for AI image generation. "
@@ -24,25 +24,13 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 
-ProgressCallback = Callable[[int, int], None]
-
 # The most pixels an image reaches a multimodal model with: 1024 x 1024, the budget BFL and diffusers give the FLUX.3
 # prompt upsampler for a single reference. A vision tower turns pixels into prompt tokens -- Qwen3.5 one per 32 x 32
 # patch, so a 4096 x 4096 image would be 16384 of them -- and the prompt's memory grows with them.
 MAX_IMAGE_PIXELS = 1024 * 1024
 
-# Backstop timeout (seconds) for the streamer's blocking queue.get() between tokens.
-# The common failure mode — generate() raising — is handled explicitly by calling
-# streamer.end() in the worker's except block, so this only guards the rarer case
-# where generate() hangs without raising and never signals end(). It is deliberately
-# generous because first-token latency on large models can be several seconds.
+# First-token latency can be several seconds on large models.
 STREAM_TIMEOUT = 120.0
-
-# Minimum interval (seconds) between progress emissions. Each emission re-encodes the
-# full accumulated text (O(n^2) overall) and pushes a socket event, so throttling keeps
-# the cost bounded when max_new_tokens is large. A final emission after the loop ensures
-# the reported token count is exact regardless of throttling.
-PROGRESS_EMIT_INTERVAL = 0.1
 
 
 _seeded_multinomial_state = threading.local()
@@ -149,7 +137,10 @@ class TextLLMPipeline:
     """
 
     def __init__(
-        self, model: PreTrainedModel, tokenizer: PreTrainedTokenizerBase, processor: ProcessorMixin | None = None
+        self,
+        model: PreTrainedModel | LoadedModelWithoutConfig,
+        tokenizer: PreTrainedTokenizerBase,
+        processor: ProcessorMixin | None = None,
     ):
         self._model = model
         self._tokenizer = tokenizer
@@ -165,7 +156,38 @@ class TextLLMPipeline:
         dtype: torch.dtype = torch.float16,
         progress_callback: ProgressCallback | None = None,
         image: Image | None = None,
+        *,
+        is_canceled: Callable[[], bool] | None = None,
+        worker_resources: ExitStack | None = None,
     ) -> str:
+        streamer = TextIteratorStreamer(
+            self._tokenizer, skip_prompt=True, skip_special_tokens=True, timeout=STREAM_TIMEOUT
+        )
+        return stream_generation(
+            self._model,
+            device=device,
+            tokenizer=self._tokenizer,
+            label="Text",
+            timeout=STREAM_TIMEOUT,
+            progress_callback=progress_callback,
+            is_canceled=is_canceled,
+            worker_resources=worker_resources,
+            prepare_inputs=partial(
+                self._prepare_inputs, prompt=prompt, system_prompt=system_prompt, image=image, device=device
+            ),
+            max_new_tokens=max_new_tokens,
+            do_sample=True,
+            temperature=0.7,
+            top_p=0.9,
+            streamer=streamer,
+            # Arm the generator only for Transformers' sampling call. Wrapping all of
+            # generate() in TorchFunctionMode intercepts every model-forward operator.
+            logits_processor=[_SeededMultinomialProcessor(_SeededMultinomialMode(seed))],
+        )
+
+    def _prepare_inputs(
+        self, model: PreTrainedModel, prompt: str, system_prompt: str, image: Image | None, device: torch.device
+    ) -> Mapping[str, Any]:
         # Build messages for chat template if supported, otherwise use raw prompt.
         used_chat_template = (
             hasattr(self._tokenizer, "apply_chat_template") and self._tokenizer.chat_template is not None
@@ -222,80 +244,8 @@ class TextLLMPipeline:
                 images=[_within_pixel_budget(image)],
                 return_tensors="pt",
                 add_special_tokens=False,
-            ).to(device=device, dtype=self._model.dtype)
-
-        streamer = TextIteratorStreamer(
-            self._tokenizer, skip_prompt=True, skip_special_tokens=True, timeout=STREAM_TIMEOUT
-        )
-        generation_kwargs = dict(
-            **inputs,
-            max_new_tokens=max_new_tokens,
-            do_sample=True,
-            temperature=0.7,
-            top_p=0.9,
-            streamer=streamer,
-            # Arm the generator only for Transformers' sampling call. Wrapping all of
-            # generate() in TorchFunctionMode intercepts every model-forward operator.
-            logits_processor=[_SeededMultinomialProcessor(_SeededMultinomialMode(seed))],
-        )
-
-        # model.generate blocks until done; run it in a thread so we can consume the
-        # streamer iteratively and emit progress.
-        generation_error: list[BaseException] = []
-
-        def _generate() -> None:
-            try:
-                self._model.generate(**generation_kwargs)
-            except BaseException as e:
-                generation_error.append(e)
-                # transformers only calls streamer.end() on the normal exit of the
-                # generation loop, so on failure we must signal it ourselves or the
-                # consumer below blocks forever on the streamer's queue.
-                streamer.end()
-
-        thread = threading.Thread(target=_generate, daemon=True)
-        thread.start()
-
-        chunks: list[str] = []
-        token_count = 0
-        last_emit = 0.0
-
-        def _emit_progress() -> None:
-            nonlocal token_count
-            # The streamer yields decoded text chunks rather than individual tokens.
-            # Re-tokenizing each chunk to count tokens is expensive; instead approximate
-            # by re-tokenizing the accumulated text. This is exact enough for a progress bar.
-            token_count = len(self._tokenizer.encode("".join(chunks), add_special_tokens=False))
-            if progress_callback is not None:
-                progress_callback(min(token_count, max_new_tokens), max_new_tokens)
-
-        try:
-            for chunk in streamer:
-                if not chunk:
-                    continue
-                chunks.append(chunk)
-                now = time.monotonic()
-                if progress_callback is not None and now - last_emit >= PROGRESS_EMIT_INTERVAL:
-                    _emit_progress()
-                    last_emit = now
-        except queue.Empty as e:
-            # The streamer timed out waiting for the next token: generate() stalled
-            # without raising and without signalling end(). Surface any captured error,
-            # otherwise raise a timeout rather than block on thread.join() below.
-            if generation_error:
-                raise generation_error[0] from e
-            raise RuntimeError(f"Text generation stalled (no output for {STREAM_TIMEOUT}s)") from e
-
-        # Guarantee a final emission so the reported token count is exact even if the
-        # last increment was throttled.
-        if progress_callback is not None and chunks:
-            _emit_progress()
-
-        thread.join()
-        if generation_error:
-            raise generation_error[0]
-
-        return "".join(chunks).strip()
+            ).to(device=device, dtype=model.dtype)
+        return inputs
 
 
 def _within_pixel_budget(image: Image) -> Image:

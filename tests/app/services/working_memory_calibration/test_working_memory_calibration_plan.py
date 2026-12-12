@@ -476,10 +476,10 @@ def test_on_a_16gb_card_the_largest_size_leaves_the_vae_fully_resident_beside_it
     ]
 
 
-def _cache(device: str, *, reserve_gb: float = 0.0, cap_gb: float | None = None) -> ModelCache:
+def _cache(device: str, *, reserve_gb: float = 0.0, cap_gb: float | None = None, floor_gb: float = 1.0) -> ModelCache:
     """A model cache whose execution device is `device`, built on the CPU: every memory query is patched out."""
     cache = ModelCache(
-        execution_device_working_mem_gb=1.0,
+        execution_device_working_mem_gb=floor_gb,
         enable_partial_loading=True,
         keep_ram_copy_of_weights=True,
         max_vram_cache_size_gb=cap_gb,
@@ -539,21 +539,24 @@ def test_the_plan_sizes_for_what_the_cache_gives_a_calibration_lock(
     assert max(case.width for case in plan.cases if case.line == "decode_fp32") == 1152
 
 
-def test_a_working_memory_floor_beyond_what_the_cache_gives_leaves_nothing_to_plan(
-    tmp_path: Path, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "worker_floor, global_floor, supported", [(15.0, 15.0, False), (15.0, 1.0, False), (1.0, 15.0, True)]
+)
+def test_the_plan_uses_the_calibration_devices_working_memory_floor(
+    tmp_path: Path, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch, worker_floor, global_floor, supported
 ) -> None:
-    """A lock never reserves less than `device_working_mem_gb`. Set beyond what the cache can give a calibration on
-    the card (the 16 GB card of the test above, 2048px at the default), even the smallest case's lock would leave the
-    VAE partly loaded: the plan says the card cannot calibrate rather than queue cases whose windows fit no line."""
+    """A 15 GiB floor on this worker leaves too little room for a fully resident VAE, even on the smallest case.
+    Changes to the global configuration after the cache was built must not alter the plan."""
     monkeypatch.setattr(devices, "device_is_integrated", lambda device: False)
     monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (14256 * MIB, 16304 * MIB)))
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 2048 * MIB)
-    monkeypatch.setattr(mock_invoker.services.configuration, "device_working_mem_gb", 15.0)
+    monkeypatch.setattr(mock_invoker.services.configuration, "device_working_mem_gb", global_floor)
 
-    plan = _plan_with_cache(tmp_path, mock_invoker, GPU, CARD_16GB, _cache("cuda:0"))
+    device = torch.device("cuda:1")
+    plan = _plan_with_cache(tmp_path, mock_invoker, device, CARD_16GB, _cache(str(device), floor_gb=worker_floor))
 
-    assert plan.cases == []
-    assert plan.supported is False
+    assert bool(plan.cases) is supported
+    assert plan.supported is supported
 
 
 @pytest.mark.parametrize("device", ["mps", "xpu:0"], ids=["mps", "integrated-xpu"])

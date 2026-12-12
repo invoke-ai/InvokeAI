@@ -710,22 +710,15 @@ class T5EncoderGGUFModel(_T5DtypeByDevice):
 
         match submodel_type:
             case SubModelType.Tokenizer2 | SubModelType.Tokenizer3:
-                return self._load_tokenizer()
+                from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
+
+                return load_bundled_t5_tokenizer()
             case SubModelType.TextEncoder2 | SubModelType.TextEncoder3:
                 return self._load_from_gguf(config, submodel_type)
 
         raise ValueError(
             f"Only Tokenizer and TextEncoder submodels are currently supported. Received: {submodel_type.value if submodel_type else 'None'}"
         )
-
-    def _load_tokenizer(self) -> AnyModel:
-        # GGUF T5 files don't bundle a tokenizer that transformers can read. Reuse the T5 v1.1 XXL
-        # tokenizer already vendored in the repo (Apache-2.0, same vocab), so no download is needed.
-        from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
-
-        tokenizer = load_bundled_t5_tokenizer()
-        tokenizer.model_max_length = 512
-        return tokenizer
 
     def _load_from_gguf(self, config: T5Encoder_GGUF_Config, submodel_type: SubModelType) -> AnyModel:
         model_path = Path(config.path)

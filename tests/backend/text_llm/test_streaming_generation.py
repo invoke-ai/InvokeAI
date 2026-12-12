@@ -1,0 +1,353 @@
+"""The request may finish before transformers.generate() releases the model."""
+
+import gc
+import queue
+import threading
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import torch
+from transformers import BatchFeature
+
+from invokeai.app.api.routers import utilities
+from invokeai.app.invocations import llava_onevision_vllm, text_llm
+from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
+from invokeai.backend import llava_onevision_pipeline, text_llm_pipeline
+from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache import memory_manager
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
+from invokeai.backend.model_manager.taxonomy import ModelType
+from invokeai.backend.util import device_pool
+from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
+from invokeai.backend.util.devices import TorchDevice
+from tests.fixtures.device_pool import GPU0, GPU1, two_gpu_pool
+
+
+class _Processor:
+    chat_template = "prompt"
+
+    def __init__(self):
+        self.tokenizer = self
+
+    def apply_chat_template(self, *args, **kwargs):
+        return "prompt"
+
+    def __call__(self, *args, **kwargs):
+        return BatchFeature({"input_ids": torch.tensor([[1]])})
+
+    def encode(self, *args, **kwargs):
+        return [1]
+
+
+class _Model(torch.nn.Linear):
+    dtype = torch.float32
+
+    def __init__(self):
+        super().__init__(2, 2)
+        self.release = threading.Event()
+        self.started = threading.Event()
+        self.worker = None
+        self.mode = "healthy"
+
+    def generate(self, streamer, **kwargs):
+        self.worker = threading.current_thread()
+        self.device_seen = TorchDevice.get_session_device()
+        self.criteria = kwargs.get("stopping_criteria")
+        self.started.set()
+        if self.mode == "healthy":
+            streamer.on_finalized_text("ok", stream_end=True)
+            return
+        if self.mode == "error":
+            raise ValueError("generate failed")
+        if self.mode == "callback":
+            streamer.on_finalized_text("a")
+        if self.mode == "after_end":
+            streamer.end()
+        assert self.release.wait(5), "caller failed to return while generate was blocked"
+
+    def finish(self):
+        self.release.set()
+        if self.worker:
+            self.worker.join(5)
+            assert not self.worker.is_alive()
+
+
+def _load(cache, key="model"):
+    record, claim = cache.get_with_first_use_claim(key)
+    return LoadedModelWithoutConfig(record, cache, claim)
+
+
+@pytest.fixture(params=[ModelType.TextLLM, ModelType.LlavaOnevision])
+def generation(request, monkeypatch, tmp_path):
+    """Exercise the actual utility callers, streamers and CPU cache. Only the external model and GPU pins are fake."""
+    cache = ModelCache(
+        ram_budget=RamBudget(max_bytes=2**30, shared_store=None),
+        shared_cpu_weights=None,
+        execution_device="cpu",
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=False,
+        max_ram_cache_size_gb=1,
+    )
+    model = _Model()
+    cache.put("model", model)
+    record = cache.get("model")
+    services = MagicMock()
+    services.model_manager.store.get_model.return_value = SimpleNamespace(
+        type=request.param, name="model", path=str(tmp_path)
+    )
+    services.model_manager.load.load_model.side_effect = lambda *a, **kw: _load(cache)
+    monkeypatch.setattr(utilities.ApiDependencies, "invoker", SimpleNamespace(services=services), raising=False)
+    if request.param is ModelType.TextLLM:
+        monkeypatch.setattr(utilities, "load_text_llm_tokenizer_and_processor", lambda *a, **kw: (_Processor(), None))
+
+        def run():
+            return utilities._run_expand_prompt("prompt", "model", 4, None, 1, "task", "user")[0]
+    else:
+        monkeypatch.setattr(utilities, "load_llava_processor", lambda *a, **kw: _Processor())
+        monkeypatch.setattr(utilities, "LlavaOnevisionProcessor", _Processor)
+        monkeypatch.setattr(llava_onevision_pipeline, "LlavaOnevisionForConditionalGeneration", _Model)
+
+        def run():
+            return utilities._run_image_to_prompt("image", "model", "prompt", "task", "user")
+
+    with two_gpu_pool(busy=(GPU0,)):
+        # Cache clears collect cycles. Restrict the walk to the objects this test creates.
+        gc.freeze()
+        try:
+            yield cache, record, model, services.events, run, request.param
+        finally:
+            gc.unfreeze()
+            model.finish()
+            cache.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["callback", "timeout", "after_end"])
+def test_early_return_keeps_cache_and_loan_until_generation_exits(generation, mode, monkeypatch):
+    cache, record, model, events, run, _ = generation
+    model.mode = mode
+    # An exception from the callback is not a timeout from the queue.
+    callback_error = queue.Empty("progress failed")
+
+    def progress(**kwargs):
+        if kwargs["phase"] == "generating":
+            raise callback_error
+
+    events.emit_llm_task_progress.side_effect = progress
+    with monkeypatch.context() as patch:
+        if mode != "callback":
+            patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.2)
+            patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.2)
+        with pytest.raises(queue.Empty if mode == "callback" else RuntimeError) as caught:
+            run()
+    if mode == "callback":
+        assert caught.value is callback_error
+    else:
+        assert "generation stalled" in str(caught.value)
+    assert record.is_locked
+    assert cache.clear_unlocked().models_cleared == 0
+    assert model.worker.is_alive()
+    assert model.device_seen == GPU1
+    assert TorchDevice.get_session_device() is None
+    assert GENERATION_DEVICE_POOL.is_lent_off_queue(GPU1)
+    assert model.criteria(torch.tensor([[1]]), None).item()
+    with monkeypatch.context() as patch:
+        patch.setattr(_Processor, "__call__", lambda *a, **kw: pytest.fail("prepared inputs before admission"))
+        with pytest.raises(RuntimeError, match="in use"):
+            run()
+    with pytest.raises(RuntimeError, match="in use"):
+        cache.lock(record, None)
+    model.finish()
+    assert not GENERATION_DEVICE_POOL.is_lent(GPU1)
+    assert cache.locks_held() == 0
+    events.emit_llm_task_progress.side_effect = None
+    model.mode = "healthy"
+    assert run() == "ok"
+    assert cache.clear_unlocked().models_cleared == 1
+
+
+def test_generation_failure_releases_model_and_borrow(generation):
+    cache, _, model, _, run, _ = generation
+    model.mode = "error"
+    with pytest.raises(ValueError, match="generate failed"):
+        run()
+    assert cache.locks_held() == 0
+    assert not GENERATION_DEVICE_POOL.is_lent(GPU1)
+    assert not model.worker.is_alive()
+    assert cache.clear_unlocked().models_cleared == 1
+
+
+def test_failed_thread_start_releases_claim_and_borrow(generation, monkeypatch):
+    cache, _, _, _, run, _ = generation
+
+    def no_threads(self):
+        assert cache.drop_model("model") == 0
+        raise RuntimeError("thread limit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", no_threads)
+        with pytest.raises(RuntimeError, match="thread limit") as retained:
+            run()
+    assert retained.value.__traceback__ is not None
+    assert not GENERATION_DEVICE_POOL.is_lent(GPU1)
+    assert TorchDevice.get_session_device() is None
+    assert cache._ram_budget.total_in_use() == 0
+
+
+def test_invocation_cancellation_stops_a_silent_worker_and_keeps_its_model(generation, monkeypatch):
+    cache, record, model, _, _, model_type = generation
+    model.mode = "timeout"
+    context = MagicMock()
+    context.models.load.return_value = _load(cache)
+    context.util.is_canceled.side_effect = model.started.is_set
+    identifier = ModelIdentifierField(key="model", hash="x", name="model", base="any", type=model_type)
+    if model_type is ModelType.TextLLM:
+        monkeypatch.setattr(text_llm, "load_text_llm_tokenizer_and_processor", lambda *a, **kw: (_Processor(), None))
+        node = text_llm.TextLLMInvocation(text_llm_model=identifier)
+    else:
+        monkeypatch.setattr(llava_onevision_vllm, "load_llava_processor", lambda *a, **kw: _Processor())
+        monkeypatch.setattr(llava_onevision_vllm, "LlavaOnevisionProcessor", _Processor)
+        context.models.get_config.return_value = identifier
+        node = llava_onevision_vllm.LlavaOnevisionVllmInvocation(vllm_model=identifier)
+    with pytest.raises(CanceledException):
+        node.invoke(context)
+    assert record.is_locked
+    assert model.criteria(torch.tensor([[1]]), None).item()
+    assert cache.clear_unlocked().models_cleared == 0
+    cache.put("other", _Model())
+    other = _load(cache, "other")
+    assert text_llm_pipeline.TextLLMPipeline(other, _Processor()).run("prompt") == "ok"
+    model.finish()
+    assert cache.locks_held() == 0
+    assert cache.clear_unlocked().models_cleared == 2
+
+
+def test_worker_pin_failure_releases_the_unentered_model_context(generation, monkeypatch):
+    cache, record, model, _, run, _ = generation
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda device: True)
+    caller = threading.current_thread()
+    set_device = device_pool.set_torch_current_device
+
+    def fail_worker_pin(device):
+        if threading.current_thread() is not caller:
+            raise RuntimeError("worker pin failed")
+        set_device(device)
+
+    monkeypatch.setattr(device_pool, "set_torch_current_device", fail_worker_pin)
+    with pytest.raises(RuntimeError, match="worker pin failed") as retained:
+        run()
+    assert retained.value.__traceback__ is not None
+    assert not model.started.is_set()
+    assert not record.live_handles
+    assert not GENERATION_DEVICE_POOL.is_lent(GPU1)
+    assert cache.clear_unlocked().models_cleared == 1
+
+
+def test_retained_preparation_error_does_not_protect_weights(generation, monkeypatch):
+    cache, record, model, _, run, _ = generation
+    seen = []
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda device: True)
+
+    def fail_template(*args, **kwargs):
+        seen.append(record.is_locked)
+        raise ValueError("template failed")
+
+    monkeypatch.setattr(_Processor, "apply_chat_template", fail_template)
+    with pytest.raises(ValueError, match="template failed") as retained:
+        run()
+    assert retained.value.__traceback__ is not None
+    assert not model.started.is_set()
+    assert not record.live_handles
+    assert cache.drop_model("model") == 1
+    assert seen == [True]
+
+
+def test_inputs_move_under_the_model_lock_on_the_worker(generation, monkeypatch):
+    cache, record, model, _, run, kind = generation
+    placements = []
+    transfer = BatchFeature.to
+
+    def record_transfer(self, *args, **kwargs):
+        placements.append((threading.current_thread(), record.is_locked, kwargs.get("dtype")))
+        return transfer(self, *args, **kwargs)
+
+    monkeypatch.setattr(BatchFeature, "to", record_transfer)
+    assert run() == "ok"
+    assert placements == [(model.worker, True, torch.float32 if kind is ModelType.LlavaOnevision else None)]
+
+
+def test_replaced_pool_keeps_the_new_session_when_a_late_worker_exits(generation):
+    _, _, model, events, run, _ = generation
+    model.mode = "callback"
+
+    def progress(**kwargs):
+        if kwargs["phase"] == "generating":
+            raise CanceledException
+
+    events.emit_llm_task_progress.side_effect = progress
+    with pytest.raises(CanceledException):
+        run()
+    GENERATION_DEVICE_POOL.set_generation_devices([GPU1])
+    GENERATION_DEVICE_POOL.acquire_session(GPU1)
+    model.finish()
+    assert GENERATION_DEVICE_POOL.any_other_device_busy(None)
+    GENERATION_DEVICE_POOL.release_session(GPU1)
+
+
+def test_unborrowed_worker_does_not_claim_the_busy_device(monkeypatch):
+    with two_gpu_pool() as pins:
+        GENERATION_DEVICE_POOL.set_generation_devices([GPU0])
+        GENERATION_DEVICE_POOL.acquire_session(GPU0)
+        model = _Model()
+        seen = []
+
+        def prepare(self, *args, **kwargs):
+            seen.append((TorchDevice.runs_session_on(GPU0), TorchDevice._another_generation_device_busy()))
+            return self
+
+        monkeypatch.setattr(BatchFeature, "to", prepare)
+        assert text_llm_pipeline.TextLLMPipeline(model, _Processor()).run("prompt", device=GPU0) == "ok"
+        assert model.device_seen is None
+        assert pins == [GPU0]
+        assert seen == [(False, True)]
+
+
+@pytest.mark.parametrize("failure", ["cancel", "placement"])
+def test_never_locked_worker_claim_releases_shutdown_budget(generation, failure, monkeypatch):
+    cache, record, _, _, _, kind = generation
+    loaded = _load(cache)
+    cache.shutdown()
+    assert record.is_stale and cache._ram_budget.total_in_use()
+    if failure == "placement":
+
+        def refuse(*args, **kwargs):
+            raise ValueError("placement failed")
+
+        monkeypatch.setattr(cache, "lock", refuse)
+
+    with pytest.raises(CanceledException if failure == "cancel" else ValueError):
+        if kind is ModelType.LlavaOnevision:
+            llava_onevision_pipeline.LlavaOnevisionPipeline(loaded, _Processor()).run(
+                "prompt", [], torch.device("cpu"), torch.float32, is_canceled=lambda: failure == "cancel"
+            )
+        else:
+            text_llm_pipeline.TextLLMPipeline(loaded, _Processor()).run(
+                "prompt", is_canceled=lambda: failure == "cancel"
+            )
+    assert cache._ram_budget.total_in_use() == 0
+
+
+@pytest.mark.parametrize("generation", [ModelType.LlavaOnevision], indirect=True)
+def test_rejected_llava_model_does_not_keep_a_handle_in_the_error(generation, monkeypatch):
+    cache, record, model, _, run, _ = generation
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda device: True)
+    monkeypatch.setattr(llava_onevision_pipeline, "LlavaOnevisionForConditionalGeneration", torch.nn.Conv2d)
+    with pytest.raises(TypeError, match="Expected LlavaOnevisionForConditionalGeneration") as retained:
+        run()
+    assert retained.value.__traceback__ is not None
+    assert not model.started.is_set()
+    assert not record.live_handles
+    assert cache.clear_unlocked().models_cleared == 1

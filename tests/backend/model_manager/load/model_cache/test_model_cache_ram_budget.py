@@ -108,6 +108,36 @@ def test_shared_model_counts_once_in_global_budget(mock_logger):
         cache_b.shutdown()
 
 
+@pytest.mark.parametrize("partial", [False, True])
+def test_admission_reports_deduplicated_peer_bytes_and_local_events(mock_logger, monkeypatch, partial):
+    monkeypatch.setattr(memory_manager, "device_has_dedicated_vram", lambda _: partial)
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(max_bytes=3 * S, shared_store=store)
+    owner = _make_cache(store, budget, mock_logger, partial=partial)
+    peer = _make_cache(store, budget, mock_logger, partial=partial)
+    try:
+        owner.put("shared", DummyModule(), prefetch=True)
+        peer.put("shared", DummyModule(), prefetch=True)
+        peer.put("other", DummyModule(), prefetch=True)
+        owner.stats = CacheStats()
+        peer.stats = CacheStats()
+        local, remote = [], []
+        owner.on_cache_models_cleared(lambda **event: local.append((event["models_cleared"], event["bytes_freed"])))
+        peer.on_cache_models_cleared(lambda **event: remote.append((event["models_cleared"], event["bytes_freed"])))
+
+        result = owner.make_room(2 * S)
+
+        assert (result.models_cleared, result.bytes_freed) == (2, S)
+        assert budget.total_in_use() == S
+        assert set(peer._cached_models) == {"other"}
+        assert local == [(1, 0)]
+        assert remote == [(1, S)]
+        assert owner.stats.cleared == peer.stats.cleared == 1
+    finally:
+        owner.shutdown()
+        peer.shutdown()
+
+
 def test_matching_put_releases_pin_if_injection_fails_after_peer_eviction(mock_logger, monkeypatch):
     store = SharedCpuWeightsStore()
     budget = RamBudget(max_bytes=8 * 8 * 4, shared_store=store)
@@ -1393,7 +1423,7 @@ def test_post_shutdown_admission_gets_no_first_use_grace(mock_logger):
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-def test_worker_death_after_shutdown_recovers_its_stranded_holds(mock_logger):
+def test_worker_death_after_shutdown_recovers_its_stranded_holds(mock_logger, monkeypatch):
     """A worker that dies *after* shutdown()'s liveness check must run the recovery itself.
 
     shutdown() retains a record whose wrapper is still inside its get()->lock() window, counting on
@@ -1411,12 +1441,25 @@ def test_worker_death_after_shutdown_recovers_its_stranded_holds(mock_logger):
     record = loaded_model._cache_record
     assert record.first_use_holds == 1
 
+    # The last record's holder is gone and its release was lost with the worker.
+    cache.put("last", DummyModule())
+    cache.register_first_use_hold(cache.get("last"))
+    last = weakref.ref(cache.get("last").cached_model)
+    reclaimed_at_trim = []
+
+    def observe_trim() -> EmptyCacheOutcome:
+        reclaimed_at_trim.append(last() is None)
+        return EmptyCacheOutcome.RAN
+
+    monkeypatch.setattr(TorchDevice, "empty_cache", observe_trim)
+
     # shutdown() sees a live worker, so it retains the held record for its holder.
     cache.shutdown()
     assert cache._cached_models.get("m") is record
     assert store.refcount("m") == 1
 
     _kill_worker_abnormally(cache, record)
+    assert reclaimed_at_trim == [True]
 
     assert record.first_use_holds == 0, "the dying worker left its stranded hold standing"
     assert "m" not in cache._cached_models, "a record nothing can ever release stayed resident"

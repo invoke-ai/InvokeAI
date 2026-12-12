@@ -22,6 +22,7 @@ class CacheRecord:
     live_handles: weakref.WeakSet = field(default_factory=weakref.WeakSet, repr=False)
     detached: bool = False
     _device_locks: int = 0
+    exclusive: bool = field(default=False, init=False)
     _ram_locks: int = field(default=0, init=False)
     # Set by ModelCache.drop_model() when the entry was locked at invalidation time.
     # ModelCache.unlock() evicts the entry as soon as the last lock releases so a setting
@@ -130,6 +131,7 @@ class CacheRecord:
             self._ram_locks -= 1
         else:
             self._device_locks -= 1
+            self.exclusive = False
 
     @property
     def is_locked(self) -> bool:

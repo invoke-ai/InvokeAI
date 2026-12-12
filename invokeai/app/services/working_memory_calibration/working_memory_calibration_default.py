@@ -206,6 +206,8 @@ class DeviceMemory:
     the counters give no such pair: MPS reads no reserve beside the driver's figure, and XPU's driver figure is
     device-wide. On a device that shares system memory, the rest of what the process holds is already out of
     `capacity_bytes`, which counts the RAM the host has available."""
+    working_memory_floor_bytes: int = 0
+    """Minimum working memory reserved by this device's cache, within the capacity above."""
 
 
 def _vae_dtypes(device: torch.device) -> VaeDtypes:
@@ -1809,6 +1811,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             return self._untiled_decode_reservation(estimator, height, width, dtype, device)
 
         specs = import_estimator_modules()
+        capacity, floor = self._decode_capacity(device, specs) if device is not None else (None, 0)
         return build_plan(
             target,
             self._available_models(),
@@ -1819,8 +1822,8 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             vae_dtypes=self._vae_dtypes_on(device),
             reservation=reservation,
             specs=specs,
-            capacity_bytes=self._decode_capacity(device, specs) if device is not None else None,
-            working_memory_floor_bytes=int(self._services.configuration.device_working_mem_gb * 2**30),
+            capacity_bytes=capacity,
+            working_memory_floor_bytes=floor,
             force_tiled_decode=self._services.configuration.force_tiled_decode,
         )
 
@@ -1843,13 +1846,17 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
         then asks the same cache for."""
         load = self._services.model_manager.load
         cache = load.ram_caches.get(str(TorchDevice.normalize(device))) or load.ram_cache
+        manager = cache.memory_manager
         reading = read_counters(device)
         outside = None if reading.driver is None or reading.reserved is None else reading.driver - reading.reserved
-        return DeviceMemory(capacity_bytes=cache.calibration_capacity(), outside_torch_bytes=outside)
+        return DeviceMemory(
+            capacity_bytes=manager.calibration_capacity(),
+            outside_torch_bytes=outside,
+            working_memory_floor_bytes=manager.working_memory_floor_bytes,
+        )
 
-    def _decode_capacity(self, device: torch.device, specs: Mapping[str, EstimatorSpec]) -> int:
-        """What the model cache can give one decode and its VAE on `device` (`DeviceMemory.capacity_bytes`): what a
-        calibration's lock gets once its pre-lock offload ran, the cache's reserves and cap applied.
+    def _decode_capacity(self, device: torch.device, specs: Mapping[str, EstimatorSpec]) -> tuple[int, int]:
+        """Capacity for a decode and its VAE after the pre-lock offload, and the lock's working-memory floor.
 
         This process's memory outside torch's allocator counts at the larger of what it is now and the most a stored
         window of this environment found it at (`recorded_outside_torch_bytes`, over the windows of the estimators a
@@ -1865,7 +1872,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             recorded = recorded_outside_torch_bytes(known.file, known.env_id, specs)
             if recorded is not None:
                 capacity -= max(0, recorded - (memory.outside_torch_bytes or 0))
-        return capacity
+        return capacity, memory.working_memory_floor_bytes
 
     def _present_backends(self) -> dict[str, Backend]:
         """The backend of each device class a GPU generation device here belongs to, by device class id."""
