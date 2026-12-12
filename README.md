@@ -119,17 +119,26 @@ Invoke is free software under the Apache 2.0 license, made by [contributors arou
 
 Invoke's open-source development is funded by its sponsors. If Invoke is valuable to you or your business, [sponsor us][sponsor link]; it pays for maintenance, new features and community support.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-light.webp" alt="CI powered by Blacksmith" width="275"></picture>
+### In-Kind Support Providers
 
-[Blacksmith](https://www.blacksmith.sh/) runs Invoke's continuous integration on its virtual machines.
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-light.webp" alt="CI powered by Blacksmith" width="275"></picture>   [Blacksmith](https://www.blacksmith.sh/) runs Invoke's continuous integration on its virtual machines.
 
-**Power users ($50/mo)**
+<a href="https://nvidia.com/en-us/"><img src="https://upload.wikimedia.org/wikipedia/commons/8/8e/Logo-nvidia-transparent-PNG.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original" width=64 align="middle" alt="NVIDIA Logo" /></a> NVIDIA has provided the development team with hardware for development and testing.
+
+<a href="https://github.com/ossign"><img src="https://avatars.githubusercontent.com/u/202771000?s=200&v=4" alt="OSSign Logo" width=64 align="middle"/> OSSign code signs our Windows binaries</a>
+
+### Studio Tier ($250/mo)
+
+<a href="https://everxcloud.ai/en"><img src="https://media2.dev.to/dynamic/image/width=1080,height=1080,fit=cover,gravity=auto,format=auto/https%3A%2F%2Fdev-to-uploads.s3.us-east-2.amazonaws.com%2Fuploads%2Farticles%2Ftksze5jamjknb0xtl7z5.png" align="middle" alt="EverXLogo" width=64 />EverXCloud</a>
+
+### Power Users Tier ($50/mo)
 
 <a href="https://github.com/mickr777"><img src="https://github.com/mickr777.png?size=64" width="32" height="32" align="middle" alt=""> mickr777</a> &nbsp;
 <a href="https://github.com/Astroburner"><img src="https://github.com/Astroburner.png?size=64" width="32" height="32" align="middle" alt=""> Astroburner</a> &nbsp;
 and 2 anonymous donors
 
-**Backers ($15/mo)**
+
+### Backers Tier ($15/mo)
 
 <a href="https://github.com/apokolypsse"><img src="https://github.com/apokolypsse.png?size=64" width="32" height="32" align="middle" alt=""> apokolypsse</a> &nbsp;
 <a href="https://github.com/Romeotechguy"><img src="https://github.com/Romeotechguy.png?size=64" width="32" height="32" align="middle" alt=""> Romeotechguy</a> &nbsp;
