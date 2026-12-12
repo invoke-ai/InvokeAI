@@ -14,6 +14,9 @@ const transport = vi.hoisted(() => ({
 }));
 
 vi.mock('@platform/transport/http', () => ({
+  apiDeleteIfPresent: async (url: string) => {
+    await transport.apiFetch(url, { method: 'DELETE' });
+  },
   apiFetch: transport.apiFetch,
   apiFetchJson: transport.apiFetchJson,
   getApiErrorMessage: (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback),
