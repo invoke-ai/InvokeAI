@@ -85,14 +85,25 @@ def test_control_kinds_match_the_frontend_policy(kind: ControlKind, expected: se
 
 
 def test_reference_images_and_the_conditions_on_them() -> None:
-    """Qwen-Image and Anima are the bases whose answer depends on the variant: Qwen-Image takes
+    """Qwen-Image, Anima and Wan are the bases whose answer depends on the variant: Qwen-Image takes
     reference images only as `edit`, Anima only on the Qwen3-conditioned releases the IP-Adapter was
-    trained on (not Anima-3.8B's Qwen3.5 variant). Qwen-Image-2.1 is the only one whose answer depends
-    on the encoder carrying a vision tower."""
+    trained on (not Anima-3.8B's Qwen3.5 variant), Wan only as I2V-A14B, whose denoiser needs one.
+    Qwen-Image-2.1 is the only one whose answer depends on the encoder carrying a vision tower."""
     supported = {
         b.value for b in generative_bases() if (f := get(b, FeaturesFacet)) is not None and f.supports_reference_images
     }
-    assert supported == {"flux", "flux2", "flux3", "sd-1", "sdxl", "qwen-image", "krea-2", "anima", "qwen-image-2-1"}
+    assert supported == {
+        "flux",
+        "flux2",
+        "flux3",
+        "sd-1",
+        "sdxl",
+        "qwen-image",
+        "krea-2",
+        "anima",
+        "qwen-image-2-1",
+        "wan",
+    }
 
     needs_tower = {
         b.value
@@ -106,11 +117,15 @@ def test_reference_images_and_the_conditions_on_them() -> None:
         for b in generative_bases()
         if (f := get(b, FeaturesFacet)) is not None and f.reference_images_require_variant is not None
     }
-    assert conditional == {"qwen-image": "edit", "anima": "anima_qwen3"}
+    assert conditional == {"qwen-image": "edit", "anima": "anima_qwen3", "wan": "i2v_a14b"}
 
     # Up to four images, attended together by `anima_denoise` (experimental: the adapter was trained on one).
     anima = get(BaseModelType.Anima, FeaturesFacet)
     assert anima is not None and anima.max_reference_images == 4
+
+    # One reference frame: `wan_denoise.ref_image` is a single field.
+    wan = get(BaseModelType.Wan, FeaturesFacet)
+    assert wan is not None and wan.max_reference_images == 1
 
 
 def test_regional_guidance_and_its_negative_subset() -> None:

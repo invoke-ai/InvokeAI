@@ -1055,6 +1055,33 @@ describe('Krea-2, Ideogram 4 and Wan graphs', () => {
     expect(getNodeByType(graph, 'wan_l2v')).toBeUndefined();
   });
 
+  it('encodes the Wan I2V reference frame at the denoise size into wan_denoise.ref_image', () => {
+    const i2v: MainModelConfig = { ...wanDiffusers, key: 'wan-i2v', variant: 'i2v_a14b' };
+    const referenceImages: GenerateSettings['referenceImages'] = [
+      {
+        config: {
+          image: { original: { image: { height: 768, image_name: 'frame.png', width: 512 } } },
+          type: 'wan_reference_image',
+        },
+        id: 'frame',
+        isEnabled: true,
+      },
+    ];
+    const graph = compile(i2v, { height: 640, referenceImages, width: 832 });
+
+    expect(graph.nodes.ref_image_encoder).toMatchObject({
+      height: 640,
+      image: { image_name: 'frame.png' },
+      type: 'wan_ref_image_encoder',
+      width: 832,
+    });
+    expect(getEdge(graph, 'ref_image_encoder', 'vae')?.source.node_id).toBe('model_loader');
+    expect(getEdge(graph, 'denoise_latents', 'ref_image')?.source.node_id).toBe('ref_image_encoder');
+    expect(getNodeByType(graph, 'core_metadata')?.ref_images).toMatchObject([{ id: 'frame' }]);
+    // Only the I2V expert reads a reference frame.
+    expect(() => compile(wanDiffusers, { referenceImages })).toThrow(/cannot use Reference image 1/);
+  });
+
   it('passes the optional Wan low-noise expert to a single-file A14B model, and to no other', () => {
     const wanHigh: MainModelConfig = {
       base: 'wan',
