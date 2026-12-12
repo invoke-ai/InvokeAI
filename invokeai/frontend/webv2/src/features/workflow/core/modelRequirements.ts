@@ -55,6 +55,7 @@ const MODEL_TYPE_LABELS: Record<string, string> = {
   qwen3_vl_vision_tower: 'Qwen3 VL vision tower',
   qwen3_5_encoder: 'Qwen3.5 encoder',
   qwen_vl_encoder: 'Qwen VL encoder',
+  sam3: 'SAM 3',
   siglip: 'SigLIP',
   spandrel_image_to_image: 'upscaler',
   t2i_adapter: 'T2I Adapter',
