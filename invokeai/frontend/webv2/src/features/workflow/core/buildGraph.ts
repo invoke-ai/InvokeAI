@@ -1,4 +1,4 @@
-import { isSeedMode, planSeedSubmission, SEED_MAX, type SeedMode, wrapSeed } from '@platform/core/seed';
+import { isSeedMode, SEED_MAX, type SeedMode, wrapSeed } from '@platform/core/seed';
 
 import type { CompiledWorkflowGraph, WorkflowBackendGraph } from './graphContracts';
 import type {
@@ -8,7 +8,6 @@ import type {
   ProjectGraphState,
   WorkflowFieldInstance,
   WorkflowInvocationNode,
-  WorkflowSeedFieldAdvance,
 } from './types';
 
 import {
@@ -421,24 +420,14 @@ export interface WorkflowSeedAssignment {
   seedStep: -1 | 1;
 }
 
-export interface WorkflowSeedPlan {
-  /** Every unconnected seed input in a varying mode, with its first seed; fixed inputs are absent. */
-  seeds: WorkflowSeedAssignment[];
-  /** Stepping-mode fields to move once the submission is reserved. */
-  seedAdvances: WorkflowSeedFieldAdvance[];
-}
-
-/** Seed starts are chosen once per submission; random preserves the entered seed, stepping reports the next one. */
+/** First seeds of unconnected varying seed inputs; random draws one, stepping starts at the authored value. */
 export const planWorkflowSeeds = (
   document: ProjectGraphState,
   templates: InvocationTemplates,
-  context: WorkflowFieldContext,
-  batchCount: number,
-  batchSize = 1
-): WorkflowSeedPlan => {
+  context: WorkflowFieldContext
+): WorkflowSeedAssignment[] => {
   const judgement = judgeWorkflowFields(document, templates, context);
   const seeds: WorkflowSeedAssignment[] = [];
-  const seedAdvances: WorkflowSeedFieldAdvance[] = [];
 
   for (const node of getExecutableNodes(document)) {
     for (const [fieldName, state] of judgement.nodes.get(node.id)?.fields ?? []) {
@@ -459,36 +448,17 @@ export const planWorkflowSeeds = (
           : typeof state.template.default === 'number'
             ? state.template.default
             : 0;
-      const startSeed = seedMode === 'random' ? Math.floor(Math.random() * SEED_MAX) : wrapSeed(authoredSeed);
-      // Every session gets its own seed, as ComfyUI's per-execution advance does, so the walk spans the batch.
-      const plan = planSeedSubmission({
-        batchCount,
-        promptCount: batchSize,
-        seedBehaviour: 'per-image',
-        seedMode,
-        startSeed,
-      });
 
       seeds.push({
         fieldName,
         nodeId: node.id,
-        seed: startSeed,
+        seed: seedMode === 'random' ? Math.floor(Math.random() * SEED_MAX) : wrapSeed(authoredSeed),
         seedStep: seedMode === 'decrement' ? -1 : 1,
       });
-
-      if (plan.nextSeed !== null) {
-        seedAdvances.push({
-          fieldName,
-          ...(typeof instance?.value === 'number' ? { fromSeed: instance.value } : {}),
-          nodeId: node.id,
-          seedMode,
-          toSeed: plan.nextSeed,
-        });
-      }
     }
   }
 
-  return { seedAdvances, seeds };
+  return seeds;
 };
 
 export const applyWorkflowSeeds = (
@@ -511,12 +481,13 @@ export const applyWorkflowSeeds = (
   return graph;
 };
 
-export interface WorkflowSubmissionPlan extends WorkflowSeedPlan {
+export interface WorkflowSubmissionPlan {
   batchCount: number;
   /** Batch-node groups, in the backend's product-of-zips shape; empty without batch nodes. */
   batchData: WorkflowBatchDatum[][];
   batchSize: number;
   graph: CompiledWorkflowGraph;
+  seeds: WorkflowSeedAssignment[];
 }
 
 export interface WorkflowSubmissionPlanOptions extends CompileProjectGraphOptions {
@@ -544,22 +515,13 @@ export const planWorkflowSubmission = (
     return null;
   }
 
-  const seedPlan = planWorkflowSeeds(
-    document,
-    templates,
-    { hasAutoBoard: isNamedAutoBoard(autoBoardId) },
-    batchCount,
-    batchPlan.batchSize
-  );
+  const seeds = planWorkflowSeeds(document, templates, { hasAutoBoard: isNamedAutoBoard(autoBoardId) });
 
   return {
-    ...seedPlan,
     batchCount,
     batchData: batchPlan.groups,
     batchSize: batchPlan.batchSize,
-    graph: applyWorkflowSeeds(
-      compileProjectGraph(document, templates, { autoBoardId, isBoardDestination }),
-      seedPlan.seeds
-    ),
+    graph: applyWorkflowSeeds(compileProjectGraph(document, templates, { autoBoardId, isBoardDestination }), seeds),
+    seeds,
   };
 };
