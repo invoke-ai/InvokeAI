@@ -78,6 +78,19 @@ def test_transfer_scratch_must_fit_before_the_first_move_and_on_retry(cache, mon
         cache.unlock(entry)
 
 
+def test_device_cap_cannot_block_streaming_when_host_can_fund_scratch(cache):
+    model = torch.nn.Sequential(_external_layer())
+    cache.put("model", model, execution_device=META)
+    entry = cache.get("model")
+    # The 2 MiB working reserve exceeds the 1 MiB cache cap, but host RAM covers it and the 4 MiB scratch.
+    cache._max_vram_cache_size_gb = 1 / 1024
+    assert cache.lock(entry, 2 * MB)
+    try:
+        assert model[0].weight.device.type == "cpu"
+    finally:
+        cache.unlock(entry)
+
+
 def test_allocator_credit_cannot_fund_cpu_scratch(cache, monkeypatch):
     cache.put("model", torch.nn.Sequential(_external_layer()), execution_device=META)
     entry = cache.get("model")

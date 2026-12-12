@@ -517,8 +517,9 @@ class CachedModelWithPartialLoad:
         memory: the copies in flight, at most `weight_streaming.STREAM_BUDGET_BYTES`. The layer being computed needs
         no reserve, the synchronous path holds it as well.
 
-        The answer is the plan. If copies in flight cannot fit after mandatory allocations, the integrated
-        lock uses blocking copies even for weights that an earlier lock registered.
+        Overlapping locks share this wrapper's latest plan. On integrated CUDA, a zero reserve switches
+        them to blocking copies even for previously registered weights. A trim that moves no weights can
+        withdraw the plan but never starts a new stream.
         """
         self._streaming_reserve = 0
         if self._streamable_bytes == 0 or not self._streams_weights():

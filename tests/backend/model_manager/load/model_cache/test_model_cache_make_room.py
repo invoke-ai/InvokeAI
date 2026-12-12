@@ -277,18 +277,46 @@ def test_make_room_sweep_stops_after_one_drop_when_an_empty_cache_shows_it_cover
         cache.shutdown()
 
 
-def test_make_room_sweep_does_not_over_drop_when_a_per_drop_release_is_deferred_by_a_busy_peer(
+def test_make_room_reaches_cpu_weights_when_a_deferred_release_is_too_small(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """A busy generation peer defers the sweep's per-drop ``empty_cache()``: the dropped entry's host
-    pages stay in the allocator, so the pool sample never rises and an unaccounted sweep would drop
-    every idle entry for a shortfall the first drop already covers. The sweep stops at the deferred
-    release instead of clearing more idle entries. The deferred bytes are not credited toward admission
-    (the driver still counts them as used until the release runs from a quiet moment), so the request is
-    reported unsatisfied and refused; the surviving idle entries are kept for that retry."""
     cache = _make_cache()
     try:
-        cache._ram_cache_size_bytes = 64 * GB
+        for key in ("device", "cpu", "spare"):
+            cache.put(key, DummyModule())
+        size = cache._cached_models["cpu"].cached_model.total_bytes()
+        cache._cached_models["device"].cached_model.cur_vram_bytes = lambda: size // 2  # type: ignore[method-assign]
+        _assume_integrated_cuda(cache, monkeypatch)
+        monkeypatch.setattr(TorchDevice, "empty_cache", lambda: EmptyCacheOutcome.DEFERRED)
+        monkeypatch.setattr(
+            model_cache_module, "_host_memory_available", lambda: 0 if "cpu" in cache._cached_models else size
+        )
+
+        result = cache.make_room(0, host_bytes_needed=size)
+
+        assert result.ram_headroom_satisfied
+        assert result.models_cleared == 2
+        assert set(cache._cached_models) == {"spare"}
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("cache_mb", "host_mb", "release_after_first", "survivors"),
+    [
+        (64, 64, False, {"idle2", "idle3"}),
+        (128, 64, False, {"idle3"}),
+        (64, 160, False, {"idle3"}),
+        (64, 160, True, set()),
+    ],
+)
+def test_make_room_sweep_stops_when_pending_releases_cover_the_remaining_shortfall(
+    monkeypatch: pytest.MonkeyPatch, cache_mb: int, host_mb: int, release_after_first: bool, survivors: set[str]
+):
+    """Only device pages still pending in the same release epoch can spare further idle models."""
+    cache = _make_cache()
+    try:
+        cache._ram_cache_size_bytes = 3 * 64 * MB
         for key in ("idle1", "idle2", "idle3"):
             cache.put(key, DummyModule())
             cache._cached_models[key].cached_model.total_bytes = lambda: 64 * MB  # type: ignore[method-assign]
@@ -297,15 +325,17 @@ def test_make_room_sweep_does_not_over_drop_when_a_per_drop_release_is_deferred_
         monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
         # The sample never rises: a deferred release returns nothing to the driver yet.
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 32 * MB)
-        monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kwargs: EmptyCacheOutcome.DEFERRED))
+        # A concurrent flush can settle the first drop before this thread requests its own release.
+        monkeypatch.setattr(
+            TorchDevice, "release_epoch", lambda: int(release_after_first and "idle1" not in cache._cached_models)
+        )
+        monkeypatch.setattr(TorchDevice, "empty_cache", lambda: EmptyCacheOutcome.DEFERRED)
 
-        # 64MB of host admission with 32MB free: the first drop covers the shortfall once its deferred
-        # release runs, so the sweep stops there rather than clearing the rest for bytes still pending.
-        result = cache.make_room(64 * MB, host_bytes_needed=64 * MB)
+        result = cache.make_room(cache_mb * MB, host_bytes_needed=host_mb * MB)
 
-        assert result.models_cleared == 1
+        assert result.models_cleared == 3 - len(survivors)
         assert not result.ram_headroom_satisfied
-        assert {"idle2", "idle3"} <= set(cache._cached_models)
+        assert set(cache._cached_models) == survivors
     finally:
         cache.shutdown()
 

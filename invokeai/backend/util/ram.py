@@ -48,7 +48,11 @@ def reserve_host_room(reserver: HostMemoryReserver, cache_bytes: int, host_bytes
 
 @contextmanager
 def model_load_oom_boundary(name: str) -> Iterator[None]:
-    """Report cold-load allocation failures as a named OOM, keeping native torch OOMs intact."""
+    """Report MemoryError as a named OOM, keeping native torch OOMs intact.
+
+    Both loaders enter after the initial cache miss. This covers the locked recheck even on a hit,
+    the config check where applicable, host admission, construction and cache insertion.
+    """
     try:
         yield
     except (MemoryError, torch.OutOfMemoryError) as e:

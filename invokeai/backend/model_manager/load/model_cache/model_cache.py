@@ -553,20 +553,20 @@ _MIN_FOLLOW_UP_OFFLOAD = 64 * MB
 
 @dataclass
 class OffloadLedger:
-    """What the offloads of one request leave pending (`ModelCache._offload_unlocked_models`): a lock across all its
-    paced passes (`_lock_paced` hands one to `lock` and each `continue_lock`), one `make_room_in_vram` call, or one
-    reserve release. Nothing outlives the request.
+    """Pending allocator releases for one request. A paced lock shares one ledger across `lock` and every
+    `continue_lock`. A `make_room_in_vram` call, reserve release or cold-load host sweep can each have their own.
 
     `peer_trim_left`: whether the request may still run its one trim past a busy peer device (`ModelCache._force_trim`).
     A lock's passes share one; its reserve release on Windows renews it, since a reserve left short hangs there.
     `raise_on_failure`: that trim raises a backend failure instead of logging it (the reserve release on Windows).
-    `deferred_bytes`: bytes the pool still holds for the request because a busy device deferred their trim: weights it
-    offloaded, or the pool's unused bytes the reserve release counts on. The driver does not see them and an async pool
-    or expandable segments credit none of a pool's unused bytes, so without them each paced pass would offload the same
-    shortfall again from the next models. They count until a release runs (`TorchDevice.release_epoch` moves past
-    `deferred_epoch`, the count when the first of them was deferred), and never for more than the pool's unused bytes,
-    which the load's own allocations reuse first. Only the request's own deferrals and the releases that ran count:
-    another device's later deferral or a refused release neither settles nor revives them.
+    `deferred_bytes` tracks offloaded or evicted weights and unused pool bytes awaiting a deferred trim.
+    With an async pool or expandable segments, each paced pass would otherwise offload the same shortfall again
+    because the driver still sees those pages as occupied. A release settles them when `TorchDevice.release_epoch`
+    moves past `deferred_epoch`, the count before the first deferral. Another device's later deferral or a refused
+    release neither settles nor revives them.
+
+    `_offload_unlocked_models` caps credit at the pool's measured unused bytes because the load can reuse them.
+    `_make_room_internal` uses pending device bytes only to limit eviction. Host admission needs measured headroom.
     """
 
     peer_trim_left: bool = True
@@ -3931,16 +3931,18 @@ class ModelCache:
         ram_bytes_to_free = max(0, bytes_needed - ram_bytes_available)
         host_bytes_needed = bytes_needed if host_bytes_needed is None else host_bytes_needed
 
-        deferred_device_bytes = 0
-        deferred_epoch = 0
+        ledger: OffloadLedger | None = None
 
-        def has_host_headroom(pending: int = 0) -> bool:
+        def has_host_headroom(*, include_pending: bool = False) -> bool:
             if not check_host_memory:
                 return True
             # Use a fresh sample after eviction. Cache bytes may already be represented by reclaimable
             # file pages, or may still be held by a deferred/refused CUDA allocator release.
             available = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
-            return host_bytes_needed <= available + pending
+            # Check the epoch after sampling so a concurrent flush cannot count the same pages twice.
+            if include_pending and ledger is not None and TorchDevice.release_epoch() == ledger.deferred_epoch:
+                available += ledger.deferred_bytes
+            return host_bytes_needed <= available
 
         def has_room() -> bool:
             # A cache cap is an eviction target, not a hard per-model load limit. If one model is
@@ -3950,11 +3952,8 @@ class ModelCache:
             required_cache_bytes = min(bytes_needed, cache_capacity)
             if required_cache_bytes > self._get_ram_available():
                 return False
-            # A pending local release can stop peer eviction for the same bytes. Admission below
-            # always requires measured headroom, even when the release has yet to run.
-            if deferred_device_bytes and TorchDevice.release_epoch() == deferred_epoch:
-                return has_host_headroom(pending=deferred_device_bytes)
-            return has_host_headroom()
+            # Pending releases can stop local and peer eviction. Admission still requires measured headroom.
+            return has_host_headroom(include_pending=True)
 
         # Up-front host-admission ceiling: on integrated CUDA, eviction only helps admission through
         # the same host sample, so when headroom plus everything this sweep could evict (plus the
@@ -4055,22 +4054,16 @@ class ModelCache:
                     f"Dropping {model_key} from RAM cache to free {(cache_entry.cached_model.total_bytes() / MB):.2f}MB."
                 )
                 device_bytes_freed = self._integrated_eviction_bytes(cache_entry)[1] if check_host_memory else 0
+                epoch = TorchDevice.release_epoch() if device_bytes_freed else 0
                 ram_bytes_freed += self._delete_cache_entry(cache_entry)
                 del cache_entry
                 models_cleared += 1
-                if check_host_memory and device_bytes_freed > 0:
-                    # This loop re-samples the shared host pool after every drop, but a dropped
-                    # entry's device pages sit in torch's caching allocator — their host pages still
-                    # mapped — until a release runs, so without one the sample never rises and every
-                    # idle entry goes for a shortfall one drop could cover. Same visibility need as
-                    # the per-offload `empty_cache()` in `_offload_unlocked_models`. A busy generation
-                    # peer defers the release: the sample cannot rise until it runs from a quiet
-                    # moment, so stop dropping and keep the remaining idle entries rather than
-                    # clearing them for bytes the deferred release will return.
-                    deferred_epoch = TorchDevice.release_epoch()
-                    if TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED:
-                        deferred_device_bytes = device_bytes_freed
-                        break
+                # Device pages stay mapped in torch's allocator until a release runs. If a busy
+                # peer defers it, keep evicting only for the shortfall beyond the pending pages.
+                if device_bytes_freed > 0 and TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED:
+                    if ledger is None:
+                        ledger = OffloadLedger()
+                    ledger.defer(device_bytes_freed, epoch)
             else:
                 pos += 1
 
