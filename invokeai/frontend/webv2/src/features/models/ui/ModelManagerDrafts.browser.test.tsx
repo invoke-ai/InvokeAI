@@ -363,9 +363,12 @@ describe('model library sorted by date added', () => {
   let host: HTMLDivElement;
   let root: Root;
 
+  const { innerWidth, innerHeight } = window;
+
   beforeEach(async () => {
     api.listModels.mockReset().mockResolvedValue([A, B]);
     api.listModelKeysByDateAdded.mockReset();
+    await page.viewport(1200, 900);
     accountLifecycle.activate('model-library-sort-test', ':user:model-library-sort-test');
     setModelsSnapshotForTests({ models: [A, B], status: 'loaded' });
     host = document.createElement('div');
@@ -385,6 +388,7 @@ describe('model library sorted by date added', () => {
     await act(() => root.unmount());
     host.remove();
     accountLifecycle.invalidate();
+    await page.viewport(innerWidth, innerHeight);
   });
 
   it('reads the install order on the sort pick, not on a search keystroke, and lists the newest first', async () => {
@@ -402,7 +406,7 @@ describe('model library sorted by date added', () => {
     expect(rowKeys()).toEqual([A.key, B.key]);
 
     await page.getByRole('button', { name: 'models.filterAndSort', exact: true }).click();
-    await page.getByRole('menuitem', { name: /models\.sortBy/ }).click();
+    await page.getByRole('menuitem', { name: /models\.sortBy/ }).hover();
     await page.getByRole('menuitemcheckbox', { name: 'models.sort.added' }).click();
     expect(api.listModelKeysByDateAdded).toHaveBeenCalledOnce();
 

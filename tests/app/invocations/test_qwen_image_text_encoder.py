@@ -5,6 +5,7 @@ import json
 import threading
 import traceback
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,57 +38,17 @@ from invokeai.backend.qwen2_5_vl.headless import HeadlessQwen2_5_VLForConditiona
 from invokeai.backend.util.devices import TorchDevice
 
 
-class TestBuildPrompt:
-    """Test the _build_prompt function for edit vs generate modes."""
-
-    def test_no_images_uses_generate_template(self):
-        """With 0 images, should use the generate (txt2img) template with no vision placeholder."""
-        prompt = _build_prompt("a beautiful sunset", 0)
-        assert "a beautiful sunset" in prompt
-        assert "<|im_start|>assistant" in prompt
-        # Generate mode: no vision placeholders, uses the "describe the image" system prompt
-        assert "<|vision_start|>" not in prompt
-        assert "Describe the image by detailing" in prompt
-
-    def test_no_images_does_not_use_edit_template(self):
-        """With 0 images, should NOT use the edit system prompt."""
-        prompt = _build_prompt("a beautiful sunset", 0)
-        assert "Describe the key features of the input image" not in prompt
-
-    def test_edit_mode_one_image(self):
-        """With 1 image, should use the edit template with one vision placeholder."""
-        prompt = _build_prompt("change hair to red", 1)
-        assert "Describe the key features of the input image" in prompt
-        assert prompt.count("<|vision_start|><|image_pad|><|vision_end|>") == 1
-        assert "change hair to red" in prompt
-        # Should NOT use the generate system prompt
-        assert "Describe the image by detailing" not in prompt
-
-    def test_edit_mode_multiple_images(self):
-        """With multiple images, should include one placeholder per image."""
-        prompt = _build_prompt("combine these images", 3)
-        assert prompt.count("<|vision_start|><|image_pad|><|vision_end|>") == 3
-        assert "combine these images" in prompt
-
-    def test_generate_template_has_correct_structure(self):
-        """Generate template should have system + user + assistant roles."""
-        prompt = _build_prompt("test prompt", 0)
-        assert prompt.startswith("<|im_start|>system\n")
-        assert "<|im_end|>\n<|im_start|>user\n" in prompt
-        assert prompt.endswith("<|im_start|>assistant\n")
-
-    def test_edit_template_has_correct_structure(self):
-        """Edit template should have system + user (with image) + assistant roles."""
-        prompt = _build_prompt("test prompt", 1)
-        assert prompt.startswith("<|im_start|>system\n")
-        assert "<|im_end|>\n<|im_start|>user\n" in prompt
-        assert "<|vision_start|>" in prompt
-        assert prompt.endswith("<|im_start|>assistant\n")
-
-    def test_prompt_special_characters(self):
-        """Prompt with special characters should be included verbatim."""
-        prompt = _build_prompt("add {curly} braces & <angle> brackets", 0)
-        assert "add {curly} braces & <angle> brackets" in prompt
+@pytest.mark.parametrize("images", [0, 1, 3])
+def test_prompt_places_one_placeholder_per_image_before_the_verbatim_user_text(images: int):
+    text = "add {curly} braces & <angle> brackets"
+    prompt = _build_prompt(text, images)
+    system, user = prompt.split("<|im_end|>\n<|im_start|>user\n")
+    assert system.startswith("<|im_start|>system\n")
+    assert ("Describe the image by detailing" in system) == (images == 0)
+    assert ("Describe the key features of the input image" in system) == (images > 0)
+    assert "<|vision_start|>" not in system
+    placeholders = "<|vision_start|><|image_pad|><|vision_end|>" * images
+    assert user == f"{placeholders}{text}<|im_end|>\n<|im_start|>assistant\n"
 
 
 def test_run_encoder_uses_multimodal_positions_for_image_tokens() -> None:
@@ -144,67 +105,19 @@ def test_run_encoder_uses_multimodal_positions_for_image_tokens() -> None:
     )
 
 
-class TestResizeForVLEncoder:
-    """Test the image resizing logic for the VL encoder."""
-
-    def test_large_image_is_resized(self):
-        """A large image should be resized to ~target_pixels."""
-        img = Image.new("RGB", (2048, 2048))
-        resized = QwenImageTextEncoderInvocation._resize_for_vl_encoder(img, target_pixels=512 * 512)
-        w, h = resized.size
-        # Should be much smaller than original
-        assert w < 2048
-        assert h < 2048
-        # Total pixels should be approximately target
-        assert abs(w * h - 512 * 512) < 10000  # within ~10k pixels
-
-    def test_small_image_is_resized(self):
-        """A small image should also be resized to ~target_pixels."""
-        img = Image.new("RGB", (64, 64))
-        resized = QwenImageTextEncoderInvocation._resize_for_vl_encoder(img, target_pixels=512 * 512)
-        w, h = resized.size
-        # Should be larger than original
-        assert w > 64
-        assert h > 64
-
-    def test_aspect_ratio_preserved(self):
-        """Aspect ratio should be approximately preserved."""
-        img = Image.new("RGB", (800, 400))  # 2:1 aspect ratio
-        resized = QwenImageTextEncoderInvocation._resize_for_vl_encoder(img, target_pixels=512 * 512)
-        w, h = resized.size
-        original_ratio = 800 / 400  # 2.0
-        new_ratio = w / h
-        # Allow some deviation due to rounding to multiples of 32
-        assert abs(new_ratio - original_ratio) < 0.3
-
-    def test_dimensions_are_multiples_of_32(self):
-        """Output dimensions should be multiples of 32."""
-        img = Image.new("RGB", (1000, 750))
-        resized = QwenImageTextEncoderInvocation._resize_for_vl_encoder(img, target_pixels=512 * 512)
-        w, h = resized.size
-        assert w % 32 == 0
-        assert h % 32 == 0
-
-    def test_square_image(self):
-        """A square image should produce approximately square output."""
-        img = Image.new("RGB", (1024, 1024))
-        resized = QwenImageTextEncoderInvocation._resize_for_vl_encoder(img, target_pixels=512 * 512)
-        w, h = resized.size
-        assert abs(w - h) <= 32  # within one grid step
-
-    def test_portrait_image(self):
-        """A portrait image should produce portrait output."""
-        img = Image.new("RGB", (600, 1200))
-        resized = QwenImageTextEncoderInvocation._resize_for_vl_encoder(img, target_pixels=512 * 512)
-        w, h = resized.size
-        assert h > w  # should remain portrait
-
-    def test_landscape_image(self):
-        """A landscape image should produce landscape output."""
-        img = Image.new("RGB", (1200, 600))
-        resized = QwenImageTextEncoderInvocation._resize_for_vl_encoder(img, target_pixels=512 * 512)
-        w, h = resized.size
-        assert w > h  # should remain landscape
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        ((2048, 2048), (512, 512)),
+        ((64, 64), (512, 512)),
+        ((1200, 600), (704, 352)),
+        ((600, 1200), (352, 704)),
+        ((1000, 750), (576, 416)),
+    ],
+)
+def test_resize_for_vl_encoder_fits_the_image_to_the_32_pixel_grid(size, expected):
+    resized = QwenImageTextEncoderInvocation._resize_for_vl_encoder(Image.new("RGB", size), target_pixels=512 * 512)
+    assert resized.size == expected
 
 
 def _read_lock_held() -> bool:
@@ -368,83 +281,34 @@ class TestQuantizedEncoderLoad:
         context.cache.make_room_in_vram = MagicMock(side_effect=make_room)
         return context, tensors
 
-    def test_cold_lora_load_can_acquire_the_model_write_lock(self, tmp_path: Path):
-        """A cold LoRA cache load takes the same process-global write lock as the encoder construction."""
-        events: list[str] = []
-        context, _ = self._make_context(tmp_path, events)
-        workers: list[threading.Thread] = []
-        acquired = threading.Event()
+    @pytest.mark.parametrize("cold", [True, False], ids=["cold", "warm"])
+    def test_lora_can_load_after_construction_and_is_removed_on_cleanup(self, tmp_path: Path, cold: bool):
+        context, _ = self._make_context(tmp_path, [])
         lora_patch = self._make_lora_patch()
-
-        def load_lora(identifier: ModelIdentifierField):
-            assert identifier.type is ModelType.LoRA
-
-            def cold_load() -> None:
-                with MODEL_LOAD_LOCK.write_lock():
-                    acquired.set()
-
-            worker = threading.Thread(target=cold_load)
-            workers.append(worker)
-            worker.start()
-            assert acquired.wait(timeout=1), "cold LoRA loading was blocked by the encoder load lock"
-            worker.join(timeout=1)
-            return SimpleNamespace(model=lora_patch, model_in_ram=lambda: nullcontext())
-
-        context.models.load.side_effect = load_lora
-        invocation = self._make_invocation("int8", [self._make_lora_field()])
-
-        try:
-            with (
-                patch.object(
-                    Qwen2_5_VLForConditionalGeneration, "from_pretrained", return_value=self._make_patchable_encoder()
-                ),
-            ):
-                _, _, cleanup = invocation._load_quantized_encoder(context)
-                cleanup()
-        finally:
-            for worker in workers:
-                worker.join(timeout=1)
-
-    def test_warm_lora_patch_is_removed_after_quantized_load(self, tmp_path: Path):
-        """A warm LoRA is patched after construction and the returned cleanup restores the encoder."""
-        events: list[str] = []
-        context, _ = self._make_context(tmp_path, events)
-        workers: list[threading.Thread] = []
-        read_acquired = threading.Event()
-        lora_patch = self._make_lora_patch()
-
-        def load_lora(identifier: ModelIdentifierField):
-            assert identifier.type is ModelType.LoRA
-
-            def warm_load() -> None:
-                with MODEL_LOAD_LOCK.read_lock():
-                    read_acquired.set()
-
-            worker = threading.Thread(target=warm_load)
-            workers.append(worker)
-            worker.start()
-            assert read_acquired.wait(timeout=1), "warm LoRA patching was blocked by the encoder load lock"
-            worker.join(timeout=1)
-            return SimpleNamespace(model=lora_patch, model_in_ram=lambda: nullcontext())
-
-        context.models.load.side_effect = load_lora
         encoder = self._make_patchable_encoder()
         invocation = self._make_invocation("int8", [self._make_lora_field()])
 
-        try:
-            with (
-                patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", return_value=encoder),
-            ):
-                loaded, _, cleanup = invocation._load_quantized_encoder(context)
+        def load_on_other_worker():
+            with MODEL_LOAD_LOCK.write_lock() if cold else MODEL_LOAD_LOCK.read_lock():
+                return SimpleNamespace(model=lora_patch, model_in_ram=lambda: nullcontext())
 
-            patched_layer = loaded.model.language_model.layers[0].mlp.down_proj
-            assert patched_layer.get_num_patches() == 1
-            assert not _write_lock_held()
-            cleanup()
+        def load_lora(identifier: ModelIdentifierField):
+            assert identifier.type is ModelType.LoRA
+            return worker.submit(load_on_other_worker).result(timeout=20)
+
+        context.models.load.side_effect = load_lora
+        with (
+            ThreadPoolExecutor(max_workers=1) as worker,
+            patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", return_value=encoder),
+        ):
+            loaded, _, cleanup = invocation._load_quantized_encoder(context)
+            try:
+                patched_layer = loaded.model.language_model.layers[0].mlp.down_proj
+                assert patched_layer.get_num_patches() == 1
+                assert not _write_lock_held()
+            finally:
+                cleanup()
             assert patched_layer.get_num_patches() == 0
-        finally:
-            for worker in workers:
-                worker.join(timeout=1)
 
     @pytest.mark.parametrize(("quantization", "ratio"), [("int8", 0.6), ("nf4", 0.4)])
     def test_makes_room_in_vram_before_loading_onto_the_execution_device(
@@ -495,6 +359,11 @@ class TestQuantizedEncoderLoad:
         context, _ = self._make_context(tmp_path, events)
         device = torch.device("cuda:0")
 
+        def read_checkpoint(_path: Path):
+            assert not (_read_lock_held() or _write_lock_held())
+            events.append("read")
+            return {}
+
         @contextmanager
         def admission_guard(guard_device: torch.device):
             assert guard_device == device
@@ -510,6 +379,7 @@ class TestQuantizedEncoderLoad:
         with (
             patch.object(memory_manager, "device_is_integrated_cuda", return_value=True),
             patch.object(uncached_construction, "cuda_device_allocation_lock", admission_guard),
+            patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
             patch.object(context.cache, "_execution_device", device),
         ):
@@ -517,49 +387,12 @@ class TestQuantizedEncoderLoad:
 
         assert events == [
             "make_room",
+            "read",
             "admission-enter",
             "make_room(write)",
             "from_pretrained",
             "admission-exit",
         ]
-
-    def test_checkpoint_is_read_outside_the_model_load_lock(self, tmp_path: Path):
-        """The disk read is the slow part of the load on anything but NVMe, and while MODEL_LOAD_LOCK is held (or
-        wanted by a writer) other workers' VRAM moves and cold constructions wait. Only the offload and the
-        construction may run under it; a construction elsewhere must be able to take the write lock while the
-        checkpoint is read. The read also comes *after* the offload, so the offload's RAM cannot evict its pages."""
-        events: list[str] = []
-        context, _ = self._make_context(tmp_path, events)
-        writer_acquired = threading.Event()
-        acquired_during_read: list[bool] = []
-
-        def fake_read(encoder_path: Path):
-            events.append("read" if not (_read_lock_held() or _write_lock_held()) else "read(locked)")
-
-            def construction_on_another_worker():
-                with MODEL_LOAD_LOCK.write_lock():
-                    writer_acquired.set()
-
-            threading.Thread(target=construction_on_another_worker).start()
-            acquired_during_read.append(writer_acquired.wait(timeout=5))
-            return {}
-
-        def fake_from_pretrained(path, **kwargs):
-            events.append("from_pretrained" if _write_lock_held() else "from_pretrained(wrong lock)")
-            return MagicMock()
-
-        with (
-            patch.object(memory_manager, "device_is_integrated_cuda", return_value=True),
-            patch(
-                "invokeai.app.invocations.text_encoder.qwen_image_text_encoder._read_checkpoint", side_effect=fake_read
-            ),
-            patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
-            patch.object(context.cache, "_execution_device", torch.device("cuda")),
-        ):
-            self._make_invocation("int8")._load_quantized_encoder(context)
-
-        assert acquired_during_read == [True], "a construction was blocked for the duration of the checkpoint read"
-        assert events == ["make_room", "read", "make_room(write)", "from_pretrained"]
 
     def test_warns_when_less_than_the_estimate_could_be_made_available(self, tmp_path: Path):
         """`make_room_in_vram` cannot offload locked models, so it reports what is actually available after
@@ -607,195 +440,57 @@ class TestQuantizedEncoderLoad:
         context.logger.warning.assert_not_called()
         assert "refusing to read the checkpoint" in str(excinfo.value.__cause__)
 
-    def test_integrated_cuda_rechecks_admission_under_construction_lock(self, tmp_path: Path):
-        """The final admission check must run under the construction writer after the checkpoint read."""
-        events: list[str] = []
+    @pytest.mark.parametrize("concurrent_load", ["offload", "cold load"])
+    def test_integrated_cuda_rechecks_shared_memory_after_checkpoint_read(self, tmp_path: Path, concurrent_load: str):
+        """Both the public offload path and a cold writer can claim memory while Qwen reads the checkpoint."""
+        model_root = tmp_path / "qwen-vl"
+        _write_sharded_checkpoint(model_root / "text_encoder", total_size=self.TOTAL_SIZE)
+        needed = int(self.TOTAL_SIZE * 0.6)
+        context = self.context
+        cache = context.cache
+        cache._execution_device = torch.device("cuda:0")
+        models = context.models
+        models.get_absolute_path.return_value = model_root
+        available = needed
         lock_modes: list[str] = []
-        context, _ = self._make_context(tmp_path, events)
-        device = torch.device("cuda:0")
-        calls = 0
 
-        def make_room(_needed: int) -> int:
-            nonlocal calls
-            calls += 1
-            events.append("make_room")
+        def offload_unlocked(_needed: int, **_kwargs) -> int:
+            nonlocal available
             lock_modes.append("read" if _read_lock_held() else "write" if _write_lock_held() else "none")
-            return _needed if calls == 1 else 0
+            if concurrent_load == "offload" and len(lock_modes) == 2:
+                available = 0
+            return 0
 
-        context.cache.make_room_in_vram.side_effect = make_room
-
-        def fake_read(path: Path):
-            events.append("read")
-
-            def ordinary_cold_load() -> None:
+        def consume_memory() -> None:
+            nonlocal available
+            if concurrent_load == "offload":
+                assert models.make_room_in_vram(needed) == 0
+            else:
                 with MODEL_LOAD_LOCK.write_lock():
-                    events.append("ordinary-cold-load")
+                    available = 0
 
-            thread = threading.Thread(target=ordinary_cold_load)
-            thread.start()
-            thread.join(timeout=5)
-            assert not thread.is_alive()
+        def read_checkpoint(_path: Path) -> dict[str, torch.Tensor]:
+            assert lock_modes == ["read"]
+            assert not (_read_lock_held() or _write_lock_held())
+            # Bound just the competing operation. The loader's OOM cleanup collects the whole worker heap.
+            worker.submit(consume_memory).result(timeout=20)
             return {}
 
         with (
+            patch.object(cache.memory_manager, "_get_physical_vram_available", side_effect=lambda *_: available),
+            patch.object(cache.memory_manager, "_offload_unlocked_models", side_effect=offload_unlocked),
             patch.object(memory_manager, "device_is_integrated_cuda", return_value=True),
-            patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=fake_read),
+            patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained") as from_pretrained,
-            patch.object(context.cache, "_execution_device", device),
+            ThreadPoolExecutor(max_workers=1) as worker,
             pytest.raises(torch.OutOfMemoryError) as excinfo,
         ):
             self._make_invocation("int8")._load_quantized_encoder(context)
 
-        assert events == ["make_room", "read", "ordinary-cold-load", "make_room"]
-        assert lock_modes == ["read", "write"]
+        expected = ["read", "read", "write"] if concurrent_load == "offload" else ["read", "write"]
+        assert lock_modes == expected
         from_pretrained.assert_not_called()
         assert "refusing construction" in str(excinfo.value.__cause__)
-
-    def test_checkpoint_read_can_overlap_the_public_offload_path(self, tmp_path: Path):
-        """The public offload path takes the model read lock before integrated admission.
-
-        Qwen deliberately holds neither while reading its checkpoint. Keep this race on the real
-        ModelsInterface and ModelCache entry points: an offload that makes shared memory inadequate
-        must finish, and the Qwen load must refuse before constructing the quantized model.
-        """
-        model_root = tmp_path / "qwen-vl"
-        _write_sharded_checkpoint(model_root / "text_encoder", total_size=self.TOTAL_SIZE)
-        needed = int(self.TOTAL_SIZE * 0.6)
-        context = self.context
-        cache = context.cache
-        cache._execution_device = torch.device("cuda:0")
-        models = context.models
-        checkpoint_reading = threading.Event()
-        release_checkpoint = threading.Event()
-        offload_finished = threading.Event()
-        available = needed
-        offload_calls = 0
-        offload_lock_modes: list[str] = []
-        offload_result: list[int] = []
-        errors: list[BaseException] = []
-
-        def physical_available(_working_mem_bytes=None) -> int:
-            return available
-
-        def offload_unlocked(_needed: int, **_kwargs) -> int:
-            nonlocal available, offload_calls
-            offload_calls += 1
-            offload_lock_modes.append("read" if _read_lock_held() else "other")
-            if offload_calls > 1:
-                available = 0
-                offload_finished.set()
-            return 0
-
-        def read_checkpoint(_path: Path) -> dict[str, torch.Tensor]:
-            checkpoint_reading.set()
-            assert release_checkpoint.wait(timeout=5), "checkpoint read was not released"
-            return {}
-
-        def run_offload() -> None:
-            try:
-                offload_result.append(models.make_room_in_vram(needed))
-            except BaseException as error:
-                errors.append(error)
-
-        def run_load() -> None:
-            try:
-                self._make_invocation("int8")._load_quantized_encoder(context)
-            except BaseException as error:
-                errors.append(error)
-
-        try:
-            with (
-                patch.object(models, "get_config", return_value=SimpleNamespace()),
-                patch.object(models, "get_absolute_path", return_value=model_root),
-                patch.object(cache.memory_manager, "_get_physical_vram_available", side_effect=physical_available),
-                patch.object(cache.memory_manager, "_offload_unlocked_models", side_effect=offload_unlocked),
-                patch.object(memory_manager, "device_is_integrated_cuda", return_value=True),
-                patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
-                patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained") as from_pretrained,
-            ):
-                loader = threading.Thread(target=run_load)
-                loader.start()
-                assert checkpoint_reading.wait(timeout=5), "Qwen did not reach checkpoint read"
-
-                offloader = threading.Thread(target=run_offload)
-                offloader.start()
-                assert offload_finished.wait(timeout=5), "public offload did not finish"
-                offloader.join(timeout=5)
-                release_checkpoint.set()
-                loader.join(timeout=5)
-
-                assert not offloader.is_alive() and not loader.is_alive(), "Qwen/offload paths deadlocked"
-                assert errors and isinstance(errors[0], torch.OutOfMemoryError)
-                assert offload_result == [0]
-                assert offload_calls == 3
-                assert offload_lock_modes == ["read", "read", "other"]
-                from_pretrained.assert_not_called()
-                assert "refusing construction" in str(errors[0].__cause__)
-        finally:
-            release_checkpoint.set()
-
-    def test_integrated_cuda_rechecks_shared_memory_after_checkpoint_read(self, tmp_path: Path):
-        """A cold load can consume shared memory during the checkpoint read; the final check must see it."""
-        model_root = tmp_path / "qwen-vl"
-        _write_sharded_checkpoint(model_root / "text_encoder", total_size=self.TOTAL_SIZE)
-        needed = int(self.TOTAL_SIZE * 0.6)
-        context = self.context
-        cache = context.cache
-        cache._execution_device = torch.device("cuda:0")
-        models = context.models
-        room_lock_modes: list[str] = []
-        writer_reduced = threading.Event()
-        available = needed
-        errors: list[BaseException] = []
-
-        def physical_available(_working_mem_bytes=None) -> int:
-            return available
-
-        def offload_unlocked(_needed: int, **_kwargs) -> int:
-            room_lock_modes.append("write" if _write_lock_held() else "read" if _read_lock_held() else "unlocked")
-            return 0
-
-        def ordinary_cold_load() -> None:
-            nonlocal available
-            with MODEL_LOAD_LOCK.write_lock():
-                available = 0
-                writer_reduced.set()
-
-        def read_checkpoint(_path: Path) -> dict[str, torch.Tensor]:
-            writer = threading.Thread(target=ordinary_cold_load)
-            writer.start()
-            writer.join(timeout=5)
-            assert not writer.is_alive(), "cold load was blocked during the checkpoint read"
-            assert writer_reduced.is_set()
-            return {}
-
-        def run_load() -> None:
-            try:
-                self._make_invocation("int8")._load_quantized_encoder(context)
-            except BaseException as error:
-                errors.append(error)
-
-        try:
-            with (
-                patch.object(models, "get_config", return_value=SimpleNamespace()),
-                patch.object(models, "get_absolute_path", return_value=model_root),
-                patch.object(cache.memory_manager, "_get_physical_vram_available", side_effect=physical_available),
-                patch.object(cache.memory_manager, "_offload_unlocked_models", side_effect=offload_unlocked),
-                patch.object(memory_manager, "device_is_integrated_cuda", return_value=True),
-                patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
-                patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained") as from_pretrained,
-            ):
-                loader = threading.Thread(target=run_load)
-                loader.start()
-                loader.join(timeout=5)
-
-                assert not loader.is_alive(), "Qwen/cold-load paths deadlocked"
-                assert errors and isinstance(errors[0], torch.OutOfMemoryError)
-                assert room_lock_modes == ["read", "write"]
-                from_pretrained.assert_not_called()
-                assert "refusing construction" in str(errors[0].__cause__)
-        finally:
-            writer_reduced.set()
 
     def test_neither_reads_nor_builds_the_lm_head(self, tmp_path: Path):
         """A real read and `from_pretrained`, with only the quantization (which needs a GPU in practice) switched
@@ -1004,8 +699,8 @@ class TestTransformersLoadPathAssumptions:
 
         worker = threading.Thread(target=construction_on_another_worker)
         worker.start()
-        entered.wait()
         try:
+            assert entered.wait(timeout=20), "competing construction did not start"
             model = self._load(tiny_qwen_checkpoint)
         finally:
             release.set()

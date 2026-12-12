@@ -300,7 +300,9 @@ class CachedModelWithPartialLoad:
             for split_at in range(len(parts) - 1, -1, -1):
                 candidate = ".".join(parts[:split_at])
                 module = named_modules.get(candidate)
-                if module is not None and parts[split_at] in module._parameters | module._buffers:
+                # A TorchScript module's `_parameters` and `_buffers` don't support `|`, so test each one.
+                name = parts[split_at]
+                if module is not None and (name in module._parameters or name in module._buffers):
                     module_name = candidate
                     break
             if module_name is None:

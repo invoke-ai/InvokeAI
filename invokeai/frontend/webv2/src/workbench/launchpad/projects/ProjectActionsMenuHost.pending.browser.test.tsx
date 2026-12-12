@@ -97,5 +97,5 @@ it('suspends shortcuts from the request that opens the delete dialog, while its 
     await chunk.arrived;
   });
   await expect.poll(() => document.querySelector('[data-testid="delete"]')?.getAttribute('data-open')).toBe('true');
-  expect(isModalPresent()).toBe(false);
+  await expect.poll(() => isModalPresent()).toBe(false);
 });

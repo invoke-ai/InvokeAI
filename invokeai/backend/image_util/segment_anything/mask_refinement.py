@@ -11,10 +11,15 @@ def mask_to_polygon(mask: npt.NDArray[np.uint8]) -> list[tuple[int, int]]:
     """Convert a binary mask to a polygon.
 
     Returns:
-        list[list[int]]: List of (x, y) coordinates representing the vertices of the polygon.
+        list[tuple[int, int]]: List of (x, y) coordinates representing the vertices of the polygon. Empty if the mask
+        has no foreground pixels.
     """
     # Find contours in the binary mask.
     contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    # A mask without foreground pixels (e.g. SAM found nothing in a box) has no contours.
+    if len(contours) == 0:
+        return []
 
     # Find the contour with the largest area.
     largest_contour = max(contours, key=cv2.contourArea)
@@ -36,10 +41,13 @@ def polygon_to_mask(
         fill_value (int): Value to fill the polygon with.
 
     Returns:
-        np.ndarray: Segmentation mask with the polygon filled (with value 255).
+        np.ndarray: Segmentation mask with the polygon filled (with fill_value). All zeros for an empty polygon.
     """
     # Create an empty mask.
     mask = np.zeros(image_shape, dtype=np.uint8)
+
+    if len(polygon) == 0:
+        return mask
 
     # Convert polygon to an array of points.
     pts = np.array(polygon, dtype=np.int32)

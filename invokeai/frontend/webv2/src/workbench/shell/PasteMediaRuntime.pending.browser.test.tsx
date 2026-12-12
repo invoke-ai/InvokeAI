@@ -48,6 +48,6 @@ it('suspends shortcuts from the paste that opens the dialog, while its module is
     chunk.arrive();
     await chunk.arrived;
   });
-  await expect.poll(() => host.querySelector('[data-testid="paste"]')).not.toBeNull();
-  expect(isModalPresent()).toBe(false);
+  await expect.poll(() => host.querySelector('[data-testid="paste"]')?.getAttribute('data-open')).toBe('true');
+  await expect.poll(() => isModalPresent()).toBe(false);
 });
