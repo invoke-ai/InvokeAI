@@ -316,7 +316,7 @@ describe('ProjectSwitcher', () => {
       .join(' ');
     expect(description).toContain('common.copyUnavailable');
 
-    await act(() => userEvent.click(item, { force: true }));
+    await act(() => item.click());
     expect(harness.copyText).not.toHaveBeenCalled();
     expect(harness.notify.success).not.toHaveBeenCalled();
     expect(harness.notify.error).not.toHaveBeenCalled();

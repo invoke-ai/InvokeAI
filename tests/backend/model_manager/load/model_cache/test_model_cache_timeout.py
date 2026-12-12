@@ -2,6 +2,7 @@
 
 import logging
 import threading
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -31,9 +32,13 @@ class _Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     clock = _Clock()
+
+    class ManualTimer(threading.Timer):
+        def start(self) -> None:
+            clock.started.append(self)
+
     monkeypatch.setattr(model_cache_module, "time", clock)
-    # Keep Timer's real callback and cancellation event, but dispatch without a sleeping thread.
-    monkeypatch.setattr(threading.Timer, "start", lambda timer: clock.started.append(timer))
+    monkeypatch.setattr(model_cache_module, "threading", Mock(wraps=threading, Timer=ManualTimer))
     return clock
 
 
@@ -81,6 +86,8 @@ def test_activity_resets_timeout(cache: ModelCache, clock: _Clock):
 @pytest.mark.parametrize("cache", [0], indirect=True)
 def test_no_timeout_keeps_models(cache: ModelCache, clock: _Clock):
     cache.put("idle", DummyModule())
+    assert not clock.started
+    cache.get("idle")
     assert not clock.started
     assert "idle" in cache._cached_models
 

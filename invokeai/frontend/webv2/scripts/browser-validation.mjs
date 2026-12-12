@@ -152,6 +152,12 @@ export const observeBrowserDiagnostics = async (page, { expected = () => false, 
   };
 };
 
+// A new project's first save assigns the Inbox. Switching before its listing settles cancels the Gallery reads.
+export const waitForEmptyProjectInbox = async (page) => {
+  await page.locator('[data-board-row] button[aria-current="true"]').filter({ hasText: 'Inbox' }).waitFor();
+  await page.getByRole('button', { exact: true, name: 'Drop media here or click to upload' }).waitFor();
+};
+
 /** Mount marks are separate: decode the selected images and verify pixels within one bounded readiness wait. */
 export const waitForRenderedMedia = async (
   page,

@@ -10,17 +10,15 @@ let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const interact = (action: () => void): Promise<void> =>
-  act(async () => {
-    action();
-    await new Promise<void>((resolve) => {
-      globalThis.setTimeout(resolve, 20);
-    });
-  });
-
 const nextFrame = (): Promise<void> =>
   new Promise((resolve) => {
     requestAnimationFrame(() => resolve());
+  });
+
+const interact = (action: () => void) =>
+  act(async () => {
+    action();
+    await nextFrame();
   });
 
 const Harness = ({
@@ -58,7 +56,7 @@ const Harness = ({
 };
 
 afterEach(async () => {
-  await interact(() => root?.unmount());
+  await act(() => root?.unmount());
   host?.remove();
   host = null;
   root = null;
@@ -124,30 +122,12 @@ const startPinch = (stage: HTMLElement): void => {
 
 describe('usePreviewLoupe', () => {
   it('does not pan when wheel zoom is already at its maximum', async () => {
-    host = document.createElement('div');
-    document.body.append(host);
-    root = createRoot(host);
-    await interact(() => root?.render(<Harness />));
-
-    const stage = host.querySelector<HTMLElement>('[data-testid="stage"]')!;
-    const content = host.querySelector<HTMLElement>('[data-testid="content"]')!;
-    const stageRect = stage.getBoundingClientRect();
-    const wheelAtCenter = (deltaY: number) =>
-      stage.dispatchEvent(
-        new WheelEvent('wheel', {
-          bubbles: true,
-          cancelable: true,
-          clientX: stageRect.left + stage.clientWidth / 2,
-          clientY: stageRect.top + stage.clientHeight / 2,
-          deltaY,
-        })
-      );
-
-    await interact(() => wheelAtCenter(-Math.log(8) / WHEEL_ZOOM_STEP));
+    const { content, stage } = await mountHarness();
+    await interact(() => wheelAt(stage, -Math.log(8) / WHEEL_ZOOM_STEP));
     const transformAtMaximum = content.style.transform;
     expect(transformAtMaximum).toContain('scale(8)');
 
-    await interact(() => wheelAtCenter(-100));
+    await interact(() => wheelAt(stage, -100));
 
     expect(content.style.transform).toBe(transformAtMaximum);
   });
@@ -243,42 +223,29 @@ describe('usePreviewLoupe', () => {
 describe('usePreviewLoupe across image swaps', () => {
   it('clears the old zoom when the displayed image changes, even though the image size changed with it', async () => {
     const { content, stage } = await mountHarness();
-    const rect = stage.getBoundingClientRect();
-
-    await interact(() =>
-      stage.dispatchEvent(
-        new WheelEvent('wheel', {
-          bubbles: true,
-          cancelable: true,
-          clientX: rect.left + 200,
-          clientY: rect.top + 150,
-          deltaY: -600,
-        })
-      )
-    );
+    await interact(() => wheelAt(stage, -600));
     expect(content.style.transform).not.toBe('');
 
-    await interact(() => root?.render(<Harness naturalWidth={400} token="b" />));
-    await interact(() => undefined);
+    await act(() => root?.render(<Harness naturalWidth={400} token="b" />));
+    await nextFrame();
 
     expect(content.style.transform).toBe('');
     expect(content.style.imageRendering).toBe('');
   });
 });
 
-const wheelAt = (stage: HTMLElement, deltaY: number, { ctrlKey = false }: { ctrlKey?: boolean } = {}): void => {
+const wheelAt = (stage: HTMLElement, deltaY: number, { ctrlKey = false, at = 0 } = {}): void => {
   const rect = stage.getBoundingClientRect();
-
-  stage.dispatchEvent(
-    new WheelEvent('wheel', {
-      bubbles: true,
-      cancelable: true,
-      clientX: rect.left + stage.clientWidth / 2,
-      clientY: rect.top + stage.clientHeight / 2,
-      ctrlKey,
-      deltaY,
-    })
-  );
+  const event = new WheelEvent('wheel', {
+    bubbles: true,
+    cancelable: true,
+    clientX: rect.left + stage.clientWidth / 2,
+    clientY: rect.top + stage.clientHeight / 2,
+    ctrlKey,
+    deltaY,
+  });
+  Object.defineProperty(event, 'timeStamp', { value: at });
+  stage.dispatchEvent(event);
 };
 
 const deltaBetween = (from: number, to: number): number => -Math.log(to / from) / WHEEL_ZOOM_STEP;
@@ -358,11 +325,11 @@ describe('usePreviewLoupe wheel snapping', () => {
     await interact(() => wheelAt(stage, deltaBetween(0.5, 0.99)));
     expect(content.style.transform).toContain('scale(2)');
 
-    await interact(() => wheelAt(stage, -5));
+    await interact(() => wheelAt(stage, -5, { at: 10 }));
     expect(content.style.transform).toContain('scale(2)');
 
     // The intended zoom is now 99% × e^(0.0015 × 25) ≈ 102.8%, outside the 2% tolerance.
-    await interact(() => wheelAt(stage, -20));
+    await interact(() => wheelAt(stage, -20, { at: 20 }));
     const scale = Number(/scale\(([^)]+)\)/.exec(content.style.transform)?.[1]);
     expect(scale / 2).toBeCloseTo(0.99 * Math.exp(WHEEL_ZOOM_STEP * 25), 6);
   });
@@ -375,10 +342,7 @@ describe('usePreviewLoupe wheel snapping', () => {
 
     // Within the gesture, -8 would ask for 101% × e^0.012 ≈ 102.2% and leave 100%; after a pause it starts from the
     // 100% shown, asks for about 101.2%, and stays.
-    await new Promise<void>((resolve) => {
-      globalThis.setTimeout(resolve, WHEEL_ZOOM_SNAP_IDLE_MS + 50);
-    });
-    await interact(() => wheelAt(stage, -8));
+    await interact(() => wheelAt(stage, -8, { at: WHEEL_ZOOM_SNAP_IDLE_MS + 1 }));
     expect(content.style.transform).toContain('scale(2)');
   });
 
