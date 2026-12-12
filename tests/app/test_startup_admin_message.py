@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,12 @@ from invokeai.app.services.users.users_default import UserService
 def _no_database_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("INVOKEAI_DB_DIR", "INVOKEAI_DB_URL"):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _launcher_installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The server runs from `<tmp_path>/.venv`: the folder the Invoke launcher installed it in."""
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / ".venv"))
 
 
 @pytest.fixture
@@ -88,12 +95,39 @@ def test_skips_a_deactivated_administrator(user_service: UserService, config: In
 
 
 def test_names_a_config_file_outside_the_root(user_service: UserService, tmp_path: Path):
+    user_service.create(_admin("admin@example.com"))
     config = _config(tmp_path)
     config._config_file = tmp_path / "elsewhere" / "alternate.yaml"
 
     lines = _admin_account_message(config, user_service)
 
     assert f"  Config file: {tmp_path / 'elsewhere' / 'alternate.yaml'}" in lines
+    text = "\n".join(lines)
+    # The launcher cannot select the alternate file, so with the same email in both databases it would reset the
+    # wrong one.
+    assert "Reset password" not in text
+    assert "run invoke-usermod" in text
+    assert "launcher cannot select this config file" in text
+
+
+def test_gives_no_launcher_advice_for_a_root_other_than_the_launchers_installation(
+    user_service: UserService, tmp_path: Path
+):
+    user_service.create(_admin("admin@example.com"))
+    root = tmp_path / "data"
+
+    lines = _admin_account_message(_config(root), user_service)
+
+    text = "\n".join(lines)
+    assert "Reset password" not in text
+    assert "launcher cannot select this root" in text
+    assert f"  Root: {root.resolve()}" in lines
+
+
+def test_recommends_the_launcher_for_the_roots_own_configuration(user_service: UserService, config: InvokeAIAppConfig):
+    user_service.create(_admin("admin@example.com"))
+
+    assert "Reset password in the Invoke launcher" in "\n".join(_admin_account_message(config, user_service))
 
 
 def test_shows_an_external_database_without_its_url(
@@ -112,7 +146,12 @@ def test_names_the_environment_variable_that_selects_the_database(
 ):
     monkeypatch.setenv("INVOKEAI_DB_URL", "mariadb+pymysql://invoke:hunter2@db.example/invokeai")
 
+    user_service.create(_admin("admin@example.com"))
+
     lines = _admin_account_message(_config(tmp_path), user_service)
 
     assert lines[-1] == ("  Database: external database (set by INVOKEAI_DB_URL; set it the same way for the command)")
     assert "hunter2" not in "\n".join(lines)
+    assert "Reset password" not in "\n".join(lines)
+    assert "run invoke-usermod" in "\n".join(lines)
+    assert "launcher cannot select this database" in "\n".join(lines)

@@ -15,7 +15,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 _root_help = (
     "Path to the InvokeAI root directory. If omitted, the root is resolved in this order: "
@@ -29,6 +29,8 @@ _config_help = (
 
 # The configuration file the entry point was given with --config; `_cli_config` reads it.
 _config_file: Path | None = None
+# Whether the entry point reports errors as JSON on stderr (`invoke-userlist --json`) instead of as text.
+_json_errors = False
 
 # These commands write to the database from their own process, so they cannot raise the
 # in-process event that makes a running server re-authorize immediately. What the server
@@ -49,7 +51,10 @@ def _cli_config() -> Any:
     from invokeai.app.services.config import get_config
     from invokeai.app.services.config.config_default import load_config_from_root
 
-    return load_config_from_root(get_config().root_path, _config_file)
+    try:
+        return load_config_from_root(get_config().root_path, _config_file)
+    except FileNotFoundError as e:
+        _fail(str(e))
 
 
 def _add_install_args(parser: argparse.ArgumentParser) -> None:
@@ -57,20 +62,33 @@ def _add_install_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", dest="config_file", help=_config_help)
 
 
-def _select_install(args: argparse.Namespace) -> None:
-    """Point the command at the installation the arguments name; the server's own `--root` and `--config`."""
-    global _config_file
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+def _fail(message: str) -> NoReturn:
+    if _json_errors:
+        print(json.dumps({"error": message}), file=sys.stderr)
+    else:
+        print(f"❌ Error: {message}")
+    sys.exit(1)
+
+
+def _select_install(args: argparse.Namespace, json_errors: bool = False) -> None:
+    """Point the command at the installation the arguments name; the server's own `--root` and `--config`. An empty
+    value, or a config file that does not exist, stops the command before it opens any database: treated as
+    omitted, an empty shell variable would quietly open another installation's database."""
+    global _config_file, _json_errors
+    _json_errors = json_errors
     _config_file = None
-    if args.config_file:
+    if args.root is not None:
+        if not args.root:
+            _fail("--root is empty")
+        os.environ["INVOKEAI_ROOT"] = args.root
+    if args.config_file is not None:
         from invokeai.app.services.config import get_config
 
-        # The server would write a default file there; here a typo would quietly open another database.
+        if not args.config_file:
+            _fail("--config is empty")
         _config_file = get_config().root_path / args.config_file
         if not _config_file.is_file():
-            print(f"❌ Error: Configuration file {_config_file} does not exist")
-            sys.exit(1)
+            _fail(f"Configuration file {_config_file} does not exist")
 
 
 def _prepare_deleted_user_fonts(config: Any, db: Any, user_id: str, logger: Any) -> tuple[Any | None, tuple[str, ...]]:
@@ -442,9 +460,9 @@ def _list_users_table() -> bool:
     from invokeai.app.services.users.users_default import UserService
     from invokeai.backend.util.logging import InvokeAILogger
 
-    config = _cli_config()
-    logger = InvokeAILogger.get_logger(config=config)
     try:
+        config = _cli_config()
+        logger = InvokeAILogger.get_logger(config=config)
         db = open_migrated_database(config, logger)
         user_service = UserService(db)
         users = user_service.list_users()
@@ -480,9 +498,9 @@ def _list_users_json() -> bool:
     from invokeai.app.services.users.users_default import UserService
     from invokeai.backend.util.logging import InvokeAILogger
 
-    config = _cli_config()
-    logger = InvokeAILogger.get_logger(config=config)
     try:
+        config = _cli_config()
+        logger = InvokeAILogger.get_logger(config=config)
         db = open_migrated_database(config, logger)
         user_service = UserService(db)
         users = user_service.list_users()
@@ -526,7 +544,7 @@ Examples:
 
     args = parser.parse_args()
 
-    _select_install(args)
+    _select_install(args, json_errors=args.json)
 
     success = _list_users_json() if args.json else _list_users_table()
     sys.exit(0 if success else 1)
@@ -739,7 +757,10 @@ def _read_password_from_stdin() -> str:
     """One line from standard input, decoded as UTF-8 whatever the console's code page (a BOM is dropped); typed in a
     terminal, it is not echoed."""
     if sys.stdin.isatty():
-        return getpass.getpass("New password: ")
+        password = getpass.getpass("New password: ")
+        if getpass.getpass("Confirm password: ") != password:
+            _fail("Passwords do not match")
+        return password
     return sys.stdin.buffer.readline().decode("utf-8-sig").rstrip("\r\n")
 
 

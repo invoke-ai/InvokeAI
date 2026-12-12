@@ -3,6 +3,7 @@ import inspect
 import logging
 import os
 import re
+import sys
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -89,16 +90,33 @@ _PASS_INSTALLATION = (
 )
 
 
+def _database_variable(config: InvokeAIAppConfig) -> str | None:
+    """The environment variable that sets the database the server opens, if one does."""
+    variable = "INVOKEAI_DB_URL" if config.db_url else "INVOKEAI_DB_DIR"
+    return variable if any(name.upper() == variable and value for name, value in os.environ.items()) else None
+
+
 def _database_line(config: InvokeAIAppConfig) -> str:
     """Which database the server opens, for an operator who must open the same one. Never the URL: it can hold a
     password."""
-    variable, place = ("INVOKEAI_DB_URL", "external database") if config.db_url else ("INVOKEAI_DB_DIR", None)
-    place = place or str(config.db_path)
-    if any(name.upper() == variable and value for name, value in os.environ.items()):
+    place = "external database" if config.db_url else str(config.db_path)
+    if variable := _database_variable(config):
         place += f" (set by {variable}; set it the same way for the command)"
     elif config.db_url:
         place += " (db_url in the config file)"
     return f"  Database: {place}"
+
+
+def _launcher_obstacle(config: InvokeAIAppConfig) -> str | None:
+    """What keeps the Invoke launcher's Reset password from reaching this server's database, if anything. The
+    launcher always works on its own installation folder, which holds the venv it runs, and on that folder's own
+    `invokeai.yaml`; it cannot select another root, config file or database. The launcher knows the folder the
+    `.venv` sits in, wherever a linked `.venv` points, so that folder is resolved rather than the venv itself."""
+    if config.root_path.resolve() != Path(sys.prefix).parent.resolve():
+        return "root"
+    if config.config_file_path != config.root_path / INIT_FILE:
+        return "config file"
+    return "database" if _database_variable(config) else None
 
 
 def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) -> list[str]:
@@ -107,17 +125,24 @@ def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) ->
     an email or path, and a password on a command line stays in the shell history."""
     if not config.multiuser:
         return []
+    obstacle = _launcher_obstacle(config)
     email = users.get_admin_email()
     if email is None:
         lines = [
             "No administrator account yet: open Invoke in a browser to create one, or run invoke-useradd --admin "
             f"in Invoke's environment, {_PASS_INSTALLATION}"
         ]
-    else:
+    elif obstacle is None:
         lines = [
             f"Administrator account: {email}",
             "To reset its password: use Reset password in the Invoke launcher while Invoke is stopped, or run "
             f"invoke-usermod in Invoke's environment, {_PASS_INSTALLATION}",
+        ]
+    else:
+        lines = [
+            f"Administrator account: {email}",
+            "To reset its password: run invoke-usermod in Invoke's environment, "
+            f"{_PASS_INSTALLATION} The Invoke launcher cannot select this {obstacle}.",
         ]
     lines.append(f"  Root: {config.root_path}")
     if config.config_file_path != config.root_path / INIT_FILE:

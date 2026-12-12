@@ -358,16 +358,29 @@ def test_password_stdin_refuses_invalid_utf8_without_echoing_it(
     assert password_install.authenticate("member@test.com", "OldPassword123") is not None
 
 
-def test_password_stdin_does_not_echo_a_terminal(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
-    class Terminal:
-        def isatty(self) -> bool:
-            return True
+class _Terminal:
+    def isatty(self) -> bool:
+        return True
 
-    monkeypatch.setattr(sys, "stdin", Terminal())
-    monkeypatch.setattr(user_management.getpass, "getpass", lambda prompt="": "NewPassword123")
+
+def test_password_stdin_does_not_echo_a_terminal(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
+    typed = iter(["NewPassword123", "NewPassword123"])
+    monkeypatch.setattr(sys, "stdin", _Terminal())
+    monkeypatch.setattr(user_management.getpass, "getpass", lambda prompt="": next(typed))
 
     assert _run(monkeypatch, user_management.usermod, "--email", "member@test.com", "--password-stdin") == 0
     assert password_install.authenticate("member@test.com", "NewPassword123") is not None
+
+
+def test_password_stdin_on_a_terminal_refuses_a_mismatched_confirmation(
+    monkeypatch: pytest.MonkeyPatch, password_install
+) -> None:
+    typed = iter(["NewPassword123", "NewPassword124"])
+    monkeypatch.setattr(sys, "stdin", _Terminal())
+    monkeypatch.setattr(user_management.getpass, "getpass", lambda prompt="": next(typed))
+
+    assert _run(monkeypatch, user_management.usermod, "--email", "member@test.com", "--password-stdin") == 1
+    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
 
 
 @pytest.mark.parametrize("stdin", ["", "\n", "\r\n"])
@@ -398,3 +411,79 @@ def test_password_stdin_validates_the_strength(
 
     assert "Password validation failed" in capsys.readouterr().out
     assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+
+
+@pytest.fixture
+def default_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> UserService:
+    """An install with an administrator and a member; the member is the account the userdel tests try to delete,
+    because the last administrator could not be deleted whatever installation the command opened."""
+    monkeypatch.setattr("invokeai.app.services.config.get_config", lambda: SimpleNamespace(root_path=tmp_path))
+    monkeypatch.setattr(user_management, "_config_file", None)
+    monkeypatch.setenv("INVOKEAI_ROOT", str(tmp_path))
+    (tmp_path / "invokeai.yaml").write_text('schema_version: "4.0.3"\n')
+    users = _write_install(tmp_path, "databases", "admin@test.com", "OldPassword123")
+    users.create(UserCreateRequest(email="member@test.com", display_name="Member", password="MemberPass123"))
+    return users
+
+
+_DELETE_MEMBER = ("userdel", "--email", "member@test.com", "--force")
+_CHANGE_ADMIN = ("usermod", "--email", "admin@test.com", "--password", "NewPassword123")
+
+
+@pytest.mark.parametrize("empty_option", ["--config=", "--root="])
+@pytest.mark.parametrize("argv", [_CHANGE_ADMIN, _DELETE_MEMBER])
+def test_an_empty_install_option_stops_the_command_before_it_opens_a_database(
+    monkeypatch: pytest.MonkeyPatch, default_install: UserService, argv: tuple[str, ...], empty_option: str
+) -> None:
+    command, *options = argv
+
+    assert _run(monkeypatch, getattr(user_management, command), empty_option, *options) == 1
+
+    assert default_install.authenticate("admin@test.com", "OldPassword123") is not None
+    assert default_install.get_by_email("member@test.com") is not None
+
+
+@pytest.mark.parametrize("command", ["usermod", "userdel"])
+def test_a_config_file_that_vanishes_before_loading_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    default_install: UserService,
+    command: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    alternate = tmp_path / "alternate.yaml"
+    alternate.write_text('schema_version: "4.0.3"\ndb_dir: alternate-db\n')
+
+    def ask(prompt: str = "") -> str:
+        # The first question is the email; every later one is a confirmation.
+        if alternate.exists():
+            alternate.unlink()
+            return "member@test.com"
+        return "yes"
+
+    monkeypatch.setattr("builtins.input", ask)
+
+    assert _run(monkeypatch, getattr(user_management, command), "--config", "alternate.yaml") == 1
+
+    out = capsys.readouterr().out
+    assert "alternate.yaml does not exist" in out
+    assert "Traceback" not in out
+    assert default_install.get_by_email("member@test.com") is not None
+    assert default_install.authenticate("admin@test.com", "OldPassword123") is not None
+
+
+@pytest.mark.parametrize("option", ["--config=", "--config=missing.yaml", "--root=", "--config=malformed.yaml"])
+def test_userlist_json_reports_an_unusable_install_as_json(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    default_install: UserService,
+    capsys: pytest.CaptureFixture[str],
+    option: str,
+) -> None:
+    (tmp_path / "malformed.yaml").write_text("schema_version: [unclosed\n")
+
+    assert _run(monkeypatch, user_management.userlist, "--json", option) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "error" in json.loads(captured.err)
