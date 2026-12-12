@@ -144,6 +144,7 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/workbench/widget-frame/compactWidgetCapacity.tsx',
   '/platform/react/isEventFromOwnDom.ts',
   '/features/gallery/ui/GalleryItemSearch.tsx',
+  '/features/gallery/ui/GallerySemanticSearchToggle.tsx',
   '/workbench/image-actions/GalleryBoardDestinationGroups.tsx',
   '/workbench/widgets/layers/layerTypeIcon.ts',
   '/platform/ui/ScrollableMenuContent.tsx',
