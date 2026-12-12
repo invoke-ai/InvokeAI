@@ -120,6 +120,8 @@
     "external_gemini_base_url": "Gemini से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
     "external_openai_base_url": "OpenAI से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
     "external_seedream_api_key": "Seedream से इमेज जनरेट करने की API कुंजी।",
-    "external_seedream_base_url": "Seedream से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।"
+    "external_seedream_base_url": "Seedream से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
+    "external_yir_api_key": "Yir से इमेज जनरेट करने की API कुंजी।",
+    "external_yir_base_url": "Yir से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।"
   }
 }

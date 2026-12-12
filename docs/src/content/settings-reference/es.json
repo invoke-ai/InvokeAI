@@ -120,6 +120,8 @@
     "external_gemini_base_url": "URL base alternativa para generar imágenes con Gemini.",
     "external_openai_base_url": "URL base alternativa para generar imágenes con OpenAI.",
     "external_seedream_api_key": "Clave de API para generar imágenes con Seedream.",
-    "external_seedream_base_url": "URL base alternativa para generar imágenes con Seedream."
+    "external_seedream_base_url": "URL base alternativa para generar imágenes con Seedream.",
+    "external_yir_api_key": "Clave de API para generar imágenes con Yir.",
+    "external_yir_base_url": "URL base alternativa para generar imágenes con Yir."
   }
 }
