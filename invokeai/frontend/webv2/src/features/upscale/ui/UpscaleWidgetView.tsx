@@ -642,7 +642,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
       patch({ tileControlnetModel: isTileControlNetCandidate(model, values.model) ? model : null }),
     [patch, values.model]
   );
-  // A required picker with nothing installed says so, beside its install action, rather than asking for a choice.
+  // With nothing installed, the picker's empty text and install action explain it, so the field adds no error.
   const hasSpandrelModels = useHasModelPickerCandidates({ modelTypes: SPANDREL_MODEL_TYPES });
   const hasMainModels = useHasModelPickerCandidates({ filter: isSelectableMainModel, modelTypes: MAIN_MODEL_TYPES });
   const hasTileControlNets = useHasModelPickerCandidates({
@@ -719,11 +719,9 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
           />
           <Field
             error={
-              values.upscaleModel
+              values.upscaleModel || hasSpandrelModels === false
                 ? undefined
-                : hasSpandrelModels === false
-                  ? t('widgets.upscale.spandrelModelNotInstalled')
-                  : t('widgets.upscale.spandrelModelRequired')
+                : t('widgets.upscale.spandrelModelRequired')
             }
             helpText={values.upscaleModel && isNativeScaleUnknown ? t('widgets.upscale.nativeScaleUnknown') : undefined}
             hint="upscaleModel"
@@ -734,6 +732,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
               invalid={!values.upscaleModel}
               modelTypes={SPANDREL_MODEL_TYPES}
               placeholder={t('widgets.upscale.selectSpandrelModel')}
+              scopeLabel={t('widgets.upscale.spandrelModelsScope')}
               value={values.upscaleModel?.key ?? null}
               onChange={set.spandrelModel}
             />
@@ -841,13 +840,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
         >
           <Stack gap="2.5">
             <Field
-              error={
-                values.model
-                  ? undefined
-                  : hasMainModels === false
-                    ? t('widgets.upscale.mainModelNotInstalled')
-                    : t('widgets.upscale.mainModelRequired')
-              }
+              error={values.model || hasMainModels === false ? undefined : t('widgets.upscale.mainModelRequired')}
               hint="model"
               label={t('widgets.upscale.mainModel')}
             >
@@ -939,11 +932,9 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
             {tileControlNet?.required && (
               <Field
                 error={
-                  values.tileControlnetModel
+                  values.tileControlnetModel || hasTileControlNets === false
                     ? undefined
-                    : hasTileControlNets === false
-                      ? t('widgets.upscale.tileControlNetNotInstalled')
-                      : t('widgets.upscale.tileControlNetRequired')
+                    : t('widgets.upscale.tileControlNetRequired')
                 }
                 hint="tileControlNet"
                 label={t('widgets.upscale.tileControlNet')}
@@ -955,6 +946,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
                   modelTypes={CONTROLNET_MODEL_TYPES}
                   placeholder={t('widgets.upscale.selectTileControlNet')}
                   relatedTo={values.model?.key ?? null}
+                  scopeLabel={t('widgets.upscale.tileControlNetsScope')}
                   value={values.tileControlnetModel?.key ?? null}
                   onChange={setTileControlNet}
                 />
@@ -972,6 +964,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
                   modelTypes={CONTROLNET_MODEL_TYPES}
                   placeholder={t('widgets.upscale.selectOptionalTileControlNet')}
                   relatedTo={values.model?.key ?? null}
+                  scopeLabel={t('widgets.upscale.tileControlNetsScope')}
                   value={values.tileControlnetModel?.key ?? null}
                   onChange={setTileControlNet}
                 />

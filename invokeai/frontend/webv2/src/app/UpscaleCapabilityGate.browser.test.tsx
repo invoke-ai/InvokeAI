@@ -68,9 +68,12 @@ vi.mock('@features/models', async (importOriginal) => ({
 // enclosing field, as ModelSelect's own tests show the picker does.
 vi.mock('@features/models/react', async (importOriginal) => {
   const { useFieldContext } = await import('@chakra-ui/react');
+  const { hasModelPickerCandidates } = await import('@features/models/core/library');
 
   return {
     ...(await importOriginal<Record<string, unknown>>()),
+    useHasModelPickerCandidates: (options: Parameters<typeof hasModelPickerCandidates>[1]) =>
+      hasModelPickerCandidates(modelSnapshot.models, options),
     ModelSelect: () => (
       <button
         aria-describedby={useFieldContext()?.getInputProps()['aria-describedby']}
@@ -197,6 +200,26 @@ describe('Upscale Refine and Model only modes', () => {
     expect(storedValues()).toMatchObject({ creativity: 5, mode: 'refine' });
     expect(sectionLabels()).toHaveLength(3);
     expect(host.textContent).not.toContain('widgets.upscale.nativeScale');
+  });
+});
+
+describe('Upscale pickers with nothing installed', () => {
+  it('leaves the empty picker and its install action to explain a missing upscaler', async () => {
+    const installed = modelSnapshot.models;
+    modelSnapshot.models = installed.filter((model) => model.type !== 'spandrel_image_to_image');
+    getArchitectureCapabilities.mockResolvedValue(architectureCapabilitiesFixture);
+
+    try {
+      await renderUpscale();
+
+      const field = [...host.querySelectorAll('[data-part="root"]')].find(
+        (root) => root.querySelector('label')?.textContent === 'widgets.upscale.spandrelModel'
+      );
+      expect(field).toBeDefined();
+      expect(field?.querySelector('[data-part="error-text"]')).toBeNull();
+    } finally {
+      modelSnapshot.models = installed;
+    }
   });
 });
 
