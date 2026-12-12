@@ -2,7 +2,8 @@
 #
 # Checks for changes to python files before running the tests.
 # If always_run is true, always runs the tests.
-# A push to main skips each paid-runner job that already ran its tests on the same commit in the merge queue.
+# A merge group, and the push to main after it, skips each paid-runner job whose tests already ran on an identical
+# tree with the identical base (see `reusable-results`).
 #
 # Windows ARM64 runs in shards, in jobs of its own, whenever the Python tests run. The
 # `py3.12: windows-arm64` job is its single status, meant to be marked required by a maintainer.
@@ -47,62 +48,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A push to main fast-forwards main to the commit the merge queue's group tested (squash merge queue), so the
-  # `merge_group` run of this workflow for the same SHA has already run these jobs on the identical tree. The queue
-  # merges as soon as the required jobs pass, while the non-required ones can still run, so this is decided per
-  # job by name: a job is skipped only when its namesake concluded `success` and its own `run pytest` step
-  # succeeded in a merge-group run of this SHA. The step check matters because an entry of a multi-entry group
-  # diffs only against the previous entry, so its jobs can succeed with pytest skipped. No such run, a job that
-  # did not succeed there (failed, skipped, cancelled, still running) or any API error leaves the list empty or
-  # short and the job runs. Only matrix lanes flagged `dedupe: true` (the paid runners) can be skipped; the
-  # ARM64 jobs and `windows-ffmpeg` run on free runners and are the post-merge signal for their lanes.
-  # Assumptions: the jobs endpoint returns the latest attempt of a run (`filter=latest`, the default), and a
-  # success in any merge-group run of the SHA counts.
-  merge-queue-results:
-    name: 'merge queue results'
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.always_run != true }}
-    runs-on: ubuntu-24.04
+  # Lists the jobs whose tests already ran on this content, each with the job that ran them. A job's `run pytest on
+  # <commit>` step names the commit its checkout tested. A merge group counts its earlier attempts on the same base and
+  # the queued pull request's own runs, when the pull request provably ran on this base and the tested commit has the
+  # queue commit's tree; a push to main also counts the merge-group run of the same commit. Per job the latest result
+  # decides. The rules are in scripts/reusable_test_results.py; any doubt or API error reuses nothing.
+  reusable-results:
+    name: 'reusable test results'
+    if: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && inputs.always_run != true }}
+    # In the queue this job and the reused lanes gate required checks, so they use the runners those checks already
+    # depend on; a push gates nothing and takes a free one.
+    runs-on: ${{ github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 5
-    # A failed lookup must not turn the push run red; the jobs then test as before.
+    # A failed lookup must not fail the run; the jobs then test as usual.
     continue-on-error: true
-    # Callers (release.yml) must grant `actions: read` too: a called workflow cannot elevate permissions.
+    # Callers (release.yml) must grant these too: a called workflow cannot elevate permissions.
     permissions:
       actions: read
+      contents: read
+      pull-requests: read
     outputs:
-      verified: ${{ steps.verified.outputs.names }}
+      verified: ${{ steps.lookup.outputs.verified }}
     steps:
-      - name: list the jobs that passed in the merge queue
-        id: verified
+      - name: checkout the lookup script
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/reusable_test_results.py
+          sparse-checkout-cone-mode: false
+
+      - name: list the jobs whose test results can be reused
+        id: lookup
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -o pipefail
-          lines=''
-          if ! run_ids=$(gh api --paginate "repos/$REPO/actions/workflows/python-tests.yml/runs?head_sha=$SHA&event=merge_group&per_page=100" --jq '.workflow_runs[].id' | tr -d '\r'); then
-            echo "could not list the merge-group runs; every job runs"
-            run_ids=''
-          fi
-          for run_id in $run_ids; do
-            if ! found=$(gh api --paginate "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success" and any(.steps[]?; .name == "run pytest" and .conclusion == "success")) | [.name, .html_url] | @tsv' | tr -d '\r'); then
-              echo "could not list the jobs of merge-group run $run_id; its jobs run"
-              continue
-            fi
-            while IFS=$'\t' read -r name url; do
-              [ -n "$name" ] || continue
-              echo "passed in https://github.com/$REPO/actions/runs/$run_id: $name ($url)"
-              lines+="$name"$'\n'
-            done <<< "$found"
-          done
-          names=$(printf '%s' "$lines" | jq -R -s -c 'split("\n") | map(select(length > 0)) | unique' | tr -d '\r') || names='[]'
-          echo "names=${names:-[]}" >> "$GITHUB_OUTPUT"
+          WORKFLOW: python-tests.yml
+          # The paid lanes and the database jobs. windows-ffmpeg and the ARM64 jobs run on free runners and always run.
+          JOBS: '["py3.12: linux-cpu", "py3.12: macos-default", "py3.12: windows-cpu", "py3.12: linux-mysql", "py3.12: linux-mariadb"]'
+          # Empty on a push: the script takes the branch from the merge-group run of the same commit.
+          QUEUE_BRANCH: ${{ github.event.merge_group.head_ref }}
+        run: python3 scripts/reusable_test_results.py
         shell: bash
 
   matrix:
-    needs: merge-queue-results
-    # Runs when the job above was skipped (every event but a push to main) or failed, and tests as usual then.
-    # A lane the merge queue already passed only echoes a note, so it takes a free runner instead of a paid one.
+    needs: reusable-results
+    # Runs when the job above was skipped (pull requests, manual and release runs) or failed, and tests as usual then.
+    # A reused lane only links the job that ran its tests, so it takes a small runner instead of its own.
     if: ${{ !cancelled() }}
     strategy:
       # Let the other platforms finish when one runner fails, so a rerun repeats only the failed job.
@@ -118,20 +108,17 @@ jobs:
         include:
           - platform: linux-cpu
             os: blacksmith-4vcpu-ubuntu-2404
-            dedupe: true
             extra-index-url: 'https://download.pytorch.org/whl/cpu'
             github-env: $GITHUB_ENV
             pytest-workers: logical
             timeout-minutes: 30
           - platform: macos-default
             os: blacksmith-6vcpu-macos-15
-            dedupe: true
             github-env: $GITHUB_ENV
             pytest-workers: logical
             timeout-minutes: 30
           - platform: windows-cpu
             os: blacksmith-8vcpu-windows-2025
-            dedupe: true
             github-env: $env:GITHUB_ENV
             pytest-workers: logical
             # This runner is Windows Server 2025 Core, which lacks the Video for Windows DLLs
@@ -156,7 +143,7 @@ jobs:
             # of checkout and install, plus margin.
             timeout-minutes: 15
     name: 'py${{ matrix.python-version }}: ${{ matrix.platform }}'
-    runs-on: "${{ (matrix.dedupe == true && contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), format('py{0}: {1}', matrix.python-version, matrix.platform))) && 'ubuntu-24.04' || matrix.os }}"
+    runs-on: "${{ fromJSON(needs.reusable-results.outputs.verified || '{}')[format('py{0}: {1}', matrix.python-version, matrix.platform)] && (github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') || matrix.os }}"
     # Per platform: expected run time is 8-14 min on linux and macos. See the matrix for windows.
     timeout-minutes: ${{ matrix.timeout-minutes }}
     env:
@@ -166,24 +153,26 @@ jobs:
       # cores. This caps torch only; helper processes the tests spawn thread themselves.
       OMP_NUM_THREADS: '1'
       MKL_NUM_THREADS: '1'
-      # 'true' when the merge queue already passed this job on this commit. Like a change that touches no Python
-      # file, it leaves no step to run: change detection is skipped, so every gated step below skips too.
-      MERGE_QUEUE_VERIFIED: "${{ matrix.dedupe == true && contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), format('py{0}: {1}', matrix.python-version, matrix.platform)) }}"
+      # The URL of the job that already ran these tests on identical content, or ''. Like a change that touches no
+      # Python file, a reused lane leaves no step to run: change detection is skipped, so every gated step skips too.
+      REUSED_FROM: "${{ fromJSON(needs.reusable-results.outputs.verified || '{}')[format('py{0}: {1}', matrix.python-version, matrix.platform)] || '' }}"
 
     steps:
+      # No `ref`: the pytest step below names `github.sha` as the commit it tested.
       - name: checkout
-        if: ${{ env.MERGE_QUEUE_VERIFIED != 'true' }}
+        if: ${{ env.REUSED_FROM == '' }}
         uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - name: skip, passed in the merge queue
-        if: ${{ env.MERGE_QUEUE_VERIFIED == 'true' }}
-        run: echo "This job passed on this commit in the merge queue; the 'merge queue results' job lists the run."
+      - name: reuse the tests of identical content
+        if: ${{ env.REUSED_FROM != '' }}
+        run: |
+          echo "Not tested again: $REUSED_FROM ran these tests on an identical tree with the identical base." | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
 
       - name: check for changed python files
-        if: ${{ inputs.always_run != true && env.MERGE_QUEUE_VERIFIED != 'true' }}
+        if: ${{ inputs.always_run != true && env.REUSED_FROM == '' }}
         id: changed-files
         # Pinned to the _hash_ for v45.0.9 to prevent supply-chain attacks.
         # See:
@@ -281,7 +270,8 @@ jobs:
           uv run --no-sync python -c "import cv2, mediapipe; print(cv2.__version__, mediapipe.__version__)"
           if ($LASTEXITCODE -ne 0) { throw 'cv2 or mediapipe still fails to import after preparing the runner' }
 
-      - name: run pytest
+      # The name states the tested commit; `reusable-results` reads it as evidence.
+      - name: run pytest on ${{ github.sha }}
         if: ${{ steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true }}
         # `logical`, not `auto`: xdist's `auto` asks psutil for *physical* cores, which is half
         # the vCPUs a standard runner exposes. Much of the suite waits on timers and polls, so
@@ -383,6 +373,7 @@ jobs:
         # The suite never imports tiktoken, so a broken self-built wheel would otherwise pass unnoticed.
         run: uv run --no-sync python -c "import blake3, cv2, onnxruntime, tiktoken, torch, torchvision; print(torch.__version__, torchvision.__version__, cv2.__version__, 'cuda available:', torch.cuda.is_available())"
 
+      # Plain name: these shards are never reused, so they publish no evidence for `reusable-results`.
       - name: run pytest
         # Two workers: the ffmpeg tests spawn decoders and encoders with threads of their own, which
         # `OMP_NUM_THREADS` does not cap. A per-test timeout turns a hang into a failure with a traceback,
@@ -433,11 +424,11 @@ jobs:
   # included, would pull both server images and wait for them to become healthy.
   external-database-changes:
     name: 'external database: change detection'
-    needs: merge-queue-results
-    # Skipped when the merge queue passed both server jobs on this commit (they are one matrix, so a job-level
-    # `if` cannot take them one by one). The two names must match the `external-database` job name template;
-    # a drift only makes the job run. A skipped or failed lookup job tests as usual (see `external-database`).
-    if: "${{ !cancelled() && !(contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), 'py3.12: linux-mysql') && contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), 'py3.12: linux-mariadb')) }}"
+    needs: reusable-results
+    # Skipped when both server jobs can be reused (they are one matrix, so a job-level `if` cannot take them one by
+    # one). The two names must match the `external-database` job name template; a drift only makes the job run.
+    # A skipped or failed lookup job tests as usual (see `external-database`).
+    if: "${{ !cancelled() && !(fromJSON(needs.reusable-results.outputs.verified || '{}')['py3.12: linux-mysql'] && fromJSON(needs.reusable-results.outputs.verified || '{}')['py3.12: linux-mariadb']) }}"
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     outputs:
@@ -471,7 +462,7 @@ jobs:
   # runs the whole suite, those tests included, on SQLite.
   external-database:
     needs: external-database-changes
-    # `!cancelled()` is required: `merge-queue-results`, two jobs up, is skipped on every event but a push to main,
+    # `!cancelled()` is required: `reusable-results`, two jobs up, is skipped except in the queue and on pushes to main,
     # and a skipped job anywhere in the `needs` chain makes the implicit `success()` skip this job (actions/runner#2205).
     if: ${{ !cancelled() && needs.external-database-changes.outputs.run == 'true' }}
     strategy:
@@ -537,7 +528,8 @@ jobs:
           UV_INDEX: 'https://download.pytorch.org/whl/cpu'
         run: uv sync --no-progress --locked --extra test --extra mysql
 
-      - name: run pytest
+      # Evidence for `reusable-results`, as in the matrix job.
+      - name: run pytest on ${{ github.sha }}
         run: uv run --no-sync pytest -n logical --max-worker-restart=0 -m "uses_database and not sqlite_only and not slow"
 
       - name: server log
