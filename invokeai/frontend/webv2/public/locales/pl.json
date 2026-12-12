@@ -301,11 +301,11 @@
     "menuPartLoadFailedReason": "Otwórz menu ponownie, aby spróbować ponownie. Jeśli ponownie się to nie powiedzie, załaduj stronę ponownie.",
     "menuPartLoading": "Te elementy wciąż się ładują.",
     "seedMode": {
-      "label": "Tryb nasion",
+      "label": "Tryb ziarna",
       "random": "Losowo",
       "randomDescription": "Dla każdego zgłoszenia wybierz świeże ziarno początkowe.",
-      "fixed": "Naprawiono",
-      "fixedDescription": "Użyj ponownie wprowadzonego materiału siewnego.",
+      "fixed": "Stałe",
+      "fixedDescription": "Użyj ponownie wpisanego ziarna.",
       "increment": "Przyrost",
       "incrementDescription": "Ziarno każdej partii rośnie o 1, zaczynając od wpisanego.",
       "decrement": "Zmniejszenie",
@@ -4527,7 +4527,7 @@
     },
     "queue": {
       "actionConfirmationTitle": "{{action}}?",
-      "batch": "Masa",
+      "batch": "Partia",
       "batchCancellationRequested": "Zażądano anulowania partii",
       "batchCanceledCount_one": "{{count}} element kolejki został anulowany.",
       "batchCanceledCount_other": "Anulowano {{count}} pozycji w kolejce.",
@@ -4650,7 +4650,7 @@
       "queued_other": "{{count}} w kolejce",
       "queued_few": "{{count}} w kolejce",
       "queued_many": "{{count}} w kolejce",
-      "recallAll": "Przypomnij sobie wszystko",
+      "recallAll": "Przywróć wszystko",
       "recallNotForVideo": "Nieoferowane w przypadku prac wideo; Przywołaj wszystko przywraca wszystkie ustawienia.",
       "recallRandomSeed": "W tym zadaniu użyto losowego materiału siewnego, którego serwer nie zgłosił.",
       "recallSettingsNotKept": "Ta przeglądarka nie zachowała ustawień tego elementu, dlatego można przywołać jedynie monit lub materiał początkowy zarejestrowany przez serwer.",
@@ -7027,7 +7027,7 @@
             "unresolved": "Rafiner nie został przywrócony: {{name}} nie jest zainstalowany; zachowano dotychczasowe ustawienia rafinera."
           },
           "verbs": {
-            "all": "Przypomnij sobie wszystko",
+            "all": "Przywróć wszystko",
             "clipSkip": "Użyj pominięcia CLIP",
             "dimensions": "Użyj rozmiaru",
             "negativePrompt": "Użyj zachęty negatywnej",

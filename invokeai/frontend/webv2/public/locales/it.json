@@ -301,7 +301,7 @@
       "label": "Modalità seme",
       "random": "Casuale",
       "randomDescription": "Scegli un nuovo seme iniziale per ogni invio.",
-      "fixed": "Risolto",
+      "fixed": "Fisso",
       "fixedDescription": "Riutilizzare il seme immesso.",
       "increment": "Incremento",
       "incrementDescription": "Ogni lotto aumenta di 1 a partire dal seme inserito.",
@@ -4509,7 +4509,7 @@
       "queued_one": "{{count}} in coda",
       "queued_other": "{{count}} in coda",
       "queued_many": "{{count}} in coda",
-      "recallAll": "Ricorda tutto",
+      "recallAll": "Richiama tutto",
       "recallNotForVideo": "Non offerto per lavori video; Richiama tutto ripristina tutte le impostazioni.",
       "recallRandomSeed": "Questo lavoro ha utilizzato un seed casuale che il server non ha segnalato.",
       "recallSettingsNotKept": "Questo browser non ha mantenuto le impostazioni di questo elemento, quindi è possibile richiamare solo un prompt o un seed registrato dal server.",
@@ -4749,7 +4749,7 @@
       "status": "Stato: {{status}}"
     },
     "canvas": {
-      "acceptToLayer": "Accetta per stratificare",
+      "acceptToLayer": "Accetta come livello",
       "candidateCount": "{{current}} di {{total}}",
       "clipboard": {
         "copyFailed": "Impossibile copiare la selezione negli appunti",
@@ -4897,7 +4897,7 @@
         "render": "Render",
         "size": "{{width}}×{{height}}"
       },
-      "hideStagedResultPreview": "Nascondi l'anteprima dei risultati graduali",
+      "hideStagedResultPreview": "Nascondi l'anteprima del risultato in attesa",
       "hideStagingThumbnails": "Nascondi le miniature di staging",
       "import": {
         "blocked": "Termina l'operazione Canvas corrente prima di aggiungere immagini.",
@@ -4984,7 +4984,7 @@
       "staging": {
         "acceptStopMessage": "Arresto del resto del batch, che viene visualizzato come annullato in coda.",
         "acceptStopTitle": "Risultato accettato",
-        "autoSwitch": "Commutazione automatica",
+        "autoSwitch": "Cambio automatico",
         "autoSwitchCurrent": "Cambio automatico: {{mode}}",
         "autoSwitchLatest": "Più recente",
         "autoSwitchOff": "Spento",
@@ -5018,7 +5018,7 @@
         "discardedAll_one": "Risultato {{count}} scartato",
         "discardedAll_other": "Risultati {{count}} scartati",
         "discardedAll_many": "Risultati {{count}} scartati",
-        "discardedAllKept": "La storia ne conserva un punto di ripristino.",
+        "discardedAllKept": "La cronologia ne conserva un punto di ripristino.",
         "discardedAllStopped_one": "Inoltre ha interrotto l'elemento della coda ancora in esecuzione. Annulla ripristina i risultati, non l'elemento interrotto.",
         "discardedAllStopped_other": "Inoltre, sono stati interrotti gli elementi della coda {{count}} ancora in esecuzione. Annulla ripristina i risultati, non gli elementi interrotti.",
         "discardedAllStopped_many": "Inoltre, sono stati interrotti gli elementi della coda {{count}} ancora in esecuzione. Annulla ripristina i risultati, non gli elementi interrotti.",
@@ -6779,7 +6779,7 @@
             "unresolved": "Affinatore non ripristinato: {{name}} non è installato; sono state mantenute le attuali impostazioni di affinamento."
           },
           "verbs": {
-            "all": "Ricorda tutto",
+            "all": "Richiama tutto",
             "clipSkip": "Usa CLIP salta",
             "dimensions": "Usa la dimensione",
             "negativePrompt": "Usa il suggerimento negativo",

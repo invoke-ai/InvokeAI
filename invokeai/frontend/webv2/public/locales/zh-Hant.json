@@ -72,7 +72,7 @@
       "date": "日期",
       "docs": "文件",
       "gallery": "圖庫",
-      "generation": "世代",
+      "generation": "生成",
       "images": "影像",
       "layout": "佈局",
       "models": "模型",
@@ -2299,7 +2299,7 @@
     "refreshFailed": "刷新失敗",
     "reloadFailed": "重新加載失敗",
     "reloadNotice": "自訂節點重新載入",
-    "reloading": "重新裝彈",
+    "reloading": "重新載入中",
     "removeFromList": "從清單中刪除",
     "restartToApply": "重啟即可應用",
     "restoreQueueTooltip": "將安裝佇列停靠到窗格底部",
@@ -2708,7 +2708,7 @@
         "description": "選擇要記錄的診斷來源。新的命名空間不會新增到已儲存的選擇中；使用重置日誌記錄預設值。"
       },
       "generationDevices": {
-        "label": "發電設備",
+        "label": "生成裝置",
         "description": "伺服器範圍的加速器選擇。更改需要重新啟動伺服器。"
       },
       "imageStorage": {
@@ -6161,7 +6161,7 @@
       "boardCreated": "建立板“{{name}}”",
       "boardGroups": {
         "byDate": "按日期",
-        "library": "圖書館",
+        "library": "庫",
         "otherProjects": "其他項目",
         "otherUsers": "其他使用者的圖板",
         "projects": "專案",

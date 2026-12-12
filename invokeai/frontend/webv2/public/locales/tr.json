@@ -4364,7 +4364,7 @@
       "queueCleared": "Kuyruk temizlendi",
       "queued_one": "{{count}} sıraya alındı",
       "queued_other": "{{count}} sıraya alındı",
-      "recallAll": "Hepsini hatırla",
+      "recallAll": "Tümünü geri çağır",
       "recallNotForVideo": "Video işleri için teklif edilmez; Tümünü geri çağır, her ayarı geri yükler.",
       "recallRandomSeed": "Bu iş, sunucunun bildirmediği rastgele bir tohum kullandı.",
       "recallSettingsNotKept": "Bu tarayıcı bu öğenin ayarlarını korumadığından yalnızca sunucunun kaydettiği bir bilgi istemi veya tohum geri çağrılabilir.",
@@ -4812,7 +4812,7 @@
         "savedDescription": "{{name}} galerinize eklendi.",
         "savedToBoard": "{{board}} konumuna kaydedildi",
         "showInGallery": "Galeride Göster",
-        "discarded": "Sonuç iptal edildi",
+        "discarded": "Sonuç atıldı",
         "discardedAll_one": "{{count}} sonuç silindi",
         "discardedAll_other": "{{count}} sonuç silindi",
         "discardedAllKept": "Tarih bunların bir geri yükleme noktasını tutar.",
@@ -6527,7 +6527,7 @@
             "unresolved": "Arındırıcı geri yüklenmedi: {{name}} yüklü değil; mevcut arıtıcı ayarları tutuldu."
           },
           "verbs": {
-            "all": "Hepsini hatırla",
+            "all": "Tümünü geri çağır",
             "clipSkip": "CLIP atlamayı kullan",
             "dimensions": "Boyutu kullan",
             "negativePrompt": "Olumsuz istemi kullan",

@@ -72,7 +72,7 @@
       "date": "Ngày",
       "docs": "Tài liệu",
       "gallery": "Thư viện ảnh",
-      "generation": "thế hệ",
+      "generation": "Tạo ảnh",
       "images": "Hình ảnh",
       "layout": "Bố Cục",
       "models": "Mô hình",
@@ -297,7 +297,7 @@
       "label": "Chế độ hạt giống",
       "random": "Ngẫu Nhiên",
       "randomDescription": "Chọn một hạt giống khởi đầu mới cho mỗi lần gửi.",
-      "fixed": "Đã sửa",
+      "fixed": "Cố định",
       "fixedDescription": "Tái sử dụng hạt giống đã nhập.",
       "increment": "Tăng",
       "incrementDescription": "Mỗi đợt tăng dần 1 đơn vị từ hạt giống đã nhập.",
@@ -2754,7 +2754,7 @@
         "description": "Chọn nguồn chẩn đoán để ghi lại. Không gian tên mới không được thêm vào lựa chọn đã lưu; sử dụng Đặt lại mặc định ghi nhật ký."
       },
       "generationDevices": {
-        "label": "Thiết bị thế hệ",
+        "label": "Thiết bị tạo ảnh",
         "description": "Lựa chọn máy gia tốc trên toàn máy chủ. Những thay đổi yêu cầu khởi động lại máy chủ."
       },
       "imageStorage": {
@@ -5020,7 +5020,7 @@
         "notRestored": "Canvas chưa được khôi phục",
         "lockedByGeneration": "Một thế hệ đang chạy hoặc kết quả đang chờ xem xét trên canvas này và việc khôi phục sẽ loại bỏ chúng. Chúng được giữ nguyên như cũ: chấp nhận hoặc loại bỏ chúng, sau đó khôi phục điểm từ Lịch sử.",
         "unsavedMessage": "Không thể lưu các nét vẽ mới nhất của bạn nên không có gì được khôi phục. Hãy thử lại sau giây lát.",
-        "alreadyStaged": "Những kết quả đó đã được dàn dựng",
+        "alreadyStaged": "Những kết quả đó đã ở trạng thái chờ duyệt",
         "changedSinceMessage": "Canvas đã thay đổi kể từ đó. Điểm khôi phục của nó vẫn còn trong Lịch sử.",
         "keptReplaced": "Lịch sử giữ một điểm khôi phục của khung vẽ mà nó đã thay thế."
       }

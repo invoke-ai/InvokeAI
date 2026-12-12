@@ -72,7 +72,7 @@
       "date": "날짜",
       "docs": "문서",
       "gallery": "갤러리",
-      "generation": "세대",
+      "generation": "생성",
       "images": "이미지",
       "layout": "레이아웃",
       "models": "모델",
@@ -653,7 +653,7 @@
     "deleteProjectItemCount_one": "{{count}} 항목",
     "deleteProjectItemCount_other": "{{count}}개 항목",
     "deleteProjectKeepBoards": "다른 보드는 라이브러리에 보관하세요",
-    "deleteProjectKeepBoardsHint": "{{boards}} 모든 것을 가지고 도서관으로 이동하세요.",
+    "deleteProjectKeepBoardsHint": "{{boards}} 모두 라이브러리로 이동합니다.",
     "deleteProjectCardBody": "'{{name}}'을 삭제하시겠습니까? 프로젝트가 서버에서 영구적으로 제거됩니다.",
     "deleteProjectQuestion": "프로젝트를 삭제하시겠습니까?",
     "deleteProjectTabBody": "'{{name}}'을 삭제하시겠습니까? 프로젝트와 서버에 저장된 복사본이 영구적으로 제거됩니다. 라이브러리에 보관하려면 대신 탭을 닫으세요.",
@@ -2749,7 +2749,7 @@
         "description": "기록할 진단 소스를 선택합니다. 새 네임스페이스는 저장된 선택 항목에 추가되지 않습니다. 로깅 기본값 재설정을 사용하세요."
       },
       "generationDevices": {
-        "label": "세대 장치",
+        "label": "생성 장치",
         "description": "서버 전체 가속기 선택. 변경사항을 적용하려면 서버를 다시 시작해야 합니다."
       },
       "imageStorage": {
@@ -4551,7 +4551,7 @@
       "status": "상태: {{status}}"
     },
     "canvas": {
-      "acceptToLayer": "레이어에 동의",
+      "acceptToLayer": "레이어로 승인",
       "candidateCount": "{{total}} 중 {{current}}",
       "clipboard": {
         "copyFailed": "선택 항목을 클립보드에 복사할 수 없습니다.",
@@ -6202,7 +6202,7 @@
       "boardCreated": "\"{{name}}\" 보드를 생성했습니다.",
       "boardGroups": {
         "byDate": "날짜별",
-        "library": "도서관",
+        "library": "라이브러리",
         "otherProjects": "기타 프로젝트",
         "otherUsers": "다른 사용자의 보드",
         "projects": "프로젝트",
@@ -7370,7 +7370,7 @@
     "retry": "다시 시도",
     "retryBody": "\"{{name}}\"을(를) 저장했는데 라이브러리({{message}})에서 답변을 얻지 못했습니다. 동일한 저장을 다시 시도하거나 삭제하세요. 도서관에서 이를 수신했다면 해당 템플릿이 이미 존재하는 것입니다.",
     "retryDiscard": "폐기",
-    "retryTitle": "도서관은 대답하지 않았다",
+    "retryTitle": "라이브러리가 응답하지 않았습니다",
     "reviewBody": "이것은 현재 라이브러리 템플릿입니다. 이를 대체하면 이 프로젝트 워크플로가 그 위에 작성됩니다.",
     "reviewFailed": "현재 템플릿을 로드할 수 없습니다.",
     "reviewLoading": "현재 템플릿 로드 중…",

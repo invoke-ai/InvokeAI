@@ -232,7 +232,7 @@
     "created": "Créé",
     "delete": "Supprimer",
     "desc": "Description",
-    "discard": "Jeter",
+    "discard": "Rejeter",
     "discardAll": "Tout jeter",
     "done": "Terminé",
     "duplicate": "Dupliquer",
@@ -301,7 +301,7 @@
       "label": "Mode graine",
       "random": "Aléatoire",
       "randomDescription": "Choisissez une nouvelle graine de départ pour chaque soumission.",
-      "fixed": "Corrigé",
+      "fixed": "Fixe",
       "fixedDescription": "Réutilisez la graine saisie.",
       "increment": "Incrément",
       "incrementDescription": "Chaque lot augmente de 1 à partir de la graine saisie.",
@@ -4181,7 +4181,7 @@
         "zoomToFit": "Zoom sur l'aperçu pour l'adapter"
       },
       "cancelCompare": "Annuler la comparaison",
-      "compare": "Comparez",
+      "compare": "Comparer",
       "compareArmedHint": "Choisissez une autre image à comparer avec celle-ci",
       "compareArmedTooltip": "Choisissez une autre image à comparer · cliquez pour annuler",
       "copyCurrentFrame": "Copier l'image actuelle",
@@ -4509,7 +4509,7 @@
       "queued_one": "{{count}} en file d'attente",
       "queued_other": "{{count}} en file d'attente",
       "queued_many": "{{count}} en file d'attente",
-      "recallAll": "Rappelez-vous tout",
+      "recallAll": "Tout rappeler",
       "recallNotForVideo": "Non proposé pour les travaux vidéo ; Rappeler tout restaure chaque paramètre.",
       "recallRandomSeed": "Cette tâche a utilisé une graine aléatoire que le serveur n'a pas signalée.",
       "recallSettingsNotKept": "Ce navigateur n'a pas conservé les paramètres de cet élément, donc seule une invite ou une graine enregistrée par le serveur peut être rappelée.",
@@ -4749,7 +4749,7 @@
       "status": "Statut : {{status}}"
     },
     "canvas": {
-      "acceptToLayer": "Accepter de superposer",
+      "acceptToLayer": "Accepter en tant que calque",
       "candidateCount": "{{current}} sur {{total}}",
       "clipboard": {
         "copyFailed": "Impossible de copier la sélection dans le presse-papiers",
@@ -4897,7 +4897,7 @@
         "render": "Rendu",
         "size": "{{width}}×{{height}}"
       },
-      "hideStagedResultPreview": "Masquer l'aperçu des résultats par étapes",
+      "hideStagedResultPreview": "Masquer l'aperçu du résultat en attente",
       "hideStagingThumbnails": "Masquer les vignettes de préparation",
       "import": {
         "blocked": "Terminez l’opération de canevas en cours avant d’ajouter des images.",
@@ -4998,7 +4998,7 @@
         "boardFailedUnnamed": "Enregistré dans la galerie, mais impossible de l'ajouter à son tableau",
         "boardMissing": "Enregistré dans la Galerie, mais son tableau n'existe plus",
         "boardMissingDescription": "{{name}} est dans Non classé.",
-        "generating": "Générer…",
+        "generating": "Génération…",
         "generatingPending_one": "Génération, {{count}} résultat en attente",
         "generatingPending_other": "Génération, {{count}} résultats en attente",
         "generatingPending_many": "Génération, {{count}} résultats en attente",
@@ -5018,7 +5018,7 @@
         "discardedAll_one": "Résultat {{count}} rejeté",
         "discardedAll_other": "{{count}} résultats rejetés",
         "discardedAll_many": "{{count}} résultats rejetés",
-        "discardedAllKept": "L’histoire en garde un point de restauration.",
+        "discardedAllKept": "L’historique en garde un point de restauration.",
         "discardedAllStopped_one": "A également arrêté l'élément de file d'attente toujours en cours d'exécution. Annuler ramène les résultats, pas l'élément arrêté.",
         "discardedAllStopped_other": "A également arrêté {{count}} éléments de file d'attente toujours en cours d'exécution. Annuler ramène les résultats, pas les éléments arrêtés.",
         "discardedAllStopped_many": "A également arrêté {{count}} éléments de file d'attente toujours en cours d'exécution. Annuler ramène les résultats, pas les éléments arrêtés.",
@@ -6779,7 +6779,7 @@
             "unresolved": "Raffineur non restauré : {{name}} n'est pas installé ; les paramètres actuels du raffinement ont été conservés."
           },
           "verbs": {
-            "all": "Rappelez-vous tout",
+            "all": "Tout rappeler",
             "clipSkip": "Utilisez CLIP sauter",
             "dimensions": "Utiliser la taille",
             "negativePrompt": "Utiliser une invite négative",

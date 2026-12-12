@@ -298,14 +298,14 @@
       "label": "Seed-Modus",
       "random": "Zufall",
       "randomDescription": "Wählen Sie für jede Einreichung einen neuen Startwert.",
-      "fixed": "Behoben",
-      "fixedDescription": "Den eingegebenen Samen wiederverwenden.",
+      "fixed": "Fest",
+      "fixedDescription": "Den eingegebenen Seed wiederverwenden.",
       "increment": "Inkrement",
       "incrementDescription": "Jeder Stapel zählt ab dem eingegebenen Seed um 1 hoch.",
-      "decrement": "Dekrementieren",
+      "decrement": "Dekrement",
       "decrementDescription": "Jeder Stapel zählt ab dem eingegebenen Seed um 1 herunter."
     },
-    "newSeed": "Neues Saatgut",
+    "newSeed": "Neuer Seed",
     "shuffle": "Mischen",
     "seedNextBatch": "Nächster Stapel: {{seed}}",
     "seedNextBatchRange": "Nächster Stapel: {{first}} → {{last}}",
@@ -2481,7 +2481,7 @@
       "projectCountUnknown": "jedes gespeicherte Projekt",
       "kept": "Nicht betroffen: Bilder und Videos, installierte Modelle und ihre Einstellungen, die Workflow-Bibliothek und die Servereinstellungen. Projektboards werden in die Bibliothek verschoben, Elemente aus dem Posteingang kehren zu „Ohne Kategorie“ zurück.",
       "exportFirst": "Möchten Sie ein Projekt behalten? Exportieren Sie es zuerst aus Projekte.",
-      "openProjects": "Offene Projekte",
+      "openProjects": "Projekte öffnen",
       "typeToConfirm": "Geben Sie zur Bestätigung {{word}} ein",
       "confirmWord": "LÖSCHEN",
       "confirm": "Alles löschen",
@@ -4298,7 +4298,7 @@
       "couldNotClearFinishedItems": "Fertige Warteschlangenelemente konnten nicht gelöscht werden.",
       "couldNotRetryItem": "Dieses Element konnte nicht erneut versucht werden.",
       "couldNotClearQueue": "Die Warteschlange konnte nicht gelöscht werden.",
-      "currentBatch": "Aktuelle Charge",
+      "currentBatch": "Aktueller Stapel",
       "detailLoadFailed": "Die gespeicherten Ausführungsdaten konnten nicht geladen werden.",
       "detailLoading": "Gespeicherte Ausführungsdaten werden geladen…",
       "detailViews": {
@@ -4559,7 +4559,7 @@
       "status": "Status: {{status}}"
     },
     "canvas": {
-      "acceptToLayer": "Akzeptieren Sie die Schichtung",
+      "acceptToLayer": "Als Ebene übernehmen",
       "candidateCount": "{{current}} von {{total}}",
       "clipboard": {
         "copyFailed": "Die Auswahl konnte nicht in die Zwischenablage kopiert werden",
@@ -4699,7 +4699,7 @@
         "render": "Rendern",
         "size": "{{width}}×{{height}}"
       },
-      "hideStagedResultPreview": "Gestaffelte Ergebnisvorschau ausblenden",
+      "hideStagedResultPreview": "Vorschau des bereitgestellten Ergebnisses ausblenden",
       "hideStagingThumbnails": "Staging-Miniaturansichten ausblenden",
       "import": {
         "blocked": "Beenden Sie den aktuellen Canvas-Vorgang, bevor Sie Bilder hinzufügen.",

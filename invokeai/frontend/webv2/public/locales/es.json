@@ -122,7 +122,7 @@
       "failed": "Fallido",
       "in_progress": "En progreso",
       "pending": "Pendiente",
-      "waiting": "esperando"
+      "waiting": "En espera"
     },
     "settings": {
       "current": "Actual",
@@ -303,7 +303,7 @@
       "randomDescription": "Elija una semilla nueva para cada envío.",
       "fixed": "Fijo",
       "fixedDescription": "Reutilice la semilla ingresada.",
-      "increment": "incremento",
+      "increment": "Incremento",
       "incrementDescription": "Cada lote aumenta en 1 a partir de la semilla ingresada.",
       "decrement": "Decremento",
       "decrementDescription": "Cada lote disminuye en 1 a partir de la semilla ingresada."
@@ -539,7 +539,7 @@
     },
     "iterations": {
       "fixedModelOnly": "El modelo solo se ejecuta una vez: el escalador proporciona la misma imagen cada vez.",
-      "label": "Interacciones",
+      "label": "Iteraciones",
       "tooltip_one": "{{count}} iteración por invocación",
       "tooltip_other": "{{count}} iteraciones por invocación",
       "tooltip_many": "{{count}} iteraciones por invocación"
@@ -4505,7 +4505,7 @@
       "queued_one": "{{count}} en cola",
       "queued_other": "{{count}} en cola",
       "queued_many": "{{count}} en cola",
-      "recallAll": "recordar todo",
+      "recallAll": "Recuperar todo",
       "recallNotForVideo": "No se ofrece para trabajos de video; Recuperar todo restaura cada configuración.",
       "recallRandomSeed": "Este trabajo utilizó una semilla aleatoria que el servidor no ha informado.",
       "recallSettingsNotKept": "Este navegador no mantuvo la configuración de este elemento, por lo que solo se puede recuperar un mensaje o semilla que registró el servidor.",
@@ -4745,7 +4745,7 @@
       "status": "Estado: {{status}}"
     },
     "canvas": {
-      "acceptToLayer": "Aceptar para superponer",
+      "acceptToLayer": "Aceptar como capa",
       "candidateCount": "{{current}} de {{total}}",
       "clipboard": {
         "copyFailed": "No se pudo copiar la selección al portapapeles",
@@ -5014,7 +5014,7 @@
         "discardedAll_one": "Resultado {{count}} descartado",
         "discardedAll_other": "Resultados {{count}} descartados",
         "discardedAll_many": "Resultados {{count}} descartados",
-        "discardedAllKept": "La historia guarda un punto de restauración de ellos.",
+        "discardedAllKept": "El historial guarda un punto de restauración de ellos.",
         "discardedAllStopped_one": "También detuvo el elemento de la cola que aún se ejecuta. Deshacer devuelve los resultados, no el elemento detenido.",
         "discardedAllStopped_other": "También detuvo {{count}} elementos de la cola que aún se ejecutan. Deshacer devuelve los resultados, no los elementos detenidos.",
         "discardedAllStopped_many": "También detuvo {{count}} elementos de la cola que aún se ejecutan. Deshacer devuelve los resultados, no los elementos detenidos.",
@@ -6775,7 +6775,7 @@
             "unresolved": "Refiner no restaurado: {{name}} no está instalado; Se mantuvieron los ajustes actuales del refinador."
           },
           "verbs": {
-            "all": "recordar todo",
+            "all": "Recuperar todo",
             "clipSkip": "Utilice CLIP omitir",
             "dimensions": "Usar tamaño",
             "negativePrompt": "Utilice mensaje negativo",

@@ -295,14 +295,14 @@
     "menuPartLoadFailedReason": "Nyissa meg újra a menüt az újrapróbálkozáshoz. Ha ismét nem sikerül, töltse be újra az oldalt.",
     "menuPartLoading": "Ezek az elemek még betöltés alatt állnak.",
     "seedMode": {
-      "label": "Vetőmag mód",
+      "label": "Kezdőérték mód",
       "random": "Véletlenszerű",
-      "randomDescription": "Minden benyújtáshoz válasszon új kezdőmagot.",
-      "fixed": "Javítva",
-      "fixedDescription": "Használja újra a bevitt vetőmagot.",
-      "increment": "Növekedés",
+      "randomDescription": "Minden beküldéshez új kezdőértéket választ.",
+      "fixed": "Rögzített",
+      "fixedDescription": "Újra a megadott kezdőértéket használja.",
+      "increment": "Növelés",
       "incrementDescription": "Minden köteg 1-gyel felfelé számol a megadott kezdőértéktől.",
-      "decrement": "Csökkenés",
+      "decrement": "Csökkentés",
       "decrementDescription": "Minden köteg 1-gyel lefelé számol a megadott kezdőértéktől."
     },
     "newSeed": "Új vetőmag",
@@ -2461,7 +2461,7 @@
       "projects": "Projektek",
       "users": "Felhasználók",
       "fonts": "Betűtípusok",
-      "preferences": "Preferences"
+      "preferences": "Beállítások"
     },
     "sectionsLabel": "Launchpad szakaszok"
   },
@@ -4043,7 +4043,7 @@
         "zoomToFit": "Nagyítsa az előnézetet, hogy illeszkedjen"
       },
       "cancelCompare": "Összehasonlítás megszakítása",
-      "compare": "Hasonlítsa össze",
+      "compare": "Összehasonlítás",
       "compareArmedHint": "Válasszon egy másik képet az ezzel való összehasonlításhoz",
       "compareArmedTooltip": "Válasszon másik képet az összehasonlításhoz · kattintson a visszavonáshoz",
       "copyCurrentFrame": "Az aktuális keret másolása",
@@ -6253,7 +6253,7 @@
       "createBoardInLibrary": "Hozzon létre egy táblát a Könyvtárban",
       "createBoardInProject": "Hozzon létre egy táblát ebben a projektben",
       "createBoardNamedIn": "\"{{name}}\" tábla létrehozása itt: {{destination}}",
-      "inbox": "Beérkezett üzenetek",
+      "inbox": "Bejövő",
       "inboxOf": "{{project}} / Beérkezett üzenetek",
       "libraryBoardsHint": "Az itt található táblák minden projektben elérhetőek.",
       "moveBoard": "Áthelyezés ide…",

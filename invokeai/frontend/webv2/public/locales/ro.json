@@ -278,7 +278,7 @@
     "retry": "Încearcă din nou",
     "saved": "Salvat",
     "save": "Salvează",
-    "seed": "Sămânță aleatoare",
+    "seed": "Sămânță",
     "settings": "Setări",
     "nextPage": "Pagina următoare",
     "somethingWentWrong": "Ceva a mers prost.",
@@ -2587,7 +2587,7 @@
       "projectCountUnknown": "fiecare proiect salvat",
       "kept": "Nu sunt afectate: imaginile și videoclipurile, modelele instalate și setările lor, biblioteca de fluxuri de lucru și setările serverului. Panourile de proiect se mută în Bibliotecă, iar elementele din Inbox revin la Necategorizat.",
       "exportFirst": "Vrei să păstrezi un proiect? Exportați-l mai întâi din Proiecte.",
-      "openProjects": "Proiecte deschise",
+      "openProjects": "Deschideți Proiecte",
       "typeToConfirm": "Tastați {{word}} pentru a confirma",
       "confirmWord": "ȘTERGE",
       "confirm": "Ștergeți totul",
@@ -4895,7 +4895,7 @@
         "render": "Redați",
         "size": "{{width}}×{{height}}"
       },
-      "hideStagedResultPreview": "Ascunde previzualizarea rezultatului în etape",
+      "hideStagedResultPreview": "Ascunde previzualizarea rezultatului în așteptare",
       "hideStagingThumbnails": "Ascunde miniaturile de punere în scenă",
       "import": {
         "blocked": "Finalizați operațiunea de pânză curentă înainte de a adăuga imagini.",

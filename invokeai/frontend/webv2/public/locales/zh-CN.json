@@ -2710,7 +2710,7 @@
         "description": "选择要记录的诊断源。新的命名空间不会添加到已保存的选择中；使用重置日志记录默认值。"
       },
       "generationDevices": {
-        "label": "发电设备",
+        "label": "生成设备",
         "description": "服务器范围的加速器选择。更改需要重新启动服务器。"
       },
       "imageStorage": {
@@ -4698,7 +4698,7 @@
         "stale": "当一代人正在准备时，画布发生了变化。请再次调用。",
         "unreadable": "“{{name}}”无法读取（其图像可能已被删除或损坏）。禁用或删除该层，然后再次调用。"
       },
-      "nextStagedCandidate": "下一阶段候选人",
+      "nextStagedCandidate": "下一个暂存结果",
       "previousStagedCandidate": "上一阶段的候选人",
       "selectStagedCandidate": "选择暂存候选人 {{number}}",
       "settings": {
@@ -4976,7 +4976,7 @@
         "notRestored": "画布未恢复",
         "lockedByGeneration": "一代正在运行或结果等待在此画布上的审查，恢复会将它们丢弃。它们保持原样：接受或丢弃它们，然后从历史中恢复要点。",
         "unsavedMessage": "无法保存您最近的笔画，因此没有恢复任何内容。稍后再试一次。",
-        "alreadyStaged": "这些结果已经上演",
+        "alreadyStaged": "这些结果已暂存",
         "changedSinceMessage": "从那时起，画布发生了变化。它的还原点仍在历史中。",
         "keptReplaced": "历史保留了它所替换的画布的还原点。"
       }
@@ -6163,7 +6163,7 @@
       "boardCreated": "创建板“{{name}}”",
       "boardGroups": {
         "byDate": "按日期",
-        "library": "图书馆",
+        "library": "库",
         "otherProjects": "其他项目",
         "otherUsers": "其他用户的图板",
         "projects": "项目",
@@ -6286,7 +6286,7 @@
           "quarantinedProjectUnnamed": "项目保留维修",
           "queue_one": "{{count}} 已排队或正在运行的作业",
           "queue_other": "{{count}} 已排队或正在运行的作业",
-          "workflow": "图书馆工作流程“{{name}}”",
+          "workflow": "库工作流“{{name}}”",
           "workflowUnnamed": "无标题库工作流程"
         },
         "itemCountAtLeast_one": "至少 {{count}} 件",
@@ -7331,7 +7331,7 @@
     "retry": "重试",
     "retryBody": "保存“{{name}}”没有从库（{{message}}）得到答案。重试相同的保存，或放弃它。如果图书馆确实收到了该模板，则该模板已经存在。",
     "retryDiscard": "丢弃",
-    "retryTitle": "图书馆没有回复",
+    "retryTitle": "库没有响应",
     "reviewBody": "这是当前的库模板。替换它会将此项目工作流程写入其上。",
     "reviewFailed": "无法加载当前模板。",
     "reviewLoading": "正在加载当前模板…",

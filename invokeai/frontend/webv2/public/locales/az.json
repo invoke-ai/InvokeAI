@@ -302,7 +302,7 @@
       "fixedDescription": "Daxil edilmiş toxumu təkrar istifadə edin.",
       "increment": "Artırma",
       "incrementDescription": "Hər partiyanın toxumu daxil edilmiş dəyərdən başlayaraq 1 artır.",
-      "decrement": "Azaltmaq",
+      "decrement": "Azaltma",
       "decrementDescription": "Hər partiyanın toxumu daxil edilmiş dəyərdən başlayaraq 1 azalır."
     },
     "newSeed": "Yeni toxum",
@@ -2463,7 +2463,7 @@
       "projects": "Layihələr",
       "users": "İstifadəçilər",
       "fonts": "Şriftlər",
-      "preferences": "Üstünlüklər"
+      "preferences": "Tərcihlər"
     },
     "sectionsLabel": "Launchpad bölmələri"
   },
@@ -4364,7 +4364,7 @@
       "queueCleared": "Növbə təmizləndi",
       "queued_one": "{{count}} növbəyə qoyuldu",
       "queued_other": "{{count}} növbəyə qoyuldu",
-      "recallAll": "Hamısını xatırlayın",
+      "recallAll": "Hamısını bərpa edin",
       "recallNotForVideo": "Video işləri üçün təklif edilmir; Bütün bərpaları hər ayarı xatırlayın.",
       "recallRandomSeed": "Bu iş serverin bildirmədiyi təsadüfi toxumdan istifadə etdi.",
       "recallSettingsNotKept": "Bu brauzer bu elementin parametrlərini saxlamayıb, ona görə də yalnız serverin qeydə alınmış xəbərdarlığı və ya toxumu geri çağırıla bilər.",
@@ -6527,7 +6527,7 @@
             "unresolved": "Təmizləyici bərpa edilmədi: {{name}} quraşdırılmayıb; cari təmizləyici parametrləri saxlanıldı."
           },
           "verbs": {
-            "all": "Hamısını xatırlayın",
+            "all": "Hamısını bərpa edin",
             "clipSkip": "CLIP keçidindən istifadə edin",
             "dimensions": "Ölçüdən istifadə edin",
             "negativePrompt": "Mənfi əmrdən istifadə edin",

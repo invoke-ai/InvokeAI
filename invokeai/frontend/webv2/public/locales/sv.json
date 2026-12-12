@@ -275,7 +275,7 @@
     "retry": "Försök igen",
     "saved": "Sparad",
     "save": "Spara",
-    "seed": "Slumpfrö",
+    "seed": "Frö",
     "settings": "Inställningar",
     "nextPage": "Nästa sida",
     "somethingWentWrong": "Något gick fel.",
@@ -298,7 +298,7 @@
       "label": "Fröläge",
       "random": "Slumpmässigt",
       "randomDescription": "Välj ett nytt startfrö för varje inlämning.",
-      "fixed": "Fixat",
+      "fixed": "Fast",
       "fixedDescription": "Återanvänd det inmatade fröet.",
       "increment": "Öka",
       "incrementDescription": "Varje batch räknar upp med 1 från det angivna fröet.",
@@ -4695,7 +4695,7 @@
         "render": "Rendera",
         "size": "{{width}}×{{height}}"
       },
-      "hideStagedResultPreview": "Dölj stegvis förhandsgranskning av resultat",
+      "hideStagedResultPreview": "Dölj förhandsgranskning av väntande resultat",
       "hideStagingThumbnails": "Dölj iscensättningsminiatyrer",
       "import": {
         "blocked": "Avsluta den aktuella arbetsytan innan du lägger till bilder.",
