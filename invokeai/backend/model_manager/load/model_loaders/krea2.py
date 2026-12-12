@@ -596,6 +596,7 @@ class Krea2CheckpointModel(ModelLoader):
     build, whose layers the header names too, stays packed as `NVFP4Linear`.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(

@@ -69,6 +69,8 @@ class AnimaCheckpointModel(ModelLoader):
     the AnimaTransformer model with the correct architecture parameters.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:

@@ -206,6 +206,7 @@ class QwenImage21CheckpointModel(ModelLoader):
     split before any quantization side channel is read, so every quantized layer names a diffusers Linear.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:

@@ -485,6 +485,7 @@ class ZImageDiffusersModel(GenericDiffusersLoader):
 class ZImageCheckpointModel(ModelLoader):
     """Class to load Z-Image transformer models from single-file checkpoints (safetensors, etc)."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(
@@ -974,6 +975,7 @@ class Qwen3EncoderCheckpointLoader(_Qwen3BundledTokenizerLoader):
     compute dtype. Embeddings are always folded; nvfp4 and int8 convrot layers stay packed.
     """
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
     _encoder_fp8_storage = True
 

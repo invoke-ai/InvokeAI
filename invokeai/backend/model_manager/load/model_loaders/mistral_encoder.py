@@ -48,6 +48,7 @@ from invokeai.backend.model_manager.load.load_default import (
     ModelLoader,
     _model_declared_skip_patterns,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
@@ -1168,7 +1169,7 @@ class _MistralEncoderLoader(ModelLoader):
         submodel_type: Optional[SubModelType] = None,
         *,
         include_host: bool,
-    ) -> tuple[int, int | None]:
+    ) -> tuple[int, HostMemoryEstimate]:
         if submodel_type is SubModelType.Tokenizer:
             return _mistral_tokenizer_estimates(model_path, include_host=include_host)
         return super()._get_load_size_estimates(config, model_path, submodel_type, include_host=include_host)
@@ -1253,6 +1254,7 @@ class MistralEncoderDiffusersLoader(_MistralEncoderLoader):
 class MistralEncoderCheckpointLoader(_MistralEncoderLoader):
     """Load a Mistral encoder from a single safetensors file (text-only)."""
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
     _encoder_fp8_storage = True
 

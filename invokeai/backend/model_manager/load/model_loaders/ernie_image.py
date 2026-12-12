@@ -95,6 +95,7 @@ class ErnieImageCheckpointModel(ModelLoader):
     encoder, VAE and (optional) prompt enhancer are separate models, chosen on the loader node.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _default_submodel_type = SubModelType.Transformer
 
     _bfloat16_safe = True

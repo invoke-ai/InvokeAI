@@ -3,17 +3,24 @@
 import logging
 import threading
 import weakref
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import torch
+from safetensors import safe_open
+from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.configs.gemma4_encoder import Gemma4Encoder_Gemma4Encoder_LTX2_Config
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.model_cache import GB, MB, ModelCache
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
+from invokeai.backend.model_manager.load.model_loaders.ltx2 import LTX2Gemma4EncoderModel
+from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.util import devices
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
@@ -21,13 +28,13 @@ from tests.backend.model_manager.load.model_cache.cached_model.utils import Dumm
 CUDA0 = torch.device("cuda", 0)
 
 
-def _make_cache(budget: RamBudget | None = None) -> ModelCache:
+def _make_cache(budget: RamBudget | None = None, *, keep_ram_copy: bool = True) -> ModelCache:
     logger = MagicMock()
     logger.getEffectiveLevel.return_value = logging.INFO
     return ModelCache(
         execution_device_working_mem_gb=1.0,
         enable_partial_loading=False,
-        keep_ram_copy_of_weights=True,
+        keep_ram_copy_of_weights=keep_ram_copy,
         execution_device="cpu",
         storage_device="cpu",
         logger=logger,
@@ -44,6 +51,124 @@ def _assume_integrated_cuda(cache: ModelCache, monkeypatch: pytest.MonkeyPatch) 
         cuda_free_bytes=8 * GB,
         cuda_total_bytes=16 * GB,
     )
+
+
+@pytest.fixture
+def mapped_load(monkeypatch, tmp_path):
+    loader = object.__new__(LTX2Gemma4EncoderModel)
+    config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(path=str(tmp_path), weight_file="te.safetensors")
+    monkeypatch.setattr(loader, "get_size_fs", lambda *_: 12 * GB)
+
+    def estimate(include_host):
+        return loader._get_load_size_estimates(config, tmp_path, SubModelType.TextEncoder, include_host=include_host)
+
+    cache = _make_cache()
+    try:
+        cache.memory_manager.local_ram_cache_size_bytes = 12 * GB
+        cache.put("idle", DummyModule())
+        patch_integrated_cuda(monkeypatch, cache=cache, platform="win32")
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
+        yield cache, estimate
+    finally:
+        cache.shutdown()
+
+
+def test_mapped_load_fits_low_physical_ram_but_still_charges_the_whole_cache(monkeypatch, mapped_load):
+    cache, estimate = mapped_load
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 * GB))
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: 87 * GB)
+    cache.memory_manager.admit_load(estimate)
+    assert "idle" not in cache._cached_models
+    # Each later conversion must still fund its entire allocation.
+    with pytest.raises(MemoryError):
+        cache.memory_manager.admit_construction(0, host_bytes_needed=5 * GB)
+
+
+@pytest.mark.parametrize(
+    ("physical", "commit"),
+    [(32 * GB, 24 * GB), (512 * MB, 87 * GB), (4 * GB, None)],
+    ids=["transient-double-map-without-overhead", "construction", "unreported-commit"],
+)
+def test_impossible_mapped_load_preserves_idle_cache(monkeypatch, mapped_load, physical, commit):
+    cache, estimate = mapped_load
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=physical))
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: commit)
+    with pytest.raises(MemoryError):
+        cache.memory_manager.admit_load(estimate)
+    assert "idle" in cache._cached_models
+
+
+@pytest.mark.parametrize("limit", ["physical", "commit"])
+def test_mapped_load_accounts_for_pending_pins_once_and_rechecks_on_retry(monkeypatch, mapped_load, limit):
+    cache, estimate = mapped_load
+    registry = weight_streaming.PinnedStorageRegistry()
+    monkeypatch.setattr(weight_streaming, "PINNED_STORAGES", registry)
+    physical = 2 * GB if limit == "physical" else 32 * GB
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=physical))
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: 26 * GB if limit == "commit" else 87 * GB)
+    registry._host_reserved_bytes = GB
+    cache.memory_manager.admit_load(estimate)
+    registry._host_reserved_bytes += 1
+    with pytest.raises(MemoryError):
+        cache.memory_manager.admit_load(estimate)
+
+
+def test_mapped_load_resamples_commit_after_cache_eviction(monkeypatch, mapped_load):
+    cache, estimate = mapped_load
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=32 * GB))
+    monkeypatch.setattr(
+        devices, "_windows_commit_available", lambda: (87 if "idle" in cache._cached_models else 20) * GB
+    )
+    with pytest.raises(MemoryError):
+        cache.memory_manager.admit_load(estimate)
+    assert "idle" not in cache._cached_models
+
+
+@pytest.mark.parametrize("owner", ["live", "cpu-shadow", "opaque"])
+def test_evicting_a_tensor_can_release_an_entire_windows_mapping(monkeypatch, tmp_path, owner):
+    class OpaqueParameter(torch.nn.Parameter):
+        def untyped_storage(self):
+            raise AssertionError("Eviction must not unwrap opaque tensors")
+
+    # A 6 KiB view can hold the commit charge for a whole 14 KiB checkpoint.
+    kib = 1024
+    path = tmp_path / "bundle.safetensors"
+    save_file({"weight": torch.zeros(6, 256), "unused": torch.zeros(8, 256)}, path)
+    model = torch.nn.Linear(256, 6, bias=False)
+    with safe_open(path, framework="pt") as reader:
+        model.weight = torch.nn.Parameter(reader.get_tensor("weight"))
+    cache = _make_cache(keep_ram_copy=owner == "cpu-shadow")
+    try:
+        cache.put("bundle", model)
+        if owner == "cpu-shadow":
+            model.weight = torch.nn.Parameter(model.weight.detach().clone())
+        elif owner == "opaque":
+            model.weight = OpaqueParameter(model.weight)
+        del model
+        patch_integrated_cuda(monkeypatch, cache=cache, platform="win32")
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
+        monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=32 * kib))
+        monkeypatch.setattr(
+            devices, "_windows_commit_available", lambda: (17 if "bundle" in cache._cached_models else 31) * kib
+        )
+        demand = memory_manager.MappedSafetensors(12 * kib, kib)
+        result = cache.make_room(12 * kib, host_bytes_needed=demand)
+        assert result.ram_headroom_satisfied
+        assert result.models_cleared == 1
+    finally:
+        cache.shutdown()
+
+
+def test_linux_still_requires_the_whole_mapped_file_in_host_headroom(monkeypatch, mapped_load):
+    cache, estimate = mapped_load
+    size, demand = estimate(True)
+    patch_integrated_cuda(monkeypatch, cache=cache, host_available=4 * GB)
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=32 * GB))
+    with pytest.raises(MemoryError):
+        cache.memory_manager.admit_load(estimate)
+    assert not cache.make_room(size, host_bytes_needed=demand).ram_headroom_satisfied
 
 
 @pytest.mark.parametrize("integrated", [False, True])

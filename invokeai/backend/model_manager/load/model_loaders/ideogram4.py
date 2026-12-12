@@ -384,6 +384,7 @@ class Ideogram4CheckpointModel(ModelLoader):
     nvfp4 is refused at identification, not here.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(

@@ -174,6 +174,7 @@ def load_qwen3_5_text_encoder(
 class Qwen35EncoderCheckpointLoader(ModelLoader):
     """Loads a single-file Qwen3.5 text encoder and the vendored Qwen3.5 tokenizer."""
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
 
     def _tokenizer_sizing(

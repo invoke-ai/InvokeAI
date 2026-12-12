@@ -50,6 +50,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_GGUF_LTX2_Config,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders._single_file_guards import (
     reject_float8_weights,
@@ -71,9 +72,7 @@ from invokeai.backend.model_manager.taxonomy import (
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
     cast_state_dict,
-    parse_quantization_metadata,
     predict_cast_state_dict_size,
-    read_safetensors_metadata,
     strip_layer_path_prefix,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -336,11 +335,10 @@ class _LTX2ComponentLoading:
         model_dtype = self._decision(config, SubModelType.Transformer).dtype
         what = "LTX-2 transformer"
 
-        reject_formats_declared_in_the_header(
+        layers = reject_formats_declared_in_the_header(
             path, what, self._logger, {INT8_TENSORWISE_FORMAT, NVFP4_FORMAT}, _TRANSFORMER_SUPPORTED_NOTE
         )
         sd = load_file(path)
-        metadata = read_safetensors_metadata(path, self._logger)
 
         # Bare names from here on (the prefix is optional in the official layout, and the header
         # names quantized layers without it). Components a bundled release stores beside the
@@ -357,7 +355,7 @@ class _LTX2ComponentLoading:
             self._logger.info(f"{what}: ignoring {len(foreign)} tensor(s) of bundled components (e.g. {foreign[0]}).")
 
         # Comfy's nvfp4 builds name their layers in the header.
-        header_layers = strip_layer_path_prefix(parse_quantization_metadata(metadata))
+        header_layers = strip_layer_path_prefix(layers)
         checkpoint = SingleFileCheckpoint.recover(
             sd,
             what="LTX-2",
@@ -412,6 +410,7 @@ class _LTX2ComponentLoading:
 class LTX2FolderModel(_LTX2ComponentLoading, ModelLoader):
     """Loader for an LTX-2 component folder (and its transformer, when the folder has one)."""
 
+    _safetensors_readers = {SubModelType.Transformer: "mmap"}
     _bfloat16_safe = True
 
     def _select_model_dtype(
@@ -495,6 +494,7 @@ class LTX2FolderModel(_LTX2ComponentLoading, ModelLoader):
 class LTX2CheckpointModel(_LTX2ComponentLoading, ModelLoader):
     """Loader for LTX-2 single-file transformers (bf16, Comfy int8-convrot or header-named nvfp4)."""
 
+    _safetensors_readers = {SubModelType.Transformer: "mmap"}
     _bfloat16_safe = True
 
     def _load_model(
@@ -625,6 +625,8 @@ class LTX2Gemma4EncoderModel(ModelLoader):
     unified model's vision/audio embedders are never used, and the LM head is tied and never run.
     Quantized files keep their int8 weights + per-channel scales resident (``Int8ConvrotLinear``).
     """
+
+    _safetensors_readers = {SubModelType.TextEncoder: "mmap"}
 
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
@@ -764,7 +766,7 @@ class LTX2Gemma4EncoderGGUFModel(ModelLoader):
         submodel_type: Optional[SubModelType] = None,
         *,
         include_host: bool,
-    ) -> tuple[int, int | None]:
+    ) -> tuple[int, HostMemoryEstimate]:
         if isinstance(config, Gemma4Encoder_GGUF_LTX2_Config) and submodel_type is SubModelType.Tokenizer:
             stored, extracted = _packed_gemma4_tokenizer_sizes(model_path)
             if include_host:

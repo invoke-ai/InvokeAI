@@ -353,6 +353,8 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
     idle-offloads afterwards); graceful partial-load degradation is the folder encoder's job.
     """
 
+    _safetensors_readers = {SubModelType.TextEncoder: "mmap"}
+
     def _load_model(
         self,
         config: AnyModelConfig,

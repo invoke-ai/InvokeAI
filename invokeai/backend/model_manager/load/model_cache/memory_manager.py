@@ -6,6 +6,7 @@ import time
 import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import chain
 from typing import TYPE_CHECKING, Callable, Collection, Iterable, Iterator, Optional
 
 import psutil
@@ -21,6 +22,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
     HostMemoryAdmissionError,
 )
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
+from invokeai.backend.util import devices
 from invokeai.backend.util.devices import (
     EmptyCacheOutcome,
     TorchDevice,
@@ -67,6 +69,45 @@ _MIN_FOLLOW_UP_OFFLOAD = 64 * MB
 
 # Stages of an integrated-CUDA offload, in the order `_offload_unlocked_models` walks them.
 _UNLOAD_SHORTFALL, _UNLOAD_REST, _DROP_IDLE, _REVISIT_CPU = range(4)
+
+
+@dataclass(frozen=True)
+class MappedSafetensors:
+    """One file opened via safetensors mmap, plus private storage before the next admission."""
+
+    file_bytes: int
+    construction_bytes: int
+
+    @staticmethod
+    def applies() -> bool:
+        return sys.platform == "win32"
+
+    @classmethod
+    def for_load(cls, file_bytes: int, *, layerwise_storage: bool) -> "MappedSafetensors":
+        # Windows N1X, LTX-2.5: up to 518 MiB private overhead and 101 MiB working-set growth before install.
+        # Layerwise storage can materialize dense weights outside the install reservation.
+        return cls(file_bytes, file_bytes if layerwise_storage else min(GB, file_bytes))
+
+    @property
+    def windows_commit_bytes(self) -> int:
+        # safe_open temporarily holds two mappings on Windows (safetensors 0.8.0).
+        return 2 * self.file_bytes + self.construction_bytes
+
+    def windows_headroom(self) -> int:
+        """Express physical and commit limits in commit bytes for the same eviction shortfall."""
+
+        def sample() -> int:
+            physical = int(psutil.virtual_memory().available)
+            commit = devices._windows_commit_available()
+            # Without a commit reading retain the full-file physical check on this sample.
+            physical_needed = self.file_bytes if commit is None else self.construction_bytes
+            available = physical + (self.windows_commit_bytes - physical_needed)
+            return available if commit is None else min(available, commit)
+
+        return weight_streaming.PINNED_STORAGES.host_memory_available(sample)
+
+
+HostMemoryEstimate = int | MappedSafetensors | None
 
 
 @dataclass(frozen=True)
@@ -613,6 +654,19 @@ class MemoryManager:
         return cached_model.total_bytes() > 0 and isinstance(cached_model.model, torch.nn.Module)
 
     @staticmethod
+    def _may_retain_file_mapping(cache_entry: CacheRecord) -> bool:
+        # One tensor can keep the entire Windows mapping committed, even in a retained CPU copy.
+        # Mapped and pread safetensors both expose non-resizable storage. Opaque tensors may expose none.
+        cached = cache_entry.cached_model
+        shadow = cached.get_cpu_state_dict() or {}
+        for tensor in chain(shadow.values(), cached.model.parameters(), cached.model.buffers()):
+            if type(tensor) not in (torch.Tensor, torch.nn.Parameter) or tensor.layout != torch.strided:
+                return True
+            if tensor.device.type == "cpu" and not tensor.untyped_storage().resizable():
+                return True
+        return False
+
+    @staticmethod
     def reclaim_unused_memory(*, collect_cycles: bool = True, force: bool = False) -> EmptyCacheOutcome:
         """Release unused allocator blocks. Only force recovery when it must wait for busy peers."""
         if collect_cycles:
@@ -701,7 +755,9 @@ class MemoryManager:
         """Only integrated CUDA constrains construction by live host headroom."""
         return device_is_integrated_cuda(self._cache.execution_device)
 
-    def admit_load(self, estimate: Callable[[bool], tuple[int, int | None]], *, host_only: bool = False) -> None:
+    def admit_load(
+        self, estimate: Callable[[bool], tuple[int, HostMemoryEstimate]], *, host_only: bool = False
+    ) -> None:
         """Size a cold load once, before taking the cache lock for admission.
 
         The estimator receives whether a host peak is needed, so it can share metadata
@@ -732,7 +788,7 @@ class MemoryManager:
             self.admit_construction(0, host_bytes_needed=peak)
             yield
 
-    def admit_construction(self, cache_bytes: int, *, host_bytes_needed: int | None = None) -> None:
+    def admit_construction(self, cache_bytes: int, *, host_bytes_needed: HostMemoryEstimate = None) -> None:
         """Check a construction phase immediately before it allocates.
 
         Only an unknown host peak defaults to the cache size. A zero peak means the
@@ -740,6 +796,15 @@ class MemoryManager:
         """
         peak = cache_bytes if host_bytes_needed is None else host_bytes_needed
         result = self._cache.make_room(cache_bytes, host_bytes_needed=peak)
+        if isinstance(peak, MappedSafetensors):
+            if peak.applies() and not result.ram_headroom_satisfied:
+                raise MemoryError(
+                    f"Insufficient host memory for a mapped safetensors load requiring "
+                    f"{peak.construction_bytes / MB:.2f} MiB physical RAM and "
+                    f"{peak.windows_commit_bytes / MB:.2f} MiB Windows commit "
+                    f"({peak.file_bytes / MB:.2f} MiB RAM if commit is unavailable)."
+                )
+            peak = peak.file_bytes
         require_ram_headroom(result, peak)
 
     def uncached_construction(
@@ -752,7 +817,7 @@ class MemoryManager:
         return UncachedConstruction(self._cache, estimated_bytes=estimated_bytes, description=description, warn=warn)
 
     def make_room(
-        self, bytes_needed: int, *, check_host_memory: bool = False, host_bytes_needed: int | None = None
+        self, bytes_needed: int, *, check_host_memory: bool = False, host_bytes_needed: HostMemoryEstimate = None
     ) -> CacheClearResult:
         """Make room under the cache lock. Construction also needs live host headroom on integrated CUDA."""
         cache = self._cache
@@ -762,7 +827,15 @@ class MemoryManager:
 
         ram_bytes_available = self._get_ram_available()
         ram_bytes_to_free = max(0, bytes_needed - ram_bytes_available)
-        host_bytes_needed = bytes_needed if host_bytes_needed is None else host_bytes_needed
+        host_available_now = self.host_memory_available
+        if isinstance(host_bytes_needed, MappedSafetensors):
+            if host_bytes_needed.applies():
+                host_available_now = host_bytes_needed.windows_headroom
+                host_bytes_needed = host_bytes_needed.windows_commit_bytes
+            else:
+                host_bytes_needed = host_bytes_needed.file_bytes
+        elif host_bytes_needed is None:
+            host_bytes_needed = bytes_needed
 
         ledger: OffloadLedger | None = None
 
@@ -771,7 +844,7 @@ class MemoryManager:
                 return True
             # Use a fresh sample after eviction. Cache bytes may already be represented by reclaimable
             # file pages, or may still be held by a deferred/refused CUDA allocator release.
-            available = self.host_memory_available()
+            available = host_available_now()
             # Check the epoch after sampling so a concurrent flush cannot count the same pages twice.
             if include_pending and ledger is not None and TorchDevice.release_epoch() == ledger.deferred_epoch:
                 available += ledger.deferred_bytes
@@ -801,10 +874,11 @@ class MemoryManager:
         # deliberately untouched.
         trim_attempted = False
         if check_host_memory and (cache._ram_budget is None or not cache._ram_budget.peer_caches(exclude=cache)):
-            host_available = self.host_memory_available()
+            host_available = host_available_now()
             shortfall = host_bytes_needed - host_available
             evictable_bytes = device_bytes = 0
             ceiling_is_sound = True
+            eligible_keys: list[str] = []
             if shortfall > 0:
                 eligible_keys = [
                     key for key in cache._cache_stack if self._is_evictable_by_make_room(cache._cached_models[key])
@@ -834,13 +908,18 @@ class MemoryManager:
                     if unused + evictable_bytes >= shortfall:
                         trim_attempted = True
                         TorchDevice.empty_cache()
-                        host_available = self.host_memory_available()
+                        host_available = host_available_now()
                 else:
                     reclaimable = max(0, unused)
             if (
                 ceiling_is_sound
                 and evictable_bytes > 0
                 and host_available + evictable_bytes + reclaimable < host_bytes_needed
+                # Only inspect storage if we would otherwise refuse without trying eviction.
+                and not (
+                    sys.platform == "win32"
+                    and any(self._may_retain_file_mapping(cache._cached_models[key]) for key in eligible_keys)
+                )
             ):
                 cache._logger.debug(
                     f"Refusing {host_bytes_needed / MB:.2f}MB of host admission without evicting: "

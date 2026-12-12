@@ -30,16 +30,20 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_Wan_Config,
     Main_Diffusers_ZImage_Config,
 )
+from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.anima import AnimaCheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3DiffusersModel
-from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel, Krea2DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import Qwen35EncoderCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.wan import WanCheckpointModel, WanDiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageDiffusersModel
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, SubModelType
-from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
+from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, read_safetensors_metadata
+from invokeai.backend.util import devices
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.fixtures.safetensors_files import record_reads
 
 _ALLOWED_DIRECT_VARIANT_CALLS = {
@@ -191,6 +195,77 @@ def cold_loader(monkeypatch, tmp_path):
     cache.shutdown()
 
 
+@pytest.mark.parametrize(
+    ("loader_cls", "config_cls", "submodel"),
+    [
+        (Krea2CheckpointModel, Main_Checkpoint_Krea2_Config, SubModelType.Transformer),
+        (Qwen35EncoderCheckpointLoader, Qwen35Encoder_Checkpoint_Config, SubModelType.TextEncoder),
+    ],
+)
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float8_e4m3fn], ids=["mapped", "owned"])
+def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
+    cold_loader, monkeypatch, tmp_path, loader_cls, config_cls, submodel, dtype
+):
+    path = tmp_path / "weights.safetensors"
+    save_file({"layer.weight": torch.zeros(32, 32, dtype=dtype)}, path)
+    config = config_cls.model_construct(key="key", name="model", path=str(path), cpu_only=True)
+    size = path.stat().st_size
+    loader = cold_loader(loader_cls, 4 * size)
+    patch_integrated_cuda(monkeypatch, platform="win32")
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 * size))
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: 2 * size)
+    monkeypatch.setattr(loader, "_load_model", lambda *_: torch.nn.Linear(2, 2))
+    # Two mappings alone fit, but there's no commit left for construction. Owned pread still fits.
+    if dtype == torch.bfloat16:
+        with pytest.raises(torch.OutOfMemoryError, match="Windows commit"):
+            loader.load_model(config, submodel)
+    else:
+        loader.load_model(config, submodel)
+
+
+@pytest.mark.parametrize(("platform", "include_host"), [("linux", True), ("win32", False)])
+def test_sizing_skips_the_header_when_the_reader_cannot_affect_admission(monkeypatch, tmp_path, platform, include_host):
+    patch_integrated_cuda(monkeypatch, platform=platform)
+    path = tmp_path / "unreadable.safetensors"
+    path.write_bytes(b"bad header")
+    config = Main_Checkpoint_Krea2_Config.model_construct(path=str(path))
+    loader = object.__new__(Krea2CheckpointModel)
+    assert loader._get_load_size_estimates(config, path, SubModelType.Transformer, include_host=include_host) == (
+        path.stat().st_size,
+        None,
+    )
+
+
+def test_windows_bundle_accounts_for_the_entire_mapping_but_caches_only_selected_tensors(
+    cold_loader, monkeypatch, tmp_path
+):
+    path = tmp_path / "all.safetensors"
+    save_file(
+        {"model.diffusion_model.lin.weight": torch.ones(8, 8), "first_stage_model.vae.weight": torch.ones(32, 32)},
+        path,
+    )
+    config = Main_Checkpoint_Anima_Config.model_construct(path=str(path))
+    file_bytes = path.stat().st_size
+    loader = cold_loader(AnimaCheckpointModel, file_bytes)
+    patch_integrated_cuda(monkeypatch, platform="win32")
+    monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=file_bytes))
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: 2 * file_bytes - 1)
+    size, demand = loader._get_load_size_estimates(config, path, SubModelType.Transformer, include_host=True)
+    assert size == 256
+    with pytest.raises(MemoryError, match="Windows commit"):
+        loader._ram_cache.memory_manager.admit_construction(size, host_bytes_needed=demand)
+
+
+def test_metadata_does_not_open_a_second_mmap_over_the_payload(monkeypatch, tmp_path):
+    path = tmp_path / "layer.safetensors"
+    save_file({"layer.weight": torch.ones(32)}, path, metadata={"hint": "keep"})
+    log = record_reads(monkeypatch)
+    sd = load_safetensors_checkpoint(path)
+    assert read_safetensors_metadata(path) == {"hint": "keep"}
+    assert log.tensors == sd
+    assert log.backends == ["mmap", "pread"]
+
+
 @pytest.mark.parametrize("local", [False, True], ids=["configured", "local"])
 def test_failed_retrieval_abandons_admission_even_while_traceback_is_retained(cold_loader, tmp_path, local):
     path = tmp_path / "model.safetensors"
@@ -246,6 +321,7 @@ def test_bundled_transformer_admits_only_its_selected_tensors(
     )
     config = config_cls.model_construct(key="all", name="all", path=str(path), cpu_only=True, repo_variant=None)
     loader = cold_loader(loader_cls, headroom)
+    patch_integrated_cuda(monkeypatch, platform="linux")
     built = []
 
     def construct(*args):

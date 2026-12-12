@@ -143,6 +143,8 @@ class TextLLMCheckpointLoader(_TextLLMLoader):
     """Loads a single-file Qwen3.5 vision-language model, and serves its own instances of the vendored Qwen3.5
     tokenizer and processor."""
 
+    _safetensors_readers = {None: "auto"}
+
     def _load_model(
         self,
         config: AnyModelConfig,

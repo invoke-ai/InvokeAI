@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from logging import Logger
 from pathlib import Path
-from typing import Callable, ContextManager, Optional
+from typing import Callable, ContextManager, Literal, Mapping, Optional
 
 import torch
 
@@ -19,6 +19,7 @@ from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdi
 from invokeai.backend.model_manager.load.load_base import LoadedModel, ModelLoaderBase, StaleModelConfigError
 from invokeai.backend.model_manager.load.memory_snapshot import GB, MemorySnapshot
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate, MappedSafetensors
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     MODEL_LOAD_LOCK,
     FirstUseClaim,
@@ -33,7 +34,7 @@ from invokeai.backend.model_manager.taxonomy import (
     SubModelType,
 )
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
-from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, should_keep_fp8_weights
+from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, safetensors_backend, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
 from invokeai.backend.util.ram import model_load_oom_boundary
@@ -285,6 +286,9 @@ class _LoadDecision:
 class ModelLoader(ModelLoaderBase):
     """Default implementation of ModelLoaderBase."""
 
+    # Opt in only for one mapped file with separately admitted conversions. "mmap" sizes the
+    # whole file in get_size_fs. "auto" uses safetensors_backend on the model path.
+    _safetensors_readers: Mapping[SubModelType | None, Literal["mmap", "auto"]] = {}
     # Components whose checkpoint decoding can retain float8 even without FP8 Storage.
     # Other components retain their ordinary keys, including tokenizers and VAEs.
     _fp8_checkpoint_submodels: frozenset[SubModelType] = frozenset()
@@ -631,13 +635,25 @@ class ModelLoader(ModelLoaderBase):
         submodel_type: Optional[SubModelType] = None,
         *,
         include_host: bool,
-    ) -> tuple[int, int | None]:
+    ) -> tuple[int, HostMemoryEstimate]:
         """Return cache and host estimates together so loaders can share metadata reads."""
         tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
         if tokenizer is not None:
             return tokenizer.estimates(include_host=include_host)
         size_fs = self.get_size_fs(config, model_path, submodel_type)
         host_bytes_needed = self._get_host_bytes_needed(config, model_path, submodel_type) if include_host else None
+        if include_host and size_fs and host_bytes_needed is None and MappedSafetensors.applies():
+            reader = self._safetensors_readers.get(submodel_type)
+            if reader == "mmap" or (
+                reader == "auto"
+                and model_path.suffix.lower() == ".safetensors"
+                and safetensors_backend(model_path) == "mmap"
+            ):
+                # A selected subset (e.g. Anima) can retain a view of the entire mapped file.
+                file_bytes = model_path.stat().st_size if reader == "auto" else size_fs
+                return size_fs, MappedSafetensors.for_load(
+                    file_bytes, layerwise_storage=self._fp8_storage_asked_for(config, submodel_type)
+                )
         return size_fs, host_bytes_needed
 
     def _tokenizer_sizing(

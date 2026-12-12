@@ -402,6 +402,8 @@ class CLIPSingleFileLoader(ModelLoader):
     value as SD 3's identity projection gives. CLIP-G is built with its projection, which SD 3 conditions on.
     """
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
@@ -786,6 +788,8 @@ class T5EncoderSingleFileLoader(ModelLoader):
     Everything else is held in `t5_dtype_for_device`'s dtype: float32 on the CPU, `choose_bfloat16_safe_dtype`'s
     elsewhere.
     """
+
+    _safetensors_readers = {SubModelType.TextEncoder2: "auto", SubModelType.TextEncoder3: "auto"}
 
     def _tokenizer_sizing(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]

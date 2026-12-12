@@ -90,7 +90,8 @@ def read_safetensors_metadata(path: Path, logger: Logger | None = None) -> dict[
     try:
         from safetensors import safe_open
 
-        with safe_open(path, framework="pt") as f:
+        # The payload may already be mapped. Opening it again with mmap can triple Windows commit.
+        with safe_open(path, framework="pt", backend="pread") as f:
             return f.metadata()
     except Exception as e:
         if logger is not None:

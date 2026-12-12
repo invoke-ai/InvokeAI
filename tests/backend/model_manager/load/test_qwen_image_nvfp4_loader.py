@@ -31,6 +31,7 @@ from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
 from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from invokeai.backend.qwen2_5_vl.headless import OmittedLMHead
 from tests.fixtures.loader_seams import Seam, admission_cache, prepare
 from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_convrot
 from tests.fixtures.safetensors_files import served_checkpoint
@@ -292,6 +293,7 @@ def test_the_encoder_keeps_marker_named_nvfp4_layers_packed_under_their_transfor
         x = torch.randn(3, module.in_features, dtype=torch.float32)
         bias = q_bias.to(COMPUTE_DTYPE).float() if module.bias is not None else None
         torch.testing.assert_close(module(x), torch.nn.functional.linear(x, weight, bias))
+    assert isinstance(model.lm_head, OmittedLMHead)
     assert list(model.lm_head.parameters()) == []
     assert torch.equal(model.model.visual.proj.weight, (fp8_values * 0.5).to(COMPUTE_DTYPE))
 
@@ -382,6 +384,7 @@ def test_the_encoder_keeps_int8_layers_int8_under_their_transformers_paths(monke
         torch.testing.assert_close(layer(x), torch.nn.functional.linear(x, weight, bias), rtol=1e-4, atol=1e-4)
         # The W8A8 activation scale has nothing to attach to.
         assert not hasattr(layer, "input_scale")
+    assert isinstance(model.lm_head, OmittedLMHead)
     assert list(model.lm_head.parameters()) == []
     assert model.model.visual.proj.weight.dtype is COMPUTE_DTYPE
     # Counted by hand: the int8 weights as stored, their fp32 scales, and the bias and vision projection at

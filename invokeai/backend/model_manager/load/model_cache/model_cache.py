@@ -2347,7 +2347,7 @@ class ModelCache:
 
     @synchronized
     def make_room(
-        self, bytes_needed: int, *, host_bytes_needed: int | None = None, force: bool = False
+        self, bytes_needed: int, *, host_bytes_needed: memory_manager.HostMemoryEstimate = None, force: bool = False
     ) -> CacheClearResult:
         """Make enough room in the cache to accommodate a new model of indicated size.
 
