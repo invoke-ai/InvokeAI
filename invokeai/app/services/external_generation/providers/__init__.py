@@ -2,6 +2,14 @@ from invokeai.app.services.external_generation.providers.alibabacloud import Ali
 from invokeai.app.services.external_generation.providers.atlascloud import AtlasCloudProvider
 from invokeai.app.services.external_generation.providers.gemini import GeminiProvider
 from invokeai.app.services.external_generation.providers.openai import OpenAIProvider
+from invokeai.app.services.external_generation.providers.openrouter import OpenRouterProvider
 from invokeai.app.services.external_generation.providers.seedream import SeedreamProvider
 
-__all__ = ["AlibabaCloudProvider", "AtlasCloudProvider", "GeminiProvider", "OpenAIProvider", "SeedreamProvider"]
+__all__ = [
+    "AlibabaCloudProvider",
+    "AtlasCloudProvider",
+    "GeminiProvider",
+    "OpenAIProvider",
+    "OpenRouterProvider",
+    "SeedreamProvider",
+]

@@ -22,6 +22,7 @@ from invokeai.app.services.external_generation.providers import (
     AtlasCloudProvider,
     GeminiProvider,
     OpenAIProvider,
+    OpenRouterProvider,
     SeedreamProvider,
 )
 from invokeai.app.services.external_generation.startup import sync_configured_external_starter_models
@@ -206,6 +207,7 @@ class ApiDependencies:
                 AtlasCloudProvider.provider_id: AtlasCloudProvider(app_config=configuration, logger=logger),
                 GeminiProvider.provider_id: GeminiProvider(app_config=configuration, logger=logger),
                 OpenAIProvider.provider_id: OpenAIProvider(app_config=configuration, logger=logger),
+                OpenRouterProvider.provider_id: OpenRouterProvider(app_config=configuration, logger=logger),
                 SeedreamProvider.provider_id: SeedreamProvider(app_config=configuration, logger=logger),
             },
             logger=logger,
