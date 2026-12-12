@@ -1,5 +1,7 @@
 """Coverage for the user-management commands: account deletion, and moving work to and from single-user mode."""
 
+import io
+import json
 import logging
 import sys
 from pathlib import Path
@@ -96,6 +98,12 @@ def test_the_commands_use_the_database_the_install_configures(tmp_path: Path, mo
     monkeypatch.setattr("invokeai.app.services.config.get_config", lambda: SimpleNamespace(root_path=tmp_path))
 
     assert user_management._cli_config().db_path == (tmp_path / "elsewhere" / "invokeai.db").resolve()
+
+
+@pytest.fixture(autouse=True)
+def _no_database_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("INVOKEAI_DB_DIR", "INVOKEAI_DB_URL"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -221,3 +229,172 @@ def test_usermod_moves_nothing_while_a_job_runs(monkeypatch: pytest.MonkeyPatch,
 
     assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "--transfer-single-user-work") == 1
     assert _projects(db, SYSTEM_USER_ID) == 1
+
+
+def test_userlist_json_reports_a_failure_as_valid_json(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    message = 'Cannot open C:\\Users\\me\\"invokeai"\\databases\\invokeai.db'
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise OSError(message)
+
+    monkeypatch.setattr(user_management, "_cli_config", lambda: InvokeAIAppConfig(use_memory_db=True))
+    monkeypatch.setattr("invokeai.app.services.shared.database.startup.open_migrated_database", fail)
+
+    assert _run(monkeypatch, user_management.userlist, "--json") == 1
+    assert json.loads(capsys.readouterr().err) == {"error": message}
+
+
+def test_useradd_admin_without_credentials_asks_no_admin_question(
+    monkeypatch: pytest.MonkeyPatch, work_fixture
+) -> None:
+    _, users = work_fixture
+    questions: list[str] = []
+    answers = iter(["setup-admin@test.com", "Setup Admin", ""])
+
+    def ask(prompt: str = "") -> str:
+        questions.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", ask)
+    monkeypatch.setattr(user_management.getpass, "getpass", lambda prompt="": "AdminPass123")
+
+    assert _run(monkeypatch, user_management.useradd, "--admin") == 0
+
+    admin = users.get_by_email("setup-admin@test.com")
+    assert admin is not None and admin.is_admin
+    assert not any("Make this user an administrator" in question for question in questions)
+    assert any("Transfer the work" in question for question in questions)
+
+
+def _write_install(root: Path, db_dir: str, email: str, password: str) -> UserService:
+    config = InvokeAIAppConfig(use_memory_db=False, db_dir=root / db_dir)
+    config._root = root
+    db = init_database(config, logging.getLogger("user-management-install-tests"), Mock(spec=ImageFileStorageBase))
+    users = UserService(db)
+    users.create(UserCreateRequest(email=email, display_name="Admin", password=password, is_admin=True))
+    return users
+
+
+def test_usermod_with_config_changes_the_database_that_file_selects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("invokeai.app.services.config.get_config", lambda: SimpleNamespace(root_path=tmp_path))
+    monkeypatch.setattr(user_management, "_config_file", None)
+    (tmp_path / "invokeai.yaml").write_text('schema_version: "4.0.3"\n')
+    (tmp_path / "alternate.yaml").write_text('schema_version: "4.0.3"\ndb_dir: alternate-db\n')
+    default_users = _write_install(tmp_path, "databases", "admin@test.com", "OldPassword123")
+    alternate_users = _write_install(tmp_path, "alternate-db", "admin@test.com", "OldPassword123")
+
+    argv = ("--config", "alternate.yaml", "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 0
+
+    assert alternate_users.authenticate("admin@test.com", "NewPassword123") is not None
+    assert alternate_users.authenticate("admin@test.com", "OldPassword123") is None
+    assert default_users.authenticate("admin@test.com", "OldPassword123") is not None
+
+
+def test_a_config_file_that_does_not_exist_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("invokeai.app.services.config.get_config", lambda: SimpleNamespace(root_path=tmp_path))
+    monkeypatch.setattr(user_management, "_config_file", None)
+    users = _write_install(tmp_path, "databases", "admin@test.com", "OldPassword123")
+
+    argv = ("--config", "typo.yaml", "--email", "admin@test.com", "--password", "NewPassword123")
+
+    assert _run(monkeypatch, user_management.usermod, *argv) == 1
+    assert "typo.yaml" in capsys.readouterr().out
+    assert users.authenticate("admin@test.com", "OldPassword123") is not None
+
+
+@pytest.fixture
+def password_install(work_fixture):
+    _, users = work_fixture
+    users.create(UserCreateRequest(email="member@test.com", display_name="Member", password="OldPassword123"))
+    return users
+
+
+def _stdin(data: str | bytes) -> io.TextIOWrapper:
+    return io.TextIOWrapper(io.BytesIO(data if isinstance(data, bytes) else data.encode("utf-8")), encoding="cp1252")
+
+
+def _usermod_stdin(monkeypatch: pytest.MonkeyPatch, stdin: str | bytes, *argv: str) -> int:
+    monkeypatch.setattr(sys, "stdin", _stdin(stdin))
+    return _run(monkeypatch, user_management.usermod, "--email", "member@test.com", "--password-stdin", *argv)
+
+
+def test_usermod_reads_the_new_password_from_stdin(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
+    assert _usermod_stdin(monkeypatch, "NewPassword123\n") == 0
+
+    assert password_install.authenticate("member@test.com", "NewPassword123") is not None
+    assert password_install.authenticate("member@test.com", "OldPassword123") is None
+
+
+def test_password_stdin_strips_only_the_line_ending(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
+    assert _usermod_stdin(monkeypatch, " New Password123 \r\nignored\n") == 0
+
+    assert password_install.authenticate("member@test.com", " New Password123 ") is not None
+
+
+@pytest.mark.parametrize("stdin", ["Pässwort123\n", "\ufeffPässwort123\r\n"])
+def test_password_stdin_decodes_utf8_whatever_the_console_encoding(
+    monkeypatch: pytest.MonkeyPatch, password_install, stdin: str | bytes
+) -> None:
+    # The wrapper's own encoding is cp1252, as on a Windows console: reading through it would store `PÃ¤sswort123`.
+    assert _usermod_stdin(monkeypatch, stdin) == 0
+
+    assert password_install.authenticate("member@test.com", "Pässwort123") is not None
+
+
+def test_password_stdin_refuses_invalid_utf8_without_echoing_it(
+    monkeypatch: pytest.MonkeyPatch, password_install, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _usermod_stdin(monkeypatch, b"Passw\xe4rt123\n") == 1
+
+    out = capsys.readouterr().out
+    assert "not valid UTF-8" in out and "xe4" not in out and "position" not in out
+    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+
+
+def test_password_stdin_does_not_echo_a_terminal(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
+    class Terminal:
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr(user_management.getpass, "getpass", lambda prompt="": "NewPassword123")
+
+    assert _run(monkeypatch, user_management.usermod, "--email", "member@test.com", "--password-stdin") == 0
+    assert password_install.authenticate("member@test.com", "NewPassword123") is not None
+
+
+@pytest.mark.parametrize("stdin", ["", "\n", "\r\n"])
+def test_password_stdin_refuses_an_empty_password(
+    monkeypatch: pytest.MonkeyPatch, password_install, stdin: str
+) -> None:
+    assert _usermod_stdin(monkeypatch, stdin) == 1
+
+    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+
+
+def test_password_stdin_excludes_password(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
+    assert _usermod_stdin(monkeypatch, "NewPassword123\n", "--password", "Other12345") == 2
+
+    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
+
+
+def test_password_stdin_needs_an_email(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
+    monkeypatch.setattr(sys, "stdin", _stdin("NewPassword123\n"))
+
+    assert _run(monkeypatch, user_management.usermod, "--password-stdin") == 2
+
+
+def test_password_stdin_validates_the_strength(
+    monkeypatch: pytest.MonkeyPatch, password_install, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _usermod_stdin(monkeypatch, "weak\n") == 1
+
+    assert "Password validation failed" in capsys.readouterr().out
+    assert password_install.authenticate("member@test.com", "OldPassword123") is not None
