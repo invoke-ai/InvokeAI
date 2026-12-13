@@ -25,8 +25,9 @@ runs:
 
     - name: get pnpm store directory
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: |
-        echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+        echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
     - name: setup cache
       uses: actions/cache@v5
@@ -37,6 +38,6 @@ runs:
           ${{ runner.os }}-pnpm-store-
 
     - name: install frontend dependencies
-      run: pnpm install --prefer-frozen-lockfile
+      run: pnpm install --frozen-lockfile
       shell: bash
       working-directory: ${{ inputs.working-directory }}

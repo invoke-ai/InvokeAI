@@ -8,13 +8,17 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import insert
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
 from invokeai.app.services.auth.token_service import set_jwt_secret
 from invokeai.app.services.fonts.fonts_common import FontScope
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.shared.database.errors import UniqueViolation
 from invokeai.app.services.shared.database.queries.fonts import UploadedFont
+from invokeai.app.services.shared.database.queries.users import UserQueries
+from invokeai.app.services.shared.database.schema.session_queue import session_queue as session_queue_table
 from invokeai.app.services.style_preset_records.style_preset_records_common import (
     PresetData,
     PresetType,
@@ -602,6 +606,10 @@ def _add_font(invoker: Invoker, owner_id: str | None) -> None:
     )
 
 
+def _add_board(invoker: Invoker, user_id: str) -> None:
+    invoker.services.board_records.save("Board", user_id)
+
+
 class TestSingleUserWorkStatus:
     @pytest.fixture(autouse=True)
     def _dependencies(self, monkeypatch: Any, mock_invoker: Invoker) -> None:
@@ -614,8 +622,9 @@ class TestSingleUserWorkStatus:
             _add_wildcard,
             _add_template,
             _add_font,
+            _add_board,
         ],
-        ids=["project", "wildcard", "private_template", "private_font"],
+        ids=["project", "wildcard", "template", "private_font", "board"],
     )
     def test_reported_during_setup_when_system_owns_private_work(
         self, add_work: Callable[[Invoker, str], None], mock_invoker: Invoker, client: TestClient
@@ -630,9 +639,8 @@ class TestSingleUserWorkStatus:
     def test_not_reported_for_content_every_account_sees_or_another_account_owns(
         self, mock_invoker: Invoker, client: TestClient
     ) -> None:
-        # Bundled templates, a public template and a shared font upload stay visible after setup.
+        # Bundled templates and a shared font upload stay with `system`, for every account.
         StylePresetRecordsStorage(mock_invoker.services.database).start(mock_invoker)
-        _add_template(mock_invoker, SYSTEM_USER_ID, is_public=True)
         _add_font(mock_invoker, None)
         _add_project(mock_invoker, setup_test_user(mock_invoker, "status-user@example.com"))
 
@@ -649,3 +657,98 @@ class TestSingleUserWorkStatus:
 
         assert status["setup_required"] is False
         assert status["has_single_user_work"] is False
+
+
+class TestSingleUserWorkTransfer:
+    @pytest.fixture(autouse=True)
+    def _dependencies(self, monkeypatch: Any, mock_invoker: Invoker) -> None:
+        monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
+        monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
+
+    def _token(self, client: TestClient, email: str, password: str) -> dict[str, str]:
+        response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        return {"Authorization": f"Bearer {response.json()['token']}"}
+
+    def test_setup_gives_the_first_administrator_the_earlier_work(
+        self, mock_invoker: Invoker, client: TestClient
+    ) -> None:
+        _add_project(mock_invoker, SYSTEM_USER_ID)
+
+        response = client.post("/api/v1/auth/setup", json={"email": "first@example.com", "password": "AdminPass123"})
+
+        assert response.status_code == 200
+        admin_id = response.json()["user"]["user_id"]
+        assert len(mock_invoker.services.project_records.list(admin_id)) == 1
+        status = client.get("/api/v1/auth/status").json()
+        assert status["has_single_user_work"] is False
+
+    def test_an_administrator_sees_and_takes_what_system_owns(self, mock_invoker: Invoker, client: TestClient) -> None:
+        setup_test_admin(mock_invoker, "taker@example.com")
+        _add_project(mock_invoker, SYSTEM_USER_ID)
+        _add_wildcard(mock_invoker, SYSTEM_USER_ID)
+        headers = self._token(client, "taker@example.com", "AdminPass123")
+
+        pending = client.get("/api/v1/auth/single-user-work", headers=headers)
+        moved = client.post("/api/v1/auth/single-user-work/transfer", headers=headers)
+        again = client.post("/api/v1/auth/single-user-work/transfer", headers=headers)
+
+        assert pending.status_code == moved.status_code == again.status_code == 200
+        assert (pending.json()["projects"], pending.json()["wildcards"]) == (1, 1)
+        assert moved.json() == {"moved": pending.json(), "skipped": dict.fromkeys(moved.json()["skipped"], 0)}
+        assert not any(again.json()["moved"].values())
+        assert not any(client.get("/api/v1/auth/single-user-work", headers=headers).json().values())
+
+    def test_a_transfer_that_loses_a_race_moves_nothing_and_reports_a_conflict(
+        self, monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+    ) -> None:
+        setup_test_admin(mock_invoker, "racer@example.com")
+        _add_project(mock_invoker, SYSTEM_USER_ID)
+        headers = self._token(client, "racer@example.com", "AdminPass123")
+
+        def collide(*_: Any, **__: Any) -> None:
+            raise UniqueViolation("wildcards")
+
+        monkeypatch.setattr(UserQueries, "transfer_work", collide)
+        response = client.post("/api/v1/auth/single-user-work/transfer", headers=headers)
+
+        assert response.status_code == 409
+        assert len(mock_invoker.services.project_records.list(SYSTEM_USER_ID)) == 1
+
+    def test_a_transfer_while_a_job_of_systems_runs_moves_nothing(
+        self, mock_invoker: Invoker, client: TestClient
+    ) -> None:
+        setup_test_admin(mock_invoker, "waiter@example.com")
+        _add_project(mock_invoker, SYSTEM_USER_ID)
+        with mock_invoker.services.database.begin(write=True) as conn:
+            conn.execute(
+                insert(session_queue_table),
+                {
+                    "batch_id": "batch",
+                    "queue_id": "default",
+                    "session_id": "running",
+                    "session": "{}",
+                    "status": "in_progress",
+                    "user_id": SYSTEM_USER_ID,
+                },
+            )
+        headers = self._token(client, "waiter@example.com", "AdminPass123")
+
+        response = client.post("/api/v1/auth/single-user-work/transfer", headers=headers)
+
+        assert response.status_code == 409
+        assert "still running" in response.json()["detail"]
+        assert len(mock_invoker.services.project_records.list(SYSTEM_USER_ID)) == 1
+
+    def test_other_accounts_neither_see_nor_take_it(self, mock_invoker: Invoker, client: TestClient) -> None:
+        setup_test_admin(mock_invoker, "owner-admin@example.com")
+        setup_test_user(mock_invoker, "plain@example.com", "TestPass123")
+        _add_project(mock_invoker, SYSTEM_USER_ID)
+        headers = self._token(client, "plain@example.com", "TestPass123")
+
+        for request in (
+            lambda h: client.get("/api/v1/auth/single-user-work", headers=h),
+            lambda h: client.post("/api/v1/auth/single-user-work/transfer", headers=h),
+        ):
+            assert request(headers).status_code == 403
+            assert request({}).status_code == 401
+        assert len(mock_invoker.services.project_records.list(SYSTEM_USER_ID)) == 1

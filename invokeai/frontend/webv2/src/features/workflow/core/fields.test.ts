@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { FieldInputTemplate, FieldType } from './types';
 
 import {
-  getWorkflowFieldInvalidReason,
   getWorkflowFieldIssue,
   isDirectInputField,
   isLoraFieldCollectionEntry,
@@ -13,6 +12,9 @@ import {
   getRandomWorkflowFieldValue,
   isShuffleableField,
 } from './fields';
+
+const issueReason = (field: Parameters<typeof getWorkflowFieldIssue>[0]): string | null =>
+  getWorkflowFieldIssue(field)?.reason ?? null;
 
 const single = (name: string): FieldType => ({ batch: false, cardinality: 'SINGLE', name });
 
@@ -48,37 +50,47 @@ const input = (overrides: Partial<FieldInputTemplate> = {}): FieldInputTemplate 
 
 describe('workflow field validation', () => {
   it('flags missing required direct values and ignores optional fields', () => {
-    expect(getWorkflowFieldInvalidReason({ isConnected: false, template: input(), value: undefined })).toBe(
+    expect(issueReason({ hasAutoBoard: false, isConnected: false, template: input(), value: undefined })).toBe(
       'Required value.'
     );
-    expect(getWorkflowFieldInvalidReason({ isConnected: false, template: input({ required: false }), value: '' })).toBe(
-      null
-    );
+    expect(
+      issueReason({ hasAutoBoard: false, isConnected: false, template: input({ required: false }), value: '' })
+    ).toBe(null);
   });
 
   it('flags missing required connections', () => {
     expect(
-      getWorkflowFieldInvalidReason({ isConnected: false, template: input({ input: 'connection' }), value: undefined })
+      issueReason({
+        hasAutoBoard: false,
+        isConnected: false,
+        template: input({ input: 'connection' }),
+        value: undefined,
+      })
     ).toBe('Required connection.');
     expect(
-      getWorkflowFieldInvalidReason({ isConnected: false, template: input({ input: 'connection' }), value: 'value' })
+      issueReason({ hasAutoBoard: false, isConnected: false, template: input({ input: 'connection' }), value: 'value' })
     ).toBe('Required connection.');
   });
 
   it('names what a blocking field lacks, so callers can say what to do about it', () => {
     const integer = input({ minimum: 1, type: single('IntegerField') });
 
-    expect(getWorkflowFieldIssue({ isConnected: false, template: integer, value: undefined })?.kind).toBe(
-      'missingValue'
-    );
-    expect(getWorkflowFieldIssue({ isConnected: false, template: integer, value: 0 })).toEqual({
+    expect(
+      getWorkflowFieldIssue({ hasAutoBoard: false, isConnected: false, template: integer, value: undefined })?.kind
+    ).toBe('missingValue');
+    expect(getWorkflowFieldIssue({ hasAutoBoard: false, isConnected: false, template: integer, value: 0 })).toEqual({
       kind: 'invalidValue',
       reason: 'Invalid value.',
     });
     expect(
-      getWorkflowFieldIssue({ isConnected: false, template: input({ input: 'connection' }), value: undefined })?.kind
+      getWorkflowFieldIssue({
+        hasAutoBoard: false,
+        isConnected: false,
+        template: input({ input: 'connection' }),
+        value: undefined,
+      })?.kind
     ).toBe('missingConnection');
-    expect(getWorkflowFieldIssue({ isConnected: false, template: integer, value: 3 })).toBeNull();
+    expect(getWorkflowFieldIssue({ hasAutoBoard: false, isConnected: false, template: integer, value: 3 })).toBeNull();
   });
 
   it('validates numeric constraints', () => {
@@ -100,7 +112,7 @@ describe('workflow field validation', () => {
     const list = (name: string, overrides: Partial<FieldInputTemplate> = {}) =>
       input({ type: { batch: false, cardinality: 'COLLECTION', name }, ...overrides });
     const reason = (template: FieldInputTemplate, value: unknown) =>
-      getWorkflowFieldInvalidReason({ isConnected: false, template, value });
+      issueReason({ hasAutoBoard: false, isConnected: false, template, value });
 
     it('validates each entry with the scalar rules and reports the first bad one by position', () => {
       const integers = list('IntegerField', { minimum: 0, multipleOf: 2 });
@@ -129,7 +141,7 @@ describe('workflow field validation', () => {
       type: { batch: false, cardinality: 'SINGLE', name: 'FloatGeneratorField' },
     });
     const reasonFor = (value: unknown) =>
-      getWorkflowFieldInvalidReason({ isConnected: false, template: generator, value });
+      issueReason({ hasAutoBoard: false, isConnected: false, template: generator, value });
 
     expect(reasonFor({ count: 3, start: 0, step: 0.5, type: 'float_generator_arithmetic_sequence' })).toBeNull();
     expect(reasonFor({ count: null, start: 0, step: 0.5, type: 'float_generator_arithmetic_sequence' })).toBe(
@@ -155,7 +167,7 @@ describe('workflow field validation', () => {
     // A key alone would render a nameless row and be rejected at enqueue time.
     expect(isWorkflowFieldValueValid(loras, [{ lora: { key: 'lora-key' }, weight: 0.75 }])).toBe(false);
     expect(isWorkflowFieldValueValid(loras, [{ ...LORA_ENTRY, lora: { ...LORA_ENTRY.lora, hash: '' } }])).toBe(false);
-    expect(getWorkflowFieldInvalidReason({ isConnected: false, template: loras, value: [{ weight: 1 }] })).toBe(
+    expect(issueReason({ hasAutoBoard: false, isConnected: false, template: loras, value: [{ weight: 1 }] })).toBe(
       'Item 1 is not a readable LoRA.'
     );
   });
@@ -170,7 +182,8 @@ describe('workflow field validation', () => {
     expect(isWorkflowFieldValueValid(generator, { count: 0, type: 'float_generator_arithmetic_sequence' })).toBe(false);
     expect(isWorkflowFieldValueValid(generator, undefined)).toBe(false);
     expect(
-      getWorkflowFieldInvalidReason({
+      issueReason({
+        hasAutoBoard: false,
         isConnected: false,
         template: generator,
         value: { type: 'integer_generator_parse_string' },
@@ -210,6 +223,49 @@ describe('getRandomWorkflowFieldValue', () => {
     expect(getRandomWorkflowFieldValue(tiny, () => 0.5)).toBe(5e-7);
   });
 
+  it.each([
+    ['a negative maximum', { maximum: -2 }],
+    ['a maximum of zero', { maximum: 0 }],
+    ['an excluded maximum of zero', { exclusiveMaximum: 0 }],
+    ['a minimum past the default range', { minimum: 1e10 }],
+    ['excluded ends', { exclusiveMaximum: 1, exclusiveMinimum: 0 }],
+    ['an excluded minimum above the inclusive one', { exclusiveMinimum: 5, maximum: 10, minimum: 0 }],
+    ['an excluded maximum below the inclusive one', { exclusiveMaximum: 5, maximum: 10, minimum: 0 }],
+    [
+      'inclusive bounds inside the excluded ones',
+      { exclusiveMaximum: 10, exclusiveMinimum: 0, maximum: 6, minimum: 5 },
+    ],
+    ['both kinds tied at each end', { exclusiveMaximum: 10, exclusiveMinimum: 5, maximum: 10, minimum: 5 }],
+  ])('draws only admitted values with %s', (_case, bounds) => {
+    for (const shape of [
+      { type: single('FloatField') },
+      { multipleOf: 0.25, type: single('FloatField') },
+      { type: single('IntegerField') },
+    ]) {
+      const template = input({ ...bounds, ...shape });
+      const draws = isShuffleableField(template)
+        ? [0, 0.2, 0.999].map((draw) => getRandomWorkflowFieldValue(template, () => draw))
+        : [];
+
+      expect(draws.filter((value) => !isWorkflowFieldValueValid(template, value))).toEqual([]);
+    }
+  });
+
+  it('draws between the tighter bounds when a field declares both kinds', () => {
+    const bounds = { exclusiveMinimum: 5, maximum: 10, minimum: 0 };
+    const float = input({ ...bounds, type: single('FloatField') });
+    const stepped = input({ ...bounds, multipleOf: 0.25, type: single('FloatField') });
+
+    for (const draw of [0, 0.2, 0.999]) {
+      for (const template of [float, stepped]) {
+        const value = getRandomWorkflowFieldValue(template, () => draw);
+
+        expect(value).toBeGreaterThan(5);
+        expect(value).toBeLessThanOrEqual(10);
+      }
+    }
+  });
+
   it('shuffles only direct numeric fields with a value in range', () => {
     expect(isShuffleableField(input({ type: single('IntegerField') }))).toBe(true);
     expect(isShuffleableField(input({ type: single('FloatField') }))).toBe(true);
@@ -217,6 +273,10 @@ describe('getRandomWorkflowFieldValue', () => {
     expect(isShuffleableField(input())).toBe(false);
     // No multiple of 8 lies between 1 and 7, so any value a shuffle wrote would be invalid.
     expect(isShuffleableField(input({ maximum: 7, minimum: 1, multipleOf: 8, type: single('IntegerField') }))).toBe(
+      false
+    );
+    // 5 < x <= 5 is empty even though the inclusive pair alone is not.
+    expect(isShuffleableField(input({ exclusiveMinimum: 5, maximum: 5, minimum: 0, type: single('FloatField') }))).toBe(
       false
     );
   });

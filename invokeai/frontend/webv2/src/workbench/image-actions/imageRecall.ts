@@ -72,7 +72,7 @@ import {
   resolveModelDefaultVae,
 } from '@features/generation/settings';
 import { hasArchitectureCapabilities } from '@features/models/architectures';
-import { SEED_MAX } from '@platform/core/seed';
+import { SEED_MAX, type SeedMode } from '@platform/core/seed';
 
 import {
   mergeOpposingWanLoraTargets,
@@ -100,6 +100,16 @@ export type ImageRecallKind =
   | 'seed'
   | 'dimensions'
   | 'clipSkip';
+
+/**
+ * Every remix path (image, video, queue item, recall API) takes its seed mode from here. A remix keeps a recording's
+ * settings for a new take, and Random is the one mode that cannot start where the source did: a fixed seed repeats it,
+ * and a stepping one may sit on it.
+ */
+export const withRemixSeedMode = <Values extends { seedMode: SeedMode }>(values: Values): Values => ({
+  ...values,
+  seedMode: 'random',
+});
 
 export interface ImageRecallCapabilities {
   all: boolean;
@@ -1911,6 +1921,8 @@ export const buildImageRecallSettings = ({
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
     }
+  } else if (kind === 'remix') {
+    values = withRemixSeedMode(values);
   }
 
   if (kind === 'dimensions') {

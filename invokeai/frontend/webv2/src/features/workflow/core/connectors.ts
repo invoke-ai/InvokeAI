@@ -2,6 +2,7 @@ import type { FieldType, InvocationTemplates, WorkflowEdge, WorkflowNode } from 
 
 import { CONNECTOR_INPUT_HANDLE, CONNECTOR_OUTPUT_HANDLE } from './connectorHandles';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
+import { getNodeInputTemplate } from './inputTemplates';
 import { isConnectorNode, isInvocationNode } from './types';
 
 export { CONNECTOR_INPUT_HANDLE, CONNECTOR_OUTPUT_HANDLE } from './connectorHandles';
@@ -435,8 +436,7 @@ const resolveConnectorTargetsWithCache = (
           fieldName: outboundEdge.targetHandle,
           nodeId: targetNode.id,
           type:
-            targetNode.data.dynamicInputTemplates?.[outboundEdge.targetHandle]?.type ??
-            templates?.[targetNode.data.type]?.inputs[outboundEdge.targetHandle]?.type ??
+            getNodeInputTemplate(targetNode, templates?.[targetNode.data.type], outboundEdge.targetHandle)?.type ??
             null,
         });
         continue;

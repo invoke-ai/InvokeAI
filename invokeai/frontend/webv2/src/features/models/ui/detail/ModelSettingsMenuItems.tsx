@@ -1,3 +1,5 @@
+import type { ChangeEvent, Ref } from 'react';
+
 /* eslint-disable react-perf/jsx-no-new-function-as-prop */
 import { Icon, Menu } from '@chakra-ui/react';
 import {
@@ -14,20 +16,21 @@ import { useNotify } from '@features/models/ui/useModelsNotify';
 import { useScopedAction } from '@platform/react/useScopedAction';
 import { assertAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { DownloadIcon, UploadIcon } from 'lucide-react';
-import { useRef, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
-/** Share the legacy JSON settings format; read full config at action time so menu props need only a model key. */
-export const ModelSettingsMenuItems = ({ modelKey }: { modelKey: string }) => {
+const findModel = (modelKey: string) => getModelsSnapshot().modelsByKey.get(modelKey);
+
+/**
+ * Share the legacy JSON settings format; read full config at action time so menu props need only a model key.
+ * Import only opens the picker: the file input lives outside the menu (`ModelSettingsImportInput`), because closing
+ * the menu unmounts its content and a picker opened from there would deliver its file to a detached input.
+ */
+export const ModelSettingsMenuItems = ({ modelKey, onImport }: { modelKey: string; onImport: () => void }) => {
   const { t } = useTranslation();
   const notify = useNotify();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const { run } = useScopedAction();
-
-  const findModel = () => getModelsSnapshot().modelsByKey.get(modelKey);
 
   const handleExport = async () => {
-    const model = findModel();
+    const model = findModel(modelKey);
 
     if (!model) {
       return;
@@ -54,10 +57,41 @@ export const ModelSettingsMenuItems = ({ modelKey }: { modelKey: string }) => {
     notify.success(t('models.settingsExported'), model.name);
   };
 
+  return (
+    <>
+      <Menu.Item value="export-settings" onClick={() => void handleExport()}>
+        <Icon as={DownloadIcon} boxSize="3.5" />
+        <Menu.ItemText fontSize="md">{t('models.exportSettings')}</Menu.ItemText>
+      </Menu.Item>
+      <Menu.Item value="import-settings" onClick={onImport}>
+        <Icon as={UploadIcon} boxSize="3.5" />
+        <Menu.ItemText fontSize="md">{t('models.importSettings')}</Menu.ItemText>
+      </Menu.Item>
+    </>
+  );
+};
+
+/**
+ * Hidden file input that applies a picked settings file to the model; render it outside any menu. Callers show
+ * `onBusyChange` on the control that opens the picker: `run` drops an import started while one is still in flight.
+ */
+export const ModelSettingsImportInput = ({
+  modelKey,
+  onBusyChange,
+  ref,
+}: {
+  modelKey: string;
+  onBusyChange: (isBusy: boolean) => void;
+  ref: Ref<HTMLInputElement>;
+}) => {
+  const { t } = useTranslation();
+  const notify = useNotify();
+  const { run } = useScopedAction();
+
   const applyImport = (data: Record<string, unknown>) =>
     run(
       async (owner) => {
-        const model = findModel();
+        const model = findModel(modelKey);
 
         if (!model) {
           return;
@@ -124,6 +158,16 @@ export const ModelSettingsMenuItems = ({ modelKey }: { modelKey: string }) => {
       return;
     }
 
+    onBusyChange(true);
+
+    try {
+      await importFile(file);
+    } finally {
+      onBusyChange(false);
+    }
+  };
+
+  const importFile = async (file: File) => {
     let parsed: unknown;
 
     try {
@@ -144,23 +188,13 @@ export const ModelSettingsMenuItems = ({ modelKey }: { modelKey: string }) => {
   };
 
   return (
-    <>
-      <Menu.Item value="export-settings" onClick={() => void handleExport()}>
-        <Icon as={DownloadIcon} boxSize="3.5" />
-        <Menu.ItemText fontSize="md">{t('models.exportSettings')}</Menu.ItemText>
-      </Menu.Item>
-      <Menu.Item value="import-settings" onClick={() => fileInputRef.current?.click()}>
-        <Icon as={UploadIcon} boxSize="3.5" />
-        <Menu.ItemText fontSize="md">{t('models.importSettings')}</Menu.ItemText>
-      </Menu.Item>
-      <input
-        accept="application/json,.json"
-        hidden
-        ref={fileInputRef}
-        type="file"
-        onChange={(event) => void handleFileChange(event)}
-      />
-    </>
+    <input
+      accept="application/json,.json"
+      hidden
+      ref={ref}
+      type="file"
+      onChange={(event) => void handleFileChange(event)}
+    />
   );
 };
 

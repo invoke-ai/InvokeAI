@@ -1,16 +1,20 @@
 import gc
+import threading
 import weakref
 from typing import Callable, Iterable
 
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, cuda_device_allocation_lock
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
+from invokeai.backend.patches import layer_patcher as layer_patcher_module
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.dora_layer import FactorizedDoRALayer
@@ -676,6 +680,345 @@ def test_lazy_patch_iterator_that_constructs_a_model_does_not_deadlock():
     patcher.join(timeout=10)
     assert not patcher.is_alive(), "patching a lazily-constructed LoRA must not deadlock on MODEL_LOAD_LOCK"
     assert result.get("done") is True
+
+
+def test_sidecar_transfer_holds_integrated_admission_after_the_model_read_lock(monkeypatch):
+    """A concurrent integrated-CUDA allocation must wait while a sidecar enters the execution device."""
+
+    class BlockingLoRA(LoRALayer):
+        def __init__(self, transfer_started: threading.Event, release_transfer: threading.Event):
+            super().__init__(
+                up=torch.ones(4, 2),
+                mid=None,
+                down=torch.ones(2, 4),
+                alpha=None,
+                bias=None,
+            )
+            self._transfer_started = transfer_started
+            self._release_transfer = release_transfer
+            self._transfer_calls = 0
+
+        def to(self, device=None, dtype=None):
+            if self._transfer_calls == 0:
+                self._transfer_started.set()
+                assert self._release_transfer.wait(timeout=5), "sidecar transfer was not released"
+            self._transfer_calls += 1
+            return super().to(device=device, dtype=dtype)
+
+    model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    transfer_started = threading.Event()
+    release_transfer = threading.Event()
+    admission_acquired = threading.Event()
+    patch = ModelPatchRaw({"linear_layer_1": BlockingLoRA(transfer_started, release_transfer)})
+    errors: list[BaseException] = []
+
+    def apply_patch() -> None:
+        try:
+            with LayerPatcher.apply_smart_model_patches(
+                model=model,
+                patches=[(patch, 1.0)],
+                prefix="",
+                dtype=torch.float32,
+                force_sidecar_patching=True,
+                admission_device=torch.device("cuda:0"),
+            ):
+                pass
+        except BaseException as error:
+            errors.append(error)
+
+    def allocate() -> None:
+        with cuda_device_allocation_lock(torch.device("cuda:0")):
+            admission_acquired.set()
+
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    patcher = threading.Thread(target=apply_patch)
+    allocator = threading.Thread(target=allocate)
+    try:
+        patcher.start()
+        assert transfer_started.wait(timeout=5), "sidecar transfer did not start"
+        allocator.start()
+        assert not admission_acquired.wait(timeout=0.5), "allocation raced the sidecar transfer"
+        release_transfer.set()
+        patcher.join(timeout=5)
+        allocator.join(timeout=5)
+    finally:
+        release_transfer.set()
+        patcher.join(timeout=5)
+        if allocator.ident is not None:
+            allocator.join(timeout=5)
+
+    assert not patcher.is_alive() and not allocator.is_alive()
+    assert not errors
+    assert admission_acquired.is_set()
+
+
+def test_exclusive_sidecar_transfer_blocks_a_concurrent_model_move():
+    """A discrete-CUDA cache move must wait while a BnB sidecar allocates on the device."""
+
+    class BlockingLoRA(LoRALayer):
+        def __init__(self, transfer_started: threading.Event, release_transfer: threading.Event):
+            super().__init__(
+                up=torch.ones(4, 2),
+                mid=None,
+                down=torch.ones(2, 4),
+                alpha=None,
+                bias=None,
+            )
+            self._transfer_started = transfer_started
+            self._release_transfer = release_transfer
+            self._transfer_calls = 0
+
+        def to(self, device=None, dtype=None):
+            if self._transfer_calls == 0:
+                self._transfer_started.set()
+                assert self._release_transfer.wait(timeout=5), "sidecar transfer was not released"
+            self._transfer_calls += 1
+            return super().to(device=device, dtype=dtype)
+
+    model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    transfer_started = threading.Event()
+    release_transfer = threading.Event()
+    move_acquired = threading.Event()
+    patch = ModelPatchRaw({"linear_layer_1": BlockingLoRA(transfer_started, release_transfer)})
+    errors: list[BaseException] = []
+
+    def apply_patch() -> None:
+        try:
+            with LayerPatcher.apply_smart_model_patches(
+                model=model,
+                patches=[(patch, 1.0)],
+                prefix="",
+                dtype=torch.float32,
+                force_sidecar_patching=True,
+                exclusive_model_load_lock=True,
+            ):
+                pass
+        except BaseException as error:
+            errors.append(error)
+
+    def move_cached_model() -> None:
+        with MODEL_LOAD_LOCK.read_lock():
+            move_acquired.set()
+
+    patcher = threading.Thread(target=apply_patch)
+    mover = threading.Thread(target=move_cached_model)
+    try:
+        patcher.start()
+        assert transfer_started.wait(timeout=5), "sidecar transfer did not start"
+        mover.start()
+        assert not move_acquired.wait(timeout=0.5), "cache move raced the sidecar transfer"
+        release_transfer.set()
+        patcher.join(timeout=5)
+        mover.join(timeout=5)
+    finally:
+        release_transfer.set()
+        patcher.join(timeout=5)
+        if mover.ident is not None:
+            mover.join(timeout=5)
+
+    assert not patcher.is_alive() and not mover.is_alive()
+    assert not errors
+    assert move_acquired.is_set()
+
+
+def test_sidecar_restoration_holds_model_and_device_allocation_locks(monkeypatch):
+    """A gated sidecar restoration holds the model-load lock and the integrated-CUDA device
+    allocation lock until every sidecar tensor is back on its cache device: a cache move sharing
+    the read lock and an out-of-cache allocation must both wait for it. Which devices the restore
+    gate applies to at all is proven by `test_restoration_waits_on_model_construction_only_on_integrated_cuda`;
+    this test pins what a gated restore holds, with the caller asking for the exclusive model lock.
+    Both classifiers are pinned so the running machine's hardware cannot flip the admission lock
+    underneath the test."""
+
+    model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    restore_started = threading.Event()
+    release_restore = threading.Event()
+    move_acquired = threading.Event()
+    admission_acquired = threading.Event()
+    pin = _PinTracker()
+    patch = ModelPatchRaw(
+        {"linear_layer_1": LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)}
+    )
+    errors: list[BaseException] = []
+
+    # Restoration rebinds each sidecar's tensors (`restore_tensors`); instrument that seam. Under
+    # force_sidecar_patching the direct-patch function never runs, so the wrapper fires only at the
+    # outer restoration; the emptiness guard keeps it pinned there if that changes.
+    real_restore = LayerPatcher.restore_tensors
+
+    def blocking_restore(placements: dict) -> None:
+        if placements:
+            restore_started.set()
+            assert release_restore.wait(timeout=5), "sidecar restoration was not released"
+        real_restore(placements)
+
+    monkeypatch.setattr(LayerPatcher, "restore_tensors", staticmethod(blocking_restore))
+
+    def apply_patch() -> None:
+        try:
+            with LayerPatcher.apply_smart_model_patches(
+                model=model,
+                patches=[(patch, 1.0, pin)],
+                prefix="",
+                dtype=torch.float32,
+                force_sidecar_patching=True,
+                admission_device=torch.device("cuda:0"),
+                exclusive_model_load_lock=True,
+            ):
+                pass
+        except BaseException as error:
+            errors.append(error)
+
+    # Each waiter takes one lock only, so each proves its own: a cache move that also took the
+    # allocation lock would be held up by that one even if the restore dropped the model lock.
+    def move_cached_model() -> None:
+        with MODEL_LOAD_LOCK.read_lock():
+            move_acquired.set()
+
+    def allocate() -> None:
+        with cuda_device_allocation_lock(torch.device("cuda:0")):
+            admission_acquired.set()
+
+    # The restore gate reads layer_patcher's own import and the allocation lock reads the cache
+    # module's: pin both to the integrated configuration this test exercises.
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: True)
+    patcher = threading.Thread(target=apply_patch)
+    mover = threading.Thread(target=move_cached_model)
+    allocator = threading.Thread(target=allocate)
+    try:
+        patcher.start()
+        assert restore_started.wait(timeout=5), "sidecar restoration did not start"
+        mover.start()
+        allocator.start()
+        assert not move_acquired.wait(timeout=0.5), "cache move raced sidecar restoration"
+        assert not admission_acquired.wait(timeout=0.5), "integrated allocation raced sidecar restoration"
+        release_restore.set()
+        patcher.join(timeout=5)
+        mover.join(timeout=5)
+        allocator.join(timeout=5)
+    finally:
+        release_restore.set()
+        patcher.join(timeout=5)
+        if mover.ident is not None:
+            mover.join(timeout=5)
+        if allocator.ident is not None:
+            allocator.join(timeout=5)
+
+    assert not patcher.is_alive() and not mover.is_alive() and not allocator.is_alive()
+    assert not errors
+    assert move_acquired.is_set() and admission_acquired.is_set()
+    assert pin.enter_count == pin.exit_count == 1
+
+
+def test_sidecar_restoration_error_releases_locks_and_cache_pin(monkeypatch):
+    model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    pin = _PinTracker()
+    patch = ModelPatchRaw(
+        {"linear_layer_1": LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)}
+    )
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+
+    real_restore = LayerPatcher.restore_tensors
+
+    def failing_restore(placements: dict) -> None:
+        if placements:
+            real_restore(placements)
+            raise RuntimeError("restore failed")
+        real_restore(placements)
+
+    monkeypatch.setattr(LayerPatcher, "restore_tensors", staticmethod(failing_restore))
+
+    with pytest.raises(RuntimeError, match="restore failed"):
+        with LayerPatcher.apply_smart_model_patches(
+            model=model,
+            patches=[(patch, 1.0, pin)],
+            prefix="",
+            dtype=torch.float32,
+            force_sidecar_patching=True,
+            admission_device=torch.device("cuda:0"),
+            exclusive_model_load_lock=True,
+        ):
+            pass
+
+    assert pin.enter_count == pin.exit_count == 1
+    locks_acquired = threading.Event()
+
+    def acquire_locks() -> None:
+        with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(torch.device("cuda:0")):
+            locks_acquired.set()
+
+    lock_checker = threading.Thread(target=acquire_locks, daemon=True)
+    lock_checker.start()
+    lock_checker.join(timeout=5)
+    assert not lock_checker.is_alive()
+    assert locks_acquired.is_set()
+
+
+@pytest.mark.parametrize("integrated_cuda", [False, True], ids=["dedicated", "integrated"])
+def test_restoration_waits_on_model_construction_only_on_integrated_cuda(monkeypatch, integrated_cuda: bool):
+    """An in-flight model construction (write lock) must not delay unpatching on a dedicated device —
+    restoring the main weights there takes no global lock. Only integrated CUDA's shared pool keeps restore gated."""
+
+    model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    patch = ModelPatchRaw({"linear_layer_1": _lora_layer(4, 4)})
+    patching_done = threading.Event()
+    exit_body = threading.Event()
+    write_held = threading.Event()
+    release_write = threading.Event()
+    errors: list[BaseException] = []
+
+    def apply_patch() -> None:
+        try:
+            with LayerPatcher.apply_smart_model_patches(
+                model=model,
+                patches=[(patch, 1.0)],
+                prefix="",
+                dtype=torch.float32,
+                admission_device=torch.device("cuda:0"),
+            ):
+                patching_done.set()
+                assert exit_body.wait(timeout=5), "patch context did not close"
+        except BaseException as error:
+            errors.append(error)
+
+    def construct_model() -> None:
+        with MODEL_LOAD_LOCK.write_lock():
+            write_held.set()
+            assert release_write.wait(timeout=5), "construction was not released"
+
+    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    patcher = threading.Thread(target=apply_patch)
+    constructor = threading.Thread(target=construct_model)
+    try:
+        patcher.start()
+        assert patching_done.wait(timeout=5), "patching did not complete"
+        constructor.start()
+        assert write_held.wait(timeout=5), "construction did not take the write lock"
+        exit_body.set()
+        patcher.join(timeout=0.5)
+        if integrated_cuda:
+            assert patcher.is_alive(), "integrated-CUDA restoration skipped the model-load lock"
+        else:
+            assert not patcher.is_alive(), "restoration waited behind construction on a dedicated device"
+        release_write.set()
+        patcher.join(timeout=5)
+        constructor.join(timeout=5)
+    finally:
+        exit_body.set()
+        release_write.set()
+        patcher.join(timeout=5)
+        if constructor.ident is not None:
+            constructor.join(timeout=5)
+
+    assert not patcher.is_alive() and not constructor.is_alive()
+    assert not errors
 
 
 def _lora_layer(in_features: int, out_features: int, rank: int = 4, dtype: torch.dtype = torch.float16) -> LoRALayer:

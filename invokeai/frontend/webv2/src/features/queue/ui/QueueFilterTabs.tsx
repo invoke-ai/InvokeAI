@@ -1,12 +1,12 @@
+import type { QueueFilterId } from '@features/queue/core/queueTabs';
+
 import { Text } from '@chakra-ui/react';
+import { getFilterCount, QUEUE_FILTERS } from '@features/queue/core/queueTabs';
 import { SegmentTabs, type SegmentTab } from '@platform/ui';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { QueueFilterId } from './queueFilters';
-
 import { useQueueCounts } from './queueDataStore';
-import { getFilterCount, QUEUE_FILTERS } from './queueFilters';
 
 export const QUEUE_FILTER_TABS_ID = 'queue-filter';
 
