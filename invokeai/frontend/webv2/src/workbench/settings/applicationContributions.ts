@@ -88,6 +88,7 @@ export const behaviorSettings = section('behavior', 'Behavior', [
   preference('enableInformationalPopovers', 'Enable informational popovers', 'help tooltips'),
   preference('enableModelDescriptions', 'Show descriptions in model pickers', 'models dropdowns'),
   preference('notifyOnEnqueue', 'Notify when queued', 'notifications queue'),
+  preference('notifyOnSuccess', 'Notify when actions succeed', 'notifications toasts quiet success confirmations'),
   preference('preferNumericAttentionStyle', 'Prefer numeric attention style', 'generate prompt editor'),
   preference('showPromptSyntaxHighlighting', 'Highlight prompt syntax', 'generate prompt editor'),
 ]);

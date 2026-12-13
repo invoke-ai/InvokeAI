@@ -921,7 +921,7 @@ describe('executeImageRecall', () => {
       expect(add).toHaveBeenCalledTimes(1);
       expect(add).toHaveBeenCalledWith(
         expect.objectContaining({
-          kind: 'success',
+          kind: 'info',
           message: expect.stringContaining('Recall cleared picks the image did not use: VAE.'),
         })
       );

@@ -19,7 +19,6 @@ import type {
   WorkflowMetadata,
   WorkflowNode,
   WorkflowNotesNode,
-  WorkflowSeedFieldAdvance,
   XYPosition,
 } from './types';
 
@@ -694,8 +693,6 @@ export type ProjectGraphAction =
   | { type: 'setFieldLabel'; nodeId: string; fieldName: string; label: string }
   | { type: 'setFieldDescription'; nodeId: string; fieldName: string; description: string }
   | { type: 'setFieldSeedMode'; nodeId: string; fieldName: string; seedMode: SeedMode }
-  /** Moves stepping-mode seeds past a queued submission; each field is fenced on the value and mode it was planned from. */
-  | { type: 'advanceSeedFields'; advances: readonly WorkflowSeedFieldAdvance[] }
   | { type: 'addEdge'; edge: WorkflowEdge }
   | { type: 'reconnectEdge'; edgeId: string; edge: WorkflowEdge }
   | { type: 'removeEdges'; edgeIds: string[] }
@@ -799,7 +796,7 @@ const getUndoMergeKey = (action: ProjectGraphAction): string | undefined => {
   }
 };
 
-/** The undo entry an action earns, or null when the edit should not create one (positions, disclosure state, seed advances). */
+/** The undo entry an action earns, or null when the edit should not create one (positions, disclosure state). */
 export const getProjectGraphUndoEntry = (action: ProjectGraphAction): ProjectGraphUndoEntry | null => {
   const label = undoLabels[action.type];
 
@@ -1103,22 +1100,6 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
         const { seedMode: _, ...withoutSeedMode } = instance;
         return action.seedMode === 'fixed' ? withoutSeedMode : { ...instance, seedMode: action.seedMode };
       });
-    }
-    case 'advanceSeedFields': {
-      return action.advances.reduce((next, advance) => {
-        const node = next.nodes.find((candidate) => candidate.id === advance.nodeId);
-        const instance = node && isInvocationNode(node) ? node.data.inputs[advance.fieldName] : undefined;
-
-        return instance &&
-          instance.value === advance.fromSeed &&
-          // An absent mode is fixed, which never plans an advance, so a bare compare is the whole fence.
-          (instance.seedMode ?? 'fixed') === advance.seedMode
-          ? setFieldInstance(next, advance.nodeId, advance.fieldName, (current) => ({
-              ...current,
-              value: advance.toSeed,
-            }))
-          : next;
-      }, document);
     }
     case 'addEdge': {
       return addEdgeToDocument(document, action.edge);

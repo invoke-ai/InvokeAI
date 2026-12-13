@@ -94,6 +94,8 @@ export {
   getAutoSwitchFollowedLive,
   getQueueActiveSessions,
   getQueueProgressSessions,
+  isAutoSwitchFollowing,
+  isAutoSwitchFollowingLive,
   isAutoSwitchPinHeld,
   isGalleryProgressItem,
   pickAutoSwitch,

@@ -14,7 +14,7 @@ import {
   resolveEditOutputSize,
   syncInstructValuesWithModels,
 } from '@features/instruct';
-import { planSeedSubmission, SEED_MAX, wrapSeed, type SeedStep, type SeedMode } from '@platform/core/seed';
+import { getSeedStep, SEED_MAX, wrapSeed, type SeedStep, type SeedMode } from '@platform/core/seed';
 
 import type { Project } from './projectContracts';
 import type { EditStepInput, EditTreeNode, ProjectEditTree } from './projectEditTree';
@@ -50,8 +50,6 @@ export interface EditStepPlan {
   instruction: string;
   /** What the positive prompt node gets: the instruction, followed by the boxes' table when there are boxes. */
   prompt: string;
-  /** The seed the editable seed becomes once the step is queued; null when the mode leaves it alone. */
-  nextSeed: number | null;
   parentId: string;
   rootNodeId: string;
   seed: number;
@@ -285,13 +283,6 @@ export const prepareEditStep = async ({
   });
   const mode = pickSeedMode(values.seedMode, values.variants);
   const seed = values.seedMode === 'random' ? Math.floor(Math.random() * (SEED_MAX + 1)) : values.seed;
-  const seedPlan = planSeedSubmission({
-    batchCount: values.variants,
-    promptCount: 1,
-    seedBehaviour: 'per-iteration',
-    seedMode: mode,
-    startSeed: seed,
-  });
   const instruction = values.instruction.trim();
 
   return {
@@ -299,11 +290,10 @@ export const prepareEditStep = async ({
     instruction,
     prompt: composeEditBoxPrompt(instruction, boxes),
     ...(run ? { isRun: true } : {}),
-    nextSeed: values.seedMode === 'increment' || values.seedMode === 'decrement' ? seedPlan.nextSeed : null,
     parentId: parent.id,
     rootNodeId: tree.rootNodeId,
     seed,
-    seedStep: seedPlan.step,
+    seedStep: getSeedStep(mode),
     step: {
       createdAt: new Date().toISOString(),
       height: size.height,
@@ -316,7 +306,7 @@ export const prepareEditStep = async ({
       stepId: createEditStepId(),
       variants: Array.from({ length: values.variants }, (_, index) => ({
         id: createEditNodeId(),
-        seed: wrapSeed(seed + seedPlan.step * index),
+        seed: wrapSeed(seed + getSeedStep(mode) * index),
       })),
       width: size.width,
     },

@@ -9,7 +9,7 @@ export { AddNegativePromptButton, RemoveNegativePromptButton } from './ui/prompt
 export { PositivePromptField } from './ui/promptFields/PositivePromptField';
 export type { PromptTemplateChange } from './ui/promptFields/PromptTemplatesButton';
 export { PromptTextarea } from './ui/promptFields/PromptTextarea';
-export { SeedField, type SeedFieldProps } from './ui/shared/SeedField';
+export { SeedField, type SeedFieldProps, useIdenticalIterationsStatus } from './ui/shared/SeedField';
 export { FluxReduxControls } from './ui/reference-images/ReferenceImageControls';
 export { GenerateCollapsibleSection as GenerationSettingsSection } from './ui/shared/GenerateCollapsibleSection';
 export { GenerationSectionIssuesProvider } from './ui/shared/GenerateIssues';

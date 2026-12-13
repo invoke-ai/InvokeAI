@@ -14,9 +14,10 @@ import type {
 } from '@workbench/canvas-engine/contracts';
 import type { Vec2 } from '@workbench/canvas-engine/types';
 
-import { compileDocumentLeaves } from '@workbench/canvas-engine/document-model/documentModel';
+import { compileDocumentLeaves, lookupDocumentLeaf } from '@workbench/canvas-engine/document-model/documentModel';
 import { isLeafEditable } from '@workbench/canvas-engine/document/layerEligibility';
 import { applyToPoint, invert } from '@workbench/canvas-engine/math/mat2d';
+import { committedLeafBounds } from '@workbench/canvas-engine/render/frameDemand';
 import { estimateTextExtent } from '@workbench/canvas-engine/render/rasterizers/textRasterizer';
 
 import type { Tool, ToolContext } from './tool';
@@ -65,6 +66,16 @@ const topTextLayerAt = (doc: CanvasDocumentContractV3, point: Vec2, ctx: ToolCon
 export const createTextTool = (): Tool => ({
   cursor: () => 'text',
   id: 'text',
+  // A click edits the text layer it hits, over that layer's extent, or creates one at the press.
+  pressRasterWrite: (ctx, input) => {
+    const doc = ctx.getDocument();
+    const hit = doc ? topTextLayerAt(doc, input.documentPoint, ctx) : null;
+    const leaf = doc && hit ? lookupDocumentLeaf(doc, hit.id) : null;
+    return (
+      (doc && leaf ? committedLeafBounds(leaf, leaf.worldTransform, doc, ctx.layers.peek(leaf.id)?.rect) : null) ??
+      'press'
+    );
+  },
   onDeactivate: (ctx, opts) => {
     if (opts?.temporary) {
       // Preserve text sessions across modifier holds for later reactivation.
