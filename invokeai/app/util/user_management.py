@@ -102,14 +102,16 @@ _CANNOT_BIND = (
 
 
 def _bind_to_expected_database(config: Any) -> None:
-    """Stop unless `config` names the database `--expect-database-id` listed, and pin a SQLite database to the file
-    that was checked. `db_path` resolves directory links on every access, so the path is resolved once, pinned into
-    `db_dir`, and only then identified: the path that is checked is the path that is opened. What the id cannot cover
-    is refused (`unbindable_reason`)."""
-    from invokeai.app.services.shared.database.startup import unbindable_reason
+    """Stop unless `config` names the database `--expect-database-id` listed. The location is pinned first
+    (`pin_database_location`: the SQLite directory, or the URL's socket path, resolved once), then identified, so the
+    database that is checked is the one that is opened, whatever a link or the working directory does meanwhile. What
+    the id cannot cover is refused (`unbindable_reason`)."""
+    from invokeai.app.services.shared.database.startup import pin_database_location, unbindable_reason
 
-    if not config.db_url and not config.use_memory_db:
-        config.db_dir = config.db_path.parent
+    try:
+        pin_database_location(config)
+    except ValueError as e:
+        _fail(str(e))
     if _database_id(config) != _expected_database_id:
         _fail("The database changed since the accounts were listed: load them again.", status=_DATABASE_CHANGED)
     if reason := unbindable_reason(config):

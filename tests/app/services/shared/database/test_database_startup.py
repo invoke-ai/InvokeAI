@@ -1,6 +1,7 @@
 """Opening the database a config names, and what a server database is checked for before the app uses it."""
 
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Optional
@@ -377,6 +378,58 @@ def test_a_database_identity_tells_socket_only_urls_apart_by_their_socket() -> N
 
     assert _identity(db_url=socket) != _identity(db_url=socket.replace("a.sock", "b.sock"))
     assert _identity(db_url=socket) == _identity(db_url=socket.replace(":p@", ":other@"))
+
+
+def test_a_database_identity_follows_the_socket_path_the_driver_connects_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+    relative = "mysql+pymysql://u:p@/db?unix_socket=mysql.sock"
+
+    monkeypatch.chdir(tmp_path / "a")
+    in_a = _identity(db_url=relative)
+    assert in_a == _identity(db_url=relative.replace("=mysql.sock", "=" + str(tmp_path / "a" / "mysql.sock")))
+    monkeypatch.chdir(tmp_path / "b")
+    assert _identity(db_url=relative) != in_a
+
+
+def test_pinning_a_socket_keeps_the_rest_of_the_url_and_the_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy import make_url
+
+    monkeypatch.chdir(tmp_path)
+    url = "mysql+pymysql://user:p%40ss%3Aw%2Frd%25+x@dbhost:3307/db?init_command=SET+a%3D1%26b&unix_socket=mysql.sock"
+    config = InvokeAIAppConfig(db_url=url)
+    config._root = Path("/identity-root")
+    before = startup.database_identity(config)
+    original = make_url(url)
+
+    startup.pin_database_location(config)
+
+    pinned = make_url(config.db_url)
+    assert pinned.query["unix_socket"] == os.path.realpath("mysql.sock")
+    assert pinned.set(query={}) == original.set(query={})
+    assert {k: v for k, v in pinned.query.items() if k != "unix_socket"} == {"init_command": "SET a=1&b"}
+    assert pinned.password == original.password == "p@ss:w/rd%+x"
+    assert startup.database_identity(config) == before
+    once = config.db_url
+    startup.pin_database_location(config)
+    assert config.db_url == once
+
+
+def test_a_database_identity_takes_an_abstract_or_repeated_socket_as_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    abstract = "mysql+pymysql://u:p@/db?unix_socket=%00name"
+    repeated = "mysql+pymysql://u:p@/db?unix_socket=x.sock&unix_socket=y.sock"
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+
+    monkeypatch.chdir(tmp_path / "a")
+    ids = _identity(db_url=abstract), _identity(db_url=repeated)
+    monkeypatch.chdir(tmp_path / "b")
+
+    assert ids == (_identity(db_url=abstract), _identity(db_url=repeated))
 
 
 @pytest.mark.parametrize(

@@ -1060,3 +1060,93 @@ def test_a_database_url_that_uses_an_option_file_is_refused_before_connecting(
     assert "dbhost" not in captured.out + captured.err
     assert option.split("=")[1] not in captured.out
     assert opened == []
+
+
+def _socket_database(monkeypatch: pytest.MonkeyPatch, root: Path, socket: str) -> list[str]:
+    """An install whose `db_url` reaches its server through `socket`, and a recorder that stands in for opening the
+    database: it notes the socket the config names and stops the command with exit status 7."""
+    url = f"mysql+pymysql://u:SENTINEL123@dbhost/dbname?unix_socket={socket}"
+    (root / "invokeai.yaml").write_text(f'schema_version: "4.0.3"\ndb_url: "{url}"\n')
+    opened: list[str] = []
+
+    def record(config: Any, logger: Any) -> None:
+        from invokeai.app.services.shared.database.database import parse_database_url
+
+        opened.append(parse_database_url(config.db_url).query["unix_socket"])
+        raise SystemExit(7)
+
+    monkeypatch.setattr("invokeai.app.services.shared.database.startup.open_database", record)
+    return opened
+
+
+def test_a_relative_socket_is_bound_to_the_directory_it_was_listed_from(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("a", "b"):
+        (real_config_root / name).mkdir()
+    opened = _socket_database(monkeypatch, real_config_root, "mysql.sock")
+    monkeypatch.chdir(real_config_root / "a")
+    listed = _database_id(monkeypatch, capfd)
+    argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
+
+    monkeypatch.chdir(real_config_root / "b")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 3
+
+    out = capfd.readouterr()
+    assert "SENTINEL123" not in out.out + out.err
+    assert opened == []
+
+    monkeypatch.chdir(real_config_root / "a")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 7
+    assert opened == [os.path.realpath(real_config_root / "a" / "mysql.sock")]
+
+
+def test_a_socket_behind_a_link_is_opened_where_it_was_listed_after_a_prompt(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("dir-a", "dir-b"):
+        (real_config_root / name).mkdir()
+    _link_directory(real_config_root / "run", real_config_root / "dir-a")
+    opened = _socket_database(monkeypatch, real_config_root, (real_config_root / "run" / "mysql.sock").as_posix())
+    listed = _database_id(monkeypatch, capfd)
+
+    def ask(prompt: str = "") -> str:
+        _link_directory(real_config_root / "run", real_config_root / "dir-b")
+        return "admin@test.com"
+
+    monkeypatch.setattr("builtins.input", ask)
+
+    assert _run(monkeypatch, user_management.usermod, "--expect-database-id", listed) == 7
+
+    assert opened == [os.path.realpath(real_config_root / "dir-a" / "mysql.sock")]
+
+
+def test_a_socket_behind_a_link_pointed_elsewhere_before_the_run_is_refused(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("dir-a", "dir-b"):
+        (real_config_root / name).mkdir()
+    _link_directory(real_config_root / "run", real_config_root / "dir-a")
+    opened = _socket_database(monkeypatch, real_config_root, (real_config_root / "run" / "mysql.sock").as_posix())
+    listed = _database_id(monkeypatch, capfd)
+    _link_directory(real_config_root / "run", real_config_root / "dir-b")
+
+    argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 3
+
+    out = capfd.readouterr()
+    assert "SENTINEL123" not in out.out + out.err
+    assert opened == []
+
+
+def test_an_unreadable_database_url_under_expect_database_id_is_a_json_error_without_the_url(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    url = "mysql+pymysql://u:SENTINEL@123@dbhost/db?unix_socket=mysql.sock"
+    (real_config_root / "invokeai.yaml").write_text(f'schema_version: "4.0.3"\ndb_url: "{url}"\n')
+
+    assert _run(monkeypatch, user_management.userlist, "--json", "--expect-database-id", "0" * 64) == 1
+
+    captured = capfd.readouterr()
+    assert "cannot be read" in json.loads(captured.err)["error"]
+    assert "SENTINEL" not in captured.out + captured.err
