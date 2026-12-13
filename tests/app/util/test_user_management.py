@@ -1,8 +1,10 @@
 """Coverage for the user-management commands: account deletion, and moving work to and from single-user mode."""
 
+import contextlib
 import io
 import json
 import logging
+import os
 import re
 import sys
 from pathlib import Path
@@ -906,3 +908,155 @@ def test_a_config_file_that_vanished_is_named_even_when_given_by_a_relative_path
     gone = FileNotFoundError(2, "No such file or directory", str((tmp_path / "x.yaml").resolve()))
 
     assert "does not exist" in user_management._config_failure(gone, requested)
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """Make `link` point at `target`: a symlink, or a junction where symlinks need a privilege."""
+    if link.is_symlink() or link.exists():
+        link.rmdir() if not link.is_symlink() else link.unlink()
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        try:
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        except (ImportError, OSError):
+            pytest.skip("neither a symlink nor a junction can be made here")
+
+
+@pytest.fixture
+def linked_databases(real_config_root: Path):
+    """Databases A and B with the same account, and `invokeai.yaml` selecting the directory link `current`, which
+    points at A."""
+    first = _write_install(real_config_root, "dir-a", "admin@test.com", "OldPassword123")
+    second = _write_install(real_config_root, "dir-b", "admin@test.com", "OldPassword123")
+    _link_directory(real_config_root / "current", real_config_root / "dir-a")
+    (real_config_root / "invokeai.yaml").write_text('schema_version: "4.0.3"\ndb_dir: current\n')
+    return real_config_root, first, second
+
+
+def test_the_database_that_passed_the_check_is_the_one_opened_after_a_prompt(
+    monkeypatch: pytest.MonkeyPatch, linked_databases, capfd: pytest.CaptureFixture[str]
+) -> None:
+    root, first, second = linked_databases
+    listed = _database_id(monkeypatch, capfd)
+    answers = iter(["admin@test.com", "Renamed", "n", "n"])
+
+    def ask(prompt: str = "") -> str:
+        # The link is pointed at the other database while the command waits for its first answer.
+        _link_directory(root / "current", root / "dir-b")
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", ask)
+
+    assert _run(monkeypatch, user_management.usermod, "--expect-database-id", listed) == 0
+
+    assert first.get_by_email("admin@test.com").display_name == "Renamed"
+    assert second.get_by_email("admin@test.com").display_name == "Admin"
+
+
+def test_a_link_pointed_at_another_database_before_the_run_is_refused(
+    monkeypatch: pytest.MonkeyPatch, linked_databases, capfd: pytest.CaptureFixture[str]
+) -> None:
+    root, first, second = linked_databases
+    listed = _database_id(monkeypatch, capfd)
+    _link_directory(root / "current", root / "dir-b")
+
+    argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 3
+
+    assert first.authenticate("admin@test.com", "OldPassword123") is not None
+    assert second.authenticate("admin@test.com", "OldPassword123") is not None
+
+
+def _password_hash(database: Path) -> str:
+    import sqlite3
+
+    with contextlib.closing(sqlite3.connect(database)) as conn:
+        return conn.execute("SELECT password_hash FROM users WHERE email = 'admin@test.com'").fetchone()[0]
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_a_database_file_that_is_a_link_is_refused_before_anything_is_asked_or_opened(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str], interactive: bool
+) -> None:
+    import sqlite3
+
+    _write_install(real_config_root, "real", "admin@test.com", "OldPassword123")
+    # A link names its own -wal and -shm files: move what the install wrote into the database file first.
+    with contextlib.closing(sqlite3.connect(real_config_root / "real" / "invokeai.db")) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    directory = real_config_root / "databases"
+    directory.mkdir()
+    try:
+        os.symlink(real_config_root / "real" / "invokeai.db", directory / "invokeai.db")
+    except OSError:
+        pytest.skip("a file symlink cannot be made here")
+    before = _password_hash(directory / "invokeai.db")
+    listed = _database_id(monkeypatch, capfd)
+    asked: list[str] = []
+    monkeypatch.setattr("builtins.input", lambda prompt="": asked.append(prompt) or "")
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": asked.append(prompt) or "")
+    argv = [] if interactive else ["--email", "admin@test.com", "--password", "NewPassword123"]
+
+    assert _run(monkeypatch, user_management.usermod, "--expect-database-id", listed, *argv) == 1
+
+    out = capfd.readouterr().out
+    assert "A database file that is a link" in out
+    assert "without --expect-database-id" in out
+    assert asked == []
+    assert _password_hash(directory / "invokeai.db") == before
+
+    # Without the option the link is opened as the server opens it.
+    argv = ["--email", "admin@test.com", "--password", "NewPassword123"]
+    assert _run(monkeypatch, user_management.usermod, *argv) == 0
+    assert _password_hash(directory / "invokeai.db") != before
+
+
+def test_a_database_file_whose_name_differs_in_case_on_disk_is_bound(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    import sqlite3
+
+    _write_install(real_config_root, "source", "admin@test.com", "OldPassword123")
+    directory = real_config_root / "databases"
+    directory.mkdir()
+    on_disk = directory / "InvokeAI.db"
+    source, copy = sqlite3.connect(real_config_root / "source" / "invokeai.db"), sqlite3.connect(on_disk)
+    source.backup(copy)
+    source.close()
+    copy.close()
+    if not (directory / "invokeai.db").exists():
+        pytest.skip("the file system is case-sensitive")
+    before = _password_hash(on_disk)
+    listed = _database_id(monkeypatch, capfd)
+
+    argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 0
+
+    assert _password_hash(on_disk) != before
+
+
+@pytest.mark.parametrize("option", ["read_default_file=/etc/other.cnf", "read_default_group=client"])
+def test_a_database_url_that_uses_an_option_file_is_refused_before_connecting(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str], option: str
+) -> None:
+    url = f"mysql+pymysql://u:SENTINEL123@dbhost/dbname?{option}"
+    (real_config_root / "invokeai.yaml").write_text(f'schema_version: "4.0.3"\ndb_url: "{url}"\n')
+    listed = _database_id(monkeypatch, capfd)
+    opened: list[object] = []
+    monkeypatch.setattr(
+        "invokeai.app.services.shared.database.startup.open_database", lambda *args, **kwargs: opened.append(args)
+    )
+
+    argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 1
+
+    captured = capfd.readouterr()
+    assert option.split("=")[0] in captured.out
+    assert "without --expect-database-id" in captured.out
+    assert "SENTINEL123" not in captured.out + captured.err
+    assert "dbhost" not in captured.out + captured.err
+    assert option.split("=")[1] not in captured.out
+    assert opened == []

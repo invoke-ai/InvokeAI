@@ -167,7 +167,7 @@ Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entor
 - Si `invoke-useradd --transfer-single-user-work` no puede transferir el trabajo, por ejemplo mientras se ejecuta un trabajo del modo de un solo usuario, crea igualmente la cuenta, lo indica y termina con un error. Transfiere el trabajo más tarde con `invoke-usermod --transfer-single-user-work` o desde la página **Users**.
 - `invoke-useradd` en modo interactivo pregunta si un nuevo administrador debe recibir el trabajo del modo de un solo usuario.
 - Todos los comandos aceptan `--root <path>` y `--config <file>`, como `invokeai-web`. Sin `--root`, la raíz es `$INVOKEAI_ROOT`, después la carpeta superior del entorno virtual activo y después `~/invokeai`. Sin `--config` se usa el `invokeai.yaml` de la raíz.
-- `--expect-database-id <id>` hace que un comando actúe solo sobre la base de datos con ese identificador, tal como lo imprimió `invoke-userlist --installation --json` en `database_id`. Si la configuración ahora selecciona otra base de datos, el comando se detiene con el estado de salida 3 antes de abrir ninguna base de datos, de modo que una cuenta listada desde una base de datos no se cambia en otra. El identificador compara la ruta del archivo SQLite, o el backend, el host, el puerto, el socket y el nombre de la base de datos del servidor; no el usuario, la contraseña ni otras opciones de la URL. Una base de datos sustituida en el mismo lugar conserva su identificador.
+- `--expect-database-id <id>` hace que un comando actúe solo sobre la base de datos con ese identificador, tal como lo imprimió `invoke-userlist --installation --json` en `database_id`. Si la configuración ahora selecciona otra base de datos, el comando se detiene con el estado de salida 3 antes de abrir ninguna base de datos, de modo que una cuenta listada desde una base de datos no se cambia en otra. El identificador compara la ruta del archivo SQLite (con los enlaces de directorio resueltos), o el backend, el host, el puerto, el nombre de la base de datos y las opciones de la URL del servidor; no el usuario ni las credenciales (opciones cuyo nombre contiene `pass`). Una base de datos sustituida en el mismo lugar conserva su identificador. Un archivo de base de datos SQLite que es en sí un enlace, y una URL con `read_default_file` o `read_default_group`, se rechazan con el estado de salida 1: el identificador de un enlace es la ruta del propio enlace, así que no puede saber que el enlace ahora apunta a otra base de datos, y un archivo de opciones podría cambiar el destino sin cambiar el identificador. En un terminal, ejecuta los comandos sin la opción.
 - Un comando solo cambia la base de datos que abre. Elige la que usa tu servidor: el mismo `--root` y `--config`, y la misma variable de entorno `INVOKEAI_DB_URL` o `INVOKEAI_DB_DIR` si has definido una para el servidor. En modo multiusuario, el servidor imprime al iniciarse el correo de la cuenta de administrador, su raíz y su base de datos, y su archivo de configuración cuando no es el `invokeai.yaml` de la raíz. Cada comando registra la base de datos que abre (`Initializing database at …` o `Connecting to database …`, sin credenciales), para que puedas compararlas. **Reset password** del launcher solo llega a la propia carpeta de la instalación del launcher, y solo si el servidor usa el `invokeai.yaml` propio de esa raíz sin una base de datos definida solo en su entorno; para cualquier otra, usa estos comandos con las mismas opciones.
 - **Docker.** Ejecuta los comandos dentro del contenedor, por ejemplo `docker exec -it <container> invoke-usermod --root <root>`, donde `<container>` es el nombre que muestra `docker ps` y `<root>` la raíz que imprime el servidor. Con el archivo Compose proporcionado, `docker compose exec invokeai-cuda invoke-usermod` hace lo mismo (el servicio es `invokeai-cuda`, `invokeai-cpu` o `invokeai-rocm`).
 - `invoke-usermod --password-stdin` lee la nueva contraseña de la entrada estándar, una línea, como UTF-8. Requiere `--email`, excluye `--password` y mantiene la contraseña fuera de la lista de procesos y del historial del shell. Si la escribes en un terminal, no se muestra. Windows PowerShell 5.1 envía ASCII a los programas mientras `$OutputEncoding` no esté configurado como UTF-8, así que allí usa `invoke-usermod` interactivo.
@@ -193,7 +193,9 @@ options:
   --expect-database-id EXPECT_DATABASE_ID
                         Act only on the database with this id, as `invoke-userlist --installation --json`
                         printed it as database_id; if the configuration now selects another, stop with exit
-                        status 3 before opening any database.
+                        status 3 before opening any database. A SQLite database file that is a link, and a URL
+                        with read_default_file or read_default_group, are refused: the id cannot cover where
+                        they lead.
   --email EMAIL, -e EMAIL
                         User email address
   --password PASSWORD, -p PASSWORD
@@ -224,7 +226,9 @@ options:
   --expect-database-id EXPECT_DATABASE_ID
                         Act only on the database with this id, as `invoke-userlist --installation --json`
                         printed it as database_id; if the configuration now selects another, stop with exit
-                        status 3 before opening any database.
+                        status 3 before opening any database. A SQLite database file that is a link, and a URL
+                        with read_default_file or read_default_group, are refused: the id cannot cover where
+                        they lead.
   --email EMAIL, -e EMAIL
                         User email address
   --name NAME, -n NAME  New display name
@@ -262,7 +266,9 @@ options:
   --expect-database-id EXPECT_DATABASE_ID
                         Act only on the database with this id, as `invoke-userlist --installation --json`
                         printed it as database_id; if the configuration now selects another, stop with exit
-                        status 3 before opening any database.
+                        status 3 before opening any database. A SQLite database file that is a link, and a URL
+                        with read_default_file or read_default_group, are refused: the id cannot cover where
+                        they lead.
   --email EMAIL, -e EMAIL
                         User email address
   --force, -f           Delete without confirmation prompt
@@ -287,7 +293,9 @@ options:
   --expect-database-id EXPECT_DATABASE_ID
                         Act only on the database with this id, as `invoke-userlist --installation --json`
                         printed it as database_id; if the configuration now selects another, stop with exit
-                        status 3 before opening any database.
+                        status 3 before opening any database. A SQLite database file that is a link, and a URL
+                        with read_default_file or read_default_group, are refused: the id cannot cover where
+                        they lead.
   --json                Output users in JSON format instead of table
   --installation        Show the installation the user commands act on (root, config file, database) instead
                         of the users; never opens the database
@@ -296,7 +304,6 @@ Examples:
   invoke-userlist
   invoke-userlist --json
   invoke-userlist --installation --json
-        
 ```
 
 </details>

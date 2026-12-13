@@ -30,7 +30,9 @@ _config_help = (
 
 _expect_database_id_help = (
     "Act only on the database with this id, as `invoke-userlist --installation --json` printed it as database_id; if "
-    "the configuration now selects another, stop with exit status 3 before opening any database."
+    "the configuration now selects another, stop with exit status 3 before opening any database. A SQLite database "
+    "file that is a link, and a URL with read_default_file or read_default_group, are refused: the id cannot cover "
+    "where they lead."
 )
 # The exit status for `--expect-database-id` not matching, which a caller can tell from a generic failure.
 _DATABASE_CHANGED = 3
@@ -93,6 +95,27 @@ def _database_id(config: Any) -> str:
         _fail(str(e))
 
 
+_CANNOT_BIND = (
+    "{what} cannot be bound to the listed database: manage the accounts with invoke-userlist and invoke-usermod in a "
+    "terminal, without --expect-database-id."
+)
+
+
+def _bind_to_expected_database(config: Any) -> None:
+    """Stop unless `config` names the database `--expect-database-id` listed, and pin a SQLite database to the file
+    that was checked. `db_path` resolves directory links on every access, so the path is resolved once, pinned into
+    `db_dir`, and only then identified: the path that is checked is the path that is opened. What the id cannot cover
+    is refused (`unbindable_reason`)."""
+    from invokeai.app.services.shared.database.startup import unbindable_reason
+
+    if not config.db_url and not config.use_memory_db:
+        config.db_dir = config.db_path.parent
+    if _database_id(config) != _expected_database_id:
+        _fail("The database changed since the accounts were listed: load them again.", status=_DATABASE_CHANGED)
+    if reason := unbindable_reason(config):
+        _fail(_CANNOT_BIND.format(what=reason))
+
+
 def _cli_config() -> Any:
     """The install's config, from the environment and its `invokeai.yaml` as the app reads them: where its database
     is (`db_dir`, `db_url`), and its other paths. Loaded once per run, and checked against `--expect-database-id`
@@ -111,8 +134,8 @@ def _cli_config() -> Any:
         config = load_config_from_root(root, _config_file)
     except Exception as e:
         _fail(_config_failure(e, _config_file or root / INIT_FILE))
-    if _expected_database_id is not None and _database_id(config) != _expected_database_id:
-        _fail("The database changed since the accounts were listed: load them again.", status=_DATABASE_CHANGED)
+    if _expected_database_id is not None:
+        _bind_to_expected_database(config)
     _loaded_config = config
     return config
 
@@ -641,7 +664,7 @@ Examples:
   invoke-userlist
   invoke-userlist --json
   invoke-userlist --installation --json
-        """,
+""",
     )
     _add_install_args(parser)
     parser.add_argument(
@@ -894,7 +917,9 @@ def usermod() -> None:
     password_group.add_argument(
         "--password",
         "-p",
-        help="New password (visible in the process list and shell history; prefer --password-stdin or interactive mode)",
+        help=(
+            "New password (visible in the process list and shell history; prefer --password-stdin or interactive mode)"
+        ),
     )
     password_group.add_argument(
         "--password-stdin",

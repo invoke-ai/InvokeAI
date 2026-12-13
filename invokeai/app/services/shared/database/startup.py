@@ -10,7 +10,12 @@ from sqlalchemy import inspect
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.image_files.image_files_base import ImageFileStorageBase
-from invokeai.app.services.shared.database.database import Database, parse_database_url, redacted_url
+from invokeai.app.services.shared.database.database import (
+    Database,
+    is_credential_option,
+    parse_database_url,
+    redacted_url,
+)
 from invokeai.app.services.shared.sqlite_migrator.migration_loader import MigrationBuildContext, build_migrations
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_impl import Migrator, NoImageFiles
 
@@ -42,12 +47,21 @@ def database_environment_variable(config: InvokeAIAppConfig) -> Optional[str]:
     return variable if any(name.upper() == variable and value for name, value in os.environ.items()) else None
 
 
+# URL option names that name the user are left out of a database identity, as are credential options.
+_USER_OPTIONS = ("user", "username")
+# URL options that make the MySQL driver read connection settings from a file the id cannot cover.
+_OPTION_FILE_OPTIONS = ("read_default_file", "read_default_group")
+
+
 def database_identity(config: InvokeAIAppConfig) -> str:
     """A stable id of where the config's database is, so a tool that listed its accounts can refuse to act when the
-    config now points elsewhere: the SQLite file's resolved path, or the backend, host, port, unix socket and database
-    name of an external database. Not its user, password or other URL options, which can hold secrets, and not what
-    is at that place: a database replaced there keeps its id. Another spelling of the same location may only cause
-    a refusal. Raises `ValueError`, without repeating the URL, for a URL that cannot be read."""
+    config now points elsewhere: the SQLite file's path as the server opens it (directory links resolved, a link at the
+    file itself not followed), or the backend, host, port, database name and URL options of an external database, all
+    but its user (`user`, `username`) and its credential options (names containing `pass`), which can hold secrets.
+    The driver merges every option into the connection, and any of them may route it, so an unknown option is part
+    of the id. The id does not say what is at that place: a database replaced there keeps its id.
+    Another spelling of the same location may only cause a refusal. Raises `ValueError`, without repeating the URL,
+    for a URL that cannot be read. `unbindable_reason` names what the id cannot cover."""
     if config.db_url:
         url = parse_database_url(config.db_url)
         database = url.database or ""
@@ -56,13 +70,31 @@ def database_identity(config: InvokeAIAppConfig) -> str:
                 "The database URL cannot be read. Percent-encode the characters @ : / % # in its user name and "
                 "password, e.g. @ as %40."
             )
-        socket = url.query.get("unix_socket", "")
-        identity = f"url:{url.get_backend_name()}|{(url.host or '').lower()}|{url.port}|{socket}|{database}"
+        options = sorted(
+            (key, value if isinstance(value, str) else tuple(value))
+            for key, value in url.query.items()
+            if key.lower() not in _USER_OPTIONS and not is_credential_option(key)
+        )
+        identity = f"url:{url.get_backend_name()}|{(url.host or '').lower()}|{url.port}|{database}|{options!r}"
     elif config.use_memory_db:
         identity = "memory"
     else:
         identity = "sqlite:" + str(config.db_path)
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def unbindable_reason(config: InvokeAIAppConfig) -> Optional[str]:
+    """Why `database_identity` cannot vouch for the database this config opens, or None. A database file that is a
+    link: the id is the link's own path, so it cannot tell that the link now points at another database, and following
+    the link instead would split the journal files from the server's. A URL with an option file: the driver reads the
+    host, port, database or user from it, and the id does not cover those. Safe to show: no URL values."""
+    if config.db_url:
+        used = sorted(key for key in parse_database_url(config.db_url).query if key in _OPTION_FILE_OPTIONS)
+        if used:
+            return f"A database URL that uses an option file ({', '.join(used)})"
+    elif not config.use_memory_db and os.path.islink(config.db_path):
+        return "A database file that is a link"
+    return None
 
 
 def init_database(config: InvokeAIAppConfig, logger: Logger, image_files: ImageFileStorageBase) -> Database:
