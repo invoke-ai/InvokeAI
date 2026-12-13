@@ -13,6 +13,9 @@ description: >-
   one of nine packaged voices, Base clones from a reference WAV, and VoiceDesign
   invents a voice from a written description. The `backend` input chooses CPU or
   GPU (Vulkan).
+
+  Linux (x64) only for now: the pack downloads Linux builds of `audiocpp_cli`,
+  so it doesn't run on Windows or macOS yet.
 categories: [video-3d]
 nodes:
   - name: Qwen3 TTS
