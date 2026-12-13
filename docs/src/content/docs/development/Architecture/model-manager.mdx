@@ -1038,6 +1038,21 @@ On integrated CUDA devices such as DGX Spark and RTX Spark, the CPU and GPU shar
 - **Paced locks.** For long partial loads, the loader targets 1 GiB per call and releases the global model load lock between calls to let queued model construction proceed. On each `ModelCache.continue_lock()`, the manager checks the budget again, so an intervening load can reduce final residency.
 - **Cold-load eviction on integrated CUDA.** With expandable segments or `cudaMallocAsync`, the allocator's unused bytes can overstate what it can return. Before refusing a load or evicting entries, `MemoryManager.make_room` can try a bounded allocator release and measure host headroom again. If a busy device defers `empty_cache()`, eviction continues until the cache has enough capacity and pending releases from the current release epoch cover any remaining host shortfall. Only measured host headroom counts toward admitting the load.
 
+#### Why Windows charges commit for the whole checkpoint
+
+[Safetensors 0.8.0](https://github.com/huggingface/safetensors/blob/v0.8.0/bindings/python/src/lib.rs#L642-L677) maps the entire checkpoint to validate its header before it chooses how to read the tensors. Even with `backend="pread"`, this initial mapping uses [`map_copy_read_only`](https://docs.rs/crate/memmap2/latest/source/src/windows.rs), which requests `FILE_MAP_COPY` on Windows. [Windows charges commit for the whole view](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile#parameters) because every page could need a private copy. Commit guarantees backing capacity. The process working set measures how much memory is currently resident in RAM.
+
+With `mmap`, [safetensors asks PyTorch for file-backed storage](https://github.com/huggingface/safetensors/blob/v0.8.0/bindings/python/src/lib.rs#L715-L755) while the header mapping is still live. [PyTorch creates a second copy-on-write view](https://github.com/pytorch/pytorch/blob/v2.14.0/aten/src/ATen/MapAllocator.cpp#L199-L207), so peak commit can reach twice the file size. A single cached tensor can keep that second view alive. With `pread`, the header mapping closes before the reader copies the selected tensors into their own storage.
+
+On Windows RTX Spark N1X, reading the same 8 MiB of vision weights from a synthetic 256 MiB checkpoint gave these increases over the process baseline.
+
+| Reader | Peak private commit | Private commit while holding the tensors |
+| --- | ---: | ---: |
+| `mmap` | 513.01 MiB | 256.51 MiB |
+| `pread` | 256.50 MiB | 8.04 MiB |
+
+An upstream safetensors change could avoid the initial mapping on the `pread` path by reading the header length and header directly, validating tensor offsets against the file size, then reading only the requested ranges. Recheck the peak on Windows before changing admission estimates.
+
 ### Memory decisions during inference
 
 The family chooses when to tile, recompute or release a model. `invokeai/backend/model_manager/memory_capacity.py` supplies the measurements. Qwen prefix caching, VAE tiling and FLUX reference encoding use live headroom after pending page locks on integrated CUDA. Attention slicing uses raw free memory. Text LLM and LLaVA place inputs on the loaded handle's `compute_device` so they follow the service's device selection and the model's CPU override.
