@@ -22,6 +22,7 @@ from invokeai.backend.architectures.facets.latent_space import (
     SD3_16,
     SD15_4,
     SDXL_4,
+    SENSENOVA_RGB,
     WAN21_16,
     WAN22_48,
     LatentSpace,
@@ -72,6 +73,7 @@ DECLARED_LATENT_SPACES: dict[BaseModelType, tuple[LatentSpace, ...]] = {
     # No old branch to corroborate: MOSS-Image arrived after the dispatch was gone. Its VAE's encoder and
     # BatchNorm are FLUX.2's, and it denoises in FLUX.2's normalized latent.
     BaseModelType.MossImage: (FLUX2_32,),
+    BaseModelType.SenseNova: (SENSENOVA_RGB,),
     BaseModelType.QwenImage: (WAN21_16,),
     BaseModelType.QwenImage21: (QWEN_IMAGE21_64,),
     BaseModelType.StableDiffusion1: (SD15_4,),
@@ -105,6 +107,8 @@ DECLARED_LATENT_SPACES: dict[BaseModelType, tuple[LatentSpace, ...]] = {
 PINNED_PREVIEW_PIXELS: list[tuple[LatentSpace, float, tuple[int, int, int], tuple[int, int, int]]] = [
     # colsums (0.0192, 0.6051, -0.3178), no bias
     (SD15_4, 1.0, (129, 204, 86), (127, 127, 127)),
+    # Identity RGB projection, without spatial compression.
+    (SENSENOVA_RGB, 0.5, (191, 191, 191), (127, 127, 127)),
     # colsums (-0.2517, 0.7505, 0.0722), no bias, and then the 3x3 kernel. A 1x1 latent pads to
     # 3x3 with zeros, so only the kernel's centre weight survives: the projection is scaled by
     # 0.4711 before the mapping. Without the kernel these bytes would be (95, 223, 136).
@@ -305,3 +309,15 @@ class TestWhatArchitecturesDeclare:
                     spaces.append(space)
         matrices = [tuple(tuple(row) for row in s.rgb_factors) for s in spaces]
         assert len(set(matrices)) == len(matrices)
+
+
+def test_sensenova_preview_preserves_rgb_channels_and_dimensions() -> None:
+    sample = torch.tensor([[[[1.0, -1.0]], [[0.0, 1.0]], [[-1.0, 0.0]]]])
+
+    image = SENSENOVA_RGB.preview(sample)
+
+    assert SENSENOVA_RGB.channels == 3
+    assert SENSENOVA_RGB.spatial_compression == 1
+    assert image.size == (2, 1)
+    assert image.getpixel((0, 0)) == (255, 127, 0)
+    assert image.getpixel((1, 0)) == (0, 255, 127)

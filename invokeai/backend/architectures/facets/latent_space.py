@@ -602,6 +602,18 @@ WAN22_48 = LatentSpace(
 """Wan 2.2 TI2V-5B's Wan2.2-VAE. Reached through `alternates`, never registered on its own."""
 
 
+SENSENOVA_RGB = LatentSpace(
+    channels=3,
+    spatial_compression=1,
+    rgb_factors=[
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ],
+)
+"""SenseNova denoises directly in normalized RGB pixel space."""
+
+
 @dataclass(frozen=True)
 class LatentSpaceFacet(Facet):
     """The latent space or spaces an architecture denoises in."""

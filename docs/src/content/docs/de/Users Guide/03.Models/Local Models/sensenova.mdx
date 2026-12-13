@@ -1,0 +1,56 @@
+---
+title: SenseNova
+description: Bilder mit dem nativen Modell SenseNova-U1.6-8B-MoT generieren.
+lastUpdated: 2026-12-12
+---
+
+SenseNova-U1.6-8B-MoT ist ein natives multimodales Modell auf Basis
+der NEO-unify-Architektur. Es generiert Bilder direkt in RGB, ohne
+einen separaten VAE oder Textencoder.
+
+InvokeAI unterstützt die Text-zu-Bild-Generierung mit dem ursprünglichen
+BF16-Modell.
+
+## Installation
+
+Installiere **SenseNova-U1.6-8B-MoT (BF16)** über Starter Models im
+Model Manager oder installiere das ursprüngliche Modell-Repository:
+
+[SenseNova-U1.6-8B-MoT](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT)
+
+Das Modell ist eigenständig. Bei der Installation eines lokalen
+Ordners müssen Konfiguration, Tokenizer, Gewichtsindex und alle acht
+Safetensors-Teildateien zusammenbleiben.
+
+InvokeAI klassifiziert den Ordner als Diffusers-Format, obwohl er
+das ursprüngliche NEO-unify-Layout statt einer Diffusers-Pipeline verwendet.
+
+## Generierungseinstellungen
+
+Wähle das Modell in Generate aus und gib einen positiven Prompt ein.
+
+| Einstellung | Standardwert |
+|---|---|
+| Breite × Höhe | 1024 × 1024 |
+| Schritte | 50 |
+| CFG | 4.0 |
+| Shift | 3.0 |
+
+Shift passt den Zeitplan der Flow-Matching-Zeitschritte an.
+Die Bildabmessungen müssen Vielfache von 32 sein.
+
+Das Modell unterstützt partielles Laden, benötigt jedoch viel
+Arbeitsspeicher. Die Generierung wurde mit NVIDIA CUDA getestet.
+
+## Einschränkungen
+
+Nur das ursprüngliche, auf mehrere Dateien verteilte BF16-Modell
+wird unterstützt. Einzeldatei-Konvertierungen, quantisierte Modelle
+und FP8 Storage werden nicht unterstützt.
+
+Negative Prompts, Bild-zu-Bild-Generierung, Bildbearbeitung,
+Inpainting, Referenzbilder, LoRAs und ControlNets werden nicht unterstützt.
+
+## Lizenz
+
+Apache 2.0. Details stehen im Modell-Repository.

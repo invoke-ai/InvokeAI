@@ -891,7 +891,7 @@ describe('family graph facts', () => {
     const { height, width } = graph.nodes.noise ?? denoise;
     expect(denoiseSize).toEqual({ height, width });
 
-    expect(latents === null).toBe(['ernie-image', 'ideogram-4'].includes(base));
+    expect(latents === null).toBe(['ernie-image', 'ideogram-4', 'sensenova'].includes(base));
     if (latents) {
       expect(named(latents.vae)).toEqual(sourceOf(decode.id, 'vae') ?? { field: 'vae', nodeId: 'model_loader' });
       expect(named(latents.unet)).toEqual(sourceOf(denoise.id, 'unet'));
@@ -1426,6 +1426,41 @@ describe('ERNIE-Image loader components', () => {
   });
 });
 
+describe('SenseNova graphs', () => {
+  it('records the timestep shift without unsupported sampling parameters', () => {
+    const model: MainModelConfig = {
+      base: 'sensenova',
+      format: 'diffusers',
+      key: 'sensenova',
+      name: 'SenseNova',
+      type: 'main',
+    };
+    const graph = compile(model, { clipSkip: 2 });
+    const metadata = getNodeByType(graph, 'core_metadata');
+    const record = JSON.parse(JSON.stringify(metadata));
+
+    expect(record).toMatchObject({
+      generation_mode: 'sensenova_txt2img',
+      sensenova_timestep_shift: 3,
+    });
+
+    const tunedGraph = compile(model, { sensenovaTimestepShift: 4.5 });
+
+    expect(getNodeByType(tunedGraph, 'sensenova_denoise')).toMatchObject({
+      timestep_shift: 4.5,
+    });
+    expect(getNodeByType(tunedGraph, 'core_metadata')).toMatchObject({
+      sensenova_timestep_shift: 4.5,
+    });
+    expect(record).not.toHaveProperty('clip_skip');
+    expect(record).not.toHaveProperty('rand_device');
+    expect(record).not.toHaveProperty('scheduler');
+    expect(record).not.toHaveProperty('cfg_rescale_multiplier');
+    expect(record).not.toHaveProperty('seamless_x');
+    expect(record).not.toHaveProperty('seamless_y');
+  });
+});
+
 describe('MOSS-Image graphs', () => {
   const mossDiffusers: MainModelConfig = {
     base: 'moss-image',
@@ -1793,8 +1828,9 @@ describe('output filters', () => {
       node_id: 'canvas_unfiltered_output',
     });
     expect(getEdge(graph, 'canvas_output', 'image')?.source).toEqual({ field: 'image', node_id: 'canvas_img_nsfw' });
-    const metadataSource =
-      base === 'qwen-image-2-1' ? 'denoise_latents' : (getNodeByType(graph, 'core_metadata')?.id ?? '');
+    const metadataSource = ['qwen-image-2-1', 'sensenova'].includes(base)
+      ? 'denoise_latents'
+      : (getNodeByType(graph, 'core_metadata')?.id ?? '');
     expect(getEdge(graph, 'canvas_output', 'metadata')?.source).toEqual({ field: 'metadata', node_id: metadataSource });
     expect(getEdge(graph, 'canvas_unfiltered_output', 'metadata')).toBeUndefined();
   });

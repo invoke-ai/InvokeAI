@@ -152,6 +152,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     QwenImageConditioningInfo,
     SD3ConditioningInfo,
     SDXLConditioningInfo,
+    SenseNovaConditioningInfo,
     WanConditioningInfo,
     ZImageConditioningInfo,
 )
@@ -252,6 +253,7 @@ __all__ = [
     "LTX2ConditioningInfo",
     "MiniMaxH3ConditioningInfo",
     "MossImageConditioningInfo",
+    "SenseNovaConditioningInfo",
     "QwenImage21ConditioningInfo",
     "QwenImageConditioningInfo",
     "SD3ConditioningInfo",

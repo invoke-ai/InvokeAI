@@ -96,6 +96,7 @@ void i18n.use(initReactI18next).init({
             seedVarianceRandomize: 'Randomized channels',
             seedVarianceStrength: 'Variance strength',
             timestepShift: 'Shift',
+            sensenovaTimestepShiftHelp: 'Adjusts the SenseNova flow-matching timestep schedule.',
             qwenImageShiftHelp: 'Auto derives the schedule shift from the image size; Lightning LoRAs expect 3.',
             timestepShiftHelp: 'Auto derives the schedule shift from the image size.',
             recentSeeds: 'Recent seeds',
@@ -134,6 +135,14 @@ const ideogram4Model: MainModelConfig = {
   format: 'diffusers',
   key: 'ideogram-4',
   name: 'Ideogram 4',
+  type: 'main',
+};
+
+const senseNovaModel: MainModelConfig = {
+  base: 'sensenova',
+  format: 'diffusers',
+  key: 'sensenova',
+  name: 'SenseNova',
   type: 'main',
 };
 
@@ -357,9 +366,28 @@ describe('GenerateRenderSection model-family tuning', () => {
       (element) => element.textContent === label
     ) ?? null;
 
+  it('offers a fixed SenseNova shift with keyboard editing and reset', async () => {
+    const onCommit = await render(senseNovaModel, {}, true);
+    const slider = slidersNamed('Shift')[0] as HTMLElement;
+
+    expect(slidersNamed('Shift')).toHaveLength(1);
+    expect(switchNamed('Shift')).toBeNull();
+    expect(slider.getAttribute('aria-valuenow')).toBe('3');
+
+    await settle(() => slider.focus());
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaTimestepShift: 3.1 });
+
+    await act(() => userEvent.keyboard('{Delete}'));
+
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaTimestepShift: 3 });
+  });
+
   it('offers DyPE only for FLUX.1, revealing scale and exponent under the manual preset', async () => {
     await render(sd1Model);
     expect(selectTrigger('DyPE')).toBeNull();
+    expect(slidersNamed('Shift')).toHaveLength(0);
 
     await settle(() => root?.unmount());
     await render(fluxDevModel, { fluxDypePreset: 'auto' });

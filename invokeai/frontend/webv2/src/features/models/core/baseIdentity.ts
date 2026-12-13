@@ -25,6 +25,7 @@ export type ModelBaseColorPalette =
   | 'pink'
   | 'purple'
   | 'red'
+  | 'rose'
   | 'sage'
   | 'silver'
   | 'steel'
@@ -136,6 +137,11 @@ export const MODEL_BASES = {
     base: 'moss-image',
     label: 'MOSS-Image',
     colorPalette: 'lime',
+  },
+  sensenova: {
+    base: 'sensenova',
+    label: 'SenseNova',
+    colorPalette: 'rose',
   },
   wan: {
     base: 'wan',

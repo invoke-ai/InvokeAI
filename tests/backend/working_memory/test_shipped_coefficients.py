@@ -71,6 +71,8 @@ from invokeai.backend.working_memory.platform import (
 from invokeai.backend.working_memory.spec import ESTIMATOR_MODULES, EstimatorSpec, import_estimator_modules
 
 OUT_OF_FIT = {
+    # SenseNova long-prompt and math-attention validation.
+    ((), "NVIDIA GeForce RTX 5090 Laptop GPU", "demand_peak"): 2,
     ((("allocator", "native"), ("conv_backend", "cudnn")), "RTX 4090", "reserved_peak"): 6,
     ((("allocator", "native"), ("conv_backend", "cudnn")), "RTX 4090", "demand_peak"): 4,
     (

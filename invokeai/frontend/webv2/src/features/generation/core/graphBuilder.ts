@@ -337,7 +337,7 @@ export const addMetadata = (
     ...getRecordedComponents(graph),
     ...getRecordedVaePrecision(graph),
     ...(loadedLoras.length ? { loras: loadedLoras } : {}),
-    ...(model.base === 'sdxl' ? {} : { clip_skip: settings.clipSkip }),
+    ...(model.base === 'sdxl' || model.base === 'sensenova' ? {} : { clip_skip: settings.clipSkip }),
   });
 
   addEdge(graph, graph.nodes.seed, 'value', metadata, 'seed');

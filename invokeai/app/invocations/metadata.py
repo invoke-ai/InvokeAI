@@ -385,6 +385,7 @@ GENERATION_MODES = Literal[
     "flux3_inpaint",
     "flux3_outpaint",
     "moss_image_txt2img",
+    "sensenova_txt2img",
     "moss_image_img2img",
     "moss_image_inpaint",
     "moss_image_outpaint",

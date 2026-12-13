@@ -358,6 +358,7 @@ from invokeai.backend.model_manager.starter_models.sdxl import (
     union_cnet_sdxl,
 )
 from invokeai.backend.model_manager.starter_models.sdxl_refiner import sdxl_refiner
+from invokeai.backend.model_manager.starter_models.sensenova import sensenova_u16_8b_mot
 from invokeai.backend.model_manager.starter_models.types import (
     StarterModel,
     StarterModelBundle,
@@ -628,6 +629,7 @@ STARTER_MODELS: list[StarterModel] = [
     qwen3_vl_encoder_8b_gguf_q8_0,
     qwen3_vl_vision_tower_4b,
     qwen3_vl_vision_tower_8b,
+    sensenova_u16_8b_mot,
     moss_image_base,
     moss_image_sft,
     moss_image_base_single_file,

@@ -608,6 +608,7 @@ version = { attr = "invokeai.version.__version__" }
 ]
 
 [tool.setuptools.package-data]
+"invokeai.backend.sensenova" = ["LICENSE.txt", "NOTICE.md"]
 "invokeai.app.assets" = ["**/*.png"]
 "invokeai.backend.qwen3" = ["tokenizer/*.json", "tokenizer/*.json.gz"]
 "invokeai.backend.qwen3_vl" = ["tokenizer/*.json", "tokenizer/*.json.gz", "config/*.json"]
@@ -676,6 +677,7 @@ output = "coverage/index.xml"
 [tool.ruff]
 line-length = 120
 exclude = [
+  "invokeai/backend/sensenova/_vendor/", # Vendored NEO-unify code; see sensenova/NOTICE.md
   ".git",
   "__pycache__",
   "build",

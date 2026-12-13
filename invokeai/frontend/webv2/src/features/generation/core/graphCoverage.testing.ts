@@ -45,6 +45,7 @@ const DEFAULT_SHAPES: readonly ModelShape[] = [
 ];
 
 const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape[]>> = {
+  sensenova: [{ label: 'diffusers', overrides: { format: 'diffusers' } }],
   anima: [
     { label: 'qwen3', overrides: { format: 'checkpoint', variant: 'anima_qwen3' } },
     { label: 'qwen3-gguf', overrides: { format: 'gguf_quantized', variant: 'anima_qwen3' } },
@@ -369,6 +370,7 @@ const withRecallTuning = (
     pidSteps: 6,
     qwenImageEncoderQuantization: 'nf4',
     qwenImageShift: 2,
+    sensenovaTimestepShift: 4.5,
     scheduler: getSchedulerOptions(model)[1]!.value,
     seamlessXAxis: policy.seamlessVisible,
     seamlessYAxis: policy.seamlessVisible,

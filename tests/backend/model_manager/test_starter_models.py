@@ -279,3 +279,15 @@ def test_every_flux3_transformer_only_starter_pulls_the_vae_and_the_encoder() ->
         dependencies = model.dependencies or []
         assert {dep.type for dep in dependencies} == {ModelType.VAE, ModelType.Qwen3VLEncoder}, model.name
         assert all(dep.source in starter_sources for dep in dependencies), model.name
+
+
+def test_sensenova_starter_is_self_contained() -> None:
+    models = [m for m in STARTER_MODELS if m.base is BaseModelType.SenseNova]
+
+    assert len(models) == 1
+
+    model = models[0]
+    assert model.source == "sensenova/SenseNova-U1.6-8B-MoT"
+    assert model.type is ModelType.Main
+    assert model.format is ModelFormat.Diffusers
+    assert not model.dependencies

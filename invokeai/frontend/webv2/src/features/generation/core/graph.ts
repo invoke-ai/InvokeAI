@@ -2447,6 +2447,66 @@ export const buildExternalGraph = (
   return graph;
 };
 
+const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const graph: BackendGraphContract = {
+    edges: [],
+    id: createId('sensenova_graph'),
+    nodes: {},
+  };
+  const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const size = getDenoiseSize(settings, model);
+
+  const modelLoader = addNode(graph, {
+    id: 'model_loader',
+    model,
+    type: 'sensenova_model_loader',
+  });
+  const posCond = addNode(graph, {
+    id: 'pos_cond',
+    type: 'sensenova_prompt',
+  });
+  const denoise = addNode(graph, {
+    cfg_scale: settings.cfgScale,
+    height: size.height,
+    id: 'denoise_latents',
+    steps: settings.steps,
+    timestep_shift: settings.sensenovaTimestepShift,
+    type: 'sensenova_denoise',
+    width: size.width,
+  });
+  const output = addImageOutputNode(graph, 'sensenova_rgb_to_image', outputIsIntermediate);
+
+  addEdge(graph, modelLoader, 'model', posCond, 'model');
+  addEdge(graph, modelLoader, 'model', denoise, 'model');
+  addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
+  addEdge(graph, posCond, 'conditioning', denoise, 'conditioning');
+  addEdge(graph, seed, 'value', denoise, 'seed');
+  addEdge(graph, denoise, 'latents', output, 'latents');
+
+  // The denoise node records the effective generation parameters.
+  addMetadata(graph, denoise, settings, model, 'sensenova_txt2img', projectSettings, {
+    cfg_rescale_multiplier: undefined,
+    rand_device: undefined,
+    scheduler: undefined,
+    seamless_x: undefined,
+    seamless_y: undefined,
+    sensenova_timestep_shift: denoise.timestep_shift,
+  });
+
+  graph.edges = graph.edges.filter((edge) => edge.source.node_id !== 'negative_prompt');
+
+  addEdge(graph, denoise, 'metadata', output, 'metadata');
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: size,
+    graph,
+    latents: null,
+    layoutPrompt: null,
+  };
+};
+
 export const GRAPH_BUILDERS = {
   'sd-1': buildSDGraph,
   'sd-2': buildSDGraph,
@@ -2464,6 +2524,7 @@ export const GRAPH_BUILDERS = {
   flux3: buildFlux3Graph,
   anima: buildAnimaGraph,
   'moss-image': buildMossImageGraph,
+  sensenova: buildSenseNovaGraph,
   wan: buildWanGraph,
 } satisfies Record<SupportedGenerateBase, GenerateGraphBuilder>;
 

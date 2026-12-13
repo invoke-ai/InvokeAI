@@ -44,6 +44,7 @@ GUIDANCE_FIELD: dict[BaseModelType, tuple[str, str]] = {
     BaseModelType.Wan: ("wan_denoise", "guidance_scale"),
     BaseModelType.LTX2: ("ltx2_denoise", "cfg_scale"),
     BaseModelType.MossImage: ("moss_image_denoise", "cfg_scale"),
+    BaseModelType.SenseNova: ("sensenova_denoise", "cfg_scale"),
     BaseModelType.ZImage: ("z_image_denoise", "guidance_scale"),
 }
 """Where the one guidance slider's value ends up, per architecture.

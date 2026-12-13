@@ -1,0 +1,223 @@
+"""Working-memory reservations for native SenseNova inference."""
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, cast
+
+import torch
+
+from invokeai.backend.util.attention import (
+    SDPA_MATH_BYTES_PER_SCORE_ELEMENT,
+    sdpa_score_matrix_bytes,
+)
+from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
+from invokeai.backend.working_memory.fit import Line
+from invokeai.backend.working_memory.platform import platform_for
+from invokeai.backend.working_memory.spec import EstimatorSpec, register
+
+if TYPE_CHECKING:
+    from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
+
+
+def estimate_working_memory_bytes(
+    model: "NEOChatModel",
+    *,
+    width: int,
+    height: int,
+    positive_tokens: int,
+    unconditional_tokens: int,
+) -> int:
+    """Reserve KV caches and conservative inference activation headroom.
+
+    Used for configurations outside the measured inference regime.
+    Model weight residency is managed separately by InvokeAI's model cache.
+    """
+    patch = model.patch_size * int(1 / model.downsample_ratio)
+    image_tokens = (width // patch) * (height // patch)
+
+    config = model.config.llm_config
+    branches = 2 if unconditional_tokens else 1
+    prefix_tokens = positive_tokens + unconditional_tokens
+
+    # K and V, across all layers, stored in BF16.
+    bytes_per_cached_token = 2 * config.num_hidden_layers * config.num_key_value_heads * config.head_dim * 2
+
+    # Original prefix caches plus the preallocated prefix/image buffers.
+    kv_bytes = bytes_per_cached_token * (2 * prefix_tokens + branches * image_tokens)
+
+    attended_tokens = image_tokens + max(positive_tokens, unconditional_tokens)
+
+    # Conservative allowance for per-forward activations.
+    activation_bytes = attended_tokens * 512 * 1024
+
+    # Allow for materialized attention scores if SDPA falls back to math.
+    attention_bytes = config.num_attention_heads * attended_tokens * attended_tokens * SDPA_MATH_BYTES_PER_SCORE_ELEMENT
+
+    return max(
+        4 * 2**30,
+        2**30 + kv_bytes + activation_bytes + attention_bytes,
+    )
+
+
+def _tokens(features: Mapping[str, FeatureValue]) -> int:
+    return (
+        (cast(int, features["width"]) // 32) * (cast(int, features["height"]) // 32)
+        + max(261, cast(int, features["positive_tokens"]))
+        + cast(int, features["unconditional_tokens"])
+    )
+
+
+def _suffix(features: Mapping[str, FeatureValue]) -> str:
+    return "cfg" if features["unconditional_tokens"] else "single"
+
+
+def _terms(
+    features: Mapping[str, FeatureValue],
+    values: Mapping[str, float],
+) -> tuple[WorkingMemoryTerm, ...]:
+    suffix = _suffix(features)
+
+    return (
+        WorkingMemoryTerm.fitted(
+            "inference",
+            f"k_{suffix}",
+            _tokens(features),
+            values,
+        ),
+        WorkingMemoryTerm.fitted(
+            "base",
+            f"b_{suffix}",
+            1,
+            values,
+        ),
+        WorkingMemoryTerm(
+            "attention_scores",
+            cast(int, features["score_matrix_bytes"]),
+            True,
+        ),
+    )
+
+
+def _line(features: Mapping[str, FeatureValue]) -> Line:
+    suffix = _suffix(features)
+    scores = cast(int, features["score_matrix_bytes"])
+    label = (
+        f"{suffix}-{features['width']}x{features['height']}"
+        f"-pos{features['positive_tokens']}"
+        f"-uncond{features['unconditional_tokens']}"
+    )
+
+    if scores:
+        label += f"-scores{scores}"
+
+    return Line(
+        suffix,
+        _tokens(features),
+        scores == 0,
+        label,
+    )
+
+
+SENSENOVA_DENOISE_SPEC = register(
+    EstimatorSpec(
+        id="denoise.sensenova",
+        version=1,
+        coefficients=frozenset(
+            {
+                "k_single",
+                "b_single",
+                "k_cfg",
+                "b_cfg",
+            }
+        ),
+        platform_keys=(),
+        terms=_terms,
+        line=_line,
+    )
+)
+
+
+def estimate_sensenova_working_memory(
+    model: "NEOChatModel",
+    *,
+    width: int,
+    height: int,
+    positive_tokens: int,
+    unconditional_tokens: int,
+    device: torch.device,
+) -> WorkingMemoryEstimate:
+    """Estimate native BF16 inference, including both retained CFG caches.
+
+    The fitted lines include prefix preparation, KV caches, activations
+    and streamed-weight transients. The score-matrix term conservatively
+    prices an attention backend that materializes its scores.
+    """
+    config = model.config.llm_config
+    image_tokens = (width // 32) * (height // 32)
+    prefix_tokens = max(positive_tokens, unconditional_tokens)
+
+    def score_bytes(tokens: int, masked: bool) -> int:
+        return sdpa_score_matrix_bytes(
+            device=device,
+            dtype=torch.bfloat16,
+            num_heads=config.num_attention_heads,
+            head_dim=config.head_dim,
+            seq_len=tokens,
+            has_attn_mask=masked,
+        )
+
+    # Prefix and image attention execute in separate phases.
+    scores = max(
+        score_bytes(prefix_tokens, True),
+        score_bytes(image_tokens + prefix_tokens, False),
+    )
+
+    features: dict[str, FeatureValue] = {
+        "width": width,
+        "height": height,
+        "positive_tokens": positive_tokens,
+        "unconditional_tokens": unconditional_tokens,
+        "score_matrix_bytes": scores,
+    }
+
+    return SENSENOVA_DENOISE_SPEC.estimate(features, device)
+
+
+def supports_calibrated_working_memory(
+    model: "NEOChatModel",
+    *,
+    width: int,
+    height: int,
+    positive_tokens: int,
+    unconditional_tokens: int,
+    device: torch.device,
+) -> bool:
+    """Whether inference falls within the measured BF16 U1.6 regime."""
+    platform = platform_for(device)
+
+    if platform.conv_backend != "cudnn" or platform.allocator != "native":
+        return False
+
+    config = model.config.llm_config
+
+    if (
+        model.patch_size != 16
+        or model.downsample_ratio != 0.5
+        or model.concat_time_token_num != 0
+        or not model.use_pixel_head
+        or config.hidden_size != 4096
+        or config.intermediate_size != 12288
+        or config.num_hidden_layers != 42
+        or config.num_attention_heads != 32
+        or config.num_key_value_heads != 8
+        or config.head_dim != 128
+    ):
+        return False
+
+    return (
+        512 <= width <= 2048
+        and 512 <= height <= 2048
+        and width % 32 == 0
+        and height % 32 == 0
+        and 0 < positive_tokens <= 571
+        and 0 <= unconditional_tokens <= 9
+    )

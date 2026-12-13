@@ -4925,3 +4925,39 @@ class Main_GGUF_MossImage_Config(Checkpoint_Config_Base, Main_Config_Base, Confi
             raise NotAMatchError("state dict does not look like GGUF quantized")
 
         return cls(**override_fields)
+
+
+class Main_Diffusers_SenseNova_Config(Diffusers_Config_Base, Main_Config_Base, Config_Base):
+    """Native SenseNova NEO-unify BF16 model and tokenizer folder."""
+
+    base: Literal[BaseModelType.SenseNova] = Field(default=BaseModelType.SenseNova)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        from invokeai.backend.sensenova.checkpoint import inspect_sensenova_checkpoint
+
+        raise_if_not_dir(mod)
+        raise_for_override_fields(cls, override_fields)
+
+        declared = get_config_dict_or_raise(mod.path / "config.json")
+
+        if declared.get("model_type") != "neo_chat":
+            raise NotAMatchError("Not a SenseNova NEO-unify model.")
+
+        try:
+            inspect_sensenova_checkpoint(mod.path)
+        except (OSError, ValueError) as exc:
+            raise InvalidMatchError(f"Invalid SenseNova checkpoint: {exc}") from exc
+
+        required_tokenizer_files = (
+            "tokenizer_config.json",
+            "vocab.json",
+            "merges.txt",
+        )
+
+        missing = [name for name in required_tokenizer_files if not (mod.path / name).is_file()]
+
+        if missing:
+            raise InvalidMatchError(f"SenseNova tokenizer is incomplete: {', '.join(missing)}.")
+
+        return cls(**override_fields)

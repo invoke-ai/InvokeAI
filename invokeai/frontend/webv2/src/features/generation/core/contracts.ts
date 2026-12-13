@@ -79,6 +79,7 @@ export type KnownGenerationModelBase =
   | 'krea-2'
   | 'anima'
   | 'moss-image'
+  | 'sensenova'
   | 'wan'
   | 'external'
   | 'any'

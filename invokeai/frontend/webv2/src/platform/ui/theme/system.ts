@@ -111,6 +111,7 @@ const categoricalPalettes = Object.fromEntries(
     lime: '#c5e17a',
     mint: '#7fd8b5',
     periwinkle: '#a5b4fc',
+    rose: '#e879a9',
     sage: '#a3b18a',
     silver: '#d4d4d5',
     steel: '#94aec9',

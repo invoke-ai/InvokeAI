@@ -66,6 +66,7 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("seed", T.INTEGER),
     ("rand_device", T.STRING),
     ("cfg_scale", T.FLOAT),
+    ("sensenova_timestep_shift", T.FLOAT),
     ("cfg_rescale_multiplier", T.FLOAT),
     ("steps", T.INTEGER),
     ("scheduler", T.SCHEDULER),

@@ -122,6 +122,7 @@ import {
   DEFAULT_KREA2_STYLE_STRENGTH,
   DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
   DEFAULT_REFERENCE_IMAGE_LIMIT,
+  DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
   DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
   DEFAULT_ZIMAGE_SEED_VARIANCE_STRENGTH,
   deriveAspectRatioId,
@@ -637,6 +638,7 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     zImageSeedVarianceStrength: DEFAULT_ZIMAGE_SEED_VARIANCE_STRENGTH,
     zImageSeedVarianceRandomizePercent: DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
     qwenImageShift: null,
+    sensenovaTimestepShift: DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
     qwenImageEncoderQuantization: 'none',
     mossImageUncondSkipLayers: [...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS],
     pidMode: 'off',
@@ -1608,6 +1610,8 @@ const getBaseComponentSectionPolicy = (
           missingMessage: 'Generate needs a VAE for non-Diffusers ERNIE-Image models.',
         },
       ]);
+    case 'sensenova':
+      return EMPTY_COMPONENT_POLICY;
     case 'moss-image':
       return createPolicy(model.format !== 'diffusers', [
         {

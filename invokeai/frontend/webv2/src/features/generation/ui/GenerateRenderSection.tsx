@@ -21,6 +21,7 @@ import {
   DEFAULT_FLUX_DYPE_EXPONENT,
   DEFAULT_FLUX_DYPE_SCALE,
   DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
+  DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
   DEFAULT_TIMESTEP_SHIFT,
   FLUX_DYPE_PRESETS,
   getDynamicPromptsConfig,
@@ -121,6 +122,7 @@ const selectRenderSettings = pickGenerateSettings([
   'scheduler',
   'seed',
   'seedMode',
+  'sensenovaTimestepShift',
   'steps',
   'wanGuidanceScaleLowNoise',
   'zImageSeedVarianceEnabled',
@@ -745,6 +747,28 @@ export const GenerateRenderSection = ({
         </>
       ) : null}
       {strengthField}
+      {familyBase === 'sensenova' ? (
+        <GenerateFieldContextMenu
+          fieldLabel={t('widgets.generate.timestepShift')}
+          copyValue={() => String(settings.sensenovaTimestepShift)}
+          isAtDefault={settings.sensenovaTimestepShift === DEFAULT_SENSENOVA_TIMESTEP_SHIFT}
+          resetLabel={t('widgets.generate.resetToDefault')}
+          onReset={() => onCommit({ sensenovaTimestepShift: DEFAULT_SENSENOVA_TIMESTEP_SHIFT })}
+        >
+          <ScrubberField
+            defaultValue={DEFAULT_SENSENOVA_TIMESTEP_SHIFT}
+            helpText={t('widgets.generate.sensenovaTimestepShiftHelp')}
+            inputMax={MAX_TIMESTEP_SHIFT}
+            inputMin={MIN_TIMESTEP_SHIFT}
+            label={t('widgets.generate.timestepShift')}
+            max={TIMESTEP_SHIFT_SLIDER_MAX}
+            min={TIMESTEP_SHIFT_SLIDER_MIN}
+            step={0.1}
+            value={settings.sensenovaTimestepShift}
+            onChange={(sensenovaTimestepShift) => onCommit({ sensenovaTimestepShift })}
+          />
+        </GenerateFieldContextMenu>
+      ) : null}
       {familyBase === 'moss-image' ? (
         <MossImageSkipLayersField settings={settings} onCommitImmediate={onCommitImmediate} />
       ) : null}
