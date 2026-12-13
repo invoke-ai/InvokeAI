@@ -9,6 +9,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
 from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch
+from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
 from invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils import lora_model_from_sdxl_state_dict
 
 # A single UNet attention projection, expressed under both naming conventions. Both map to the same diffusers module.
@@ -295,7 +296,7 @@ def test_linear_halves_stored_as_4d_1x1_run_through_the_sidecar_forward(flat_hal
     layer = lora_model_from_sdxl_state_dict(stability_sd | diffusers_sd, name="test-lora").layers[DIFFUSERS_MODULE]
 
     assert type(layer) is LoRALayer
-    input = torch.randn(3, IN_FEATURES)
+    input = torch.randn(3, IN_FEATURES, generator=torch.Generator().manual_seed(7))
     expected = (
         0.7
         * input
@@ -409,22 +410,139 @@ def test_summed_copies_are_logged_as_a_warning_naming_the_lora(caplog: pytest.Lo
     assert "summed" in records[0].getMessage()
 
 
-def test_identical_duplicate_layer_is_applied_only_once(caplog: pytest.LogCaptureFixture):
-    """A key set that was copied rather than renamed must not be applied twice."""
+def _four_d(state_dict: dict[str, torch.Tensor], *factors: str) -> dict[str, torch.Tensor]:
+    """Store the named LoRA factors (`up` and/or `down`) as 4-D 1x1 kernels."""
+    return {
+        k: v[..., None, None] if any(k.endswith(f"lora_{factor}.weight") for factor in factors) else v
+        for k, v in state_dict.items()
+    }
+
+
+@pytest.mark.parametrize(
+    "storage",
+    ["same-layout", "4d-listed-second", "4d-listed-first", "both-4d", "mixed-per-key"],
+)
+def test_identical_duplicate_layer_is_applied_only_once(storage: str, caplog: pytest.LogCaptureFixture):
+    """A key set that was copied rather than renamed must not be applied twice, however each copy stores its 1x1
+    factors."""
     stability_sd = _lora_keys(STABILITY_MODULE, seed=1, alpha=2.0)
     diffusers_sd = {k.replace(STABILITY_MODULE, DIFFUSERS_MODULE): v for k, v in stability_sd.items()}
+    if storage == "4d-listed-second":
+        state_dict = stability_sd | _four_d(diffusers_sd, "up", "down")
+    elif storage == "4d-listed-first":
+        state_dict = _four_d(stability_sd, "up", "down") | diffusers_sd
+    elif storage == "both-4d":
+        state_dict = _four_d(stability_sd, "up", "down") | _four_d(diffusers_sd, "up", "down")
+    elif storage == "mixed-per-key":
+        # The stability copy has up and down 4-D, the diffusers copy only up, so the diffusers copy is kept, with a
+        # 4-D up and a 2-D down that still need flattening.
+        state_dict = _four_d(stability_sd, "up", "down") | _four_d(diffusers_sd, "up")
+    else:
+        state_dict = stability_sd | diffusers_sd
 
     with caplog.at_level(logging.INFO):
-        layer = lora_model_from_sdxl_state_dict(stability_sd | diffusers_sd, name="my-merged-lora").layers[
-            DIFFUSERS_MODULE
-        ]
+        layer = lora_model_from_sdxl_state_dict(state_dict, name="my-merged-lora").layers[DIFFUSERS_MODULE]
 
-    assert isinstance(layer, LoRALayer)
+    assert type(layer) is LoRALayer and layer.up.shape[1] == RANK
+    expected_weight = _expected_lora_weight(stability_sd, STABILITY_MODULE)
+    # The sidecar's `F.linear` fast path takes 2-D factors only.
+    input = torch.randn(3, IN_FEATURES, generator=torch.Generator().manual_seed(7))
     torch.testing.assert_close(
-        _residual(stability_sd | diffusers_sd)["weight"], _expected_lora_weight(stability_sd, STABILITY_MODULE)
+        linear_lora_forward(input, layer, 0.7), 0.7 * input @ expected_weight.T, rtol=1e-3, atol=1e-3
     )
     records = [r for r in caplog.records if "my-merged-lora" in r.getMessage()]
     assert [r.levelno for r in records] == [logging.INFO]
+
+
+def test_identical_input_axis_dora_copies_keep_the_flat_copy_when_the_4d_copy_is_listed_first(
+    caplog: pytest.LogCaptureFixture,
+):
+    """An input-axis DoRA magnitude stored `(1, in, 1, 1)` cannot be applied to a Linear, `(1, in)` can. The copies
+    hold the same values, so the flat one must be kept even when the 4-D one comes first."""
+    flat_sd = _lora_keys(STABILITY_MODULE, seed=1, alpha=2.0)
+    magnitude = torch.rand(1, IN_FEATURES, generator=torch.Generator().manual_seed(3)) + 0.5
+    flat_sd[f"{STABILITY_MODULE}.dora_scale"] = magnitude
+    four_d_sd = _four_d({k.replace(STABILITY_MODULE, DIFFUSERS_MODULE): v for k, v in flat_sd.items()}, "up", "down")
+    four_d_sd[f"{DIFFUSERS_MODULE}.dora_scale"] = magnitude[..., None, None]
+
+    with caplog.at_level(logging.INFO):
+        layer = lora_model_from_sdxl_state_dict(four_d_sd | flat_sd, name="my-merged-lora").layers[DIFFUSERS_MODULE]
+
+    assert not isinstance(layer, MergedLayerPatch)
+    weight = torch.randn(OUT_FEATURES, IN_FEATURES, generator=torch.Generator().manual_seed(4))
+    expected_layer = any_lora_layer_from_state_dict(
+        {k.removeprefix(f"{STABILITY_MODULE}."): v for k, v in flat_sd.items()}
+    )
+    torch.testing.assert_close(
+        layer.get_parameters({"weight": weight}, 1.0)["weight"],
+        expected_layer.get_parameters({"weight": weight}, 1.0)["weight"],
+    )
+    records = [r for r in caplog.records if "my-merged-lora" in r.getMessage()]
+    assert [r.levelno for r in records] == [logging.INFO]
+
+
+def test_identical_input_axis_dora_copies_stored_4d_on_a_1x1_conv_keep_their_4d_scale():
+    """Only the LoRA factors are normalized: an input-axis magnitude `(1, in, 1, 1)` must stay 4-D to broadcast
+    against a conv weight."""
+    stability_key = "lora_unet_input_blocks_4_0_skip_connection"
+    diffusers_key = "lora_unet_down_blocks_1_resnets_0_conv_shortcut"
+    stability_sd = _locon_keys(stability_key, seed=1, kernel=1)
+    stability_sd[f"{stability_key}.dora_scale"] = (
+        torch.rand(1, 32, 1, 1, generator=torch.Generator().manual_seed(3)) + 0.5
+    )
+    diffusers_sd = {k.replace(stability_key, diffusers_key): v for k, v in stability_sd.items()}
+
+    layer = lora_model_from_sdxl_state_dict(stability_sd | diffusers_sd, name="test-lora").layers[diffusers_key]
+
+    weight = torch.randn(64, 32, 1, 1, generator=torch.Generator().manual_seed(4))
+    expected_layer = any_lora_layer_from_state_dict(
+        {k.removeprefix(f"{stability_key}."): v for k, v in stability_sd.items()}
+    )
+    torch.testing.assert_close(
+        layer.get_parameters({"weight": weight}, 1.0)["weight"],
+        expected_layer.get_parameters({"weight": weight}, 1.0)["weight"],
+    )
+
+
+def test_identical_copies_with_a_sparse_bias_collapse_to_a_dense_bias_the_sidecar_can_apply():
+    """The sidecar's `F.linear` fast path cannot take a sparse bias, which LyCORIS files store."""
+    flat_sd = _lora_keys(STABILITY_MODULE, seed=1, alpha=2.0, bias=True)
+    four_d_sd = _four_d({k.replace(STABILITY_MODULE, DIFFUSERS_MODULE): v for k, v in flat_sd.items()}, "up", "down")
+
+    layer = lora_model_from_sdxl_state_dict(four_d_sd | flat_sd, name="test-lora").layers[DIFFUSERS_MODULE]
+
+    input = torch.randn(3, IN_FEATURES, generator=torch.Generator().manual_seed(7))
+    up = flat_sd[f"{STABILITY_MODULE}.lora_up.weight"]
+    down = flat_sd[f"{STABILITY_MODULE}.lora_down.weight"]
+    dense_bias = flat_sd[f"{STABILITY_MODULE}.bias_values"]
+    # alpha / rank = 0.5; the sidecar adds the (unscaled) bias to the low-rank output, then scales both.
+    expected = 0.7 * 0.5 * (input @ (up @ down).T + dense_bias)
+    torch.testing.assert_close(linear_lora_forward(input, layer, 0.7), expected, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("small_first", "large_alpha"),
+    [(True, 4000.0), (False, 4000.0), (True, -4000.0)],
+    ids=["small-first", "large-first", "large-negative"],
+)
+def test_combined_fp16_halves_with_a_large_scale_gap_stay_finite_and_keep_both_halves(
+    small_first: bool, large_alpha: float
+):
+    """The scale with the largest magnitude is the reference, so every folded ratio is within +-1. Referencing the
+    small half (or a signed maximum) would multiply the large half's factors by 1e5 and overflow fp16 (max 65504)."""
+    small_sd = _as_dtype(_lora_keys(STABILITY_MODULE, seed=1, alpha=0.04), torch.float16)  # scale 0.01
+    large_sd = _as_dtype(_lora_keys(DIFFUSERS_MODULE, seed=2, alpha=large_alpha), torch.float16)  # scale +-1000
+    state_dict = small_sd | large_sd if small_first else large_sd | small_sd
+
+    layer = lora_model_from_sdxl_state_dict(state_dict, name="test-lora").layers[DIFFUSERS_MODULE]
+
+    assert type(layer) is LoRALayer
+    assert torch.isfinite(layer.up).all()
+    layer.to(dtype=torch.float32)
+    delta = layer.get_parameters({"weight": torch.zeros(OUT_FEATURES, IN_FEATURES)}, 1.0)["weight"]
+    float32_sd = {k: v.float() for k, v in (small_sd | large_sd).items()}
+    expected = _expected_lora_weight(float32_sd, STABILITY_MODULE) + _expected_lora_weight(float32_sd, DIFFUSERS_MODULE)
+    torch.testing.assert_close(delta, expected, rtol=1e-4, atol=1e-2)
 
 
 @pytest.mark.parametrize(

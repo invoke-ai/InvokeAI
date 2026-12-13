@@ -30,6 +30,9 @@ def lora_model_from_sdxl_state_dict(state_dict: Dict[str, torch.Tensor], name: s
     doubled name within one naming convention means a broken file. Here, the two names come from two conventions that
     merge tools concatenate, so summing applies the merge that the file encodes.
 
+    Copies that hold the same weights, even if one stores its 1x1 factors as 2-D matrices and the other as 4-D
+    tensors, collapse to a single copy (the one with the fewest 4-D tensors, else the first).
+
     Plain LoRA halves become one LoRALayer with the ranks concatenated, which keeps the low-rank sidecar path. Any
     other pairing (DoRA, LoKr, LoHa, Tucker, a half whose up and down ranks differ, ...) becomes a MergedLayerPatch
     that sums the residuals.
@@ -66,8 +69,20 @@ def lora_model_from_sdxl_state_dict(state_dict: Dict[str, torch.Tensor], name: s
 
         if _all_values_are_equal(sub_state_dicts):
             # The same patch is simply stored under both naming conventions - the key set was copied rather than
-            # renamed. Summing would double the layer's strength, so keep a single copy.
-            layers[module_key] = any_lora_layer_from_state_dict(sub_state_dicts[0])
+            # renamed. Summing would double the layer's strength, so keep a single copy. Copies may differ in how
+            # they store 1x1 tensors (2-D vs 4-D): keep the one with the fewest 4-D tensors (the first on a tie),
+            # which decides the layout of keys such as a DoRA scale. The collapsed copy gets the same normalization
+            # as a concatenated one (flat factors, dense bias), because the Linear sidecar's `F.linear` fast path
+            # takes neither 4-D factors nor a sparse bias. A mixed pair of input-axis DoRA copies on a 1x1 Conv still
+            # fails: the kept 2-D scale cannot broadcast against the conv weight.
+            kept = dict(min(sub_state_dicts, key=lambda sd: sum(t.ndim == 4 for t in sd.values())))
+            for factor in ("lora_up.weight", "lora_down.weight"):
+                if factor in kept:
+                    kept[factor] = _flatten_1x1(kept[factor])
+            layer = any_lora_layer_from_state_dict(kept)
+            if isinstance(layer, LoRALayer) and layer.bias is not None:
+                layer.bias = _dense_bias(layer.bias)
+            layers[module_key] = layer
             duplicated_module_count += 1
             continue
 
@@ -140,12 +155,30 @@ def _float8_as_float32(tensor: torch.Tensor) -> torch.Tensor:
     return tensor.to(torch.float32) if tensor.dtype.is_floating_point and tensor.element_size() == 1 else tensor
 
 
+def _flatten_1x1(tensor: torch.Tensor) -> torch.Tensor:
+    """Reshape a 4-D tensor with trailing 1x1 dims, `(out, in, 1, 1)`, to the 2-D matrix `(out, in)`. Any other tensor
+    is returned unchanged."""
+    return (
+        tensor.reshape(tensor.shape[0], tensor.shape[1]) if tensor.ndim == 4 and tensor.shape[2:] == (1, 1) else tensor
+    )
+
+
+def _dense_bias(bias: torch.Tensor) -> torch.Tensor:
+    """A bias as a dense tensor. Upcast before densifying: a float8 sparse tensor cannot be densified."""
+    bias = _float8_as_float32(bias)
+    return bias.to_dense() if bias.is_sparse else bias
+
+
 def _all_values_are_equal(sub_state_dicts: List[Dict[str, torch.Tensor]]) -> bool:
-    """Check whether every sub-state_dict holds exactly the same tensors."""
+    """Check whether every sub-state_dict holds the same tensors, ignoring whether a tensor with trailing 1x1 dims is
+    stored as a 2-D matrix or as a 4-D `(out, in, 1, 1)` tensor."""
+
+    def normalized(tensor: torch.Tensor) -> torch.Tensor:
+        return _flatten_1x1(_float8_as_float32(tensor))
+
     first, *rest = sub_state_dicts
     return all(
-        sd.keys() == first.keys()
-        and all(torch.equal(_float8_as_float32(sd[name]), _float8_as_float32(first[name])) for name in first)
+        sd.keys() == first.keys() and all(torch.equal(normalized(sd[name]), normalized(first[name])) for name in first)
         for sd in rest
     )
 
@@ -161,21 +194,20 @@ def _concatenate_plain_loras(name: str, module_key: str, layers: List[LoRALayer]
 
     sum_i s_i * up_i @ down_i == s_ref * cat([(s_i / s_ref) * up_i], dim=1) @ cat([down_i], dim=0). The combined layer
     carries `s_ref` as its scale (alpha = s_ref * total rank) and only the ratios s_i / s_ref are folded into the
-    factors, so halves that share a scale keep their stored values bit for bit, and half-precision files lose no
-    precision to a small scale. `s_ref` is the scale of the half with the largest magnitude. A single LoRALayer,
-    rather than a MergedLayerPatch, also keeps the sidecar path on its low-rank forward, which is much cheaper than
-    the dense residual a MergedLayerPatch builds on every forward.
+    factors, so halves that share a scale keep their stored values bit for bit. `s_ref` is the scale with the largest
+    magnitude, which keeps every ratio within +-1 so no factor overflows. A half with a much smaller scale may go
+    subnormal in half precision; that costs it relative precision, but its absolute error stays far below the step of
+    an fp16 or bf16 weight. A single LoRALayer, rather than a MergedLayerPatch, also keeps the sidecar path on its
+    low-rank forward, which is much cheaper than the dense residual a MergedLayerPatch builds on every forward.
 
     Raises:
         ValueError: If the layers do not target the same weight shape.
     """
     ups = [layer.up for layer in layers]
     downs = [layer.down for layer in layers]
-    # A 1x1 conv factor may be stored as a 2-D matrix or as a 4-D tensor. Flatten it to 2-D, which a Linear, a 1x1
-    # Conv2d and the sidecar's `F.linear` fast path all accept. Larger kernels stay 4-D, so the shape check below
-    # refuses a pairing with a 2-D or 1x1 half.
-    ups = [t.reshape(t.shape[0], t.shape[1]) if t.ndim == 4 and t.shape[2:] == (1, 1) else t for t in ups]
-    downs = [t.reshape(t.shape[0], t.shape[1]) if t.ndim == 4 and t.shape[2:] == (1, 1) else t for t in downs]
+    # Larger kernels stay 4-D, so the shape check below refuses a pairing with a 2-D or 1x1 half.
+    ups = [_flatten_1x1(t) for t in ups]
+    downs = [_flatten_1x1(t) for t in downs]
 
     targets = [
         (up.shape[0], down.shape[1], tuple(up.shape[2:]), tuple(down.shape[2:]))
@@ -193,11 +225,7 @@ def _concatenate_plain_loras(name: str, module_key: str, layers: List[LoRALayer]
 
     ups = [_float8_as_float32(t) for t in ups]
     downs = [_float8_as_float32(t) for t in downs]
-    # Upcast before densifying: a float8 sparse tensor cannot be densified.
-    biases: list[torch.Tensor | None] = []
-    for layer in layers:
-        layer_bias = None if layer.bias is None else _float8_as_float32(layer.bias)
-        biases.append(layer_bias.to_dense() if layer_bias is not None and layer_bias.is_sparse else layer_bias)
+    biases = [None if layer.bias is None else _dense_bias(layer.bias) for layer in layers]
     dtype = functools.reduce(
         torch.promote_types, (t.dtype for t in [*ups, *downs, *(b for b in biases if b is not None)])
     )
