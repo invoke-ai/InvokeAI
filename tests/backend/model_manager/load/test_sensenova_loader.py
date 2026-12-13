@@ -17,6 +17,22 @@ from tests.backend.model_manager.load.state_dicts.sensenova_u16_keys import (
 )
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"model_type": "qwen3_moe"},
+        {"architectures": ["Qwen3MoeForCausalLM"]},
+        {"num_experts": 8},
+    ],
+)
+def test_vendor_config_rejects_moe_backbone(overrides):
+    declared = deepcopy(model_config)
+    declared["llm_config"].update(overrides)
+
+    with pytest.raises(ValueError, match="dense Qwen3 backbone"):
+        NEOChatConfig.from_dict(declared)
+
+
 def test_released_checkpoint_matches_model():
     config = NEOChatConfig.from_dict(deepcopy(model_config))
 
@@ -107,7 +123,13 @@ def test_native_checkpoint_loads_weights(tiny_checkpoint):
 
     actual = model.state_dict()
 
-    assert actual.keys() == expected.keys()
+    unused_keys = {
+        name for name in expected if name.startswith("vision_model.") or name.startswith("language_model.lm_head.")
+    }
+    assert unused_keys
+    assert model.vision_model is None
+    assert model.language_model.lm_head is None
+    assert actual.keys() == expected.keys() - unused_keys
 
     for name, tensor in actual.items():
         assert tensor.device.type == "cpu"

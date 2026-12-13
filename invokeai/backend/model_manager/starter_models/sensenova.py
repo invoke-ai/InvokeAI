@@ -12,7 +12,8 @@ sensenova_u16_8b_mot = StarterModel(
         "SenseNova-U1.6-8B-MoT in BF16. Generates images directly in RGB without a separate VAE "
         "or text encoder. Supports text-to-image generation in InvokeAI. "
         "Defaults to 50 steps, CFG 4 and timestep shift 3. "
-        "Requires substantial system RAM; partial model loading is supported. Apache-2.0. ~35GB"
+        "Recommended: 24GB VRAM and 64GB system RAM. "
+        "Partial model loading is supported. Apache-2.0. ~35GB"
     ),
     type=ModelType.Main,
     format=ModelFormat.Diffusers,

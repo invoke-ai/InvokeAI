@@ -2453,7 +2453,8 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     id: createId('sensenova_graph'),
     nodes: {},
   };
-  const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const positivePrompt = addNode(graph, { id: 'positive_prompt', type: 'string' });
+  const seed = addNode(graph, { id: 'seed', type: 'integer' });
   const size = getDenoiseSize(settings, model);
 
   const modelLoader = addNode(graph, {
@@ -2485,6 +2486,7 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
 
   // The denoise node records the effective generation parameters.
   addMetadata(graph, denoise, settings, model, 'sensenova_txt2img', projectSettings, {
+    clip_skip: undefined,
     cfg_rescale_multiplier: undefined,
     rand_device: undefined,
     scheduler: undefined,
@@ -2493,7 +2495,8 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     sensenova_timestep_shift: denoise.timestep_shift,
   });
 
-  graph.edges = graph.edges.filter((edge) => edge.source.node_id !== 'negative_prompt');
+  // Queue prompt batching requires a negative-prompt input even when the model does not use it.
+  addNode(graph, { id: 'negative_prompt', type: 'string' });
 
   addEdge(graph, denoise, 'metadata', output, 'metadata');
 

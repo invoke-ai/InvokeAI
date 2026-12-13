@@ -1,7 +1,7 @@
 ---
 title: Unterstützte Modellformate
 description: Welche Dateiformate und Quantisierungen InvokeAI für jede Modellfamilie, jeden Text-Encoder, jedes VAE und jeden Adapter lädt.
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 sidebar:
   order: 3
 ---
@@ -52,6 +52,8 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (nur 2.5) | offizielles Layout ✓, Diffusers-Layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
+
+SenseNova unterstützt nur den ursprünglichen, auf mehrere Dateien verteilten BF16-Checkpoint. FP8-, INT8-ConvRot- und GGUF-Modelle werden nicht unterstützt.
 
 - **int8** bezeichnet die `int8_convrot`-Builds (`int8_tensorwise`) von ComfyUI; auf NVIDIA-GPUs führt [int8 Compute](/configuration/optimization/int8-compute/)
   sie auf den int8-Tensor-Cores aus. **int4** bezeichnet deren gepackte 4-Bit-Gegenstücke, `convrot_w4a4` und

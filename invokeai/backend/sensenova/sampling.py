@@ -22,6 +22,16 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import SenseN
 
 MIN_TIMESTEP_SHIFT = 0.1
 MAX_TIMESTEP_SHIFT = 10.0
+MAX_IMAGE_PIXELS = 16 * 1024 * 1024
+
+
+def validate_image_size(width: int, height: int, image_patch_size: int = 32) -> None:
+    """Validate the patch grid and bound the total generation area."""
+    if width <= 0 or height <= 0 or width % image_patch_size or height % image_patch_size:
+        raise ValueError(f"SenseNova dimensions must be positive multiples of {image_patch_size}.")
+
+    if width * height > MAX_IMAGE_PIXELS:
+        raise ValueError(f"SenseNova image area must not exceed {MAX_IMAGE_PIXELS:,} pixels.")
 
 
 def tokenize_prompt(
@@ -95,8 +105,7 @@ def denoise(
     patch_size = model.patch_size
     image_patch_size = patch_size * merge_size
 
-    if width <= 0 or height <= 0 or width % image_patch_size or height % image_patch_size:
-        raise ValueError(f"SenseNova dimensions must be positive multiples of {image_patch_size}.")
+    validate_image_size(width, height, image_patch_size)
 
     if model.concat_time_token_num != 0:
         raise ValueError("Unsupported SenseNova time-token configuration.")

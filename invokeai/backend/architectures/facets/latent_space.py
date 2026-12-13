@@ -476,6 +476,9 @@ class LatentSpace:
     smooth_matrix: list[list[float]] | None = None
     """A 3x3 kernel convolved over the projection. Only SDXL's four-channel space uses one."""
 
+    max_preview_edge: int | None = None
+    """Optional longest-edge limit for the rendered preview."""
+
     def __post_init__(self) -> None:
         """Reject a declaration `preview()` could not use.
 
@@ -485,6 +488,9 @@ class LatentSpace:
         declared it, which happens at boot: the traceback names the file to fix, and a placeholder
         never reaches a user's generation.
         """
+        if self.max_preview_edge is not None and self.max_preview_edge <= 0:
+            raise ArchitectureError("LatentSpace.max_preview_edge must be positive.")
+
         if len(self.rgb_factors) != self.channels or any(len(row) != 3 for row in self.rgb_factors):
             widths = sorted({len(row) for row in self.rgb_factors})
             raise ArchitectureError(
@@ -513,11 +519,17 @@ class LatentSpace:
     def preview(self, sample: torch.Tensor) -> Image.Image:
         """Project a latent sample to a low-resolution RGB image.
 
-        The output is one `spatial_compression`-th of the generated image in each dimension; the
-        caller reports the full size alongside it so the UI can scale the preview.
+        The preview uses the latent dimensions unless capped by `max_preview_edge`.
+        The caller reports the full generated size separately so the UI can scale the preview.
         """
         if sample.dim() == 4:
             sample = sample[0]
+
+        height, width = sample.shape[-2:]
+        if self.max_preview_edge is not None and max(height, width) > self.max_preview_edge:
+            scale = self.max_preview_edge / max(height, width)
+            size = (max(1, round(height * scale)), max(1, round(width * scale)))
+            sample = torch.nn.functional.interpolate(sample.unsqueeze(0), size=size, mode="area").squeeze(0)
 
         factors = torch.tensor(self.rgb_factors, dtype=sample.dtype, device=sample.device)
         latent_image = sample.permute(1, 2, 0) @ factors
@@ -605,6 +617,7 @@ WAN22_48 = LatentSpace(
 SENSENOVA_RGB = LatentSpace(
     channels=3,
     spatial_compression=1,
+    max_preview_edge=512,
     rgb_factors=[
         [1.0, 0.0, 0.0],
         [0.0, 1.0, 0.0],

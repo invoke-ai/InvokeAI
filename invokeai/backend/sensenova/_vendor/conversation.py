@@ -119,7 +119,7 @@ class Conversation:
             return ret
         elif self.sep_style == SeparatorStyle.RWKV:
             ret = system_prompt
-            for i, (role, message) in enumerate(self.messages):
+            for _i, (role, message) in enumerate(self.messages):
                 if message:
                     ret += (
                         role
@@ -133,7 +133,7 @@ class Conversation:
         elif self.sep_style == SeparatorStyle.LLAMA2:
             seps = [self.sep, self.sep2]
             ret = system_prompt if system_prompt != '' else '[INST] '
-            for i, (role, message) in enumerate(self.messages):
+            for i, (_role, message) in enumerate(self.messages):
                 tag = self.roles[i % 2]
                 if message:
                     if i == 0:
@@ -266,7 +266,7 @@ class Conversation:
     def to_gradio_chatbot(self):
         """Convert the conversation to gradio chatbot format."""
         ret = []
-        for i, (role, msg) in enumerate(self.messages[self.offset :]):
+        for i, (_role, msg) in enumerate(self.messages[self.offset :]):
             if i % 2 == 0:
                 ret.append([msg, None])
             else:

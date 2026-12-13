@@ -1,7 +1,7 @@
 ---
 title: Referencia del panel Generate
 description: Cada sección del panel Generate en detalle — tamaño, ajustes de renderizado, prompts negativos, opciones avanzadas, restablecer valores predeterminados, conceptos, imágenes de referencia y las herramientas de prompt.
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-13
 sidebar:
   order: 1
 ---
@@ -73,7 +73,7 @@ La **Seed** establece el ruido inicial de la imagen. El mismo modelo, prompt, se
 Algunas familias añaden sus propios controles a la sección Render:
 
 * **DyPE** (FLUX.1): extrapolación de posiciones para tamaños superiores a la resolución de entrenamiento de 1024px. **Auto** la activa por encima de 1536px, **Area** según el área de la imagen y **4K optimized** es un ajuste fijo; **Manual** muestra **scale (λs)** y **exponent (λt)**.
-* **Shift** (Z-Image, Qwen Image): una sustitución del desplazamiento de timestep de la programación de muestreo, de 0.1 a 10. Si se deja en automático, el modelo lo deduce del tamaño de la imagen; los LoRAs Lightning de Qwen Image están entrenados para `3`.
+* **Shift** (Z-Image, Qwen Image): una sustitución del desplazamiento de timestep de la programación de muestreo, de 0.1 a 10. Si se deja en automático, el modelo lo deduce del tamaño de la imagen; los LoRAs Lightning de Qwen Image están entrenados para `3`. SenseNova utiliza un Shift numérico de 0.1 a 10, con un valor predeterminado de 3.0 y sin opción automática.
 * **Seed variance** (Krea-2, Z-Image): perturba el condicionamiento del prompt para que semillas cercanas den imágenes más variadas; **Variance strength** y **Randomized channels** establecen en qué medida.
 * **Conditioning rebalance** (Krea-2): consulta [Krea-2](/users-guide/models/local-models/krea-2/).
 * **Prompt upsampler** (FLUX.3): reescribe el prompt en una descripción detallada antes de cada generación, leyendo las imágenes de referencia y las cajas de Regional Guidance; consulta [FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-in-generation).

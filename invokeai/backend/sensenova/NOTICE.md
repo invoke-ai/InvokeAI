@@ -35,6 +35,26 @@ The native sampling loop in `sampling.py` is adapted from `NEOChatModel.t2i_gene
 - `modeling_neo_chat.py`: removes corresponding imports and rejects
   unsupported deep flow-matching heads.
 
+- `cfg_batching.py`: omitted because native inference uses serial CFG.
+- `modeling_neo_chat.py`: removes the optional batched CFG path,
+  retaining the upstream serial prediction path.
+- `modeling_qwen3.py`: removes the corresponding batched attention branch.
+
+- `modeling_qwen3_moe.py` is omitted because the supported
+  checkpoint uses dense Qwen3 backbones.
+- `configuration_neo_chat.py` and `modeling_neo_chat.py` remove
+  the corresponding MoE configuration and construction paths.
+  Unsupported MoE configurations are rejected, including
+  dictionary configurations declaring multiple experts.
+- `_vendor/__init__.py`: removes exports for the omitted MoE classes.
+
+- `modeling_neo_chat.py`: removes unused image-to-image and
+  interleaved-generation methods and their dedicated helpers.
+  The upstream text-to-image method is retained for numerical
+  regression testing.
+- Vendored Python files use absolute package imports and receive
+  local lint corrections while retaining upstream formatting.
+
 ## GLIDE attribution
 
 The sinusoidal timestep embedding in `modeling_fm_modules.py`

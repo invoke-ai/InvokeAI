@@ -677,7 +677,6 @@ output = "coverage/index.xml"
 [tool.ruff]
 line-length = 120
 exclude = [
-  "invokeai/backend/sensenova/_vendor/", # Vendored NEO-unify code; see sensenova/NOTICE.md
   ".git",
   "__pycache__",
   "build",
@@ -732,6 +731,17 @@ exclude = [
   "invokeai/backend/minimax_h3/scheduling_minimax_h3.py",
   # Vendored MOSS-Image model code, kept identical to upstream (see invokeai/backend/moss_image/__init__.py).
   "invokeai/backend/moss_image/pipeline_moss_image.py",
+  # Vendored NEO-unify code; see invokeai/backend/sensenova/NOTICE.md.
+  "invokeai/backend/sensenova/_vendor/__init__.py",
+  "invokeai/backend/sensenova/_vendor/configuration_neo_chat.py",
+  "invokeai/backend/sensenova/_vendor/configuration_neo_vit.py",
+  "invokeai/backend/sensenova/_vendor/conversation.py",
+  "invokeai/backend/sensenova/_vendor/modeling_fm_modules.py",
+  "invokeai/backend/sensenova/_vendor/modeling_neo_chat.py",
+  "invokeai/backend/sensenova/_vendor/modeling_neo_vit.py",
+  "invokeai/backend/sensenova/_vendor/modeling_qwen3.py",
+  "invokeai/backend/sensenova/_vendor/transformers_compat.py",
+  "invokeai/backend/sensenova/_vendor/utils.py",
 ]
 
 [tool.ruff.lint.flake8-tidy-imports]

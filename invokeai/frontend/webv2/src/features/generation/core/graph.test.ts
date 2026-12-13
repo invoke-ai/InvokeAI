@@ -1435,8 +1435,15 @@ describe('SenseNova graphs', () => {
       name: 'SenseNova',
       type: 'main',
     };
-    const graph = compile(model, { clipSkip: 2 });
+    const graph = compile(model, { clipSkip: 2, negativePrompt: 'unused negative prompt' });
     const metadata = getNodeByType(graph, 'core_metadata');
+
+    expect(graph.nodes.negative_prompt).toMatchObject({ type: 'string' });
+    expect(
+      graph.edges.some(
+        (edge) => edge.source.node_id === 'negative_prompt' || edge.destination.node_id === 'negative_prompt'
+      )
+    ).toBe(false);
     const record = JSON.parse(JSON.stringify(metadata));
 
     expect(record).toMatchObject({
@@ -1453,6 +1460,7 @@ describe('SenseNova graphs', () => {
       sensenova_timestep_shift: 4.5,
     });
     expect(record).not.toHaveProperty('clip_skip');
+    expect(record).not.toHaveProperty('negative_prompt');
     expect(record).not.toHaveProperty('rand_device');
     expect(record).not.toHaveProperty('scheduler');
     expect(record).not.toHaveProperty('cfg_rescale_multiplier');

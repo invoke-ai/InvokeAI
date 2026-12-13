@@ -1,27 +1,26 @@
 from __future__ import annotations
 
-from .configuration_neo_chat import NEOChatConfig, NEOLLMConfig, NEOMoELLMConfig
-from .configuration_neo_vit import NEOVisionConfig
-from .modeling_neo_chat import NEOChatModel
-from .modeling_neo_vit import NEOVisionModel
-from .modeling_qwen3 import (
+from invokeai.backend.sensenova._vendor.configuration_neo_chat import NEOChatConfig, NEOLLMConfig
+from invokeai.backend.sensenova._vendor.configuration_neo_vit import NEOVisionConfig
+from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
+from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
+from invokeai.backend.sensenova._vendor.modeling_qwen3 import (
     _HAS_FLASH_ATTN as has_flash_attn,
+)
+from invokeai.backend.sensenova._vendor.modeling_qwen3 import (
+    Qwen3ForCausalLM,
     effective_attn_backend,
     get_attn_backend,
     set_attn_backend,
 )
-from .modeling_qwen3 import Qwen3ForCausalLM
-from .modeling_qwen3_moe import Qwen3MoeForCausalLM
 
 __all__ = [
     "NEOChatConfig",
     "NEOLLMConfig",
-    "NEOMoELLMConfig",
     "NEOVisionConfig",
     "NEOChatModel",
     "NEOVisionModel",
     "Qwen3ForCausalLM",
-    "Qwen3MoeForCausalLM",
     "register",
     "set_attn_backend",
     "get_attn_backend",

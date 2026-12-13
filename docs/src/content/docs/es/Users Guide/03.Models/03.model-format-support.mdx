@@ -1,7 +1,7 @@
 ---
 title: Compatibilidad de formatos de modelo
 description: Qué formatos de archivo y cuantizaciones carga InvokeAI para cada familia de modelos, codificador de texto, VAE y adaptador.
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 sidebar:
   order: 3
 ---
@@ -52,6 +52,8 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (solo 2.5) | formato oficial ✓, formato Diffusers ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
+
+SenseNova solo admite el checkpoint BF16 original dividido en varios archivos. No se admiten las versiones FP8, INT8-ConvRot ni GGUF.
 
 - **int8** se refiere a las versiones `int8_convrot` (`int8_tensorwise`) de ComfyUI; en las GPU NVIDIA, [int8 Compute](/configuration/optimization/int8-compute/)
   las ejecuta en los núcleos tensoriales int8. **int4** se refiere a sus equivalentes empaquetados de 4 bits, `convrot_w4a4` e

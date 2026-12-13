@@ -30,7 +30,13 @@ from invokeai.app.services.session_processor.session_processor_common import Can
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
-from invokeai.backend.sensenova.sampling import MAX_TIMESTEP_SHIFT, MIN_TIMESTEP_SHIFT, denoise, tokenize_prompt
+from invokeai.backend.sensenova.sampling import (
+    MAX_TIMESTEP_SHIFT,
+    MIN_TIMESTEP_SHIFT,
+    denoise,
+    tokenize_prompt,
+    validate_image_size,
+)
 from invokeai.backend.sensenova.working_memory import (
     estimate_sensenova_working_memory,
     estimate_working_memory_bytes,
@@ -205,6 +211,8 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
+        validate_image_size(self.width, self.height)
+
         config = context.models.get_config(self.model)
 
         if config.base != BaseModelType.SenseNova or config.type != ModelType.Main:

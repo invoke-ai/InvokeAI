@@ -192,22 +192,24 @@ def test_clip_skip_is_an_sd_1_and_2_feature_only() -> None:
 
 
 def test_an_architecture_that_cannot_do_cfg_declares_no_cfg() -> None:
-    """Guidance-distilled architectures must not declare a true CFG default."""
+    """Architectures without true CFG must not declare a non-unit CFG default."""
     from invokeai.backend.architectures import resolve_default_settings
 
-    for base in (
-        BaseModelType.Flux,
-        BaseModelType.Flux2,
-        BaseModelType.Ideogram4,
-        BaseModelType.MiniMaxH3,
-    ):
+    contradictory = []
+    for base in generative_bases():
         features = get(base, FeaturesFacet)
         settings = resolve_default_settings(base)
+        if features is None or settings is None or settings.cfg_scale is None:
+            continue
 
-        assert features is not None
-        assert features.negative_prompt.usage == "never"
-        assert settings is not None
-        assert settings.cfg_scale == 1.0, base.value
+        # SenseNova uses true CFG against a fixed empty unconditional prompt.
+        # It does not expose a user-configurable negative prompt.
+        if base == BaseModelType.SenseNova:
+            continue
+
+        if features.negative_prompt.usage == "never" and settings.cfg_scale != 1.0:
+            contradictory.append(f"{base.value}: cfg_scale={settings.cfg_scale} but negative prompt is 'never'")
+    assert contradictory == []
 
 
 def test_sensenova_uses_cfg_without_a_user_negative_prompt() -> None:

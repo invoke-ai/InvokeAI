@@ -139,10 +139,22 @@ def load_sensenova_checkpoint(directory: Path) -> "NEOChatModel":
         if shape != expected[name]:
             raise ValueError(f"SenseNova tensor {name} has shape {shape}, expected {expected[name]}.")
 
+    # Text-to-image uses neither the understanding vision tower nor the
+    # language output head. Validate the full checkpoint above, but do not
+    # materialize these unused weights or admit them to the model cache.
+    model.vision_model = None
+    model.language_model.lm_head = None
+
+    required_keys = set(model.state_dict())
     state_dict: dict[str, torch.Tensor] = {}
 
     for shard in shards:
-        state_dict.update(load_safetensors_checkpoint(shard))
+        state_dict.update(
+            load_safetensors_checkpoint(
+                shard,
+                select=lambda names: {key: name for key, name in names.items() if key in required_keys},
+            )
+        )
 
     model.load_state_dict(state_dict, strict=True, assign=True)
     del state_dict

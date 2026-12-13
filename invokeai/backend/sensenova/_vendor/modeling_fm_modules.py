@@ -3,9 +3,11 @@
 # embedding implementations outside the supported pixel-head path.
 # See ../NOTICE.md for upstream provenance.
 
+import math
+
 import torch
 import torch.nn as nn
-import math
+
 
 class RMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-5):

@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Genera imágenes con el modelo nativo SenseNova-U1.6-8B-MoT.
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-13
 ---
 
 SenseNova-U1.6-8B-MoT es un modelo multimodal nativo basado en la
@@ -36,17 +36,34 @@ Selecciona el modelo en Generate e introduce un prompt positivo.
 | CFG | 4.0 |
 | Shift | 3.0 |
 
-Shift ajusta la programación de los pasos temporales de flow matching.
-Las dimensiones de la imagen deben ser múltiplos de 32.
+Shift ajusta la programación de los pasos temporales de flow matching,
+de 0.1 a 10. El valor predeterminado es 3.0; SenseNova no ofrece
+una opción automática de Shift.
 
-El modelo admite la carga parcial, pero requiere una cantidad
-considerable de RAM. La generación se ha probado con NVIDIA CUDA.
+Las dimensiones deben ser múltiplos positivos de 32, con un área
+total máxima de 16 777 216 píxeles. InvokeAI utiliza 1024 × 1024
+como tamaño inicial conservador.
+
+También se pueden generar resoluciones menores. Las resoluciones
+mayores requieren más memoria de trabajo; el límite de píxeles
+no garantiza que una resolución sea viable en tu hardware.
+
+## Requisitos de hardware
+
+Los autores del modelo recomiendan 24 GB de VRAM y 64 GB de RAM
+del sistema para su configuración de carga equilibrada. Reserva
+aproximadamente 35 GB de espacio en disco para el checkpoint BF16 original.
+
+InvokeAI admite la carga parcial, por lo que no es necesario que
+todo el modelo quepa en la memoria de la GPU. La generación se ha
+probado con NVIDIA CUDA y 24 GB de VRAM. No se han validado
+configuraciones con menos memoria ni otros backends de aceleración.
 
 ## Limitaciones
 
 Solo se admite el modelo BF16 original dividido en varios archivos.
-No se admiten conversiones de archivo único, versiones cuantizadas
-ni FP8 Storage.
+No se admiten conversiones de archivo único, checkpoints cuantizados
+(incluidos FP8, INT8-ConvRot y GGUF) ni FP8 Storage.
 
 No se admiten prompts negativos, generación de imagen a imagen,
 edición de imágenes, inpainting, imágenes de referencia, LoRAs ni

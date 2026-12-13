@@ -1,16 +1,16 @@
 # Modified by InvokeAI:
 # Default to PyTorch SDPA so attention kernel selection follows
 # InvokeAI's PyTorch attention configuration.
+# Modified by InvokeAI: remove unused batched CFG attention.
 # See ../NOTICE.md for upstream provenance.
 
+import copy
 from typing import Callable, Optional, Union
 
 import torch
 import torch._dynamo
 from torch import nn
-
-import copy
-import math
+from transformers import Qwen3Config
 from transformers.activations import ACT2FN
 from transformers.cache_utils import Cache, DynamicCache
 from transformers.generation import GenerationMixin
@@ -29,10 +29,12 @@ from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS, PreTrainedModel
 from transformers.processing_utils import Unpack
 from transformers.utils import TransformersKwargs, can_return_tuple
 from transformers.utils.deprecation import deprecate_kwarg
-from transformers import Qwen3Config
 
-from .transformers_compat import causal_mask_kwargs, model_input_compat, tied_weights_keys
-from .cfg_batching import BatchedCFGCache
+from invokeai.backend.sensenova._vendor.transformers_compat import (
+    causal_mask_kwargs,
+    model_input_compat,
+    tied_weights_keys,
+)
 
 try:
     from flash_attn import flash_attn_func  # type: ignore
@@ -340,7 +342,7 @@ class Qwen3RotaryEmbedding(nn.Module):
             head_dim = getattr(cfg2, "head_dim", None)
             if head_dim is None:
                 head_dim = cfg2.hidden_size // cfg2.num_attention_heads
-                setattr(cfg2, "head_dim", head_dim)
+                cfg2.head_dim = head_dim
             cfg2.head_dim = int(head_dim) * 2
 
             inv_freq_full, _ = base_rope_init_fn(cfg2, dev)
@@ -661,21 +663,6 @@ class Qwen3Attention(nn.Module):
         key_states = torch.cat([key_states_t, key_states_h, key_states_w], dim=-1)
 
         update_cache = kwargs.get("update_cache", True)
-
-        if isinstance(past_key_values, BatchedCFGCache):
-            if update_cache or attention_mask is not None:
-                raise ValueError("Batched CFG requires generation without a dense mask or prefix-cache updates")
-            attn_output = past_key_values.attention(
-                self.layer_idx,
-                query_states.transpose(1, 2).contiguous(),
-                key_states.transpose(1, 2).contiguous(),
-                value_states.transpose(1, 2).contiguous(),
-                _flash_or_sdpa,
-                dropout_p=0.0,
-                softmax_scale=self.scaling,
-                causal=False,
-            )
-            return self.o_proj_mot_gen(attn_output.reshape(*input_shape, -1).contiguous()), None
 
         # ------------------------------------------------------------------
         # Flash path:
