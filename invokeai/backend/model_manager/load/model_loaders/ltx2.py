@@ -72,6 +72,7 @@ from invokeai.backend.model_manager.taxonomy import (
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
     cast_state_dict,
+    load_safetensors_checkpoint,
     predict_cast_state_dict_size,
     strip_layer_path_prefix,
 )
@@ -148,15 +149,15 @@ def _read_dense_component(
     component that shares its file with another -- the official transformer files bundle the two
     connectors beside 38 GB of transformer weights.
     """
-    from safetensors import safe_open
     from safetensors.torch import load_file
 
     reject_formats_declared_in_the_header(path, what, logger, frozenset(), _COMPONENT_SUPPORTED_NOTE)
     if key_filter is None:
         sd = load_file(path)
     else:
-        with safe_open(path, framework="pt", device="cpu") as f:
-            sd = {key: f.get_tensor(key) for key in f.keys() if key_filter(key)}
+        sd = load_safetensors_checkpoint(
+            path, select=lambda names: {key: key for key in names if key_filter(key)}, owned=True
+        )
     reject_float8_weights(sd, what, path, _COMPONENT_SUPPORTED_NOTE)
     # An int8 build of a component declares itself nowhere this loader reads (it accepts no
     # quantized components at all); refuse it by name rather than at the strict load.
@@ -303,8 +304,12 @@ class _LTX2ComponentLoading:
 
         dtype = self._decision(config, SubModelType.Connectors).dtype
         sd: dict[str, torch.Tensor] = {}
+        read_paths: set[Path] = set()
         for role in _SUBMODEL_ROLES[SubModelType.Connectors]:
             path = _component_path(config, role)
+            if path in read_paths:
+                continue
+            read_paths.add(path)
             raw = _read_dense_component(
                 path,
                 f"LTX-2 {_ROLE_LABELS[role]}",

@@ -358,8 +358,10 @@ class LoadedModelWithoutConfig:
         timeout: float,
         check_canceled: Callable[[], None],
         poll_interval: float,
+        progress_token: object | None = None,
+        owner: str = "generation",
     ) -> AbstractContextManager[Tuple[Optional[Dict[str, torch.Tensor]], AnyModel]]:
-        """Wait cancellably for this record's generation turn, then prepare the worker-owned model lock."""
+        """Wait for this record's generation turn, extending the wait while its holder makes progress."""
 
         def abandon_before_lock() -> None:
             if self._first_use_claim is not None or self._first_use_finalizer is not None:
@@ -368,17 +370,37 @@ class LoadedModelWithoutConfig:
                 self._cache.retire_abandoned_record(self._cache_record)
 
         resources.callback(abandon_before_lock)
-        deadline = time.monotonic() + timeout
+        wait_started = time.monotonic()
+        deadline = wait_started + timeout
+        progress_token = progress_token if progress_token is not None else object()
         while True:
             check_canceled()
-            remaining = deadline - time.monotonic()
+            with self._cache_record._generation_state_lock:
+                progress_at = self._cache_record._generation_progress_at
+                holder = self._cache_record._generation_owner
+                now = time.monotonic()
+            if progress_at is not None:
+                deadline = max(deadline, progress_at + timeout)
+            remaining = deadline - now
             if remaining <= 0:
-                raise RuntimeError(f"Model {self.key} is busy generating after waiting {timeout}s")
+                raise RuntimeError(
+                    f"Model {self.key} is busy generating after {timeout}s without progress (holder: {holder})"
+                )
             if self._cache_record._generation_lock.acquire(timeout=min(remaining, poll_interval)):
+                self._cache_record.begin_generation(progress_token, owner)
                 break
-        resources.callback(self._cache_record._generation_lock.release)
+
+        def end_generation() -> None:
+            self._cache_record.end_generation(progress_token)
+            self._cache_record._generation_lock.release()
+
+        resources.callback(end_generation)
         check_canceled()
         return self.model_on_device()
+
+    def report_generation_progress(self, progress_token: object) -> None:
+        """Refresh this generation turn's wait bound if it still owns the cache record."""
+        self._cache_record.report_generation_progress(progress_token)
 
     @property
     def key(self) -> str:

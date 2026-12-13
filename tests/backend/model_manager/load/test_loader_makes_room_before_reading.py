@@ -21,24 +21,54 @@ from safetensors.torch import save_file
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
+from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoint_L_Config
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Anima_Config,
+    Main_Checkpoint_ErnieImage_Config,
+    Main_Checkpoint_Ideogram4_Config,
     Main_Checkpoint_Krea2_Config,
+    Main_Checkpoint_QwenImage21_Config,
+    Main_Checkpoint_QwenImage_Config,
     Main_Checkpoint_Wan_Config,
+    Main_Checkpoint_ZImage_Config,
     Main_Diffusers_Flux3_Config,
     Main_Diffusers_Krea2_Config,
     Main_Diffusers_Wan_Config,
     Main_Diffusers_ZImage_Config,
 )
+from invokeai.backend.model_manager.configs.mistral_encoder import MistralEncoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config
+from invokeai.backend.model_manager.configs.qwen_vl_encoder import QwenVLEncoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.anima import AnimaCheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.ernie_image import ErnieImageCheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.flux import (
+    CLIPSingleFileLoader,
+    T5EncoderSingleFileLoader,
+)
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4CheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel, Krea2DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3TextEncoderCheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import Qwen35EncoderCheckpointLoader
+from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
+    QwenImageCheckpointModel,
+    QwenVLEncoderCheckpointLoader,
+)
+from invokeai.backend.model_manager.load.model_loaders.qwen_image_2_1 import QwenImage21CheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.text_llm import TextLLMCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.wan import WanCheckpointModel, WanDiffusersModel
-from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageDiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.z_image import (
+    Qwen3EncoderCheckpointLoader,
+    ZImageCheckpointModel,
+    ZImageDiffusersModel,
+)
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, SubModelType
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, read_safetensors_metadata
 from invokeai.backend.util import devices
@@ -195,16 +225,36 @@ def cold_loader(monkeypatch, tmp_path):
     cache.shutdown()
 
 
+# FLUX.2/3 checkpoint loaders use the helper's conditional reader, outside this base policy (mmap except fp8/pread).
+# FluxCheckpointModel also has its own bundle estimator for selected transformer payload and converted scales.
 @pytest.mark.parametrize(
-    ("loader_cls", "config_cls", "submodel"),
+    ("loader_cls", "config_cls", "submodel", "reader"),
     [
-        (Krea2CheckpointModel, Main_Checkpoint_Krea2_Config, SubModelType.Transformer),
-        (Qwen35EncoderCheckpointLoader, Qwen35Encoder_Checkpoint_Config, SubModelType.TextEncoder),
+        (CLIPSingleFileLoader, CLIPEmbed_Checkpoint_L_Config, SubModelType.TextEncoder, "auto"),
+        (ErnieImageCheckpointModel, Main_Checkpoint_ErnieImage_Config, SubModelType.Transformer, "auto"),
+        (Ideogram4CheckpointModel, Main_Checkpoint_Ideogram4_Config, SubModelType.Transformer, "auto"),
+        (Krea2CheckpointModel, Main_Checkpoint_Krea2_Config, SubModelType.Transformer, "auto"),
+        (
+            MiniMaxH3TextEncoderCheckpointModel,
+            Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config,
+            SubModelType.TextEncoder,
+            "mmap",
+        ),
+        (MistralEncoderCheckpointLoader, MistralEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+        (Qwen35EncoderCheckpointLoader, Qwen35Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+        (QwenImageCheckpointModel, Main_Checkpoint_QwenImage_Config, SubModelType.Transformer, "auto"),
+        (QwenImage21CheckpointModel, Main_Checkpoint_QwenImage21_Config, SubModelType.Transformer, "auto"),
+        (QwenVLEncoderCheckpointLoader, QwenVLEncoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
+        (T5EncoderSingleFileLoader, T5Encoder_Checkpoint_Config, SubModelType.TextEncoder2, "auto"),
+        (T5EncoderSingleFileLoader, T5Encoder_Checkpoint_Config, SubModelType.TextEncoder3, "auto"),
+        (TextLLMCheckpointLoader, TextLLM_Checkpoint_Config, None, "auto"),
+        (ZImageCheckpointModel, Main_Checkpoint_ZImage_Config, SubModelType.Transformer, "auto"),
+        (Qwen3EncoderCheckpointLoader, Qwen3Encoder_Checkpoint_Config, SubModelType.TextEncoder, "auto"),
     ],
 )
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float8_e4m3fn], ids=["mapped", "owned"])
 def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
-    cold_loader, monkeypatch, tmp_path, loader_cls, config_cls, submodel, dtype
+    cold_loader, monkeypatch, tmp_path, loader_cls, config_cls, submodel, reader, dtype
 ):
     path = tmp_path / "weights.safetensors"
     save_file({"layer.weight": torch.zeros(32, 32, dtype=dtype)}, path)
@@ -215,8 +265,8 @@ def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
     monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 * size))
     monkeypatch.setattr(devices, "_windows_commit_available", lambda: 2 * size)
     monkeypatch.setattr(loader, "_load_model", lambda *_: torch.nn.Linear(2, 2))
-    # Two mappings alone fit, but there's no commit left for construction. Owned pread still fits.
-    if dtype == torch.bfloat16:
+    # Explicit mmap readers map either dtype; auto readers mmap dense weights and pread fp8 weights.
+    if reader == "mmap" or dtype == torch.bfloat16:
         with pytest.raises(torch.OutOfMemoryError, match="Windows commit"):
             loader.load_model(config, submodel)
     else:

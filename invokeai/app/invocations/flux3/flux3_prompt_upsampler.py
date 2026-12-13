@@ -90,6 +90,7 @@ class Flux3PromptUpsamplerInvocation(BaseInvocation):
         context.util.signal_progress("Loading the prompt upsampler")
         try:
             loaded = context.models.load(self.upsampler_model)
+            progress_token = object()
 
             def check_canceled() -> None:
                 if context.util.is_canceled():
@@ -102,6 +103,8 @@ class Flux3PromptUpsamplerInvocation(BaseInvocation):
                     timeout=STREAM_TIMEOUT,
                     check_canceled=check_canceled,
                     poll_interval=CANCEL_POLL_INTERVAL,
+                    progress_token=progress_token,
+                    owner="FLUX.3 prompt upsampler",
                 ) as (_, model),
             ):
                 try:
@@ -119,6 +122,7 @@ class Flux3PromptUpsamplerInvocation(BaseInvocation):
                         on_progress=lambda tokens: context.util.signal_progress(
                             f"Upsampling the prompt ({tokens} tokens)"
                         ),
+                        on_generation_progress=lambda: loaded.report_generation_progress(progress_token),
                     )
                 except PromptUpsamplerCanceled as e:
                     raise CanceledException from e

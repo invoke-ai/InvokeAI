@@ -114,11 +114,13 @@ class _Harness:
                     self.events.append("unlock")
 
             def for_generation(resources: Any, **kwargs: Any):
+                self.generation_kwargs = kwargs
                 return on_device()
 
             loaded.model_on_device = on_device
             loaded.compute_device = torch.device("cpu")
             loaded.model_for_generation = for_generation
+            self.loaded = loaded
         return loaded
 
     def run(self, **fields: Any) -> str:
@@ -181,6 +183,15 @@ def test_the_mode_follows_the_inputs(fields: dict[str, Any], mode: str) -> None:
     assert SYSTEM_PROMPTS[mode] in harness.prompt_text()
     for other in {"t2i", "i2i", "t2i_bbox", "i2i_bbox"} - {mode}:
         assert SYSTEM_PROMPTS[other] not in harness.prompt_text()
+
+
+def test_model_manager_progress_is_reported_for_every_generated_token() -> None:
+    harness = _Harness()
+
+    harness.run(prompt="A sea.")
+
+    assert harness.loaded.report_generation_progress.call_count == len(harness.model.answer_ids)
+    assert harness.generation_kwargs["owner"] == "FLUX.3 prompt upsampler"
 
 
 def test_regions_become_object_rows_without_reference_images_and_target_rows_with_them() -> None:

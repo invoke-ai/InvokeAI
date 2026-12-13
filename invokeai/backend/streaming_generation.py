@@ -74,6 +74,8 @@ def stream_generation(
     model_ready = threading.Event()
     logger = InvokeAILogger.get_logger(__name__)
     model_name = model.key if isinstance(model, LoadedModelWithoutConfig) else type(model).__name__
+    progress_token = object()
+    caller_canceled = False
 
     # Retained tracebacks keep closures even after frame clearing. Pass both owners of the model as arguments.
     def generate(
@@ -121,7 +123,12 @@ def stream_generation(
     try:
         if isinstance(model, LoadedModelWithoutConfig):
             model_context = model.model_for_generation(
-                resources, timeout=timeout, check_canceled=check_canceled, poll_interval=CANCEL_POLL_INTERVAL
+                resources,
+                timeout=timeout,
+                check_canceled=check_canceled,
+                poll_interval=CANCEL_POLL_INTERVAL,
+                progress_token=progress_token,
+                owner=label,
             )
         else:
             check_canceled()
@@ -156,6 +163,8 @@ def stream_generation(
                 if time.monotonic() < deadline:
                     continue
                 raise RuntimeError(f"{label} generation stalled (no output for {timeout}s)") from error
+            if isinstance(model, LoadedModelWithoutConfig):
+                model.report_generation_progress(progress_token)
             if chunk:
                 chunks.append(chunk)
                 now = time.monotonic()
@@ -177,7 +186,14 @@ def stream_generation(
             raise errors.pop()
         check_canceled()
         return "".join(chunks).strip()
+    except CanceledException:
+        caller_canceled = True
+        raise
     finally:
         stop.requested.set()
         if thread.is_alive():
-            logger.warning("Generation worker for model %s on %s outlived its caller", model_name, device)
+            message = "Generation worker for %s (%s) on %s outlived its caller"
+            if caller_canceled:
+                logger.debug(message + " after cancellation", model_name, label, device)
+            else:
+                logger.warning(message, model_name, label, device)

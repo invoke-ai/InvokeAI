@@ -1,4 +1,5 @@
 import threading
+import time
 import weakref
 from dataclasses import dataclass, field
 from typing import Optional
@@ -24,6 +25,12 @@ class CacheRecord:
     detached: bool = False
     _device_locks: int = 0
     _generation_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
+    _generation_state_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+    _generation_progress_at: Optional[float] = field(default=None, init=False, repr=False, compare=False)
+    _generation_progress_token: object | None = field(default=None, init=False, repr=False, compare=False)
+    _generation_owner: Optional[str] = field(default=None, init=False, repr=False, compare=False)
     _ram_locks: int = field(default=0, init=False)
     # Set by ModelCache.drop_model() when the entry was locked at invalidation time.
     # ModelCache.unlock() evicts the entry as soon as the last lock releases so a setting
@@ -114,6 +121,24 @@ class CacheRecord:
     # releases are deliberately not coalesced - each one retires exactly one hold - and are
     # bounded instead by the holds themselves, which are armed only while a worker is alive.
     abandonment_release_pending: bool = False
+
+    def begin_generation(self, token: object, owner: str) -> None:
+        with self._generation_state_lock:
+            self._generation_progress_token = token
+            self._generation_progress_at = time.monotonic()
+            self._generation_owner = owner
+
+    def report_generation_progress(self, token: object) -> None:
+        with self._generation_state_lock:
+            if self._generation_progress_token is token:
+                self._generation_progress_at = time.monotonic()
+
+    def end_generation(self, token: object) -> None:
+        with self._generation_state_lock:
+            if self._generation_progress_token is token:
+                self._generation_progress_token = None
+                self._generation_progress_at = None
+                self._generation_owner = None
 
     def lock(self, *, ram_only: bool = False) -> None:
         """Both kinds prevent eviction. Only a device holder depends on the current placement."""

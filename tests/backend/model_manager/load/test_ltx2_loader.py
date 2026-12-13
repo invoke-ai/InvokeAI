@@ -475,8 +475,40 @@ def test_the_connectors_are_read_out_of_a_bundled_transformer_file_by_key(monkey
     )
     assert _folder_loader().get_size_fs(config, tmp_path, SubModelType.Connectors) == connector_bytes
     _cpu(monkeypatch)
+    read_paths: list[Path] = []
+    read_checkpoint = ltx2.load_safetensors_checkpoint
+
+    def count_checkpoint_reads(path, **kwargs):
+        read_paths.append(Path(path))
+        return read_checkpoint(path, **kwargs)
+
+    monkeypatch.setattr(ltx2, "load_safetensors_checkpoint", count_checkpoint_reads)
     model = _folder_loader()._load_model(config, SubModelType.Connectors)
     torch.testing.assert_close(model.video_connector.learnable_registers, reference.video_connector.learnable_registers)
+    assert read_paths == [tmp_path / "bundle.safetensors"]
+
+
+def test_filtered_component_reads_owned_tensors_with_pread(monkeypatch, tmp_path) -> None:
+    """A bundled connector read must not map the unrelated transformer payload."""
+    from safetensors import safe_open as real_safe_open
+
+    path = tmp_path / "bundle.safetensors"
+    selected = "video_embeddings_connector.weight"
+    unrelated = "transformer_blocks.0.weight"
+    safetensors.torch.save_file({selected: torch.ones(2), unrelated: torch.ones(1024)}, path)
+    backends: list[str | None] = []
+
+    def tracked_safe_open(*args, **kwargs):
+        backends.append(kwargs.get("backend"))
+        return real_safe_open(*args, **kwargs)
+
+    monkeypatch.setattr("safetensors.safe_open", tracked_safe_open)
+    sd = ltx2._read_dense_component(
+        path, "LTX-2 connector", SimpleNamespace(warning=lambda *_args: None), lambda key: key == selected
+    )
+
+    assert list(sd) == [selected]
+    assert backends and set(backends) == {"pread"}
 
 
 # --- Gemma-4 text tower --------------------------------------------------------------------------
