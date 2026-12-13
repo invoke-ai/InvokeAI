@@ -109,7 +109,7 @@ export const reserveLayerWorkflowSeeds = (
   templatesSnapshot: InvocationTemplatesSnapshot
 ): WorkflowSeedPlan =>
   templatesSnapshot.status === 'loaded'
-    ? planWorkflowSeeds(document, templatesSnapshot.templates, 1)
+    ? planWorkflowSeeds(document, templatesSnapshot.templates, { hasAutoBoard: false }, 1)
     : { seedAdvances: [], seeds: [] };
 
 export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promise<RunLayerWorkflowResult> => {

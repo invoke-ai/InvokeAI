@@ -5,18 +5,23 @@ import {
   getAutoSwitchFollowedLive,
   getQueueActiveSessions,
   getQueueProgressSessions,
+  isAutoSwitchFollowingLive,
   isAutoSwitchPinHeld,
   isGalleryProgressItem,
   pickAutoSwitch,
 } from '@features/queue/contracts';
 import { useActiveProgressTargets, useFollowedProgressTargets, useFramedProgressTargets } from '@features/queue/react';
-import { useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
+import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchSelector } from '@workbench/WorkbenchContext';
 import { createContext, use, useMemo, useState } from 'react';
 
 interface LivePreviewFollow {
   sessions: QueueActiveSession[];
   gallerySessions: QueueProgressSession[];
   pinnedSessionId: string | null;
+  /** A picked result holds Auto-switch until the next Invoke to the gallery or a mode chosen (`pickAutoSwitch`). */
+  held: boolean;
+  /** In progress and not held: generating sessions show, and the gallery's progress tiles read as followed. */
+  followsLive: boolean;
   /** The session Auto-switch shows (`getAutoSwitchFollowedLive`); else null, and the Preview keeps the selected result. */
   followedSessionId: string | null;
   /** The newest running session without a frame while none is followed: what Preview waits for. */
@@ -36,8 +41,9 @@ export const LivePreviewFollowProvider = ({ children }: { children: ReactNode })
     items: project.queue.items,
     mode: project.settings.viewerAutoSwitch,
   }));
+  const held = useWorkbenchSelector((snapshot) => snapshot.activeAutoSwitchHolds.gallery);
   // Live frames show only on In progress; Newest switches to finished results alone.
-  const enabled = mode === 'progress';
+  const enabled = isAutoSwitchFollowingLive(mode, held);
   const running = useActiveProgressTargets();
   const followed = useFollowedProgressTargets();
   const framed = useFramedProgressTargets();
@@ -62,7 +68,7 @@ export const LivePreviewFollowProvider = ({ children }: { children: ReactNode })
   }
   const pinnedSessionId = isStale ? null : selection.sessionId;
   // Sessions are in backend start order, so the newest running one is followed, not the one whose frame came last.
-  const followedSession = getAutoSwitchFollowedLive(mode, sessions, pinnedSessionId);
+  const followedSession = getAutoSwitchFollowedLive(mode, held, sessions, pinnedSessionId);
   const followedSessionId = followedSession?.id ?? null;
   const startingSession =
     enabled && followedSession?.state !== 'running'
@@ -74,17 +80,30 @@ export const LivePreviewFollowProvider = ({ children }: { children: ReactNode })
       sessions,
       gallerySessions,
       pinnedSessionId,
+      held,
+      followsLive: enabled,
       followedSessionId,
       startingSession,
       follow: (sessionId) => {
-        const { mode: nextMode, pinnedId } = pickAutoSwitch({ id: sessionId, kind: 'live' });
+        const { mode: nextMode, pinnedId } = pickAutoSwitch(mode, { id: sessionId, kind: 'live' });
         account.updateProjectPreferences({ viewerAutoSwitch: nextMode });
         setSelection({ projectId, sessionId: pinnedId });
       },
       pin: (sessionId) => setSelection({ projectId, sessionId }),
       showAll: () => setSelection({ projectId, sessionId: null }),
     }),
-    [account, sessions, gallerySessions, followedSessionId, pinnedSessionId, projectId, startingSession]
+    [
+      account,
+      enabled,
+      followedSessionId,
+      gallerySessions,
+      held,
+      mode,
+      pinnedSessionId,
+      projectId,
+      sessions,
+      startingSession,
+    ]
   );
   return <LivePreviewFollowContext value={value}>{children}</LivePreviewFollowContext>;
 };

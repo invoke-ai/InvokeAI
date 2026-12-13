@@ -42,6 +42,7 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import load_qwen3_5_text_encoder
+from invokeai.backend.model_manager.load.model_util import TokenizerSizing
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.moss_image.checkpoint_layout import drop_comfy_attention_config, split_fused_qkv
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
@@ -57,6 +58,10 @@ from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_gg
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import reject_incomplete_load
+
+# OpenMOSS-Team/MOSS-Image-Base 85975793: 316.77 MiB cold tokenizer peak over baseline,
+# including 19.07 MiB of files. Reserve parser overhead separately from file bytes.
+_MOSS_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 330 * 2**20
 
 MOSS_IMAGE_FP8_SKIP_PATTERNS: tuple[str, ...] = (
     "video_embedder",
@@ -277,6 +282,13 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
         if submodel_type is SubModelType.VAE:
             return TorchDevice.dtype_avoiding_float16(self._torch_dtype, device)
         return super()._select_model_dtype(config, submodel_type, device)
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return TokenizerSizing(model_path / "tokenizer", _MOSS_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Diffusers_MossImage_Config):
