@@ -1610,8 +1610,6 @@ const getBaseComponentSectionPolicy = (
           missingMessage: 'Generate needs a VAE for non-Diffusers ERNIE-Image models.',
         },
       ]);
-    case 'sensenova':
-      return EMPTY_COMPONENT_POLICY;
     case 'moss-image':
       return createPolicy(model.format !== 'diffusers', [
         {

@@ -5,10 +5,7 @@ from typing import TYPE_CHECKING, cast
 
 import torch
 
-from invokeai.backend.util.attention import (
-    SDPA_MATH_BYTES_PER_SCORE_ELEMENT,
-    sdpa_score_matrix_bytes,
-)
+from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import Line
 from invokeai.backend.working_memory.platform import platform_for
@@ -18,6 +15,32 @@ if TYPE_CHECKING:
     from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
 
 
+def _attention_score_bytes(
+    model: "NEOChatModel",
+    *,
+    image_tokens: int,
+    prefix_tokens: int,
+    device: torch.device,
+) -> int:
+    config = model.config.llm_config
+
+    def score_bytes(tokens: int, masked: bool) -> int:
+        return sdpa_score_matrix_bytes(
+            device=device,
+            dtype=torch.bfloat16,
+            num_heads=config.num_attention_heads,
+            head_dim=config.head_dim,
+            seq_len=tokens,
+            has_attn_mask=masked,
+        )
+
+    # Prefix and image attention execute in separate phases.
+    return max(
+        score_bytes(prefix_tokens, True),
+        score_bytes(image_tokens + prefix_tokens, False),
+    )
+
+
 def estimate_working_memory_bytes(
     model: "NEOChatModel",
     *,
@@ -25,6 +48,7 @@ def estimate_working_memory_bytes(
     height: int,
     positive_tokens: int,
     unconditional_tokens: int,
+    device: torch.device,
 ) -> int:
     """Reserve KV caches and conservative inference activation headroom.
 
@@ -49,8 +73,12 @@ def estimate_working_memory_bytes(
     # Conservative allowance for per-forward activations.
     activation_bytes = attended_tokens * 512 * 1024
 
-    # Allow for materialized attention scores if SDPA falls back to math.
-    attention_bytes = config.num_attention_heads * attended_tokens * attended_tokens * SDPA_MATH_BYTES_PER_SCORE_ELEMENT
+    attention_bytes = _attention_score_bytes(
+        model,
+        image_tokens=image_tokens,
+        prefix_tokens=max(positive_tokens, unconditional_tokens),
+        device=device,
+    )
 
     return max(
         4 * 2**30,
@@ -151,24 +179,11 @@ def estimate_sensenova_working_memory(
     and streamed-weight transients. The score-matrix term conservatively
     prices an attention backend that materializes its scores.
     """
-    config = model.config.llm_config
-    image_tokens = (width // 32) * (height // 32)
-    prefix_tokens = max(positive_tokens, unconditional_tokens)
-
-    def score_bytes(tokens: int, masked: bool) -> int:
-        return sdpa_score_matrix_bytes(
-            device=device,
-            dtype=torch.bfloat16,
-            num_heads=config.num_attention_heads,
-            head_dim=config.head_dim,
-            seq_len=tokens,
-            has_attn_mask=masked,
-        )
-
-    # Prefix and image attention execute in separate phases.
-    scores = max(
-        score_bytes(prefix_tokens, True),
-        score_bytes(image_tokens + prefix_tokens, False),
+    scores = _attention_score_bytes(
+        model,
+        image_tokens=(width // 32) * (height // 32),
+        prefix_tokens=max(positive_tokens, unconditional_tokens),
+        device=device,
     )
 
     features: dict[str, FeatureValue] = {

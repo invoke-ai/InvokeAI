@@ -2,6 +2,8 @@
 title: SenseNova
 description: Generate images with the native SenseNova-U1.6-8B-MoT model.
 lastUpdated: 2026-12-13
+sidebar:
+  order: 9.5
 ---
 
 SenseNova-U1.6-8B-MoT is a native multimodal model based on the
@@ -45,6 +47,8 @@ as a conservative starting size.
 Smaller resolutions can also be generated. Larger resolutions require
 more working memory; the pixel limit does not guarantee that a
 resolution will fit on your hardware.
+
+SenseNova generates its initial noise on the execution device. The same seed is not guaranteed to reproduce identical images across different devices or accelerator backends.
 
 ## Hardware requirements
 

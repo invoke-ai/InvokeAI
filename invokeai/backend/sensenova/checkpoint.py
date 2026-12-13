@@ -17,6 +17,13 @@ if TYPE_CHECKING:
 def checkpoint_shards(directory: Path) -> dict[Path, set[str]]:
     """Resolve the weight index without reading unrelated checkpoint files."""
     index_path = directory / "model.safetensors.index.json"
+
+    if not index_path.is_file():
+        raise ValueError(
+            "Missing SenseNova checkpoint index: model.safetensors.index.json. "
+            "Install the native SenseNova BF16 checkpoint."
+        )
+
     index = json.loads(index_path.read_text(encoding="utf-8"))
 
     if not isinstance(index, dict):

@@ -2,6 +2,8 @@
 title: SenseNova
 description: Bilder mit dem nativen Modell SenseNova-U1.6-8B-MoT generieren.
 lastUpdated: 2026-12-13
+sidebar:
+  order: 9.5
 ---
 
 SenseNova-U1.6-8B-MoT ist ein natives multimodales Modell auf Basis
@@ -13,8 +15,8 @@ BF16-Modell.
 
 ## Installation
 
-Installiere **SenseNova-U1.6-8B-MoT (BF16)** über Starter Models im
-Model Manager oder installiere das ursprüngliche Modell-Repository:
+Installieren Sie **SenseNova-U1.6-8B-MoT (BF16)** über Starter Models im
+Model Manager oder installieren Sie das ursprüngliche Modell-Repository:
 
 [SenseNova-U1.6-8B-MoT](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT)
 
@@ -27,7 +29,7 @@ das ursprüngliche NEO-unify-Layout statt einer Diffusers-Pipeline verwendet.
 
 ## Generierungseinstellungen
 
-Wähle das Modell in Generate aus und gib einen positiven Prompt ein.
+Wählen Sie das Modell in Generate aus und geben Sie einen positiven Prompt ein.
 
 | Einstellung | Standardwert |
 |---|---|
@@ -49,10 +51,12 @@ benötigen mehr Arbeitsspeicher während der Generierung; die
 Pixelgrenze garantiert nicht, dass eine Auflösung auf Ihrer
 Hardware generiert werden kann.
 
+SenseNova erzeugt das initiale Rauschen auf dem Ausführungsgerät. Derselbe Seed garantiert keine identischen Bilder auf unterschiedlichen Geräten oder Beschleuniger-Backends.
+
 ## Hardwareanforderungen
 
 Die Modellautoren empfehlen 24 GB VRAM und 64 GB Arbeitsspeicher
-für ihre ausgewogene Ladekonfiguration. Plane etwa 35 GB
+für ihre ausgewogene Ladekonfiguration. Planen Sie etwa 35 GB
 Speicherplatz für den ursprünglichen BF16-Checkpoint ein.
 
 InvokeAI unterstützt partielles Laden, sodass nicht das gesamte

@@ -46,7 +46,10 @@ The native sampling loop in `sampling.py` is adapted from `NEOChatModel.t2i_gene
   the corresponding MoE configuration and construction paths.
   Unsupported MoE configurations are rejected, including
   dictionary configurations declaring multiple experts.
-- `_vendor/__init__.py`: removes exports for the omitted MoE classes.
+- `_vendor/__init__.py`: removes exports for the omitted MoE classes
+  and unused Transformers AutoConfig/AutoModel registration.
+- `modeling_fm_modules.py`: removes unused normalization, convolutional
+  smoothing and alternative patch decoder classes.
 
 - `modeling_neo_chat.py`: removes unused image-to-image and
   interleaved-generation methods and their dedicated helpers.

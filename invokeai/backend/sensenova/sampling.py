@@ -34,6 +34,13 @@ def validate_image_size(width: int, height: int, image_patch_size: int = 32) -> 
         raise ValueError(f"SenseNova image area must not exceed {MAX_IMAGE_PIXELS:,} pixels.")
 
 
+def validate_vision_image_size(model: NEOChatModel, width: int, height: int) -> None:
+    max_side = model.patch_size * model.config.vision_config.max_position_embeddings_vision
+
+    if max(width, height) > max_side:
+        raise ValueError(f"SenseNova image dimensions must not exceed {max_side:,} pixels per side.")
+
+
 def tokenize_prompt(
     tokenizer: PreTrainedTokenizerBase,
     prompt: str,
@@ -106,6 +113,7 @@ def denoise(
     image_patch_size = patch_size * merge_size
 
     validate_image_size(width, height, image_patch_size)
+    validate_vision_image_size(model, width, height)
 
     if model.concat_time_token_num != 0:
         raise ValueError("Unsupported SenseNova time-token configuration.")

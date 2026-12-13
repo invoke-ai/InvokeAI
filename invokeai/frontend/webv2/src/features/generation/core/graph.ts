@@ -2484,8 +2484,7 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
 
-  // The denoise node records the effective generation parameters.
-  addMetadata(graph, denoise, settings, model, 'sensenova_txt2img', projectSettings, {
+  addMetadata(graph, output, settings, model, 'sensenova_txt2img', projectSettings, {
     clip_skip: undefined,
     cfg_rescale_multiplier: undefined,
     rand_device: undefined,
@@ -2497,8 +2496,6 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
 
   // Queue prompt batching requires a negative-prompt input even when the model does not use it.
   addNode(graph, { id: 'negative_prompt', type: 'string' });
-
-  addEdge(graph, denoise, 'metadata', output, 'metadata');
 
   return {
     conditioning: null,

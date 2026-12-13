@@ -21,34 +21,8 @@ __all__ = [
     "NEOChatModel",
     "NEOVisionModel",
     "Qwen3ForCausalLM",
-    "register",
     "set_attn_backend",
     "get_attn_backend",
     "effective_attn_backend",
     "has_flash_attn",
 ]
-
-
-_REGISTERED = False
-
-
-def register() -> None:
-    """Register NEO-Unify types with ``transformers.Auto*``.
-
-    After calling this (or simply ``import sensenova_u1``), users can load a
-    SenseNova-U1 checkpoint via plain ``AutoConfig.from_pretrained`` /
-    ``AutoModel.from_pretrained``.
-    """
-    global _REGISTERED
-    if _REGISTERED:
-        return
-
-    from transformers import AutoConfig, AutoModel
-
-    AutoConfig.register("neo_vision", NEOVisionConfig, exist_ok=True)
-    AutoConfig.register("neo_chat", NEOChatConfig, exist_ok=True)
-
-    AutoModel.register(NEOVisionConfig, NEOVisionModel, exist_ok=True)
-    AutoModel.register(NEOChatConfig, NEOChatModel, exist_ok=True)
-
-    _REGISTERED = True

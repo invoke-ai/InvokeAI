@@ -7,7 +7,12 @@ import torch
 from pydantic import ValidationError
 
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
-from invokeai.backend.sensenova.sampling import denoise, shifted_timesteps, validate_image_size
+from invokeai.backend.sensenova.sampling import (
+    denoise,
+    shifted_timesteps,
+    validate_image_size,
+    validate_vision_image_size,
+)
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import SenseNovaConditioningInfo
 
 
@@ -55,6 +60,51 @@ def test_denoise_rejects_oversized_image_before_sampling():
             conditioning,
             width=4096,
             height=4128,
+            steps=1,
+            cfg_scale=1.0,
+            seed=42,
+            device=torch.device("cpu"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(2048, 32), (32, 2048)],
+)
+def test_vision_image_size_accepts_position_limit(width, height):
+    model = SimpleNamespace(
+        patch_size=16,
+        config=SimpleNamespace(
+            vision_config=SimpleNamespace(max_position_embeddings_vision=128),
+        ),
+    )
+
+    validate_vision_image_size(model, width, height)
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(2080, 32), (32, 2080)],
+)
+def test_denoise_rejects_vision_position_overflow(width, height):
+    model = SimpleNamespace(
+        patch_size=16,
+        downsample_ratio=0.5,
+        config=SimpleNamespace(
+            vision_config=SimpleNamespace(max_position_embeddings_vision=128),
+        ),
+    )
+    conditioning = SenseNovaConditioningInfo(
+        positive_input_ids=torch.tensor([[1]], dtype=torch.long),
+        unconditional_input_ids=torch.tensor([[2]], dtype=torch.long),
+    )
+
+    with pytest.raises(ValueError, match="2,048 pixels per side"):
+        denoise(
+            model,
+            conditioning,
+            width=width,
+            height=height,
             steps=1,
             cfg_scale=1.0,
             seed=42,
@@ -222,7 +272,10 @@ def test_rgb_conversion_rejects_non_rgb_latents():
 )
 def test_denoise_uses_execution_device_and_preserves_model_config(cfg_scale, cancel):
     device = torch.device("cpu")
-    config = SimpleNamespace(t_eps=0.125)
+    config = SimpleNamespace(
+        t_eps=0.125,
+        vision_config=SimpleNamespace(max_position_embeddings_vision=128),
+    )
     cache_layers = []
     predictions = []
 

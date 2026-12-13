@@ -279,3 +279,194 @@ def test_checkpoint_inspection_rejects_unsupported_generation_config(tiny_checkp
 
     with pytest.raises(ValueError, match="Unsupported SenseNova"):
         inspect_sensenova_checkpoint(directory)
+
+
+@pytest.fixture
+def tokenizer_checkpoint(tiny_checkpoint):
+    from tokenizers import Tokenizer
+    from tokenizers.models import BPE
+    from transformers import PreTrainedTokenizerFast
+
+    directory, _ = tiny_checkpoint
+
+    vocab = {
+        "<pad>": 0,
+        "<bos>": 1,
+        "<eos>": 2,
+        "<unk>": 3,
+        "a": 4,
+        "b": 5,
+        "c": 6,
+    }
+
+    backend = Tokenizer(BPE(vocab=vocab, merges=[], unk_token="<unk>"))
+
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=backend,
+        pad_token="<pad>",
+        bos_token="<bos>",
+        eos_token="<eos>",
+        unk_token="<unk>",
+        model_max_length=128,
+    )
+
+    tokenizer.save_pretrained(directory)
+    backend.model.save(str(directory))
+
+    return directory
+
+
+def test_factory_identifies_sensenova(tokenizer_checkpoint):
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+    from invokeai.backend.model_manager.configs.main import Main_Diffusers_SenseNova_Config
+    from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+
+    result = ModelConfigFactory.from_model_on_disk(
+        tokenizer_checkpoint,
+        allow_unknown=True,
+    )
+
+    config = result.config
+
+    assert isinstance(config, Main_Diffusers_SenseNova_Config)
+    assert config.base == BaseModelType.SenseNova
+    assert config.type == ModelType.Main
+    assert config.format == ModelFormat.Diffusers
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        (
+            {"quantization_config": {"quant_method": "fp8"}},
+            "Install the native SenseNova BF16 checkpoint",
+        ),
+        (
+            {"architectures": ["UnsupportedModel"]},
+            "Unsupported SenseNova model architecture",
+        ),
+    ],
+)
+def test_factory_refuses_unsupported_sensenova(tokenizer_checkpoint, overrides, message):
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+    from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError
+
+    config_path = tokenizer_checkpoint / "config.json"
+    declared = json.loads(config_path.read_text(encoding="utf-8"))
+    declared.update(overrides)
+    config_path.write_text(json.dumps(declared), encoding="utf-8")
+
+    result = ModelConfigFactory.from_model_on_disk(
+        tokenizer_checkpoint,
+        allow_unknown=True,
+    )
+
+    assert result.config is None
+    assert any(isinstance(error, InvalidMatchError) and message in str(error) for error in result.invalid_matches)
+
+
+@pytest.mark.parametrize(
+    ("filename", "message"),
+    [
+        (
+            "model.safetensors.index.json",
+            "model.safetensors.index.json",
+        ),
+        (
+            "merges.txt",
+            "SenseNova tokenizer is incomplete",
+        ),
+        (
+            "tokenizer_config.json",
+            "SenseNova tokenizer is incomplete",
+        ),
+        (
+            "vocab.json",
+            "SenseNova tokenizer is incomplete",
+        ),
+    ],
+)
+def test_factory_refuses_incomplete_sensenova(tokenizer_checkpoint, filename, message):
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+    from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError
+
+    (tokenizer_checkpoint / filename).unlink()
+
+    result = ModelConfigFactory.from_model_on_disk(
+        tokenizer_checkpoint,
+        allow_unknown=True,
+    )
+
+    assert result.config is None
+    assert any(isinstance(error, InvalidMatchError) and message in str(error) for error in result.invalid_matches)
+
+
+def test_checkpoint_inspection_rejects_wrong_model_type(tiny_checkpoint):
+    from invokeai.backend.sensenova.checkpoint import inspect_sensenova_checkpoint
+
+    directory, _ = tiny_checkpoint
+    config_path = directory / "config.json"
+
+    declared = json.loads(config_path.read_text(encoding="utf-8"))
+    declared["model_type"] = "unsupported"
+    config_path.write_text(json.dumps(declared), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Not a SenseNova"):
+        inspect_sensenova_checkpoint(directory)
+
+
+def test_tokenizer_loader_preserves_conversation_template(tokenizer_checkpoint):
+    import logging
+    from unittest.mock import Mock
+
+    from invokeai.app.services.config.config_default import get_config
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+    from invokeai.backend.model_manager.configs.main import Main_Diffusers_SenseNova_Config
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+    from invokeai.backend.model_manager.load.model_loaders.sensenova import SenseNovaModelLoader
+    from invokeai.backend.model_manager.taxonomy import SubModelType
+
+    config_path = tokenizer_checkpoint / "config.json"
+    declared = json.loads(config_path.read_text(encoding="utf-8"))
+
+    # Use a distinct value to ensure the loader reads the checkpoint's
+    # template rather than supplying a hardcoded default.
+    declared["template"] = "test-conversation-template"
+    config_path.write_text(json.dumps(declared), encoding="utf-8")
+
+    result = ModelConfigFactory.from_model_on_disk(tokenizer_checkpoint)
+    config = result.config
+
+    assert isinstance(config, Main_Diffusers_SenseNova_Config)
+
+    loader = SenseNovaModelLoader(
+        app_config=get_config(),
+        logger=logging.getLogger(__name__),
+        ram_cache=Mock(spec=ModelCache),
+    )
+
+    tokenizer = loader._load_model(config, SubModelType.Tokenizer)
+
+    assert tokenizer.init_kwargs["sensenova_template"] == "test-conversation-template"
+    assert tokenizer.encode("abc", add_special_tokens=False) == [4, 5, 6]
+
+
+def test_factory_refuses_sensenova_without_weights(tokenizer_checkpoint):
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+
+    (tokenizer_checkpoint / "model.safetensors.index.json").unlink()
+
+    for shard in tokenizer_checkpoint.glob("*.safetensors"):
+        shard.unlink()
+
+    result = ModelConfigFactory.from_model_on_disk(
+        tokenizer_checkpoint,
+        allow_unknown=True,
+    )
+
+    assert result.config is None
+    assert any(
+        "Missing SenseNova checkpoint index" in str(error)
+        and "Install the native SenseNova BF16 checkpoint" in str(error)
+        for error in result.invalid_matches
+    )

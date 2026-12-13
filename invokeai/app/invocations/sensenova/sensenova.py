@@ -36,6 +36,7 @@ from invokeai.backend.sensenova.sampling import (
     denoise,
     tokenize_prompt,
     validate_image_size,
+    validate_vision_image_size,
 )
 from invokeai.backend.sensenova.working_memory import (
     estimate_sensenova_working_memory,
@@ -254,6 +255,8 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
         if not isinstance(model, NEOChatModel):
             raise ValueError("Expected a SenseNova NEO-unify model.")
 
+        validate_vision_image_size(model, self.width, self.height)
+
         device = handle.compute_device
         positive_tokens = conditioning.positive_input_ids.shape[1]
         unconditional_tokens = conditioning.unconditional_input_ids.shape[1] if self.cfg_scale > 1 else 0
@@ -284,6 +287,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 height=self.height,
                 positive_tokens=positive_tokens,
                 unconditional_tokens=unconditional_tokens,
+                device=device,
             )
 
         with handle.model_on_device(
