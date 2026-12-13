@@ -132,6 +132,36 @@ def test_only_the_tower_tensors_are_read(tmp_path: Path) -> None:
     assert set(tensors) == {k for k in state_dict if k.startswith("model.visual.")}
 
 
+@needs_mapping_that_shows_file_writes
+def test_dense_mixed_component_owns_only_the_selected_tensors(tmp_path: Path) -> None:
+    path = tmp_path / "mixed.safetensors"
+    visual = torch.arange(8, dtype=torch.float32)
+    language = torch.ones(1024 * 1024, dtype=torch.float32)
+    save_file({"visual.weight": visual, "language_model.weight": language}, str(path))
+
+    mapped_storage_ids: set[int] = set()
+    tensors = read_qwen3vl_visual_tower_tensors([path], mapped_storage_ids)
+
+    assert set(tensors) == {"visual.weight"}
+    assert torch.equal(tensors["visual.weight"], visual)
+    assert mapped_storage_ids == set()
+    assert tensors_reading_the_file(tensors, path) == []
+
+
+@needs_mapping_that_shows_file_writes
+def test_dense_vision_only_shard_remains_mapped(tmp_path: Path) -> None:
+    path = tmp_path / "vision-only.safetensors"
+    visual = torch.arange(8, dtype=torch.float32)
+    save_file({"visual.weight": visual}, str(path))
+
+    mapped_storage_ids: set[int] = set()
+    tensors = read_qwen3vl_visual_tower_tensors([path], mapped_storage_ids)
+
+    assert torch.equal(tensors["visual.weight"], visual)
+    assert mapped_storage_ids == {tensors["visual.weight"].untyped_storage().data_ptr()}
+    assert tensors_reading_the_file(tensors, path) == ["visual.weight"]
+
+
 def test_mixed_shards_report_only_mmap_tower_storages(tmp_path: Path) -> None:
     """A pread FP8 shard and mmap dense shard must not be collapsed into one ownership flag."""
     mmap_path = tmp_path / "model-00001-of-00002.safetensors"

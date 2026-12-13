@@ -134,6 +134,8 @@ def load_safetensors_checkpoint(
     *,
     select: Callable[[dict[str, str]], Mapping[str, str]] | None = None,
     owned: bool = False,
+    component: bool = False,
+    mapped_storage_ids: set[int] | None = None,
 ) -> dict[str, torch.Tensor]:
     """Load a single-file checkpoint with the backend :func:`safetensors_backend` picks for it.
 
@@ -144,7 +146,10 @@ def load_safetensors_checkpoint(
     keyed by the file's own names, whatever ``select`` renamed.
 
     ``owned`` reads with ``pread`` whatever the file stores, for a caller whose tensors stay views of the file even
-    though it holds no float8 weight: a bf16 tower, whose cast to bf16 returns the tensor itself.
+    though it holds no float8 weight: a bf16 tower, whose cast to bf16 returns the tensor itself. ``component`` is
+    for a separately cached selection: a partial dense selection uses ``pread`` so it cannot pin unrelated shard
+    tensors, while a selection covering the full shard keeps ``mmap``. FP8 files use the backend selected for their
+    quantized weights in either mode. ``mapped_storage_ids`` reports only mapped tensors read by this call.
 
     The loader base class requests admission for the checkpoint read before ``_load_model`` runs.
     """
@@ -160,8 +165,13 @@ def load_safetensors_checkpoint(
     if absent:
         raise ValueError(f"{Path(path).name} has no tensor '{absent[0]}'.")
     backend = "pread" if owned else _backend_for(header)
+    if component and backend == "mmap" and len(names) != len(header):
+        backend = "pread"
     with safe_open(str(path), framework="pt", device="cpu", backend=backend) as f:
-        return {key: f.get_tensor(key) for key in names}
+        tensors = {key: f.get_tensor(key) for key in names}
+    if mapped_storage_ids is not None and backend == "mmap":
+        mapped_storage_ids.update(tensor.untyped_storage().data_ptr() for tensor in tensors.values())
+    return tensors
 
 
 def parse_quantization_metadata(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
