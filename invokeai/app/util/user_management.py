@@ -28,10 +28,22 @@ _config_help = (
     "root). Use the one the server runs with, so the database matches. If omitted, the root's invokeai.yaml is used."
 )
 
+_expect_database_id_help = (
+    "Act only on the database with this id, as `invoke-userlist --installation --json` printed it as database_id; if "
+    "the configuration now selects another, stop with exit status 3 before opening any database."
+)
+# The exit status for `--expect-database-id` not matching, which a caller can tell from a generic failure.
+_DATABASE_CHANGED = 3
+
 # The configuration file the entry point was given with --config; `_cli_config` reads it.
 _config_file: Path | None = None
 # Whether the entry point reports errors as JSON on stderr (`invoke-userlist --json`) instead of as text.
 _json_errors = False
+# The configuration this run loaded, so the configuration that was checked is the one the command uses;
+# `_select_install` resets it.
+_loaded_config: Any = None
+# The database id the caller listed accounts from (`--expect-database-id`); the command acts on no other database.
+_expected_database_id: str | None = None
 
 # These commands write to the database from their own process, so they cannot raise the
 # in-process event that makes a running server re-authorize immediately. What the server
@@ -62,16 +74,32 @@ def _config_failure(error: BaseException, source: Path | None) -> str:
             mark = getattr(candidate, "problem_mark", None)
             line = f" at line {mark.line + 1}" if mark is not None else ""
             return f"Configuration file {where} is not valid YAML{line}"
-    if isinstance(error, FileNotFoundError):
-        return f"Configuration file {where} does not exist"
     if isinstance(error, OSError) and error.strerror:
+        # The file that failed need not be the configuration: a backup copy made while migrating it is another.
+        if error.filename is not None and (source is None or Path(str(error.filename)).resolve() != source.resolve()):
+            return f"Cannot read or write {error.filename}: {error.strerror}"
+        if isinstance(error, FileNotFoundError):
+            return f"Configuration file {where} does not exist"
         return f"Cannot read {where}: {error.strerror}"
     return f"{where} is not a valid InvokeAI configuration ({type(error).__name__})"
 
 
+def _database_id(config: Any) -> str:
+    from invokeai.app.services.shared.database.startup import database_identity
+
+    try:
+        return database_identity(config)
+    except ValueError as e:
+        _fail(str(e))
+
+
 def _cli_config() -> Any:
     """The install's config, from the environment and its `invokeai.yaml` as the app reads them: where its database
-    is (`db_dir`, `db_url`), and its other paths."""
+    is (`db_dir`, `db_url`), and its other paths. Loaded once per run, and checked against `--expect-database-id`
+    when it is, before anything opens the database."""
+    global _loaded_config
+    if _loaded_config is not None:
+        return _loaded_config
     from invokeai.app.services.config import get_config
     from invokeai.app.services.config.config_default import INIT_FILE, load_config_from_root
 
@@ -80,31 +108,46 @@ def _cli_config() -> Any:
     except Exception as e:
         _fail(_config_failure(e, None))
     try:
-        return load_config_from_root(root, _config_file)
+        config = load_config_from_root(root, _config_file)
     except Exception as e:
         _fail(_config_failure(e, _config_file or root / INIT_FILE))
+    if _expected_database_id is not None and _database_id(config) != _expected_database_id:
+        _fail("The database changed since the accounts were listed: load them again.", status=_DATABASE_CHANGED)
+    _loaded_config = config
+    return config
 
 
 def _add_install_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--root", "-r", help=_root_help)
     parser.add_argument("--config", dest="config_file", help=_config_help)
+    parser.add_argument("--expect-database-id", help=_expect_database_id_help)
 
 
-def _fail(message: str) -> NoReturn:
+def _fail(message: str, status: int = 1) -> NoReturn:
     if _json_errors:
         print(json.dumps({"error": message}), file=sys.stderr)
     else:
-        print(f"❌ Error: {message}")
-    sys.exit(1)
+        line = f"❌ Error: {message}"
+        try:
+            print(line)
+        except UnicodeEncodeError:
+            # A stdout that cannot encode the marker must not replace the exit status with a traceback.
+            encoding = sys.stdout.encoding or "ascii"
+            print(line.encode(encoding, errors="backslashreplace").decode(encoding))
+    sys.exit(status)
 
 
 def _select_install(args: argparse.Namespace, json_errors: bool = False) -> None:
     """Point the command at the installation the arguments name; the server's own `--root` and `--config`. An empty
     value, or a config file that does not exist, stops the command before it opens any database: treated as
     omitted, an empty shell variable would quietly open another installation's database."""
-    global _config_file, _json_errors
+    global _config_file, _json_errors, _loaded_config, _expected_database_id
     _json_errors = json_errors
     _config_file = None
+    _loaded_config = None
+    _expected_database_id = args.expect_database_id
+    if args.expect_database_id is not None and not args.expect_database_id:
+        _fail("--expect-database-id is empty")
     if args.root is not None:
         if not args.root:
             _fail("--root is empty")
@@ -123,6 +166,9 @@ def _select_install(args: argparse.Namespace, json_errors: bool = False) -> None
         _config_file = root / args.config_file
         if not _config_file.is_file():
             _fail(f"Configuration file {_config_file} does not exist")
+    if _expected_database_id is not None:
+        # Before any prompt: nothing is asked, or opened, for a database other than the one listed.
+        _cli_config()
 
 
 def _prepare_deleted_user_fonts(config: Any, db: Any, user_id: str, logger: Any) -> tuple[Any | None, tuple[str, ...]]:
@@ -545,6 +591,7 @@ def _show_installation(as_json: bool) -> bool:
             "config_file": str(config.config_file_path),
             "database": database,
             "database_set_by": variable,
+            "database_id": _database_id(config),
         }
         print(json.dumps(info, indent=2))
     else:

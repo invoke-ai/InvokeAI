@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -98,6 +99,12 @@ def test_the_commands_use_the_database_the_install_configures(tmp_path: Path, mo
     monkeypatch.setattr("invokeai.app.services.config.get_config", lambda: SimpleNamespace(root_path=tmp_path))
 
     assert user_management._cli_config().db_path == (tmp_path / "elsewhere" / "invokeai.db").resolve()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_command_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(user_management, "_loaded_config", None)
+    monkeypatch.setattr(user_management, "_expected_database_id", None)
 
 
 @pytest.fixture(autouse=True)
@@ -607,7 +614,10 @@ def test_installation_names_the_root_config_file_and_sqlite_database(
 ) -> None:
     root = real_config_root.resolve()
 
-    assert _installation(monkeypatch, capfd) == {
+    info = _installation(monkeypatch, capfd)
+
+    assert re.fullmatch(r"[0-9a-f]{64}", info.pop("database_id"))
+    assert info == {
         "root": str(root),
         "config_file": str(root / "invokeai.yaml"),
         "database": str(root / "databases" / "invokeai.db"),
@@ -718,3 +728,181 @@ def test_an_invalid_environment_leaks_no_value_from_a_fresh_process(
         assert "port" in json.loads(result.stderr)["error"]
     else:
         assert "❌" in result.stdout
+
+
+def _database_id(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], *argv: str) -> str:
+    return _installation(monkeypatch, capfd, *argv)["database_id"]
+
+
+def test_the_installation_id_is_stable_and_follows_the_database(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    default_id = _database_id(monkeypatch, capfd)
+
+    assert default_id == _database_id(monkeypatch, capfd)
+    monkeypatch.setenv("INVOKEAI_DB_DIR", "elsewhere")
+    assert _database_id(monkeypatch, capfd) != default_id
+
+
+def test_a_matching_database_id_lets_the_command_run(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    users = _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+    expected = _database_id(monkeypatch, capfd)
+
+    argv = ("--expect-database-id", expected, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 0
+
+    assert users.authenticate("admin@test.com", "NewPassword123") is not None
+
+
+def test_a_mismatching_database_id_stops_the_command_before_it_changes_anything(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    users = _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+
+    argv = ("--expect-database-id", "0" * 64, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 3
+
+    assert "changed since the accounts were listed" in capfd.readouterr().out
+    assert users.authenticate("admin@test.com", "OldPassword123") is not None
+
+
+def test_a_config_change_after_listing_leaves_both_databases_alone(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    first = _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+    second = _write_install(real_config_root, "selected", "admin@test.com", "OldPassword123")
+    listed = _database_id(monkeypatch, capfd)
+    (real_config_root / "invokeai.yaml").write_text('schema_version: "4.0.3"\ndb_dir: selected\n')
+
+    argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 3
+
+    assert first.authenticate("admin@test.com", "OldPassword123") is not None
+    assert second.authenticate("admin@test.com", "OldPassword123") is not None
+
+
+def test_a_mismatching_database_id_is_a_json_error_under_json(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+    capfd.readouterr()
+
+    assert _run(monkeypatch, user_management.userlist, "--json", "--expect-database-id", "0" * 64) == 3
+
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert "changed since the accounts were listed" in json.loads(captured.err)["error"]
+
+
+def test_an_empty_expected_database_id_is_refused(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(monkeypatch, user_management.userlist, "--json", "--expect-database-id=") == 1
+
+    assert "--expect-database-id is empty" in json.loads(capfd.readouterr().err)["error"]
+
+
+def test_a_failing_migration_backup_changes_no_database(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    from invokeai.app.services.config import config_default
+
+    selected = _write_install(real_config_root, "selected", "admin@test.com", "OldPassword123")
+    default = _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+    (real_config_root / "invokeai.yaml").write_text('schema_version: "4.0.2"\ndb_dir: selected\n')
+    real_copy = config_default.shutil.copy
+
+    def copy(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(dst).endswith(".bak"):
+            raise FileNotFoundError(2, "No such file or directory", str(dst))
+        return real_copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(config_default.shutil, "copy", copy)
+
+    argv = ("--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 1
+
+    out = capfd.readouterr().out
+    assert "invokeai.yaml.bak" in out
+    assert "does not exist" not in out
+    assert selected.authenticate("admin@test.com", "OldPassword123") is not None
+    assert default.authenticate("admin@test.com", "OldPassword123") is not None
+
+
+class _AsciiStdout(io.TextIOWrapper):
+    def __init__(self) -> None:
+        super().__init__(io.BytesIO(), encoding="ascii")
+
+
+def test_a_refusal_keeps_its_exit_status_when_stdout_cannot_encode_the_marker(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+    stdout = _AsciiStdout()
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    argv = ("--expect-database-id", "0" * 64, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 3
+
+    stdout.flush()
+    text = stdout.buffer.getvalue().decode("ascii")  # type: ignore[attr-defined]
+    assert "changed since the accounts were listed" in text
+    assert "Traceback" not in text + capfd.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["usermod", "userdel"])
+def test_a_mismatching_database_id_stops_an_interactive_command_before_it_asks_anything(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, command: str
+) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr("builtins.input", lambda prompt="": asked.append(prompt) or "")
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": asked.append(prompt) or "")
+
+    assert _run(monkeypatch, getattr(user_management, command), "--expect-database-id", "0" * 64) == 3
+
+    assert asked == []
+
+
+def test_the_configuration_that_was_checked_is_the_one_the_command_uses(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    first = _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+    second = _write_install(real_config_root, "selected", "admin@test.com", "OldPassword123")
+    listed = _database_id(monkeypatch, capfd)
+    answers = iter(["admin@test.com", "Renamed", "n", "n"])
+
+    def ask(prompt: str = "") -> str:
+        # The configuration changes while the command waits for its first answer.
+        (real_config_root / "invokeai.yaml").write_text('schema_version: "4.0.3"\ndb_dir: selected\n')
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", ask)
+
+    assert _run(monkeypatch, user_management.usermod, "--expect-database-id", listed) == 0
+
+    assert first.get_by_email("admin@test.com").display_name == "Renamed"
+    assert second.get_by_email("admin@test.com").display_name == "Admin"
+
+
+def test_a_changed_database_is_refused_before_anything_is_created(
+    monkeypatch: pytest.MonkeyPatch, real_config_root: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _write_install(real_config_root, "databases", "admin@test.com", "OldPassword123")
+    listed = _database_id(monkeypatch, capfd)
+    (real_config_root / "invokeai.yaml").write_text('schema_version: "4.0.3"\ndb_dir: not-there\n')
+
+    argv = ("--expect-database-id", listed, "--email", "admin@test.com", "--password", "NewPassword123")
+    assert _run(monkeypatch, user_management.usermod, *argv) == 3
+
+    assert not (real_config_root / "not-there").exists()
+
+
+def test_a_config_file_that_vanished_is_named_even_when_given_by_a_relative_path(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    requested = root / ".." / "x.yaml"
+    gone = FileNotFoundError(2, "No such file or directory", str((tmp_path / "x.yaml").resolve()))
+
+    assert "does not exist" in user_management._config_failure(gone, requested)

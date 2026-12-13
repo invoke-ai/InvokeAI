@@ -790,18 +790,16 @@ def load_config_from_root(root: Path, config_file: Optional[Path] = None) -> Inv
     """The config of the install at `root`, from the environment and its `invokeai.yaml` (or `config_file`, as the
     server's `--config`) as `get_config` reads them, for the maintenance scripts. Unlike `get_config` it writes no
     example or default config file and copies no legacy model configs; like it, it migrates an `invokeai.yaml` of an
-    older schema. An explicit `config_file` must exist: it is read without a prior check, so one removed in between
-    raises `FileNotFoundError` rather than yielding the defaults, which would open another database. Only the root's
-    own `invokeai.yaml` may be missing."""
+    older schema. An explicit `config_file` must exist; only the root's own `invokeai.yaml` may be absent, which gives
+    the defaults. Once a file is there it is read without a catch: a file removed in between, or a failing backup
+    during migration, raises instead of yielding the defaults, which would open another database."""
     config = InvokeAIAppConfig()
     config._root = root
     config._config_file = config_file
     path = config.config_file_path
-    try:
-        config.update_config(load_and_migrate_config(path), clobber=False)
-    except FileNotFoundError:
-        if config_file is not None:
-            raise FileNotFoundError(f"Configuration file {path} does not exist") from None
+    if config_file is None and not path.exists():
+        return config
+    config.update_config(load_and_migrate_config(path), clobber=False)
     return config
 
 

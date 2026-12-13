@@ -1,5 +1,6 @@
 """Opening the database a config names: the SQLite file in `db_dir`, or the MySQL or MariaDB database of `db_url`."""
 
+import hashlib
 import os
 import re
 from logging import Logger
@@ -39,6 +40,29 @@ def database_environment_variable(config: InvokeAIAppConfig) -> Optional[str]:
     opens another database."""
     variable = "INVOKEAI_DB_URL" if config.db_url else "INVOKEAI_DB_DIR"
     return variable if any(name.upper() == variable and value for name, value in os.environ.items()) else None
+
+
+def database_identity(config: InvokeAIAppConfig) -> str:
+    """A stable id of where the config's database is, so a tool that listed its accounts can refuse to act when the
+    config now points elsewhere: the SQLite file's resolved path, or the backend, host, port, unix socket and database
+    name of an external database. Not its user, password or other URL options, which can hold secrets, and not what
+    is at that place: a database replaced there keeps its id. Another spelling of the same location may only cause
+    a refusal. Raises `ValueError`, without repeating the URL, for a URL that cannot be read."""
+    if config.db_url:
+        url = parse_database_url(config.db_url)
+        database = url.database or ""
+        if any(character in database for character in ":@/"):
+            raise ValueError(
+                "The database URL cannot be read. Percent-encode the characters @ : / % # in its user name and "
+                "password, e.g. @ as %40."
+            )
+        socket = url.query.get("unix_socket", "")
+        identity = f"url:{url.get_backend_name()}|{(url.host or '').lower()}|{url.port}|{socket}|{database}"
+    elif config.use_memory_db:
+        identity = "memory"
+    else:
+        identity = "sqlite:" + str(config.db_path)
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
 def init_database(config: InvokeAIAppConfig, logger: Logger, image_files: ImageFileStorageBase) -> Database:

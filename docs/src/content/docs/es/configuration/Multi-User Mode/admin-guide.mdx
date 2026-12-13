@@ -159,7 +159,7 @@ Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entor
 | `invoke-useradd` | Añade un usuario. `--admin` lo convierte en administrador; si además se usa `--transfer-single-user-work`, el nuevo administrador también recibe el [trabajo del modo de un solo usuario](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
 | `invoke-usermod` | Cambia el nombre visible, la contraseña o el rol (`--admin`, `--no-admin`). Por sí solo, `--transfer-single-user-work` da a un administrador el trabajo del modo de un solo usuario, y `--return-to-single-user` [devuelve el trabajo de una cuenta](#return-work-to-single-user-mode) a ese modo | `invoke-usermod` |
 | `invoke-userdel` | Elimina un usuario. Pide confirmación a menos que pases `--force` | `invoke-userdel --email ana@example.com` |
-| `invoke-userlist` | Enumera todas las cuentas. `--json` imprime JSON. `--installation` muestra en su lugar la raíz, el archivo de configuración y la base de datos sobre los que actúan los comandos (`--json` los imprime como un solo objeto, y `database_set_by` nombra la variable `INVOKEAI_DB_URL` o `INVOKEAI_DB_DIR` que fija la base de datos, o `null`); nunca abre la base de datos ni imprime una URL de base de datos | `invoke-userlist` |
+| `invoke-userlist` | Enumera hasta 100 cuentas. `--json` imprime JSON. `--installation` muestra en su lugar la raíz, el archivo de configuración y la base de datos sobre los que actúan los comandos (`--json` los imprime como un solo objeto, y `database_set_by` nombra la variable `INVOKEAI_DB_URL` o `INVOKEAI_DB_DIR` que fija la base de datos, o `null`, y `database_id`, un identificador de la base de datos que acepta `--expect-database-id`); nunca abre la base de datos ni imprime una URL de base de datos | `invoke-userlist` |
 
 - **Preguntas.** `invoke-useradd` pregunta todo a menos que pases `--email` o `--password`, y entonces necesita ambos. `invoke-useradd --admin` a secas pregunta el resto y crea un administrador. `invoke-usermod` e `invoke-userdel` preguntan todo a menos que pases `--email`; sin él, otras opciones como `--name` se ignoran. `--root` y `--config` no desactivan las preguntas. `invoke-userlist` nunca pregunta.
 - Las contraseñas establecidas aquí siempre deben tener al menos 8 caracteres con una mayúscula, una minúscula y un dígito, diga lo que diga `strict_password_checking`.
@@ -167,6 +167,7 @@ Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entor
 - Si `invoke-useradd --transfer-single-user-work` no puede transferir el trabajo, por ejemplo mientras se ejecuta un trabajo del modo de un solo usuario, crea igualmente la cuenta, lo indica y termina con un error. Transfiere el trabajo más tarde con `invoke-usermod --transfer-single-user-work` o desde la página **Users**.
 - `invoke-useradd` en modo interactivo pregunta si un nuevo administrador debe recibir el trabajo del modo de un solo usuario.
 - Todos los comandos aceptan `--root <path>` y `--config <file>`, como `invokeai-web`. Sin `--root`, la raíz es `$INVOKEAI_ROOT`, después la carpeta superior del entorno virtual activo y después `~/invokeai`. Sin `--config` se usa el `invokeai.yaml` de la raíz.
+- `--expect-database-id <id>` hace que un comando actúe solo sobre la base de datos con ese identificador, tal como lo imprimió `invoke-userlist --installation --json` en `database_id`. Si la configuración ahora selecciona otra base de datos, el comando se detiene con el estado de salida 3 antes de abrir ninguna base de datos, de modo que una cuenta listada desde una base de datos no se cambia en otra. El identificador compara la ruta del archivo SQLite, o el backend, el host, el puerto, el socket y el nombre de la base de datos del servidor; no el usuario, la contraseña ni otras opciones de la URL. Una base de datos sustituida en el mismo lugar conserva su identificador.
 - Un comando solo cambia la base de datos que abre. Elige la que usa tu servidor: el mismo `--root` y `--config`, y la misma variable de entorno `INVOKEAI_DB_URL` o `INVOKEAI_DB_DIR` si has definido una para el servidor. En modo multiusuario, el servidor imprime al iniciarse el correo de la cuenta de administrador, su raíz y su base de datos, y su archivo de configuración cuando no es el `invokeai.yaml` de la raíz. Cada comando registra la base de datos que abre (`Initializing database at …` o `Connecting to database …`, sin credenciales), para que puedas compararlas. **Reset password** del launcher solo llega a la propia carpeta de la instalación del launcher, y solo si el servidor usa el `invokeai.yaml` propio de esa raíz sin una base de datos definida solo en su entorno; para cualquier otra, usa estos comandos con las mismas opciones.
 - **Docker.** Ejecuta los comandos dentro del contenedor, por ejemplo `docker exec -it <container> invoke-usermod --root <root>`, donde `<container>` es el nombre que muestra `docker ps` y `<root>` la raíz que imprime el servidor. Con el archivo Compose proporcionado, `docker compose exec invokeai-cuda invoke-usermod` hace lo mismo (el servicio es `invokeai-cuda`, `invokeai-cpu` o `invokeai-rocm`).
 - `invoke-usermod --password-stdin` lee la nueva contraseña de la entrada estándar, una línea, como UTF-8. Requiere `--email`, excluye `--password` y mantiene la contraseña fuera de la lista de procesos y del historial del shell. Si la escribes en un terminal, no se muestra. Windows PowerShell 5.1 envía ASCII a los programas mientras `$OutputEncoding` no esté configurado como UTF-8, así que allí usa `invoke-usermod` interactivo.
@@ -175,8 +176,9 @@ Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entor
 <summary>Salida de `--help`</summary>
 
 ```text
-usage: invoke-useradd [-h] [--root ROOT] [--config CONFIG_FILE] [--email EMAIL] [--password PASSWORD]
-                      [--name NAME] [--admin] [--transfer-single-user-work]
+usage: invoke-useradd [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
+                      [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+                      [--transfer-single-user-work]
 
 Add a user to the InvokeAI database
 
@@ -188,11 +190,14 @@ options:
   --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
                         path is relative to the root). Use the one the server runs with, so the database
                         matches. If omitted, the root's invokeai.yaml is used.
+  --expect-database-id EXPECT_DATABASE_ID
+                        Act only on the database with this id, as `invoke-userlist --installation --json`
+                        printed it as database_id; if the configuration now selects another, stop with exit
+                        status 3 before opening any database.
   --email EMAIL, -e EMAIL
                         User email address
   --password PASSWORD, -p PASSWORD
-                        User password (visible in the process list and shell history; prefer interactive
-                        mode)
+                        User password (visible in the process list and shell history; prefer interactive mode)
   --name NAME, -n NAME  User display name (optional)
   --admin, -a           Make user an administrator
   --transfer-single-user-work
@@ -202,9 +207,9 @@ Without --email, the script runs in interactive mode.
 ```
 
 ```text
-usage: invoke-usermod [-h] [--root ROOT] [--config CONFIG_FILE] [--email EMAIL] [--name NAME]
-                      [--password PASSWORD | --password-stdin] [--admin | --no-admin]
-                      [--transfer-single-user-work | --return-to-single-user] [--force]
+usage: invoke-usermod [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
+                      [--email EMAIL] [--name NAME] [--password PASSWORD | --password-stdin]
+                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user] [--force]
 
 Modify a user in the InvokeAI database
 
@@ -216,6 +221,10 @@ options:
   --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
                         path is relative to the root). Use the one the server runs with, so the database
                         matches. If omitted, the root's invokeai.yaml is used.
+  --expect-database-id EXPECT_DATABASE_ID
+                        Act only on the database with this id, as `invoke-userlist --installation --json`
+                        printed it as database_id; if the configuration now selects another, stop with exit
+                        status 3 before opening any database.
   --email EMAIL, -e EMAIL
                         User email address
   --name NAME, -n NAME  New display name
@@ -237,7 +246,8 @@ Without --email, the script runs in interactive mode.
 ```
 
 ```text
-usage: invoke-userdel [-h] [--root ROOT] [--config CONFIG_FILE] [--email EMAIL] [--force]
+usage: invoke-userdel [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
+                      [--email EMAIL] [--force]
 
 Delete a user from the InvokeAI database
 
@@ -249,6 +259,10 @@ options:
   --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
                         path is relative to the root). Use the one the server runs with, so the database
                         matches. If omitted, the root's invokeai.yaml is used.
+  --expect-database-id EXPECT_DATABASE_ID
+                        Act only on the database with this id, as `invoke-userlist --installation --json`
+                        printed it as database_id; if the configuration now selects another, stop with exit
+                        status 3 before opening any database.
   --email EMAIL, -e EMAIL
                         User email address
   --force, -f           Delete without confirmation prompt
@@ -257,7 +271,8 @@ Without --email, the script runs in interactive mode.
 ```
 
 ```text
-usage: invoke-userlist [-h] [--root ROOT] [--config CONFIG_FILE] [--json] [--installation]
+usage: invoke-userlist [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
+                       [--json] [--installation]
 
 List users from the InvokeAI database
 
@@ -269,6 +284,10 @@ options:
   --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
                         path is relative to the root). Use the one the server runs with, so the database
                         matches. If omitted, the root's invokeai.yaml is used.
+  --expect-database-id EXPECT_DATABASE_ID
+                        Act only on the database with this id, as `invoke-userlist --installation --json`
+                        printed it as database_id; if the configuration now selects another, stop with exit
+                        status 3 before opening any database.
   --json                Output users in JSON format instead of table
   --installation        Show the installation the user commands act on (root, config file, database) instead
                         of the users; never opens the database
@@ -277,6 +296,7 @@ Examples:
   invoke-userlist
   invoke-userlist --json
   invoke-userlist --installation --json
+        
 ```
 
 </details>

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from invokeai.app.services.config import config_default
 from invokeai.app.services.config.config_default import load_config_from_root
 
 
@@ -38,3 +39,20 @@ def test_a_missing_explicit_config_file_is_an_error(tmp_path: Path) -> None:
 
 def test_a_missing_root_config_file_gives_the_defaults(tmp_path: Path) -> None:
     assert load_config_from_root(tmp_path).db_dir == Path("databases")
+
+
+def test_a_failing_migration_backup_stops_the_load_instead_of_yielding_the_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "invokeai.yaml").write_text('schema_version: "4.0.2"\ndb_dir: selected\n')
+    real_copy = config_default.shutil.copy
+
+    def copy(src: Path, dst: Path, *args: object, **kwargs: object) -> object:
+        if str(dst).endswith(".bak"):
+            raise FileNotFoundError(2, "No such file or directory", str(dst))
+        return real_copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(config_default.shutil, "copy", copy)
+
+    with pytest.raises(FileNotFoundError):
+        load_config_from_root(tmp_path)
