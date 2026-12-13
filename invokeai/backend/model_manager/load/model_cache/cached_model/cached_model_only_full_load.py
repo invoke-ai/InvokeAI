@@ -1,4 +1,5 @@
 import weakref
+from itertools import chain
 from typing import Any
 
 import torch
@@ -14,6 +15,12 @@ from invokeai.backend.model_manager.load.model_cache.tensor_aliases import (
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
+from invokeai.backend.util.devices import device_is_integrated_cuda
+from invokeai.backend.util.weight_transfer import (
+    copy_weight_to_device,
+    needs_bounded_transfer,
+    synchronous_transfer_reserve_bytes,
+)
 
 # Tensor subclasses whose packed data lives in Python attributes beside the wrapper (see `_move_packed_params`).
 _PACKED_TENSOR_TYPES = (GGMLTensor, SDNQTensor)
@@ -92,51 +99,54 @@ class CachedModelOnlyFullLoad:
         )
 
         # A CPU read-only copy of the model's state dict.
-        self._cpu_state_dict: dict[str, torch.Tensor] | None = None
-        if state_dict is not None and keep_ram_copy:
-            cpu_state_dict = state_dict
-            # In multi-GPU mode, share one canonical CPU copy across the per-device caches (see
-            # SharedCpuWeightsStore). If another device already registered this key, re-point our
-            # module at the shared tensors and drop our duplicate so the weights live once in RAM.
-            if shared_store is not None and cache_key is not None:
-                canonical = shared_store.acquire(cache_key, cpu_state_dict)
+        self._cpu_state_dict: dict[str, torch.Tensor] | None = state_dict if keep_ram_copy else None
+        try:
+            # Adopt the shared shadow before classifying any source storage.
+            if self._cpu_state_dict is not None and shared_store is not None and cache_key is not None:
+                canonical = shared_store.acquire(cache_key, self._cpu_state_dict)
                 self._cpu_state_dict = canonical  # Release this exact entry if construction fails.
                 self._shared_store = shared_store
                 self._shared_key = cache_key
-                try:
-                    if canonical is not cpu_state_dict:
-                        model.load_state_dict(canonical, assign=True)
-                        self._move_shared_nf4(self._offload_device)
-                    cpu_state_dict = canonical
-                    # A cache dropped without a shutdown() never routes its records through
-                    # _delete_cache_entry, so nothing would call release_shared_weights() and the
-                    # canonical tensors would stay resident (and counted by the RAM budget)
-                    # forever. The finalizer must not reference `self` (its args are held strongly
-                    # — that would make the wrapper immortal) and must not take the store's
-                    # non-reentrant lock (it runs in GC context): release_deferred only enqueues;
-                    # the store applies it on its next operation. release_shared_weights() detaches
-                    # this on the normal eviction path, so the release happens exactly once either
-                    # way. Registered inside this try so a failure here (e.g. MemoryError)
-                    # releases the just-acquired reference too.
-                    self._shared_release_finalizer = weakref.finalize(
-                        self, shared_store.release_deferred, cache_key, canonical
-                    )
-                    self._shared_release_finalizer.atexit = False
-                except BaseException:
-                    # The re-point or finalizer registration failed after acquiring a reference;
-                    # release it so the shared entry's refcount isn't leaked (this wrapper will
-                    # never enter the cache).
-                    self.release_shared_weights()
-                    raise
-            self._cpu_state_dict = cpu_state_dict
-        self._cpu_state_dict_bytes = (
-            sum(analyze_state_dict(self._cpu_state_dict).bytes_by_key.values())
-            if self._cpu_state_dict is not None
-            else 0
-        )
+                if canonical is not state_dict:
+                    model.load_state_dict(canonical, assign=True)
+                    self._move_shared_nf4(self._offload_device)
+                # A cache dropped without a shutdown() never routes its records through
+                # _delete_cache_entry, so nothing would call release_shared_weights() and the
+                # canonical tensors would stay resident (and counted by the RAM budget)
+                # forever. The finalizer must not reference `self` (its args are held strongly
+                # — that would make the wrapper immortal) and must not take the store's
+                # non-reentrant lock (it runs in GC context): release_deferred only enqueues;
+                # the store applies it on its next operation. release_shared_weights() detaches
+                # this on the normal eviction path, so the release happens exactly once either
+                # way. Registered inside this try so a failure here (e.g. MemoryError)
+                # releases the just-acquired reference too.
+                self._shared_release_finalizer = weakref.finalize(
+                    self, shared_store.release_deferred, cache_key, canonical
+                )
+                self._shared_release_finalizer.atexit = False
+
+            self._cpu_state_dict_bytes = (
+                sum(analyze_state_dict(self._cpu_state_dict).bytes_by_key.values())
+                if self._cpu_state_dict is not None
+                else 0
+            )
+            self.transfer_scratch_bytes = self._transfer_scratch_bytes()
+        except BaseException:
+            # A failed adoption or transfer classification never reaches cache eviction.
+            self.release_shared_weights()
+            raise
 
         self._total_bytes = total_bytes
         self._is_in_vram = False
+
+    def _transfer_scratch_bytes(self) -> int:
+        if not isinstance(self._model, torch.nn.Module):
+            return 0
+        # A shadow can include serialized tensors, and live slots include nonpersistent buffers.
+        shadow = self._cpu_state_dict.values() if self._cpu_state_dict is not None else ()
+        return synchronous_transfer_reserve_bytes(
+            chain(self._model.parameters(), self._model.buffers(), shadow), self._compute_device
+        )
 
     @property
     def model(self) -> torch.nn.Module:
@@ -247,7 +257,7 @@ class CachedModelOnlyFullLoad:
                     continue
                 key = storage_key(v)
                 if key not in copied:
-                    copied[key] = v.to(self._compute_device, copy=True)
+                    copied[key] = copy_weight_to_device(v, self._compute_device, copy=True)
                 new_state_dict[k] = copied[key]
             self._model.load_state_dict(new_state_dict, assign=True)
         elif isinstance(self._model, torch.nn.Module) and self._alias_groups:
@@ -256,6 +266,13 @@ class CachedModelOnlyFullLoad:
         self._move_shared_nf4(self._compute_device)
         if self._has_packed_params:
             self._move_packed_params(self._compute_device)
+        if isinstance(self._model, torch.nn.Module) and device_is_integrated_cuda(self._compute_device):
+            # Leave ordinary allocations and tensor subclasses to Module.to and its conversion hooks.
+            for module in self._model.modules():
+                for name, tensor in chain(module._parameters.items(), module._buffers.items()):
+                    if tensor is not None and needs_bounded_transfer(tensor, self._compute_device):
+                        source = tensor.detach() if name in module._parameters else tensor
+                        self._bind_slot(module, name, copy_weight_to_device(source, self._compute_device))
         self._model.to(self._compute_device)
         self._move_quantized_param_sidecars(self._compute_device)
 
@@ -285,6 +302,9 @@ class CachedModelOnlyFullLoad:
         self._move_quantized_param_sidecars(self._offload_device)
 
         self._bind_ordinary_aliases()
+        if self.transfer_scratch_bytes:
+            # Device copies return to owned CPU storage, but a restored shadow can still be mapped.
+            self.transfer_scratch_bytes = self._transfer_scratch_bytes()
         self._is_in_vram = False
         return self._total_bytes
 
@@ -371,12 +391,15 @@ class CachedModelOnlyFullLoad:
                 tensor = move_shared(tensor, device, moved)
             for key in group:
                 prefix, _, name = key.rpartition(".")
-                module = self._model.get_submodule(prefix)
-                parameter = module._parameters.get(name)
-                if parameter is not None:
-                    if torch._has_compatible_shallow_copy_type(parameter, tensor):
-                        parameter.data = tensor
-                    else:
-                        module._parameters[name] = torch.nn.Parameter(tensor, requires_grad=parameter.requires_grad)
-                elif name in module._buffers:
-                    module._buffers[name] = tensor
+                self._bind_slot(self._model.get_submodule(prefix), name, tensor)
+
+    @staticmethod
+    def _bind_slot(module: torch.nn.Module, name: str, tensor: torch.Tensor) -> None:
+        parameter = module._parameters.get(name)
+        if parameter is not None:
+            if torch._has_compatible_shallow_copy_type(parameter, tensor):
+                parameter.data = tensor
+            else:
+                module._parameters[name] = torch.nn.Parameter(tensor, requires_grad=parameter.requires_grad)
+        elif name in module._buffers:
+            module._buffers[name] = tensor

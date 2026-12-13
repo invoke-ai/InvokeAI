@@ -655,14 +655,19 @@ class MemoryManager:
 
     @staticmethod
     def _may_retain_file_mapping(cache_entry: CacheRecord) -> bool:
-        # One tensor can keep the entire Windows mapping committed, even in a retained CPU copy.
-        # Mapped and pread safetensors both expose non-resizable storage. Opaque tensors may expose none.
+        from invokeai.backend.util._windows_weight_transfer import is_mapped
+
+        # One view can keep the entire Windows mapping committed, even in a retained CPU copy.
         cached = cache_entry.cached_model
         shadow = cached.get_cpu_state_dict() or {}
         for tensor in chain(shadow.values(), cached.model.parameters(), cached.model.buffers()):
             if type(tensor) not in (torch.Tensor, torch.nn.Parameter) or tensor.layout != torch.strided:
                 return True
-            if tensor.device.type == "cpu" and not tensor.untyped_storage().resizable():
+            if tensor.device.type != "cpu":
+                continue
+            storage = tensor.untyped_storage()
+            # Both mmap and pread have fixed-size storage. Only a known private allocation rules out a mapping.
+            if not storage.resizable() and is_mapped(storage.data_ptr(), storage.nbytes()) is not False:
                 return True
         return False
 
@@ -915,7 +920,8 @@ class MemoryManager:
                 ceiling_is_sound
                 and evictable_bytes > 0
                 and host_available + evictable_bytes + reclaimable < host_bytes_needed
-                # Only inspect storage if we would otherwise refuse without trying eviction.
+                # Only inspect storage before an otherwise certain refusal. A possible whole-file
+                # release invalidates the tensor-byte ceiling, so evict and resample in that case.
                 and not (
                     sys.platform == "win32"
                     and any(self._may_retain_file_mapping(cache._cached_models[key]) for key in eligible_keys)
@@ -1861,8 +1867,8 @@ class MemoryManager:
                 # capacity without counting as resident weights.
                 model_vram_needed = max(required_weights, target - model_cur_vram_bytes)
             model_vram_needed += buffer_bytes_needed
-            if model_vram_needed > 0 or (target is not None and target < model_total_bytes):
-                host_scratch = cached_model.transfer_scratch_bytes
+        if model_vram_needed > 0 or (target is not None and target < model_total_bytes):
+            host_scratch = cached_model.transfer_scratch_bytes
 
         # The pair's budget governs idle-weight reclamation, including on a warm lock.
         # Only the measured device room funds the move after that reclamation.

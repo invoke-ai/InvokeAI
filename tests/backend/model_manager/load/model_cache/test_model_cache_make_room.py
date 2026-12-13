@@ -1,6 +1,7 @@
 """Tests for make_room()'s eviction guards."""
 
 import logging
+import sys
 import threading
 import weakref
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.load.model_loaders.ltx2 import LTX2Gemma4EncoderModel
 from invokeai.backend.model_manager.taxonomy import SubModelType
-from invokeai.backend.util import devices
+from invokeai.backend.util import _windows_weight_transfer, devices
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
@@ -90,13 +91,22 @@ def test_mapped_load_fits_low_physical_ram_but_still_charges_the_whole_cache(mon
     [(32 * GB, 24 * GB), (512 * MB, 87 * GB), (4 * GB, None)],
     ids=["transient-double-map-without-overhead", "construction", "unreported-commit"],
 )
-def test_impossible_mapped_load_preserves_idle_cache(monkeypatch, mapped_load, physical, commit):
+def test_impossible_mapped_load_preserves_idle_cache(monkeypatch, tmp_path, mapped_load, physical, commit):
     cache, estimate = mapped_load
+    # A private pread allocation is fixed-size too. It must not cost the rest of the cache.
+    path = tmp_path / "idle.safetensors"
+    save_file({"weight": torch.zeros(6, 256)}, path)
+    model = torch.nn.Linear(256, 6, bias=False)
+    with safe_open(path, framework="pt", backend="pread") as reader:
+        model.weight = torch.nn.Parameter(reader.get_tensor("weight"))
+    cache.put("pread", model)
+    if sys.platform != "win32":
+        monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: False)
     monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=physical))
     monkeypatch.setattr(devices, "_windows_commit_available", lambda: commit)
     with pytest.raises(MemoryError):
         cache.memory_manager.admit_load(estimate)
-    assert "idle" in cache._cached_models
+    assert set(cache._cached_models) == {"idle", "pread"}
 
 
 @pytest.mark.parametrize("limit", ["physical", "commit"])
@@ -125,7 +135,7 @@ def test_mapped_load_resamples_commit_after_cache_eviction(monkeypatch, mapped_l
     assert "idle" not in cache._cached_models
 
 
-@pytest.mark.parametrize("owner", ["live", "cpu-shadow", "opaque"])
+@pytest.mark.parametrize("owner", ["live", "cpu-shadow", "opaque", "unknown"])
 def test_evicting_a_tensor_can_release_an_entire_windows_mapping(monkeypatch, tmp_path, owner):
     class OpaqueParameter(torch.nn.Parameter):
         def untyped_storage(self):
@@ -146,6 +156,10 @@ def test_evicting_a_tensor_can_release_an_entire_windows_mapping(monkeypatch, tm
         elif owner == "opaque":
             model.weight = OpaqueParameter(model.weight)
         del model
+        if owner == "unknown":
+            monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: None)
+        elif sys.platform != "win32":
+            monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: True)
         patch_integrated_cuda(monkeypatch, cache=cache, platform="win32")
         monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
         monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
