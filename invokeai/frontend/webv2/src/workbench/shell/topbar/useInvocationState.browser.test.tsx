@@ -1,21 +1,25 @@
+import type { GalleryBoard } from '@features/gallery/contracts';
 import type { GenerateWidgetValues, MainModelConfig } from '@features/generation/contracts';
 import type { CanvasControlLayerContract } from '@workbench/canvas-engine/api';
 import type { Project } from '@workbench/projectContracts';
 import type * as settingsStoreModule from '@workbench/settings/store';
 import type { ReactNode } from 'react';
 
+import { galleryBoardsOptions } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
 } from '@features/models/core/architectureCapabilities';
 import { architectureCapabilitiesFixture } from '@features/models/core/architectureCapabilities.testing';
+import { queryClient } from '@platform/query/client';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const harness = vi.hoisted(() => ({
   project: null as unknown,
+  listeners: new Set<() => void>(),
   submit: vi.fn((_args: Record<string, unknown>) => Promise.resolve()),
   useDynamicPrompts: vi.fn((prompt: string, config: { enabled: boolean } | null) => {
     const isDynamic = config?.enabled === true && prompt.includes('{');
@@ -105,9 +109,10 @@ vi.mock('@workbench/invocationPreparation', async (importOriginal) => ({
 vi.mock('@workbench/WorkbenchContext', () => ({
   useActiveProjectSelector: (selector: (project: Project) => unknown) => selector(harness.project as Project),
   useWorkbenchCommands: () => ({}),
-  useWorkbenchQueries: () => ({}),
+  useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: harness.project, scopedDefaults: {} }) }),
   useWorkbenchSelector: (selector: (snapshot: unknown) => unknown) =>
     selector({ backendConnection: { status: 'connected' } }),
+  useWorkbenchSubscription: () => subscribeHarness,
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -118,6 +123,10 @@ import { useInvocationState } from './useInvocationState';
 
 const sdxlModel: MainModelConfig = { base: 'sdxl', key: 'sdxl-model', name: 'SDXL', type: 'main' };
 const depthModel = (key: string) => ({ base: 'sdxl', key, name: key, type: 'controlnet' });
+const subscribeHarness = (listener: () => void) => {
+  harness.listeners.add(listener);
+  return () => harness.listeners.delete(listener);
+};
 const modelsSnapshot = {
   models: [sdxlModel, depthModel('sdxl-depth-a'), depthModel('sdxl-depth-b')],
   status: 'loaded',
@@ -233,6 +242,74 @@ describe('useInvocationState and the workflow node templates', () => {
     await renderProbe(activeProject(state));
 
     expect(host?.querySelector('[data-testid="reasons"]')?.getAttribute('data-batch-count')).toBe('3');
+  });
+});
+
+describe('useInvocationState and the boards Auto can name', () => {
+  const boardTemplate = { name: 'board', required: true, title: 'Board', type: { name: 'BoardField' } };
+  const team = { archived: false, id: 'team', isInbox: false, kind: 'board', name: 'Team', projectId: null };
+  const buildBoardedProject = (autoAddBoardId: string): Project => {
+    let state = workbenchReducer(createInitialWorkbenchState(), { presetId: 'automate', type: 'applyPreset' });
+    state = workbenchReducer(state, {
+      action: {
+        node: {
+          data: {
+            inputs: { board: { label: '', name: 'board', value: 'auto' } },
+            isIntermediate: true,
+            isOpen: true,
+            label: '',
+            nodePack: 'invokeai',
+            notes: '',
+            type: 'boarded',
+            useCache: true,
+            version: '1.0.0',
+          },
+          id: 'boarded',
+          position: { x: 0, y: 0 },
+          type: 'invocation',
+        },
+        type: 'addNode',
+      },
+      type: 'applyWorkflowAction',
+    });
+    state = workbenchReducer(state, { sourceId: 'workflow', type: 'setInvocationSource' });
+
+    return activeProject(
+      workbenchReducer(state, { type: 'patchWidgetValues', values: { autoAddBoardId }, widgetId: 'gallery' })
+    );
+  };
+
+  afterEach(() => queryClient.clear());
+
+  it('re-resolves a required board on Auto as listings rule on the board, and as "Saving to" changes', async () => {
+    setArchitectureCapabilities(architectureCapabilitiesFixture);
+    templates.set({
+      error: null,
+      status: 'loaded',
+      templates: { boarded: { inputs: { board: boardTemplate }, outputs: {}, title: 'Boarded', type: 'boarded' } },
+    });
+    const live = galleryBoardsOptions().queryKey;
+    const everyBoard = galleryBoardsOptions({ includeArchived: true }).queryKey;
+
+    await renderProbe(buildBoardedProject('team'));
+    expect(blockingReasons()).toBe('');
+
+    // Explicit times: the newest listing decides, and writes within one millisecond tie.
+    // A live listing leaves out archived boards, so one without the board has not ruled on it.
+    await act(() => void queryClient.setQueryData(live, [], { updatedAt: 1 }));
+    expect(blockingReasons()).toBe('');
+
+    await act(() => void queryClient.setQueryData(everyBoard, [], { updatedAt: 2 }));
+    expect(blockingReasons()).toBe('nodes.readiness.missingInput');
+
+    await act(() => void queryClient.setQueryData(everyBoard, [team] as GalleryBoard[], { updatedAt: 3 }));
+    expect(blockingReasons()).toBe('');
+
+    await act(() => {
+      harness.project = buildBoardedProject('none');
+      harness.listeners.forEach((listener) => listener());
+    });
+    expect(blockingReasons()).toBe('nodes.readiness.missingInput');
   });
 });
 

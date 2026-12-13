@@ -7,6 +7,7 @@ import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
 import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
 import { wildcardsQueryOptions } from '@features/generation/data/wildcards';
+import { promptTemplatesQueryOptions } from '@features/generation/queries';
 import { flushGenerateDrafts } from '@features/generation/react';
 import { ensureArchitectureCapabilitiesLoaded } from '@features/models/architecturesStore';
 import { architectureCapabilitiesFixture } from '@features/models/core/architectureCapabilities.testing';
@@ -513,46 +514,29 @@ describe('GenerateSettingsForm required components', () => {
     expect(emptyLabels()).toEqual([null, null]);
   });
 
-  it('names what the loader takes an empty slot from: a source for a GGUF main, the main itself when it bundles them', async () => {
+  it('names the component source an empty slot is filled from, and reads "None" on the source and expert slots', async () => {
     const wan = (key: string, name: string, format: string) =>
       ({ ...MODEL, base: 'wan', format, key, name }) as GenerationModelCatalogItem;
     const gguf = wan('wan-gguf', 'Wan GGUF', 'gguf_quantized');
-    const main = wan('wan-main', 'Wan main', 'diffusers');
     const source = wan('wan-source', 'Wan source', 'diffusers');
     const slotOf = (type: string) => host!.querySelector(`[data-component-types="${type}"]`);
-    stableGroups.models.catalog = [MODEL, gguf, main, source];
+    stableGroups.models.catalog = [MODEL, gguf, source];
     await renderAdapter(buildAdapter());
-
-    await selectModel(main);
-    expect(slotOf('vae')?.getAttribute('data-component-placeholder')).toBe('widgets.generate.componentFrom: Wan main');
-    expect(slotOf('wan_t5_encoder')?.getAttribute('data-component-empty-label')).toBe(
-      'widgets.generate.componentFrom: Wan main'
-    );
-
-    // The loader reads the source only for a main that holds no components; the Diffusers main wins over it.
-    await settle(() => storedValues().patchSnapshot({ componentSourceModel: source as never }));
-    expect(slotOf('vae')?.getAttribute('data-component-empty-label')).toBe('widgets.generate.componentFrom: Wan main');
 
     await selectModel(gguf);
     await settle(() => storedValues().patchSnapshot({ componentSourceModel: source as never }));
-    expect(slotOf('vae')?.getAttribute('data-component-placeholder')).toBe(
-      'widgets.generate.componentFrom: Wan source'
-    );
     expect(slotOf('vae')?.getAttribute('data-component-empty-label')).toBe(
       'widgets.generate.componentFrom: Wan source'
     );
-    expect(slotOf('wan_t5_encoder')?.getAttribute('data-component-empty-label')).toBe(
-      'widgets.generate.componentFrom: Wan source'
-    );
-    // The source slot itself, and the second expert, which is no component of one model for certain.
+    // The source slot itself and the second expert supply nothing, so an empty one is no "model default".
     expect(
       [...host!.querySelectorAll('[data-component-types="main"]')].map((slot) => [
         slot.getAttribute('data-component-placeholder'),
         slot.getAttribute('data-component-empty-label'),
       ])
     ).toEqual([
-      ['widgets.generate.modelDefault', null],
-      ['widgets.generate.modelDefault', null],
+      ['None', 'None'],
+      ['None', 'None'],
     ]);
   });
 });
@@ -855,6 +839,44 @@ describe('GenerateSettingsForm prompt changes past the prompt text', () => {
     expect(storedValues().getSnapshot()).toMatchObject({
       negativePrompt: 'blurry',
       positivePrompt: 'a fox in deep snow',
+    });
+  });
+
+  it('merges a template into both prompts, keeping negative typing the debounce still holds', async () => {
+    const template = {
+      hasImage: false,
+      id: 'cinematic',
+      isDefault: false,
+      isPublic: false,
+      name: 'Cinematic',
+      negativePrompt: '{prompt}, lowres',
+      positivePrompt: '{prompt}, film grain',
+      userId: 'user-1',
+    };
+    queryClient.setQueryData(promptTemplatesQueryOptions().queryKey, [template]);
+    storedValues().patchSnapshot({ negativePrompt: 'blurry', promptTemplate: template });
+    await renderAdapter(buildAdapter());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    const negativePrompt = host!.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="widgets.generate.negativePrompt"]'
+    )!;
+    await act(() => userEvent.fill(negativePrompt, 'blurry, grainy'));
+    expect(storedValues().getSnapshot().negativePrompt).toBe('blurry');
+
+    await act(() => userEvent.click(buttonNamed('widgets.generate.promptTemplates.title')));
+    await act(() =>
+      userEvent.click(
+        [...document.querySelectorAll<HTMLButtonElement>('[data-scope="popover"][data-part="content"] button')].find(
+          (button) => button.textContent === 'widgets.generate.promptTemplates.mergeIntoPrompt'
+        )!
+      )
+    );
+
+    expect(storedValues().getSnapshot()).toMatchObject({
+      negativePrompt: 'blurry, grainy, lowres',
+      positivePrompt: 'a lighthouse, film grain',
+      promptTemplate: null,
     });
   });
 });

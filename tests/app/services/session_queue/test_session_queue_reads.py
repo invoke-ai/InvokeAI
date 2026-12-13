@@ -14,6 +14,7 @@ from sqlalchemy import insert
 from invokeai.app.invocations.primitives import IntegerInvocation
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.database.queries.session_queue import Scope
 from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_enqueue_receipts
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.execution_state_migration import (
@@ -196,6 +197,43 @@ class TestListings:
         assert newest_first == [*batch, old]
         assert oldest_first == [old, *batch]
 
+    @pytest.mark.parametrize("origin_prefix", [None, "workflows:"])
+    @pytest.mark.parametrize("required_count", [1, 55])
+    def test_active_ids_retain_waiting_roots_only_for_scoped_reads(
+        self, database: Database, service: SessionQueue, origin_prefix: Optional[str], required_count: int
+    ) -> None:
+        parents = [_item(database, status="waiting", origin="workflows:1") for _ in range(60)]
+        roots = parents[:required_count]
+        children = [
+            _item(database, status="in_progress", origin="workflows:1", parent_item_id=parent) for parent in roots
+        ]
+        with database.begin(write=True) as conn:
+            for child, parent in zip(children, roots, strict=True):
+                conn.execute(session_queue.update().where(session_queue.c.item_id == child).values(root_item_id=parent))
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=origin_prefix)
+
+        if origin_prefix is None:
+            expected_waiting = parents[-50:]
+        else:
+            ordinary = parents[required_count:]
+            expected_waiting = roots + list(reversed(ordinary))[: max(0, 50 - required_count)]
+        assert result.item_ids == [*reversed(children), *sorted(expected_waiting, reverse=True)]
+        assert result.total_count == len(children) + len(expected_waiting)
+        assert result.executing_root_item_ids == (roots if origin_prefix is not None else None)
+
+    @pytest.mark.parametrize("origin_prefix", [None, "workflows:"])
+    def test_active_ids_without_execution_distinguish_unscoped_reads(
+        self, database: Database, service: SessionQueue, origin_prefix: Optional[str]
+    ) -> None:
+        parent = _item(database, status="waiting", origin="workflows:1")
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=origin_prefix)
+
+        assert result.item_ids == [parent]
+        assert result.total_count == 1
+        assert result.executing_root_item_ids == ([] if origin_prefix is not None else None)
+
     def test_item_ids_by_origin(self, database: Database) -> None:
         wanted = _item(database, origin="workflows:1")
         _item(database, origin="canvas:1")
@@ -203,6 +241,22 @@ class TestListings:
         assert database.queries.session_queue.item_ids(
             QUEUE, descending=True, owner_id=None, origin_prefix="WORKFLOWS"
         ) == [wanted]
+
+    @pytest.mark.parametrize("prefix", ["workflows:", "ПРОЕКТ-"])
+    def test_the_active_reads_are_limited_to_the_origin_prefix(
+        self, database: Database, service: SessionQueue, prefix: str
+    ) -> None:
+        # A non-ASCII prefix is matched in another form (GLOB classes) than an ASCII one, on SQLite.
+        wanted = prefix.lower() + "1"
+        other = "canvas:1"
+        running = [_item(database, status="in_progress", origin=origin) for origin in (wanted, other)]
+        waiting = [_item(database, status="waiting", origin=origin) for origin in (wanted, other)]
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=prefix)
+
+        assert result.item_ids == [running[0], waiting[0]]
+        assert result.executing_root_item_ids == [running[0]]
+        assert database.queries.session_queue.in_progress(Scope(queue_id=QUEUE, origin_prefix=prefix)) == [running[0]]
 
     def test_summaries_are_of_the_named_items_of_the_queue(self, database: Database) -> None:
         item_ids = [_item(database, destination=f"d{i}") for i in range(5)]
@@ -437,6 +491,14 @@ class TestServiceReads:
             "tool_run:waiting",
             "TOOL_RUN:upper",
         }
+
+    def test_an_origin_prefix_ignores_the_case_of_letters_beyond_ascii(
+        self, database: Database, service: SessionQueue
+    ) -> None:
+        for origin in ("Åland:one", "åland:two", "ÅLAND:three", "Aland:four", "xÅland:five"):
+            _item(database, origin=origin)
+
+        assert service.get_unfinished_origins(QUEUE, "ÅLAND:") == {"Åland:one", "åland:two", "ÅLAND:three"}
 
     def test_batch_status_and_destination_counts(self, database: Database, service: SessionQueue) -> None:
         _item(database, batch_id="b", status="pending", origin="canvas", destination="gallery")

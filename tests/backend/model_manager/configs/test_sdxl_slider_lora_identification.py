@@ -5,7 +5,7 @@ text-encoder (`lora_te*`) keys. `lora_token_vector_length()` reads the base's
 context dimension from exactly those keys, so for such LoRAs it returns `None`
 and the base can't be inferred that way.
 
-`_state_dict_looks_like_sdxl_unet_lora()` recovers SDXL identification from the
+`state_dict_looks_like_sdxl_unet_lora()` recovers SDXL identification from the
 UNet block structure alone: SDXL's UNet has a deep transformer stack (up to 10
 transformer blocks) in its lower-resolution attention blocks, so
 `transformer_blocks` indices reach >= 2, whereas SD1.x/SD2.x only ever have a
@@ -38,12 +38,14 @@ from invokeai.backend.model_manager.configs.lora import (
     LoRA_LyCORIS_SD1_Config,
     LoRA_LyCORIS_SD2_Config,
     LoRA_LyCORIS_SDXL_Config,
-    _state_dict_looks_like_sdxl_unet_lora,
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType
+from invokeai.backend.patches.lora_conversions.sd_lora_constants import state_dict_looks_like_sdxl_unet_lora
 from invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils import (
     convert_sdxl_keys_to_diffusers_format,
 )
+
+_FLUX_FORMAT = "invokeai.backend.patches.lora_conversions.formats.flux_format_from_state_dict"
 
 _REQUIRED_FIELDS = {
     "hash": "blake3:fakehash",
@@ -133,14 +135,14 @@ class TestSdxlUnetLoraDetection:
         # The exact block layout of the reported LoRA (#7709). It reaches transformer block 9
         # in down_blocks_2 / mid_block / up_blocks_0, so the heuristic fires even though its
         # down_blocks_1 / up_blocks_1 groups stop at index 1.
-        assert _state_dict_looks_like_sdxl_unet_lora(_dramatic_lighting_slider_keys()) is True
+        assert state_dict_looks_like_sdxl_unet_lora(_dramatic_lighting_slider_keys()) is True
 
     def test_stability_named_slider(self):
         # kohya sd-scripts also emits Stability-AI block names; those must work too.
-        assert _state_dict_looks_like_sdxl_unet_lora(_sdxl_stability_slider_keys()) is True
+        assert state_dict_looks_like_sdxl_unet_lora(_sdxl_stability_slider_keys()) is True
 
     def test_diffusers_named_slider(self):
-        assert _state_dict_looks_like_sdxl_unet_lora(_sdxl_diffusers_slider_keys()) is True
+        assert state_dict_looks_like_sdxl_unet_lora(_sdxl_diffusers_slider_keys()) is True
 
     @pytest.mark.parametrize(
         "key",
@@ -154,7 +156,7 @@ class TestSdxlUnetLoraDetection:
         ],
     )
     def test_each_deep_block_name_matches(self, key: str):
-        assert _state_dict_looks_like_sdxl_unet_lora({key: None}) is True
+        assert state_dict_looks_like_sdxl_unet_lora({key: None}) is True
 
     @pytest.mark.parametrize(
         "state_dict_factory",
@@ -165,7 +167,7 @@ class TestSdxlUnetLoraDetection:
         # The heuristic must only claim key sets the SDXL loader can actually convert,
         # otherwise identification succeeds and generation fails with an opaque ValueError.
         state_dict = state_dict_factory()
-        assert _state_dict_looks_like_sdxl_unet_lora(state_dict) is True
+        assert state_dict_looks_like_sdxl_unet_lora(state_dict) is True
         convert_sdxl_keys_to_diffusers_format(state_dict)  # must not raise
 
     def test_diffusers_peft_format_not_matched(self):
@@ -174,28 +176,28 @@ class TestSdxlUnetLoraDetection:
         # rejects any prefix other than lora_unet_/lora_te1_/lora_te2_, so identifying it as
         # SDXL would turn an inert Unknown model into a mid-generation crash.
         sd = _diffusers_peft_keys()
-        assert _state_dict_looks_like_sdxl_unet_lora(sd) is False
+        assert state_dict_looks_like_sdxl_unet_lora(sd) is False
         with pytest.raises(ValueError, match="Unrecognized SDXL LoRA key prefix"):
             convert_sdxl_keys_to_diffusers_format(sd)
 
     def test_omi_source_keys_not_matched(self):
         # OMI SDXL LoRAs use `unet.input_blocks.…` and are handled by LoRA_OMI_SDXL_Config.
         sd = {"unet.input_blocks.8.1.transformer_blocks.9.attn1.to_q.lora_A.weight": None}
-        assert _state_dict_looks_like_sdxl_unet_lora(sd) is False
+        assert state_dict_looks_like_sdxl_unet_lora(sd) is False
 
     @pytest.mark.parametrize(
         "groups", [_SDXL_DEEP_BLOCKS_STABILITY, _SDXL_DEEP_BLOCKS_DIFFUSERS], ids=["stability", "diffusers"]
     )
     def test_shallow_transformer_stack_not_matched(self, groups: tuple[str, ...]):
         # SD1.x/SD2.x only ever have transformer_blocks_0 per attention, in either naming.
-        assert _state_dict_looks_like_sdxl_unet_lora(_self_attention_only_keys(groups, transformer_blocks=1)) is False
+        assert state_dict_looks_like_sdxl_unet_lora(_self_attention_only_keys(groups, transformer_blocks=1)) is False
 
     def test_sdxl_confined_to_shallow_blocks_is_a_known_miss(self):
         # Documented limitation: SDXL's `down_blocks_1` / `up_blocks_1` attentions have only
         # 2 transformer blocks (indices 0-1), which is indistinguishable from SD1/SD2 by
         # block structure alone. Such a LoRA stays unidentified.
         sd = _self_attention_only_keys(("down_blocks_1_attentions_0",), transformer_blocks=2)
-        assert _state_dict_looks_like_sdxl_unet_lora(sd) is False
+        assert state_dict_looks_like_sdxl_unet_lora(sd) is False
 
     def test_qwen_image_lora_not_matched(self):
         # Qwen uses `transformer_blocks.N` with high N but no UNet block name.
@@ -203,18 +205,18 @@ class TestSdxlUnetLoraDetection:
             "lora_unet_transformer_blocks_20_attn_to_k.lora_down.weight": None,
             "transformer.transformer_blocks.39.attn.to_q.lora_A.weight": None,
         }
-        assert _state_dict_looks_like_sdxl_unet_lora(sd) is False
+        assert state_dict_looks_like_sdxl_unet_lora(sd) is False
 
     def test_flux_lora_not_matched(self):
         sd = {"lora_unet_double_blocks_5_img_attn_proj.lora_down.weight": None}
-        assert _state_dict_looks_like_sdxl_unet_lora(sd) is False
+        assert state_dict_looks_like_sdxl_unet_lora(sd) is False
 
     def test_empty_state_dict(self):
-        assert _state_dict_looks_like_sdxl_unet_lora({}) is False
+        assert state_dict_looks_like_sdxl_unet_lora({}) is False
 
     def test_non_string_keys_ignored(self):
         # GGUF-style integer keys must not crash the heuristic.
-        assert _state_dict_looks_like_sdxl_unet_lora({0: None, 1: None}) is False
+        assert state_dict_looks_like_sdxl_unet_lora({0: None, 1: None}) is False
 
 
 class TestSdxlSliderLoraLyCORISIdentification:
@@ -232,21 +234,17 @@ class TestSdxlSliderLoraLyCORISIdentification:
         [_dramatic_lighting_slider_keys, _sdxl_stability_slider_keys, _sdxl_diffusers_slider_keys],
         ids=["reported-lora", "stability", "diffusers"],
     )
-    @patch("invokeai.backend.model_manager.configs.lora._get_flux_lora_format", return_value=None)
-    @patch("invokeai.backend.model_manager.configs.lora.has_cosmos_dit_peft_keys", return_value=False)
-    @patch("invokeai.backend.model_manager.configs.lora.has_cosmos_dit_kohya_keys", return_value=False)
+    @patch(_FLUX_FORMAT, return_value=None)
     @patch("invokeai.backend.model_manager.configs.lora.raise_if_not_file")
-    def test_sdxl_config_matches(self, _rif, _hck, _hcp, _flux, state_dict_factory):
+    def test_sdxl_config_matches(self, _rif, _flux, state_dict_factory):
         mod = self._make_mock_mod(state_dict_factory())
         config = LoRA_LyCORIS_SDXL_Config.from_model_on_disk(mod, {**_REQUIRED_FIELDS})
         assert config.base is BaseModelType.StableDiffusionXL
 
     @pytest.mark.parametrize("cls", [LoRA_LyCORIS_SD1_Config, LoRA_LyCORIS_SD2_Config])
-    @patch("invokeai.backend.model_manager.configs.lora._get_flux_lora_format", return_value=None)
-    @patch("invokeai.backend.model_manager.configs.lora.has_cosmos_dit_peft_keys", return_value=False)
-    @patch("invokeai.backend.model_manager.configs.lora.has_cosmos_dit_kohya_keys", return_value=False)
+    @patch(_FLUX_FORMAT, return_value=None)
     @patch("invokeai.backend.model_manager.configs.lora.raise_if_not_file")
-    def test_sd1_sd2_configs_reject(self, _rif, _hck, _hcp, _flux, cls):
+    def test_sd1_sd2_configs_reject(self, _rif, _flux, cls):
         mod = self._make_mock_mod(_sdxl_stability_slider_keys())
         # Match the message so this asserts rejection *because the base resolved to SDXL*,
         # rather than passing on an unrelated rejection (e.g. the LoRA-heuristic gate).
@@ -257,9 +255,8 @@ class TestSdxlSliderLoraLyCORISIdentification:
 class TestSdxlSliderLoraDiffusersFolderIdentification:
     """End-to-end identification through the Diffusers-folder config classes.
 
-    This is the path where a false positive is most damaging: the folder path never runs
-    `_validate_looks_like_lora`, so an over-broad heuristic silently promotes every
-    otherwise-unidentified diffusers LoRA folder to SDXL.
+    This is the path where a false positive is most damaging: an over-broad heuristic silently
+    promotes every otherwise-unidentified diffusers LoRA folder to SDXL.
     """
 
     def _make_mock_mod(self, tmp_path: Path, state_dict: dict[str | int, None]) -> MagicMock:
@@ -270,7 +267,7 @@ class TestSdxlSliderLoraDiffusersFolderIdentification:
         mod.metadata.return_value = {}
         return mod
 
-    @patch("invokeai.backend.model_manager.configs.lora._get_flux_lora_format", return_value=None)
+    @patch(_FLUX_FORMAT, return_value=None)
     @patch("invokeai.backend.model_manager.configs.lora.raise_if_not_dir")
     def test_diffusers_peft_slider_is_not_claimed_as_sdxl(self, _rid, _flux, tmp_path: Path):
         # Regression guard for the false positive: these keys must stay unidentified rather
@@ -279,14 +276,14 @@ class TestSdxlSliderLoraDiffusersFolderIdentification:
         with pytest.raises(NotAMatchError, match="unrecognized token vector length"):
             LoRA_Diffusers_SDXL_Config.from_model_on_disk(mod, {**_REQUIRED_FIELDS, "path": str(tmp_path)})
 
-    @patch("invokeai.backend.model_manager.configs.lora._get_flux_lora_format", return_value=None)
+    @patch(_FLUX_FORMAT, return_value=None)
     @patch("invokeai.backend.model_manager.configs.lora.raise_if_not_dir")
     def test_kohya_slider_keys_in_a_folder_match_sdxl(self, _rid, _flux, tmp_path: Path):
         mod = self._make_mock_mod(tmp_path, _sdxl_stability_slider_keys())
         config = LoRA_Diffusers_SDXL_Config.from_model_on_disk(mod, {**_REQUIRED_FIELDS, "path": str(tmp_path)})
         assert config.base is BaseModelType.StableDiffusionXL
 
-    @patch("invokeai.backend.model_manager.configs.lora._get_flux_lora_format", return_value=None)
+    @patch(_FLUX_FORMAT, return_value=None)
     @patch("invokeai.backend.model_manager.configs.lora.raise_if_not_dir")
     def test_diffusers_sd1_config_rejects_slider_keys(self, _rid, _flux, tmp_path: Path):
         mod = self._make_mock_mod(tmp_path, _sdxl_stability_slider_keys())

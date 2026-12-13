@@ -5,10 +5,8 @@ import Pencil from '@lucide/astro/icons/pencil';
 import { getReportIssueUrl } from '../report-issue';
 import Trans from './Trans.astro';
 
-const { editUrl, entry, isFallback, lang, lastUpdated, locale } = Astro.locals.starlightRoute;
-// Translated pages link to Crowdin instead of their file (`src/route-data.ts`).
+const { editUrl, entry, lang, lastUpdated } = Astro.locals.starlightRoute;
 const { t } = Astro.locals;
-const editLabel = locale && !isFallback ? t('page.translateLink') : t('page.editLink');
 const reportIssueUrl = getReportIssueUrl(entry.data.title, new URL(Astro.url.pathname, Astro.site).href);
 ---
 
@@ -17,7 +15,7 @@ const reportIssueUrl = getReportIssueUrl(entry.data.title, new URL(Astro.url.pat
     editUrl && (
       <a href={editUrl} class="print:hidden">
         <Pencil size={14} />
-        {editLabel}
+        {t('page.editLink')}
       </a>
     )
   }

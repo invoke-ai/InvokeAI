@@ -1,0 +1,203 @@
+---
+title: Referenz zum Panel Generate
+description: Jeder Abschnitt des Panels Generate im Detail — Größe, Render-Einstellungen, negative Prompts, erweiterte Optionen, Zurücksetzen auf Standardwerte, Konzepte, Referenzbilder und die Prompt-Werkzeuge.
+lastUpdated: 2026-11-12
+sidebar:
+  order: 1
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Diese Seite beschreibt jeden Abschnitt des Panels **Generate** im Detail. Eine erste Einführung — ein Modell auswählen, ein erstes Bild generieren und Ergebnisse an die Galerie oder den Canvas senden — finden Sie unter [Standbilder generieren und bearbeiten](/users-guide/image-generation/introduction/).
+
+## Mit Abschnitten arbeiten
+
+Unterhalb von Modell und Prompt sind die Einstellungen des Panels in Abschnitte gruppiert, etwa **Size**, **Guidance**, **Render** und **Advanced**. Die Panels **Upscale** und **Video** verwenden dieselben Abschnitte.
+
+* **Öffnen und einklappen** Sie einen Abschnitt, indem Sie auf seinen Titel klicken, den Reiter mit dem Pfeil. Das Panel merkt sich, welche Abschnitte Sie geöffnet lassen. Während Sie durch einen geöffneten Abschnitt scrollen, bleibt sein Titel oben im Panel fixiert.
+* **Alt-Klicken** Sie auf einen Titel, um diesen Abschnitt zu öffnen und alle anderen Abschnitte im Panel einzuklappen. **Shift-Klicken** Sie auf einen Titel, um alle Abschnitte zu öffnen oder sie alle einzuklappen, wenn bereits alle geöffnet sind.
+* Wenn ein Titel fokussiert ist, wechseln **↑** und **↓** zum vorherigen und nächsten Titel, **Home** und **End** zum ersten und letzten, **→** öffnet den Abschnitt, **←** klappt ihn ein, und **Enter** oder **Space** schaltet ihn um.
+* Ein eingeklappter Abschnitt zeigt nach seinem Titel eine Zusammenfassung seiner Werte, etwa die Größe oder die Schritte, CFG und den Seed. Geöffnet zeigt er stattdessen seine Felder. Badges, die auf etwas hinweisen, etwa **Incompatible** in Guidance oder **Shared** in Upscale, werden in beiden Fällen angezeigt.
+* Ein Abschnitt, dessen Einstellungen von ihren Standardwerten abweichen, hat einen Punkt an seinem Titel. Ein Abschnitt mit einem Problem, das Invoke an der Ausführung hindert, färbt seinen Titel rot und zeigt an, wie viele Probleme er enthält.
+* **Rechtsklicken** Sie auf einen Titel (oder drücken Sie die Menütaste oder Shift+F10, während er den Fokus hat), um **Fold others**, **Expand all** oder **Fold all**, **Copy summary**, das den Titel und seine Zusammenfassung kopiert, und, sofern der Abschnitt seine Einstellungen zurücksetzen kann, einen Eintrag zum Zurücksetzen aufzurufen, der nennt, was er zurücksetzt und woher die Werte stammen: **Reset size to model defaults** in Size (*to SDXL defaults* oder eine andere Familie, wenn das Modell keine Größe festlegt; *to model and SDXL defaults*, wenn es nur eine Breite oder eine Höhe festlegt), **Reset steps, CFG and scheduler to model defaults** in Render (*to SDXL defaults* oder eine andere Familie, wenn das Modell keinen dieser Werte festlegt; *to model and SDXL defaults*, wenn es einige festlegt), **Reset to provider defaults** in den Optionen eines gehosteten Modells und **Reset section to defaults** im Canvas-Compositing-Abschnitt.
+* **Jump to section**, die Listen-Schaltfläche in der Titelleiste des Panels, listet die Abschnitte der Reihe nach auf. Wenn Sie einen auswählen, wird er geöffnet und an den Anfang des Panels gebracht.
+
+Ein Feld, dessen Wert von seinem Standardwert abweicht, zeigt links daneben am Rand einen kleinen Punkt. Klicken Sie auf den Punkt, um das Feld zurückzusetzen; das Feld behält den Tastaturfokus. Sie können auch mit der rechten Maustaste auf das Feld klicken (oder die Menütaste oder Shift+F10 drücken, während es den Fokus hat) und seinen Eintrag zum Zurücksetzen oder **Copy value** wählen. Der Eintrag zum Zurücksetzen nennt, woher sein Wert stammt: **Reset to model default**, wenn die Standardeinstellungen des Modells diesen Wert festlegen, **Reset to SDXL default** (oder die Familie des Modells), wenn nicht, und **Reset to default** für Einstellungen, die kein Modell festlegt, etwa HiDiffusion. Felder zeigen den Punkt in Size, Render, Refiner und Advanced, einschließlich VAE, VAE-Präzision und der Ein/Aus-Einstellungen dort; eine Einstellung, die ausgeschaltet ist oder nicht verwendet wird, zeigt keinen Punkt.
+
+## Die Bildgröße festlegen
+
+Der Abschnitt **Size** legt die Breite und Höhe des Bildes fest.
+
+* **Width** und **Height** lassen sich durch Ziehen, durch Eingabe eines Wertes oder durch Ziehen an der Ecke der kleinen Größenvorschau einstellen. Größen reichen von 64 bis 4096 Pixel und rasten auf ein Vielfaches ein, das das Modell verlangt, meist 8, 16 oder 32.
+* **Aspect ratio** öffnet eine Auswahl gängiger Formate: 21:9, 16:9, 3:2, 4:3, 1:1, 3:4, 2:3, 9:16 und 9:21 oder **Free**. Wenn Sie ein Seitenverhältnis wählen, wird es gesperrt und die aktuelle Pixelanzahl beibehalten, sodass eine Änderung der Breite die Höhe entsprechend anpasst. Die Schloss-Schaltfläche zwischen den beiden Feldern sperrt oder entsperrt das aktuelle Seitenverhältnis. Mit den Pfeiltasten wechseln Sie zwischen den Formaten.
+* **Your ratios** in derselben Auswahl enthält Seitenverhältnisse, die Sie selbst benennen, etwa *Cinema* mit 2.39:1. **Add ratio** geht vom gesperrten Seitenverhältnis aus, wenn die Sperre aktiv ist, andernfalls vom Seitenverhältnis der aktuellen Größe; jedes gespeicherte Seitenverhältnis zeigt die Größe, die seine Auswahl einstellen würde, und kann bearbeitet oder gelöscht werden (mit Undo). Sie können bis zu 50 speichern. Gespeicherte Seitenverhältnisse sind nur Formate, nie Größen, daher funktionieren sie mit jedem Modell, und sie gehören zu Ihrem Konto und werden von jedem Projekt und vom Rahmenwerkzeug des Canvas gemeinsam genutzt. Ein gesperrtes Seitenverhältnis, das Sie nicht benannt haben, wird als Verhältniszahlen angezeigt, etwa 12:5.
+* **Swap width and height** macht aus einem Querformat ein Hochformat und umgekehrt.
+* Jedes Modell hat eine optimale Bildfläche, bei neueren Modellen typischerweise etwa ein Megapixel und bei SD 1.5 weniger. Die Zeile unter den Feldern zeigt die Größe des Bildes in Megapixeln, markiert die empfohlene Größe und schätzt die Laufzeit anhand Ihrer letzten Durchläufe.
+* **Reset size**, die Schaltfläche neben **Swap width and height**, öffnet ein Menü. Jeder Eintrag zeigt die Größe, die er einstellt, und der Eintrag, der der aktuellen Größe entspricht, ist abgehakt; ihn erneut zu wählen ändert nichts:
+  * **Optimal for** das aktuelle Seitenverhältnis — die optimale Fläche des Modells beim aktuellen Seitenverhältnis, benannt mit seinem gespeicherten Namen, falls vorhanden. Bei 1:1 fehlt der Eintrag, da er dort dem nativen Quadrat entspräche.
+  * **Model default** — die in den Standardeinstellungen des Modells festgelegte Größe. Der Eintrag erscheint nur, wenn das Modell eine festlegt. Ein gesperrtes Seitenverhältnis bleibt gesperrt und übernimmt das Seitenverhältnis der Standardgröße; ein entsperrtes bleibt entsperrt.
+  * **Native square** — ein 1:1-Quadrat in der nativen Größe des Modells, etwa 1024×1024 für SDXL und FLUX oder 512×512 für SD 1.5, mit gesperrtem Seitenverhältnis.
+
+  Ein Rechtsklick auf Breite und Höhe und die Wahl von **Reset to model default** setzt die Größe ebenfalls auf diese Weise zurück; bei einem Modell, das keine Größe festlegt, lautet der Eintrag **Reset to** … **default** mit der Familie des Modells und stellt die native Größe der Familie ein, und bei einem Modell, das nur eine Breite oder eine Höhe festlegt, lautet er **Reset to model and** … **default** mit der Familie und stellt die Seite des Modells und für die andere Seite den Wert der Familie ein.
+
+Wenn Sie auf dem Canvas generieren, zeigt der Abschnitt *Linked to the canvas frame* an: Breite, Höhe und Seitenverhältnis-Sperre sind die des Generierungsrahmens, und die Seitenverhältnis-Sperre des Rahmens ist diese hier. Jede Änderung hier, ob eingegeben, gezogen oder zurückgesetzt, ändert die Größe des Rahmens um seine Mitte, und solange der Canvas geöffnet ist, ist diese Größenänderung ein Canvas-Schritt, sodass Rückgängigmachen auf dem Canvas Rahmen und Größe wiederherstellt. Eine Größenänderung des Rahmens auf dem Canvas ändert diese Felder; ein Rahmen, dessen Größe Sie frei ändern, lässt das Seitenverhältnis auf **Free**, auch wenn es zufällig einem Preset entspricht, daher gilt nur ein Seitenverhältnis, das Sie wählen oder sperren.
+
+Modelle liefern ihre besten Ergebnisse nahe ihrer optimalen Größe. Viel größere Bilder können wiederholte Motive oder verzerrte Anatomie zeigen. Um ein großes Bild zu erstellen, generieren Sie in der optimalen Größe und skalieren dann hoch.
+
+## Render-Einstellungen
+
+Der Abschnitt **Render** steuert, wie das Bild generiert wird. Jeder Schieberegler hat eine Markierung beim empfohlenen Wert des Modells. Ein Feld, das Sie geändert haben, zeigt links daneben den Zurücksetzen-Punkt (siehe [Mit Abschnitten arbeiten](#working-with-sections)); Sie können einen Schieberegler auch per Doppelklick zurücksetzen.
+
+### Schritte
+
+**Steps** ist die Anzahl der Denoising-Durchgänge, die das Modell ausführt. Mehr Schritte fügen Details hinzu und verfeinern das Bild, bis zu einem Punkt, an dem weitere Schritte wenig ändern und nur länger dauern. Destillierte „Turbo“- und „Lightning“-Modelle sind für eine Handvoll Schritte ausgelegt (oft 4 bis 9), während Standardmodelle meist 25 bis 50 benötigen. Der Standardwert des Modells ist ein guter Ausgangspunkt.
+
+### CFG und Guidance
+
+**CFG** (Classifier-Free Guidance) legt fest, wie streng das Modell Ihrem Prompt folgt. Höhere Werte folgen dem Prompt wörtlicher, können aber hart oder übersättigt wirken; niedrigere Werte sind lockerer und natürlicher. Typische Werte sind 3 bis 7 für die meisten Modelle und 1 für destillierte Modelle, die darauf trainiert sind, ohne CFG zu arbeiten. Einige Modelle, darunter FLUX, zeigen stattdessen **Guidance** an: einen im Modell eingebauten Wert, der dieselbe Rolle spielt, typischerweise um 3.5. Die Seite des Modells unter Local Models nennt empfohlene Werte.
+
+### Scheduler
+
+Der **Scheduler** ist der Algorithmus, der entscheidet, wie viel Rauschen bei jedem Schritt entfernt wird. Scheduler unterscheiden sich in der Geschwindigkeit, in der Anzahl der benötigten Schritte und im Charakter des Ergebnisses. Euler, die DPM++-Familie und UniPC sind gute Allzweck-Optionen; LCM ist nur für LCM- und ähnliche destillierte Modelle gedacht. Die Liste der Scheduler hängt vom Modell ab, und manche Modelle verwenden einen festen Ablauf und zeigen dieses Feld nicht an. Wenn Sie einen anderen Scheduler gewählt haben, schaltet der Punkt links neben dem Feld zurück auf den Standard: die eigene Wahl des Modells, wenn es eine festlegt, andernfalls die seiner Familie.
+
+### Seed
+
+Der **Seed** legt das Ausgangsrauschen für das Bild fest. Dasselbe Modell mit demselben Prompt, Seed und denselben Einstellungen reproduziert dasselbe Bild. So können Sie jeweils eine Einstellung ändern und die Ergebnisse vergleichen.
+
+* **New seed** wählt einen zufälligen Seed.
+* **Seed mode** legt fest, wie Seeds gewählt werden: **Random** wählt bei jedem Druck auf Invoke einen neuen Start-Seed, **Fixed** verwendet den Seed im Feld erneut, und **Increment** und **Decrement** verwenden aufeinanderfolgende Seeds, die um eins hoch- oder heruntergezählt werden. Eine Zeile unter dem Feld zeigt die Seeds, die der nächste Batch verwenden wird.
+* **Recent seeds** zeigt Miniaturansichten der letzten Bilder. Klicken Sie auf eine, um ihren Seed wiederzuverwenden; der Modus wechselt zu Fixed.
+
+### Modellspezifische Optionen
+
+Einige Familien fügen dem Abschnitt Render eigene Bedienelemente hinzu:
+
+* **DyPE** (FLUX.1) — Positionsextrapolation für Größen über der Trainingsauflösung von 1024px. **Auto** schaltet es oberhalb von 1536px ein, **Area** richtet sich nach der Bildfläche, und **4K optimized** ist eine feste Abstimmung; **Manual** zeigt **scale (λs)** und **exponent (λt)** an.
+* **Shift** (Z-Image, Qwen Image) — eine Überschreibung für den Timestep-Shift des Sampling-Ablaufs, von 0.1 bis 10. Auf Auto belassen, leitet das Modell ihn aus der Bildgröße ab; die Lightning-LoRAs von Qwen Image sind auf `3` trainiert.
+* **Seed variance** (Krea-2, Z-Image) — stört das Prompt-Conditioning, sodass benachbarte Seeds abwechslungsreichere Bilder ergeben; **Variance strength** und **Randomized channels** legen fest, wie stark.
+* **Conditioning rebalance** (Krea-2) — siehe [Krea-2](/users-guide/models/local-models/krea-2/).
+* **Prompt upsampler** (FLUX.3) — schreibt den Prompt vor jeder Generierung in eine detaillierte Beschreibung um und liest dabei Referenzbilder und Boxen aus Regional Guidance; siehe [FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-in-generation).
+* **Low-noise guidance** (Wan) — Guidance für den Low-Noise-Experten; wenn nicht festgelegt, wird die Haupt-Guidance wiederverwendet.
+* **Skip layers (negative branch)** (MOSS-Image) — die Transformer-Blöcke, die der Durchgang für den negativen Prompt auslässt; siehe [MOSS-Image](/users-guide/models/local-models/moss-image/#skip-layers).
+
+### Negativer Prompt
+
+Ein negativer Prompt listet auf, was Sie *nicht* im Bild haben möchten, etwa *blurry, watermark, extra fingers*. Modelle, die einen unterstützen, zeigen unter dem Prompt eine Schaltfläche **+ Negative prompt…** an; klicken Sie darauf, um das Feld zu öffnen, und klicken Sie auf **Turn off negative prompt**, um es wieder auszublenden, ohne den Text zu verlieren.
+
+Nicht jedes Modell verwendet einen negativen Prompt. SD 1.5, SDXL, SD 3.5 und CogView4 verwenden ihn immer. Mehrere neuere Modelle, darunter Z-Image, Qwen Image, Qwen-Image-2.1, Krea-2, FLUX.3 Klein Base und MOSS-Image, verwenden ihn nur, wenn CFG über 1 liegt, und das Feld weist darauf hin. FLUX.1, FLUX.2 und Ideogram 4 verwenden keinen negativen Prompt, und das Feld wird für sie nicht angezeigt.
+
+### Refiner
+
+Der Abschnitt **Refiner** erscheint bei SDXL-Modellen. Wählen Sie ein **SDXL Refiner**-Modell, damit es den letzten Teil des Denoising-Ablaufs übernimmt; das Basismodell stoppt bei **Refiner start** (standardmäßig 0.8, sodass der Refiner die letzten 20 % übernimmt), und der Refiner fährt von dort mit eigenen Werten für **Refiner steps**, **Refiner CFG** und **Refiner scheduler** fort. **Positive** und **Negative aesthetic score** konditionieren den Refiner auf die ästhetische Bewertung, mit der er trainiert wurde. Ein **Refiner start** von 1 schaltet den Refiner aus (**Off**) und deaktiviert seine Abstimmungs-Bedienelemente. Senken Sie **Refiner start**, um den ausgewählten Refiner wieder zu aktivieren; das Start-Bedienelement und die Modellauswahl bleiben verfügbar, während er ausgeschaltet ist. Die Bedienelemente sind deaktiviert, bis ein Refiner ausgewählt ist, und Refiner-Modelle werden nur hier angeboten, nie als Hauptmodell. Der Refiner läuft auch bei SDXL-Generierungen vom Canvas aus. Er lässt sich nicht mit **PiD Decode** kombinieren. Siehe [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner).
+
+### Erweiterte Einstellungen
+
+Der Abschnitt **Advanced** erscheint bei Modellen mit zusätzlichen Optionen. Jede Einstellung, die Sie gegenüber dem Standardwert des Modells geändert haben, zeigt den Zurücksetzen-Punkt, und solange der Abschnitt eingeklappt ist, zeigt sein Titel, wie viele es sind. Je nach Modell kann er Folgendes enthalten:
+
+* **VAE** und **VAE precision** — wählen Sie für SD 1.5 und SDXL ein anderes VAE oder dekodieren Sie mit FP32-Präzision. Der Punkt des VAE, **Use the bundled VAE**, kehrt zum im Modell enthaltenen VAE zurück. Das VAE, das die Standardeinstellungen des Modells nennen, gilt als unverändert, zeigt also keinen Punkt und fügt keine Überschreibung hinzu; um stattdessen das enthaltene VAE zu verwenden, leeren Sie das VAE-Feld mit seiner ×-Schaltfläche. Andere Familien legen ihr VAE im Abschnitt Components fest.
+* **CLIP skip** und **CFG rescale** — nur SD 1.5 und SD 2.x.
+* **HiDiffusion** — verbessert die Struktur bei großen Größen für SD 1.5 und SDXL; siehe [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
+* **Color compensation** — nur SDXL.
+* **PiD Decode** — dekodiert das Bild mit bis zur vierfachen Größe; siehe [PiD-Super-Resolution-Dekodierung](/users-guide/image-generation/advanced-topics/pid-decode/).
+* **Encoder quantization** — nur Qwen Image; quantisiert den Qwen-VL-Text-Encoder beim Laden auf 8 Bit oder 4 Bit, um VRAM zu sparen. Ein quantisierter Encoder kann nicht im Modell-Cache bleiben, daher wird er bei jeder Generierung von der Festplatte geladen, zweimal, wenn CFG über 1 liegt.
+* **Reference K/V cache** — nur Krea-2 und nur mit aktiven **Edit**-Referenzen und einer aktivierten LoRA in **Concepts**. Schalten Sie es für Edit-LoRAs ein, die mit isolierten Referenzen trainiert wurden (die Option `kv_cache` von ai-toolkit), etwa die Krea-2-Pose-LoRA von thedeoxen; die Referenzen durchlaufen das Modell dann einmal pro Generierung, was schneller ist. Lassen Sie es bei anderen Edit-LoRAs ausgeschaltet. Siehe [Krea-2](/users-guide/models/local-models/krea-2/#reference-kv-cache).
+* **Seamless tiling** — lässt das Bild entlang der X-Achse, der Y-Achse oder beider nahtlos kacheln.
+
+Zwei Ausgabefilter befinden sich in den Einstellungen des Generate-Widgets (das Zahnrad in seiner Kopfzeile oder **Settings** › **Generate**) statt im Formular des Panels, weil sie für jedes Bild gelten, das das Panel Generate und der Canvas des Projekts erzeugen: Der **NSFW checker** macht Bilder unscharf, die er als explizit einstuft, und das **Invisible watermark** versieht jedes gespeicherte Bild mit einem Wasserzeichen. Beide sind standardmäßig ausgeschaltet. Wenn Sie einen davon in einem geöffneten Projekt ändern, gilt das nur für dieses Projekt; legen Sie Ihren Standard für jedes Projekt im Launchpad unter **Preferences** fest. Upscale-Ergebnisse, Workflow-Durchläufe und Bilder von externen Modellen werden nicht gefiltert.
+
+### Auf Standardwerte zurücksetzen
+
+Jedes Modell kann Standardeinstellungen haben, die Sie im Model Manager festlegen. Die Schaltfläche ↺ in der Titelleiste des Panels Generate, **Reset settings**, öffnet ein Menü mit zwei Optionen, die jeweils unter ihrem Namen angeben, was sie ändern würden, etwa *Steps 30 → 8, CFG 7 → 1*:
+
+* **Apply model defaults** wendet nur die Werte an, die das Modell dort festlegt: beliebige von Größe, Schritten, CFG oder Guidance, Scheduler, VAE, Standardkomponenten, VAE-Präzision und CFG rescale. Eine Einstellung, die das Modell nicht festlegt, behält Ihren Wert, daher lässt ein Modell ohne Standardgröße Ihre Größe unverändert; das Menü listet auf, was das Modell nicht festlegt. Wenn das Modell nur eine Breite oder nur eine Höhe festlegt, wird diese Seite angewendet, als hätten Sie sie eingegeben: Ein gesperrtes Seitenverhältnis passt die andere Seite mit an, ein entsperrtes lässt sie unverändert. Die Option ist nicht verfügbar, wenn die Werte des Modells bereits gelten oder das Modell keine Standardwerte festlegt, und sie gibt an, welcher Fall vorliegt.
+* **Reset everything to defaults** setzt alle diese Einstellungen zurück: auf die Werte des Modells, wo es welche festlegt, und überall sonst auf die Standardwerte von Invoke für seine Familie, die Größe eingeschlossen. Ihr VAE und Ihre Komponenten bleiben erhalten, sofern das Modell sie nicht festlegt; ein Zurücksetzen, das das Seitenverhältnis sperrt, weist darauf hin (*Aspect ratio Free → 1:1*).
+
+Ein Standard-VAE, das auf das eigene des Modells eingestellt ist („Default VAE“ im Model Manager), bedeutet das im Modell enthaltene VAE, und beide Optionen kehren dazu zurück, außer bei Familien wie FLUX.1, deren VAE eine separate, erforderliche Komponente ist. Ein VAE, das das Modell nennt, das aber nicht installiert ist oder nicht zum Modell passt, wird nie angewendet: Beide Optionen behalten Ihr VAE, und das Menü weist darauf hin. Wenn Sie ein Bild oder Parameter übernehmen, die zu einem solchen Modell wechseln, wird stattdessen das enthaltene VAE verwendet, sodass ein damit erstelltes Bild reproduziert wird; nur wo ein VAE erforderlich und keines enthalten ist, bleibt Ihr VAE erhalten. Neu installierte Modelle haben die empfohlenen Werte ihrer Familie bereits als Standardeinstellungen eingetragen, einschließlich der Größe, daher stellt **Apply model defaults** bei ihnen die Größe ein, bis Sie Width und Height unter **Default Settings** im Model Manager leeren.
+
+In beiden Fällen bleiben Ihre Prompts und Konzepte unverändert, und eine Benachrichtigung listet auf, was sich geändert hat, und bietet **Undo** an, um Ihre früheren Werte zurückzuholen.
+
+Um stattdessen zu den Einstellungen eines früheren Bildes zurückzukehren, öffnen Sie **Use** in der Kopfzeile der Preview oder klicken Sie mit der rechten Maustaste auf das Bild in der Galerie oder Preview und öffnen Sie **Reuse from image**. **All settings** stellt Modell, Konzepte, Prompts, Seed, Größe, Render- und Refiner-Einstellungen wieder her; **Remix image** tut dasselbe mit einem neuen Seed; und **Use prompt**, **Use seed** und **Use size** übernehmen jeweils eine Sache. Übernommene Konzepte ersetzen die im Panel mit den Gewichten, die das Bild verwendet hat; alle, die nicht installiert sind oder nicht zum Modell passen, werden in einem Hinweis aufgeführt. Wenn das Modell des Bildes nicht installiert ist oder das Bild vom Canvas gespeichert wurde, bleiben Ihre aktuellen Konzepte erhalten.
+
+Um eine Kombination von Einstellungen für später aufzubewahren, verwenden Sie **Presets** in der Titelleiste des Panels, um die aktuellen Einstellungen unter einem Namen zu speichern und sie erneut anzuwenden. Beim Speichern entscheidet **Include prompts**, ob das Preset auch Ihre Prompts enthält; das Panel merkt sich Ihre Wahl. Wenn Sie ein ohne Prompts gespeichertes Preset anwenden, bleiben Ihre vorhandenen Prompts erhalten. Das Anwenden eines Presets zeigt eine Benachrichtigung mit **Undo**, das die vorherigen Einstellungen wiederherstellt. Nachdem Sie ein Preset angewendet oder gespeichert und dann die Einstellungen geändert haben, überschreibt die Disketten-Schaltfläche neben **Save preset** dieses Preset mit den aktuellen Einstellungen, wobei die Wahl bezüglich der Prompts erhalten bleibt; eine Benachrichtigung mit **Undo** stellt die alten Einstellungen wieder her. Das Löschen eines Presets oder einer gespeicherten Krea-2-Kurve für Conditioning rebalance wird sofort wirksam; eine Benachrichtigung mit **Undo** holt es zurück.
+
+## Konzepte hinzufügen
+
+Konzepte, auch LoRAs genannt, sind kleine Zusatzmodelle, die dem Hauptmodell einen Stil, einen Charakter, ein Objekt oder einen Look beibringen. Sie werden im Abschnitt **Guidance** hinzugefügt.
+
+<Steps>
+
+1. Klicken Sie unter **Concepts** in das Suchfeld und wählen Sie eine LoRA. Die Liste zeigt nur LoRAs, die für die Familie des ausgewählten Modells erstellt wurden.
+
+2. Passen Sie ihr **Weight** an, das festlegt, wie stark sie wirkt. Der Standard ist das von der LoRA selbst empfohlene Gewicht oder 0.75. Werte zwischen 0.5 und 1 sind typisch; höhere Werte können das Bild überwältigen, und negative Werte drängen das Bild vom Konzept weg.
+
+3. Fügen Sie Ihrem Prompt alle Trigger-Wörter hinzu, die die LoRA benötigt. Sie werden unter dem Namen der LoRA angezeigt, und die Schaltfläche **+** in der Prompt-Werkzeugleiste fügt sie für Sie ein (siehe [Prompt-Trigger](/users-guide/image-generation/prompt-tools/#prompt-triggers)).
+
+</Steps>
+
+Sie können beliebig viele Konzepte hinzufügen und kombinieren. Verwenden Sie den Schalter in jeder Zeile, um ein Konzept auszuschalten, ohne es zu entfernen, und die Papierkorb-Schaltfläche, um es zu entfernen. Wenn Sie zu einem Modell einer anderen Familie wechseln, bleiben die Konzepte, die es nicht verwenden kann, in der Liste, markiert als **Incompatible** und ausgeschaltet; sie laufen wieder, wenn Sie zu einem Modell zurückwechseln, zu dem sie passen. Ein Konzept, das nicht mehr installiert ist, wird als **Not installed** markiert, mit einem Warnsymbol neben seinem Schalter: Bewegen Sie den Mauszeiger darüber, um das Problem zu lesen, oder klicken Sie darauf, um **Remove** aufzurufen. CogView4 und externe API-Modelle unterstützen keine Konzepte, daher weist der Abschnitt bei Auswahl eines davon darauf hin, statt LoRAs anzubieten.
+
+## Referenzbilder hinzufügen
+
+Ein Referenzbild leitet das neue Bild durch ein Beispiel statt durch Worte: seinen Stil, seine Komposition, eine Person oder ein Objekt darin. Referenzbilder werden oben im Abschnitt **Guidance** hinzugefügt und erscheinen nur bei Modellen, die sie unterstützen.
+
+Um eines hinzuzufügen, klicken Sie auf **Add reference image**, die letzte Zeile der Liste **Reference images**, und wählen Sie Bilder aus der Galerie aus oder laden Sie neue hoch, oder ziehen Sie Bilder aus der Galerie auf die Liste. Sie können auch mit der rechten Maustaste auf ein beliebiges Bild klicken und **Use as reference image** wählen. Die meisten Modelle akzeptieren bis zu fünf; die Zeile zum Hinzufügen zählt, wie viele in Gebrauch sind.
+
+Jede Referenz ist eine Zeile wie die eines Konzepts: eine Miniaturansicht des Bildes, wie es verwendet wird (eine Zuschnittmarke erscheint, wenn es zugeschnitten ist), sein Name, eine Zusammenfassung seiner Einstellungen, ein Schalter und ein Menü **⋯**. Das Hauptbedienelement der Zeile, etwa **Weight**, befindet sich in der Zeile; der Pfeil daneben öffnet die übrigen Einstellungen. Der Schalter schaltet eine Referenz aus, ohne sie zu entfernen; eine ausgeschaltete Referenz behält ihre Einstellungen und zeigt eine graue Miniaturansicht.
+
+- **Benennen** Sie eine Referenz um, indem Sie auf ihren Namen doppelklicken, <kbd>F2</kbd> drücken oder **Rename** in ihrem Menü wählen. <kbd>Enter</kbd> oder ein Klick an eine andere Stelle übernimmt den Namen, <kbd>Esc</kbd> bricht ab. Ein leerer Name oder einer, der wie ein Standardname aussieht, kehrt zum Standard zurück, *Reference image 1*, *Reference image 2* usw. nach Position. Warnungen zu einer Referenz verwenden ihren Namen. Namen werden mit dem Projekt und in den Metadaten der damit erstellten Bilder gespeichert und kehren zurück, wenn Sie die Einstellungen eines Bildes wiederverwenden.
+- **Ordnen** Sie mit **Move up** und **Move down** im Menü oder mit <kbd>Alt</kbd>+<kbd>↑</kbd> und <kbd>Alt</kbd>+<kbd>↓</kbd> neu an, während die Zeile den Tastaturfokus hat. Bei manchen Modellen spielt die Reihenfolge eine Rolle.
+- **Crop…**, um nur einen Teil des Bildes zu verwenden, **Use size**, um die Größe der Generierung an die Referenz anzupassen, und **Find in Gallery** befinden sich im Menü sowie als Schaltflächen am unteren Ende der geöffneten Einstellungen einer Zeile.
+- **Entfernen** Sie eine Referenz über ihr Menü (**Remove**) oder drücken Sie <kbd>Delete</kbd>, während ihre Zeile den Tastaturfokus hat. Eine Benachrichtigung bietet **Undo** an, das sie mit Namen, Zuschnitt und Einstellungen an ihre vorherige Stelle zurücksetzt.
+- Das Menü öffnet sich per Rechtsklick, über die Schaltfläche **⋯** oder mit <kbd>Enter</kbd> auf einer fokussierten Zeile. <kbd>→</kbd> und <kbd>←</kbd> öffnen und schließen die Einstellungen einer Zeile.
+- Eine Referenz, die Invoke an der Ausführung hindert, zeigt neben ihrem Schalter ein Warnsymbol, zum Beispiel wenn sie noch ein IP-Adapter-Modell benötigt. Bewegen Sie den Mauszeiger über das Symbol, um den Grund zu lesen, oder klicken Sie darauf: **Choose model** öffnet die Einstellungen der Zeile bei ihrer Modellauswahl, und **Turn off** schaltet die Referenz aus.
+
+Ziehen Sie im Zuschnittdialog den Zuschnittrahmen oder seine Griffe, oder wählen Sie ein **Aspect ratio** (16:9, 3:2, 4:3, 1:1, 3:4, 2:3 oder 9:16), damit der Rahmen beim Ändern der Größe seine Proportionen behält. Scrollen Sie, um in das Bild hineinzuzoomen, halten Sie **Space** gedrückt (oder verwenden Sie die mittlere Maustaste) und ziehen Sie, um die Ansicht zu verschieben, und verwenden Sie die Schaltflächen **Fit image**, **Actual size**, **Zoom in** und **Zoom out**. **Apply** verwendet den Zuschnitt für die Referenz; **Save to Uploads** speichert das zugeschnittene Bild zusätzlich als Upload in der Galerie, ohne die Referenz zu ändern.
+
+Was eine Referenz bewirkt und welche Optionen sie hat, hängt von der Modellfamilie ab:
+
+| Modellfamilie | Wie Referenzen funktionieren | Optionen |
+|---|---|---|
+| **SD 1.5, SDXL** | Ein IP-Adapter-Modell überträgt den Look der Referenz in das Bild. | **Weight** in der Zeile. In ihren Einstellungen: **Mode** (**Style**, **Composition** oder **Both**), eine **Style variant** für Style, der **Steps**-Bereich, in dem sie aktiv ist, und das IP-Adapter-Modell mit seinem CLIP-Vision-Encoder. |
+| **FLUX.1** | Ein IP-Adapter oder ein **FLUX Redux**-Modell, das den Inhalt der Referenz überträgt. | IP-Adapter-Optionen wie oben oder **Image influence** (Lowest bis Highest) in der Zeile für Redux, mit dem Redux-Modell in ihren Einstellungen. |
+| **Anima** (nicht Anima-3.8B) | Ein Anima-IP-Adapter überträgt das Aussehen eines Charakters (Haare, Outfit, Accessoires) in das Bild. Bis zu vier Referenzen (experimentell); Bilder eines Charakters lassen sich gut kombinieren, verschiedene Charaktere vermischen sich. | **Strength** (0 bis 2; 0 schaltet sie aus) in der Zeile. In ihren Einstellungen: der **Steps**-Bereich und das IP-Adapter-Modell. |
+| **FLUX.1 Kontext** | Kontext bearbeitet oder kombiniert die Referenzbilder gemäß Ihrem Prompt. | Das Kontext-Modell, in der Zeile. |
+| **FLUX.2, Qwen Image Edit, Qwen-Image-2.1** | Das Modell liest die Referenzen direkt und verwendet sie so, wie Ihr Prompt es anweist, zum Beispiel *put the jacket from the first image on the person in the second*. | Keine. |
+| **FLUX.3** | Wie FLUX.2, mit bis zu zehn Referenzen. Der Prompt benennt sie über das Tag in jeder Zeile, etwa `<ref_image_0>`; klicken Sie auf das Tag, um es zu kopieren. Das Tag richtet sich nach der Position der Zeile, nicht nach ihrem Namen. | Keine. |
+| **Krea-2** | **Style**: Der Look einer Referenz — Palette, Textur, Darstellung — wird in das Bild übertragen, während der Prompt weiterhin den Inhalt bestimmt. **Edit**: bis zu drei Referenzen für eine Edit-LoRA, etwa ein Pose-Skelett oder eine Tiefenkarte, in Listenreihenfolge gelesen. Siehe [Krea-2-Stilreferenz](/users-guide/models/local-models/krea-2/#style-reference) und [Edit-LoRAs](/users-guide/models/local-models/krea-2/#edit-loras-and-reference-images). | **Style strength** (0–2; 0 schaltet die Referenz aus) in der Zeile für Style, mit **Mode** (**Style** oder **Edit**) in ihren Einstellungen; eine Edit-Referenz hat **Mode** in der Zeile. |
+
+Referenzbilder erfordern bei SD 1.5, SDXL, FLUX.1 und Anima ein zusätzliches Modell (ein IP-Adapter- oder FLUX-Redux-Modell). Diese sind als Starter-Modelle im Model Manager verfügbar, und ein installierter IP-Adapter wird automatisch ausgewählt.
+
+Qwen-Image-2.1 liest seine Referenzen über den Vision Tower von Qwen3-VL, daher benötigt es ein Diffusers-Modell, einen Nicht-GGUF-Qwen3-VL-8B-Encoder oder einen GGUF-8B-Encoder zusammen mit seinem **Vision Tower** (der `mmproj`-Datei) unter **Components**. Ohne eines davon (ein Einzeldatei-Modell ohne ausgewählten Encoder oder ein GGUF-Encoder ohne Vision Tower) weist der Abschnitt Guidance darauf hin, statt Referenzen anzubieten. Siehe [Referenzbilder bei Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/#reference-images).
+
+Eine neue Krea-2-Referenz beginnt als **Style**, wenn sie die einzige aktive ist; neben anderen aktiven Referenzen oder zu mehreren gleichzeitig hinzugefügt, beginnt sie als **Edit**. Eine Style-Referenz mit Stärke 0 ist nicht aktiv. Wenn Sie ein Bild neben einer einzelnen Style-Referenz hinzufügen, die noch ihre Standardstärke hat, wird auch diese Referenz zu **Edit**; eine, deren Stärke geändert wurde, behält ihren Modus. Krea-2 führt entweder eine Style-Referenz oder bis zu drei Edit-Referenzen aus, nie beides; Invoke bleibt deaktiviert und nennt den Grund, bis die aktiven Referenzen passen. Der **Mode** kann geändert werden, während eine Referenz ausgeschaltet ist. Wenn Sie eine Referenz zurück auf Style stellen, wird ihre Stärke auf 1 zurückgesetzt.
+
+## Prompt-Werkzeuge
+
+Die Werkzeugleiste über dem Prompt-Feld enthält Werkzeuge, die Ihnen beim Schreiben von Prompts helfen. Von links nach rechts: **Templates**, **Dynamic**, **Add prompt trigger**, **Expand prompt**, **Image to prompt** und **Prompt history**.
+
+### Prompt-Erweiterung
+
+**Expand prompt** macht mithilfe eines lokalen Sprachmodells aus einem kurzen Prompt eine detaillierte Beschreibung. Schreiben Sie ein paar Wörter, öffnen Sie das Werkzeug, wählen Sie ein Text LLM und einen **System prompt** (die Anweisungen, die dem Sprachmodell sagen, wie es umschreiben soll) und klicken Sie auf **Expand**. Der erweiterte Text ersetzt Ihren Prompt, und Sie können ihn bearbeiten, bevor Sie auf Invoke drücken. Mehrere System-Prompts werden mit InvokeAI ausgeliefert, einige davon auf bestimmte Modellfamilien abgestimmt, und Sie können eigene schreiben.
+
+Sie benötigen ein installiertes Text-LLM-Modell; wenn keines vorhanden ist, bietet das Werkzeug an, den Model Manager zu öffnen. Unter [Prompt-Werkzeuge](/users-guide/image-generation/prompt-tools/#expand-prompt) finden Sie geeignete Modelle und erfahren, wie Sie System-Prompts verwalten.
+
+### Bild zu Prompt
+
+**Image to prompt** schreibt mithilfe eines Vision-Language-Modells (LLaVA OneVision) einen Prompt, der ein vorhandenes Bild beschreibt. Wählen Sie ein Bild in der Galerie oder Preview aus oder ziehen Sie eines auf das Prompt-Feld, öffnen Sie dann das Werkzeug, wählen Sie das Modell und klicken Sie auf **Generate Prompt**. Die Beschreibung ersetzt Ihren Prompt. Das ist nützlich, um ein Bild, das Ihnen gefällt, in einem anderen Modell nachzubilden oder um von einer genauen Beschreibung auszugehen und sie zu bearbeiten. Siehe [Prompt-Werkzeuge](/users-guide/image-generation/prompt-tools/#image-to-prompt).
+
+### Prompt-Verlauf
+
+Jeder Prompt, den Sie mit Invoke absenden, wird zusammen mit seinem negativen Prompt im **Prompt history** des Projekts aufbewahrt, bis zu den letzten 100. Öffnen Sie ihn über die Uhr-Schaltfläche, um Ihre früheren Prompts zu durchsuchen, klicken Sie auf **Use prompt**, um einen zurückzuholen, oder löschen Sie Einträge, die Sie nicht mehr benötigen. **Clear** leert den Verlauf sofort und ohne Nachfrage.
+
+Um durch den Verlauf zu blättern, ohne ihn zu öffnen, drücken Sie **Alt+Up** und **Alt+Down**, während das Prompt-Feld den Fokus hat. Wenn Sie über den neuesten Eintrag hinaus blättern, kehrt zurück, was Sie gerade getippt haben. Der Verlauf gehört zum Projekt und wird von den Panels Generate, Video und Upscale gemeinsam genutzt.
+
+## Weitere Prompt-Funktionen
+
+Diese Funktionen ändern, was der Prompt aussagt oder wie das Modell ihn liest. Prompt-Trigger werden auf der Seite [Prompt-Werkzeuge](/users-guide/image-generation/prompt-tools/) beschrieben, die anderen im [Prompting-Leitfaden](/users-guide/image-generation/prompting-guide/).
+
+| Funktion | Wirkung |
+|---|---|
+| **[Prompt-Vorlagen](/users-guide/image-generation/prompting-guide/#prompt-templates)** | Hüllen Ihren Prompt in einen wiederverwendbaren Stil, etwa einen fotografischen oder Concept-Art-Look, ohne ihn neu einzugeben. Enthält 18 integrierte Vorlagen, und Sie können eigene erstellen, importieren und exportieren. |
+| **[Dynamic Prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts)** | Schreiben Sie Alternativen wie `a {red\|green\|blue} car`, um ein Bild pro Kombination oder eine zufällige Auswahl davon zu generieren. Mit Wildcards können Sie benannte Wertelisten wiederverwenden. Schalten Sie **Use dynamic prompts** im Popover aus, um den Prompt genau wie eingegeben zu verwenden, zum Beispiel um ein `#` zu behalten, das sonst einen [Kommentar](/users-guide/image-generation/advanced-prompt-syntax/#comments) einleiten würde. |
+| **[Attention-Gewichtung](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting)** | Lassen Sie Teile des Prompts stärker oder schwächer zählen, zum Beispiel `(red car)++` oder `(red car)1.3`, und mischen oder kombinieren Sie Prompts. Markieren Sie Text und drücken Sie **Ctrl+Up** oder **Ctrl+Down**, um seine Gewichtung anzupassen. Gilt für SD 1.5, SD 2.x und SDXL. |
+| **[Prompt-Trigger](/users-guide/image-generation/prompt-tools/#prompt-triggers)** | Fügen Sie die Trigger-Phrasen Ihres Modells und Ihrer Konzepte, kompatible Embeddings und Wildcards aus einem durchsuchbaren Menü ein. |

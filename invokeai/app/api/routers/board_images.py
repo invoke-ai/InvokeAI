@@ -224,7 +224,7 @@ def add_images_to_board(
         # discard the response payload for images that were already moved. Re-raising turned
         # partial successes into an error-shaped response, so the client never invalidated
         # caches for the images that did move and the UI kept showing them on their old board
-        # until the next full refresh. Matches star_images_in_list and delete_images_from_list.
+        # until the next full refresh. The star and delete batches drop foreign names the same way.
         added_images: set[str] = set()
         failed_images: set[str] = set()
         affected_boards: set[str] = set()

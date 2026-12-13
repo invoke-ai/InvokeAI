@@ -50,17 +50,21 @@ export const queueReadModelOptions = (
     return queryOptions({
       queryFn: async ({ signal }): Promise<QueueReadModel> => {
         const requestSignal = AbortSignal.any([signal, owner.signal]);
-        const [status, current, next, idsResult] = await Promise.all([
+        const [status, current, next, idsResult, activeIds] = await Promise.all([
           backend.readStatus(scope, requestSignal),
           backend.readCurrent(scope, requestSignal),
           backend.readNext(scope, requestSignal),
           backend.readItemIds('desc', scope, requestSignal, QUEUE_RECENT_WINDOW),
+          // A second GPU can still run an old job after 50 newer ones enter the queue.
+          backend.readActiveItemIds(scope, requestSignal),
         ]);
 
         assertAccountScopeCurrent(owner);
         requestSignal.throwIfAborted();
-        // A server that predates the id limit answers with every id.
-        const items = await backend.readItemsById(idsResult.itemIds.slice(0, QUEUE_RECENT_WINDOW), requestSignal);
+        // Preserve the server's recent order (including enqueue order within a batch).
+        // Append only active ids outside that window; the endpoint bounds waiting parents separately.
+        const itemIds = [...new Set([...idsResult.itemIds.slice(0, QUEUE_RECENT_WINDOW), ...activeIds.itemIds])];
+        const items = await backend.readItemsById(itemIds, requestSignal);
 
         assertAccountScopeCurrent(owner);
         requestSignal.throwIfAborted();
@@ -134,7 +138,7 @@ const COUNT_KEYS: Record<QueueItemReadModel['status'], keyof QueueCounts> = {
   waiting: 'waiting',
 };
 
-const withEventCounts = (counts: QueueCounts, event: QueueCounts): QueueCounts => ({
+const withEventCounts = (counts: QueueCounts, event: QueueCounts, includePersonal: boolean): QueueCounts => ({
   ...counts,
   canceled: event.canceled,
   completed: event.completed,
@@ -143,9 +147,15 @@ const withEventCounts = (counts: QueueCounts, event: QueueCounts): QueueCounts =
   pending: event.pending,
   total: event.total,
   waiting: event.waiting,
+  ...(includePersonal && typeof event.userInProgress === 'number' && typeof event.userPending === 'number'
+    ? {
+        userInProgress: event.userInProgress,
+        userPending: event.userPending,
+      }
+    : {}),
 });
 
-/** The viewer's own counts wait for the read: whose item it is is not known here. */
+/** Without an authoritative personal-count snapshot, shift only aggregate counts and reconcile personal counts via HTTP. */
 const shiftCounts = (
   counts: QueueCounts,
   from: QueueItemReadModel['status'],
@@ -159,10 +169,11 @@ const shiftCounts = (
         [COUNT_KEYS[to]]: (counts[COUNT_KEYS[to]] as number) + 1,
       };
 
-/** Applied at once so the current and next items and counts are right before the reconciling read; own counts wait. */
+/** Apply live item and queue counts, including personal counts for matching viewer events in the whole queue. */
 export const applyQueueItemStatusChange = (
   model: QueueReadModel,
-  { item, queueCounts }: QueueItemStatusChange
+  { item, queueCounts }: QueueItemStatusChange,
+  viewerUserId: string | null = null
 ): QueueReadModel => {
   const { originPrefix } = model.scope;
 
@@ -171,7 +182,11 @@ export const applyQueueItemStatusChange = (
   }
 
   const known = [model.current, model.next, ...model.items].find((candidate) => candidate?.id === item.id) ?? null;
-  const eventCounts = queueCounts && !originPrefix ? withEventCounts(model.status.queue, queueCounts) : null;
+  const includePersonal =
+    viewerUserId !== null && item.userId === viewerUserId && (!known || isNewerReading(known, item));
+
+  const eventCounts =
+    queueCounts && !originPrefix ? withEventCounts(model.status.queue, queueCounts, includePersonal) : null;
 
   if (known && (known.status === item.status || !isNewerReading(known, item))) {
     return eventCounts && known.status === item.status
@@ -233,19 +248,27 @@ export const applyQueueItemStatusToReadModels = (queryClient: QueryClient, chang
     }
   }
 
-  const previous = readQueueReadModels(queryClient)
+  // The local account lifecycle uses 'single-user', but the backend owns its queue items as 'system'.
+  const accountId = captureAccountScope().accountId;
+  const viewerUserId = accountId === 'single-user' ? 'system' : accountId;
+  const knownItems = readQueueReadModels(queryClient)
     .flatMap(([, model]) => (model ? [model.current, model.next, ...model.items] : []))
-    .find((candidate) => candidate?.id === change.item.id)?.status;
+    .filter((candidate): candidate is QueueItemReadModel => candidate?.id === change.item.id);
+  const previous = knownItems[0]?.status;
+  const includePersonal =
+    viewerUserId !== null &&
+    change.item.userId === viewerUserId &&
+    knownItems.every((known) => isNewerReading(known, change.item));
 
   queryClient.setQueriesData<QueueReadModel>({ queryKey: [...queueKeys.all, 'read-model'] }, (model) =>
-    model ? applyQueueItemStatusChange(model, change) : model
+    model ? applyQueueItemStatusChange(model, change, viewerUserId) : model
   );
   queryClient.setQueryData<QueueStatusReadModel>(queueKeys.status({}), (status) =>
     status
       ? {
           ...status,
           queue: change.queueCounts
-            ? withEventCounts(status.queue, change.queueCounts)
+            ? withEventCounts(status.queue, change.queueCounts, includePersonal)
             : previous
               ? shiftCounts(status.queue, previous, change.item.status)
               : status.queue,

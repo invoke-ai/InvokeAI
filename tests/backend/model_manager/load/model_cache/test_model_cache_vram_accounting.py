@@ -30,6 +30,32 @@ MB = 1024**2
 requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA.")
 
 
+@pytest.fixture(autouse=True)
+def _default_to_discrete_cuda(monkeypatch: pytest.MonkeyPatch):
+    """Keep generic allocator tests on discrete semantics; integrated cases opt in explicitly."""
+    original_memory_available = TorchDevice.memory_available_to_process
+    original_has_dedicated_vram = model_cache_module.device_has_dedicated_vram
+
+    def integrated_limits(device, *, after_pending_pins=None):
+        sample = model_cache_module._host_memory_available
+        return (sample() if after_pending_pins is None else after_pending_pins(sample)), sys.maxsize
+
+    monkeypatch.setattr(TorchDevice, "integrated_cuda_memory_limits", staticmethod(integrated_limits))
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+
+    def has_dedicated_vram(device: torch.device) -> bool:
+        return True if torch.device(device).type == "cuda" else original_has_dedicated_vram(device)
+
+    def memory_available_to_process(cls, device: torch.device) -> int:
+        if torch.device(device).type == "cuda":
+            free, _ = TorchDevice.cuda_mem_get_info(device)
+            return free + torch.cuda.memory_allocated(device)
+        return original_memory_available(device)
+
+    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", has_dedicated_vram)
+    monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(memory_available_to_process))
+
+
 class BigModule(torch.nn.Module):
     """A module whose single parameter is `mb` MiB of fp32."""
 
@@ -54,6 +80,147 @@ def _make_cache(logger: logging.Logger | MagicMock | None = None) -> ModelCache:
         logger=logger,
         shared_cpu_weights=None,
     )
+
+
+def test_integrated_cuda_cache_cap_is_clamped_by_host_headroom(monkeypatch: pytest.MonkeyPatch):
+    cache = ModelCache(
+        execution_device_working_mem_gb=0.1,
+        enable_partial_loading=True,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+        logger=MagicMock(),
+        shared_cpu_weights=None,
+    )
+    try:
+        cache._execution_device = torch.device("cuda")
+        cache._max_vram_cache_size_gb = 100.0
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 80 * GB)
+        monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 90 * GB))
+        monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 10 * GB)
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+
+        # The host figure already excludes the 10 GB of resident device weights, so physical headroom is
+        # 80 GB - 0.1 GB working, not that minus 10 GB again; it still clamps the cap's 89.9 GB of room.
+        assert cache._get_vram_available(0) == pytest.approx(79.9 * GB)
+    finally:
+        cache._execution_device = torch.device("cpu")
+        cache.shutdown()
+
+
+def test_integrated_cuda_vram_admission_credits_reusable_allocator_blocks(monkeypatch: pytest.MonkeyPatch):
+    """Integrated CUDA budgets host headroom without subtracting resident device weights twice.
+
+    Device allocations ARE host RAM on an integrated GPU, so the OS-free figure already excludes the
+    cache's 10 GiB of resident weights; subtracting `_get_vram_in_use()` from that figure on top (the
+    dedicated-device pattern, where `memory_available_to_process` adds the held bytes back first) would
+    report the room as short by everything already loaded and evict/stream/refuse models long before
+    memory fills. The fixture models a 25 GiB pool with 10 GiB resident: OS-free 15 GiB, process
+    ceiling (OS-free + allocated) 25 GiB — the two figures differ by exactly the allocated bytes.
+    """
+    cache = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=True,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+        logger=MagicMock(),
+        shared_cpu_weights=None,
+    )
+    try:
+        cache._execution_device = torch.device("cuda")
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 15 * GB)
+        monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 25 * GB))
+        monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 10 * GB)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda _device: 14 * GB)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 10 * GB)
+        monkeypatch.setattr(torch.cuda, "memory_stats", lambda _device: {"inactive_split_bytes.all.current": 0})
+        monkeypatch.delenv("PYTORCH_CUDA_ALLOC_CONF", raising=False)
+        monkeypatch.delenv("PYTORCH_ALLOC_CONF", raising=False)
+
+        # 15 GiB of OS-free room, already net of the 10 GiB resident weights, plus the 4 GiB of
+        # allocator blocks reusable without another commit, less the 1 GiB working-memory floor.
+        # The double-subtracting code reports 8 GiB instead.
+        assert cache._get_vram_available(0) == 18 * GB
+    finally:
+        cache._execution_device = torch.device("cpu")
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("cap_gb", [None, 8.0], ids=["uncapped", "capped"])
+def test_integrated_cuda_physical_and_cache_availability_share_host_headroom(
+    monkeypatch: pytest.MonkeyPatch, cap_gb: float | None
+):
+    cache = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=True,
+        keep_ram_copy_of_weights=True,
+        max_vram_cache_size_gb=cap_gb,
+        execution_device="cpu",
+        storage_device="cpu",
+        logger=MagicMock(),
+        shared_cpu_weights=None,
+    )
+    try:
+        cache._execution_device = torch.device("cuda")
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: False)
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 13 * GB)
+        # An integrated device's allocations come out of host RAM, so the OS figure is already net of the
+        # 3 GB resident; the process ceiling (`memory_available_to_process`) is that figure plus those bytes.
+        monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 16 * GB))
+        monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 3 * GB)
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+        working = 2 * GB
+
+        # Physical headroom is 13 - 2 = 11 GB (the resident 3 GB is already excluded from the host figure,
+        # never subtracted again); an 8 GB cap, 2 GB working and 3 GB resident leave 3 GB under the cap.
+        expected_cache = (11.0 if cap_gb is None else 3.0) * GB
+        assert cache._get_vram_available(working) == expected_cache
+        assert cache._get_physical_vram_available(working) == 11 * GB
+    finally:
+        cache._execution_device = torch.device("cpu")
+        cache.shutdown()
+
+
+def test_integrated_cuda_reserve_decision_uses_host_headroom(monkeypatch: pytest.MonkeyPatch):
+    cache = _calibrating_cache("cuda", None)
+    calls: list[bool] = []
+    try:
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: False)
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 13 * GB)
+        monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 13 * GB))
+        monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 3 * GB)
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+        monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda *_: pytest.fail("CUDA free used")))
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+        monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, force=False: calls.append(force)))
+
+        cache._release_allocator_blocks_for_reserve(9 * GB)
+        assert calls == []
+    finally:
+        cache._execution_device = torch.device("cpu")
+        cache.shutdown()
+
+
+def test_integrated_cuda_calibration_matches_cache_identity(monkeypatch: pytest.MonkeyPatch):
+    cache = _calibrating_cache("cuda", 8.0)
+    try:
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: False)
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 13 * GB)
+        monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 13 * GB))
+        monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 3 * GB)
+        working = 4 * GB
+
+        assert cache.calibration_capacity() == 4.5 * GB
+        assert cache.calibration_capacity() == cache._get_vram_available(working) + working
+    finally:
+        cache._execution_device = torch.device("cpu")
+        cache.shutdown()
 
 
 @requires_cuda
@@ -238,6 +405,7 @@ def test_the_windows_video_memory_budget_caps_the_measured_free_vram(monkeypatch
         shared_cpu_weights=None,
     )
     cache._execution_device = torch.device("cuda")  # policy only; every VRAM query below is patched out
+    monkeypatch.setattr(torch.version, "hip", "7.14.0")
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (12 * GB, 16 * GB))
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 2 * GB)
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 2 * GB)
@@ -991,7 +1159,7 @@ def _paced_victim(monkeypatch: pytest.MonkeyPatch, cache: ModelCache, pool: _Poo
     monkeypatch.setattr(victim.cached_model, "total_bytes", lambda: total)
     monkeypatch.setattr(victim.cached_model, "cur_vram_bytes", lambda: loaded)
 
-    def move_to_vram(entry, vram_available, max_move_bytes=None):
+    def move_to_vram(entry, vram_available, max_move_bytes=None, working_mem_bytes=None):
         nonlocal loaded
         moved = min(total - loaded, max(0, vram_available), max_move_bytes or total)
         loaded += moved
@@ -1331,7 +1499,11 @@ def test_a_lock_that_stays_short_after_offloading_still_warns(
         cache.put("victim", torch.nn.Linear(256, 256, bias=False), execution_device=torch.device("cuda"))
         victim = cache.get("victim")
         _resident_models(monkeypatch, cache, pool, {"other": 4 * GB})
-        monkeypatch.setattr(cache, "_move_model_to_vram", lambda entry, available, max_move_bytes=None: (0, False))
+        monkeypatch.setattr(
+            cache,
+            "_move_model_to_vram",
+            lambda entry, available, max_move_bytes=None, working_mem_bytes=None: (0, False),
+        )
 
         with caplog.at_level(logging.WARNING, logger="pool_short"):
             cache.lock(victim, 20 * GB)
