@@ -2821,7 +2821,6 @@
     "sensenova_denoise": {
       "inputs": [
         "conditioning",
-        "metadata",
         "model",
         "seed"
       ],
@@ -2849,8 +2848,7 @@
         ]
       },
       "outputs": [
-        "latents",
-        "metadata"
+        "latents"
       ]
     },
     "sensenova_model_loader": {
