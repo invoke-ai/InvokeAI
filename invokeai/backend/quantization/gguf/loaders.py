@@ -19,7 +19,7 @@ from invokeai.backend.quantization.int8_convrot import (
     marker_layout,
 )
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.ram import HostMemoryReserver, require_ram_headroom
+from invokeai.backend.util.ram import HostMemoryReserver, reserve_host_room
 
 logger = InvokeAILogger.get_logger()
 
@@ -500,7 +500,7 @@ def unpack_ggml_at_load(
             source_counts[storage_id] -= 1
             if source_counts[storage_id] == 0:
                 incremental_host_bytes -= source_bytes[storage_id]
-    require_ram_headroom(reserve(reserved_bytes, host_bytes_needed=host_bytes_needed), host_bytes_needed)
+    reserve_host_room(reserve, reserved_bytes, host_bytes_needed)
     # One at a time, so each packed original is released as its replacement lands.
     for key in keys:
         sd[key] = unpack_ggml_tensor(sd[key])

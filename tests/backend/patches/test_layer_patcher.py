@@ -429,6 +429,57 @@ def test_all_patching_methods_produce_same_output(num_loras: int):
     assert torch.allclose(output_force_direct, output_smart, atol=1e-5)
 
 
+@torch.no_grad()
+@pytest.mark.parametrize("force_sidecar", [False, True], ids=["direct", "sidecar"])
+def test_full_range_merged_patch_sums_weight_and_bias_once_at_the_patch_weight(force_sidecar: bool):
+    """Sub-layers without a range each cover the whole module: their weight and bias residuals are summed, and the
+    patch weight is applied once, not once per sub-layer."""
+    in_features, out_features, rank = 4, 8, 2
+    dtype = torch.float32
+    model = DummyModuleWithOneLayer(in_features, out_features, device="cpu", dtype=dtype)
+    apply_custom_layers_to_model(model)
+    orig_weight = model.linear_layer_1.weight.detach().clone()
+    orig_bias = model.linear_layer_1.bias.detach().clone()
+
+    generator = torch.Generator().manual_seed(0)
+    sub_layers = [
+        LoRALayer(
+            up=torch.randn(out_features, rank, generator=generator),
+            mid=None,
+            down=torch.randn(rank, in_features, generator=generator),
+            alpha=alpha,
+            bias=torch.randn(out_features, generator=generator),
+        )
+        for alpha in (1.0, 2.0)
+    ]
+    patch_weight = 0.5
+    merged = MergedLayerPatch(sub_layers, [None, None])
+
+    # Each sub-layer's scale is alpha / rank, for its weight residual and for its bias.
+    scales = [layer._alpha / rank for layer in sub_layers]
+    expected_weight = orig_weight + patch_weight * sum(
+        scale * layer.up @ layer.down for scale, layer in zip(scales, sub_layers, strict=True)
+    )
+    expected_bias = orig_bias + patch_weight * sum(
+        scale * layer.bias for scale, layer in zip(scales, sub_layers, strict=True)
+    )
+    input = torch.randn(3, in_features, generator=generator)
+
+    with LayerPatcher.apply_smart_model_patches(
+        model=model,
+        patches=[(ModelPatchRaw({"linear_layer_1": merged}), patch_weight)],
+        prefix="",
+        dtype=dtype,
+        force_sidecar_patching=force_sidecar,
+        force_direct_patching=not force_sidecar,
+    ):
+        output = model(input)
+
+    torch.testing.assert_close(
+        output, torch.nn.functional.linear(input, expected_weight, expected_bias), rtol=1e-4, atol=1e-4
+    )
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA device")
 @torch.no_grad()
 def test_apply_smart_model_patches_change_device():

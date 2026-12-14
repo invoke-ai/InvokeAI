@@ -24,7 +24,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     safetensors_backend,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
-from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
 
 # The geometry of the released ERNIE-Image transformer, from the pipeline's `transformer/config.json`.
 # A single file carries no config, and `ErnieImageTransformer2DModel`'s own defaults describe a
@@ -123,9 +123,7 @@ class ErnieImageCheckpointModel(ModelLoader):
         reserved_bytes, additional_bytes = state_dict_cast_bytes(
             sd, model_dtype, in_place=True, source_tensors_mapped=source_tensors_mapped
         )
-        require_ram_headroom(
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-        )
+        reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
         for key in sd:
             sd[key] = sd[key].to(model_dtype)
 

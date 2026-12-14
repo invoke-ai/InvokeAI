@@ -1,5 +1,6 @@
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GalleryImage, GalleryImageItem, GalleryItemsPage, GalleryVideoItem } from '@features/gallery';
+/* oxlint-disable react-perf/jsx-no-new-object-as-prop */
+import type * as IdentityModule from '@features/identity';
 import type { InvocationProgressEvent, QueueItem, QueueItemStatusChangedEvent } from '@features/queue/contracts';
 import type { ExtensionRegistry } from '@workbench/extensions/extensionRegistry';
 import type { ImageActions } from '@workbench/image-actions';
@@ -56,14 +57,14 @@ const createImageItem = (name: string, createdAt: string): GalleryImageItem => (
   boardId: 'none',
   category: 'general',
   createdAt,
-  fullUrl: `/images/${name}/full`,
+  fullUrl: `/api/v1/images/i/${name}/full`,
   height: 720,
   isIntermediate: false,
   kind: 'image',
   name,
   sourceQueueItemId: `queue-${name}`,
   starred: false,
-  thumbnailUrl: `/images/${name}/thumbnail`,
+  thumbnailUrl: `/api/v1/images/i/${name}/thumbnail`,
   width: 1280,
 });
 
@@ -90,24 +91,25 @@ const createVideoItem = (name: string, createdAt: string): GalleryVideoItem => (
 });
 
 const contextMenuProps = vi.hoisted(() => ({ current: null as null | { target: unknown; variant?: string } }));
+const capabilityState = vi.hoisted(() => ({ canManageAppConfig: false }));
 const mocks = vi.hoisted(() => {
   const recentImages = [
     {
       height: 64,
       imageName: 'newest',
-      imageUrl: '/images/newest/full',
+      imageUrl: '/api/v1/images/i/newest/full',
       queuedAt: '2026-07-21T00:00:00.000Z',
       sourceQueueItemId: 'queue-item-done',
-      thumbnailUrl: '/images/newest/thumbnail',
+      thumbnailUrl: '/api/v1/images/i/newest/thumbnail',
       width: 64,
     },
     {
       height: 64,
       imageName: 'oldest',
-      imageUrl: '/images/oldest/full',
+      imageUrl: '/api/v1/images/i/oldest/full',
       queuedAt: '2026-07-21T00:00:00.000Z',
       sourceQueueItemId: 'queue-item-done',
-      thumbnailUrl: '/images/oldest/thumbnail',
+      thumbnailUrl: '/api/v1/images/i/oldest/thumbnail',
       width: 64,
     },
   ];
@@ -184,6 +186,7 @@ const mocks = vi.hoisted(() => {
     },
     recentImages,
     framedProgressTargets: undefined as { queueItemId: string; itemIndex: number }[] | undefined,
+    previewHeld: false,
     runningProgressTargets: undefined as { queueItemId: string; itemIndex: number }[] | undefined,
     slotProgressImage: undefined as unknown,
     slotProgress: new Map<string, { message: string; percentage: number | null }>(),
@@ -191,6 +194,11 @@ const mocks = vi.hoisted(() => {
     useProgressImage: vi.fn(() => null as unknown),
   };
 });
+
+vi.mock('@features/identity', async (importOriginal) => ({
+  ...(await importOriginal<typeof IdentityModule>()),
+  useCapabilities: () => ({ canManageAppConfig: capabilityState.canManageAppConfig }),
+}));
 
 vi.mock('@workbench/widgetPlacementCommands', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -233,7 +241,10 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: mocks.project }) }),
   useWorkbenchSubscription: () => () => () => {},
   useWorkbenchSelector: (selector: (snapshot: unknown) => unknown) =>
-    selector({ backendConnection: { status: 'connected' } }),
+    selector({
+      activeAutoSwitchHolds: { canvas: false, gallery: mocks.previewHeld },
+      backendConnection: { status: 'connected' },
+    }),
 }));
 
 const mockProgressTargets = () => {
@@ -536,7 +547,16 @@ await i18n.use(initReactI18next).init({
           },
         },
         widgets: {
-          gallery: { commands: { clearSelection: 'Clear gallery selection' } },
+          gallery: {
+            commands: { clearSelection: 'Clear gallery selection' },
+            missingFile: {
+              hint: 'The file was moved or deleted, or its drive is not connected.',
+              labelled: '{{label}}, file not found',
+              maintenance: 'Open gallery maintenance',
+              remove: 'Delete image',
+              title: 'File not found',
+            },
+          },
           preview: {
             cancelCompare: 'Cancel compare',
             commands: {
@@ -546,6 +566,7 @@ await i18n.use(initReactI18next).init({
             },
             compareArmedHint: 'Pick another image to compare with this one',
             imageActions: 'Item actions',
+            missingFileAnnouncement: 'File not found, {{name}}',
             noGallerySelection: 'No gallery selection',
             showGallery: 'Show Gallery',
             framesPerSecond: '{{count}} fps',
@@ -780,10 +801,10 @@ const legacyImage = (name: string, queuedAt: string, sourceQueueItemId = `queue-
   boardId: 'none',
   height: 64,
   imageName: name,
-  imageUrl: `/images/${name}/full`,
+  imageUrl: `/api/v1/images/i/${name}/full`,
   queuedAt,
   sourceQueueItemId,
-  thumbnailUrl: `/images/${name}/thumbnail`,
+  thumbnailUrl: `/api/v1/images/i/${name}/thumbnail`,
   width: 64,
 });
 
@@ -892,6 +913,7 @@ beforeEach(() => {
   mocks.useActiveProgressTarget.mockReturnValue(null);
   mocks.useProgressImage.mockReturnValue(null);
   mocks.framedProgressTargets = undefined;
+  mocks.previewHeld = false;
   mocks.runningProgressTargets = undefined;
   mocks.slotProgressImage = undefined;
   mocks.slotProgress.clear();
@@ -909,6 +931,80 @@ afterEach(async () => {
 
 const selectedThumb = (): string | null | undefined =>
   host?.querySelector<HTMLButtonElement>('button[aria-current]')?.getAttribute('aria-label');
+
+describe('preview of an image whose file is missing', () => {
+  const routes = commands as typeof commands & {
+    getThumbnailRequests: () => Promise<{ types: string[]; urls: string[] }>;
+    startThumbnailRoute: (pathnames: string[], options?: { failures?: number; status?: number }) => Promise<void>;
+    stopThumbnailRoute: () => Promise<void>;
+  };
+
+  beforeEach(() => {
+    // The missing marks live as long as the account.
+    accountLifecycle.activate('preview-missing-file');
+    capabilityState.canManageAppConfig = false;
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await routes.stopThumbnailRoute();
+  });
+
+  const waitForNotice = () =>
+    vi.waitFor(
+      async () => {
+        await act(() => vi.advanceTimersByTimeAsync(500));
+        expect(host!.querySelector('[data-gallery-missing-file]')).not.toBeNull();
+      },
+      { timeout: 10_000 }
+    );
+
+  it('shows the missing-file notice once the server answers 410, deleting through the deletion flow', async () => {
+    const deleteItems = vi.fn();
+    mocks.imageActions = createItemMenuActions({ deleteItems });
+    await routes.startThumbnailRoute(['/api/v1/images/i/newest/full'], { failures: 1_000, status: 410 });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    await render();
+    await waitForNotice();
+
+    expect(host!.textContent).toContain('File not found');
+    expect(host!.textContent).toContain('its drive is not connected');
+    // Announced by the region that was mounted before the notice, with the name; the notice has no region of its own.
+    expect(host!.querySelector('[role="status"]')?.textContent).toBe('File not found, newest');
+    expect(host!.querySelector('[data-gallery-missing-file] [role="status"]')).toBeNull();
+    expect(host!.querySelector('button[aria-current]')?.getAttribute('aria-label')).toBe('newest, file not found');
+
+    await act(() => [...host!.querySelectorAll('button')].find((b) => b.textContent === 'Delete image')!.click());
+    expect(deleteItems).toHaveBeenCalledExactlyOnceWith([{ kind: 'image', name: 'newest' }], {
+      returnFocus: expect.any(Function),
+    });
+    expect(deleteItems.mock.calls[0]?.[1].returnFocus()).toBe(host!.querySelector('[role="region"]'));
+  });
+
+  it.each([
+    [true, 'Open gallery maintenance'],
+    [false, null],
+  ])('offers the link to Gallery maintenance only to an administrator (%s)', async (isAdmin, label) => {
+    capabilityState.canManageAppConfig = isAdmin;
+    await routes.startThumbnailRoute(['/api/v1/images/i/newest/full'], { failures: 1_000, status: 410 });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    await render();
+    await waitForNotice();
+
+    const labels = [...host!.querySelectorAll('[data-gallery-missing-file] button')].map((b) => b.textContent);
+    expect(labels).toEqual(label ? ['Delete image', label] : ['Delete image']);
+  });
+
+  it('shows the notice as soon as the gallery thumbnail says 410, after one probe request', async () => {
+    await routes.startThumbnailRoute(['/api/v1/images/i/newest/thumbnail'], { failures: 1_000, status: 410 });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    await render();
+    await waitForNotice();
+
+    const { types } = await routes.getThumbnailRequests();
+    expect(types.filter((type) => type === 'fetch')).toHaveLength(1);
+  });
+});
 
 describe('preview arrow buttons', () => {
   const arrow = (name: 'Show next item' | 'Show previous item') =>
@@ -1539,6 +1635,35 @@ describe('preview keyboard navigation boundary', () => {
     await rerender();
     expect(followControls.pinnedSessionId).toBe('queue-item-live:1');
     expect(mocks.commands.gallery.selectItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no live frames while a picked result holds Auto-switch, and follows them once released', async () => {
+    const slot = { itemIndex: 1, queueItemId: 'queue-item-live' };
+    const liveFrames = () =>
+      [...host!.querySelectorAll<HTMLImageElement>('img:not([data-preview-filmstrip] img)')].filter((image) =>
+        image.getAttribute('src')?.startsWith('data:image/png')
+      );
+    mocks.project.queue.items = [queueItem];
+    mocks.project.settings.viewerAutoSwitch = 'progress';
+    mocks.useActiveProgressTarget.mockReturnValue(slot);
+    mocks.framedProgressTargets = [slot];
+    mocks.useProgressImage.mockReturnValue({
+      dataUrl: 'data:image/png;base64,live',
+      height: 64,
+      target: slot,
+      width: 64,
+    });
+    setGalleryValues({ selectedImage: legacyImage('oldest', '2026-07-20T00:00:00.000Z'), selectedImageName: 'oldest' });
+    mocks.previewHeld = true;
+
+    await render();
+    expect(followControls.followsLive).toBe(false);
+    expect(liveFrames()).toEqual([]);
+
+    mocks.previewHeld = false;
+    await rerender();
+    expect(followControls.followsLive).toBe(true);
+    expect(liveFrames()).toHaveLength(1);
   });
 
   it("holds the finished slot's last frame while its result routes, then shows the result until the next first frame", async () => {
@@ -2177,7 +2302,7 @@ describe('preview item menu focus', () => {
 
   it('gives focus to Preview after Delete without a confirmation takes away a neighbouring thumb', async () => {
     const [firstPage] = mocks.galleryItemPages;
-    const listed = { ...firstPage!.items[1]!, name: 'listed', thumbnailUrl: '/images/listed/thumbnail' };
+    const listed = { ...firstPage!.items[1]!, name: 'listed', thumbnailUrl: '/api/v1/images/i/listed/thumbnail' };
 
     mocks.galleryItemPages = [{ ...firstPage!, items: [...firstPage!.items, listed], total: 3 }];
     const deleteItems = vi.fn<ImageActions['deleteItems']>(() => {
@@ -2217,7 +2342,7 @@ describe('preview image recovery', () => {
 
   it('reloads the full image an image move refused once the move ends', async () => {
     accountLifecycle.activate('preview-image-recovery');
-    const imagePath = '/images/newest/full';
+    const imagePath = '/api/v1/images/i/newest/full';
     // The recovery probe's reads are answered in the page, so they settle within the fake clock's steps; the image
     // element's own reads go to the network route.
     let isMoving = true;

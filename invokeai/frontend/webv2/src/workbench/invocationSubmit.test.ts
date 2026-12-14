@@ -199,7 +199,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
 
   const submit = async () => {
     const project = buildProject();
-    const route = resolveInvocationRoute(project, 'global', workflowRoute);
+    const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute);
     const commands = createWorkbenchStore().commands;
     const submitResolved = vi.spyOn(commands.generation, 'submitResolved');
     const notify = vi.spyOn(commands.notifications, 'add');
@@ -261,7 +261,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
         owner: captureAccountScope(),
         prepareCanvasInvocation: vi.fn(),
         project,
-        route: resolveInvocationRoute(project, 'global', workflowRoute),
+        route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
       });
 
       // The listing read did not hold generator resolution back: both started at once.
@@ -330,7 +330,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
       owner: captureAccountScope(),
       prepareCanvasInvocation: vi.fn(),
       project,
-      route: resolveInvocationRoute(project, 'global', workflowRoute),
+      route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
       workflowId,
     });
 
@@ -351,7 +351,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
       owner: captureAccountScope(),
       prepareCanvasInvocation: vi.fn(),
       project,
-      route: resolveInvocationRoute(project, 'global', workflowRoute),
+      route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
       workflowId: 'removed',
     });
 
@@ -433,7 +433,7 @@ describe('submitResolvedInvocation with a random dynamic prompt', () => {
       dynamicPromptsKeys.expansion({ combinatorial: false, max_prompts: 4, prompt: 'a {red|green} cat', seed: 7 }),
       { error: null, prompts: ['a green cat'] }
     );
-    const route = resolveInvocationRoute(project, 'global', {
+    const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', {
       destination: 'gallery',
       destinationLocked: false,
       sourceId,
@@ -495,7 +495,7 @@ describe('submitResolvedInvocation without dynamic prompts', () => {
         values: { ...getDefaultGenerateSettings(model), model, modelKey: model.key, positivePrompt },
       })
     );
-    const route = resolveInvocationRoute(project, 'global', {
+    const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', {
       destination: 'gallery',
       destinationLocked: false,
       sourceId: 'generate',
@@ -568,7 +568,7 @@ describe('submitResolvedInvocation without dynamic prompts', () => {
       prepareCanvasInvocation: vi.fn(),
       prepend: true,
       project,
-      route: resolveInvocationRoute(project, 'global', workflowRoute),
+      route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
     });
 
     expect(submitResolved).toHaveBeenCalledTimes(1);
@@ -622,6 +622,7 @@ describe('submitResolvedInvocation for Video', () => {
       project,
       route: resolveInvocationRoute(
         project,
+        { hasAutoBoard: false },
         'global',
         { destination: 'gallery', destinationLocked: false, sourceId: 'video', sourceLocked: false },
         [wanModel]
@@ -716,6 +717,7 @@ describe('submitResolvedInvocation when the prompt changes while it expands', ()
         project,
         route: resolveInvocationRoute(
           project,
+          { hasAutoBoard: false },
           'global',
           { destination: 'gallery', destinationLocked: false, sourceId, sourceLocked: false },
           models
@@ -769,7 +771,7 @@ describe("submitResolvedInvocation reads the user's defaults", () => {
       }
     );
     const project = getActiveProject(state);
-    const route = resolveInvocationRoute(project, 'global', {
+    const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', {
       destination: 'gallery',
       destinationLocked: false,
       sourceId: 'canvas',
@@ -852,7 +854,7 @@ describe('submitResolvedInvocation for Upscale', () => {
       owner: captureAccountScope(),
       prepareCanvasInvocation: vi.fn(),
       project,
-      route: resolveInvocationRoute(project, 'global', upscaleRoute, [upscaler]),
+      route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', upscaleRoute, [upscaler]),
     });
 
     return { notify, submitResolved };
