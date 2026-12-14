@@ -26,8 +26,13 @@ from diffusers import Flux3Transformer2DModel
 from gguf.quants import quantize
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
-from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_Flux3_Config, LoRA_LyCORIS_FLUX_Config
+from invokeai.backend.model_manager.configs.lora import (
+    LoRA_LyCORIS_Flux2_Config,
+    LoRA_LyCORIS_Flux3_Config,
+    LoRA_LyCORIS_FLUX_Config,
+)
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -510,10 +515,8 @@ def test_a_header_that_is_no_json_object_is_refused_with_its_reason(header: str)
         convert(values, {"lora_adapter_metadata": header})
 
 
-def _loader(models_path: Path, config) -> LoRALoader:
-    loader = LoRALoader(app_config=MagicMock(models_path=models_path), logger=MagicMock(), ram_cache=MagicMock())
-    loader._get_model_path(config)
-    return loader
+def _loader(models_path: Path) -> LoRALoader:
+    return LoRALoader(app_config=MagicMock(models_path=models_path), logger=MagicMock(), ram_cache=MagicMock())
 
 
 def _released_shape_lora(path: Path, metadata: dict[str, str] | None = None) -> Path:
@@ -538,17 +541,24 @@ def test_a_peft_file_installs_and_loads_as_a_flux3_lora_scaled_by_its_header(tmp
 
     config = ModelConfigFactory.from_model_on_disk(path, allow_unknown=False).config
     assert isinstance(config, LoRA_LyCORIS_Flux3_Config)
-    patch = _loader(tmp_path, config)._load_model(config)
+    patch = _loader(tmp_path)._load_model(config)
 
     assert set(patch.layers) == {PREFIX + "single_transformer_blocks.0.attn.to_q", PREFIX + "x_embedders.image"}
     assert patch.layers[PREFIX + "x_embedders.image"].scale() == 2.0
 
 
-def test_a_flux3_lora_an_earlier_version_registered_as_flux1_asks_to_be_reidentified(tmp_path: Path) -> None:
-    """Without FLUX.3 LoRA support, identification filed ai-toolkit FLUX.3 LoRAs as FLUX.1 ones, whose conversion maps
-    their layers onto nothing or the wrong modules."""
+@pytest.mark.parametrize(
+    ("stale_config", "registered_as"),
+    [(LoRA_LyCORIS_FLUX_Config, "FLUX.1"), (LoRA_LyCORIS_Flux2_Config, "FLUX.2")],
+    ids=["flux1", "flux2"],
+)
+def test_a_flux3_lora_an_earlier_version_registered_as_flux1_or_flux2_asks_to_be_reidentified(
+    stale_config: type[Config_Base], registered_as: str, tmp_path: Path
+) -> None:
+    """Without FLUX.3 LoRA support, identification filed ai-toolkit FLUX.3 LoRAs as FLUX.1 or FLUX.2 ones, whose
+    conversion maps their layers onto nothing or the wrong modules."""
     path = _released_shape_lora(tmp_path / "flux3_lora.safetensors")
-    stale = LoRA_LyCORIS_FLUX_Config.model_construct(path=str(path), name="Stale", key="stale")
+    stale = stale_config.model_construct(path=str(path), name="Stale", key="stale")
 
-    with pytest.raises(ValueError, match="Re-identify model"):
-        _loader(tmp_path, stale)._load_model(stale)
+    with pytest.raises(ValueError, match=rf"registered as a {re.escape(registered_as)} LoRA.*Re-identify model"):
+        _loader(tmp_path)._load_model(stale)

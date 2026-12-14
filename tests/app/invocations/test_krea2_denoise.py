@@ -1079,16 +1079,18 @@ def test_the_lock_prices_the_longer_cfg_caption(monkeypatch, tmp_path, negative_
     assert (without_cfg.features["text_tokens"], without_cfg.features["cfg"]) == (2, False)
 
 
-def test_the_lock_prices_the_loras_at_their_file_size(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize(("second_weight", "count"), [(1.0, 2), (0.0, 1)])
+def test_the_lock_prices_active_loras_at_their_file_size(monkeypatch, tmp_path, second_weight, count) -> None:
     """A patched LoRA adds about its own size: 0.03 GiB measured +0.02 GiB, 0.21 GiB +0.22 GiB on an RTX 4090."""
     sizes = {"lora-a": 30 * 2**20, "lora-b": 210 * 2**20}
+    weights = {"lora-a": -0.5, "lora-b": second_weight}
     invocation = _runtime_invocation(cfg_scale=1.0)
     invocation.transformer = TransformerField(
         transformer=_model_identifier(),
         loras=[
             LoRAField(
                 lora=ModelIdentifierField(key=key, hash=key, name=key, base=BaseModelType.Krea2, type=ModelType.LoRA),
-                weight=1.0,
+                weight=weights[key],
             )
             for key in sizes
         ],
@@ -1100,8 +1102,9 @@ def test_the_lock_prices_the_loras_at_their_file_size(monkeypatch, tmp_path) -> 
 
     estimate = _working_memory(monkeypatch, tmp_path, invocation, models=patches)
 
-    assert (estimate.features["lora_count"], estimate.features["lora_bytes"]) == (2, sum(sizes.values()))
-    assert {term.name: term.bytes for term in estimate.terms}["lora_patches"] == sum(sizes.values())
+    active_bytes = sizes["lora-a"] + (sizes["lora-b"] if second_weight else 0)
+    assert (estimate.features["lora_count"], estimate.features["lora_bytes"]) == (count, active_bytes)
+    assert {term.name: term.bytes for term in estimate.terms}["lora_patches"] == active_bytes
 
 
 class _LoRAInfo:
@@ -2227,8 +2230,11 @@ class _ImgInTransformer(_Transformer):
         return super().__call__(hidden_states=hidden_states, **kwargs)
 
 
+@pytest.mark.parametrize("regular_weight", [0.5, -0.5])
 @torch.no_grad()
-def test_a_control_lora_projects_both_cfg_passes_with_other_loras_img_in_layers(monkeypatch, tmp_path) -> None:
+def test_a_control_lora_projects_both_cfg_passes_with_active_img_in_loras(
+    monkeypatch, tmp_path, regular_weight
+) -> None:
     _patch_runtime(monkeypatch)
     transformer = _ImgInTransformer()
     control_weight, control_bias = torch.randn(4, 128), torch.randn(4)
@@ -2240,6 +2246,11 @@ def test_a_control_lora_projects_both_cfg_passes_with_other_loras_img_in_layers(
     regular_info = _LoRAInfo()
     regular_info.model = ModelPatchRaw(
         layers={f"{KREA2_LORA_TRANSFORMER_PREFIX}img_in": FullLayer(img_in_delta, img_in_bias_delta)}
+    )
+    inactive_info = _LoRAInfo()
+    # Composing the disabled layer would propagate NaNs even when its residual is multiplied by zero.
+    inactive_info.model = ModelPatchRaw(
+        layers={f"{KREA2_LORA_TRANSFORMER_PREFIX}img_in": FullLayer(torch.full_like(img_in_delta, torch.nan), None)}
     )
     applied: list[tuple[object, float]] = []
 
@@ -2254,11 +2265,10 @@ def test_a_control_lora_projects_both_cfg_passes_with_other_loras_img_in_layers(
         transformer=_model_identifier(),
         loras=[
             LoRAField(
-                lora=ModelIdentifierField(
-                    key="regular", hash="regular", name="regular", base=BaseModelType.Krea2, type=ModelType.LoRA
-                ),
-                weight=0.5,
+                lora=ModelIdentifierField(key=key, hash=key, name=key, base=BaseModelType.Krea2, type=ModelType.LoRA),
+                weight=weight,
             )
+            for key, weight in [("regular", regular_weight), ("inactive", 0.0)]
         ],
     )
     invocation.style_reference = _style_reference_field()
@@ -2269,22 +2279,29 @@ def test_a_control_lora_projects_both_cfg_passes_with_other_loras_img_in_layers(
         lambda name: torch.ones(1, KREA2_LATENT_CHANNELS, 1, 2, 2) if name == "control" else tensors(name)
     )
     transformer_info = _TransformerInfo(transformer)
-    loras = {"control": control_info, "regular": regular_info}
-    context.models.load = lambda identifier: loras.get(identifier.key, transformer_info)
+    loras = {"control": control_info, "regular": regular_info, "inactive": inactive_info}
+    loads: list[str] = []
+
+    def load(identifier):
+        loads.append(identifier.key)
+        return loras.get(identifier.key, transformer_info)
+
+    context.models.load = load
 
     invocation._run_diffusion(context)
 
-    assert applied == [(regular_info.model, 0.5), (control_info.model, 0.75)]
-    assert transformer_info.working_memory.features["lora_count"] == 2
     # Per step: the style capture pass, then the conditional and unconditional target passes.
     assert transformer.reprojected == [False, True, True] * 2
     # The regular LoRA's img_in layer, at its own weight, adds to the projection's latent half.
     latents, projected = transformer.projections[1]
-    expected_weight = torch.cat([control_weight[:, :64] + 0.5 * img_in_delta, control_weight[:, 64:]], dim=1)
-    expected_bias = control_bias + 0.5 * img_in_bias_delta
+    expected_weight = torch.cat([control_weight[:, :64] + regular_weight * img_in_delta, control_weight[:, 64:]], dim=1)
+    expected_bias = control_bias + regular_weight * img_in_bias_delta
     torch.testing.assert_close(
         projected, F.linear(torch.cat([latents, torch.ones_like(latents)], dim=-1), expected_weight, expected_bias)
     )
+    assert "inactive" not in loads
+    assert applied == [(regular_info.model, regular_weight), (control_info.model, 0.75)]
+    assert transformer_info.working_memory.features["lora_count"] == 2
     assert not transformer.img_in._forward_hooks
 
 

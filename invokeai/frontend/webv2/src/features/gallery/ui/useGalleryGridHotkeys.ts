@@ -1,8 +1,12 @@
 import type { GalleryItem, GalleryItemKey, GalleryItemRef } from '@features/gallery/core/items';
-import type { GalleryNavigationDirection, GalleryNavigationEntry } from '@features/gallery/core/selection';
+import type {
+  GalleryNavigationCursor,
+  GalleryNavigationDirection,
+  GalleryNavigationEntry,
+} from '@features/gallery/core/selection';
 
-import { toGalleryItemKey, toGalleryItemRef } from '@features/gallery/core/items';
-import { getGalleryNavigationCursor, getGalleryNavigationStep } from '@features/gallery/core/selection';
+import { toGalleryItemKey } from '@features/gallery/core/items';
+import { getGalleryNavigationStep } from '@features/gallery/core/selection';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -22,7 +26,8 @@ export interface GalleryUnloadedNavigationRequest {
 }
 
 const GALLERY_HOTKEYS = [
-  ['gallery.selectAllOnPage', 'widgets.gallery.commands.selectAllOnPage', null, ['mod+a']],
+  // The id predates select all reaching unloaded items; renaming it would drop users' custom bindings.
+  ['gallery.selectAllOnPage', 'widgets.gallery.commands.selectAll', null, ['mod+a']],
   ['gallery.clearSelection', 'widgets.gallery.commands.clearSelection', null, []],
   ['gallery.galleryNavUp', 'widgets.gallery.commands.navigationUp', ['up', 'select'], ['arrowup']],
   ['gallery.galleryNavRight', 'widgets.gallery.commands.navigationRight', ['right', 'select'], ['arrowright']],
@@ -70,7 +75,7 @@ const GALLERY_HOTKEYS = [
 export const useGalleryGridHotkeys = ({
   actionSelectionRefs,
   columnCount,
-  getCursorCandidates,
+  getCursor,
   getDialogReturnFocus,
   getFirstVisibleTileKey,
   getFocusedItem,
@@ -85,10 +90,8 @@ export const useGalleryGridHotkeys = ({
 }: {
   actionSelectionRefs: GalleryItemRef[];
   columnCount: number;
-  /**
-   * Where arrows step from, by priority: the focused tile, the followed session, the selection; the first shown wins.
-   */
-  getCursorCandidates: () => (string | null)[];
+  /** Where an arrow of this mode steps from; null when no cursor is shown. */
+  getCursor: (mode: GalleryNavigationMode) => GalleryNavigationCursor | null;
   /** Where focus returns from a dialog a command opens; undefined leaves that to the dialog. */
   getDialogReturnFocus: () => (() => HTMLElement | null) | undefined;
   /** The first thumbnail in view: where the arrows land when no cursor is on screen. */
@@ -115,8 +118,8 @@ export const useGalleryGridHotkeys = ({
   toggleItem: (item: GalleryItem) => void;
 }) => {
   const { t } = useTranslation();
-  const { actions, gallery, itemActions, loadedItems, runtime } = useGalleryWidget();
-  const { followProgressSession, gallery: galleryCommands } = useGalleryUi();
+  const { actions, gallery, itemActions, loadedItems, runtime, selectAll } = useGalleryWidget();
+  const { followProgressSession } = useGalleryUi();
   // A run of Shift+arrows keeps the anchor it started from; the range it last reached says whether it is still running.
   const keyboardRangeRef = useRef<{ anchorKey: GalleryItemKey | null; reachedKey: GalleryItemKey } | null>(null);
 
@@ -130,7 +133,8 @@ export const useGalleryGridHotkeys = ({
 
   const navigate = useEffectEvent((direction: GalleryNavigationDirection, mode: GalleryNavigationMode) => {
     onNavigationStart?.();
-    const cursorKey = getGalleryNavigationCursor(navigationSections, getCursorCandidates());
+    const cursor = getCursor(mode);
+    const cursorKey = cursor?.key ?? null;
     // Ranges and focus moves step between items only: in-progress sessions are followed, never selected. They stay in
     // the sections, since one can be where the step starts.
     const firstVisibleKey = cursorKey === null ? getFirstVisibleTileKey() : null;
@@ -143,6 +147,7 @@ export const useGalleryGridHotkeys = ({
             .find((candidate) => candidate.kind === 'item' && toGalleryItemKey(candidate.item) === firstVisibleKey)) ??
       getGalleryNavigationStep(navigationSections, [cursorKey], direction, columnCount, {
         itemsOnly: mode !== 'select',
+        vacated: cursor?.vacated,
       });
 
     if (!entry) {
@@ -198,16 +203,7 @@ export const useGalleryGridHotkeys = ({
 
   const executeGalleryHotkey = useEffectEvent((commandId: string) => {
     if (commandId === 'gallery.selectAllOnPage') {
-      const primaryItem = gallery.items[0];
-      const selectionPage = primaryItem ? getSelectionPage?.(primaryItem) : undefined;
-
-      if (primaryItem) {
-        if (selectionPage === undefined) {
-          actions.selectItemRange(gallery.items.map(toGalleryItemRef), primaryItem);
-        } else {
-          actions.selectItemRange(gallery.items.map(toGalleryItemRef), primaryItem, selectionPage);
-        }
-      }
+      selectAll.run();
       return;
     }
 
@@ -221,7 +217,7 @@ export const useGalleryGridHotkeys = ({
     }
 
     if (commandId === 'gallery.clearSelection') {
-      galleryCommands.clearSelection();
+      actions.clearSelection();
       return;
     }
 

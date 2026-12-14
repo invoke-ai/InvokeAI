@@ -1,6 +1,7 @@
 """Common types and data models for user service."""
 
 from datetime import datetime
+from typing import NamedTuple
 
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
@@ -146,6 +147,44 @@ SYSTEM_USER_ID = "system"
 SYSTEM_USER_PROTECTED_DETAIL = (
     "The system user cannot be deleted, deactivated, promoted to administrator, or given a password"
 )
+
+
+class SingleUserWork(BaseModel):
+    """Work the internal `system` account owns from single-user mode, by kind: what a transfer to an administrator
+    would move, or moved."""
+
+    projects: int = Field(default=0, description="Projects")
+    project_workspaces: int = Field(default=0, description="Workspaces in projects")
+    boards: int = Field(default=0, description="Boards")
+    images: int = Field(default=0, description="Images")
+    videos: int = Field(default=0, description="Videos")
+    workflows: int = Field(default=0, description="Library workflows (not the bundled ones)")
+    style_presets: int = Field(default=0, description="Prompt templates (not the bundled ones)")
+    system_prompts: int = Field(default=0, description="System prompts (not the bundled ones)")
+    wildcards: int = Field(default=0, description="Wildcards")
+    fonts: int = Field(default=0, description="Private uploaded fonts")
+    queue_items: int = Field(default=0, description="Queue items that are not running")
+
+
+class SingleUserWorkConflicts(BaseModel):
+    """Rows a transfer left with the `system` account because the administrator already uses their key."""
+
+    wildcards: int = Field(default=0, description="Wildcards whose name the administrator already uses")
+    fonts: int = Field(default=0, description="Private fonts the administrator already has, by content")
+
+
+class SingleUserWorkTransfer(BaseModel):
+    """What a transfer of single-user work moved, and what it left with `system` because of a conflict."""
+
+    moved: SingleUserWork = Field(description="What moved to the administrator")
+    skipped: SingleUserWorkConflicts = Field(description="What stayed with `system` because of a conflict")
+
+
+class ClientStateTransfer(NamedTuple):
+    """Saved interface state entries a transfer moved, and left because the target holds their key."""
+
+    moved: int
+    skipped: int
 
 
 class SystemUserProtectedError(ValueError):

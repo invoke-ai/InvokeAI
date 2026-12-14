@@ -160,17 +160,17 @@ Arrow keys never nudge a layer while focus is in the staging bar.
 
 These work while the Workflow editor has focus.
 
-| Keys | Command |
-| --- | --- |
-| <kbd>Shift</kbd>+<kbd>A</kbd> or <kbd>Space</kbd> | Add workflow node |
-| <kbd>Mod</kbd>+<kbd>C</kbd> | Copy workflow selection |
-| <kbd>Mod</kbd>+<kbd>V</kbd> | Paste workflow selection |
-| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Paste workflow selection with connections |
-| <kbd>Mod</kbd>+<kbd>D</kbd> | Duplicate workflow selection |
-| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all workflow nodes |
-| <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Delete workflow selection |
-| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo workflow edit |
-| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo workflow edit |
+| Keys | Command | What it does |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>A</kbd> or <kbd>Space</kbd> | Add workflow node | Opens the node picker |
+| <kbd>Mod</kbd>+<kbd>C</kbd> | Copy workflow selection | Copies the current selection |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Paste workflow selection | Pastes the copied nodes and their internal connections |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Paste workflow selection with connections | Also restores incoming connections from outside nodes still in the workflow |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Duplicate workflow selection | Duplicates the selection |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all workflow nodes | Selects every node |
+| <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Delete workflow selection | Deletes the selection |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo workflow edit | Undoes the last workflow edit |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo workflow edit | Redoes the last workflow edit |
 
 ## Viewer
 
@@ -187,7 +187,7 @@ These work while the Preview has focus. The recall keys and **Load Workflow** al
 | <kbd>C</kbd> | Swap comparison images | Swaps the two images being compared |
 | <kbd>M</kbd> | Next comparison mode | Switches to the next comparison mode while comparing |
 | <kbd>Esc</kbd> | Cancel or exit compare | Cancels **Select for compare** while it waits for a second image, or closes the comparison |
-| <kbd>R</kbd> | Remix | Recalls the image's settings, except the seed |
+| <kbd>R</kbd> | Remix | Recalls the image's settings, except the seed, and sets the seed mode to Random |
 | <kbd>A</kbd> | Recall All | Recalls all of the image's settings |
 | <kbd>S</kbd> | Recall Seed | Recalls the seed |
 | <kbd>P</kbd> | Recall Prompts | Recalls the prompts |
@@ -203,9 +203,9 @@ These work while the Gallery has focus. See [Gallery reference](/users-guide/gal
 | Arrow keys, or <kbd>Alt</kbd>+arrow keys | Gallery navigation up, right, down, left | Moves to the next item and selects it |
 | <kbd>Shift</kbd>+arrow keys | Extend gallery selection up, right, down, left | Extends the selection |
 | <kbd>Mod</kbd>+arrow keys | Move gallery focus up, right, down, left without selecting | Moves focus without changing the selection |
-| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery images on page | Selects every item on the page |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery items | Selects every item in the current view, including items not loaded yet, up to 10,000 |
 | <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Delete gallery selection | Deletes the selected items |
-| <kbd>R</kbd> | Remix | Recalls the selected image's settings, except the seed |
+| <kbd>R</kbd> | Remix | Recalls the selected image's settings, except the seed, and sets the seed mode to Random |
 | <kbd>.</kbd> | Toggle gallery image star | Stars or unstars the selected items |
 | <kbd>Esc</kbd> | Cancel or exit compare | Cancels **Select for compare** while it waits for a second image, or closes the comparison |
 

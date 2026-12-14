@@ -35,6 +35,7 @@ import {
 } from '@features/video';
 import { SEED_MAX } from '@platform/core/seed';
 
+import { withRemixSeedMode } from './imageRecall';
 import {
   mergeOpposingWanLoraTargets,
   readMetadataLoraTarget,
@@ -682,6 +683,8 @@ export const buildVideoRecallSettings = ({
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
     }
+  } else if (kind === 'remix') {
+    values = withRemixSeedMode(values);
   }
 
   if (kind === 'seed') {

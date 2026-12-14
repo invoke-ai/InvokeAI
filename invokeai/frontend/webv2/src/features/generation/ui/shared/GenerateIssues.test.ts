@@ -1,4 +1,4 @@
-import { GENERATE_COMPONENT_VALUE_KEYS } from '@features/generation/core/baseGenerationPolicies';
+import { GENERATE_COMPONENT_VALUE_KEYS } from '@features/generation/core/componentSlots';
 import { collectGenerationIssueScenarios } from '@features/generation/core/generationIssues.testing';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it } from 'vitest';
