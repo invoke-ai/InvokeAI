@@ -58505,6 +58505,11 @@ export type components = {
              */
             file_size_bytes?: number | null;
             /**
+             * Has Audio
+             * @description Whether the video has a sound track; null when it was not checked (videos saved before this was recorded).
+             */
+            has_audio?: boolean | null;
+            /**
              * Media Origin
              * @description How this video entered the gallery, if it was marked: 'audio_upload' for an uploaded audio file the server wrapped into a waveform video.
              */

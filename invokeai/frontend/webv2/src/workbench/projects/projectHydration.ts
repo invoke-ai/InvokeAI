@@ -5,7 +5,11 @@ import { createDraftProject, loadWorkbenchProject, withAuthoritativeProjectBoard
 
 import type { ProjectWithWorkspaceDTO } from './api';
 
-import { PROJECT_DOCUMENT_SCHEMA_VERSION, PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION } from './documentSchemaVersion';
+import {
+  MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION,
+  PROJECT_DOCUMENT_SCHEMA_VERSION,
+  PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+} from './documentSchemaVersion';
 import {
   applyAuthoritativeProjectBoard,
   migrateProjectDocument,
@@ -19,9 +23,10 @@ const toFutureProjectDocumentRefusal = (
   data: Record<string, unknown>,
   projectId = typeof data.id === 'string' ? data.id : '',
   projectName = typeof data.name === 'string' ? data.name : '',
-  newestReadable = PROJECT_DOCUMENT_SCHEMA_VERSION
+  newestReadable = PROJECT_DOCUMENT_SCHEMA_VERSION,
+  version: unknown = data.documentSchemaVersion
 ): ProjectLoadResult | null => {
-  if (!Number.isSafeInteger(data.documentSchemaVersion) || (data.documentSchemaVersion as number) <= newestReadable) {
+  if (!Number.isSafeInteger(version) || (version as number) <= newestReadable) {
     return null;
   }
 
@@ -34,7 +39,7 @@ const toFutureProjectDocumentRefusal = (
         raw: data,
         scope: 'project-document',
         status: 'unsupported-version',
-        version: data.documentSchemaVersion as number,
+        version: version as number,
       },
       source: 'project-document',
     },
@@ -116,12 +121,16 @@ export const joinProjectRecord = (record: ProjectWithWorkspaceDTO): ProjectDocum
 };
 
 export const deserializeProjectRecord = (record: ProjectWithWorkspaceDTO): ProjectLoadResult => {
-  const futureDocument = toFutureProjectDocumentRefusal(
-    record.data,
-    record.project_id,
-    record.name,
-    PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION
-  );
+  // The content's own version is its format, which stays 4 at every floor this build reads.
+  const futureDocument =
+    toFutureProjectDocumentRefusal(
+      record.data,
+      record.project_id,
+      record.name,
+      MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION,
+      record.minimum_document_schema_version
+    ) ??
+    toFutureProjectDocumentRefusal(record.data, record.project_id, record.name, PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION);
   if (futureDocument) {
     return futureDocument;
   }

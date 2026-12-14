@@ -49,6 +49,7 @@ const PROJECT_FIELDS = {
   promptHistory: 'scanned',
   // Session-only; names every generated image.
   queue: 'excluded',
+  sequence: 'scanned',
   settings: 'scanned',
   // Session-only, never saved.
   undoRedo: 'excluded',

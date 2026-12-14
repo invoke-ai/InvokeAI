@@ -237,6 +237,9 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/queue/ui/useDeviceLabel.ts',
   '/features/upscale/core/settings.ts',
   '/features/upscale/ui/UpscaleUiContext.tsx',
+  // App provides the timeline's project port at boot; the lazy Timeline widget reads it.
+  '/features/sequence/index.ts',
+  '/features/sequence/ui/SequenceProjectContext.tsx',
   '/features/video/core/dimensions.ts',
   '/features/video/core/settings.ts',
   '/features/video/core/videoPolicies.ts',

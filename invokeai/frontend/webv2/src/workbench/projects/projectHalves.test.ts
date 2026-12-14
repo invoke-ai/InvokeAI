@@ -77,6 +77,7 @@ describe('splitting a project into content and workspace', () => {
       floatingWidgets: { gallery: { ...geometry, zIndex: 1 } },
       lastFloatingGeometry: { gallery: geometry },
       presetWorkingLayouts: [{ presetId: project.layout.presetId, layout: project.layout }],
+      sequence: { schemaVersion: 1 },
     } as unknown as Project;
     const document = serializeProjectDocumentV3(optional);
     const { content, workspace } = splitProjectDocument(document);

@@ -3,7 +3,6 @@
 import io
 import os
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -19,6 +18,7 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.images.images_common import ImageDTO
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.videos.videos_common import VideoDTO
+from invokeai.app.util.video_ingest import MediaProbe
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -223,9 +223,7 @@ def _prepare_video_upload(monkeypatch: Any, mock_invoker: Invoker) -> None:
     ):
         monkeypatch.setattr(target, mock_deps)
     # A bare `ftyp` box passes the container check; the codec and decode probes need ffmpeg.
-    monkeypatch.setattr(
-        videos, "probe_media_streams", lambda path: SimpleNamespace(video_codec="h264", audio_codec="aac")
-    )
+    monkeypatch.setattr(videos, "probe_media_streams", lambda path: MediaProbe(video_codec="h264", audio_codec="aac"))
     monkeypatch.setattr(videos, "_probe_decodable_video", lambda path: ((8, 8, 1.0, 8.0), None))
 
 

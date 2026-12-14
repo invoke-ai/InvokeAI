@@ -3,6 +3,7 @@
 The batch delete and star outcomes shared with images are covered in tests/app/services/shared/test_media_batch.py.
 """
 
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -43,15 +44,28 @@ def video_service() -> VideoService:
     return svc
 
 
+def _make_mp4(path: Path, with_audio: bool) -> Path:
+    import imageio_ffmpeg
+
+    audio = ["-f", "lavfi", "-i", "sine=frequency=440:d=1", "-c:a", "aac"] if with_audio else []
+    subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error"]
+        + ["-f", "lavfi", "-i", "testsrc2=s=64x48:r=8:d=1", *audio, "-c:v", "mpeg4", str(path)],
+        check=True,
+        capture_output=True,
+    )
+    return path
+
+
 class TestCreate:
-    def _create(self, video_service: VideoService, strategy: str, **kwargs):
+    def _create(self, video_service: VideoService, strategy: str, source_path: Path = Path("source.mp4"), **kwargs):
         invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
         invoker.services.configuration.image_subfolder_strategy = strategy
         invoker.services.names.create_video_name.return_value = "new.mp4"
         video_service.get_dto = MagicMock()  # type: ignore[method-assign]
         video_service._on_changed = MagicMock()  # type: ignore[method-assign]
         video_service.create(
-            source_path=Path("source.mp4"),
+            source_path=source_path,
             width=64,
             height=64,
             duration=1.0,
@@ -81,6 +95,28 @@ class TestCreate:
 
         invoker.services.video_records.save.assert_not_called()
         invoker.services.video_files.save.assert_not_called()
+
+    def test_the_record_says_whether_the_file_has_sound(self, video_service: VideoService, tmp_path: Path):
+        with_sound = _make_mp4(tmp_path / "with_sound.mp4", with_audio=True)
+        silent = _make_mp4(tmp_path / "silent.mp4", with_audio=False)
+
+        assert self._create(video_service, "flat", source_path=with_sound)["has_audio"] is True
+        assert self._create(video_service, "flat", source_path=silent)["has_audio"] is False
+
+    def test_a_file_that_cannot_be_probed_is_still_created_with_sound_unknown(
+        self, video_service: VideoService, tmp_path: Path
+    ):
+        unreadable = tmp_path / "garbage.mp4"
+        unreadable.write_bytes(b"not a video")
+        invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
+
+        assert self._create(video_service, "flat", source_path=unreadable)["has_audio"] is None
+        invoker.services.video_files.save.assert_called_once()
+
+    def test_a_caller_that_probed_the_file_is_believed(self, video_service: VideoService, tmp_path: Path):
+        silent = _make_mp4(tmp_path / "silent.mp4", with_audio=False)
+
+        assert self._create(video_service, "flat", source_path=silent, has_audio=True)["has_audio"] is True
 
     def test_no_creation_time_is_passed_on_when_none_is_stated(self, video_service: VideoService):
         assert self._create(video_service, "flat")["created_at"] is None
@@ -125,6 +161,7 @@ class TestCopy:
             created_at="2020-05-06 08:00:00.000",
             duration=2.5,
             fps=24.0,
+            has_audio=False,
             height=480,
             video_category=ImageCategory.GENERAL,
             video_origin=ResourceOrigin.INTERNAL,
@@ -157,6 +194,7 @@ class TestCopy:
         assert create_args["metadata"] == '{"seed": 12345}'
         assert create_args["workflow"] == "{}"
         assert create_args["move_source"] is False
+        assert create_args["has_audio"] is False
 
 
 class TestCreateRollback:
@@ -284,6 +322,8 @@ class TestCreateBoardAttachFallback:
             video_origin=ResourceOrigin.EXTERNAL,
             video_category=ImageCategory.GENERAL,
             board_id="deleted-board",
+            # Known, so the unreadable stand-in file is not probed and the only warning is the board's.
+            has_audio=False,
         )
 
         # The video survives, but the DTO must not claim the requested board attachment

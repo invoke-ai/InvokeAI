@@ -15,7 +15,7 @@ import {
   MAX_SUPPORTED_CANVAS_SCHEMA_VERSION,
 } from '@workbench/canvasSchemaVersion';
 
-import { PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION } from './documentSchemaVersion';
+import { MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION } from './documentSchemaVersion';
 
 /** Project records and client state are scoped to the authenticated account. */
 
@@ -121,7 +121,7 @@ export const listProjects = (signal?: AbortSignal): Promise<ProjectSummaryDTO[]>
 
 const getProjectPath = (projectId: string): string =>
   `${PROJECTS_BASE}/${encodeURIComponent(projectId)}?max_canvas_schema_version=${MAX_SUPPORTED_CANVAS_SCHEMA_VERSION}` +
-  `&max_document_schema_version=${PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION}`;
+  `&max_document_schema_version=${MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION}`;
 
 export const getProject = (projectId: string, signal?: AbortSignal): Promise<ProjectWithWorkspaceDTO> =>
   withRequestDeadline(
@@ -246,7 +246,7 @@ const serializeCreateProjectRequest = (request: ProjectCreateRequest): string =>
   JSON.stringify({
     ...request,
     max_canvas_schema_version: MAX_SUPPORTED_CANVAS_SCHEMA_VERSION,
-    max_document_schema_version: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+    max_document_schema_version: MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION,
     minimum_canvas_schema_version: request.minimum_canvas_schema_version ?? DEFAULT_PROJECT_CANVAS_SCHEMA_VERSION,
   });
 
@@ -292,7 +292,7 @@ export const updateProject = (
   const body = JSON.stringify({
     ...request,
     max_canvas_schema_version: MAX_SUPPORTED_CANVAS_SCHEMA_VERSION,
-    max_document_schema_version: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+    max_document_schema_version: MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION,
   });
 
   return requestProjectWrite(
@@ -316,7 +316,7 @@ export const saveProjectWorkspace = (
   const body = JSON.stringify({
     ...request,
     max_canvas_schema_version: MAX_SUPPORTED_CANVAS_SCHEMA_VERSION,
-    max_document_schema_version: PROJECT_SPLIT_DOCUMENT_SCHEMA_VERSION,
+    max_document_schema_version: MAX_SUPPORTED_DOCUMENT_SCHEMA_VERSION,
   });
 
   return requestProjectWrite(

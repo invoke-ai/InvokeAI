@@ -1,0 +1,104 @@
+import type { SequenceDocument } from './document';
+import type { TimelineStore } from './timelineStore';
+
+import { parseSequenceDocument } from './document';
+import { createEmptySequence } from './timelineStore';
+
+/** One project's stored sequence. Bound to that project: a write lands there even after another becomes active. */
+export interface SequenceProjectPort {
+  /** The stored value, unparsed; undefined while the project has none. */
+  read(): unknown;
+  /** False while the project is saved whole: no document floor would keep older builds from dropping a sequence. */
+  canSave(): boolean;
+  subscribe(listener: () => void): () => void;
+  write(document: SequenceDocument): void;
+}
+
+/** A clip's source length in ticks, or null when its media cannot be measured. */
+export type MeasureMedia = (videoName: string) => Promise<number | null>;
+
+const hasContent = (document: SequenceDocument): boolean => document.clips.length > 0 || document.regions.length > 0;
+
+/**
+ * Keeps a timeline store and its project's stored sequence in step. Construction loads what the project holds;
+ * `start` writes the store's edits through the port and reloads on a change made elsewhere (another tab, a server
+ * load), which drops the undo history. A project without a sequence gets one only once it has a clip or region, so
+ * opening the timeline never raises the project's document floor. A stored value that does not parse is never written
+ * over.
+ */
+export const createTimelineProjectSync = (store: TimelineStore, port: SequenceProjectPort, measure: MeasureMedia) => {
+  // What the project holds as far as this store knows: what it loaded or last wrote.
+  let held: unknown;
+  let saveable: boolean;
+  // The store document that matches `held`; a different one is an edit to write.
+  let synced: SequenceDocument;
+
+  const accept = (value: unknown) => {
+    held = value;
+    saveable = port.canSave();
+    if (!saveable) {
+      store.refuse('wholeProject');
+      synced = store.getSnapshot().document;
+      return;
+    }
+    if (value === undefined) {
+      synced = createEmptySequence();
+      store.load(synced);
+      return;
+    }
+    const parsed = parseSequenceDocument(value);
+    if (!parsed.ok) {
+      store.refuse('unreadable');
+      synced = store.getSnapshot().document;
+      return;
+    }
+    synced = parsed.document;
+    store.load(synced);
+    const known = store.getSnapshot().mediaTicks;
+    const names = new Set(parsed.document.clips.map((clip) => clip.source.videoName));
+    for (const name of names) {
+      if (!Object.hasOwn(known, name)) {
+        void measure(name).then((ticks) => {
+          if (ticks !== null) {
+            store.rememberMedia(name, ticks);
+          }
+        });
+      }
+    }
+  };
+
+  accept(port.read());
+
+  return {
+    start: (): (() => void) => {
+      const pull = () => {
+        const next = port.read();
+        if (next !== held || port.canSave() !== saveable) {
+          accept(next);
+        }
+      };
+      // The project may have changed between construction and start.
+      pull();
+      const stopPort = port.subscribe(pull);
+      const push = () => {
+        const { document, refusal } = store.getSnapshot();
+        if (refusal || document === synced) {
+          return;
+        }
+        synced = document;
+        if (held === undefined && !hasContent(document)) {
+          return;
+        }
+        held = document;
+        port.write(document);
+      };
+      const stopStore = store.subscribe(push);
+      // An edit made while stopped (a drop resolving while the widget was hidden) is written now.
+      push();
+      return () => {
+        stopStore();
+        stopPort();
+      };
+    },
+  };
+};

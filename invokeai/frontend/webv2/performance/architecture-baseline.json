@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 831732,
+        "brotliBytes": 831691,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 830950,
+        "gzipBytes": 830864,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2156347,
+        "initialRawBytes": 2156858,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 118802,
+        "ownedRawBytes": 118807,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1318780,
+        "brotliBytes": 1318964,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1311138,
+        "gzipBytes": 1311421,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3651339,
+        "initialRawBytes": 3653503,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 183509,
+        "ownedRawBytes": 184147,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -505,6 +505,7 @@
           "source:src/app/QueueUiAdapter.tsx",
           "source:src/app/RecallParametersRuntime.tsx",
           "source:src/app/RouterErrorScreen.tsx",
+          "source:src/app/SequenceUiAdapter.tsx",
           "source:src/app/SocketHubRuntime.tsx",
           "source:src/app/ThemeController.tsx",
           "source:src/app/UpscaleUiAdapter.tsx",
@@ -734,6 +735,8 @@
           "source:src/features/queue/ui/queueViewModel.ts",
           "source:src/features/queue/ui/useDeviceLabel.ts",
           "source:src/features/queue/widget.ts",
+          "source:src/features/sequence/index.ts",
+          "source:src/features/sequence/ui/SequenceProjectContext.tsx",
           "source:src/features/upscale/core/graph.ts",
           "source:src/features/upscale/core/settings.ts",
           "source:src/features/upscale/index.ts",

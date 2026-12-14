@@ -483,12 +483,21 @@ export const moveTrack = (doc: SequenceDocument, trackId: string, direction: -1 
   return commit(doc, { ...doc, tracks });
 };
 
-/** A gallery video as the timeline places it; `audio: 'only'` is an audio upload stored as a waveform video. */
-export type PlacedVideo = MediaFormat & { durationSeconds: number; name: string; audio: 'linked' | 'only' };
+/**
+ * A gallery video as the timeline places it; `audio: 'only'` is an audio upload stored as a waveform video, and
+ * `audio: 'none'` a video with no sound track.
+ */
+export type PlacedVideo = MediaFormat & { durationSeconds: number; name: string; audio: 'linked' | 'only' | 'none' };
+
+const STREAMS_PLACED: Record<PlacedVideo['audio'], readonly TrackKind[]> = {
+  linked: ['video', 'audio'],
+  none: ['video'],
+  only: ['audio'],
+};
 
 /**
  * Places a video at `start`: its picture on `trackId` (a new track when null or of the other kind), and its sound,
- * linked, on the first audio track with room or a new one. One document change, so one undo step.
+ * if it has any, linked, on the first audio track with room or a new one. One document change, so one undo step.
  */
 export const placeVideo = (
   doc: SequenceDocument,
@@ -496,7 +505,7 @@ export const placeVideo = (
   { start, trackId }: { start: number; trackId: string | null }
 ): EditResult => {
   const length = Math.round(video.durationSeconds * TICKS_PER_SECOND);
-  const streams: TrackKind[] = video.audio === 'only' ? ['audio'] : ['video', 'audio'];
+  const streams = STREAMS_PLACED[video.audio];
   const target = doc.tracks.find((track) => track.id === trackId);
   let result: EditResult = { blockedRegionIds: [], document: doc, ok: true };
   const clipIds: string[] = [];
