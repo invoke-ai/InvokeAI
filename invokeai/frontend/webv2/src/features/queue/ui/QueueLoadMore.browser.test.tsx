@@ -69,8 +69,11 @@ it('loads one page as the end scrolls into view, and no more while it stays in v
 
 it('keeps focus on one button through a load, its failure and the retry, ignoring presses while loading', async () => {
   await render('idle');
+  // Wait out the observer's first report so a scroll into view would count, then focus without scrolling:
+  // this test is about the button, and a focus scroll would otherwise start an automatic load.
+  await scrollTo(0);
   const target = button();
-  target.focus();
+  target.focus({ preventScroll: true });
   await act(() => target.click());
   expect(onLoadMore.mock.calls).toEqual([[false]]);
 
