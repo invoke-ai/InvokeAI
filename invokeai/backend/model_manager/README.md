@@ -111,7 +111,11 @@ When identification fails or produces incorrect results for a model that should 
 
 1. Obtain the failing model file or directory.
 2. Create a test case for it, following the instructions in `tests/model_identification/README.md`.
-3. Review the relevant config class in `configs/` (e.g., `configs/lora.py` for LoRA models).
+3. Review the relevant config class in `configs/` (e.g., `configs/main.py` for main models). LoRA and Control LoRA
+   configs only check their container and read one recognition: which family owns a LoRA, and whether it accepts or
+   refuses it, is decided by the ordered `LORA_FAMILIES` in
+   `invokeai/backend/patches/lora_conversions/lora_families.py`, whose entries also hold each family's converter for
+   `LoRALoader`. If a fingerprint raises an exception, LoRA recognition stops and leaves the file unidentified.
 4. Examine the `from_model_on_disk()` method for some existing models to understand the patterns for identification logic.
 5. Inspect the failing model's files and structure:
    - For checkpoint files: Load the state dict and examine keys and tensor shapes.

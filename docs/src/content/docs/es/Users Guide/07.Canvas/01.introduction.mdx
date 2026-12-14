@@ -1,0 +1,183 @@
+---
+title: Crear imágenes con el Canvas
+description: Una introducción al Canvas — capas y máscaras, envío de generaciones al Canvas, inpainting, outpainting, prompts regionales, capas de control, dibujo y adición de imágenes de la galería.
+lastUpdated: 2026-11-18
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import editLayout from '../assets/canvas-edit-layout.webp';
+import addLayerMenu from '../assets/canvas-add-layer-menu.webp';
+import inpaint from '../assets/canvas-inpaint.webp';
+import outpaint from '../assets/canvas-outpaint.webp';
+import regional from '../assets/canvas-regional-guidance.webp';
+import controlLayer from '../assets/canvas-control-layer.webp';
+import inpaintResult from '../assets/canvas-inpaint-result.webp';
+
+El **Canvas** es donde construyes y refinas una imagen por capas. Puedes pintar, volver a generar parte de una imagen (inpainting), ampliarla más allá de sus bordes (outpainting), guiar distintas regiones con sus propios prompts y orientar la composición con imágenes de control, generando tantas veces como quieras y quedándote solo con los resultados que te gusten.
+
+El Canvas está en el diseño **Edit** (**Alt+2**): el Canvas está en el centro, el panel **Generate** de la izquierda aporta el modelo, el prompt y los ajustes, y el panel **Layers** de la derecha enumera las capas del lienzo y sus ajustes.
+
+<Image src={editLayout} alt="El diseño Edit: el panel Generate a la izquierda, en el centro el Canvas con una medusa luminosa sobre una ciudad al anochecer, con sus máscaras de inpainting y sus áreas de guía regional visibles, y a la derecha el panel Layers con su selector de color, la lista de capas y Properties." />
+
+Esta página presenta las ideas y tareas principales. La [guía del Canvas](/users-guide/canvas/canvas-guide/) y la [guía del panel Layers](/users-guide/canvas/layers-panel/) describen cada herramienta, menú y ajuste.
+
+## Conceptos del Canvas
+
+### Capas
+
+Un lienzo es una pila de capas. Cada capa tiene un tipo, que decide qué aporta a una generación:
+
+| Tipo de capa | Para qué sirve |
+|---|---|
+| **Capa ráster** | Contenido de imagen normal: imágenes, pintura, formas, degradados y texto. El contenido ráster visible dentro del marco de generación es la imagen inicial de una generación. |
+| **Máscara de inpainting** | Marca el área que se va a regenerar. Todo lo que queda fuera de la máscara se conserva. |
+| **Guía regional** | Marca un área que recibe su propio prompt y, opcionalmente, su propia imagen de referencia, para que distintas partes de la imagen se puedan describir de forma diferente. |
+| **Capa de control** | Contiene una imagen guía, como bordes, un mapa de profundidad o una pose, que un modelo de control usa para dar forma a la composición. |
+
+El panel Layers agrupa las capas por tipo, en las pilas **Inpaint Masks**, **Regional Guidance**, **Control Layers** y **Raster Layers**. Dentro de una pila, las capas superiores se dibujan sobre las inferiores. Añade una capa con el botón **+** situado encima de la lista de capas:
+
+<Image src={addLayerMenu} alt="El menú Add layer con Inpaint mask, Regional guidance, Regional reference image, Control layer, Raster layer y New group." width={500} />
+
+La fila de cada capa ráster tiene un botón de ojo a la derecha: una capa ráster oculta queda fuera del lienzo y no participa en la generación. Las filas de máscaras, de guía regional y de capas de control también tienen un punto antes del ojo. El punto decide si la capa participa en la generación, y el ojo solo aparta la capa de la vista mientras sigue afectando a la generación. **Shift+H** hace eso con todas a la vez para que puedas ver la imagen que hay debajo.
+
+### Los ajustes están en el panel Properties
+
+Los ajustes de cada capa, como un prompt regional o el modelo de una capa de control, están en la pestaña **Properties**, en la parte inferior del panel Layers. Selecciona la capa y haz clic en **Properties**: el encabezado de la parte superior de la pestaña confirma qué capa estás editando, por ejemplo *Layer: Regional Guidance 1*. Los ajustes están en su sección **Layer**. La sección Layer va después de los ajustes de la herramienta activa, así que **puede que tengas que desplazarte hacia abajo en el panel Properties para verla**. Hacer clic derecho en la capa y elegir **Layer properties** abre la pestaña y se desplaza hasta esa sección por ti. Arrastrar hacia arriba el divisor situado encima del panel Properties, o contraer el selector de color, le da más espacio.
+
+### El marco de generación
+
+El rectángulo discontinuo del lienzo es el **marco de generación**, también llamado cuadro delimitador. Solo se genera el área que queda dentro: lo que hay dentro es el punto de partida del modelo, y el resultado se coloca de nuevo en el mismo sitio. El tamaño del marco es el tamaño de generación, y se mantiene sincronizado con la sección **Size** del panel Generate. Muévelo y cámbiale el tamaño con la herramienta **Generation frame** (pulsa **C**). Consulta [El marco de generación](/users-guide/canvas/canvas-guide/#the-generation-frame) para más detalles.
+
+### Qué hace Invoke
+
+Cuando el Canvas es el origen de una generación, InvokeAI mira lo que hay dentro del marco de generación y elige por ti el tipo de generación:
+
+| Dentro del marco | Generación |
+|---|---|
+| Ningún contenido ráster visible | **Texto a imagen**: una imagen nueva solo a partir del prompt. |
+| Contenido ráster que cubre todo el marco, sin máscara de inpainting | **Imagen a imagen**: el contenido se vuelve a pintar. **Denoising strength**, en el panel Generate, define cuánto cambia. |
+| Contenido ráster que cubre el marco, y una máscara de inpainting | **Inpainting**: solo se regenera el área enmascarada. |
+| Contenido ráster que cubre solo parte del marco | **Outpainting**: la parte vacía se rellena, integrándose con el contenido existente. |
+
+## Enviar generaciones al Canvas
+
+En el diseño Edit, **Invoke** usa el Canvas como origen y devuelve los resultados al Canvas. Pasa el cursor sobre **Invoke** para ver la ruta en su tarjeta. Editar el lienzo vuelve a poner la ruta en el Canvas automáticamente, a menos que el enrutamiento esté bloqueado. Consulta [Enviar imágenes a la galería o al Canvas](/users-guide/image-generation/introduction/#routing-images-to-the-gallery-or-the-canvas).
+
+Cuando el origen es el Canvas, el ancho y el alto de la sección **Size** son los del marco, y **Render at**, en la parte inferior de la sección, elige el tamaño con el que genera el modelo antes de que el resultado se vuelva a escalar al marco (las versiones heredadas lo llamaban *Scale before processing*): el tamaño propio del marco, el tamaño óptimo del modelo o un tamaño personalizado. La sección **Render** añade **Denoising strength** debajo de la escala de guidance: cuánto pueden cambiar el contenido existente imagen a imagen, el inpainting y el outpainting. El valor predeterminado es 75%, y el encabezado de la sección muestra el valor actual. El panel Generate también añade una sección **Compositing** en la parte inferior, que define cómo se rellenan y se integran las áreas de inpainting y outpainting: **Infill method**, **Coherence pass mode**, **Coherence edge size**, **Coherence min denoise** y **Mask blur**.
+
+Los resultados no van directamente al lienzo. Aparecen en el **área de preparación**, una barra en la parte inferior del lienzo donde puedes recorrer los candidatos y después usar **Accept to layer** con el que quieras (se convierte en una capa ráster nueva), **Save to gallery** o **Discard** (con **Undo**). Puedes seguir editando mientras los resultados se generan o esperan revisión: todas las herramientas funcionan, y cada resultado conserva el lugar para el que se generó, aunque muevas el marco de generación.
+
+## Inpainting
+
+El inpainting regenera parte de una imagen y deja intacto el resto: elimina un objeto, arregla una cara o cambia lo que hay en una esquina.
+
+<Image src={inpaint} alt="Una máscara de inpainting, mostrada como una superposición roja, pintada sobre una roca en un paisaje de montaña." width={420} />
+
+<Steps>
+
+1. **Añade una máscara de inpainting**, o selecciona la máscara vacía con la que empieza un lienzo nuevo, en la pila **Inpaint Masks**. (Un lienzo nuevo se abre sin nada seleccionado y con el Brush activo, así que un trazo ahí pinta una capa ráster nueva).
+
+2. **Pinta la máscara.** Elige el **Brush** (**B**) y pinta sobre el área que quieres regenerar, o dibújala con la herramienta **Shape** (**U**). La máscara aparece como una superposición tintada. El **Eraser** (**E**) borra la máscara, y **[** y **]** cambian el tamaño del pincel.
+
+3. **Describe el resultado** en el prompt del panel Generate: describe toda la imagen tal como debería quedar, o solo lo que debería aparecer en el área enmascarada.
+
+4. **Pulsa Invoke**, elige un resultado en el área de preparación y haz clic en **Accept to layer**.
+
+</Steps>
+
+<Image src={inpaintResult} alt="Inpainting de un plato de sushi: a la izquierda, una máscara de inpainting sobre una pieza; a la derecha, el resultado en el área de preparación, donde esa pieza se ha convertido en sushi de huevas de salmón, listo para Accept to Layer." />
+
+**Denoising strength** controla cuánto puede cambiar el área enmascarada: los valores bajos conservan sus colores y formas, los altos la sustituyen. Dos modificadores opcionales, que se añaden desde el menú contextual de la máscara, dan un control más preciso: **Add noise** añade ruido dentro de la máscara antes de generar, y **Add denoise limit** limita con cuánta intensidad se puede volver a pintar. El botón **Invert mask** de la máscara, en sus Properties, intercambia las áreas enmascaradas y no enmascaradas.
+
+## Outpainting
+
+El outpainting amplía una imagen más allá de sus bordes.
+
+<Image src={outpaint} alt="El marco de generación ampliado a la derecha de la imagen del paisaje, dejando un área vacía por rellenar." width={420} />
+
+<Steps>
+
+1. **Elige la herramienta Generation frame** (pulsa **C**).
+
+2. **Amplía el marco** más allá del borde de la imagen arrastrando sus tiradores, o escribe un ancho y un alto nuevos en la sección **Frame** del panel Properties. Ahora parte del marco cubre lienzo vacío.
+
+3. **Pulsa Invoke.** Primero se rellena el área vacía con el **Infill method** de la sección **Compositing** del panel Generate, y después se genera para que se integre con la imagen existente.
+
+</Steps>
+
+Incluye parte de la imagen existente en el marco, ya que el modelo la usa para continuar la escena. Puedes combinar el outpainting con una máscara de inpainting para regenerar al mismo tiempo parte de la imagen existente.
+
+## Prompts e imágenes de referencia regionales
+
+La guía regional da a un área de la imagen su propio prompt. Por ejemplo, mantén el prompt principal para el paisaje y añade pájaros solo en el cielo.
+
+<Image src={regional} alt="Una capa de guía regional, mostrada en verde sobre el cielo, con el prompt &quot;a flock of birds soaring over the peaks&quot; en la sección Layer del panel Properties." />
+
+<Steps>
+
+1. **Añade una capa de guía regional** con **+ → Regional guidance**.
+
+2. **Pinta la región** con el **Brush**, o dibújala con la herramienta **Shape**. Aparece como una superposición tintada.
+
+3. **Escribe el prompt de la región.** Haz clic derecho en la capa y elige **Layer properties**: la pestaña **Properties** se abre en su sección **Layer**. Escribe en **Positive prompt**. Para dejar también algo fuera de la región, haz clic en **+ Negative prompt…** y escribe en **Negative prompt**. Cada prompt se guarda cuando haces clic fuera de su campo.
+
+4. **Pulsa Invoke.** El prompt principal sigue describiendo toda la imagen; el prompt regional se aplica dentro de la región.
+
+</Steps>
+
+Para guiar una región con una imagen en lugar de palabras, o además de ellas, elige **Add reference image** en el menú contextual de la capa de guía regional, o añade una capa **Regional reference image** desde el menú **+**. La referencia aparece como una fila bajo la capa; selecciona esa fila para elegir su imagen, su modelo y su peso en Properties.
+
+La guía regional funciona con SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image e Ideogram 4. [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image e Ideogram 4 colocan cada región como un cuadro en un prompt JSON en lugar de enmascarar su prompt. MOSS-Image ofrece un **Region type** (Object de forma predeterminada, Character o Text); consulta [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) e [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4). Los prompts negativos regionales y el autonegativo están disponibles para SD 1.5, SDXL, Krea-2, Z-Image y Anima. En Krea-2, Z-Image y Anima, solo tienen efecto con un CFG Scale superior a 1. Las imágenes de referencia regionales están disponibles para SD 1.5, SDXL (IP-Adapter) y FLUX.1 (FLUX Redux). Con otros modelos, las capas regionales se omiten, y las Properties de la capa lo indican. Para una imagen de referencia que se aplique a toda la imagen, usa en su lugar **Add reference image** en el panel Generate.
+
+## Capas de control
+
+Una capa de control da forma a la composición con una imagen guía: los bordes de un boceto, la profundidad de una escena o la pose de una persona. Un modelo de control hace que la imagen generada la siga. Tú eliges qué controla la capa, e InvokeAI detecta el mapa correspondiente a partir de tu imagen y elige el modelo.
+
+<Image src={controlLayer} alt="Los ajustes de una capa de control en la sección Layer de Properties." width={420} />
+
+<Steps>
+
+1. **Añade una capa de control con una imagen.** Haz una de estas cosas:
+   * Elige **+ → Control layer** y después usa **Upload** para subir una imagen, usa **Frame** (lo que es visible dentro del marco de generación) o usa **Draw** para dibujar tú mismo la guía. Estos botones están en las Properties de la capa, en su fila **Image**.
+   * Haz clic derecho en una imagen de la galería y elige **Use as Control**. Rellena la capa de control seleccionada si esa capa todavía no tiene imagen y, si no, añade una capa de control nueva.
+   * Haz clic derecho en una capa ráster y elige **Use as control layer**, que copia sus píxeles a una capa de control nueva.
+   * Arrastra una imagen de la galería al lienzo y suéltala en **Add as control layer**. Igual que con **Use as Control**, rellena la capa de control seleccionada si esa capa sigue vacía.
+   * Arrastra un archivo de imagen desde tu equipo al lienzo y suéltalo en **Add as control layer**. Primero se sube a la galería y después rellena la capa de control seleccionada si esa capa sigue vacía, igual que una imagen de la galería.
+
+2. **Elige el Type**: **Pose**, **Depth**, **Edges**, **Soft edges**, **Line art**, **Sketch**, **Color** o **Tile**. Junto a cada tipo, el menú indica cuántos modelos instalados están hechos para él, *via Union* cuando solo lo cubre un modelo Union, o *Not installed*.
+
+3. **Comprueba la Detection.** El detector del tipo convierte tu imagen, en segundo plano, en el mapa que espera el modelo, como un mapa de profundidad o un mapa de bordes. Si tu imagen ya es un mapa así, elige la opción **None**, por ejemplo *None: image is already a depth map*. Consulta [Capa de control](/users-guide/canvas/layers-panel/#control-layer) para más detalles.
+
+4. **Comprueba el Model.** InvokeAI lo elige por ti, y la línea bajo la fila **Model** indica por qué. Elige otro modelo de la lista si lo prefieres. Un modelo hecho para el tipo, o un modelo Union que lo cubre, se recuerda entonces para ese tipo; cualquier otro modelo se usa solo para esta capa.
+
+5. **Ajusta la influencia** con **Weight** (con cuánta fuerza se sigue la guía), **Steps** (a qué parte de la generación se aplica) y, en ControlNet, **Priority**. Después pulsa Invoke.
+
+</Steps>
+
+Una vez detectado un mapa, un interruptor encima del lienzo muestra la capa como su imagen **Original**, el **Map** detectado o un **Overlay** de ambos. El interruptor solo cambia lo que ves; la generación siempre usa el mapa.
+
+Una capa de control vacía, o una que no tiene ni tipo ni modelo, solo muestra un aviso y no aporta nada; Invoke sigue disponible. Una capa de control con una imagen bloquea Invoke si no se puede elegir ningún modelo para ella, o si su mapa está desactualizado. **Invoke** muestra entonces el número de problemas, por ejemplo *Invoke · 1 issue*; haz clic en él para enumerarlos, y elige **Show layer** para seleccionar la capa que necesita atención.
+
+Las capas de control funcionan con SD 1.5, SDXL, FLUX.1, FLUX.2 [dev], Qwen Image, Krea-2, Z-Image y Anima, y necesitan un modelo de control de la misma familia, instalado desde los modelos iniciales del Model Manager. En Krea-2, el modelo de control es un [Control LoRA](/users-guide/models/local-models/krea-2/#control-lora), que se instala desde su archivo de Hugging Face y no desde los modelos iniciales. Si ningún modelo encaja, la fila **Model** lo indica, con un enlace al Model Manager cuando puedes gestionar modelos.
+
+## Dibujar en una capa ráster
+
+Puedes pintar directamente en el lienzo, por ejemplo para esbozar una composición para imagen a imagen, o para retocar un resultado.
+
+1. **Selecciona una capa ráster** en el panel Layers, o añade una con **+ → Raster layer**. Si empiezas a pintar sin una capa adecuada seleccionada, se crea una capa ráster nueva por ti.
+2. **Elige un color** en el selector de color de la parte superior del panel Layers. Sus dos muestras son el color de primer plano, que usa el pincel, y el color de fondo. **X** los intercambia y **D** los restablece a negro y blanco. Mantén pulsada **Alt** para tomar un color del lienzo.
+3. **Elige el Brush** (**B**) y pinta. Su **Size**, su **Opacity** y su **Hardness** están en el panel Properties; **[** y **]** cambian el tamaño. El **Eraser** (**E**) borra.
+
+La barra de herramientas también tiene herramientas de forma, degradado y texto, que se describen en la [guía del Canvas](/users-guide/canvas/canvas-guide/).
+
+## Añadir una imagen de la galería a una capa
+
+Hay cuatro formas de llevar una imagen existente al lienzo:
+
+* **Arrástrala desde la galería.** Con la galería y el Canvas en pantalla a la vez (por ejemplo, el diseño Compose con su vista central cambiada a Canvas), arrastra una imagen al lienzo. Aparecen zonas para soltar: **Add as raster layer**, **Add as control layer**, **Add as regional reference image**, **Add as inpaint mask** y **Add as resized control layer**, que escala la imagen al tamaño óptimo del modelo.
+* **Arrástrala desde tu equipo.** Arrastra uno o varios archivos de imagen (PNG, JPEG o WebP) desde tu gestor de archivos o el escritorio al lienzo. Aparecen las mismas zonas para soltar. Los archivos se suben a la galería, al tablero al que van los resultados nuevos, y después se añaden como indica la zona. Otros tipos de archivo se rechazan con un aviso. Mientras se ejecuta una operación como un filtro, el lienzo indica que está ocupado y no acepta archivos soltados, y hasta que termina una subida, se rechaza cualquier otro archivo soltado. Una imagen arrastrada desde una página web suele llegar como un enlace en lugar de un archivo; guárdala primero y después arrastra el archivo.
+* **Usa el menú de la imagen.** Haz clic derecho en una imagen de la galería o de la vista Preview, o abre **Edit** en el encabezado de la vista Preview. **Edit on Canvas** la añade como capa de imagen y abre Canvas; **Add to Canvas as…** te permite elegir el tipo de capa. **New project from image**, en cambio, inicia un proyecto nuevo cuyo lienzo contiene la imagen, con el tamaño ajustado a ella; el proyecto actual se queda como está.
+* **Pégala.** Copia una imagen, haz clic en el lienzo y pulsa **Ctrl+V** (**Cmd+V** en macOS). Se añade como una capa ráster nueva en el marco de generación.
+
+Una capa ráster nueva creada a partir de una imagen se coloca a su tamaño completo en la esquina superior izquierda del marco de generación. Usa la herramienta **Move** (**V**) o **Transform** (**Shift+T**) para colocarla y escalarla.

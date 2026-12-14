@@ -30,6 +30,8 @@ from invokeai.app.services.shared.graph import (
     GraphExecutionState,
     IterateInvocation,
 )
+from invokeai.app.services.users.users_common import SYSTEM_USER_ID, UserCreateRequest
+from invokeai.app.services.users.users_default import UserService
 from tests.fixtures.database import capture_statements, explain_query_plan
 from tests.fixtures.sqlite_database import sqlite_cursor_of
 from tests.test_nodes import TestEventService
@@ -101,6 +103,29 @@ def _dequeue_user_ids(session_queue: SessionQueue, count: int) -> list[Optional[
         item = session_queue.dequeue()
         result.append(item.user_id if item is not None else None)
     return result
+
+
+def test_an_item_transferred_while_it_is_dequeued_runs_as_its_new_owner(
+    session_queue_fifo: SessionQueue, mock_sqlite_database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    users = UserService(mock_sqlite_database)
+    admin = users.create(
+        UserCreateRequest(email="admin@example.com", password="pass", is_admin=True), strict_password_checking=False
+    ).user_id
+    item_id = _insert_queue_item(session_queue_fifo, "default", SYSTEM_USER_ID)
+    queries = session_queue_fifo._queries.session_queue
+    next_to_run = queries.next_to_run
+
+    def read_then_transfer(**kwargs: object) -> object:
+        candidate = next_to_run(**kwargs)
+        users.transfer_single_user_work(admin)
+        return candidate
+
+    monkeypatch.setattr(queries, "next_to_run", read_then_transfer)
+    item = session_queue_fifo.dequeue()
+
+    assert item is not None and item.item_id == item_id
+    assert item.user_id == admin
 
 
 # ---------------------------------------------------------------------------

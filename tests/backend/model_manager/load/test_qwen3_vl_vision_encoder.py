@@ -26,7 +26,7 @@ from invokeai.backend.model_manager.load.model_loaders.krea2 import (
     Qwen3VLEncoderGGUFLoader,
     Qwen3VLEncoderLoader,
 )
-from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data
+from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data, calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.taxonomy import Qwen3VLVariantType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import (
     qwen3vl_visual_tower_files,
@@ -37,7 +37,13 @@ from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8C
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.qwen3_vl.qwen3_vl_assets import load_bundled_qwen3_vl_tokenizer
 from tests.backend.model_manager.load.qwen3vl_gguf_fixture import tiny_qwen3vl_config
-from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors
+from tests.fixtures.quantized_payloads import (
+    MX_BLOCK_SIZE,
+    comfy_quant_marker,
+    mxfp8_marker,
+    mxfp8_tensors,
+    nvfp4_signed_tensors,
+)
 from tests.fixtures.safetensors_files import needs_mapping_that_shows_file_writes, tensors_reading_the_file
 
 _LOADERS = "invokeai.backend.model_manager.load.model_loaders.krea2"
@@ -125,16 +131,44 @@ def test_only_the_tower_tensors_are_read(tmp_path: Path) -> None:
     assert set(tensors) == {k for k in state_dict if k.startswith("model.visual.")}
 
 
-def test_the_cache_reserves_the_tower_not_the_file(tmp_path: Path) -> None:
+def test_mixed_shards_report_only_mmap_tower_storages(tmp_path: Path) -> None:
+    """A pread FP8 shard and mmap dense shard must not be collapsed into one ownership flag."""
+    mmap_path = tmp_path / "model-00001-of-00002.safetensors"
+    pread_path = tmp_path / "model-00002-of-00002.safetensors"
+    mmap_tensor = torch.ones(2, dtype=torch.bfloat16)
+    pread_tensor = torch.zeros(2, dtype=torch.bfloat16)
+    save_file({"model.visual.blocks.0.norm1.weight": mmap_tensor}, str(mmap_path))
+    save_file(
+        {
+            "model.visual.blocks.0.norm2.weight": pread_tensor,
+            "model.language_model.layers.0.mlp.weight": torch.ones(4, 4, dtype=torch.float8_e4m3fn),
+        },
+        str(pread_path),
+    )
+
+    mapped_storage_ids: set[int] = set()
+    tensors = read_qwen3vl_visual_tower_tensors([mmap_path, pread_path], mapped_storage_ids)
+
+    assert mapped_storage_ids == {tensors["model.visual.blocks.0.norm1.weight"].untyped_storage().data_ptr()}
+    assert tensors["model.visual.blocks.0.norm2.weight"].untyped_storage().data_ptr() not in mapped_storage_ids
+
+
+def test_the_cache_reserves_the_tower_not_the_file(monkeypatch, tmp_path: Path) -> None:
     """`_load_and_cache` reserves `get_size_fs` before the load. Sized by the file, a tower load would evict
     ten times what it needs on the real 4B (0.77 of 8.27 GiB)."""
     reference = _tiny_encoder()
     path = tmp_path / "qwen3vl_tiny.safetensors"
     loader = _single_file(path, dict(reference.state_dict()), tiny_qwen3vl_config())
     config = _checkpoint_config(path)
+    from invokeai.backend.qwen3_vl.qwen3_vl_assets import (
+        _TOKENIZER_DIR,
+        load_bundled_qwen3_vl_tokenizer,
+    )
+
+    monkeypatch.setattr(load_bundled_qwen3_vl_tokenizer, "cache_info", lambda: SimpleNamespace(currsize=0))
 
     assert loader.get_size_fs(config, path, SubModelType.VisionEncoder) == _tower_bytes(reference)
-    assert loader.get_size_fs(config, path, SubModelType.Processor) == 0
+    assert loader.get_size_fs(config, path, SubModelType.Processor) == calc_tokenizer_size_by_fs(_TOKENIZER_DIR)
     assert loader.get_size_fs(config, path, SubModelType.TextEncoder) == path.stat().st_size > _tower_bytes(reference)
 
 
@@ -296,6 +330,24 @@ def test_an_undecodable_nvfp4_tower_layer_is_refused_as_the_vision_tower(tmp_pat
     assert _reserved(loader) == []
 
 
+def test_an_mxfp8_tower_layer_is_refused_even_when_its_marker_names_the_format(tmp_path: Path) -> None:
+    """The tower folds every scaled layer and reads no layer hints, so an MX exponent grid is never decoded here."""
+    te_config = tiny_qwen3vl_config()
+    # Wide enough for one whole 128x128 grid tile in `blocks.0.mlp.linear_fc1`.
+    te_config.vision_config.hidden_size = 128
+    state_dict = {f"model.{k}": v for k, v in _tiny_encoder(te_config).state_dict().items()}
+    path = "model.visual.blocks.0.mlp.linear_fc1"
+    tensors, _ = mxfp8_tensors(path, torch.full((128, 128 // MX_BLOCK_SIZE), 127))
+    state_dict.update(tensors)
+    state_dict[f"{path}.comfy_quant"] = comfy_quant_marker(mxfp8_marker())
+    file = tmp_path / "qwen3vl_mxfp8.safetensors"
+    loader = _single_file(file, state_dict, te_config)
+
+    with pytest.raises(NotImplementedError, match="MXFP8"):
+        loader._load_model(_checkpoint_config(file), SubModelType.VisionEncoder)
+    assert _reserved(loader) == []
+
+
 def test_a_file_without_a_tower_is_refused(tmp_path: Path) -> None:
     reference = _tiny_encoder()
     language_only = {k: v for k, v in reference.state_dict().items() if not k.startswith("visual.")}
@@ -364,7 +416,9 @@ def test_the_krea2_pipeline_serves_its_encoders_tower_and_processor(tmp_path: Pa
     assert isinstance(processor, Qwen3VLProcessor)
     assert processor.tokenizer("a cat").input_ids == load_bundled_qwen3_vl_tokenizer()("a cat").input_ids
     assert loader.get_size_fs(config, tmp_path, SubModelType.VisionEncoder) == _tower_bytes(reference)
-    assert loader.get_size_fs(config, tmp_path, SubModelType.Processor) == 0
+    assert loader.get_size_fs(config, tmp_path, SubModelType.Processor) == calc_tokenizer_size_by_fs(
+        tmp_path / "tokenizer"
+    )
 
 
 def test_a_sharded_folder_reads_only_the_shards_holding_the_tower(tmp_path: Path) -> None:

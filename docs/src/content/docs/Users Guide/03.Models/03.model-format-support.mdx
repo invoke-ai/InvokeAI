@@ -192,6 +192,10 @@ post-trained Qwen3-0.6B folder conditions differently.
 | Qwen-Image-2.1 | ✓ | ✓ | Qwen-Image-2.1 |
 | CogView4, LTX-2, MiniMax H3 | – | bundled | taken from the model's own folder |
 
+Wan VAE single files load in the diffusers layout and in the original Wan layout ComfyUI repackages use. A 48-channel
+file is always Wan 2.2's VAE. A 16-channel file is filed under Wan when its name contains `wan`; otherwise it goes to
+Anima (original layout) or Qwen-Image (diffusers layout).
+
 A standalone single-file LTX-2 or MiniMax H3 VAE, video or audio, is not identified and stays Unknown.
 
 Quantized VAE files (fp8, int8, nvfp4) are not supported; use the unquantized VAE. The SD 3, FLUX.2, Qwen-Image,
@@ -256,6 +260,10 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit and kohya files and Diffusers folders; LyCORIS LoKr and LoHa and DoRA too, as noted on the family page) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
+For supported Diffusers LoRA folders, InvokeAI uses `pytorch_lora_weights.safetensors` for both identification
+and loading. If that file is absent, it uses `pytorch_lora_weights.bin`. Both names refer to files at the top level
+of the folder. Copied weights in `checkpoint-*/` subfolders are ignored.
+
 FLUX.1 and FLUX.2 also accept ComfyUI/OneTrainer PEFT LoRAs whose module names start with `diffusion_model.`.
 Per-layer `.alpha` values in these `diffusion_model.` files set the LoRA scale.
 
@@ -266,6 +274,12 @@ FLUX.1 and FLUX.2 kohya LoRAs (`lora_unet_…`) may also train the layers outsid
 timestep, text and guidance embedders, `norm_out` and the final `proj_out`; these files need single-block layers too.
 A kohya file holding only such layers, with no transformer block or text-encoder layer, is not recognized as FLUX,
 because Qwen-Image and SD 3 name some of them alike. On FLUX.2 the guidance embedder exists in FLUX.2 [dev] only.
+
+SDXL LoRAs that name the same UNet layer in both the Stability AI (`input_blocks_…`) and the diffusers
+(`down_blocks_…`) conventions load. Merge tools that concatenate two LoRAs write such files. Both copies are
+applied (summed), and identical copies apply once. Such a LoRA can therefore act stronger than in apps that apply only
+one copy, so a lower weight may help. Plain LoRA copies whose shapes do not match, for example from different model
+families, make the LoRA fail to load when a generation uses it, with an error that names the LoRA.
 
 SimpleTuner's LyCORIS training writes its layers with the model's own module names flattened behind a `lycoris_`
 prefix (for example `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`). Files in this layout are recognized
