@@ -119,7 +119,7 @@ Invoke is free software under the Apache 2.0 license, made by [contributors arou
 
 Invoke's open-source development is funded by its sponsors. If Invoke is valuable to you or your business, [sponsor us][sponsor link]; it pays for maintenance, new features and community support.
 
-### In-Kind Support Providers
+### In-kind support providers
 
 <table>
 <tr><td align="right"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-light.webp" alt="" width="240"></picture></td><td><a href="https://www.blacksmith.sh/">Blacksmith</a> runs Invoke's continuous integration on its virtual machines.</td></tr>
@@ -127,13 +127,13 @@ Invoke's open-source development is funded by its sponsors. If Invoke is valuabl
 <tr><td align="right"><picture><img src="https://avatars.githubusercontent.com/u/202771000?s=200&v=4" alt="" width="64"></picture></td><td><a href="https://github.com/ossign">OSSign</a> code signs our Windows binaries.</td></tr>
 </table>
 
-### Studio Tier ($250/mo)
+### Studio tier ($250/mo)
 
 <table>
 <tr><td align="right"><picture><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/everxcloud.webp" alt="" width="90"></picture></td><td><a href="https://everxcloud.ai/en">EverXCloud</a></td></tr>
 </table>
 
-### Power Users Tier ($50/mo)
+### Power users tier ($50/mo)
 
 <table>
 <tr><td align="right"><picture><img src="https://github.com/mickr777.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/mickr777">mickr777</a></td></tr>
@@ -141,7 +141,7 @@ Invoke's open-source development is funded by its sponsors. If Invoke is valuabl
 <tr><td colspan="2">and 2 anonymous donors</td></tr>
 </table>
 
-### Backers Tier ($15/mo)
+### Backers tier ($15/mo)
 
 <table>
 <tr><td align="right"><picture><img src="https://github.com/apokolypsse.png?size=64" width="32" height="32" alt=""></picture></td><td><a href="https://github.com/apokolypsse">apokolypsse</a></td></tr>
