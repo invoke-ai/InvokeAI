@@ -26,7 +26,7 @@ Invoke genera con modelos: modelos locales que se ejecutan en tu propio hardware
     Los **ControlNets**, **T2I Adapters** y **Control LoRAs** guían dónde va cada cosa, por ejemplo copiando una pose. **IP Adapters** y **FLUX Redux** usan una imagen de referencia.
   </Card>
   <Card title="Escaladores" icon="up-arrow">
-    Amplían imágenes. El Model Manager muestra como modelos **Image-to-Image** los escaladores de Spandrel, como Real-ESRGAN. Kandinsky ImageSR, un escalador de difusión de un solo paso que también mejora imágenes en su tamaño original, se ejecuta en el nodo de workflow **Kandinsky ImageSR Upscale**.
+    Amplían imágenes. El Model Manager muestra como modelos **Image-to-Image** los escaladores de Spandrel, como Real-ESRGAN. Kandinsky ImageSR, un escalador de difusión de un solo paso que también mejora imágenes en su tamaño original, se ejecuta en el nodo de workflow **Kandinsky ImageSR Upscale**. Está disponible como carpeta Diffusers, GGUF, archivo INT8 ConvRot o archivo FP8 de la comunidad; el archivo FP8 mejora imágenes en su tamaño original (1x) solo con Creativity de 5 a 8.
   </Card>
   <Card title="Modelos de soporte" icon="setting">
     **VAEs** y codificadores de texto, que normalmente se instalan junto con el modelo principal que los necesita. **LLaVA OneVision** describe imágenes, y los **Text LLMs** amplían prompts cortos.
