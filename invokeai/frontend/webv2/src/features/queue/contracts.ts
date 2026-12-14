@@ -34,6 +34,7 @@ export {
   getQueueItemSnapshotPositivePrompt,
 } from './core/historySnapshot';
 export {
+  getFinishedImageCount,
   getProjectQueueIndicatorState,
   getQueueItemExpectedImageCount,
   getQueueProgressBarState,
@@ -92,6 +93,8 @@ export {
   getAutoSwitchFollowedLive,
   getQueueActiveSessions,
   getQueueProgressSessions,
+  isAutoSwitchFollowing,
+  isAutoSwitchFollowingLive,
   isAutoSwitchPinHeld,
   isGalleryProgressItem,
   pickAutoSwitch,

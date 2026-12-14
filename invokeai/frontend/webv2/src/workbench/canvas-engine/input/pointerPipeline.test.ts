@@ -454,6 +454,16 @@ describe('pointer pipeline: temporary modifier tools', () => {
     expect(h.setTool).toHaveBeenLastCalledWith('brush', { temporary: true });
   });
 
+  it('leaves AltGr, which types characters, out of the Alt hold', () => {
+    const h = createHarness({ tools: ['view', 'brush', 'colorPicker'] });
+    h.pipeline.onPointerEnter();
+    h.pipeline.onKeyDown(makeKeyEvent({ altKey: true, code: 'AltRight', key: 'AltGraph' }));
+    expect(h.setTool).not.toHaveBeenCalled();
+    h.pipeline.onKeyDown(makeKeyEvent({ altKey: true, code: 'AltLeft', key: 'Alt' }));
+    h.pipeline.onKeyUp(makeKeyEvent({ code: 'AltRight', key: 'AltGraph', type: 'keyup' }));
+    expect(h.setTool.mock.calls).toEqual([['colorPicker', { temporary: true }]]);
+  });
+
   it('quick-tapping C sticky-selects the bbox tool after the temporary preview switch', () => {
     const h = createHarness({ tools: ['view', 'brush', 'bbox'] });
     h.pipeline.onPointerEnter();

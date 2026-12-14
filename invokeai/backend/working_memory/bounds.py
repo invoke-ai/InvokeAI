@@ -170,6 +170,17 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
         "denoise.krea2-cudnn,native-denoise-fp16-4096+77tok-NVIDIAGeForceRTX4090-demand_peak": 1.35,
         "denoise.krea2-cudnn,cudaMallocAsync-denoise-bf16-9216+77tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
         "denoise.krea2-cudnn,cudaMallocAsync-denoise-fp16-9216+77tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
+        # The Qwen-Image denoise's long sequences under cudaMallocAsync: that allocator's cost per token falls with
+        # size, so a line covering the small points with the fit's margin overshoots the large ones (over-reservation,
+        # not under).
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-6889+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.34,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-9216+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-10816+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.34,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-13778+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.36,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-16384+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.34,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-18432+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-20480+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-21632+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
         # Qwen-Image-2.1's untiled line at the tile, and one tiled line per dtype for every tile.
         "vae.qwen_image_2_1-miopen,native-decode-bf16-1536x1536-tile1024-AMDRadeonProW7900DualSlot-reserved_peak": 1.43,
         "vae.qwen_image_2_1-miopen,native-decode-bf16-2048x2048-tile512-AMDRadeonProW7900DualSlot-reserved_peak": 1.40,

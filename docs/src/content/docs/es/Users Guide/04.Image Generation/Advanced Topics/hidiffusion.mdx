@@ -1,0 +1,59 @@
+---
+title: HiDiffusion
+sidebar:
+  order: 12
+---
+
+# HiDiffusion
+
+HiDiffusion es una mejora opcional de la eliminación de ruido que puede mejorar el detalle y la estructura a resoluciones altas en SD 1.5, SD 2.1 y SDXL. Modifica la UNet durante la eliminación de ruido y se nota sobre todo a partir de 1536px.
+
+La implementación incluida en el repositorio contiene definiciones de claves de módulo para SD 1.5 y SDXL. SD 2.1 reutiliza a propósito el mapeo de claves de módulo de SD 1.5.
+
+Más información: https://github.com/megvii-research/HiDiffusion
+
+## Dónde encontrar los interruptores
+
+1. Abre el widget **Generate** y selecciona un modelo SD 1.5 o SDXL.
+2. Despliega **Advanced**.
+3. Activa **HiDiffusion** y, si quieres, ajusta sus interruptores y proporciones:
+   - **HiDiffusion: RAU‑Net**
+   - **HiDiffusion: Window Attention**
+   - **HiDiffusion: Automatic Ratios**
+   - **HiDiffusion: T1 Ratio**
+   - **HiDiffusion: T2 Ratio**
+
+## Qué hacen los interruptores
+
+- **HiDiffusion**: activa el parche de HiDiffusion para la eliminación de ruido. Úsalo en generaciones de alta resolución; a tamaños más pequeños el efecto es sutil.
+
+- **HiDiffusion: RAU‑Net**: activa los bloques RAU‑Net. Normalmente mejora la estructura y el detalle de frecuencias medias, sobre todo a resoluciones grandes.
+
+- **HiDiffusion: Window Attention**: activa los bloques de atención por ventanas. Puede reforzar la textura y el detalle locales, pero con algunos prompts puede afectar ligeramente a la coherencia global.
+
+- **HiDiffusion: Automatic Ratios**: usa internamente los presets discretos de T1/T2 originales de HiDiffusion, específicos de cada modelo y resolución. SDXL usa el preset de 2048 mientras alguna de las dimensiones latentes esté por debajo del umbral de referencia de 4096, y el preset de 4096 solo cuando ambas dimensiones lo alcanzan. Las proporciones automáticas están activadas de forma predeterminada en los ajustes nuevos de Generate. Al activarlas, la generación usa los presets automáticos y las posiciones manuales de los controles deslizantes quedan deshabilitadas. Al desactivarlas, se restauran esos valores manuales, también después de guardar y volver a abrir el proyecto. Los valores manuales empiezan en T1 0.4 y T2 0 hasta que los cambies. Los ajustes numéricos ya guardados conservan sus valores, incluido un cero explícito.
+
+- **HiDiffusion: T1 Ratio**: controla cuánto tiempo permanece activa la etapa principal de RAU-Net. A resoluciones extremas, es el más tardío de los dos cortes de RAU-Net. Los valores más bajos cambian antes.
+
+- **HiDiffusion: T2 Ratio**: controla manualmente el final de la etapa adicional temprana de RAU-Net. En la generación SDXL normal, también controla cuándo empieza la etapa principal. Cuando las proporciones automáticas están activadas, la implementación original usa un límite fijo de `8 / 50` para esta etapa temprana con el preset de 2048. Los valores manuales excesivos pueden reducir la diversidad de poses y fondos o introducir artefactos. T2 no puede superar a T1; se permiten valores iguales, incluido 0/0. T2 no controla la atención por ventanas.
+
+El nodo de eliminación de ruido tiene un único interruptor **Automatic Ratios** que controla ambas proporciones. Sus entradas numéricas conservan sus valores manuales mientras está deshabilitado. Las solicitudes a la API usan `hidiffusion_auto_ratios` para seleccionar presets; un cero numérico explícito sigue siendo un valor manual. El nodo de eliminación de ruido y la API usan proporciones manuales de forma predeterminada; las proporciones automáticas se activan de forma explícita con este interruptor. Generate activa las proporciones automáticas en los proyectos nuevos y envía el modo de forma explícita. Una entrada numérica nula en la API se convierte en cero. Los workflows guardados antiguos con ambas proporciones explícitamente nulas recuperan el modo automático al abrirse; las conexiones entrantes de proporciones mantienen el modo manual.
+
+Los nombres de entrada T1/T2 se mantienen por compatibilidad de la API con las claves de código de la implementación original. T2 es el límite más temprano y T1 el más tardío; no interpretes los nombres como un orden cronológico. Con proporciones automáticas en el preset SDXL de 2048, la etapa adicional se ejecuta durante los primeros 8 de cada 50 pasos de eliminación de ruido, después la etapa principal se ejecuta hasta T1, y a partir de ahí se usa la UNet normal. El inpainting sigue la programación no agresiva original y no usa la etapa adicional temprana.
+
+En img2img e inpainting, estas fases conservan su posición dentro de la programación completa de eliminación de ruido. InvokeAI las recorta a los pasos realmente seleccionados por el sampler en lugar de reiniciar HiDiffusion en el primer paso restante. Esto también conserva los cortes en programaciones no lineales como Karras, donde la intensidad de eliminación de ruido no es una fracción lineal de los pasos de inferencia. Si la eliminación de ruido empieza después de T1, RAU-Net no se aplica.
+
+### Restricción de las proporciones manuales
+
+Al ajustar las proporciones manualmente, **T2 debe ser menor o igual que T1**. T2 controla una etapa adicional de reducción de resolución que depende de la etapa principal T1. Permitir que T2 siga activo después de que T1 haya terminado produciría un orden de etapas de RAU-Net no válido y puede causar graves artefactos estructurales.
+
+Ambas entradas manuales aceptan valores de 0 a 1. La generación se bloquea con una explicación cuando ambos valores manuales están definidos y `T2 > T1`; corrige cualquiera de los dos antes de generar. El backend rechaza los workflows o solicitudes a la API cuyo orden de proporciones resuelto no sea válido. El cero es un valor manual explícito, distinto de las proporciones automáticas.
+
+## Consejos
+
+- Empieza en torno a **1536–2048 px** con SDXL. Las proporciones automáticas no interpolan: el preset original de 4096 solo se selecciona cuando ambas dimensiones de la imagen alcanzan 4096 px (512 píxeles latentes). Prueba de forma explícita los tamaños intermedios y no cuadrados antes de aumentar manualmente cualquiera de las proporciones.
+- La generación SDXL normal usa la programación por etapas original: primero está activa la ruta adicional de RAU-Net, la ruta principal toma el relevo en el límite temprano y la UNet normal toma el relevo en T1. El inpainting no usa la etapa agresiva inicial.
+- HiDiffusion solo se aplica a la etapa de eliminación de ruido del modelo base SDXL, no a la etapa opcional del refiner.
+- Window Attention recurre a la atención global normal cuando una dimensión del mapa de características no se puede dividir en su disposición de ventanas de 2x2. Así se evita la pérdida de detalle que provocaría redimensionar el mapa de características solo para dividirlo en ventanas.
+- Si los resultados empeoran, desactiva primero **Window Attention** y después RAU‑Net.
+- Los efectos varían según el scheduler y el modelo; compara con la misma semilla para que la prueba sea justa.

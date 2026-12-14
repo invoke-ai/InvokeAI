@@ -21,6 +21,7 @@ import type {
 import {
   addReferenceImages,
   getAutoFlux2ComponentSourceModel,
+  getFlux2ComponentSource,
   pickFallbackGenerateModel,
   coerceSchedulerForGraph,
   getComponentPolicyContext,
@@ -291,6 +292,15 @@ describe('architecture policy, read from the backend capability table', () => {
       // All unusable by file: the first selectable one, not the branch.
       expect(pickFallbackGenerateModel([unconditional, gone])).toBe(gone);
       expect(pickFallbackGenerateModel([unconditional])).toBeUndefined();
+    });
+
+    it('starts a fresh project on a model that runs without a reference frame when one is present', () => {
+      const i2v = createModel('wan', { key: 'i2v', variant: 'i2v_a14b' });
+      const t2v = createModel('wan', { key: 't2v', variant: 't2v_a14b' });
+
+      expect(pickFallbackGenerateModel([i2v, t2v])).toBe(t2v);
+      // Only I2V installed: still pick it, and its readiness issue explains why it cannot run.
+      expect(pickFallbackGenerateModel([i2v])).toBe(i2v);
     });
   });
 });
@@ -1567,6 +1577,17 @@ describe('Krea-2, Ideogram 4 and Wan policies', () => {
 
     expect(getGenerationValidationReasons(diffusers, createSettings(diffusers))).toEqual([]);
   });
+
+  it('blocks the I2V expert, which needs a reference frame Generate cannot supply, and allows T2V', () => {
+    const i2v = createModel('wan', { format: 'diffusers', variant: 'i2v_a14b' });
+    const t2v = createModel('wan', { format: 'diffusers', variant: 't2v_a14b' });
+
+    expect(getGenerationValidationReasons(i2v, createSettings(i2v))).toEqual([
+      'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video panel or the ' +
+        'Image to Image - Wan 2.2 workflow.',
+    ]);
+    expect(getGenerationValidationReasons(t2v, createSettings(t2v))).toEqual([]);
+  });
 });
 
 describe('the guidance slider value from a model record', () => {
@@ -1785,6 +1806,68 @@ describe('isModelFromRepo', () => {
     expect(isModelFromRepo('E:/ModelStuffSSD/gemma-4-E4B-it-q4', REPO)).toBe(false);
     expect(isModelFromRepo('E:/ModelStuffSSD/gemma-4-E4B-it/model.safetensors', REPO)).toBe(false);
     expect(isModelFromRepo(null, REPO)).toBe(false);
+  });
+});
+
+describe('a stored FLUX.2 component source', () => {
+  const qwen3Encoder: ComponentModelConfig = {
+    base: 'any',
+    key: 'qwen3',
+    name: 'Qwen3 Encoder',
+    type: 'qwen3_encoder',
+    variant: 'qwen3_8b',
+  };
+  const flux2Vae: VaeModelConfig = { base: 'flux2', key: 'flux2-vae', name: 'FLUX.2 VAE', type: 'vae' };
+  const model = createModel('flux2', { format: 'gguf_quantized', variant: 'klein_9b' });
+  const picked = createModel('flux2', { format: 'diffusers', key: 'flux2-picked-source', variant: 'klein_9b' });
+  const first = createModel('flux2', { format: 'diffusers', key: 'flux2-first-source', variant: 'klein_9b' });
+  const smaller = createModel('flux2', { format: 'diffusers', key: 'flux2-4b-source', variant: 'klein_4b' });
+  const settings = { ...createSettings(model), componentSourceModel: picked };
+
+  it('stays while it is installed and gives the encoder the model lacks', () => {
+    expect(getAutoFlux2ComponentSourceModel(model, settings, [first, picked])?.key).toBe(picked.key);
+  });
+
+  it('stays beside a standalone encoder, which needs only the VAE from it', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(
+        model,
+        { ...settings, componentSourceModel: smaller, qwen3EncoderModel: qwen3Encoder },
+        [first, smaller]
+      )?.key
+    ).toBe(smaller.key);
+  });
+
+  it('is dropped once a standalone encoder and VAE need no source', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(model, { ...settings, qwen3EncoderModel: qwen3Encoder, vae: flux2Vae }, [picked])
+    ).toBeNull();
+  });
+
+  it('is replaced when it is no longer installed', () => {
+    expect(getAutoFlux2ComponentSourceModel(model, settings, [first])?.key).toBe(first.key);
+  });
+
+  it('is replaced when the standalone encoder is the wrong size and the source cannot give the encoder', () => {
+    const wrongSize: ComponentModelConfig = { ...qwen3Encoder, key: 'qwen3-4b', variant: 'qwen3_4b' };
+
+    expect(
+      getAutoFlux2ComponentSourceModel(
+        model,
+        { ...settings, componentSourceModel: smaller, qwen3EncoderModel: wrongSize },
+        [smaller, first]
+      )?.key
+    ).toBe(first.key);
+    // The builder sends the pick its loader would reject as none, so a source without the encoder is not sent either.
+    expect(
+      getFlux2ComponentSource(model, { ...settings, componentSourceModel: smaller, qwen3EncoderModel: wrongSize })
+    ).toBeUndefined();
+  });
+
+  it('is replaced when it cannot give the encoder the model needs', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(model, { ...settings, componentSourceModel: smaller }, [smaller, first])?.key
+    ).toBe(first.key);
   });
 });
 
@@ -2207,6 +2290,28 @@ describe("a main model's default components", () => {
         switchTo(createModel('moss-image', { default_settings: { vae: sdxlVae.key }, format: 'checkpoint' }), [sdxlVae])
           .settings.vae
       ).toBeNull();
+    });
+
+    it('fills no VAE or Ministral default for a Diffusers ERNIE-Image, whose loader reads both from the pipeline', () => {
+      const ministral = {
+        base: 'any',
+        key: 'ministral',
+        name: 'Ministral 3B',
+        type: 'mistral_encoder',
+        variant: 'ministral3_3b',
+      } as ComponentModelConfig;
+      const ernie = (format: string) =>
+        createModel('ernie-image', {
+          default_settings: { components: { mistral_encoder: ministral.key }, vae: flux2Vae.key },
+          format,
+        });
+
+      const single = switchTo(ernie('checkpoint'), [flux2Vae, ministral]).settings;
+      const diffusers = switchTo(ernie('diffusers'), [flux2Vae, ministral]).settings;
+
+      expect(single).toMatchObject({ mistralEncoderModel: ministral, vae: flux2Vae });
+      expect(diffusers.mistralEncoderModel).toBeNull();
+      expect(diffusers.vae).toBeNull();
     });
 
     it('replaces a VAE of another family, as left behind by a fallback from an unsupported model', () => {

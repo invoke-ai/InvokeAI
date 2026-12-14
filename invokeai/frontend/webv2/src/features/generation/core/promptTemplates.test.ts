@@ -70,6 +70,13 @@ describe('prompt template expansion', () => {
       promptTemplate: null,
       promptTemplateViewMode: false,
     });
+    expect(
+      flattenPromptTemplateExpansion({
+        authoredNegativePrompt: 'noise',
+        selectedPositivePrompt: 'chosen expansion',
+        template: { ...template, negativePrompt: '' },
+      }).negativePrompt
+    ).toBe('noise');
   });
 
   it.each([
