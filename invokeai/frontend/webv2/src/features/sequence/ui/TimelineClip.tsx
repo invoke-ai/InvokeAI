@@ -352,9 +352,9 @@ const ClipMenu = ({
         <Menu.Positioner>
           <MenuContent minW="12rem">
             <MenuActionItem
-              disabled={!canSplit}
               icon={ScissorsIcon}
               label={t('widgets.timeline.clipMenu.split')}
+              unavailableReason={canSplit ? undefined : t('widgets.timeline.clipMenu.splitNeedsPlayhead')}
               value="split"
               onSelect={split}
             />

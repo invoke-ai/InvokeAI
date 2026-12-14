@@ -257,6 +257,60 @@ describe('timeline', () => {
     expect(videoClip().getBoundingClientRect().right).toBeLessThanOrEqual(view);
   });
 
+  it('seeks from an empty track, pans from the empty area below the tracks, and zooms about the pointer with Ctrl+wheel', async () => {
+    withFox();
+    store.edit((document) => moveClip(document, document.clips[0]!.id, 40 * SECOND));
+    await render();
+    const scroller = host!.querySelector<HTMLElement>('[data-timeline-scroller]')!;
+    const laneRect = lane(0).getBoundingClientRect();
+
+    // 40 px/s: 200 px into an empty stretch of V1 is 5 s.
+    await dragBy({ x: laneRect.left + 200, y: laneRect.top + 10 }, 0);
+    expect(store.getSnapshot().playhead).toBe(5 * SECOND);
+    expect(doc().clips).toHaveLength(2);
+
+    const below = { x: scroller.getBoundingClientRect().left + 400, y: scroller.getBoundingClientRect().bottom - 30 };
+    await dragBy(below, -100, -10);
+    expect(scroller.scrollLeft).toBe(100);
+    expect(store.getSnapshot().playhead).toBe(5 * SECOND);
+
+    // At the far end, so the anchored position lies past the old scroll range.
+    scroller.scrollLeft = scroller.scrollWidth;
+    const x = 200;
+    const seconds = (scroller.scrollLeft + x) / 40;
+    const clientX = scroller.getBoundingClientRect().left + 168 + x;
+    const wheel = (init: WheelEventInit) =>
+      act(
+        () =>
+          void scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX, ...init }))
+      );
+    await wheel({ deltaY: 100 });
+    expect(store.getSnapshot().pps).toBe(40);
+    await wheel({ ctrlKey: true, deltaY: -100 });
+    const { pps } = store.getSnapshot();
+    expect(pps).toBeGreaterThan(40);
+    expect((scroller.scrollLeft + x) / pps).toBeCloseTo(seconds, 1);
+  });
+
+  it('runs a clip menu item clicked with the mouse without moving the playhead', async () => {
+    withFox();
+    store.setPlayhead(SECOND);
+    await render();
+
+    await userEvent.click(videoClip(), { button: 'right', position: { x: 150, y: 10 } });
+    const split = await vi.waitFor(() => {
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) =>
+        element.textContent?.includes('Split at playhead')
+      );
+      expect(item).toBeDefined();
+      return item!;
+    });
+    await userEvent.click(split);
+
+    await vi.waitFor(() => expect(clipsOf('video')).toHaveLength(2));
+    expect(store.getSnapshot().playhead).toBe(SECOND);
+  });
+
   it('drops a gallery video from the keyboard past the start of the lane', async () => {
     await render();
     const source = host!.querySelector('button')!;

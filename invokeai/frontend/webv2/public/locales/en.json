@@ -7218,6 +7218,7 @@
       "clipLabel": "{{name}} on {{track}}, {{start}} to {{end}}",
       "clipMenu": {
         "split": "Split at playhead",
+        "splitNeedsPlayhead": "Click the ruler or an empty part of a track to put the playhead inside this clip",
         "delete": "Delete",
         "unlink": "Unlink",
         "linkWith": "Link with {{name}} on {{track}}"

@@ -6,8 +6,9 @@ import { useGalleryItemDroppable } from '@features/gallery/utility';
 import { clipEnd } from '@features/sequence/core/document';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
-import { formatTimecode, pxToTicks, rulerSteps, ticksToPx } from '@features/sequence/core/timelineScale';
+import { clampPps, formatTimecode, pxToTicks, rulerSteps, ticksToPx } from '@features/sequence/core/timelineScale';
 import { useCallback, useMemo, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { TimelineClip } from './TimelineClip';
@@ -21,6 +22,9 @@ export const ROW_HEIGHT = 52;
 export const COLLAPSED_ROW_HEIGHT = 24;
 /** Room after the last clip to drop or drag into. */
 const TAIL_TICKS = 30 * TICKS_PER_SECOND;
+/** Zoom factor per wheel pixel: one 100 px notch scales by about 1.2. */
+const ZOOM_PER_WHEEL_PX = 0.002;
+const WHEEL_LINE_PX = 16;
 
 const RULER_LABEL_CSS = {
   '&:focus-visible': { outline: '2px solid {colors.accent.focusRing}', outlineOffset: '-2px' },
@@ -46,9 +50,80 @@ export const TimelineBody = () => {
   const pps = useTimeline((state) => state.pps);
   const contentWidth = ticksToPx(end + TAIL_TICKS, pps);
   const contentStyle = useMemo(() => ({ width: TRACK_HEADER_WIDTH + contentWidth }), [contentWidth]);
+  const store = useTimelineStore();
+  const pan = useRef<{ left: number; top: number; x: number; y: number } | null>(null);
+
+  // Ctrl/Cmd+wheel (and a trackpad pinch, which arrives as one) zooms about the pointer; other wheels scroll natively.
+  // Non-passive, so a ref.
+  const zoomOnWheel = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) {
+        return;
+      }
+      const handleWheel = (event: WheelEvent) => {
+        if (!(event.ctrlKey || event.metaKey) || event.deltaY === 0) {
+          return;
+        }
+        event.preventDefault();
+        const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * WHEEL_LINE_PX : event.deltaY;
+        const { pps } = store.getSnapshot();
+        const next = clampPps(pps * Math.exp(-delta * ZOOM_PER_WHEEL_PX));
+        if (next === pps) {
+          return;
+        }
+        const x = Math.max(0, event.clientX - element.getBoundingClientRect().left - TRACK_HEADER_WIDTH);
+        const seconds = (element.scrollLeft + x) / pps;
+        // Render the new width first, so the scroll position is not clamped to the old one.
+        flushSync(() => store.setPps(next));
+        element.scrollLeft = seconds * next - x;
+      };
+      element.addEventListener('wheel', handleWheel, { passive: false });
+      return () => element.removeEventListener('wheel', handleWheel);
+    },
+    [store]
+  );
+
+  // Middle-drag pans anywhere; left-drag pans on the empty area below the tracks (not the scrollbars).
+  const handlePointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const target = event.target as Element;
+    // Portalled menus bubble through React, not the DOM: leave their clicks alone.
+    if (!event.currentTarget.contains(target)) {
+      return;
+    }
+    const onEmpty =
+      event.button === 0 && target !== event.currentTarget && !target.closest('[role="listitem"], [role="slider"]');
+    if (event.button !== 1 && !onEmpty) {
+      return;
+    }
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const { scrollLeft: left, scrollTop: top } = event.currentTarget;
+    pan.current = { left, top, x: event.clientX, y: event.clientY };
+  }, []);
+  const handlePointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    if (pan.current) {
+      event.currentTarget.scrollLeft = pan.current.left - (event.clientX - pan.current.x);
+      event.currentTarget.scrollTop = pan.current.top - (event.clientY - pan.current.y);
+    }
+  }, []);
+  const endPan = useCallback(() => {
+    pan.current = null;
+  }, []);
 
   return (
-    <Box {...{ [TIMELINE_SCROLLER_ATTRIBUTE]: '' }} flex="1" minH="0" overflow="auto" position="relative">
+    <Box
+      ref={zoomOnWheel}
+      {...{ [TIMELINE_SCROLLER_ATTRIBUTE]: '' }}
+      flex="1"
+      minH="0"
+      overflow="auto"
+      position="relative"
+      onLostPointerCapture={endPan}
+      onPointerCancel={endPan}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endPan}
+    >
       <Box minH="full" position="relative" style={contentStyle}>
         <Ruler />
         <Box aria-label={t('widgets.timeline.tracks')} role="list">
@@ -88,6 +163,9 @@ const Ruler = () => {
   );
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) {
+        return;
+      }
       dragging.current = true;
       event.currentTarget.setPointerCapture(event.pointerId);
       seek(event);
@@ -206,7 +284,18 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
     data,
     id: `timeline-lane:${track.id}`,
   });
-  const deselect = useCallback(() => store.select(null), [store]);
+  const seek = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      // The clip menu is portalled from inside the lane; its clicks bubble here through React.
+      if (event.button !== 0 || !event.currentTarget.contains(event.target as Node)) {
+        return;
+      }
+      store.select(null);
+      const left = event.currentTarget.getBoundingClientRect().left;
+      store.setPlayhead(pxToTicks(event.clientX - left, store.getSnapshot().pps));
+    },
+    [store]
+  );
 
   return (
     <Box
@@ -218,7 +307,7 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
       flex="1"
       opacity={track.off ? 0.4 : 1}
       position="relative"
-      onPointerDown={deselect}
+      onPointerDown={seek}
     >
       {clips.map((clip) => (
         <TimelineClip key={clip.id} clip={clip} collapsed={collapsed} locked={track.locked} trackName={track.name} />
