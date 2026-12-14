@@ -5,7 +5,10 @@ from typing import TYPE_CHECKING, cast
 
 import torch
 
-from invokeai.backend.util.attention import sdpa_score_matrix_bytes
+from invokeai.backend.util.attention import (
+    SDPA_MATH_BYTES_PER_SCORE_ELEMENT,
+    sdpa_score_matrix_bytes,
+)
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import Line
 from invokeai.backend.working_memory.platform import platform_for
@@ -68,17 +71,26 @@ def estimate_working_memory_bytes(
     # Original prefix caches plus the preallocated prefix/image buffers.
     kv_bytes = bytes_per_cached_token * (2 * prefix_tokens + branches * image_tokens)
 
-    attended_tokens = image_tokens + max(positive_tokens, unconditional_tokens)
+    longest_prefix = max(positive_tokens, unconditional_tokens)
+    attended_tokens = image_tokens + longest_prefix
 
     # Conservative allowance for per-forward activations.
     activation_bytes = attended_tokens * 512 * 1024
 
-    attention_bytes = _attention_score_bytes(
-        model,
-        image_tokens=image_tokens,
-        prefix_tokens=max(positive_tokens, unconditional_tokens),
+    # Prefix attention is eager and always materializes its scores.
+    prefix_attention_bytes = config.num_attention_heads * longest_prefix**2 * SDPA_MATH_BYTES_PER_SCORE_ELEMENT
+
+    generation_attention_bytes = sdpa_score_matrix_bytes(
         device=device,
+        dtype=torch.bfloat16,
+        num_heads=config.num_attention_heads,
+        head_dim=config.head_dim,
+        seq_len=attended_tokens,
+        has_attn_mask=False,
     )
+
+    # The two phases execute separately, so reserve their peak.
+    attention_bytes = max(prefix_attention_bytes, generation_attention_bytes)
 
     return max(
         4 * 2**30,

@@ -129,8 +129,8 @@ def test_unmeasured_model_geometry_uses_fallback(model, monkeypatch):
     ("width", "height", "expected_bytes"),
     [
         (1024, 1024, 4 * 2**30),
-        (1536, 2720, 4846354432),
-        (4096, 4096, 15530557440),
+        (1536, 2720, 4883412256),
+        (4096, 4096, 15567615264),
     ],
 )
 def test_fallback_fused_attention(model, monkeypatch, width, height, expected_bytes):
@@ -152,18 +152,12 @@ def test_fallback_fused_attention(model, monkeypatch, width, height, expected_by
     assert reservation == expected_bytes
 
 
-@pytest.mark.parametrize(
-    ("prefix_factor", "image_factor"),
-    [
-        (512, 0),
-        (0, 512),
-        (512, 512),
-    ],
-)
-def test_fallback_reserves_peak_attention_phase(model, monkeypatch, prefix_factor, image_factor):
+@pytest.mark.parametrize("image_factor", [0, 512])
+def test_fallback_reserves_peak_attention_phase(model, monkeypatch, image_factor):
     def score_bytes(**kwargs):
-        factor = prefix_factor if kwargs["has_attn_mask"] else image_factor
-        return factor * kwargs["seq_len"] ** 2
+        assert not kwargs["has_attn_mask"]
+        assert kwargs["seq_len"] == 4341
+        return image_factor * kwargs["seq_len"] ** 2
 
     monkeypatch.setattr(
         working_memory,
@@ -181,8 +175,28 @@ def test_fallback_reserves_peak_attention_phase(model, monkeypatch, prefix_facto
     )
 
     expected_attention = max(
-        prefix_factor * 261**2,
+        32 * 261**2 * 17,
         image_factor * 4341**2,
     )
 
     assert reservation == 4846354432 + expected_attention
+
+
+def test_fallback_reserves_eager_attention_for_long_prompts(model, monkeypatch):
+    monkeypatch.setattr(
+        working_memory,
+        "sdpa_score_matrix_bytes",
+        lambda **kwargs: 0,
+    )
+
+    reservation = working_memory.estimate_working_memory_bytes(
+        model,
+        width=1024,
+        height=1024,
+        positive_tokens=8000,
+        unconditional_tokens=9,
+        device=torch.device("cuda:0"),
+    )
+
+    # Fused generation attention does not remove the eager prefix scores.
+    assert reservation == 43728846848

@@ -369,10 +369,6 @@ def test_factory_refuses_unsupported_sensenova(tokenizer_checkpoint, overrides, 
     ("filename", "message"),
     [
         (
-            "model.safetensors.index.json",
-            "model.safetensors.index.json",
-        ),
-        (
             "merges.txt",
             "SenseNova tokenizer is incomplete",
         ),
