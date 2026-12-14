@@ -1,8 +1,9 @@
 import os
 import threading
-import time
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from typing import Optional, Union
 from zipfile import ZipFile
 
@@ -13,7 +14,6 @@ from invokeai.app.services.bulk_download.bulk_download_common import (
     BulkDownloadBusyError,
     BulkDownloadException,
     BulkDownloadParametersException,
-    BulkDownloadStatus,
     BulkDownloadTargetException,
 )
 from invokeai.app.services.image_files.image_files_common import ImageFileNotFoundException
@@ -24,9 +24,6 @@ from invokeai.app.util.misc import uuid_string
 from invokeai.backend.image_util.raster.descriptor import RasterConversionError
 from invokeai.backend.image_util.raster.png_codec import PngCodecError
 from invokeai.backend.image_util.raster.precise_asset import PreciseAssetError
-
-# A finished archive that nobody fetched is deleted when a later job starts, once it is this old.
-_UNFETCHED_ARCHIVE_MAX_AGE_SECONDS = 3600
 
 # Safety bound on how long `stop` waits for a running job. The normal wait is the image being encoded, because the job
 # removes its part file itself and Windows cannot delete the temp directory while that file is open.
@@ -42,6 +39,21 @@ _PNG16_FALLBACK_ERRORS = (
     MemoryError,
 )
 
+# Board names may be far longer than a filename allows. The archive name is "<board name>_<uuid>.zip", which must stay
+# within the 255-byte filename limit and, on Windows without long paths, MAX_PATH including the temp-dir prefix. The
+# uuid keeps truncated names unique.
+MAX_BOARD_NAME_BYTES = 100
+
+# A live poller renews its download's lease every ~2s, so one idle this long has lost its client.
+ORPHAN_AFTER_SECONDS = 10
+
+
+@dataclass
+class _DownloadRecord:
+    owner: str
+    # None until a client first polls: clients that wait for the completion event never poll, so are not orphans.
+    last_seen: Optional[float] = None
+
 
 class BulkDownloadService(BulkDownloadBase):
     def start(self, invoker: Invoker) -> None:
@@ -51,10 +63,8 @@ class BulkDownloadService(BulkDownloadBase):
         self._temp_directory = TemporaryDirectory()
         self._bulk_downloads_folder = Path(self._temp_directory.name) / "bulk_downloads"
         self._bulk_downloads_folder.mkdir(parents=True, exist_ok=True)
-        # Track which user owns each download so the fetch endpoint can enforce ownership
-        self._download_owners: dict[str, str] = {}
-        # Item name -> None while the archive is being built, or the reason it failed (until reported once).
-        self._jobs: dict[str, Optional[str]] = {}
+        # Owner and lease per download. The handler and the route handlers run concurrently in the threadpool.
+        self._downloads: dict[str, _DownloadRecord] = {}
         # The item holding the single 16-bit job. Its encodes run outside the image service's export slot, so this
         # bounds them to one image in memory next to at most one single export.
         self._png16_job: Optional[str] = None
@@ -73,7 +83,14 @@ class BulkDownloadService(BulkDownloadBase):
     ) -> None:
         # Not a Starlette background task: the server waits for those before it shuts the services down, so `stop`
         # would only run after a long archive had finished.
-        self._register(bulk_download_item_id, user_id, export_format)
+        item_name = bulk_download_item_id + ".zip"
+        with self._lock:
+            if export_format is ImageExportFormat.PNG16:
+                if self._png16_job is not None:
+                    raise BulkDownloadBusyError()
+                self._png16_job = item_name
+        # Known before the response, so a client polling at once sees "not ready" rather than "gone".
+        self.register(item_name, user_id)
         thread = threading.Thread(
             target=self._run_job,
             args=(image_names, board_id, bulk_download_item_id, user_id, export_format, uncategorized_owner_id),
@@ -87,52 +104,20 @@ class BulkDownloadService(BulkDownloadBase):
         except BaseException:
             with self._lock:
                 self._threads.discard(thread)
-                self._jobs.pop(bulk_download_item_id + ".zip", None)
-                self._download_owners.pop(bulk_download_item_id + ".zip", None)
-                if self._png16_job == bulk_download_item_id + ".zip":
+                if self._png16_job == item_name:
                     self._png16_job = None
+            self._forget(item_name)
             raise
 
     def _run_job(self, *args) -> None:
         try:
             self.handler(*args)
         except Exception:
-            # The handler has recorded and signalled the failure; the thread has nobody to re-raise to.
+            # The handler has signalled the failure; the thread has nobody to re-raise to.
             self._invoker.services.logger.exception("Bulk download job failed")
         finally:
             with self._lock:
                 self._threads.discard(threading.current_thread())
-
-    def _register(self, bulk_download_item_id: str, user_id: str, export_format: Optional[ImageExportFormat]) -> None:
-        item_name = bulk_download_item_id + ".zip"
-        with self._lock:
-            if export_format is ImageExportFormat.PNG16:
-                if self._png16_job is not None:
-                    raise BulkDownloadBusyError()
-                self._png16_job = item_name
-            # Record ownership so the fetch endpoint can verify the caller
-            self._download_owners[item_name] = user_id
-            self._jobs[item_name] = None
-
-    def get_status(self, bulk_download_item_name: str) -> BulkDownloadStatus:
-        try:
-            self.get_path(bulk_download_item_name)
-            return BulkDownloadStatus.READY
-        except BulkDownloadTargetException:
-            pass
-        with self._lock:
-            if bulk_download_item_name not in self._jobs:
-                return BulkDownloadStatus.UNKNOWN
-            if self._jobs[bulk_download_item_name] is None:
-                return BulkDownloadStatus.BUILDING
-            return BulkDownloadStatus.FAILED
-
-    def pop_failure(self, bulk_download_item_name: str) -> Optional[str]:
-        with self._lock:
-            reason = self._jobs.pop(bulk_download_item_name, None)
-            if reason is not None:
-                self._download_owners.pop(bulk_download_item_name, None)
-            return reason
 
     def handler(
         self,
@@ -147,14 +132,12 @@ class BulkDownloadService(BulkDownloadBase):
         bulk_download_item_id = bulk_download_item_id or uuid_string()
         bulk_download_item_name = bulk_download_item_id + ".zip"
 
-        with self._lock:
-            registered = bulk_download_item_name in self._jobs
-        if not registered:
-            self._register(bulk_download_item_id, user_id, export_format)
+        # `start_job` registers before the thread runs; direct callers rely on this.
+        self.register(bulk_download_item_name, user_id)
+
+        self._signal_job_started(bulk_download_id, bulk_download_item_id, bulk_download_item_name, user_id)
 
         try:
-            self._signal_job_started(bulk_download_id, bulk_download_item_id, bulk_download_item_name, user_id)
-            self._delete_unfetched_archives()
             image_dtos: list[ImageDTO] = []
 
             if board_id:
@@ -165,8 +148,6 @@ class BulkDownloadService(BulkDownloadBase):
                 raise BulkDownloadParametersException()
 
             bulk_download_item_name: str = self._create_zip_file(image_dtos, bulk_download_item_id, export_format)
-            with self._lock:
-                self._jobs.pop(bulk_download_item_name, None)
             self._signal_job_completed(bulk_download_id, bulk_download_item_id, bulk_download_item_name, user_id)
         except (
             ImageRecordNotFoundException,
@@ -174,10 +155,10 @@ class BulkDownloadService(BulkDownloadBase):
             BulkDownloadException,
             BulkDownloadParametersException,
         ) as e:
-            self._record_failure(bulk_download_item_name, e)
+            self._forget(bulk_download_item_name)
             self._signal_job_failed(bulk_download_id, bulk_download_item_id, bulk_download_item_name, e, user_id)
         except Exception as e:
-            self._record_failure(bulk_download_item_name, e)
+            self._forget(bulk_download_item_name)
             self._signal_job_failed(bulk_download_id, bulk_download_item_id, bulk_download_item_name, e, user_id)
             self._invoker.services.logger.error("Problem bulk downloading images.")
             raise e
@@ -185,22 +166,6 @@ class BulkDownloadService(BulkDownloadBase):
             with self._lock:
                 if self._png16_job == bulk_download_item_name:
                     self._png16_job = None
-
-    def _record_failure(self, bulk_download_item_name: str, error: Exception) -> None:
-        with self._lock:
-            self._jobs[bulk_download_item_name] = str(error) or type(error).__name__
-
-    def _delete_unfetched_archives(self) -> None:
-        cutoff = time.time() - _UNFETCHED_ARCHIVE_MAX_AGE_SECONDS
-        for archive in self._bulk_downloads_folder.glob("*.zip"):
-            try:
-                with self._lock:
-                    if archive.name in self._jobs or archive.stat().st_mtime >= cutoff:
-                        continue
-                    self._download_owners.pop(archive.name, None)
-                archive.unlink()
-            except OSError:
-                continue
 
     def _image_handler(self, image_names: list[str]) -> list[ImageDTO]:
         return [self._invoker.services.images.get_dto(image_name) for image_name in image_names]
@@ -223,7 +188,9 @@ class BulkDownloadService(BulkDownloadBase):
         if board_id == "none":
             return "Uncategorized"
 
-        return self._clean_string_to_path_safe(self._invoker.services.board_records.get(board_id).board_name)
+        clean_name = self._clean_string_to_path_safe(self._invoker.services.board_records.get(board_id).board_name)
+        # Cut by UTF-8 bytes (the filesystem limit) without splitting a character; a cut can leave trailing spaces.
+        return clean_name.encode("utf-8")[:MAX_BOARD_NAME_BYTES].decode("utf-8", "ignore").rstrip()
 
     def _create_zip_file(
         self, image_dtos: list[ImageDTO], bulk_download_item_id: str, export_format: Optional[ImageExportFormat] = None
@@ -236,12 +203,13 @@ class BulkDownloadService(BulkDownloadBase):
         """
         zip_file_name = bulk_download_item_id + ".zip"
         zip_file_path = self._bulk_downloads_folder / (zip_file_name)
-        # The fetch endpoint serves `<id>.zip` as soon as it exists, so the archive is built beside it and moved
-        # into place once complete.
-        part_path = zip_file_path.with_name(zip_file_name + ".part")
 
+        # Clients poll for the final name, so it must only appear once the archive is complete. The ".partial" name
+        # fails get_path's ".zip" check, and the rename within the same folder is atomic. The temp name is short and
+        # independent of the item id, so it never adds to the archive name's length.
+        partial_path = self._bulk_downloads_folder / f"{uuid_string()}.zip.partial"
         try:
-            with ZipFile(part_path, "w") as zip_file:
+            with ZipFile(partial_path, "w") as zip_file:
                 for image_dto in image_dtos:
                     if self._stop_event.is_set():
                         raise BulkDownloadException("The bulk download was stopped")
@@ -250,9 +218,9 @@ class BulkDownloadService(BulkDownloadBase):
                         continue
                     image_disk_path = self._invoker.services.images.get_path(image_dto.image_name)
                     zip_file.write(image_disk_path, arcname=image_zip_path)
-            os.replace(part_path, zip_file_path)
+            os.replace(partial_path, zip_file_path)
         except BaseException:
-            part_path.unlink(missing_ok=True)
+            partial_path.unlink(missing_ok=True)
             raise
 
         return str(zip_file_name)
@@ -344,13 +312,51 @@ class BulkDownloadService(BulkDownloadBase):
         except OSError as e:
             self._invoker.services.logger.warning(f"Could not remove the bulk download directory: {e}")
 
+    def register(self, bulk_download_item_name: str, user_id: str) -> None:
+        with self._lock:
+            self._downloads.setdefault(bulk_download_item_name, _DownloadRecord(owner=user_id))
+
     def get_owner(self, bulk_download_item_name: str) -> Optional[str]:
-        return self._download_owners.get(bulk_download_item_name)
+        with self._lock:
+            record = self._downloads.get(bulk_download_item_name)
+            return record.owner if record else None
+
+    def take_ready(self, bulk_download_item_name: str) -> Optional[str]:
+        with self._lock:
+            record = self._downloads.get(bulk_download_item_name)
+            if record is None:
+                return None
+            record.last_seen = monotonic()
+            try:
+                path = self.get_path(bulk_download_item_name)
+            except BulkDownloadTargetException:
+                return None
+            # Served from here on: one taker only, and a transfer outlasting the lease cannot be claimed.
+            del self._downloads[bulk_download_item_name]
+            return path
+
+    def claim_orphaned(self, user_id: str) -> list[str]:
+        with self._lock:
+            now = monotonic()
+            claimed = [
+                name
+                for name, record in self._downloads.items()
+                if record.owner == user_id
+                and record.last_seen is not None
+                and now - record.last_seen > ORPHAN_AFTER_SECONDS
+            ]
+            for name in claimed:
+                self._downloads[name].last_seen = now
+            return claimed
+
+    def _forget(self, bulk_download_item_name: str) -> None:
+        with self._lock:
+            self._downloads.pop(bulk_download_item_name, None)
 
     def delete(self, bulk_download_item_name: str) -> None:
         path = self.get_path(bulk_download_item_name)
+        self._forget(bulk_download_item_name)
         Path(path).unlink()
-        self._download_owners.pop(bulk_download_item_name, None)
 
     def get_path(self, bulk_download_item_name: str) -> str:
         path = str(self._bulk_downloads_folder / bulk_download_item_name)

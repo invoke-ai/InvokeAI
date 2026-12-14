@@ -7,8 +7,8 @@ import {
   invalidateGallery,
   invalidateGalleryBoardDestinations,
 } from '@features/gallery/queries';
-import { seedArchitectureCapabilities } from '@features/generation/core/architectureCapabilities.testing';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { QueryObserver } from '@tanstack/react-query';
@@ -93,7 +93,7 @@ const buildGenerateProject = () => {
 /** Submits a plain Generate run bound for the gallery; `dispatched` records the moment the reducer took it. */
 const submitGenerate = () => {
   const project = buildGenerateProject();
-  const route = resolveInvocationRoute(project, 'global', {
+  const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', {
     destination: 'gallery',
     destinationLocked: false,
     sourceId: 'generate',
@@ -106,7 +106,7 @@ const submitGenerate = () => {
 
   const submission = submitResolvedInvocation({
     commands,
-    formatControlLayerError: ({ code, layerName }) => `${layerName}: ${code}`,
+    formatCanvasInvocationFailure: () => ({ message: 'canvas failure', title: 'canvas failure' }),
     formatUpscaleMetadataFailure: (name) => name,
     scopedDefaults: {},
     models: undefined,
@@ -118,11 +118,6 @@ const submitGenerate = () => {
 
   return { dispatched, submission };
 };
-
-const settle = () =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, 0);
-  });
 
 let server: ReturnType<typeof createBoardsServer>;
 
@@ -162,7 +157,7 @@ describe('board-listing reads before a submission', () => {
 
     // The stale listing's one background read lands for the next run; the fresh listing is left alone.
     server.release();
-    await settle();
+    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(server.listingReads()).toHaveLength(ageMs > 0 ? 1 : 0);
   });
 
@@ -170,10 +165,8 @@ describe('board-listing reads before a submission', () => {
     server.hold();
 
     const { dispatched, submission } = submitGenerate();
-    await settle();
-
+    await vi.waitFor(() => expect(server.listingReads()).toHaveLength(1));
     expect(dispatched).not.toHaveBeenCalled();
-    expect(server.listingReads()).toHaveLength(1);
 
     server.release();
     await submission;
@@ -207,18 +200,21 @@ describe('invalidating the gallery', () => {
 
     // No Generate, Video or paste surface observes a listing: nothing is read back.
     await invalidateGallery(queryClient);
-    await settle();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(server.requests).toEqual([]);
 
-    // The panel observes its own listing of live boards, invalidated above so it is read back on mount; after that,
-    // an invalidation reads back that one listing, not the one with archived boards.
+    // The panel observes its own listing of live boards, invalidated above so it is read back on mount; after that, an
+    // invalidation reads back that one listing, not the one with archived boards.
     const stopObserving = new QueryObserver(queryClient, galleryBoardsOptions()).subscribe(() => undefined);
-    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
-    server.requests.length = 0;
-    await invalidateGallery(queryClient);
-    await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
-    stopObserving();
-
-    expect(server.listingReads()).toEqual([expect.stringContaining('include_archived=false')]);
+    try {
+      await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      server.requests.length = 0;
+      await invalidateGallery(queryClient);
+      expect(server.listingReads()).toEqual([expect.stringContaining('include_archived=false')]);
+    } finally {
+      stopObserving();
+    }
   });
 });

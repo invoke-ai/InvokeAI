@@ -62,7 +62,7 @@ def _use(precise_world, vae: _VAE) -> None:
     info.compute_device = torch.device("cpu")
 
     @contextmanager
-    def model_on_device(working_mem_bytes=None):
+    def model_on_device(working_mem_bytes=None, working_memory=None):
         yield (None, vae)
 
     info.model_on_device = model_on_device

@@ -14,6 +14,7 @@ import { CpuOnlySetting } from './CpuOnlySetting';
 const api = vi.hoisted(() => ({
   getModelsDir: vi.fn(),
   listMissingModels: vi.fn(),
+  listModelKeysByDateAdded: vi.fn(),
   listModels: vi.fn(),
   updateModel: vi.fn(),
 }));
@@ -36,6 +37,8 @@ const vae = {
   source_type: 'path',
   type: 'vae',
 } as ModelConfig;
+
+const taesdxl = { cpu_only: null, key: 'taesdxl', name: 'TAESDXL', type: 'tiny_autoencoder' } as const;
 
 const deferred = <T,>() => {
   let reject!: (reason?: unknown) => void;
@@ -158,6 +161,22 @@ describe('CpuOnlySetting', () => {
     const help = document.getElementById(input.getAttribute('aria-describedby') ?? '');
 
     expect(help?.textContent).toBe('models.runVaeOnCpuHelp');
+  });
+
+  it('labels the switch of a tiny autoencoder for previews', async () => {
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <CpuOnlySetting model={taesdxl} onError={onError} onSaved={onSaved} />
+        </ChakraProvider>
+      );
+    });
+
+    const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(input.labels?.[0]?.textContent).toBe('models.runTaeOnCpu');
+    expect(document.getElementById(input.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      'models.runTaeOnCpuHelp'
+    );
   });
 
   it('does not commit a late response from account A into account B', async () => {

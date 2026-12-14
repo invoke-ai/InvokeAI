@@ -1,9 +1,13 @@
 import type { GalleryImage, GalleryImageMetadata, GalleryItem, GalleryItemKey } from '@features/gallery';
 
 import { Box, DataList, HStack, Icon, Stack, Text } from '@chakra-ui/react';
-import { galleryImages, galleryVideos } from '@features/gallery';
+import { galleryVideos } from '@features/gallery';
 import { toGalleryItemKey } from '@features/gallery/contracts';
-import { galleryImageMetadataOptions, galleryVideoMetadataOptions } from '@features/gallery/queries';
+import {
+  galleryImageMetadataOptions,
+  galleryImageWorkflowOptions,
+  galleryVideoMetadataOptions,
+} from '@features/gallery/queries';
 import { canCopyText, copyText } from '@platform/browser/clipboard';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { IconButton, Scrollable, Tooltip } from '@platform/ui';
@@ -26,10 +30,7 @@ import { useTranslation } from 'react-i18next';
 
 import { parsePreviewMetadata, type PreviewMetadataEntry } from './previewMetadata';
 
-/**
- * Show parsed details with copy (and per-field recall for images) beside the raw payloads. Key query children by
- * account and qualified identity so closure/identity changes abort supported transports.
- */
+/** Children are keyed by account and identity so closure or identity changes abort supported transports. */
 
 const GROUP_HOVER_VISIBLE = { opacity: 1 };
 const METADATA_NAMESPACES = ['metadata', 'translation'] as const;
@@ -43,16 +44,14 @@ const keepTabKeys = (event: KeyboardEvent<HTMLElement>) => {
   }
 };
 
-/**
- * Offer field recall only where a dedicated verb exists; model/steps/scheduler retain copy and use All/Remix for
- * recall.
- */
+/** Field recall only where a dedicated verb exists; others copy and use All/Remix. */
 const ENTRY_RECALL_KINDS: Partial<
   Record<string, { capability: keyof ImageRecallCapabilities; kind: ImageRecallKind }>
 > = {
   clipSkip: { capability: 'clipSkip', kind: 'clipSkip' },
-  negativePrompt: { capability: 'prompts', kind: 'prompts' },
-  positivePrompt: { capability: 'prompts', kind: 'prompts' },
+  // The shared capability gates the Generate target; parsed rows prove the individual prompt exists.
+  negativePrompt: { capability: 'prompts', kind: 'negativePrompt' },
+  positivePrompt: { capability: 'prompts', kind: 'positivePrompt' },
   seed: { capability: 'seed', kind: 'seed' },
   size: { capability: 'dimensions', kind: 'dimensions' },
 };
@@ -99,7 +98,7 @@ const PreviewDetailsQuery = ({
   item.kind === 'video' ? (
     <VideoDetailsQuery accountEpoch={accountEpoch} itemKey={itemKey} videoName={item.name} />
   ) : image ? (
-    <ImageDetailsQuery accountEpoch={accountEpoch} actions={actions} image={image} itemKey={itemKey} />
+    <ImageDetailsQuery actions={actions} image={image} />
   ) : (
     <DetailsTabs graph={null} metadata={null} workflow={null}>
       <ImageDetails
@@ -112,10 +111,7 @@ const PreviewDetailsQuery = ({
     </DetailsTabs>
   );
 
-/**
- * Metadata comes from the gallery's shared entry, which the video's menu and recall commands also read; the embedded
- * workflow and graph are Details' own read. Either failing leaves the other's tabs on offer.
- */
+/** Metadata from the gallery's shared entry; workflow and graph are Details' own read, failing separately. */
 const VideoDetailsQuery = ({
   accountEpoch,
   itemKey,
@@ -169,27 +165,10 @@ const VideoDetails = ({ entries }: { entries: readonly PreviewMetadataEntry[] })
   </Scrollable>
 );
 
-/**
- * Metadata comes from the gallery's shared entry, which the image's menus and recall commands also read; the embedded
- * workflow and graph are Details' own read. Either failing leaves the other's tabs on offer.
- */
-const ImageDetailsQuery = ({
-  accountEpoch,
-  actions,
-  image,
-  itemKey,
-}: {
-  accountEpoch: number;
-  actions: ImageActions;
-  image: GalleryImage;
-  itemKey: GalleryItemKey;
-}) => {
+/** Metadata and workflow from the gallery's shared entries (recall reads the workflow too), failing separately. */
+const ImageDetailsQuery = ({ actions, image }: { actions: ImageActions; image: GalleryImage }) => {
   const metadataQuery = useQuery(galleryImageMetadataOptions(captureAccountScope(), image.imageName));
-  const workflowQuery = useQuery({
-    queryFn: ({ signal }) => galleryImages.workflow(image.imageName, signal),
-    queryKey: ['preview', 'details', accountEpoch, itemKey, 'workflow'],
-    retry: false,
-  });
+  const workflowQuery = useQuery(galleryImageWorkflowOptions(captureAccountScope(), image.imageName));
   // Show complete raw metadata alongside parsed fields because workflows may add arbitrary entries.
   const metadata = metadataQuery.data ?? null;
   const capabilities = metadataQuery.isPending

@@ -24,7 +24,7 @@ class StringPosNegOutput(BaseInvocationOutput):
     version="1.0.1",
 )
 class StringSplitNegInvocation(BaseInvocation):
-    """Splits string into two strings, inside [] goes into negative string everthing else goes into positive string. Each [ and ] character is replaced with a space"""
+    """Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each [ and ] character is replaced with a space"""
 
     string: str = InputField(default="", description="String to split", ui_component=UIComponent.Textarea)
 
@@ -65,11 +65,11 @@ class String2Output(BaseInvocationOutput):
 
 @invocation("string_split", title="String Split", tags=["string", "split"], category="strings", version="1.0.1")
 class StringSplitInvocation(BaseInvocation):
-    """Splits string into two strings, based on the first occurance of the delimiter. The delimiter will be removed from the string"""
+    """Splits string into two strings, based on the first occurrence of the delimiter. The delimiter will be removed from the string"""
 
     string: str = InputField(default="", description="String to split", ui_component=UIComponent.Textarea)
     delimiter: str = InputField(
-        default="", description="Delimiter to spilt with. blank will split on the first whitespace"
+        default="", description="Delimiter to split with. blank will split on the first whitespace"
     )
 
     def invoke(self, context: InvocationContext) -> String2Output:
@@ -125,8 +125,10 @@ class StringReplaceInvocation(BaseInvocation):
         pattern = self.search_string or ""
         new_string = self.string or ""
         if len(pattern) > 0:
-            if not self.use_regex:
-                # None regex so make case insensitve
-                pattern = "(?i)" + re.escape(pattern)
-            new_string = re.sub(pattern, (self.replace_string or ""), new_string)
+            replacement = self.replace_string or ""
+            if self.use_regex:
+                new_string = re.sub(pattern, replacement, new_string)
+            else:
+                # Plain text: case-insensitive match, and a callable so backslashes in the replacement stay literal.
+                new_string = re.sub("(?i)" + re.escape(pattern), lambda _match: replacement, new_string)
         return StringOutput(value=new_string)

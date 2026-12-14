@@ -3,7 +3,7 @@ import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { Select } from './Select';
 
@@ -50,45 +50,29 @@ describe('form control interaction styles', () => {
     const accentBorderColor = getComputedStyle(accentProbe).borderTopColor;
     accentProbe.remove();
 
-    await act(async () => {
-      await userEvent.tab();
-      await new Promise((resolve) => {
-        globalThis.setTimeout(resolve, 200);
-      });
-    });
+    await act(() => userEvent.tab());
+    expect(document.activeElement).toBe(input);
     await transitionsSettled(input);
     expect(getComputedStyle(input).outlineStyle).toBe('none');
     expect(getComputedStyle(input).borderTopColor).toBe(accentBorderColor);
-    await act(async () => {
-      await userEvent.tab();
-      await new Promise((resolve) => {
-        globalThis.setTimeout(resolve, 200);
-      });
-    });
+
+    await act(() => userEvent.tab());
     expect(document.activeElement).toBe(trigger);
     await transitionsSettled(trigger);
     expect(getComputedStyle(trigger).outlineStyle).toBe('none');
     expect(getComputedStyle(trigger).borderTopColor).toBe(accentBorderColor);
 
-    await act(async () => {
-      await userEvent.hover(trigger);
-      trigger.click();
-      await new Promise((resolve) => {
-        globalThis.setTimeout(resolve, 200);
-      });
-    });
+    await act(() => userEvent.hover(trigger));
+    await act(() => trigger.click());
+    await expect.element(page.getByRole('listbox')).toHaveFocus();
     expect(trigger.getAttribute('data-state')).toBe('open');
+    expect(trigger.matches(':hover')).toBe(true);
     await transitionsSettled(trigger);
-    const hoveredFocusBorderColor = getComputedStyle(trigger).borderTopColor;
-    expect(hoveredFocusBorderColor).toBe(accentBorderColor);
+    expect(getComputedStyle(trigger).borderTopColor).toBe(accentBorderColor);
 
-    await act(async () => {
-      await userEvent.unhover(trigger);
-      await new Promise((resolve) => {
-        globalThis.setTimeout(resolve, 200);
-      });
-    });
+    await act(() => userEvent.unhover(trigger));
+    expect(trigger.matches(':hover')).toBe(false);
     await transitionsSettled(trigger);
-    expect(hoveredFocusBorderColor).toBe(getComputedStyle(trigger).borderTopColor);
+    expect(getComputedStyle(trigger).borderTopColor).toBe(accentBorderColor);
   });
 });

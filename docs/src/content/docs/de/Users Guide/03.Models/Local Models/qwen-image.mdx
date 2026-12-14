@@ -1,0 +1,244 @@
+---
+title: Qwen Image
+description: Erzeugen und bearbeiten Sie Bilder mit dem Text-zu-Bild-Modell Qwen Image 2512 und dem Bearbeitungsmodell Qwen Image Edit 2511 mit Referenzbildern, einschließlich GGUF- und fp8-Installationen, der Lightning-LoRAs und der ControlNet Unions von Fun und InstantX.
+lastUpdated: 2026-11-10
+sidebar:
+  order: 9
+---
+
+Qwen Image ist eine Bildmodell-Familie auf Basis eines Diffusion-Transformers vom Qwen-Team, die Prompts mit dem
+Vision-Language-Modell **Qwen2.5-VL 7B** kodiert und mit einem 16-Kanal-VAE dekodiert. InvokeAI unterstützt zwei
+Varianten:
+
+- **Qwen Image** (z. B. *Qwen Image 2512*): Text-zu-Bild-Generierung.
+- **Qwen Image Edit** (z. B. *Qwen Image Edit 2511*): textgesteuerte Bearbeitung auf Grundlage eines oder mehrerer
+  **Referenzbilder**. Da sein Text-Encoder ein Vision-Language-Modell ist, liest es die Referenzbilder
+  zusammen mit Ihrer Anweisung („ersetze den Hintergrund durch einen Strand“, „zieh der Person in Bild 2
+  diese Jacke an“).
+
+Die Variante wird bei der Installation automatisch erkannt. Beide Varianten können auf dem Canvas auch Text-zu-Bild,
+Bild-zu-Bild, Inpainting und Outpainting ausführen; nur die Edit-Variante akzeptiert Referenzbilder,
+und nur die Text-zu-Bild-Variante nimmt ein [ControlNet](#controlnet) an.
+
+## Lizenz
+
+Qwen Image 2512, Qwen Image Edit 2511, die Lightning-LoRAs, der Qwen2.5-VL-Text-Encoder und beide Qwen Image
+ControlNet Unions stehen unter **Apache 2.0**, was die kommerzielle Nutzung erlaubt. Keiner der Downloads ist zugangsbeschränkt.
+
+Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell kommerziell nutzen.
+
+## Hardware
+
+Qwen Image ist ein großes Modell: Die vollständige Diffusers-Pipeline ist ein Download von ~40 GB. Um es auf einer
+Consumer-GPU auszuführen, verwenden Sie einen **GGUF**- oder **fp8**-Transformer zusammen mit dem eigenständigen VAE und dem fp8-Text-Encoder:
+
+| Transformer-Build                | Download |
+| -------------------------------- | -------- |
+| Q2_K                             | ~7,5 GB  |
+| Q4_K_M                           | ~13 GB   |
+| Q6_K                             | ~17 GB   |
+| Q8_0                             | ~22 GB   |
+| fp8 (Qwen Image 2512)            | ~20,4 GB |
+| fp8 mixed (Qwen Image Edit 2511) | ~20,5 GB |
+
+Der Qwen2.5-VL-Encoder wird zusätzlich zum Transformer geladen (~9,4 GB für den fp8-Build). Wenn Ihre GPU
+nicht beide aufnehmen kann, aktivieren Sie den [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/). Single-File-Transformer-Checkpoints mit fp8-Gewichten bleiben mit
+[FP8 Storage](/configuration/optimization/fp8-storage/) in fp8; diese Option wird bei ihrer Installation für sie eingeschaltet.
+
+Die `int8_tensorwise`-Builds von ComfyUI, rotiert (`int8_convrot`) oder nicht, lassen sich für den Transformer und für den Qwen2.5-VL-Encoder laden. Comfy-Org veröffentlicht `int8_convrot`-Transformer für Qwen Image Edit 2509 und 2511; die int8-Encoder für Qwen2.5-VL
+sind Uploads aus der Community. Die int8-Schichten bleiben im Speicher int8 (etwa die Hälfte der bf16-Größe) und werden während der Ausführung
+Schicht für Schicht dequantisiert, auf jedem Gerät. Das ist der Standard: Auf NVIDIA-GPUs kann [int8 Compute](/configuration/optimization/int8-compute/)
+sie stattdessen auf den int8-Tensor-Cores ausführen. Der Hauptvorteil ist der Speicher; eine Beschleunigung wird nicht versprochen. Eine Datei, deren int8-Schichten nur eine `{"convrot": true}`-Markierung ohne Format tragen, wird
+beim Transformer bei der Installation und beim Encoder beim Laden abgelehnt. Int4-Builds werden bei der Installation abgelehnt.
+
+## Installation
+
+Am einfachsten ist das **Qwen Image**-Bundle unter den Starter Models im Model Manager. Es installiert das
+eigenständige VAE und den fp8-Encoder, die Diffusers- sowie die Q4_K_M- / Q8_0-GGUF-Builds von *Qwen Image
+2512* und *Qwen Image Edit 2511*, die jeweiligen Lightning-LoRAs und die *Qwen Image ControlNet Union*.
+Die anderen GGUF-Builds (Q2_K, Q6_K) und die fp8-Single-Files, *Qwen Image 2512 (fp8)* und *Qwen Image Edit
+2511 (fp8 mixed)*, sind als einzelne Starter-Modelle verfügbar.
+
+Qwen Image benötigt drei Komponenten:
+
+| Komponente                | Diffusers-Installation  | GGUF- / Single-File-Installation       |
+| ------------------------- | ----------------------- | -------------------------------------- |
+| Transformer               | in der Pipeline enthalten | die `.gguf`- / `.safetensors`-Datei  |
+| VAE (Qwen Image VAE)      | enthalten               | separat installiert                    |
+| Text-Encoder (Qwen2.5-VL) | enthalten               | separat installiert                    |
+
+- **Diffusers** (`Qwen/Qwen-Image-2512`, `Qwen/Qwen-Image-Edit-2511`): eine einzige Installation von ~40 GB, die
+  alles enthält.
+- **GGUF** (aus `unsloth/Qwen-Image-2512-GGUF` und `unsloth/Qwen-Image-Edit-2511-GGUF`): Die Datei
+  enthält nur den Transformer. Die GGUF-Starter-Modelle installieren das **Qwen Image VAE** (~250 MB) und
+  den **Qwen2.5-VL Encoder (fp8 scaled)** (~9,4 GB) als Abhängigkeiten, sodass Sie die vollständige Pipeline nie benötigen.
+- **Single-File-`.safetensors`**-Checkpoints (bf16/fp16 sowie ComfyUI-artige Builds in einfachem fp8, fp8-scaled oder nvfp4)
+  lassen sich über Pfad oder URL installieren; wie GGUF benötigen sie ein eigenständiges VAE und einen Encoder. Die beiden fp8-Starter-Modelle (aus `Comfy-Org/Qwen-Image` und `Comfy-Org/Qwen-Image-Edit`) installieren dasselbe VAE und denselben
+  Encoder als Abhängigkeiten. FP8 Storage wird bei der Installation für sie eingeschaltet, sodass jedes nach dem Laden etwa 20,5 GB belegt,
+  was den Großteil einer 24-GB-Karte füllt; zusammen mit dem VRAM, den die Berechnungen bei der Generierung benötigen, hält das partielle Laden
+  möglicherweise einen Teil davon im RAM. Die 2512-Datei ist einfaches fp8 ohne Skalierungen: Zum Laden werden kurzzeitig etwa 41 GB
+  freier System-RAM benötigt, weil sie auf bf16 erweitert wird, bevor FP8 Storage sie zurückwandelt.
+
+Vier Builds des Qwen2.5-VL-Encoders sind als Starter-Modelle verfügbar: **fp8 scaled** (~9,4 GB, der vom
+Bundle installierte), **NVFP4** (~5,7 GB Download, etwa 6,1 GB nach dem Laden), **GGUF Q4_K_M** (~4,7 GB, nur
+Text) und **Diffusers** (~16 GB, volle Präzision). Die Single-File- und GGUF-Encoder bringen ihren
+Tokenizer und ihre Konfiguration in InvokeAI mit. Der fp8-scaled-Encoder bleibt auf einer GPU, die ihn aufnehmen kann, im Speicher fp8, mit etwa
+8,3 GB statt der etwa 15,5 GB, die er auf bf16 erweitert belegt; auf einer CPU wird er erweitert.
+
+Die **GGUF**-Encoder sind llama.cpp-Builds von Qwen2.5-VL-7B-Instruct (z. B. aus
+`unsloth/Qwen2.5-VL-7B-Instruct-GGUF`) und enthalten nur das Sprachmodell. Sie kodieren Text-Prompts, können aber
+keine Referenzbilder lesen: Ist einer ausgewählt, blockieren die Referenzbilder eines Edit-Modells **Invoke** mit einer entsprechenden
+Meldung, und der Workflow-Node schlägt fehl, bevor er etwas lädt. Die separate `mmproj`-Vision-Datei in diesen
+Repositorys wird bei der Installation abgelehnt, ebenso ein Qwen2-VL-GGUF: Die vorherige Generation teilt sich den llama.cpp-Architekturnamen und würde Qwen Image mit dem falschen Modell konditionieren. Auf der CPU gegen den bf16-Encoder gemessen, stimmen die Prompt-Embeddings des Q8_0-Builds mit einer mittleren Kosinus-Ähnlichkeit von 0,9999 überein und die von
+Q4_K_M mit 0,996. Die Option **Quantization** des Prompt-Nodes hat bei einem GGUF-Encoder keine Wirkung.
+
+Wenn ein GGUF- oder Single-File-Qwen-Image-Modell ausgewählt ist, wählen Sie **Qwen VL Encoder** und **VAE** im
+Abschnitt **Components** neben dem Modell aus. Alternativ setzen Sie **Component source** auf ein installiertes
+Diffusers-Qwen-Image-Modell, und InvokeAI übernimmt das fehlende VAE und den fehlenden Encoder daraus. Ein Diffusers-Hauptmodell
+benötigt keines von beiden.
+
+:::note[Edit oder Generate?]
+Bei Single-File- und GGUF-Installationen wird die Edit-Variante an einem Marker-Tensor in der Datei erkannt oder,
+bei Konvertern, die den Marker nicht schreiben, am Wort „edit“ im Dateinamen. Behalten Sie die veröffentlichten
+Dateinamen bei, wenn Sie einen konvertierten Edit-Checkpoint installieren.
+:::
+
+## Generierungseinstellungen
+
+Bei Auswahl eines Qwen-Image-Modells werden diese Standardwerte übernommen:
+
+- **Steps:** 40
+- **CFG Scale:** 4
+- **Größe:** 1024×1024; Breite und Höhe rasten auf Vielfache von 16 ein.
+
+Es gibt keine Scheduler-Auswahl: Qwen Image verwendet immer seinen eigenen Flow-Matching-Zeitplan, daher ist das
+Steuerelement **Scheduler** ausgeblendet.
+
+:::note[Bildgröße und der Rauschzeitplan]
+Qwen Image legt umso mehr seiner Schritte auf hohes Rauschen, je größer das Bild ist, bis zu einer Fläche von etwa 1448×1448
+(2,1 Megapixel). Größere Bilder behalten diesen Zeitplan. Ohne diese Grenze würde ein Bild-zu-Bild-Durchgang mit Stärke
+0.5 bei einem 2048×2048-Bild mit 77 % Rauschen beginnen und bei einem 4096×4096-Bild mit 95 %, also fast reinem Rauschen;
+er würde das Bild ersetzen, statt es zu verfeinern. Um mit einem anderen Zeitplan zu samplen, setzen Sie **Shift** am
+Node **Denoise - Qwen Image** im Workflow-Editor (Generate und Canvas senden diesen Wert nicht). An diesem Node
+ist Shift der exponentielle Shift e^mu, nicht mu wie bei Krea-2: Etwa 3.72 reproduziert den unbegrenzten Zeitplan bei
+2048×2048, und größere Bilder benötigen größere Werte, etwa 44 bei 4096×4096.
+:::
+
+Der **negative Prompt** wird nur verwendet, wenn CFG Scale über 1 liegt; bei CFG 1 wird er ignoriert.
+
+## Lightning-LoRAs (4 und 8 Schritte)
+
+Die Starter-LoRAs *Qwen Image Lightning* und *Qwen Image Edit Lightning* sind Destillations-LoRAs, die die
+Generierung auf **4** oder **8** Schritte verkürzen. Verwenden Sie diejenige, die zu Ihrer Modellvariante passt, und setzen Sie:
+
+- **Steps:** 4 oder 8, passend zur LoRA
+- **CFG Scale:** 1
+
+Die LoRAs sind für einen festen Schedule-Shift von `3` trainiert. Schalten Sie bei ihrer Verwendung die Überschreibung **Shift** im Render-Abschnitt
+des Generate-Panels ein (sie beginnt bei `3`), und lassen Sie sie für den Standardzeitplan des Basismodells aus.
+Im Workflow-Editor entspricht dem der Eingang **Shift** von **Denoise - Qwen Image**.
+
+## Bildbearbeitung mit Referenzbildern
+
+Wenn ein **Qwen Image Edit**-Modell ausgewählt ist, fügen Sie bis zu **fünf** Referenzbilder hinzu
+und beschreiben dann im Prompt die gewünschte Änderung. Die Text-zu-Bild-Variante akzeptiert keine Referenzbilder.
+
+- Alle Referenzbilder werden zusammen mit Ihrem Prompt an den Qwen2.5-VL-Encoder übergeben, sodass Sie sich in der Anweisung
+  auf sie beziehen können. Dafür ist der fp8-scaled-, NVFP4- oder Diffusers-Encoder nötig: Ein GGUF-Encoder hat keinen
+  Vision-Tower.
+- Das **erste** Referenzbild wird außerdem vom VAE kodiert und dem Transformer als
+  Referenz auf Pixelebene bereitgestellt.
+
+Im Workflow-Editor gehen Referenzbilder in den Eingang **Reference Images** von **Prompt - Qwen
+Image**; verbinden Sie einen Node **Image to Latents - Qwen Image** mit dem Eingang **Reference Latents** von
+**Denoise - Qwen Image**, um die Referenz auf Pixelebene hinzuzufügen.
+
+## LoRA
+
+Qwen-Image-LoRAs (Formate diffusers PEFT, Kohya, LoKR und LoHA) werden unterstützt und auf den Transformer angewendet sowie,
+wenn die Datei Text-Encoder-Schichten enthält, auch auf den Qwen2.5-VL-Encoder. Das gilt für jeden Encoder-Build,
+einschließlich der Einstellung **Encoder quantization**. DoRA-Schichten auf dem Encoder funktionieren mit bf16-, fp8-, int8-convrot- und nvfp4-Encodern, schlagen aber
+mit der bitsandbytes-Einstellung int8 oder nf4 für **Encoder quantization** fehl; setzen Sie sie auf **None**, um sie zu verwenden. Eine LoRA, die nur Text-Encoder-Schichten enthält, wird bei der Installation nicht erkannt.
+
+Verwenden Sie im Workflow-Editor **Apply LoRA - Qwen Image** oder **Apply LoRA Collection - Qwen Image**. Leiten Sie
+neben dem Transformer auch den Encoder durch den LoRA-Node: Verbinden Sie den Ausgang **Qwen VL Encoder** des Nodes mit
+den Prompt-Nodes, sonst bleiben die Text-Encoder-Schichten der LoRA ungenutzt. Der LoRA-Node protokolliert eine Warnung, wenn er das erkennt.
+
+DoRA-LoRAs werden mit ihren Magnituden im Layout `lora_A`/`lora_B` angewendet (LyCORIS `dora_scale`, PEFT
+`lora_magnitude_vector`, ai-toolkit `.magnitude`) sowie im kohya-Layout. DoRA läuft auf den GGUF-, fp8-, int8- und nvfp4-Transformern, aber nicht auf bitsandbytes-NF4- oder LLM.int8-Gewichten.
+
+Einfache LoRAs sowie LoKR- und LoHA-Dateien im Layout von ComfyUI, deren Schlüssel mit `diffusion_model.` beginnen, und rohe
+PEFT-Adapter (`base_model.model.`) lassen sich ebenfalls laden, sofern sie die Modulations- oder MLP-Schichten der Blöcke trainieren
+(`img_mod`, `txt_mod`, `img_mlp`, `txt_mlp`), wie es Dateien in diesen Layouts meist tun. Andere Modellfamilien verwenden
+dieselben Schlüsselpräfixe, daher wird eine Datei in diesen Layouts, die nur Attention-Schichten trainiert, nicht erkannt und als
+unbekanntes Modell installiert. LyCORIS- und ai-toolkit-Dateien, deren Schlüssel mit
+`lycoris_transformer_blocks_` oder `lora_transformer_transformer_blocks_` beginnen, werden nur erkannt, wenn sie diese
+Module trainieren. Ohne sie wird eine `lycoris_`-Datei als unbekanntes Modell installiert und eine `lora_transformer_transformer_blocks_`-
+Datei als FLUX-LoRA, die Schreibweise, die OneTrainer für FLUX verwendet. Ein gelernter `scalar` in einer LoRA-, LoKR- oder LoHA-Schicht wird angewendet. Im einfachen Punkt-Layout (`transformer_blocks.` oder `transformer.transformer_blocks.`) und
+im Kohya-Layout (`lora_unet_transformer_blocks_`) werden unter dieser Bedingung auch LoHA-Dateien und LoKR-Dateien mit faktorisierten Matrizen
+(`lokr_w1_a`, `lokr_w2_a`) erkannt, während LoRAs und LoKR-Dateien mit ganzen Matrizen
+(`lokr_w1`, `lokr_w2`) wie bisher erkannt werden. Eine LoHA oder LoKR, die zusätzlich DoRA-Magnituden
+(`dora_scale`) enthält, wird ohne diese angewendet, als einfache LoHA oder LoKR, und kann daher anders aussehen als die Beispielbilder des Trainers.
+Die Stärke eines rohen PEFT-Adapters wird in
+seiner `adapter_config.json` festgelegt, die nicht gelesen wird. Ein Adapter, der mit einem von `r` abweichenden `lora_alpha` oder
+mit rsLoRA trainiert wurde, wird daher mit einer anderen Stärke angewendet.
+
+## ControlNet
+
+Zwei ControlNets sind Starter-Modelle, jeweils ein einzelnes Modell für mehrere Bedingungen (je ~3,5 GB, Apache 2.0):
+
+| Starter-Modell | Aufbau | Bedingungen | Empfohlene Gewichtung |
+| ------------- | ------ | ---------- | ------------------ |
+| **Qwen Image ControlNet Union** | *Fun-ControlNet-Union* von alibaba-pai für Qwen Image 2512 | Kontrollbilder für **Canny**, **HED**, **Depth**, **Pose**, **MLSD**, **Scribble** und **Gray**, dazu **Inpainting** | `0.70` bis `0.95` |
+| **Qwen Image InstantX ControlNet Union** | *ControlNet-Union* von InstantX, trainiert auf dem ursprünglichen Qwen Image | Kontrollbilder für **Canny**, **Soft Edge** (HED), **Depth** und **Pose**; nur Steuerung | etwa `1.5` bis `2.0` bei Qwen Image 2512 (`0.80` bis `1.00` beim ursprünglichen Qwen Image) |
+
+Die beiden funktionieren unterschiedlich. Die Fun-Union ist ein Steuerungszweig innerhalb des Transformers, der das Kontrollbild liest
+und beim Inpainting den Bereich, der neu generiert wird. Die InstantX-Union ist eine Kopie des Transformers mit fünf Blöcken, die
+einmal pro Schritt neben ihm läuft und ihre Ausgabe zu den Blöcken des Transformers addiert; sie nimmt das Kontrollbild und
+sonst nichts; InstantX empfiehlt dafür 30 Schritte bei CFG 4. InstantX hat sie auf dem ursprünglichen Qwen Image trainiert, und bei
+Qwen Image 2512 steuert sie mit den `0.80` bis `1.00` ihrer Modellkarte nur schwach: Ein Pose-Skelett bewegt die Figur bei `1.0` kaum
+und wird bei `1.5` bis `2.0` befolgt. Die Fun-Union ist direkt für Qwen Image 2512 trainiert. InvokeAI unterscheidet die beiden
+bei der Installation anhand der Datei; eine Kopie der InstantX-Union, die eine frühere Version als Qwen-Image-Hauptmodell installiert hat, wird mit
+**Re-identify** im Model Manager korrigiert. Das separate *Inpainting*-ControlNet von InstantX wird noch nicht unterstützt und
+bei der Installation abgelehnt.
+
+Beide sind für den Text-zu-Bild-Transformer trainiert: Ist ein Qwen-Image-Edit-Modell ausgewählt, melden die Einstellungen eines Control-Layers
+und die Schaltfläche **Invoke**, dass das ControlNet nicht kompatibel ist, und es wird nichts generiert, bis der
+Layer deaktiviert oder das Modell gewechselt wird.
+
+Fügen Sie auf dem Canvas einen **Control Layer** hinzu, während ein Qwen-Image-Modell ausgewählt ist. Sein Adaptertyp ist **Qwen Image
+ControlNet**, sein Modell eine der beiden Unions, und seine Pixel sind das Kontrollbild; der **Filter** des Layers wandelt ein Rasterbild
+in eine der Bedingungen um (Canny, HED, Depth Anything, DW Openpose, MLSD, Scribble oder Grayscale). Die
+**Weight** des Layers ist die Steuerungsskala des Modells: Sie reicht von `0` bis `2` und beginnt bei `0.85`. Pro Generierung kann **nur ein** Qwen-Image-Control-Layer verwendet werden.
+
+Wenn der Canvas mit einem vorhandenen Fun-Union-Layer Inpainting oder Outpainting ausführt, erhält das ControlNet außerdem das neu zu generierende
+Bild und die Maske des Bereichs als Inpainting-Bedingung. Ein InstantX-Union-Layer steuert den
+neu generierten Bereich nur mit seinem Kontrollbild. Ohne Control-Layer funktionieren Inpainting und Outpainting wie bisher.
+
+Im Workflow-Editor entspricht dem der Node **Qwen Image ControlNet**, der den Eingang **Control** von
+**Denoise - Qwen Image** speist. Geben Sie ihm ein Kontrollbild über **Image**, ein **Inpaint Image** zusammen mit seiner **Inpaint Mask**
+(Weiß wird neu generiert) oder beides; bei der InstantX-Union nur ein Kontrollbild über **Image**, und der Denoise-Node lehnt Inpaint-Eingaben ab. **Denoise - Qwen Image** benötigt dann außerdem einen verbundenen **VAE**-Eingang, mit dem er diese
+Bilder kodiert.
+
+## PiD-Dekodierung mit Super-Resolution
+
+Qwen Image funktioniert mit [PiD Decode](/users-guide/image-generation/advanced-topics/pid-decode/), das die VAE-Dekodierung durch eine 4×-Super-Resolution-Pixel-Diffusion ersetzt. Die Decoder *PiD Decoder Qwen-Image (2K to 4K)* und *PiD 1.5
+Decoder Qwen-Image (2K to 4K)* (einschließlich eines int8-Builds des letzteren) sind Starter-Modelle.
+
+## Workflow-Nodes
+
+| Node                                        | Zweck                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| **Main Model - Qwen Image**                 | Lädt Transformer, VAE und Qwen-VL-Encoder (oder eine Komponentenquelle) |
+| **Prompt - Qwen Image**                     | Kodiert den Prompt und eventuelle Referenzbilder                    |
+| **Denoise - Qwen Image**                    | Führt das Sampling aus; akzeptiert Referenz-Latents, img2img-Latents, Masken und ein ControlNet |
+| **Qwen Image ControlNet**                   | Konfiguriert eine der beiden ControlNet Unions: Kontrollbild und/oder Inpaint-Bild mit Maske (nur Fun), Skala, Schrittbereich |
+| **Image to Latents - Qwen Image**           | VAE-Kodierung                                                       |
+| **Latents to Image - Qwen Image**           | VAE-Dekodierung                                                     |
+| **Latents to Image - Qwen-Image + PiD (4x SR)** | PiD-Dekodierung mit Super-Resolution                            |
+
+Der Node **Prompt - Qwen Image** hat außerdem eine Option **Quantization** (`none`, `int8`, `nf4`), die
+den Qwen2.5-VL-Encoder beim Laden quantisiert, um seinen VRAM-Bedarf zu senken. Das Generate-Panel bietet dieselbe Auswahl
+als **Encoder quantization** unter **Advanced**, angewendet auf beide Prompt-Encoder. Die Ersparnis hat ihren Preis: Ein
+quantisierter Encoder kann nicht im Modell-Cache bleiben und wird daher für jeden Prompt, den er kodiert, von der Festplatte geladen, bei CFG über 1
+zweimal pro Generierung. Belassen Sie die Option bei `none`, wenn der bf16-Encoder hineinpasst.

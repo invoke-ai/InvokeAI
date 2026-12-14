@@ -420,7 +420,7 @@ def test_paste_into_bounding_box_matches_pillow_and_checks_the_box_size(precise_
         )
 
 
-def test_apply_tensor_mask_replaces_visible_alpha_and_keeps_hidden_pixels(precise_world) -> None:
+def test_apply_tensor_mask_multiplies_the_alpha_of_a_precise_image(precise_world) -> None:
     pixels = np.random.default_rng(19).uniform(-0.2, 1.4, size=(2, 3, 4)).astype(np.float32)
     pixels[:, :, 3] = [[1.0, 0.0, 0.5], [0.001, 1.0, 0.0]]
     name = precise_world.store_precise(pixels, RGBA)
@@ -444,10 +444,9 @@ def test_apply_tensor_mask_replaces_visible_alpha_and_keeps_hidden_pixels(precis
     )
 
     np.testing.assert_array_equal(out[:, :, :3], pixels[:, :, :3])
-    # Only pixels the gallery image shows (display alpha above 0) take the mask. Alpha 0 and the sub-visible 0.001
-    # (which displays as 0) keep their alpha, exactly as without an asset.
+    # The alpha is multiplied by the mask, as without an asset: partial alpha survives inside the mask, nothing outside.
     np.testing.assert_allclose(out[:, :, 3], [[1.0, 0.0, 0.0], [0.001, 0.0, 0.0]], atol=1e-9)
-    np.testing.assert_allclose(inverted[:, :, 3], [[0.0, 0.0, 1.0], [0.001, 1.0, 0.0]], atol=1e-9)
+    np.testing.assert_allclose(inverted[:, :, 3], [[0.0, 0.0, 0.5], [0.0, 1.0, 0.0]], atol=1e-9)
 
 
 # --- every float result, with precise storage off, and the untouched PIL path -------------------------------------
@@ -559,12 +558,11 @@ def _legacy_paste_back(source: Image.Image, target: Image.Image, mask: Image.Ima
 def _legacy_tensor_mask(image: Image.Image, tensor: torch.Tensor, invert: bool) -> Image.Image:
     mask = tensor.squeeze(0) if tensor.dim() == 3 else tensor
     mask = mask if mask.dtype == torch.bool else mask > 0.5
-    mask_np = (mask.float() * 255).byte().numpy()
     if invert:
-        mask_np = 255 - mask_np
-    pixels = np.asarray(image)
-    alpha = np.where(pixels[:, :, 3] > 0, mask_np, pixels[:, :, 3])
-    return Image.fromarray(np.dstack([pixels[:, :, :3], alpha]).astype(np.uint8), "RGBA")
+        mask = ~mask
+    pixels = np.array(image)
+    pixels[:, :, 3] *= mask.numpy()
+    return Image.fromarray(pixels, "RGBA")
 
 
 def _legacy_put_alpha(image: Image.Image, mask: Image.Image) -> Image.Image:

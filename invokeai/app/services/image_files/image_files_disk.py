@@ -531,6 +531,9 @@ class DiskImageFileStorage(ImageFileStorageBase):
             shutil.rmtree(staging_dir, ignore_errors=True)
             raise ImageFileDeleteException from e
 
+    def validate_delete_paths(self, image_name: str, image_subfolder: str = "") -> None:
+        self.__delete_candidates(image_name, image_subfolder)
+
     def begin_delete(self, images: Sequence[tuple[str, str]]) -> _PendingDelete:
         """Durably records the intent to purge these images' files, before their records are deleted.
 

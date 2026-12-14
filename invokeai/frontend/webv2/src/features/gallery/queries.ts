@@ -1,6 +1,7 @@
 export {
   canonicalizeGalleryItemsFilter,
   fetchGalleryImageMetadata,
+  fetchGalleryImageWorkflow,
   fetchGalleryItemsPage,
   fetchGalleryVideoMetadata,
   fetchVerifiedGalleryItemPage,
@@ -11,6 +12,7 @@ export {
   galleryBoardsOptions,
   galleryImageExportFormatsOptions,
   galleryImageMetadataOptions,
+  galleryImageWorkflowOptions,
   galleryItemLocationOptions,
   galleryItemNamesOptions,
   galleryItemsPageOptions,
@@ -29,6 +31,8 @@ export {
   ensureGalleryBoardDestinations,
   getCachedGalleryBoard,
   getGalleryBoardDestinationIds,
+  mayAddToCachedGalleryBoard,
+  subscribeGalleryBoardListings,
 } from './data/queryCache';
 export type {
   CanonicalGalleryItemsFilter,
@@ -55,4 +59,5 @@ export {
 } from './data/queryCache';
 export type { GalleryItemCachePatch } from './data/queryCache';
 export { createGalleryRealtimeRuntime } from './data/realtimeRuntime';
+export { resolveGalleryUploadBoardId } from './data/uploadDestination';
 export { galleryBoardExists } from './data/backend';

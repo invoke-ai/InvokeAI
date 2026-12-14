@@ -178,7 +178,7 @@ class MaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Apply Tensor Mask to Image",
     tags=["mask"],
     category="mask",
-    version="1.0.0",
+    version="1.0.1",
 )
 class ApplyMaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Applies a tensor mask to an image.
@@ -192,51 +192,43 @@ class ApplyMaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
     def invoke(self, context: InvocationContext) -> ImageOutput:
         precise = context.images.has_precise_asset(self.image.image_name)
         image = None if precise else context.images.get_pil(self.image.image_name, mode="RGBA")
+        pixels, channels = unit_pixels(context, self.image.image_name) if precise else (None, None)
+        height, width = pixels.shape[:2] if pixels is not None else (image.height, image.width)
         mask = context.tensors.load(self.mask.tensor_name)
 
         # Squeeze the channel dimension if it exists.
         if mask.dim() == 3:
             mask = mask.squeeze(0)
 
+        # The mask must cover the image exactly, or numpy would broadcast it (e.g. a one-row mask across every row).
+        if tuple(mask.shape) != (height, width):
+            raise ValueError(
+                f"Expected a mask with shape {(height, width)} (height, width) to match the image, "
+                f"got {tuple(mask.shape)}"
+            )
+
         # Ensure that the mask is binary.
         if mask.dtype != torch.bool:
             mask = mask > 0.5
-        mask_np = (mask.float() * 255).byte().cpu().numpy().astype(np.uint8)
 
         if self.invert:
-            mask_np = 255 - mask_np
+            mask = ~mask
+
+        # Apply the mask to the alpha channel only. Multiplying by True keeps the original alpha inside the mask and
+        # multiplying by False clears it outside. This preserves the image's transparency, including partially
+        # transparent pixels such as anti-aliased edges, instead of making them opaque.
+        coverage = mask.cpu().numpy()
 
         if precise:
-            # The mask is binary coverage; the image keeps its precise color. Same rule as below, on float alpha.
-            pixels, channels = unit_pixels(context, self.image.image_name)
-            if pixels.shape[:2] != mask_np.shape:
-                raise ValueError("The mask and the image differ in size")
+            # The image keeps its precise color; only the alpha takes the mask. No alpha channel means opaque.
             masked = writable(convert_channels(pixels, channels, RasterChannels.RGBA))
-            coverage = mask_np / np.float32(255)
-            if channels in (RasterChannels.LA, RasterChannels.RGBA):
-                # Which pixels take the mask is decided on the gallery image's alpha (so a sub-visible alpha counts as
-                # transparent, as it does without an asset); the mask is then applied to the precise pixels.
-                visible = np.asarray(context.images.get_pil(self.image.image_name, mode="RGBA"))[:, :, 3] > 0
-                masked[:, :, 3] = np.where(visible, coverage, masked[:, :, 3])
-            else:
-                masked[:, :, 3] = coverage  # no alpha: every pixel is opaque, so every pixel takes the mask
+            masked[..., 3] *= coverage
             return ImageOutput.build(save_precise(context, unit_srgb_raster(masked)))
 
-        # Apply the mask only to the alpha channel where the original alpha is non-zero. This preserves the original
-        # image's transparency - else the transparent regions would end up as opaque black.
+        masked_image_np = pil_to_np(image)
+        masked_image_np[..., 3] *= coverage
 
-        # Separate the image into R, G, B, and A channels
-        image_np = pil_to_np(image)
-        r, g, b, a = np.split(image_np, 4, axis=-1)
-
-        # Apply the mask to the alpha channel
-        new_alpha = np.where(a.squeeze() > 0, mask_np, a.squeeze())
-
-        # Stack the RGB channels with the modified alpha
-        masked_image_np = np.dstack([r.squeeze(), g.squeeze(), b.squeeze(), new_alpha])
-
-        # Convert back to an image (RGBA)
-        masked_image = Image.fromarray(masked_image_np.astype(np.uint8), "RGBA")
+        masked_image = Image.fromarray(masked_image_np, "RGBA")
         image_dto = context.images.save(image=masked_image)
 
         return ImageOutput.build(image_dto)

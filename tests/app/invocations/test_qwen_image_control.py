@@ -22,7 +22,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from invokeai.app.invocations.fields import ImageField
-from invokeai.app.invocations.model import ModelIdentifierField, VAEField
+from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, VAEField
 from invokeai.app.invocations.qwen_image import qwen_image_denoise
 from invokeai.app.invocations.qwen_image.qwen_image_control import QwenImageControlField, QwenImageControlInvocation
 from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
@@ -31,6 +31,7 @@ from invokeai.backend.fun_controlnet.hooks import FunControlHooks
 from invokeai.backend.fun_controlnet.qwen_image import QwenImageFunControlBranch
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
@@ -39,6 +40,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
 from invokeai.backend.util import attention
 from invokeai.backend.util.attention import SDPA_MATH_BYTES_PER_SCORE_ELEMENT
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.working_memory import probe
 
 SIDE = 64  # an 8x8 latent: 16 image tokens
 LATENT_SIDE = SIDE // 8
@@ -186,11 +188,16 @@ def _loaded(model, lock) -> MagicMock:
 
 
 def _yielding(model):
-    return lambda working_mem_bytes=None: nullcontext((None, model))
+    return lambda working_mem_bytes=None, working_memory=None: nullcontext((None, model))
 
 
-def _stopping(working_mem_bytes=None):
+def _stopping(working_mem_bytes=None, working_memory=None):
     raise _Stop
+
+
+def _estimate(info: MagicMock):
+    """The working-memory estimate the node handed the transformer's lock."""
+    return info.model_on_device.call_args.kwargs["working_memory"]
 
 
 def _control_field(**overrides) -> QwenImageControlField:
@@ -301,10 +308,10 @@ def test_without_control_the_lock_reserves_the_activations_alone(tmp_path) -> No
     with pytest.raises(_Stop):
         _denoise(control=None, vae=None)._run_diffusion(context)
 
-    expected = QwenImageDenoiseInvocation._estimate_working_memory(
-        image_seq_len=16, text_seq_len=TEXT_TOKENS, element_size=torch.bfloat16.itemsize
-    )
-    assert transformer_info.model_on_device.call_args.kwargs["working_mem_bytes"] == expected
+    estimate = _estimate(transformer_info)
+    assert estimate.estimator == "denoise.qwen_image"
+    assert (estimate.features["image_tokens"], estimate.features["text_tokens"]) == (16, TEXT_TOKENS)
+    assert estimate.features["control_hint_bytes"] == 0
 
 
 def test_with_control_the_lock_reserves_the_hints_too_and_the_images_are_encoded_first(tmp_path) -> None:
@@ -316,15 +323,10 @@ def test_with_control_the_lock_reserves_the_hints_too_and_the_images_are_encoded
     with pytest.raises(_Stop):
         _denoise()._run_diffusion(context)
 
-    expected = (
-        QwenImageDenoiseInvocation._estimate_working_memory(
-            image_seq_len=16,
-            text_seq_len=TEXT_TOKENS,
-            element_size=torch.bfloat16.itemsize,
-        )
-        + (len(CONTROL_LAYERS) + 4) * 16 * HIDDEN * torch.bfloat16.itemsize
+    # One hint per control block plus four, 16 tokens at the branch's width.
+    assert _estimate(transformer_info).features["control_hint_bytes"] == (
+        (len(CONTROL_LAYERS) + 4) * 16 * HIDDEN * torch.bfloat16.itemsize
     )
-    assert transformer_info.model_on_device.call_args.kwargs["working_mem_bytes"] == expected
     # The control image and the masked inpaint image went through the VAE before the transformer was locked.
     assert vae_info.model_on_device.call_count == 2
 
@@ -339,12 +341,9 @@ def test_a_build_that_materializes_the_scores_reserves_them_too(tmp_path, monkey
     with pytest.raises(_Stop):
         _denoise(control=None, vae=None)._run_diffusion(context)
 
-    activations = QwenImageDenoiseInvocation._estimate_working_memory(
-        image_seq_len=16, text_seq_len=TEXT_TOKENS, element_size=torch.bfloat16.itemsize
-    )
     # The tiny transformer's two heads over the 16 + 4 token joint sequence.
     scores = 2 * (16 + TEXT_TOKENS) ** 2 * SDPA_MATH_BYTES_PER_SCORE_ELEMENT
-    assert transformer_info.model_on_device.call_args.kwargs["working_mem_bytes"] == activations + scores
+    assert {term.name: term.bytes for term in _estimate(transformer_info).terms}["attention_scores"] == scores
 
 
 @pytest.mark.parametrize("masked_prompt", [False, True], ids=["no-mask", "mask"])
@@ -380,10 +379,79 @@ def test_the_branch_is_locked_with_the_same_reservation_and_hooked_inside_the_ex
     with pytest.raises(_Stop):
         _denoise()._run_diffusion(context)
 
-    reserved = transformer_info.model_on_device.call_args.kwargs["working_mem_bytes"]
+    reserved = _estimate(transformer_info).reservation_bytes
     assert control_info.model_on_device.call_args.kwargs["working_mem_bytes"] == reserved
     assert hooks_at_patching == [1 + len(CONTROL_LAYERS)]
     assert _hook_count(transformer) == 0
+
+
+def test_the_loras_are_loaded_once_priced_at_their_file_size_and_handed_to_the_patcher(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The estimate prices the very patches the patcher applies: each LoRA is loaded once, its file size is reserved."""
+    sizes = {"lora-a": 30 * 2**20, "lora-b": 210 * 2**20}
+    loras = [
+        LoRAField(
+            lora=ModelIdentifierField(key=key, hash=key, name=key, base=BaseModelType.QwenImage, type=ModelType.LoRA),
+            weight=0.5,
+        )
+        for key in sizes
+    ]
+    patches = {
+        key: SimpleNamespace(
+            model=ModelPatchRaw(layers={}), config=SimpleNamespace(file_size=size), model_in_ram=MagicMock()
+        )
+        for key, size in sizes.items()
+    }
+    transformer = _tiny_transformer()
+    transformer_info = _loaded(transformer, _yielding(transformer))
+    context = _context(tmp_path, transformer_info=transformer_info)
+    base_load = context.models.load.side_effect
+    context.models.load.side_effect = lambda identifier: (
+        patches[identifier.key] if identifier.type == ModelType.LoRA else base_load(identifier)
+    )
+    applied: list = []
+
+    def stop(**kwargs):
+        applied.extend(kwargs["patches"])
+        raise _Stop
+
+    monkeypatch.setattr(LayerPatcher, "apply_smart_model_patches", stop)
+
+    with pytest.raises(_Stop):
+        _denoise(
+            control=None, vae=None, transformer=SimpleNamespace(transformer=_model(ModelType.Main), loras=loras)
+        )._run_diffusion(context)
+
+    estimate = _estimate(transformer_info)
+    assert estimate.features["lora_bytes"] == sum(sizes.values())
+    assert {term.name: term.bytes for term in estimate.terms}["lora_patches"] == sum(sizes.values())
+    assert [(patch, weight) for patch, weight, _ in applied] == [(patches[key].model, 0.5) for key in sizes]
+    assert sorted(
+        call.args[0].key for call in context.models.load.call_args_list if call.args[0].type == ModelType.LoRA
+    ) == sorted(sizes)
+
+
+@pytest.mark.parametrize("calibrating", [False, True], ids=["plain", "calibration-scope"])
+def test_the_branch_lock_keeps_the_calibration_headroom_free_inside_a_scope(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, calibrating: bool
+) -> None:
+    """Inside a calibration scope the transformer's lock keeps the calibration reservation free; the branch locked beside
+    it must not use up that headroom, so it is locked with the same reservation, not the bare estimate."""
+    monkeypatch.setattr(probe, "current_scope", lambda: object() if calibrating else None)
+    transformer, branch, vae = _tiny_transformer(), _tiny_branch(), _tiny_vae()
+    transformer_info = _loaded(transformer, _yielding(transformer))
+    control_info = _loaded(branch, _yielding(branch))
+    control_info.compute_device = torch.device("cuda")
+    context = _context(tmp_path, transformer_info, control_info, _loaded(vae, _yielding(vae)))
+    monkeypatch.setattr(LayerPatcher, "apply_smart_model_patches", lambda **_kwargs: (_ for _ in ()).throw(_Stop()))
+
+    with pytest.raises(_Stop):
+        _denoise()._run_diffusion(context)
+
+    reserved = _estimate(transformer_info).reservation_bytes
+    expected = probe.calibration_reservation(reserved) if calibrating else reserved
+    assert control_info.model_on_device.call_args.kwargs["working_mem_bytes"] == expected
 
 
 def test_the_first_preview_is_sent_once_the_transformer_and_the_branch_are_locked(tmp_path) -> None:
@@ -392,7 +460,7 @@ def test_the_first_preview_is_sent_once_the_transformer_and_the_branch_are_locke
     events: list[str] = []
 
     def locking(name: str, model):
-        def lock(working_mem_bytes=None):
+        def lock(working_mem_bytes=None, working_memory=None):
             events.append(f"lock {name}")
             return nullcontext((None, model))
 
@@ -781,13 +849,10 @@ def test_an_instantx_control_reserves_its_residuals_and_is_locked_with_the_same_
     with pytest.raises(_Stop):
         _denoise(control=_instantx_field())._run_diffusion(context)
 
-    plain = QwenImageDenoiseInvocation._estimate_working_memory(
-        image_seq_len=16, text_seq_len=TEXT_TOKENS, element_size=torch.bfloat16.itemsize
-    )
     # The scaled residuals, one per block, alive through both guidance forwards: 16 tokens at the ControlNet's width.
-    residuals = INSTANTX_BLOCKS * 16 * HIDDEN * torch.bfloat16.itemsize
-    reserved = transformer_info.model_on_device.call_args.kwargs["working_mem_bytes"]
-    assert reserved == plain + residuals
+    estimate = _estimate(transformer_info)
+    assert estimate.features["control_hint_bytes"] == INSTANTX_BLOCKS * 16 * HIDDEN * torch.bfloat16.itemsize
+    reserved = estimate.reservation_bytes
     assert control_info.model_on_device.call_args.kwargs["working_mem_bytes"] == reserved
     # Nothing is hooked into the transformer: the ControlNet runs beside it.
     assert hooks_at_patching == [0]

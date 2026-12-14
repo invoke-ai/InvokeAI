@@ -20,7 +20,11 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import QwenVLEncoderField
 from invokeai.app.invocations.primitives import QwenImageConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.model_manager.load.model_cache.model_cache import MB, MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_cache.model_cache import (
+    MB,
+    MODEL_LOAD_LOCK,
+    cuda_device_allocation_lock,
+)
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     AUTOCAST_MODULE_TYPE_MAPPING,
     BNB_LINEAR_TYPE_MAPPING,
@@ -41,7 +45,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImageConditioningInfo,
 )
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 
 # Prompt templates and drop indices for the two Qwen Image model modes.
 # These are taken directly from the diffusers pipelines.
@@ -63,10 +67,10 @@ _GENERATE_SYSTEM_PROMPT = (
 _GENERATE_DROP_IDX = 34
 
 # Fraction of the on-disk (bf16) encoder that stays resident after BitsAndBytes quantization. Linear weights
-# shrink to 8 or 4 bits, but embeddings, norms, biases and the (excluded) lm_head stay in bf16, and nf4 carries
-# per-block absmax scales, so the ratios sit above the pure 1/2 and 1/4. Over-estimating only offloads a little
-# more of the cached models to RAM, whereas under-estimating leaves the encoder without enough VRAM, so both
-# values are deliberately conservative.
+# shrink to 8 or 4 bits, but embeddings, norms and biases stay in bf16, and nf4 carries per-block absmax scales, so
+# the ratios sit above the pure 1/2 and 1/4. The folder's size also counts the lm_head, which is never loaded.
+# Over-estimating only offloads a little more of the cached models to RAM, whereas under-estimating leaves the
+# encoder without enough VRAM, so both values are deliberately conservative.
 _QUANTIZED_SIZE_RATIO: dict[str, float] = {"int8": 0.6, "nf4": 0.4}
 
 _IMAGE_PLACEHOLDER = "<|vision_start|><|image_pad|><|vision_end|>"
@@ -80,8 +84,8 @@ def _make_bnb_layers_patchable(text_encoder: torch.nn.Module) -> None:
     """Give the BitsAndBytes Linears of a `from_pretrained`-built encoder the sidecar-patch API.
 
     transformers builds plain `bnb.nn.Linear8bitLt` / `Linear4bit` layers, which cannot hold a LoRA. Only this model is
-    converted (the layers share state with the originals), and unconverted Linears such as `lm_head` come along through
-    the standard mapping. Layers without a patch behave as before.
+    converted (the layers share state with the originals), and any Linear BnB left unconverted comes along through the
+    standard mapping. Layers without a patch behave as before.
     Must run before the model's first forward: the plain int8 forward moves CB/SCB off the weight, where the custom
     layer reads them.
     """
@@ -113,6 +117,8 @@ def _read_checkpoint(encoder_path: Path) -> dict[str, torch.Tensor] | None:
     state_dict: dict[str, torch.Tensor] = {}
     for shard_name in shard_names:
         state_dict.update(load_file(encoder_path / shard_name))
+    # The encoder is built without the LM head, so there is no point reading its pages from disk.
+    state_dict.pop("lm_head.weight", None)
     for tensor in state_dict.values():
         # A strided read of one byte per page faults the whole tensor in through the very mapping transformers will
         # read from; the sum itself is discarded.
@@ -458,6 +464,7 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         *,
         cached_weights: dict[str, torch.Tensor] | None,
         force_sidecar_patching: bool,
+        exclusive_model_load_lock: bool = False,
     ) -> None:
         """Patch the encoder with the connected LoRAs until `stack` closes. The caller says whether the layers are
         quantized (`force_sidecar_patching`): the patcher does not detect that itself."""
@@ -469,6 +476,8 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
                 dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
                 cached_weights=cached_weights,
                 force_sidecar_patching=force_sidecar_patching,
+                admission_device=device,
+                exclusive_model_load_lock=exclusive_model_load_lock,
             )
         )
 
@@ -486,7 +495,9 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         layers to the CPU, which BnB int8 refuses with "Some modules are dispatched on
         the CPU or the disk" (issue #9147).
         """
-        from transformers import BitsAndBytesConfig, Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration
+        from transformers import BitsAndBytesConfig, Qwen2_5_VLConfig
+
+        from invokeai.backend.qwen2_5_vl.headless import HeadlessQwen2_5_VLForConditionalGeneration
 
         encoder_config = context.models.get_config(self.qwen_vl_encoder.text_encoder)
         model_root = context.models.get_absolute_path(encoder_config)
@@ -523,9 +534,10 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
 
         # Three steps, each under the lock its kind of work requires (see MODEL_LOAD_LOCK), so that the process-global
         # lock is held no longer than necessary - while a writer holds it, or waits for it, every VRAM move on every
-        # worker stalls, and every reader delays every cold model construction:
+        # worker stalls, and every reader delays every cold model construction. `make_room_in_vram` takes the model
+        # read lock itself; CUDA device-allocation admission is acquired only after the model lock for construction.
         # 1. the offload is a VRAM move like any other (`load_state_dict(assign=True)` -> `register_parameter`), so it
-        #    takes the read lock, acquired *before* the cache lock `make_room_in_vram` takes, per the lock-ordering
+        #    takes the read lock inside `make_room_in_vram`, before its cache lock, per the lock-ordering
         #    contract;
         # 2. the checkpoint read takes no lock: it creates no parameters and touches no global state, and it is the
         #    slow part on anything but NVMe. It runs after the offload so the offload's RAM cannot evict its pages;
@@ -537,16 +549,27 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         #    `setattr` -> `register_parameter`) on the meta device, and its own `torch.set_default_dtype` would change
         #    what a concurrent move allocates. TestTransformersLoadPathAssumptions pins both facts against the
         #    installed transformers.
+        integrated_cuda = device_is_integrated_cuda(device)
         vram_available: int | None = None
         state_dict: dict[str, torch.Tensor] | None = None
         text_encoder: torch.nn.Module | None = None
         patches = ExitStack()
+
+        def require_shared_memory(available: int, refusal: str) -> None:
+            if available < quantized_bytes:
+                raise torch.OutOfMemoryError(
+                    f"Only {max(available, 0) / MB:.0f} MB of shared memory could be made available on {device} "
+                    f"for the {self.quantization}-quantized Qwen2.5-VL encoder (~{quantized_bytes / MB:.0f} MB); "
+                    f"refusing {refusal} while shared memory is below the estimated allocation."
+                )
+
         try:
-            # A CPU execution device has no VRAM to make room in (recent bitsandbytes can quantize on the CPU).
+            # `make_room_in_vram` acquires MODEL_LOAD_LOCK before the cache/admission locks.
             if quantized_bytes > 0 and device.type != "cpu":
-                with MODEL_LOAD_LOCK.read_lock():
-                    vram_available = context.models.make_room_in_vram(quantized_bytes)
+                vram_available = context.models.make_room_in_vram(quantized_bytes)
                 if vram_available < quantized_bytes:
+                    if integrated_cuda:
+                        require_shared_memory(vram_available, "to read the checkpoint")
                     context.logger.warning(
                         f"Only {max(vram_available, 0) / MB:.0f} MB of VRAM could be made available on {device} for "
                         f"the {self.quantization}-quantized Qwen2.5-VL encoder (~{quantized_bytes / MB:.0f} MB); "
@@ -557,21 +580,31 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             state_dict = _read_checkpoint(encoder_path)
 
             with MODEL_LOAD_LOCK.write_lock():
-                text_encoder = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-                    None if state_dict is not None else str(encoder_path),
-                    config=model_config,
-                    state_dict=state_dict,
-                    quantization_config=bnb_config,
-                    device_map={"": device},
-                    dtype=torch.bfloat16,
-                    local_files_only=True,
-                )
+                with cuda_device_allocation_lock(device):
+                    if integrated_cuda and quantized_bytes > 0:
+                        vram_available = context.models.make_room_in_vram_with_write_lock(quantized_bytes)
+                        require_shared_memory(vram_available, "construction")
+                    text_encoder = HeadlessQwen2_5_VLForConditionalGeneration.from_pretrained(
+                        None if state_dict is not None else str(encoder_path),
+                        config=model_config,
+                        state_dict=state_dict,
+                        quantization_config=bnb_config,
+                        device_map={"": device},
+                        dtype=torch.bfloat16,
+                        local_files_only=True,
+                    )
 
             if self.qwen_vl_encoder.loras:
                 _make_bnb_layers_patchable(text_encoder)
                 # Quantized layers cannot be patched in place, and there are no cached weights to restore from.
                 self._apply_lora_patches(
-                    context, patches, text_encoder, device, cached_weights=None, force_sidecar_patching=True
+                    context,
+                    patches,
+                    text_encoder,
+                    device,
+                    cached_weights=None,
+                    force_sidecar_patching=True,
+                    exclusive_model_load_lock=integrated_cuda,
                 )
         except BaseException as exc:
             # A failed load (an OOM is the expected way) leaves the partially built model referenced only by the
@@ -584,11 +617,7 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             state_dict = None
             text_encoder = None
             gc.collect()
-            try:
-                TorchDevice.empty_cache()
-            except Exception as cache_exc:
-                # A sick device context fails here too; the original error is the one worth reporting.
-                context.logger.warning(f"Could not empty the device cache after the failed load: {cache_exc}")
+            TorchDevice.empty_cache()
             # Only a failed load is reported as the encoder not fitting; an OOM while patching is not that.
             if load_failed and isinstance(exc, torch.OutOfMemoryError):
                 raise torch.OutOfMemoryError(self._oom_message(device, quantized_bytes, vram_available)) from exc

@@ -1,10 +1,15 @@
 import { chakra, Checkbox, Input } from '@chakra-ui/react';
 import { loginSchema } from '@features/identity/core/schemas';
-import { isLoginAttemptSupersededError, loginWithCredentials, useAuthSession } from '@features/identity/session';
+import {
+  getAuthSession,
+  isLoginAttemptSupersededError,
+  loginWithCredentials,
+  useAuthSession,
+} from '@features/identity/session';
 import { useZodForm } from '@platform/react/useZodForm';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, Field } from '@platform/ui';
-import { Navigate, useSearch } from '@tanstack/react-router';
+import { Navigate, useNavigate, useSearch } from '@tanstack/react-router';
 import { useCallback, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -12,14 +17,14 @@ import { AuthFormAlert, AuthScreen } from './AuthScreen';
 import { PasswordInput } from './PasswordInput';
 
 /**
- * Where an expired session was, as the router's `returnTo` search value: an in-app path, never another origin and
- * never the auth screens themselves.
+ * Where an expired session was, as the router's `returnTo` search value: an in-app path, never another origin and never
+ * the auth screens themselves.
  */
 export const readLoginReturnPath = (value: unknown): string | undefined =>
   typeof value === 'string' &&
   value.startsWith('/') &&
-  // `//host`, `/\host` and a slash followed by whitespace or a control character all read as another origin to some
-  // URL parsers; refuse them whatever history the router uses.
+  // `//host`, `/\host` and a slash followed by whitespace or a control character all read as another origin to some URL
+  // parsers; refuse them whatever history the router uses.
   !/^\/[\\/\s\p{Cc}]/u.test(value) &&
   !value.startsWith('/login') &&
   !value.startsWith('/setup')
@@ -27,8 +32,8 @@ export const readLoginReturnPath = (value: unknown): string | undefined =>
     : undefined;
 
 /**
- * Sign-in screen, shown only when the backend runs in multi-user mode. After an expired session, signing back in as
- * the same account returns to where it was; any other account starts at Home.
+ * Sign-in screen, shown only when the backend runs in multi-user mode. After an expired session, signing back in as the
+ * same account returns to where it was; any other account starts at Home.
  */
 export const LoginScreen = () => {
   const { t } = useTranslation();
@@ -37,6 +42,7 @@ export const LoginScreen = () => {
   // Captured as the screen opens: a successful sign-in clears the session's record of who expired.
   const [returnFor] = useState(() => (returnTo === undefined ? null : session.expiredUserId));
   const form = useZodForm(loginSchema, { email: '', password: '', rememberMe: false });
+  const navigate = useNavigate();
 
   const submit = useCallback(
     () =>
@@ -44,16 +50,25 @@ export const LoginScreen = () => {
         try {
           await loginWithCredentials(values.email, values.password, values.rememberMe);
         } catch (error) {
-          // A newer identity transition supersedes this submit; stale completion must neither navigate nor report
-          // an error.
+          // A newer identity transition supersedes this submit; stale completion must neither navigate nor report an
+          // error.
           if (isLoginAttemptSupersededError(error)) {
             return;
           }
 
           throw new Error(getApiErrorMessage(error, t('auth.signInFailed')));
         }
+        const { user } = getAuthSession();
+        if (user?.is_admin === true) {
+          // Loaded on demand: the sign-in screen is in the initial bundle, and only an administrator gets the notice.
+          void import('./singleUserWorkNotice')
+            .then(({ announceSingleUserWork }) =>
+              announceSingleUserWork(t, user.user_id, () => void navigate({ to: '/users' }))
+            )
+            .catch(() => undefined); // Only a hint; the Users page shows the same state.
+        }
       }),
-    [form, t]
+    [form, navigate, t]
   );
 
   const handleSubmit = useCallback(

@@ -8,11 +8,14 @@ from pydantic import BaseModel
 
 from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.routers._limits import MAX_ORIGIN_PREFIX_LENGTH
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
+from invokeai.app.api.routers.working_memory import coded_conflict
 from invokeai.app.invocations.fields import ImageField, VideoField
 from invokeai.app.services.progress_previews.progress_previews_common import ProgressPreviewDTO
 from invokeai.app.services.session_processor.session_processor_common import SessionProcessorStatus
 from invokeai.app.services.session_queue.session_queue_common import (
+    ActiveItemIdsResult,
     Batch,
     BatchStatus,
     CancelAllExceptCurrentResult,
@@ -43,6 +46,8 @@ from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import (
     CALIBRATION_ORIGIN_PREFIX,
+    CalibrationAttemptBusyError,
+    CalibrationAttemptInterleavedError,
     CalibrationStoreError,
     is_reserved_origin,
 )
@@ -378,6 +383,7 @@ def get_queue_item_ids(
             "Only include queue items whose origin starts with this prefix. For a non-admin caller, only their own"
             " items match"
         ),
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
     limit: Optional[int] = Query(
         default=None,
@@ -412,6 +418,35 @@ def get_queue_item_ids(
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while listing all queue item ids: {e}")
+
+
+@session_queue_router.get(
+    "/{queue_id}/active_ids",
+    operation_id="get_active_queue_item_ids",
+    responses={200: {"model": ActiveItemIdsResult}},
+)
+def get_active_queue_item_ids(
+    current_user: CurrentUserOrDefault,
+    queue_id: str = Path(description="The queue id to perform the operation on"),
+    origin_prefix: Optional[str] = Query(
+        default=None,
+        description="Only include active items whose origin starts with this prefix; non-admins see only their own",
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
+    ),
+) -> ActiveItemIdsResult:
+    """Read all executing ids followed by up to 50 waiting parent ids, independently of recent history.
+
+    Origin-scoped reads retain all waiting roots of executing children, even if this exceeds 50.
+    Executing root ids are returned only for origin-scoped reads; otherwise they are null.
+    """
+    try:
+        return ApiDependencies.invoker.services.session_queue.get_active_queue_item_ids(
+            queue_id=queue_id,
+            owner_id=origin_owner(current_user, origin_prefix),
+            origin_prefix=origin_prefix,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error while listing active queue item ids: {e}")
 
 
 @session_queue_router.post(
@@ -521,7 +556,9 @@ def cancel_all_except_current(
     current_user: CurrentUserOrDefault,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     origin_prefix: Optional[str] = Query(
-        default=None, description="Only cancel queue items whose origin starts with this prefix"
+        default=None,
+        description="Only cancel queue items whose origin starts with this prefix",
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> CancelAllExceptCurrentResult:
     """Immediately cancels all queue items except in-processing items. Non-admin users can only cancel their own items."""
@@ -544,7 +581,9 @@ def cancel_all(
     current_user: CurrentUserOrDefault,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     origin_prefix: Optional[str] = Query(
-        default=None, description="Only cancel queue items whose origin starts with this prefix"
+        default=None,
+        description="Only cancel queue items whose origin starts with this prefix",
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> CancelByQueueIDResult:
     """Immediately cancels all queue items, in-progress items included. Non-admin users can only cancel their own items."""
@@ -625,6 +664,13 @@ def cancel_by_destination(
     operation_id="retry_items_by_id",
     responses={
         200: {"model": RetryItemsResult},
+        409: {
+            "description": "The items include a working-memory calibration's whose retry would break attempt "
+            "exclusivity on its GPU: no item is retried, the request's other items included. Carries a code, as "
+            '`{"code": ..., "message": ...}` in `detail`: `calibration_running`, another calibration attempt still '
+            "runs on that GPU or is between its steps (also for an item of a calibration without an attempt); "
+            "`calibration_interleaved`, another calibration ran on that GPU since the item's attempt began"
+        },
         503: {
             "description": "The items include a working-memory calibration's, and its store cannot be written now "
             "(unwritable root, lock timeout): no item is retried, the request's other items included"
@@ -639,7 +685,10 @@ def retry_items_by_id(
     """Retries the given queue items. Users can only retry their own items unless they are an admin.
 
     A calibration item's retry is recorded in the calibration store as it commits. When that store cannot be written,
-    the request retries nothing, also its items that are no calibration's (503); retry again once it can."""
+    the request retries nothing, also its items that are no calibration's (503); retry again once it can. A calibration
+    item whose retry would measure between another calibration attempt's steps, or after another calibration cut its
+    own attempt off, refuses the whole request too, generations included (409 with a code). The web UI retries one
+    item per request; an API client that retries several at once should retry its calibration items on their own."""
     try:
         # Check queue membership for all items and ownership for non-admins.
         valid_item_ids: list[int] = []
@@ -669,6 +718,8 @@ def retry_items_by_id(
         )
     except HTTPException:
         raise
+    except (CalibrationAttemptBusyError, CalibrationAttemptInterleavedError) as error:
+        raise coded_conflict(error) from error
     except CalibrationStoreError:
         # The error names the store's path on the server.
         raise HTTPException(
@@ -742,6 +793,7 @@ def get_current_queue_item(
             "Only include queue items whose origin starts with this prefix. For a non-admin caller, only their own"
             " items match"
         ),
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> Optional[SessionQueueItem]:
     """Gets the currently execution queue item"""
@@ -794,6 +846,7 @@ def get_next_queue_item(
             "Only include queue items whose origin starts with this prefix. For a non-admin caller, only their own"
             " items match"
         ),
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> Optional[SessionQueueItem]:
     """Gets the next queue item, without executing it"""
@@ -824,6 +877,7 @@ def get_queue_status(
             "Only include queue items whose origin starts with this prefix. For a non-admin caller, only their own"
             " items match"
         ),
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> SessionQueueAndProcessorStatus:
     """Gets the status of the session queue. Returns global counts (a non-admin's counts are their own when

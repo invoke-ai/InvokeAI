@@ -49,6 +49,8 @@ InvokeAI searches for the root directory in this order:
 3. The directory containing the currently active virtual environment.
 4. Fallback: a directory in the current user's home directory named `invokeai`.
 
+For a Launcher install, the root directory is the folder you installed Invoke into.
+
 ### InvokeAI Configuration File
 
 Inside the root directory, we read settings from the `invokeai.yaml` file.
@@ -57,10 +59,10 @@ It has two sections - one for internal use and one for user settings:
 
 ```yaml
 # Internal metadata - do not edit:
-schema_version: 4.0.2
+schema_version: 4.0.3
 
 # Put user settings here - see https://invoke.ai/configuration/invokeai-yaml/:
-host: 0.0.0.0 # serve the app on your local network
+host: 127.0.0.1 # serve the app on this computer
 models_dir: D:\invokeai\models # store models on an external drive
 precision: float16 # always use fp16 precision
 ```
@@ -68,6 +70,12 @@ precision: float16 # always use fp16 precision
 The settings in this file will override the defaults. You only need
 to change this file if the default for a particular setting doesn't
 work for you.
+
+A new file gets `multiuser: true`. If an existing file has no `multiuser` line, InvokeAI adds the line `multiuser: true` to the end of the file when it starts. Nothing else in the file changes, so your comments and settings stay as you wrote them. If the file is read-only, or the line cannot be added without changing how the file reads, InvokeAI leaves the file alone and logs a warning at every start. When InvokeAI saves the file, for example after you change settings in the UI or when it updates an older file, it writes the whole file again. It keeps the file's `multiuser` value, but comments you added are lost. Environment variables never change what is written.
+
+The line matters if you go back to an older release: v6.12 to v7.0.0-beta.2 default to single-user mode, so without it they would start without sign-in. v6.13 and later read the file and keep sign-in on. v6.12 and earlier refuse to start with a file that v7 has updated; they need the `invokeai.yaml.bak` that v7 saved next to it at its first start. See [Upgrading to v7](/start-here/upgrading/#which-backup-to-restore).
+
+To share InvokeAI on your network, [create the first administrator privately](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode) before changing the host address.
 
 You'll find an example file next to `invokeai.yaml` that shows the default values.
 
@@ -275,7 +283,7 @@ An image with a precise file can be downloaded as a 16-bit PNG, also while `prec
 
 Bulk downloads can carry the 16-bit files too. `POST /api/v1/images/download` takes an optional `export_format: "png16"` next to `image_names` or `board_id`; the gallery offers it as "Download selection (16-bit PNG)" and "Download board (16-bit PNG)". Every image whose precise file the export can deliver is then stored in the zip as `<category>/<name>-16bit.png`, with the same bytes as the single export, instead of its gallery file; every other image keeps its gallery file and name. If the 16-bit PNG of one image cannot be made (non-finite pixels, a missing, corrupt or unreadable precise file, an encoder error, too little memory), the archive holds that image's gallery file and the log has one warning, `Bulk download: the 16-bit PNG of <image> could not be made, so the archive holds its gallery file`; the archive still completes. Without `export_format` the archive is unchanged.
 
-The archive is built in a `<id>.zip.part` file in the server's temporary directory and renamed to `<id>.zip` when complete, so `GET /api/v1/images/download/{name}` answers 202 with `Retry-After: 2` while it is being built, then serves the zip (and deletes it). A failed build is answered once with 500 and the reason, then 404. An archive that was built but never fetched is deleted when a later download job starts, once it is an hour old; the job runs on a thread of its own, so stopping the server does not wait for the whole archive: shutdown waits for the image being encoded (at most one encode, up to tens of seconds for very large images), then the job ends and removes its part file. A 16-bit PNG is 3.7 to 5.4 times the size of the 8-bit PNG, so such an archive is correspondingly larger. The UI shows these actions only while `precise_image_storage` is on (`GET /api/v1/app/frontend_config` reports it); the API accepts the option regardless of the setting.
+The archive is built in a `<uuid>.zip.partial` file in the server's temporary directory and renamed to `<id>.zip` when complete, so `GET /api/v1/images/download/{name}` answers 404 while it is being built (poll again; a 16-bit archive has no time bound on the client), then serves the zip (and deletes it). A failed build is reported by the download error event, and the name then answers 410 like an archive that was already fetched. The job runs on a thread of its own, so stopping the server does not wait for the whole archive: shutdown waits for the image being encoded (at most one encode, up to tens of seconds for very large images), then the job ends and removes its part file. A 16-bit PNG is 3.7 to 5.4 times the size of the 8-bit PNG, so such an archive is correspondingly larger. The UI shows these actions only while `precise_image_storage` is on (`GET /api/v1/app/frontend_config` reports it); the API accepts the option regardless of the setting.
 
 Only one 16-bit archive is built at a time per server: a second `png16` POST is answered 503 with `Retry-After` until the first has finished (archives without `export_format` are not limited). Its encodes do not use the single-export slot described next and never wait for it, so a single export and a 16-bit archive run together, and the peak is one single export plus one image of the archive (each as described below), not a sum over the archive.
 
@@ -296,14 +304,13 @@ Turning the setting off only stops new precise saves. Existing precise images, t
 A precise file stores float32, but it holds more than 8 bits of the image only if the VAE decoder ran above bfloat16 precision. A bfloat16 decode carries about 8 bits of mantissa, and storing its output as float32 adds no detail (measured on FLUX.1: 105 distinct values in 200,000 samples of a bfloat16 decode, 183,000 in float32). With `precise_image_storage: true`, these VAEs therefore load and run in float32, from the precision stored in the model file:
 
 - the FLUX.1 and FLUX.2 VAEs, standalone or inside a Diffusers pipeline folder (this includes the FLUX.1 VAE that Z-Image decodes with and the FLUX.2 VAE that ERNIE-Image uses);
-- the VAEs of Z-Image, ERNIE-Image, FLUX.3 and MOSS-Image pipelines;
+- the VAEs of Z-Image, ERNIE-Image, FLUX.3 and MOSS-Image pipelines, and of self-contained SDNQ pipelines (FLUX.1, FLUX.2 and Z-Image), an SDNQ-quantized FLUX.1 VAE included;
 - the Qwen-Image-2.1 VAE, standalone or in its pipeline.
 
 These are not switched by the setting:
 
 - The VAE bundled in an Ideogram 4 pipeline keeps its dtype: it cannot decode in tiles, so a float32 decode would have no fallback on a small GPU. A standalone FLUX.2 VAE used with Ideogram 4 runs in float32 and has the tiling fallbacks.
 - Anima, Qwen Image (also used by Krea-2), Wan 2.2 and MiniMax H3 keep their dtype, so their precise files store float32 values of a bfloat16 decode.
-- A VAE in a self-contained SDNQ pipeline already runs in float32; an SDNQ-quantized FLUX.1 VAE dequantizes to bfloat16.
 - SD 1.5 and SDXL follow the VAE Precision setting of the generation, so choose fp32 there for the full benefit.
 
 The models themselves (transformers, text encoders) are unchanged. Do not set a global `precision: float32` for this: it would load every model in float32.

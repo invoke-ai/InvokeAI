@@ -1,0 +1,231 @@
+---
+title: मीडिया जनरेशन models को मैनेज करना
+description: Model Manager में इमेज और वीडियो models इंस्टॉल करें, उनकी API keys जोड़ें, उन्हें एडिट करें और उनका रखरखाव करें।
+lastUpdated: 2026-11-10
+---
+
+import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
+import Callout from '@components/annotated/Callout.astro';
+import ModelManagerSketch from '@components/annotated/ModelManagerSketch.astro';
+
+Invoke, models के साथ जनरेट करता है: लोकल models जो आपके अपने हार्डवेयर पर चलते हैं, और external models जो किसी provider के servers पर चलते हैं। **Model Manager** दोनों को इंस्टॉल, कॉन्फ़िगर और हटाता है।
+
+## Models के प्रकार
+
+<CardGrid>
+  <Card title="इमेज जनरेशन" icon="pencil">
+    Main models जो prompt को इमेज में बदलते हैं, किसी शुरुआती इमेज को बदलते हैं, या निर्देश के अनुसार इमेज एडिट करते हैं।
+  </Card>
+  <Card title="वीडियो जनरेशन" icon="window">
+    Models जो prompt, शुरुआती इमेज या किसी दूसरे वीडियो से वीडियो बनाते हैं।
+  </Card>
+  <Card title="Concepts" icon="puzzle">
+    छोटे add-ons, ज़्यादातर **LoRAs** और **embeddings**, जो main model को कोई स्टाइल, थीम या किरदार सिखाते हैं।
+  </Card>
+  <Card title="Control और reference" icon="random">
+    **ControlNets**, **T2I Adapters** और **Control LoRAs** यह मार्गदर्शन करते हैं कि चीज़ें कहाँ जाएँ, उदाहरण के लिए किसी pose की नकल करके। **IP Adapters** और **FLUX Redux** एक reference इमेज लेते हैं।
+  </Card>
+  <Card title="Upscalers" icon="up-arrow">
+    इमेज को बड़ा करते हैं। Model Manager इन्हें **Image-to-Image** models के रूप में सूचीबद्ध करता है।
+  </Card>
+  <Card title="सहायक models" icon="setting">
+    **VAEs** और text encoders, जो आमतौर पर उन्हें चाहने वाले main model के साथ इंस्टॉल होते हैं। **LLaVA OneVision** इमेज का वर्णन करता है, और **Text LLMs** छोटे prompts को विस्तार देते हैं।
+  </Card>
+</CardGrid>
+
+Segmentation models (Segment Anything) यहाँ इंस्टॉल नहीं किए जाते: जब कोई टूल पहली बार उनका उपयोग करता है, तब वे डाउनलोड होते हैं।
+
+## लोकल या external
+
+| | लोकल model | External model |
+| --- | --- | --- |
+| कहाँ चलता है | आपका GPU (या CPU) | Provider के servers |
+| लागत | हार्डवेयर और बिजली के बाद मुफ़्त | हर request के लिए provider बिल करता है |
+| हार्डवेयर | पर्याप्त VRAM और disk space; [सिस्टम आवश्यकताएँ](/start-here/system-requirements/) देखें | खुद Invoke के अलावा कुछ नहीं |
+| प्राइवेसी | Prompts और इमेज आपकी मशीन पर ही रहती हैं | Prompts और इनपुट इमेज provider को भेजी जाती हैं |
+| इंटरनेट | केवल model डाउनलोड करने के लिए | हर जनरेशन के लिए ज़रूरी |
+| सेटअप | Model Manager से इंस्टॉल करें | Provider की API key जोड़ें |
+| Models | FLUX, SDXL, Z-Image और Wan जैसे open-weights परिवार | GPT Image, Gemini और Seedream जैसे closed models |
+| फ़ीचर | Invoke में सब कुछ | जो provider सपोर्ट करता है; [बाहरी models](#external-models) देखें |
+
+:::note[Model लाइसेंसिंग]
+कुछ models की लाइसेंस शर्तें व्यावसायिक उपयोग या public servers पर उपयोग को सीमित करती हैं, और उनका पालन करना आपकी ज़िम्मेदारी है। [Model परिवार](/users-guide/models/model-families/#model-families) तालिका हर परिवार का लाइसेंस बताती है, और हर model के पेज में एक **लाइसेंस** सेक्शन है।
+:::
+
+## अपना पहला model इंस्टॉल करें
+
+Model Manager, administrators के लिए है: [multi-user मोड](/configuration/multi-user-mode/admin-guide/) में दूसरे अकाउंट इसे नहीं देखते। इसे ऊपर बाईं ओर Invoke मेनू (**Manage › Models**) से या Launchpad में **Models** से खोलें। जब तक कोई model इंस्टॉल नहीं है, Launchpad का होम पेज भी starter bundles दिखाता है।
+
+<ModelManagerSketch label="Model Manager का स्केच: बाईं ओर इंस्टॉल किए गए models की लाइब्रेरी, और दाईं ओर Add Models टैब, जिसमें एक सर्च फ़ील्ड, एक Scan models folder बटन, starter bundle chips, bundle के नाम वाला एक Install बटन और Install बटनों वाले starter models हैं, और उनके नीचे इंस्टॉल queue। क्रमांकित callouts नीचे बताए गए controls को चिह्नित करते हैं।">
+  <Callout x={24.2} y={40} labelSide="right" label="लाइब्रेरी">आपके इंस्टॉल किए गए models, उनके base और format के साथ। सूची के ऊपर उन्हें सर्च, filter और sort करें; किसी एक को model के टैब में खोलने के लिए उस पर क्लिक करें।</Callout>
+  <Callout x={28.4} y={4.25} labelSide="bottom" label="लाइब्रेरी मेनू">**Refresh model list**, **Clean up orphaned models…** और **Empty model cache**, जो हर model को RAM और VRAM से अनलोड करता है।</Callout>
+  <Callout x={61.9} y={4.25} labelSide="bottom" label="Add Models">Starter models और इंस्टॉल करने के बाकी सभी तरीके। लाइब्रेरी खाली होने पर यह यहीं खुलता है।</Callout>
+  <Callout x={75.6} y={4.25} labelSide="bottom" label="API Keys">External providers की keys, एक HuggingFace token और एक Civitai key।</Callout>
+  <Callout x={83} y={14.75} labelSide="top" label="Search or add">Starter models सर्च करने के लिए टाइप करें, या कोई URL, HuggingFace repo ID या server पर कोई path पेस्ट करें। [इंस्टॉल करने के दूसरे तरीके](#other-ways-to-install) देखें।</Callout>
+  <Callout x={74} y={22.5} labelSide="bottom" label="Scan models folder">server के models फ़ोल्डर की model फ़ाइलें सूचीबद्ध करता है, जिसका path बटन के बगल में दिखता है, ताकि आप वहाँ कॉपी की गई फ़ाइलें रजिस्टर कर सकें। Scan चलने के दौरान बटन **Stop** बन जाता है। अगर server फ़ोल्डर की जानकारी नहीं दे पाता, तो एक संदेश **Retry** के साथ यह बताता है।</Callout>
+  <Callout x={90} y={29.75} labelSide="top" label="Bundles">**All** हर starter model सूचीबद्ध करता है; हर bundle chip किसी एक परिवार के अनुशंसित models सूचीबद्ध करता है। चेक मार्क का मतलब है कि पूरा bundle इंस्टॉल है। अंत में मौजूद मेनू सूची को filter और sort करता है।</Callout>
+  <Callout x={81.25} y={37} labelSide="left" label="Bundle इंस्टॉल करें">**Install** के बाद bundle का नाम, जैसे **Install SDXL**। चुने गए bundle के उन सभी models को queue में डालता है जो अभी इंस्टॉल नहीं हैं।</Callout>
+  <Callout x={87.2} y={47.25} labelSide="left" label="Install">एक starter model और वे सभी models इंस्टॉल करता है जिन पर वह निर्भर है, जैसे उसका VAE या text encoder।</Callout>
+  <Callout x={82.5} y={94.5} labelSide="left" label="Install queue">डाउनलोड और इंस्टॉल की प्रगति। इंस्टॉल को pause, resume, retry या cancel करने और पूरे हो चुके इंस्टॉल हटाने के लिए इसे खोलें।</Callout>
+</ModelManagerSketch>
+
+<Steps>
+
+1. Model Manager खोलें। कुछ भी इंस्टॉल न होने पर यह **Add Models** दिखाता है; नहीं तो वह टैब खोलें।
+
+2. जिस model परिवार को आप चाहते हैं, उसका bundle chip चुनें, जैसे **FLUX.2**, **SDXL** या **Z-Image**। [Model परिवार पेज](/users-guide/models/model-families/#model-families) बताते हैं कि हर परिवार को क्या चाहिए।
+
+3. **Install** के बाद bundle का नाम दबाएँ, जैसे **Install SDXL**, या अलग-अलग models पर **Install** दबाएँ। Dependencies उनके साथ queue में डाल दी जाती हैं।
+
+4. **Install queue** में डाउनलोड पर नज़र रखें। बड़े models में समय लगता है। पूरा हुआ model लाइब्रेरी में और हर model picker में दिखता है। हर पंक्ति का stop बटन उसका इंस्टॉल रद्द करता है; पूरी हो चुकी पंक्ति पर **X** उसे केवल सूची से हटाता है। ऐसा डाउनलोड रद्द करने से पहले जिसने डेटा ले लिया है, पुष्टि माँगी जाती है, क्योंकि वह डेटा हटा दिया जाता है, और **Cancel all…** पुष्टि करता है कि वह कितने इंस्टॉल रोकेगा।
+
+</Steps>
+
+किसी starter model का model पेज नए टैब में खोलने के लिए उस पर **Visit source** का उपयोग करें। अगर उसके कई source पेज हैं, तो मेनू से एक चुनें। डाउनलोड के बाद ये लिंक इंस्टॉल किए गए model के विवरण में बने रहते हैं, उसके साथ इंस्टॉल हुई dependencies के लिए भी।
+
+जब तक जनरेट कर सकने वाला कोई model इंस्टॉल नहीं होता, Launchpad का **Home** पेज यह बताता है। Administrators वहाँ एक क्लिक में अनुशंसित starter bundle इंस्टॉल कर सकते हैं (यह बताता है कि bundle किसके लिए उपयुक्त है और हार्डवेयर आवश्यकताओं का लिंक देता है) या Model Manager में कोई दूसरा bundle खोल सकते हैं; बाकी users को किसी administrator से पूछने की सूचना दिखती है। Home उन इंस्टॉल की गिनती भी दिखाता है जो विफल हुए या जिन पर ध्यान देने की ज़रूरत है, साथ में इंस्टॉल queue खोलने के लिए **Review**।
+
+## इंस्टॉल करने के दूसरे तरीके
+
+**Search or add** में एक source पेस्ट करें। फ़ील्ड पहचान लेता है कि आपने क्या टाइप किया और उससे मेल खाता बटन देता है:
+
+| आप क्या डालते हैं | उदाहरण | बटन | नतीजा |
+| --- | --- | --- | --- |
+| एक सर्च शब्द | `flux` | कोई नहीं | Starter models को filter करता है। |
+| एक डाउनलोड URL | `https://civitai.com/api/download/models/…` | **Pull** | फ़ाइल डाउनलोड और इंस्टॉल करता है। फ़ील्ड के बगल का key बटन इस डाउनलोड के साथ एक बार का access token जोड़ता है। |
+| एक HuggingFace repo ID | `stabilityai/sdxl-turbo` | **Pull** | Diffusers repo पूरा इंस्टॉल होता है और एक model फ़ाइल वाले repo से वह फ़ाइल इंस्टॉल होती है। कई फ़ाइलों वाला repo उन्हें सूचीबद्ध करता है ताकि आप एक या सभी इंस्टॉल कर सकें। |
+| server पर कोई फ़ाइल, absolute path से | `/data/loras/style.safetensors` | **Pull** | फ़ाइल इंस्टॉल करता है। |
+| server पर कोई फ़ोल्डर, absolute path से | `/data/loras/` | **Scan** | फ़ोल्डर की model फ़ाइलें और उनमें से कौन सी इंस्टॉल हैं, सूचीबद्ध करता है, ताकि एक या सभी इंस्टॉल किए जा सकें। **Stop** धीमे scan को रद्द करता है। |
+
+`./` या `../` से शुरू होने वाले, या `.safetensors` जैसे model फ़ाइल extension पर खत्म होने वाले टेक्स्ट को सर्च शब्द माना जाता है, जब तक वह absolute path या URL न हो। `owner/name` जैसे आकार वाले दूसरे टेक्स्ट को HuggingFace repo ID माना जाता है, इसलिए लोकल फ़ाइलों के लिए absolute paths का उपयोग करें। इंस्टॉल से पहले दो विकल्प दिखते हैं:
+
+- **Install in place** (लोकल फ़ाइलें): फ़ाइल को जहाँ है वहीं रजिस्टर करता है। यह डिफ़ॉल्ट रूप से चालू रहता है और models फ़ोल्डर के अंदर हमेशा चालू रहता है। इसे बंद करने पर, Invoke फ़ाइल को अपने models फ़ोल्डर में ले जाता है।
+- **FP8 storage**: VRAM उपयोग को लगभग आधा करने के लिए weights को FP8 में सहेजता है, जहाँ model का loader इसे सपोर्ट करता है।
+
+:::tip[Repo के subfolder में model]
+Repo ID में `::` और subfolder जोड़ें। `monster-labs/control_v1p_sd15_qrcode_monster` के `v2` फ़ोल्डर वाले model के लिए, `monster-labs/control_v1p_sd15_qrcode_monster::v2` डालें।
+:::
+
+:::note[Gated और केवल-login वाले डाउनलोड]
+कुछ HuggingFace repos gated होते हैं और कुछ Civitai models को login चाहिए। **API Keys** के तहत एक **HuggingFace** token (server पर सहेजा जाता है और HuggingFace से जाँचा जाता है) या एक **Civitai** key (केवल इसी browser में सहेजी जाती है, civitai.com और civitai.red डाउनलोड के साथ जोड़ी जाती है) जोड़ें, और अगर कहा जाए तो model के डाउनलोड पेज पर उसका लाइसेंस स्वीकार करें। जिस इंस्टॉल में token नहीं है, वह इंस्टॉल queue में **Add token** का विकल्प देता है।
+:::
+
+## बाहरी models
+
+External model में डाउनलोड करने के लिए कोई weights नहीं होते। किसी provider की API key सहेजने से उस provider के models जुड़ जाते हैं:
+
+<Steps>
+
+1. Provider के अकाउंट पेज से एक API key प्राप्त करें।
+
+2. Model Manager में, **API Keys** खोलें और provider ढूँढें: Alibaba Cloud (Qwen), Atlas Cloud, Google Gemini, OpenAI या Seedream। **Add Models** में, किसी external starter model पर **Configure** वही card खोलता है।
+
+3. Key पेस्ट करें और **Save** दबाएँ। **Override base URL** वैकल्पिक है, किसी proxy या regional endpoint के लिए।
+
+4. Invoke तुरंत provider के starter models को queue में डाल देता है। जुड़ जाने के बाद, वे Add Models में **Installed** के रूप में दिखते हैं और model pickers में दिखाई देते हैं।
+
+</Steps>
+
+Keys server पर सहेजी जाती हैं और उस provider को भेजी जाने वाली हर request के लिए उपयोग होती हैं। **Clear** key को और उस provider के हर model को लाइब्रेरी से हटा देता है। [बाहरी models का उपयोग](/users-guide/models/external-models/introduction/) `api_keys.yaml` फ़ाइल, लागत और हर provider को कवर करता है।
+
+<details>
+<summary>किसी model की External Provider सेटिंग्स</summary>
+
+किसी external model को खोलने पर एक **External Provider** सेक्शन दिखता है:
+
+- **Provider** और **Provider Model ID** requests को सही जगह भेजते हैं। **Supported modes** (Text to image, Image to image, Inpaint), यह seed, reference इमेज या negative prompt स्वीकार करता है या नहीं, और सीमाएँ (प्रति request इमेज, अधिकतम reference इमेज, अधिकतम चौड़ाई और ऊँचाई) बताते हैं कि provider क्या स्वीकार करता है। **Default width**, **Default height** और **Default image count** वह है जो डिफ़ॉल्ट रूप से उससे माँगा जाता है। **Save Provider Settings** इन्हें सहेजता है।
+- Generate पैनल और Canvas केवल वही देते हैं जो रिकॉर्ड बताता है, इसलिए इसे provider के दस्तावेज़ों के अनुरूप रखें।
+- Canvas केवल text to image और image to image का उपयोग करता है: इसका mask किसी भी provider के edit mask से मेल नहीं खाता। बताया गया Inpaint मोड workflows के लिए है।
+- Starter catalog से आए models केवल-पढ़ने योग्य हैं, provider और model ID सहित, क्योंकि Invoke हर लोड पर उन पर catalog entry लागू करता है। किसी दूसरे तरीके से जोड़े गए models एडिट किए जा सकते हैं।
+
+</details>
+
+## एडिट, डिलीट और bulk actions
+
+किसी model को खोलने के लिए लाइब्रेरी में उस पर क्लिक करें। उसके **⋯** मेनू में, और लाइब्रेरी में उसकी पंक्ति पर राइट-क्लिक करने पर, वे actions होते हैं जो पूरे रिकॉर्ड को बदलते हैं।
+
+| Action | कैसे | क्या होता है |
+| --- | --- | --- |
+| नाम बदलना, विवरण देना, पुनर्वर्गीकरण | **Edit** | नाम, विवरण, base, type, variant, format और **Source URL** बदलें। Format बदलने से model का पुनर्वर्गीकरण होता है; अमान्य संयोजन अस्वीकार कर दिए जाते हैं। |
+| डिफ़ॉल्ट सेटिंग्स | **Default Settings**, फिर **Save Defaults** (main models, LoRAs, control adapters) | Model चुने जाने पर लागू होती हैं; बंद छोड़ी गई सेटिंग ऐप का डिफ़ॉल्ट उपयोग करती है। |
+| डिफ़ॉल्ट components | **Default Settings** में **Default Components** (वे main models जिनका परिवार components लेता है, जैसे text encoders या component source) | Generate या Canvas में model पर स्विच करने से हर खाली या असंगत slot, और डिफ़ॉल्ट VAE, model के डिफ़ॉल्ट से भर जाता है; जो component पहले से फ़िट है वह बना रहता है। **Apply model defaults** और **Reset everything to defaults** इन्हें आपके चुनावों की जगह रख देते हैं। ऐसा डिफ़ॉल्ट जिसका model इंस्टॉल नहीं है, जिसकी फ़ाइल गायब है या जो अब slot में फ़िट नहीं होता, छोड़ दिया जाता है और उसका नाम बताया जाता है, और आपका चुनाव बना रहता है। किसी इमेज को recall करने से वे components वापस आ जाते हैं जो उसने दर्ज किए थे। Invoke द्वारा जनरेट की गई इमेज के लिए, जिस component का इमेज नाम नहीं बताती, वह defaults से नहीं भरा जाता: आपका मौजूदा चुनाव बना रहता है, या slot खाली रहता है। ऐसा metadata जो किसी जनरेशन से नहीं आता, जैसे पेस्ट किए गए parameters, जिन slots को छोड़ देता है उन्हें उस model के defaults से भरता है जिसे वह सेट करता है। जिस project की Generate सेटिंग्स अभी सेट अप नहीं हुई हैं, वह model के defaults इमेज पढ़े जाने के बाद ही लेता है, और केवल तब जब इमेज कोई model सेट नहीं करती। |
+| Trigger phrases | **Trigger Phrases** (main models, LoRAs, embeddings) | Prompt editor में सुझाए जाते हैं। |
+| Cover image | Model की इमेज पर क्लिक करें | लाइब्रेरी और pickers में दिखती है। PNG, JPEG या WebP। |
+| संबंधित models | **Related Models** | जुड़े हुए models ऐप में दूसरी जगहों पर एक साथ सुझाए जाते हैं। |
+| CPU पर चलाएँ | **Run on CPU** (text encoders, VAEs, CLIP Vision, SigLIP, LLaVA OneVision, Text LLMs); **Decode previews on CPU** (Tiny AutoEncoders) | VRAM बचाता है; धीमा हो सकता है। |
+| खिसकाई गई फ़ाइल | Path के बगल में **Update path** (models फ़ोल्डर के बाहर उसी जगह इंस्टॉल किए गए models, या जिनकी फ़ाइलें गायब हैं) | Invoke को फ़ाइल की नई जगह की ओर इंगित करता है। कुछ भी खिसकाया या कॉपी नहीं किया जाता। |
+| Diffusers में बदलें | **Convert to diffusers** (सपोर्टेड परिवारों के checkpoint main models) | Checkpoint फ़ाइल को diffusers फ़ोल्डर से बदल देता है। |
+| Re-identify | मेनू में **Re-identify model** | Base, type, format, variant और roles को फिर से पहचानने के लिए फ़ाइलें दोबारा पढ़ता है। |
+| डिलीट | मेनू में **Delete model**, फिर पुष्टि करें | Model को Invoke से हटाता है। इसकी फ़ाइलें केवल तभी डिलीट होती हैं जब वे Invoke के models फ़ोल्डर के अंदर हों, जहाँ Model Manager द्वारा डाउनलोड या खिसकाई गई हर चीज़ जाती है; कहीं और उसी जगह इंस्टॉल किया गया model अपनी फ़ाइलें रखता है। |
+| कई models पर action | उनकी पंक्तियों पर टिक करें या **Select all**, फिर **Re-identify** या **Delete** | सभी के लिए एक बार पूछता है। विफल होने वाले models चुने रहते हैं, और एक सूचना गिनती और पहली error बताती है। |
+
+**Source URL** दर्ज करता है कि model कहाँ से आया, जैसे उसका Civitai या HuggingFace पेज, और model के विवरण में एक लिंक के रूप में दिखता है। यह लोडिंग या अपडेट को प्रभावित नहीं करता।
+
+:::caution[Re-identify सेटिंग्स रीसेट करता है]
+Re-identify नाम, विवरण, cover इमेज, trigger phrases, इंस्टॉल source और CPU तथा FP8 storage के चुनाव बनाए रखता है, और base वही रहने तक डिफ़ॉल्ट VAE और डिफ़ॉल्ट components भी। यह कस्टम variant और बाकी डिफ़ॉल्ट सेटिंग्स रीसेट करता है, और **Source URL** साफ़ कर देता है: पहले इसे नोट कर लें। कई models को re-identify करने से पहले पुष्टि माँगी जाती है; एक model वाला action तुरंत चलता है।
+
+Re-identify, model के roles की भी फिर से गणना करता है (नीचे देखें)। Edit फ़ॉर्म में किसी model का **Type** हाथ से बदलने पर उसके roles हट जाते हैं; Re-identify उन्हें वापस ले आता है।
+:::
+
+## रखरखाव
+
+<details>
+<summary>विफल इंस्टॉलेशन को रिकवर करना</summary>
+
+इंस्टॉलेशन के दौरान Invoke अस्थायी फ़ाइल permission errors पर फिर से कोशिश करता है। अगर model को खिसकाना विफल होता है, तो वह फ़ाइलों को उनके source फ़ोल्डर में वापस रखने की कोशिश करता है।
+
+- **Error कहती है कि इंस्टॉलेशन recovery ज़रूरी है।** Error में बताए गए source और destination दोनों फ़ोल्डर रखें: हो सकता है कुछ फ़ाइलें खिसक गई हों जबकि बाकी source पर ही हों। जिन फ़ाइलों की आपको ज़रूरत है उन्हें overwrite किए बिना एक पूरा model फ़ोल्डर रीस्टोर करें, फिर उसे रजिस्टर करने के लिए उस पर **Scan** का उपयोग करें। Recovery के लिए रखी गई फ़ाइलें Invoke के रीस्टार्ट होने पर न फिर से शुरू की जाती हैं, न हटाई जाती हैं।
+- **सारी फ़ाइलें खिसक गईं लेकिन model को रजिस्टर करना विफल रहा।** पूरा model destination फ़ोल्डर में रहता है। बताई गई error को हल करें, फिर उस फ़ोल्डर पर **Scan** का उपयोग करें।
+
+</details>
+
+<details>
+<summary>Orphaned models ढूँढना</summary>
+
+Model फ़ोल्डर उनकी डेटाबेस entry हट जाने के बाद भी models फ़ोल्डर में रह सकते हैं, उदाहरण के लिए किसी विफल इंस्टॉल, डेटाबेस रीसेट, या हाथ से वहाँ कॉपी की गई फ़ाइलों के बाद।
+
+<Steps>
+
+1. लाइब्रेरी के **⋯** मेनू में, **Clean up orphaned models…** चुनें।
+
+2. डायलॉग models फ़ोल्डर के हर उस फ़ोल्डर को सूचीबद्ध करता है जिसका कोई डेटाबेस रिकॉर्ड नहीं है, उसकी फ़ाइलों की संख्या और साइज़ के साथ, या बताता है कि लाइब्रेरी साफ़ है।
+
+3. हटाने वाले फ़ोल्डरों पर टिक करें और **Delete Selected** दबाएँ।
+
+</Steps>
+
+Web UI के बिना, कोई administrator API का उपयोग कर सकता है: `GET /api/v2/models/sync/orphaned` फ़ोल्डर सूचीबद्ध करता है और `DELETE /api/v2/models/sync/orphaned` उसे दिए गए paths डिलीट करता है।
+
+उलटा मामला, यानी ऐसा model जिसकी फ़ाइलें disk से गायब हैं, लाइब्रेरी में **Missing file** के रूप में चिह्नित होता है। Type फ़िल्टर की **Missing files** entry केवल वही models दिखाती है।
+
+</details>
+
+<details>
+<summary>Models की पहचान कैसे होती है</summary>
+
+Invoke किसी model को उसकी फ़ाइलों से पहचानता है, और उसके नाम का सहारा केवल वहीं लेता है जहाँ सामग्री एक जैसी हो:
+
+- **Standalone 16-channel VAEs।** FLUX.1 और SD3 एक ही VAE network को अलग सेटिंग्स के साथ उपयोग करते हैं। Diffusers `vae/` फ़ोल्डर को उसकी `config.json` से पहचाना जाता है, इसलिए FLUX.1-dev का फ़ोल्डर FLUX.1 के रूप में और SD3.5 का SD3 के रूप में दर्ज होता है। `sd3_vae.safetensors` जैसी एक single फ़ाइल को उसके नाम, फ़ोल्डर या डाउनलोड source से पहचाना जाता है; अगर इनमें से कोई भी किसी model परिवार का नाम नहीं बताता, तो वह FLUX.1 के रूप में दर्ज होती है। अगर कोई VAE गलत base के तहत आ जाए, तो **Edit** से **Base** बदलें। इस पहचान के आने से पहले इंस्टॉल किए गए `vae/` फ़ोल्डर को **Re-identify model** से ठीक किया जा सकता है।
+- **FLUX.2 Klein 9B बनाम Klein 9B Base।** दोनों की संरचना एक जैसी है, इसलिए फ़ाइल या repo का नाम तय करता है, और उनके डिफ़ॉल्ट step counts अलग हैं (4 बनाम 28)। जिन नामों में "distilled" लिखा है, उन्हें Klein 9B माना जाता है, भले ही उनमें "base" भी हो। अगर आपने यह ठीक होने से पहले `Winnougan/Klein9b-Distilled-Base-INT8-Convrot` को repo ID से इंस्टॉल किया था, तो वह Klein 9B Base के रूप में दर्ज हुआ था; उसे हटाकर फिर से इंस्टॉल करें।
+- **Roles।** कुछ model फ़ाइलें एक से ज़्यादा model type के रूप में काम करती हैं: पूरा Qwen3.5 9B vision-language model एक Text LLM है और MOSS-Image का Qwen3.5 9B encoder भी, और पूरा Qwen3 language-model फ़ोल्डर एक Text LLM है और Qwen3 encoder भी। Invoke हर model को एक type के तहत दर्ज करता है, जो Model Manager, workflows और API में उसकी पहचान है, और उन दूसरे types को दर्ज करता है जिनके रूप में वही फ़ाइलें काम करती हैं। Model Manager उस model को उन सभी types के तहत सूचीबद्ध करता है, उसके विवरण में **Also usable as** दिखता है, और उन types के pickers उसे पेश करते हैं। Roles इंस्टॉल या Re-identify के समय फ़ाइलों से आते हैं; कॉन्फ़िगर करने के लिए कुछ नहीं है।
+
+</details>
+
+### Model सेटिंग्स export और import करना
+
+किसी model के **⋯** मेनू में **Export settings…** और **Import settings…** उसके कॉन्फ़िगरेशन को एक `.json` फ़ाइल में सहेजते हैं और किसी फ़ाइल को खुले model पर लागू करते हैं: किसी ट्यून किए गए model को दोबारा इंस्टॉल करने से पहले उसका बैकअप लेने, सेटिंग्स को किसी दूसरे इंस्टॉल में कॉपी करने, या किसी सेटअप को साझा करने के लिए। फ़ाइल में सेटिंग्स होती हैं, weights नहीं:
+
+| फ़ील्ड | सामग्री |
+| --- | --- |
+| `name`, `description`, `source_url` | Model का नाम, विवरण और Source URL। |
+| `default_settings` | डिफ़ॉल्ट steps, CFG या guidance, scheduler, साइज़, FP8 storage, VAE precision और बाकी defaults। |
+| `trigger_phrases` | Trigger phrases। |
+| `cpu_only` | **Run on CPU** का चुनाव, या Tiny AutoEncoder के लिए **Decode previews on CPU**। |
+| `cover_image` | Cover इमेज, data URL के रूप में embed की गई। |
+
+जो फ़ील्ड आपने सेट नहीं किए, वे छोड़ दिए जाते हैं। Import पर, top-level फ़ील्ड जिन्हें Invoke नहीं पहचानता, छोड़ दिए जाते हैं, जो फ़ील्ड model में नहीं है वह छोड़ दिया जाता है और एक सूचना में उसका नाम बताया जाता है, और बाकी लागू किया जाता है। कोई डिफ़ॉल्ट सेटिंग जिसे प्राप्त करने वाला वर्ज़न नहीं जानता, उस model के import को विफल कर देती है। अगर `source_url` कोई `http://` या `https://` URL नहीं है या `cover_image` कोई इमेज data URL नहीं है, तो फ़ाइल अस्वीकार कर दी जाती है।
+
+## Formats और परिवार
+
+<LinkCard title="Model formats और परिवार" description="Checkpoint और diffusers formats, quantized builds, वे हिस्से जिनसे model बनता है, और हर सपोर्टेड परिवार उसके लाइसेंस के साथ।" href="/users-guide/models/model-families/" />
+<LinkCard title="Model format सपोर्ट" description="हर परिवार के main models, text encoders, VAEs और LoRAs किन फ़ाइल formats से इंस्टॉल होते हैं।" href="/users-guide/models/model-format-support/" />

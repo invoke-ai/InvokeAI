@@ -1,11 +1,12 @@
 import type { GalleryImage } from '@features/gallery';
 import type { GenerateModelConfig, ComponentModelConfig } from '@features/generation/contracts';
+import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { CanvasDocumentContractV3, CanvasLayerContract, CanvasNodeContract } from '@workbench/canvas-engine/api';
 import type { Project } from '@workbench/projectContracts';
 import type { WorkbenchCommands } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
-import { galleryDurability, galleryImages } from '@features/gallery';
+import { GALLERY_REQUEST_MAX_NAMES, galleryDurability, galleryImages } from '@features/gallery';
 import { galleryImageUrls } from '@features/gallery/utility';
 import {
   getRegionalGuidanceSupport,
@@ -17,6 +18,7 @@ import { assertAccountScopeCurrent, isAccountScopeCurrent, type AccountScope } f
 import { ApiError } from '@platform/transport/http';
 import { prepareLegacyCanvasMetadata, getCanvasEngine } from '@workbench/canvas-operations/api';
 import { createEmptyCanvasState, isRecord, loadCanvasState } from '@workbench/canvasMigration';
+import { isCanvasSchemaVersionSupported } from '@workbench/canvasSchemaVersion';
 import { deriveControlKind, isStorableControlWeight, isStorableControlStepRange } from '@workbench/controlAdapters';
 import {
   readCanvasCompositingSettings,
@@ -25,9 +27,6 @@ import {
 import { readCanvasScaling, CANVAS_SCALING_KEYS } from '@workbench/widgets/canvas/invoke/canvasScaling';
 
 import { resolveRecordedModel, toRecordedModelRef } from './recordedModel';
-
-// Matches MAX_IMAGE_BATCH_SIZE in invokeai/app/api/routers/images.py.
-const IMAGE_LOOKUP_BATCH_SIZE = 1000;
 
 export interface CanvasRecallTarget {
   commands: Pick<WorkbenchCommands, 'canvas' | 'widgets'>;
@@ -78,7 +77,8 @@ const readCanvasSettings = (metadata: Record<string, unknown>): Record<string, u
   const settings = record && isRecord(record.settings) ? record.settings : null;
   if (settings && isRecord(settings.compositing)) {
     const raw = settings.compositing;
-    const normalized = readCanvasCompositingSettings(raw);
+    // Resolved when recorded.
+    const normalized = readCanvasCompositingSettings(raw as ResolvedValues);
     for (const key of Object.values(CANVAS_COMPOSITING_KEYS)) {
       const value = raw[key],
         canonical = normalized[key];
@@ -133,7 +133,7 @@ const sourceNames = (layer: CanvasLayerContract): string[] => {
     if (layer.source.type === 'paint' && layer.source.bitmap) {
       names.push(layer.source.bitmap.imageName);
     }
-  } else if (layer.mask.bitmap) {
+  } else if ((layer.type === 'inpaint_mask' || layer.type === 'regional_guidance') && layer.mask.bitmap) {
     names.push(layer.mask.bitmap.imageName);
   }
   if (layer.type === 'control' && layer.original) {
@@ -195,10 +195,11 @@ export const prepareCanvasRecall = async ({
     }
     const missing = [...new Set(names)].filter((name) => !resolvedImages.has(name));
     assertAccountScopeCurrent(owner);
-    for (let offset = 0; offset < missing.length; offset += IMAGE_LOOKUP_BATCH_SIZE) {
+    // One lookup per request, so a canvas change between them stops the rest.
+    for (let offset = 0; offset < missing.length; offset += GALLERY_REQUEST_MAX_NAMES) {
       try {
         const images = await galleryImages.resolveMany(
-          missing.slice(offset, offset + IMAGE_LOOKUP_BATCH_SIZE),
+          missing.slice(offset, offset + GALLERY_REQUEST_MAX_NAMES),
           owner.signal
         );
         assertAccountScopeCurrent(owner);
@@ -381,7 +382,12 @@ export const prepareCanvasRecall = async ({
     }));
   }
   const rawDocument = record.document;
-  if (!isRecord(rawDocument) || ![3, 4, 5, 6].includes(Number(rawDocument.version))) {
+  if (
+    !isRecord(rawDocument) ||
+    typeof rawDocument.version !== 'number' ||
+    !Number.isInteger(rawDocument.version) ||
+    !isCanvasSchemaVersionSupported(rawDocument.version)
+  ) {
     plan.problems.push('invalid-document');
     return plan;
   }

@@ -68,6 +68,6 @@ def test_the_control_lora_conditioning_is_in_the_transformers_dtype_whatever_the
         "invokeai.app.invocations.flux.flux_denoise.FluxVaeEncodeInvocation.vae_encode",
         side_effect=lambda **kwargs: _encode().to(vae_dtype),
     ):
-        img_cond = node._prep_structural_control_img_cond(_context(), dtype=torch.bfloat16)
+        img_cond = node._prep_structural_control_img_cond(_context(), device=torch.device("cpu"), dtype=torch.bfloat16)
 
     assert img_cond is not None and img_cond.dtype == torch.bfloat16

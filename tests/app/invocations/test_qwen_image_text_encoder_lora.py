@@ -337,9 +337,10 @@ def test_an_oom_while_patching_is_not_reported_as_the_encoder_not_fitting(
     assert str(excinfo.value) == "oom while moving the LoRA"
 
 
-def test_quantized_path_always_patches_as_a_sidecar(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """On the CPU the patcher picks a sidecar anyway, so only the flag itself shows that a quantized layer is never
-    patched in place on a device where it would be."""
+@pytest.mark.parametrize("integrated", [False, True], ids=["dedicated", "integrated"])
+def test_quantized_path_uses_exclusive_lock_only_on_integrated_cuda(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, integrated: bool
+) -> None:
     seen: dict = {}
 
     def record(**kwargs):
@@ -348,12 +349,21 @@ def test_quantized_path_always_patches_as_a_sidecar(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(LayerPatcher, "apply_smart_model_patches", record)
 
-    with _quantized_load([_encoder_module()]), pytest.raises(_RecordedPatching):
+    with (
+        _quantized_load([_encoder_module()]),
+        patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
+        patch(
+            "invokeai.app.invocations.text_encoder.qwen_image_text_encoder.device_is_integrated_cuda",
+            return_value=integrated,
+        ),
+        pytest.raises(_RecordedPatching),
+    ):
         _node([_lora_field(0.5)], "int8")._load_quantized_encoder(_quantized_context(tmp_path))
 
     assert seen["prefix"] == "lora_qwen_vl-"
     assert seen["force_sidecar_patching"] is True
     assert seen["cached_weights"] is None
+    assert seen["exclusive_model_load_lock"] is integrated
 
 
 def test_quantized_path_changes_the_output_by_the_lora_contribution(tmp_path: Path) -> None:

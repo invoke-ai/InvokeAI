@@ -13,8 +13,7 @@
 # - diffusers' training script: `transformer.layers.N.attention.to_{q,k,v,out.0}` with the projections split, and
 #   the feed-forward under the same names as above.
 #
-# The detection helpers are shared with ``configs/lora.py`` so the Ideogram 4 probe, the Z-Image probe's exclusion
-# and the conversion agree. This file imports nothing from the config package, which keeps it free of cycles.
+# The detection helpers are shared by Ideogram 4's entry in ``lora_families`` and the conversion, so the two agree.
 
 import re
 from typing import Any
@@ -70,8 +69,8 @@ _NON_IDEOGRAM4_ANTI_RES = (
 )
 
 # Low-rank and LoKR parameter names the conversion builds layers from. LoHA has not been seen for this family, and
-# DoRA is refused: the sidecar wrappers of the quantized builds (GGUF, int8, fp8, nf4) hand a patch only a
-# placeholder weight, and DoRA needs the real one.
+# DoRA is refused: the conversion fuses split q/k/v layers into one low-rank layer on `qkv`, which cannot carry a
+# magnitude per projection, and nf4 builds cannot run DoRA at all (bitsandbytes weights cannot be dequantized for it).
 IDEOGRAM4_LORA_PARAM_NAMES = (
     "lora_A.weight",
     "lora_B.weight",

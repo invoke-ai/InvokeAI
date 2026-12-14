@@ -1,6 +1,11 @@
 import { useModelLoads } from '@features/models';
 import { getQueueActivity, getQueueSummary } from '@features/queue/contracts';
-import { useIsProcessorPaused, useQueueItemProgress, useQueueOpenWorkElsewhere } from '@features/queue/react';
+import {
+  useHasObservedConcurrentProgress,
+  useIsProcessorPaused,
+  useQueueItemProgress,
+  useQueueOpenWorkElsewhere,
+} from '@features/queue/react';
 import { useActiveProjectSelector, useWorkbenchSelector } from '@workbench/WorkbenchContext';
 
 /** Pair active-project queue summaries with live item progress for consistent chrome surfaces. */
@@ -8,15 +13,21 @@ export const useActiveQueueProgress = () => {
   const queueItems = useActiveProjectSelector((project) => project.queue.items);
   const baseSummary = getQueueSummary(queueItems);
   const progress = useQueueItemProgress(baseSummary.runningQueueItemId ?? '');
+  const isConcurrentProgress = useHasObservedConcurrentProgress(baseSummary.runningQueueItemId ?? '');
 
-  return { progress, queueItems, summary: getQueueSummary(queueItems, progress) };
+  return {
+    isConcurrentProgress,
+    progress,
+    queueItems,
+    summary: getQueueSummary(queueItems, progress, isConcurrentProgress),
+  };
 };
 
 /**
  * The top bar's and status chip's reading of the queue. Progress and the image countdown come from the project's runs;
  * the count of open work adds the viewer's open work elsewhere in the queue scope (other projects, other tabs), which
- * the project's runs never include, so the two surfaces count what the queue widget counts under the same scope
- * setting without counting the project's own items twice.
+ * the project's runs never include, so the two surfaces count what the queue widget counts under the same scope setting
+ * without counting the project's own items twice.
  */
 export const useQueueChromeActivity = () => {
   const local = useActiveQueueProgress();

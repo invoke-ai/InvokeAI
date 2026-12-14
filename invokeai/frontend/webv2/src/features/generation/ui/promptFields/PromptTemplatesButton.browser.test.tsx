@@ -3,6 +3,7 @@ import type { PromptTemplateCatalog } from '@features/generation/ui/usePromptTem
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { PromptTemplatesButton } from '@features/generation/ui/promptFields/PromptTemplatesButton';
+import { setPendingPromptTemplateDraft } from '@features/generation/ui/promptTemplateDraftStore';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { system } from '@theme/system';
 import i18next from 'i18next';
@@ -48,6 +49,11 @@ vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) =>
   }),
 }));
 
+vi.mock('@features/gallery/mediaSlot', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  GalleryMediaSlot: () => null,
+}));
+
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -58,6 +64,7 @@ const applied: PromptTemplateSnapshot = {
   negativePrompt: '',
   positivePrompt: '{prompt}, cinematic',
 };
+const PROMPT_EDITOR = { element: () => null };
 const render = async (activeTemplate: PromptTemplateSnapshot | null, { withOtherTooltip = false } = {}) => {
   host = document.createElement('div');
   document.body.append(host);
@@ -72,7 +79,13 @@ const render = async (activeTemplate: PromptTemplateSnapshot | null, { withOther
               <button type="button">other</button>
             </Tooltip>
           ) : null}
-          <PromptTemplatesButton activeTemplate={activeTemplate} showSyntaxHighlighting={false} onApply={vi.fn()} />
+          <PromptTemplatesButton
+            activeTemplate={activeTemplate}
+            promptEditor={PROMPT_EDITOR}
+            showSyntaxHighlighting={false}
+            onApply={vi.fn()}
+            onMerge={vi.fn()}
+          />
         </ChakraProvider>
       </I18nextProvider>
     );
@@ -180,6 +193,48 @@ describe('the prompt templates button', () => {
     expect(
       [...host!.querySelectorAll('span')].find((span) => span.textContent === 'widgets.generate.templatesButton')
     ).toBeUndefined();
+  });
+
+  it('leaves a template draft handed over from the gallery to the field that takes it', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+
+    await act(() => {
+      root?.render(
+        <I18nextProvider i18n={i18n}>
+          <ChakraProvider value={system}>
+            <div data-testid="upscale">
+              <PromptTemplatesButton
+                activeTemplate={null}
+                promptEditor={PROMPT_EDITOR}
+                showSyntaxHighlighting={false}
+                takesPendingDraft={false}
+                onApply={vi.fn()}
+                onMerge={vi.fn()}
+              />
+            </div>
+            <div data-testid="generate">
+              <PromptTemplatesButton
+                activeTemplate={null}
+                promptEditor={PROMPT_EDITOR}
+                showSyntaxHighlighting={false}
+                onApply={vi.fn()}
+                onMerge={vi.fn()}
+              />
+            </div>
+          </ChakraProvider>
+        </I18nextProvider>
+      );
+    });
+
+    await act(() => setPendingPromptTemplateDraft({ negativePrompt: '', positivePrompt: 'a lighthouse' }));
+
+    const triggerState = (testId: string) =>
+      host!.querySelector(`[data-testid="${testId}"] button`)?.getAttribute('aria-expanded');
+
+    expect(triggerState('upscale')).toBe('false');
+    expect(triggerState('generate')).toBe('true');
   });
 
   it('says nothing while the catalog is unread', async () => {

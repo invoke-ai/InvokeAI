@@ -1,5 +1,7 @@
+import math
 from contextlib import ExitStack
-from typing import Callable, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Optional, Tuple
 
 import torch
 import torchvision.transforms as tv_transforms
@@ -15,16 +17,20 @@ from invokeai.app.invocations.fields import (
     Input,
     InputField,
     LatentsField,
+    MetadataField,
     SD3ConditioningField,
-    WithBoard,
     WithMetadata,
 )
 from invokeai.app.invocations.latent_noise import validate_noise_tensor_shape
+from invokeai.app.invocations.metadata import (
+    LatentsMetaOutput,
+    build_denoise_metadata,
+    serialize_lora_metadata,
+)
 from invokeai.app.invocations.model import TransformerField
-from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.invocations.text_encoder.sd3_text_encoder import SD3_T5_MAX_SEQ_LEN
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.flux.sampling_utils import clip_timestep_schedule_fractional
+from invokeai.backend.flux.sampling_utils import _find_last_index_ge_val, clip_timestep_schedule_fractional
 from invokeai.backend.model_manager.taxonomy import BaseModelType, SD3VariantType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
@@ -37,8 +43,9 @@ from invokeai.backend.patches.lora_conversions.sd3_lora_constants import (
     sd3_variant_from_width,
 )
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
+from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import RectifiedFlowInpaintExtension
+from invokeai.backend.rectified_flow.schedule_shift import ShiftFit, load_scheduler
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import SD3ConditioningInfo
 from invokeai.backend.util.devices import TorchDevice
@@ -46,6 +53,9 @@ from invokeai.backend.util.fp8 import FP8_STORAGE_DTYPES
 
 # How the sizes read in a message; the UI uses the same names.
 _SD3_SIZES = {SD3VariantType.Medium: "SD 3 / 3.5 Medium", SD3VariantType.Large: "SD 3.5 Large"}
+
+# The scheduler config of every SD3 / SD3.5 Diffusers release (Medium, Large, Large Turbo).
+SD3_SCHEDULER_CONFIG = {"num_train_timesteps": 1000, "shift": 3.0}
 
 # What one sidecar-patched layer holds while it computes its residual -- a second copy of the layer's output, or for a
 # LoKR/LoHA layer its full weight delta. Same margin as LTX-2 and ERNIE-Image.
@@ -116,9 +126,9 @@ def _delta_fits(layer: BaseLayerPatch, weight: torch.Tensor) -> bool:
     title="Denoise - SD3",
     tags=["image", "sd3"],
     category="latents",
-    version="1.3.0",
+    version="1.4.1",
 )
-class SD3DenoiseInvocation(BaseInvocation, WithMetadata, WithBoard):
+class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
     """Run denoising process with a SD3 model."""
 
     # If latents is provided, this means we are doing image-to-image.
@@ -149,13 +159,50 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata, WithBoard):
     steps: int = InputField(default=10, gt=0, description=FieldDescriptions.steps)
     seed: int = InputField(default=0, description="Randomness seed for reproducibility.")
 
+    def _build_metadata(self) -> MetadataField:
+        updates: dict[str, Any] = {
+            "generation_mode": (
+                "sd3_inpaint"
+                if getattr(self, "denoise_mask", None) is not None
+                else ("sd3_img2img" if getattr(self, "latents", None) is not None else "sd3_txt2img")
+            ),
+            "width": self.width,
+            "height": self.height,
+            "steps": self.steps,
+            "cfg_scale": self.cfg_scale,
+            "denoising_start": self.denoising_start,
+            "denoising_end": self.denoising_end,
+            "model": self.transformer.transformer,
+        }
+        updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+
+        if (
+            self.noise is not None
+            and self.noise.seed is not None
+            and (self.latents is None or getattr(self, "add_noise", True))
+        ):
+            updates["seed"] = self.noise.seed
+        elif self.seed is not None:
+            updates["seed"] = self.seed
+        elif self.latents and self.latents.seed is not None:
+            updates["seed"] = self.latents.seed
+
+        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+
     @torch.no_grad()
-    def invoke(self, context: InvocationContext) -> LatentsOutput:
+    def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         latents = self._run_diffusion(context)
         latents = latents.detach().to("cpu")
 
         name = context.tensors.save(tensor=latents)
-        return LatentsOutput.build(latents_name=name, latents=latents, seed=None)
+        return LatentsMetaOutput.build(
+            latents_name=name,
+            latents=latents,
+            seed=None,
+            metadata=self._build_metadata(),
+            width=self.width,
+            height=self.height,
+        )
 
     def _prep_inpaint_mask(self, context: InvocationContext, latents: torch.Tensor) -> torch.Tensor | None:
         """Prepare the inpaint mask.
@@ -251,25 +298,60 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata, WithBoard):
             generator=torch.Generator(device=rand_device).manual_seed(seed),
         ).to(device=device, dtype=dtype)
 
-    def _prepare_cfg_scale(self, num_timesteps: int) -> list[float]:
-        """Prepare the CFG scale list.
-
-        Args:
-            num_timesteps (int): The number of timesteps in the scheduler. Could be different from num_steps depending
-            on the scheduler used (e.g. higher order schedulers).
-
-        Returns:
-            list[float]: _description_
-        """
-        if isinstance(self.cfg_scale, float):
-            cfg_scale = [self.cfg_scale] * num_timesteps
-        elif isinstance(self.cfg_scale, list):
-            assert len(self.cfg_scale) == num_timesteps
-            cfg_scale = self.cfg_scale
+    def _get_sigmas(self, context: InvocationContext, patch_size: int) -> tuple[list[float], int]:
+        """`steps + 1` sigmas from 1 to 0 and the scheduler's `num_train_timesteps`, the reference pipeline's schedule:
+        the model's own scheduler config, or for a transformer without one (GGUF) the shift every SD3 / SD3.5 release
+        ships. A config with `use_dynamic_shifting` gets `mu` from the latent's token count, held at the config's
+        largest image size."""
+        model_path = context.models.get_absolute_path(context.models.get_config(self.transformer.transformer))
+        scheduler = load_scheduler(Path(model_path), SD3_SCHEDULER_CONFIG)
+        if scheduler.config.use_dynamic_shifting:
+            image_seq_len = (int(self.height) // LATENT_SCALE_FACTOR // patch_size) * (
+                int(self.width) // LATENT_SCALE_FACTOR // patch_size
+            )
+            scheduler.set_timesteps(self.steps, mu=ShiftFit.from_scheduler_config(scheduler.config).mu(image_seq_len))
         else:
-            raise ValueError(f"Invalid CFG scale type: {type(self.cfg_scale)}")
+            scheduler.set_timesteps(self.steps)
+        return scheduler.sigmas.tolist(), scheduler.config.num_train_timesteps
 
-        return cfg_scale
+    def _active_cfg_scale(self, sigmas: list[float], timesteps: list[float]) -> list[float]:
+        """The CFG of each step this node runs.
+
+        A list has one value per configured step (`steps`); image-to-image and split chains run a window of those
+        steps and take the matching part, so a chain's nodes each get their own half.
+
+        Saved workflows size their list for the clipped linear schedule this node ran before it was shifted. A list of
+        that length is mapped by noise level: each step that runs takes the value of the legacy step covering the
+        sigma it starts at. This wins over the next length when the two counts coincide, because the same list then
+        meant different noise levels before.
+
+        A list of exactly the steps that run is used as given.
+        """
+        total_steps = len(timesteps) - 1
+        if isinstance(self.cfg_scale, float):
+            return [self.cfg_scale] * total_steps
+        if not isinstance(self.cfg_scale, list):
+            raise ValueError(f"Invalid CFG scale type: {type(self.cfg_scale)}")
+        if not self.cfg_scale:
+            raise ValueError("cfg_scale list must not be empty")
+        if len(self.cfg_scale) == self.steps:
+            # The clip keeps the configured steps from the one `denoising_start` falls in, for `total_steps` of them.
+            start_idx = _find_last_index_ge_val(sigmas, 1.0 - self.denoising_start)
+            return self.cfg_scale[start_idx : start_idx + total_steps]
+        legacy = clip_timestep_schedule_fractional(
+            torch.linspace(1, 0, self.steps + 1).tolist(), self.denoising_start, self.denoising_end
+        )
+        legacy_steps = len(legacy) - 1
+        if len(self.cfg_scale) == legacy_steps:
+            # Legacy step i covers sigmas from legacy[i] down to legacy[i + 1].
+            return [self.cfg_scale[_find_last_index_ge_val(legacy[:-1], sigma)] for sigma in timesteps[:-1]]
+        if len(self.cfg_scale) == total_steps:
+            return self.cfg_scale
+        raise ValueError(
+            f"cfg_scale list has {len(self.cfg_scale)} values but this node runs {total_steps} of {self.steps} "
+            f"steps. Provide one CFG value per configured step ({self.steps}), one per step that runs "
+            f"({total_steps}), one per step of the earlier linear schedule ({legacy_steps}), or a single float."
+        )
 
     def _run_diffusion(
         self,
@@ -280,9 +362,17 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         transformer_info = context.models.load(self.transformer.transformer)
 
+        # The shifted sigmas, clipped like FLUX's: `denoising_start` is the noise level an image-to-image pass starts
+        # at, and a split chain meets exactly at its boundary.
+        sigmas, num_train_timesteps = self._get_sigmas(context, transformer_info.model.config.patch_size)
+        timesteps = clip_timestep_schedule_fractional(sigmas, self.denoising_start, self.denoising_end)
+        total_steps = len(timesteps) - 1
+
+        # The CFG of each step this node runs; the negative prompt is only needed if one of them guides.
+        cfg_scale = self._active_cfg_scale(sigmas, timesteps)
+
         # Load/process the conditioning data.
-        # TODO(ryand): Make CFG optional.
-        do_classifier_free_guidance = True
+        any_cfg = self.negative_conditioning is not None and any(not math.isclose(s, 1.0) for s in cfg_scale)
         pos_prompt_embeds, pos_pooled_prompt_embeds = self._load_text_conditioning(
             context=context,
             conditioning_name=self.positive_conditioning.conditioning_name,
@@ -290,26 +380,20 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata, WithBoard):
             dtype=inference_dtype,
             device=device,
         )
-        neg_prompt_embeds, neg_pooled_prompt_embeds = self._load_text_conditioning(
-            context=context,
-            conditioning_name=self.negative_conditioning.conditioning_name,
-            joint_attention_dim=transformer_info.model.config.joint_attention_dim,
-            dtype=inference_dtype,
-            device=device,
-        )
-        # TODO(ryand): Support both sequential and batched CFG inference.
-        prompt_embeds = torch.cat([neg_prompt_embeds, pos_prompt_embeds], dim=0)
-        pooled_prompt_embeds = torch.cat([neg_pooled_prompt_embeds, pos_pooled_prompt_embeds], dim=0)
-
-        # Prepare the timestep schedule.
-        # We add an extra step to the end to account for the final timestep of 0.0.
-        timesteps: list[float] = torch.linspace(1, 0, self.steps + 1).tolist()
-        # Clip the timesteps schedule based on denoising_start and denoising_end.
-        timesteps = clip_timestep_schedule_fractional(timesteps, self.denoising_start, self.denoising_end)
-        total_steps = len(timesteps) - 1
-
-        # Prepare the CFG scale list.
-        cfg_scale = self._prepare_cfg_scale(total_steps)
+        if any_cfg:
+            neg_prompt_embeds, neg_pooled_prompt_embeds = self._load_text_conditioning(
+                context=context,
+                conditioning_name=self.negative_conditioning.conditioning_name,
+                joint_attention_dim=transformer_info.model.config.joint_attention_dim,
+                dtype=inference_dtype,
+                device=device,
+            )
+            # TODO(ryand): Support both sequential and batched CFG inference.
+            prompt_embeds = torch.cat([neg_prompt_embeds, pos_prompt_embeds], dim=0)
+            pooled_prompt_embeds = torch.cat([neg_pooled_prompt_embeds, pos_pooled_prompt_embeds], dim=0)
+        else:
+            prompt_embeds = pos_prompt_embeds
+            pooled_prompt_embeds = pos_pooled_prompt_embeds
 
         # Load the input latents, if provided.
         init_latents = context.tensors.load(self.latents.latents_name) if self.latents else None
@@ -354,6 +438,7 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata, WithBoard):
         # reservation below can be sized from the patches.
         lora_patch_specs = self._materialize_lora_patches(context)
         self._raise_unless_loras_fit(context, transformer_info.model, lora_patch_specs)
+        # A GGUF build's packed weights cannot be written to, so its LoRAs always go on the sidecar.
         force_sidecar = bool(lora_patch_specs) and requires_sidecar_patching(
             transformer_info.model, context.models.get_config(self.transformer.transformer).format
         )
@@ -361,14 +446,33 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata, WithBoard):
         lora_on_device = force_sidecar or (
             bool(lora_patch_specs) and any(p.dtype in FP8_STORAGE_DTYPES for p in transformer_info.model.parameters())
         )
+        # A GGUF build dequantizes each Linear per forward, a transient its resident size does not cover; zero for a
+        # Diffusers build.
+        dequant_bytes = peak_dequant_transient_bytes(transformer_info.model, inference_dtype)
         # This node has no activation estimate, so the cache floors its request at `device_working_mem_gb`, which then
-        # stands in for the activations. Sidecar patches stay on the device for the whole run, so they come on top of
-        # that floor rather than out of it. Patches merged into the weights leave nothing resident.
-        working_mem_bytes: Optional[int] = None
+        # stands in for the activations; without sidecar patches the dequantization copy is the whole request. Sidecar
+        # patches stay on the device for the whole run, so they come on top of that floor rather than out of it,
+        # with one layer's transients. For plain LoRA layers those follow each other: the base forward frees its
+        # dequantized weight before `linear_lora_forward` runs, so the larger one is reserved. Any other patch (LoKR,
+        # LoHA, a full layer) goes through `_aggregate_patch_parameters`, which dequantizes the weight again and holds
+        # it beside the full delta it builds, so both are reserved. Patches merged into the weights leave nothing
+        # resident.
+        working_mem_bytes: Optional[int] = dequant_bytes or None
         if lora_on_device:
             floor = int(context.config.get().device_working_mem_gb * 2**30)
             lora_bytes = sum(spec[0].calc_size() for spec in lora_patch_specs)
-            working_mem_bytes = floor + lora_bytes + _SIDECAR_TRANSIENT_BYTES
+            aggregates_with_weight = any(
+                not isinstance(layer, LoRALayer)
+                for spec in lora_patch_specs
+                for key, layer in spec[0].layers.items()
+                if key.startswith(SD3_LORA_TRANSFORMER_PREFIX)
+            )
+            transient = (
+                _SIDECAR_TRANSIENT_BYTES + dequant_bytes
+                if aggregates_with_weight
+                else max(_SIDECAR_TRANSIENT_BYTES, dequant_bytes)
+            )
+            working_mem_bytes = floor + lora_bytes + transient
 
         with ExitStack() as exit_stack:
             (cached_weights, transformer) = exit_stack.enter_context(
@@ -403,17 +507,22 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata, WithBoard):
                 list(enumerate(zip(timesteps[:-1], timesteps[1:], strict=True))),
                 desc=f"Denoising{TorchDevice.get_session_device_label()}",
             ):
+                do_classifier_free_guidance = any_cfg and not math.isclose(cfg_scale[step_idx], 1.0)
                 # Expand the latents if we are doing CFG.
                 latent_model_input = torch.cat([latents] * 2) if do_classifier_free_guidance else latents
                 # Expand the timestep to match the latent model input.
-                # Multiply by 1000 to match the default FlowMatchEulerDiscreteScheduler num_train_timesteps.
-                timestep = torch.tensor([t_curr * 1000], device=device).expand(latent_model_input.shape[0])
+                # The scheduler's own scale, sigma * num_train_timesteps, as diffusers' pipeline passes it.
+                timestep = torch.tensor([t_curr * num_train_timesteps], device=device).expand(
+                    latent_model_input.shape[0]
+                )
 
                 noise_pred = transformer(
                     hidden_states=latent_model_input,
                     timestep=timestep,
-                    encoder_hidden_states=prompt_embeds,
-                    pooled_projections=pooled_prompt_embeds,
+                    encoder_hidden_states=prompt_embeds if do_classifier_free_guidance else pos_prompt_embeds,
+                    pooled_projections=(
+                        pooled_prompt_embeds if do_classifier_free_guidance else pos_pooled_prompt_embeds
+                    ),
                     joint_attention_kwargs=None,
                     return_dict=False,
                 )[0]

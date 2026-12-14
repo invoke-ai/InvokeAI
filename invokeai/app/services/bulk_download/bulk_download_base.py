@@ -1,7 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import Optional
 
-from invokeai.app.services.bulk_download.bulk_download_common import BulkDownloadStatus
 from invokeai.app.services.images.images_common import ImageExportFormat
 
 
@@ -19,20 +18,12 @@ class BulkDownloadBase(ABC):
         uncategorized_owner_id: Optional[str] = None,
     ) -> None:
         """
-        Register the download, so the fetch endpoint can answer for it at once (building, owner), and build it on a
+        Register the download (`register`), so the fetch endpoint can answer for it at once, and build it on a
         thread the service owns, which `stop` ends between two images. Raises BulkDownloadBusyError for a `png16`
         download while another one is being built.
 
         `uncategorized_owner_id` is passed on to `handler`.
         """
-
-    @abstractmethod
-    def get_status(self, bulk_download_item_name: str) -> BulkDownloadStatus:
-        """Whether the archive is ready, still being built, failed (see `pop_failure`) or unknown."""
-
-    @abstractmethod
-    def pop_failure(self, bulk_download_item_name: str) -> Optional[str]:
-        """The reason a download failed, once; the download is forgotten afterwards."""
 
     @abstractmethod
     def handler(
@@ -91,4 +82,33 @@ class BulkDownloadBase(ABC):
 
         :param bulk_download_item_name: The name of the bulk download item.
         :return: The user_id of the owner, or None if not tracked.
+        """
+
+    @abstractmethod
+    def register(self, bulk_download_item_name: str, user_id: str) -> None:
+        """
+        Start tracking a download for its owner, with a fresh lease. Does nothing if it is already tracked.
+
+        :param bulk_download_item_name: The name of the bulk download item.
+        :param user_id: The ID of the user who initiated the download.
+        """
+
+    @abstractmethod
+    def take_ready(self, bulk_download_item_name: str) -> Optional[str]:
+        """
+        Record a poll of a tracked download; if its zip is ready, stop tracking it and return its path, atomically.
+
+        Only a download polled at least once can be claimed as orphaned. Once taken, it is gone for every other caller.
+
+        :param bulk_download_item_name: The name of the bulk download item.
+        :return: The path to serve, or None if the download is unknown or not ready yet.
+        """
+
+    @abstractmethod
+    def claim_orphaned(self, user_id: str) -> list[str]:
+        """
+        Atomically take over the user's polled downloads that nobody has polled recently, renewing their leases.
+
+        :param user_id: The ID of the user whose downloads to claim.
+        :return: The names of the claimed bulk download items.
         """

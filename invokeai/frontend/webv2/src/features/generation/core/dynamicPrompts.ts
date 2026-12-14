@@ -1,4 +1,4 @@
-import { planSeedSubmission, type SeedMode, type SeedStep, type SeedSubmissionPlan } from '@platform/core/seed';
+import { getSeedStep, type SeedMode, type SeedStep } from '@platform/core/seed';
 
 import type { EffectivePrompts, PromptTemplateSnapshot } from './promptTemplates';
 import type { DynamicPromptsSettings } from './types';
@@ -414,14 +414,13 @@ export interface GenerateSubmissionPrompts {
 export interface GenerateSubmissionPlan {
   /** Template-merged prompts, before negative-prompt suppression. */
   effectivePrompts: EffectivePrompts;
-  seedPlan: SeedSubmissionPlan;
   submission: GenerateSubmissionPrompts;
 }
 
 /**
  * The prompts and seeds a submission sends. `expandedPositivePrompts` are what the host expanded the merged positive
- * prompt into; they count only when dynamic prompts are on and that prompt has their syntax, so templates that introduce
- * syntax count too. With dynamic prompts off the prompt is sent as typed.
+ * prompt into; they count only when dynamic prompts are on and that prompt has their syntax, so templates that
+ * introduce syntax count too. With dynamic prompts off the prompt is sent as typed.
  */
 export const planGenerateSubmission = (
   source: GenerateSubmissionSource,
@@ -436,17 +435,9 @@ export const planGenerateSubmission = (
       ? expandedPositivePrompts
       : undefined;
   const seedBehaviour = positivePrompts ? source.dynamicPromptsSeedBehaviour : undefined;
-  const seedPlan = planSeedSubmission({
-    batchCount: source.batchCount,
-    promptCount: positivePrompts?.length ?? 1,
-    seedBehaviour: seedBehaviour ?? 'per-iteration',
-    seedMode: source.seedMode,
-    startSeed: source.seed,
-  });
 
   return {
     effectivePrompts,
-    seedPlan,
     submission: {
       batchCount: source.batchCount,
       // Disabling the negative prompt also suppresses the template's negative side.
@@ -455,7 +446,7 @@ export const planGenerateSubmission = (
       ...(positivePrompts ? { positivePrompts } : {}),
       seed: source.seed,
       ...(seedBehaviour ? { seedBehaviour } : {}),
-      seedStep: seedPlan.step,
+      seedStep: getSeedStep(source.seedMode),
     },
   };
 };

@@ -16,12 +16,23 @@ import {
   MOCK_BACKEND_PRECISE_EXPORT,
   MODEL_SEED_SETS,
 } from './mock-backend-fixtures.mjs';
+import { fixturePng, mediaDimensions } from './mock-media.mjs';
 import { createWorkingMemoryMock, WORKING_MEMORY_SCENARIOS } from './mock-working-memory.mjs';
+
+/**
+ * The server's case folding (`fold_case` in the database layer): each character becomes its simple lowercase, and
+ * stays as it is where that lowercase is more than one character (`İ`).
+ */
+const foldCase = (text) =>
+  Array.from(String(text), (character) => {
+    const lowered = character.toLowerCase();
+
+    return Array.from(lowered).length === 1 ? lowered : character;
+  }).join('');
 
 /** The canvas schema every mock project declares; the real server keeps the same floor per record. */
 const DEFAULT_CANVAS_SCHEMA_VERSION = 3;
 
-/** The 412 the real router raises when a client's maximum is below a project's floor. */
 const schemaUnsupported = (minimum, maximum) => [
   412,
   {
@@ -63,36 +74,19 @@ const writtenRecordOf = ({ workspace, ...project }) => ({
 /** In-memory test backend; no Socket.IO. POST /__reset restores the startup profile unless ?profile= overrides it. */
 
 const FIXED_EPOCH_MS = Date.parse(MOCK_BACKEND_FIXED_EPOCH);
-const TINY_PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XcX1WQAAAABJRU5ErkJggg==',
-  'base64'
-);
 const FIXTURE_VIDEO = readFileSync(resolve(import.meta.dirname, 'mock-assets/fixture-video.mp4'));
 const FIXTURE_VIDEO_POSTER = readFileSync(resolve(import.meta.dirname, 'mock-assets/fixture-video.webp'));
-// Share the backend-pinned capabilities fixture to keep journey payloads aligned with the real API.
 const ARCHITECTURE_CAPABILITIES = JSON.parse(
   readFileSync(
-    resolve(import.meta.dirname, '../src/features/generation/core/__fixtures__/architectureCapabilities.json'),
+    resolve(import.meta.dirname, '../src/features/models/core/__fixtures__/architectureCapabilities.json'),
     'utf8'
   )
 );
 
 /**
- * POST /__faults sets capabilities to error, empty, or ok, and `intermediatesCaller` to admin, user or
- * multiuser-admin, until POST /__reset; independent of workload profile. `user` and `multiuser-admin` also turn on
- * multi-user auth, with a non-admin or an admin session: sign in with any email and password (or reload a page that
- * already holds the token). `sharedBoards: true` adds boards other accounts own (`SHARED_BOARD_FIXTURES`), which the
- * caller sees through general access, a membership, or admin rights. `user` also makes the admin-only image storage
- * routes answer 403. `imageMoves` seeds the image move journal: `idle` (the
- * default), `needs-recovery` (an interrupted job that only Recover can finish), `failed` (a job that ended in error,
- * which counts as finished) or `instant` (a move so small it commits before the POST answers, so `is_running` is
- * already false). Like the real service, Start Move is refused while any queue item is pending or in progress (the
- * representative profile seeds some; clear the queue first). While a move runs or a job awaits recovery, image files,
- * media mutations and enqueueing answer 409 like the real maintenance guard; listings stay readable.
- * `workingMemory` selects a calibration device scenario, and `stoppedCalibration: <main model key>` gives that model an
- * attempt Stop aborted, `runningCalibration: <main model key>` one still running, which holds the GPU,
- * `modelChangedCalibration: <main model key>` one whose steps failed for a changed model (see
- * mock-working-memory.mjs).
+ * POST /__faults overrides until POST /__reset: capabilities, `intermediatesCaller` (user/multiuser-admin enable auth),
+ * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant), `missingImageFiles` (image names whose records stay
+ * listed while `/full` and `/thumbnail` answer 410; default none) and calibration (mock-working-memory.mjs).
  */
 const CAPABILITY_FAULTS = new Set(['ok', 'error', 'empty']);
 const INTERMEDIATES_CALLERS = new Set(['admin', 'user', 'multiuser-admin']);
@@ -101,20 +95,17 @@ const IMAGE_MOVE_MAINTENANCE_DETAIL = 'Image storage maintenance is active';
 /** The job states the real service counts as finished; any other journaled job still needs recovery. */
 const FINISHED_IMAGE_MOVE_JOB_STATES = new Set(['committed', 'error']);
 const IMAGE_STORAGE_LAYOUTS = new Set(['flat', 'date', 'type', 'hash']);
-/** Status reads a running move or recovery takes to finish, so polling clients observe it in progress. */
 const IMAGE_MOVE_TICKS = 2;
 
 const createFaults = () => ({
   capabilities: 'ok',
   imageMoves: 'idle',
+  missingImageFiles: [],
   intermediatesCaller: 'admin',
   workingMemory: 'ok',
 });
 
-/**
- * Every fixture image is stored flat, so the move count is the whole library whenever the configured layout
- * differs from the one the last committed move left the files in.
- */
+/** Fixture images are stored flat, so a move counts the whole library whenever the layout differs. */
 const createImageStorage = () => ({
   layout: 'flat',
   storedLayout: 'flat',
@@ -181,7 +172,6 @@ const startImageMoveOperation = (state, operation, { instant = false } = {}) => 
   }
 };
 
-/** Each status read advances a running operation; it commits on the last tick. */
 const tickImageMove = (state) => {
   const storage = state.imageStorage;
 
@@ -202,10 +192,7 @@ const isImageMoveMaintenanceActive = (state) =>
 const hasActiveQueueWork = (state) =>
   [...state.queueItems.values()].some((item) => item.status === 'pending' || item.status === 'in_progress');
 
-/**
- * The real maintenance guard covers image uploads, deletions, edits, star changes, copies, downloads, image files
- * and board-image membership, plus deleting a board with its images; listings and DTO reads stay open.
- */
+/** Mirrors the real maintenance guard: media mutations and files refuse; listings and DTO reads stay open. */
 const isImageMoveMaintenanceRoute = (method, path, url) => {
   if (path.startsWith('/api/v1/board_images')) {
     return true;
@@ -237,7 +224,6 @@ const INBOX_MANAGED_ACTIONS = new Set(['rename', 'archive', 'set_general_access'
 
 const OTHER_USER_NAMES = { 'user-ana': 'Ana', 'user-ben': 'Ben', 'user-cleo': 'Cleo', 'user-dee': 'Dee' };
 
-/** Boards other accounts own: one per way the caller can see one, and one only an admin sees. */
 const SHARED_BOARD_FIXTURES = [
   {
     board_id: 'shared-editor',
@@ -268,7 +254,6 @@ const seedSharedBoards = (state) => {
   }
 };
 
-/** The caller's access to a board, as `BoardAccessService` reports it. */
 const boardAccessFor = (state, faults, board, { ignoreInbox = false } = {}) => {
   const ownerId = board.user_id ?? MOCK_USER_ID;
   const isAdmin = isAdminCaller(faults);
@@ -297,13 +282,11 @@ const BOARD_UNREADABLE = [
   { detail: { code: 'board_unreadable', message: 'Not authorized to access this board' } },
 ];
 
-/** The server's answer for a readable board whose action the caller's role forbids. */
 const BOARD_ACTION_FORBIDDEN = [
   403,
   { detail: { code: 'board_action_denied', message: 'Not authorized to change this board' } },
 ];
 
-/** 403 for a board the caller cannot read or an action their role does not allow, else null. */
 const boardRefusal = (state, faults, board, action) => {
   const access = boardAccessFor(state, faults, board);
   if (!access.readable) {
@@ -312,10 +295,7 @@ const boardRefusal = (state, faults, board, action) => {
   return access.allows(action) ? null : BOARD_ACTION_FORBIDDEN;
 };
 
-/**
- * Mirrors the server's claim rule: an import commits by adopting a staging board, which must be the caller's own,
- * unshared (restricted, with no members), in no project, and nobody's inbox.
- */
+/** Mirrors the server's claim rule: the staging board is the caller's own, unshared, projectless, nobody's inbox. */
 const boardClaimRefusal = (state, board) =>
   (board.user_id ?? MOCK_USER_ID) !== MOCK_USER_ID ||
   (board.general_access ?? 'restricted') !== 'restricted' ||
@@ -327,7 +307,6 @@ const boardClaimRefusal = (state, board) =>
 
 const MOCK_USER_ID = 'fixture-user';
 
-/** The intermediates rows a summary shows under its filters; a `matching` preview scope resolves the same way. */
 const matchingIntermediates = (rows, { isAdmin, ownerFilter, projectId, search }) => {
   const needle = (search ?? '').toLowerCase();
   return rows
@@ -356,7 +335,6 @@ const mockNonAdminUser = () => ({
 
 const clone = (value) => structuredClone(value);
 
-/** Starter bundles keep fresh-install onboarding reachable in journeys. */
 const STARTER_MODEL = {
   base: 'sd-1',
   description: 'Fixture starter model',
@@ -364,10 +342,10 @@ const STARTER_MODEL = {
   is_installed: false,
   name: 'Fixture Starter',
   source: 'https://example.invalid/fixture-starter.safetensors',
+  source_urls: ['https://example.invalid/models/fixture-starter'],
   type: 'main',
 };
 
-/** The hosted starter whose source a fixture record carries, so that record reads as catalog-managed. */
 const EXTERNAL_STARTER_MODEL = {
   base: 'external',
   description: 'Fixture hosted starter model',
@@ -384,7 +362,17 @@ const STARTER_MODELS_RESPONSE = {
   starter_bundles: {
     'sd-1': { models: [STARTER_MODEL], name: 'Stable Diffusion 1.5' },
     sdxl: {
-      models: [{ ...STARTER_MODEL, base: 'sdxl', name: 'Fixture Starter XL' }],
+      models: [
+        {
+          ...STARTER_MODEL,
+          base: 'sdxl',
+          name: 'Fixture Starter XL',
+          source_urls: [
+            'https://example.invalid/models/fixture-starter-xl',
+            'https://example.invalid/models/fixture-starter-xl-quantized',
+          ],
+        },
+      ],
       name: 'SDXL',
     },
   },
@@ -410,10 +398,7 @@ const getStarterModelsResponse = (state) => {
 /** The backend's `EXTERNAL_PROVIDER_FIELDS`, in its order: the config route lists each, configured or not. */
 const EXTERNAL_PROVIDER_IDS = ['alibabacloud', 'atlascloud', 'gemini', 'openai', 'seedream'];
 
-/**
- * Hosted-provider credentials as the config route reports them. A provider the profile's hosted records route to has a
- * key, since the backend removes a provider's records when its key is removed; the rest have none.
- */
+/** The backend removes a provider's records with its key, so providers the hosted records route to have one. */
 const createExternalProviderConfigs = (models) => {
   const routed = new Set(
     models.filter((model) => model.type === 'external_image_generator').map((model) => model.provider_id)
@@ -427,7 +412,6 @@ const createExternalProviderConfigs = (models) => {
   );
 };
 
-/** The backend drops a provider's hosted records when its key is removed or reset. */
 const removeExternalModelsForProvider = (state, providerId) => {
   for (const [key, model] of state.models) {
     if (model.type === 'external_image_generator' && model.provider_id === providerId) {
@@ -438,13 +422,11 @@ const removeExternalModelsForProvider = (state, providerId) => {
 
 const DELIVERY_CLAIM_TTL_MS = 120_000;
 
-/** The wildcard the server stores; the caller owns every wildcard the mock holds. */
 const SEEDED_WILDCARD_NAMES = ['animals', 'colors', 'styles/painting'];
 
 /** Most ids one `POST /api/v1/wildcards/delete` takes, as `MAX_WILDCARD_BATCH_SIZE` on the server. */
 const MAX_WILDCARD_BATCH_SIZE = 1000;
 
-/** `count` wildcards: the seeded names first, then numbered ones, as `?wildcards=<count>` on a reset asks. */
 const createWildcards = (count) =>
   new Map(
     Array.from({ length: count }, (_, index) => {
@@ -461,7 +443,6 @@ const sortedWildcards = (state) =>
 const wildcardNameTaken = (state, name, exceptId = null) =>
   [...state.wildcards.values()].some((wildcard) => wildcard.name === name && wildcard.id !== exceptId);
 
-/** `clock` is the working-memory mock's time source (see mock-working-memory.mjs). */
 const createState = (profile, clock) => {
   const fixture = assertMockBackendFixture(createMockBackendFixture(profile));
   const models = new Map(fixture.models.map((model) => [model.key, clone(model)]));
@@ -469,18 +450,14 @@ const createState = (profile, clock) => {
   return {
     boardMembers: new Map(),
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
-    // Dismiss the beta notice and What's New notes so journeys start on the requested page.
-    clientState: new Map([
-      [
-        'webv2:workbench-settings',
-        JSON.stringify({ betaNoticeAcknowledged: true, whatsNewSeenVersion: MOCK_APP_VERSION }),
-      ],
-    ]),
+    // Dismiss the What's New notes so journeys start on the requested page.
+    clientState: new Map([['webv2:workbench-settings', JSON.stringify({ whatsNewSeenVersion: MOCK_APP_VERSION })]]),
     externalProviders: createExternalProviderConfigs(fixture.models),
     images: new Map(fixture.images.map((image) => [image.image_name, clone(image)])),
+    /** The generation metadata `GET /images/i/{name}/metadata` serves per image name; only `POST /__image-metadata` seeds entries. */
+    imageMetadata: new Map(),
     imageStorage: createImageStorage(),
     models,
-    /** What re-identify fills in per model key; only `POST /__models` seeds entries. */
     modelProbes: new Map(),
     mutationClock: 0,
     nextBoardNumber: fixture.boards.length + 1,
@@ -506,7 +483,6 @@ const createState = (profile, clock) => {
     /** Custom workflow thumbnails by workflow id; the version stands in for the server's cache-busting query. */
     workflowThumbnails: new Map(),
     nextWorkflowThumbnailVersion: 1,
-    /** Every workflow-library request since the last reset, so journeys can prove which writes happened. */
     workflowRequests: [],
     libraryScenario: null,
     hasLibraryPageFailed: false,
@@ -542,7 +518,6 @@ const timestamp = (state) => {
 /** Keep both map endpoints on one fixed projection timestamp; timestamp(state) advances on every call. */
 const IMAGE_MAP_UPDATED_AT = '2026-01-01 00:00:00.000';
 
-/** The backend's `media_kind` query param: 'image' or 'video', or null (both) when absent or unknown. */
 const getRequestedMediaKind = (url) => {
   const mediaKind = url.searchParams.get('media_kind');
 
@@ -611,7 +586,6 @@ const readRawBody = (request) =>
     request.on('error', reject);
   });
 
-/** The bytes and declared type of one named part of a multipart/form-data body, or null. */
 const readMultipartFile = async (request, fieldName) => {
   const boundary = /boundary=(?:"([^"]+)"|([^;]+))/.exec(request.headers['content-type'] ?? '');
 
@@ -708,11 +682,7 @@ const parseClientStateValue = (value) => {
   }
 };
 
-/**
- * Mirrors `POST /api/v1/gallery/usage` over the fixtures: projects (content and the caller's workspace), library
- * workflows, legacy editor client state and active queue items that name checked media. The mock has one account, so
- * other accounts never use anything.
- */
+/** Mirrors `POST /api/v1/gallery/usage` over the fixtures; the mock has one account, so other accounts use nothing. */
 const galleryMediaUsage = (state, faults, body) => {
   const imageNames = Array.isArray(body.image_names) ? body.image_names : [];
   const videoNames = Array.isArray(body.video_names) ? body.video_names : [];
@@ -722,8 +692,7 @@ const galleryMediaUsage = (state, faults, body) => {
     return [422, { detail: 'board_id cannot be combined with image_names or video_names' }];
   }
 
-  // As the server: only media the caller may delete is checked, images and videos alike (fixture images carry no
-  // owner and are the caller's).
+  // As the server: only media the caller may delete is checked; fixture images carry no owner.
   const isCallers = (item) => (item.owner_user_id ?? MOCK_USER_ID) === MOCK_USER_ID;
   let checked;
 
@@ -945,10 +914,7 @@ const compareGalleryItems = (left, right, orderDir, starredFirst) => {
   );
 };
 
-/**
- * Whether `board_id=all` lists the board's items, as the server's listing of every readable board: an active board the
- * caller may read.
- */
+/** As the server's `board_id=all` listing: an active board the caller may read. */
 const isListedBoard = (state, faults, boardId) => {
   const board = state.boards.get(boardId);
 
@@ -964,7 +930,7 @@ const filterGalleryItems = (state, url, faults, { createdDate, starredFirst } = 
   const mediaKind = getRequestedMediaKind(url);
   const origin = url.searchParams.get('origin');
   const starred = getOptionalBoolean(url, 'starred');
-  const searchTerm = url.searchParams.get('search_term')?.trim().toLocaleLowerCase() ?? '';
+  const searchTerm = foldCase(url.searchParams.get('search_term')?.trim() ?? '');
 
   return getGalleryCandidates(state)
     .filter(({ item, origin: itemOrigin, searchable }) => {
@@ -1000,7 +966,7 @@ const filterGalleryItems = (state, url, faults, { createdDate, starredFirst } = 
         return false;
       }
       if (searchTerm) {
-        const document = `${JSON.stringify(searchable ?? {})} ${item.created_at}`.toLocaleLowerCase();
+        const document = foldCase(`${JSON.stringify(searchable ?? {})} ${item.created_at}`);
 
         if (!document.includes(searchTerm)) {
           return false;
@@ -1056,7 +1022,7 @@ const listVideos = (state, url) => {
   const boardId = url.searchParams.get('board_id');
   const categories = getRequestedCategories(url);
   const intermediate = getOptionalBoolean(url, 'is_intermediate');
-  const searchTerm = url.searchParams.get('search_term')?.trim().toLocaleLowerCase() ?? '';
+  const searchTerm = foldCase(url.searchParams.get('search_term')?.trim() ?? '');
   const orderDir = url.searchParams.get('order_dir')?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
   const starredFirst = url.searchParams.get('starred_first') !== 'false';
   const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
@@ -1077,8 +1043,7 @@ const listVideos = (state, url) => {
       }
 
       return (
-        !searchTerm ||
-        `${JSON.stringify(video.metadata ?? {})} ${video.created_at}`.toLocaleLowerCase().includes(searchTerm)
+        !searchTerm || foldCase(`${JSON.stringify(video.metadata ?? {})} ${video.created_at}`).includes(searchTerm)
       );
     })
     .map(toVideoDto)
@@ -1109,7 +1074,7 @@ const listVideos = (state, url) => {
   };
 };
 
-/** The project this board is the inbox of, if any. Derived from `projects.board_id`, as the backend derives it. */
+/** Derived from `projects.board_id`, as the backend derives it. */
 const inboxProjectIdForBoard = (state, boardId) =>
   [...state.projects.values()].find((project) => project.board_id === boardId)?.project_id ?? null;
 
@@ -1121,6 +1086,7 @@ const boardSnapshotItems = (state, boardId) => {
       .filter((image) => image.board_id === boardId && !image.is_intermediate && visible(image.image_category))
       .map((image) => ({
         category: image.image_category,
+        created_at: image.created_at,
         kind: 'image',
         name: image.image_name,
         starred: Boolean(image.starred),
@@ -1135,6 +1101,7 @@ const boardSnapshotItems = (state, boardId) => {
       )
       .map((video) => ({
         category: video.video_category,
+        created_at: video.created_at,
         kind: 'video',
         name: video.video_name,
         starred: Boolean(video.starred),
@@ -1189,8 +1156,7 @@ const boardDto = (state, board, faults) => {
     cover_video_name: cover?.kind === 'video' ? cover.name : null,
     image_count: images.filter((image) => image.image_category === 'general').length,
     is_inbox: inboxProjectIdForBoard(state, board.board_id) !== null,
-    // Membership is stored on the board; the backend sends null for a Library board, and to anyone but the owner
-    // and admins.
+    // The backend sends null for a Library board, and to anyone but the owner and admins.
     project_id: access.role === 'owner' || isAdminCaller(faults) ? projectId : null,
     video_count: videos.length,
   };
@@ -1202,7 +1168,7 @@ const listImages = (state, url) => {
   const createdFrom = url.searchParams.get('created_from');
   const createdTo = url.searchParams.get('created_to');
   const orderDir = url.searchParams.get('order_dir')?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
-  const searchTerm = url.searchParams.get('search_term')?.trim().toLocaleLowerCase() ?? '';
+  const searchTerm = foldCase(url.searchParams.get('search_term')?.trim() ?? '');
   const starredFirst = url.searchParams.get('starred_first') === 'true';
   const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
   const limit = Math.max(0, Number(url.searchParams.get('limit') ?? 100) || 0);
@@ -1225,7 +1191,7 @@ const listImages = (state, url) => {
       return false;
     }
 
-    return !searchTerm || image.image_name.toLocaleLowerCase().includes(searchTerm);
+    return !searchTerm || foldCase(image.image_name).includes(searchTerm);
   });
 
   items.sort((left, right) => {
@@ -1288,13 +1254,15 @@ const writeJson = (response, status, value) => {
   response.end(body);
 };
 
-const writePng = (response) => {
+const writePng = (response, image, thumbnail) => {
+  const { width, height } = mediaDimensions(image, thumbnail);
+  const bytes = fixturePng(width, height);
   response.writeHead(200, {
     'cache-control': 'public, max-age=3600',
-    'content-length': TINY_PNG.length,
+    'content-length': bytes.length,
     'content-type': 'image/png',
   });
-  response.end(TINY_PNG);
+  response.end(bytes);
 };
 
 const writeBinary = (response, status, body, headers) => {
@@ -1385,7 +1353,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       }
 
       if (method === 'POST' && path === '/__models') {
-        // Test seam: adds model records, from a named seed set or given whole; the profiles' counts stay fixed.
         const body = await readJsonBody(request);
         if (body.set !== undefined && !Object.hasOwn(MODEL_SEED_SETS, body.set)) {
           return json(400, { detail: `Unknown model seed set: ${String(body.set)}` });
@@ -1401,6 +1368,19 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           }
         }
         return json(200, { keys: entries.map(({ record }) => record.key), ok: true });
+      }
+
+      if (method === 'POST' && path === '/__image-metadata') {
+        // Test seam: the generation metadata an image's record serves, which the fixtures leave empty.
+        const body = await readJsonBody(request);
+        if (!state.images.has(body.image_name)) {
+          return json(404, { detail: 'Image not found' });
+        }
+        if (!body.metadata || typeof body.metadata !== 'object' || Array.isArray(body.metadata)) {
+          return json(400, { detail: 'metadata must be an object' });
+        }
+        state.imageMetadata.set(body.image_name, clone(body.metadata));
+        return json(200, { ok: true });
       }
 
       if (path === '/__faults') {
@@ -1460,6 +1440,16 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             });
           }
 
+          if (body.missingImageFiles !== undefined) {
+            const names = body.missingImageFiles;
+
+            if (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || !state.images.has(name))) {
+              return json(400, { detail: 'missingImageFiles must list existing image names' });
+            }
+
+            faults.missingImageFiles = [...names];
+          }
+
           if (imageMoves !== undefined && imageMoves !== null) {
             if (!IMAGE_MOVE_FAULTS.has(imageMoves)) {
               return json(400, { detail: `Unknown image moves fault: ${String(imageMoves)}` });
@@ -1479,7 +1469,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         return json(200, { ok: true, faults: { ...faults } });
       }
 
-      // Changes what another account's board grants the caller behind the page's back: a share or a revocation.
       if (method === 'POST' && path === '/__board-access') {
         const body = await readJsonBody(request);
         const board = state.boards.get(body.board_id);
@@ -1508,6 +1497,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       if (method === 'GET' && path === '/api/v1/auth/status') {
         return json(200, {
           admin_email: null,
+          has_single_user_work: false,
           multiuser_enabled: isMultiuserCaller(faults),
           setup_required: false,
           strict_password_checking: false,
@@ -1526,6 +1516,18 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         if (method === 'POST' && (path === '/api/v1/auth/media-cookie' || path === '/api/v1/auth/logout')) {
           return json(200, { success: true });
+        }
+        // The mock never had single-user mode: no work waits, and a transfer moves nothing.
+        if (path === '/api/v1/auth/single-user-work' || path === '/api/v1/auth/single-user-work/transfer') {
+          if (!isAdminCaller(faults)) {
+            return json(403, { detail: 'Admin privileges required' });
+          }
+          if (method === 'GET' && path === '/api/v1/auth/single-user-work') {
+            return json(200, {});
+          }
+          if (method === 'POST' && path === '/api/v1/auth/single-user-work/transfer') {
+            return json(200, { moved: {}, skipped: {} });
+          }
         }
       }
 
@@ -1582,12 +1584,26 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         });
       }
 
+      if (method === 'GET' && path === '/api/v1/image_map/vocab') {
+        return json(200, {
+          terms: ['architectural study', 'watercolor'],
+          state: 'ready',
+          error: null,
+          max_terms: 500,
+          max_term_length: 64,
+        });
+      }
+
       if (method === 'POST' && path === '/api/v1/image_map/refresh') {
         return json(200, { enqueued: true });
       }
 
       if (method === 'GET' && path === '/api/v1/app/version') {
         return json(200, { version: MOCK_APP_VERSION });
+      }
+
+      if (method === 'GET' && path === '/api/v1/app/app_deps') {
+        return json(200, { CUDA: 'N/A', invokeai: MOCK_APP_VERSION });
       }
 
       if (method === 'GET' && path === '/api/v1/app/frontend_config') {
@@ -1752,8 +1768,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           const name = requested.name ?? `Project Name #${projectNumber}`;
           const projectId = requested.project_id ?? `mock-project-${projectNumber}`;
 
-          // Refusals come before anything is written: a refused create claims no board, as the server's one
-          // transaction would not.
+          // Refusals come before any write: a refused create claims no board.
           const minimum = requested.minimum_canvas_schema_version ?? DEFAULT_CANVAS_SCHEMA_VERSION;
           const maximum = clientMaximum(requested.max_canvas_schema_version);
           if (minimum > maximum) {
@@ -1765,7 +1780,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               ...documentSchemaUnsupported(documentFloor, documentMaximum(requested.max_document_schema_version))
             );
           }
-          // The caller's first workspace, stored with the content: only beside split content, as the server has it.
           const workspaceData = requested.workspace ?? null;
           if (workspaceData !== null && documentFloor < SPLIT_DOCUMENT_SCHEMA_VERSION) {
             return json(400, {
@@ -1823,7 +1837,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           state.nextProjectNumber += 1;
           state.projects.set(project.project_id, project);
 
-          // The answer carries the workspace this create stored, null when it carried none.
           return json(200, { ...writtenRecordOf(project), workspace: project.workspace });
         }
       }
@@ -1943,14 +1956,12 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             };
           }
 
-          // The board's name tracks the project's; the two commit together.
           const board = state.boards.get(project.board_id);
           if (board) {
             board.board_name = project.name;
             board.updated_at = project.updated_at;
           }
 
-          // The answer carries the workspace this write saved, null when it carried none.
           return json(200, { ...writtenRecordOf(project), workspace: workspaceRequest ? project.workspace : null });
         }
         if (method === 'DELETE') {
@@ -1960,8 +1971,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               return json(422, { detail: 'boards must be release or delete' });
             }
             state.projects.delete(projectId);
-            // The inbox goes with the project; the other boards are released or go too. Media survives as
-            // uncategorized either way.
+            // The inbox goes with the project; other boards are released or deleted; media survives uncategorized.
             const removedBoardIds = new Set([project.board_id]);
             for (const board of state.boards.values()) {
               if ((board.project_id ?? null) === projectId && board.board_id !== project.board_id) {
@@ -2082,8 +2092,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
       const queueItemDeliveryMatch = /^\/api\/v1\/queue\/[^/]+\/i\/(\d+)\/delivery$/.exec(path);
       if (queueItemDeliveryMatch && method === 'POST') {
-        // Like the backend: one claimant at a time stages an item's results until it confirms, releases, or its claim
-        // expires; a confirmed item stays delivered.
+        // Like the backend: one claimant stages an item until it confirms, releases or expires.
         const itemId = Number(queueItemDeliveryMatch[1]);
         if (!state.queueItems.has(itemId)) {
           return json(404, { detail: 'Queue item not found' });
@@ -2197,7 +2206,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(200, scopedItems.find((item) => item.status === 'in_progress') ?? null);
         }
         if (action === 'next') {
-          return json(200, scopedItems.find((item) => item.status === 'pending' || item.status === 'waiting') ?? null);
+          // Like the backend: only a pending item is next; a waiting one has already started.
+          return json(200, scopedItems.find((item) => item.status === 'pending') ?? null);
         }
         if (action === 'list_all') {
           return json(200, scopedItems);
@@ -2221,7 +2231,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             ids
               .map((itemId) => itemsById.get(itemId))
               .filter((item) => item !== undefined)
-              // SessionQueueItemSummary: an item without its session, workflow or lineage beyond the parent.
               .map((item) =>
                 Object.fromEntries(
                   [
@@ -2244,20 +2253,52 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               )
           );
         }
+        if (action === 'active_ids' && method === 'GET') {
+          // Match the production status-indexed active-id read, within the requested origin scope.
+          const idsForStatus = (status) =>
+            scopedItems
+              .filter((item) => item.status === status)
+              .map((item) => item.item_id)
+              .sort((left, right) => right - left);
+          const isScoped = url.searchParams.has('origin_prefix');
+          const executingRoots = new Set(
+            isScoped
+              ? scopedItems
+                  .filter((item) => item.status === 'in_progress')
+                  .map((item) => item.root_item_id ?? item.item_id)
+              : []
+          );
+          const waitingIds = idsForStatus('waiting');
+          const requiredWaitingIds = waitingIds.filter((id) => executingRoots.has(id));
+          const ordinaryWaitingIds = waitingIds
+            .filter((id) => !executingRoots.has(id))
+            .slice(0, Math.max(0, 50 - requiredWaitingIds.length));
+          const ids = [
+            ...idsForStatus('in_progress'),
+            ...[...requiredWaitingIds, ...ordinaryWaitingIds].sort((left, right) => right - left),
+          ];
+          return json(200, {
+            executing_root_item_ids: isScoped ? [...executingRoots].sort((left, right) => left - right) : null,
+            item_ids: ids,
+            total_count: ids.length,
+          });
+        }
         if (action === 'item_ids' || action === 'list') {
           const descending = url.searchParams.get('order_dir')?.toUpperCase() !== 'ASC';
-          const itemIds = scopedItems.map((item) => item.item_id).sort((left, right) => left - right);
-          // Like the backend: an optional limit from 1 to MAX_QUEUE_ITEM_IDS_PER_REQUEST returns the head of the
-          // order, and total_count is then the number of ids returned.
+          const itemIds = [...scopedItems]
+            .sort(
+              (left, right) =>
+                (descending
+                  ? right.created_at.localeCompare(left.created_at)
+                  : left.created_at.localeCompare(right.created_at)) || left.item_id - right.item_id
+            )
+            .map((item) => item.item_id);
+          // Like the backend: a limit returns the head of the order, and total_count is then the number returned.
           const limit = action === 'item_ids' ? url.searchParams.get('limit') : null;
 
           if (limit !== null && !(/^\d+$/.test(limit) && Number(limit) >= 1 && Number(limit) <= 1000)) {
             return json(422, { detail: 'limit must be an integer from 1 to 1000' });
           }
-          if (descending) {
-            itemIds.reverse();
-          }
-
           const returned = limit === null ? itemIds : itemIds.slice(0, Number(limit));
 
           return json(200, { item_ids: returned, total_count: returned.length });
@@ -2265,14 +2306,13 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         if (action === 'cancel_all' && method === 'PUT') {
           const originPrefix = url.searchParams.get('origin_prefix');
 
-          // Calibration items live with the working-memory mock; see mock-working-memory.mjs.
           if (originPrefix !== null && state.workingMemory.isCalibrationPrefix(originPrefix)) {
             return json(200, { canceled: state.workingMemory.cancelByOrigin(originPrefix) });
           }
 
           let canceled = 0;
           for (const item of scopedItems) {
-            if (item.status === 'pending' || item.status === 'in_progress') {
+            if (ACTIVE_QUEUE_STATUSES.has(item.status)) {
               item.status = 'canceled';
               canceled += 1;
             }
@@ -2316,8 +2356,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(200, { canceled });
         }
         if (action === 'retry_items_by_id' && method === 'PUT') {
-          // Like the backend: a failed or canceled item retries its failed or canceled root, once, as a new pending
-          // item with a fresh session; the result names the retried roots and pairs each with its rerun.
+          // Like the backend: each failed or canceled root retries once as a new pending item paired with its rerun.
           const itemIds = await readJsonBody(request, []);
           const retriedItems = [];
           const seenRoots = new Set();
@@ -2421,8 +2460,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(404, { detail: 'Model not found' });
         }
         if (method === 'PATCH') {
-          // Submitted fields replace stored ones wholesale and the key stays, as in ModelRecordService.update_model.
-          // Unlike the backend, it accepts any field: no validation and no 409 for a field the model's config lacks.
+          // Fields replace stored ones wholesale, as in update_model, but without the backend's validation or 409s.
           const updated = { ...model, ...(await readJsonBody(request)), key };
           state.models.set(key, updated);
           return json(200, clone(updated));
@@ -2825,8 +2863,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             ...(changes.general_access !== undefined ? ['set_general_access'] : []),
             ...(moves ? ['move'] : []),
           ];
-          // As the router does: the caller's role first, as if the board were not an inbox; then the inbox, which takes
-          // its name, archived state and access from the project and cannot move, refuses what its project owns.
+          // As the router: the caller's role first, then the inbox refuses what its project owns.
           for (const action of requiredActions) {
             if (!boardAccessFor(state, faults, board, { ignoreInbox: true }).allows(action)) {
               return json(...BOARD_ACTION_FORBIDDEN);
@@ -2959,7 +2996,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         const now = timestamp(state);
         const image = {
           board_id: boardId && state.boards.has(boardId) ? boardId : null,
-          created_at: now,
+          created_at: url.searchParams.get('created_at') ?? now,
           deleted_at: null,
           has_workflow: false,
           height: 1,
@@ -2981,6 +3018,11 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         state.images.set(imageName, image);
         response.setHeader('location', image.image_url);
         return json(201, image);
+      }
+
+      // Bulk downloads are not modeled, so no account has archives to resume.
+      if (method === 'POST' && path === '/api/v1/images/download/claim') {
+        return json(200, { bulk_download_item_names: [] });
       }
 
       if (method === 'POST' && (path === '/api/v1/images/star' || path === '/api/v1/images/unstar')) {
@@ -3041,7 +3083,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           state.images.set(imageName, {
             ...clone(source),
             board_id: boardId,
-            created_at: now,
             image_name: imageName,
             image_url: `/api/v1/images/i/${imageName}/full`,
             is_intermediate: false,
@@ -3088,7 +3129,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           state.videos.set(videoName, {
             ...clone(source),
             board_id: boardId,
-            created_at: now,
             is_intermediate: false,
             starred: false,
             updated_at: now,
@@ -3123,10 +3163,16 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       }
 
       const imageAssetMatch = /^\/api\/v1\/images\/i\/([^/]+)\/(full|thumbnail)$/.exec(path);
-      if (method === 'GET' && imageAssetMatch) {
+      if ((method === 'GET' || method === 'HEAD') && imageAssetMatch) {
         const imageName = decodeURIComponent(imageAssetMatch[1]);
 
-        return state.images.has(imageName) ? writePng(response) : json(404, { detail: 'Image not found' });
+        const image = state.images.get(imageName);
+        if (image && faults.missingImageFiles.includes(imageName)) {
+          return json(410, { detail: 'Image file missing' });
+        }
+        return image
+          ? writePng(response, image, imageAssetMatch[2] === 'thumbnail')
+          : json(404, { detail: 'Image not found' });
       }
 
       const imageExportFormatsMatch = /^\/api\/v1\/images\/i\/([^/]+)\/export-formats$/.exec(path);
@@ -3167,7 +3213,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(409, { detail: 'The image has no precise asset' });
         }
 
-        return writeBinary(response, 200, TINY_PNG, {
+        return writeBinary(response, 200, fixturePng(64, 64), {
           'cache-control': 'no-store',
           'content-disposition': `attachment; filename="${imageName.replace(/\.[^.]+$/, '')}-16bit.png"`,
           'content-type': 'image/png',
@@ -3185,7 +3231,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
       const imageMetadataMatch = /^\/api\/v1\/images\/i\/([^/]+)\/metadata$/.exec(path);
       if (method === 'GET' && imageMetadataMatch) {
-        return json(200, {});
+        return json(200, state.imageMetadata.get(decodeURIComponent(imageMetadataMatch[1])) ?? {});
       }
 
       const imageMatch = /^\/api\/v1\/images\/i\/([^/]+)$/.exec(path);
@@ -3227,7 +3273,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         const video = {
           board_id: boardId && state.boards.has(boardId) ? boardId : null,
-          created_at: timestamp(state),
+          created_at: url.searchParams.get('created_at') ?? timestamp(state),
           duration: 1,
           fps: 10,
           graph: null,
@@ -3448,6 +3494,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         };
       };
       const workflowListItem = ({ workflow: _workflow, ...item }) => workflowRecord(item);
+      const hasBeenOpened = url.searchParams.get('has_been_opened');
+      const matchesOpened = (workflow) =>
+        hasBeenOpened === null || (hasBeenOpened === 'true') === Boolean(workflow.opened_at);
       const workflowTags = (workflow) =>
         String(workflow.tags ?? '')
           .split(',')
@@ -3487,6 +3536,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           counts[tag] = [...state.workflows.values()].filter(
             (workflow) =>
               (categories.length === 0 || categories.includes(workflow.category)) &&
+              matchesOpened(workflow) &&
               workflowTags(workflow).includes(tag)
           ).length;
         }
@@ -3525,7 +3575,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         return json(200, workflowRecord(workflow));
       }
 
-      const workflowMatch = /^\/api\/v1\/workflows\/i\/([^/]+)(\/opened_at|\/thumbnail)?$/.exec(path);
+      const workflowMatch = /^\/api\/v1\/workflows\/i\/([^/]+)(\/opened_at|\/last_run_at|\/thumbnail)?$/.exec(path);
       if (workflowMatch) {
         const workflowId = decodeURIComponent(workflowMatch[1]);
         const suffix = workflowMatch[2] ?? '';
@@ -3535,8 +3585,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(404, { detail: 'Workflow not found' });
         }
 
-        if (suffix === '/opened_at' && method === 'PUT') {
-          workflow.opened_at = timestamp(state);
+        if ((suffix === '/opened_at' || suffix === '/last_run_at') && method === 'PUT') {
+          workflow[suffix.slice(1)] = timestamp(state);
           return json(200, null);
         }
 
@@ -3660,6 +3710,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           description: content.description ?? '',
           is_public: !isMultiuserCaller(faults),
           name: content.name ?? '',
+          last_run_at: null,
           opened_at: null,
           revision: 1,
           tags: content.tags ?? '',
@@ -3678,10 +3729,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
       if (method === 'GET' && (path === '/api/v1/workflows' || path === '/api/v1/workflows/')) {
         const categories = url.searchParams.getAll('categories');
-        const query = url.searchParams.get('query')?.trim().toLocaleLowerCase() ?? '';
+        const query = foldCase(url.searchParams.get('query')?.trim() ?? '');
         const tags = url.searchParams.getAll('tags');
         const isPublic = url.searchParams.get('is_public');
-        // The API pages from 0; the client asks for page 0 first.
         const page = Math.max(0, Number(url.searchParams.get('page') ?? 0) || 0);
         const perPage = Math.max(1, Number(url.searchParams.get('per_page') ?? 20) || 20);
         if (state.libraryScenario === 'failed-page' && page === 2 && !state.hasLibraryPageFailed) {
@@ -3690,24 +3740,24 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         const orderBy = url.searchParams.get('order_by') ?? 'updated_at';
         const sign = url.searchParams.get('direction') === 'ASC' ? 1 : -1;
-        // As the server orders: names ignoring ASCII case (SQLite's NOCASE), NULLs lowest, the id breaking ties.
-        const sortKey = (workflow) =>
-          orderBy === 'name'
-            ? workflow.name.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-            : (workflow[orderBy] ?? null);
-        const compare = (left, right) =>
-          left === right ? 0 : left === null ? -1 : right === null ? 1 : left < right ? -1 : 1;
+        // As the server: names folded, NULLs last in both directions, the id breaking ties.
+        const sortKey = (workflow) => (orderBy === 'name' ? foldCase(workflow.name) : (workflow[orderBy] ?? null));
+        const compare = (left, right) => (left === right ? 0 : left < right ? -1 : 1);
+        const compareKeys = (left, right) =>
+          left === right ? 0 : left === null ? 1 : right === null ? -1 : sign * compare(left, right);
         const items = [...state.workflows.values()]
           .filter(
             (workflow) =>
               (categories.length === 0 || categories.includes(workflow.category)) &&
-              (!query || `${workflow.name} ${workflow.description}`.toLocaleLowerCase().includes(query)) &&
+              (!query ||
+                foldCase(`${workflow.name}\n${workflow.description}\n${workflow.tags ?? ''}`).includes(query)) &&
               (tags.length === 0 || tags.some((tag) => workflowTags(workflow).includes(tag))) &&
-              (isPublic === null || String(workflow.is_public) === isPublic)
+              (isPublic === null || String(workflow.is_public) === isPublic) &&
+              matchesOpened(workflow)
           )
           .sort(
             (left, right) =>
-              sign * (compare(sortKey(left), sortKey(right)) || compare(left.workflow_id, right.workflow_id))
+              compareKeys(sortKey(left), sortKey(right)) || sign * compare(left.workflow_id, right.workflow_id)
           );
         const pages = Math.max(1, Math.ceil(items.length / perPage));
         const pageItems = items.slice(page * perPage, (page + 1) * perPage).map(workflowListItem);

@@ -1,12 +1,11 @@
 import type { GalleryImage } from '@features/gallery';
 import type { RunUtilityGraphOptions, UtilityGraphResult } from '@features/queue/utility';
-import type { ProjectGraphState, WorkflowSeedFieldAdvance } from '@features/workflow/contracts';
+import type { ProjectGraphState } from '@features/workflow/contracts';
 import type {
   BuildLayerWorkflowGraphOptions,
   BuiltLayerWorkflowGraph,
   LayerWorkflowDestination,
   WorkflowImageBinding,
-  WorkflowSeedPlan,
 } from '@features/workflow/graph';
 import type { InvocationTemplatesSnapshot } from '@features/workflow/react';
 import type {
@@ -52,10 +51,6 @@ export type RunLayerWorkflowResult =
   | AdjustmentRefusal;
 
 export interface RunLayerWorkflowDeps {
-  /** Plans this run's seeds from the project graph; see `reserveLayerWorkflowSeeds`. */
-  reserveSeeds(): WorkflowSeedPlan;
-  /** Moves the stepping fields the plan named; dispatched before anything asynchronous starts. */
-  advanceSeeds(advances: readonly WorkflowSeedFieldAdvance[]): void;
   exportLayer(layerId: string): Promise<ExportBakedLayerBlobResult>;
   uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ imageName: string }>;
   buildGraph(options: BuildLayerWorkflowGraphOptions): BuiltLayerWorkflowGraph;
@@ -103,19 +98,6 @@ const stopped = (
   return null;
 };
 
-/**
- * Reserve seeds after layer upload in the graph-build turn. Serialized runs advance consecutively; pre-build
- * refusals consume none, later failures do. Apply advances to the project graph with value/mode fences so
- * concurrent edits win.
- */
-export const reserveLayerWorkflowSeeds = (
-  document: ProjectGraphState,
-  templatesSnapshot: InvocationTemplatesSnapshot
-): WorkflowSeedPlan =>
-  templatesSnapshot.status === 'loaded'
-    ? planWorkflowSeeds(document, templatesSnapshot.templates, 1)
-    : { seedAdvances: [], seeds: [] };
-
 export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promise<RunLayerWorkflowResult> => {
   const { deps, signal } = options;
   let failureStage: LayerWorkflowFailureStage = 'export';
@@ -145,20 +127,12 @@ export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promis
     }
 
     failureStage = 'graph';
-    // Reserve seeds with graph build after upload; earlier refusals consume none, later failures retain the
-    // reservation.
-    const seedPlan = deps.reserveSeeds();
-
-    if (seedPlan.seedAdvances.length > 0) {
-      deps.advanceSeeds(seedPlan.seedAdvances);
-    }
-
     const built = deps.buildGraph({
       document: options.document,
       imageName: uploaded.imageName,
       input: options.input,
       output: options.output,
-      seeds: seedPlan.seeds,
+      seeds: planWorkflowSeeds(options.document, options.templatesSnapshot.templates, { hasAutoBoard: false }),
       templatesSnapshot: options.templatesSnapshot,
     });
     canceled = stopped(signal, exported.guard, deps.isGuardCurrent);
@@ -180,9 +154,8 @@ export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promis
     }
 
     if (options.destination === 'gallery') {
-      // Saving is itself the authoritative external mutation. Once it succeeds,
-      // refresh the captured project and report success even if the dialog closes
-      // in the same tick.
+      // Saving is itself the authoritative external mutation. Once it succeeds, refresh the captured project and report
+      // success even if the dialog closes in the same tick.
       failureStage = 'gallery';
       await deps.saveToGallery(image.imageName);
       try {
@@ -194,11 +167,9 @@ export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promis
     }
 
     failureStage = 'durability';
-    // Promotion must precede any canvas reference. If cancellation/staleness
-    // wins after this non-abortable PATCH, leave the output durable but
-    // unreferenced: arbitrary workflow outputs may echo/cache an existing image,
-    // and the image API has no ownership token or compare-and-swap with which to
-    // safely delete or mark it intermediate again.
+    // Promotion must precede any canvas reference. If cancellation/staleness wins after this non-abortable PATCH, leave
+    // the output durable but unreferenced: arbitrary workflow outputs may echo/cache an existing image, and the image
+    // API has no ownership token or compare-and-swap with which to safely delete or mark it intermediate again.
     await deps.makeDurable(image.imageName);
     canceled = stopped(signal, exported.guard, deps.isGuardCurrent);
     if (canceled) {
@@ -229,9 +200,8 @@ export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promis
       signal,
       target: options.destination,
     });
-    // The engine performs the last abort/guard check immediately before its
-    // structural mutation. Preserve that authoritative result instead of
-    // relabeling a successful commit after a late dialog close.
+    // The engine performs the last abort/guard check immediately before its structural mutation. Preserve that
+    // authoritative result instead of relabeling a successful commit after a late dialog close.
     if (committed.status === 'committed') {
       return { imageName: image.imageName, status: 'completed' };
     }

@@ -326,6 +326,7 @@
         "qwen_image_quantization": "none",
         "qwen_image_shift": "auto",
         "clip_skip": 0,
+        "ref_images": [],
         "strength": 0.6,
         "control_layers": [
           {
@@ -370,7 +371,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"
@@ -754,6 +754,7 @@
         "qwen_image_quantization": "none",
         "qwen_image_shift": "auto",
         "clip_skip": 0,
+        "ref_images": [],
         "strength": 0.6,
         "control_layers": [
           {
@@ -798,7 +799,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"
@@ -1228,6 +1228,7 @@
         "qwen_image_quantization": "none",
         "qwen_image_shift": "auto",
         "clip_skip": 0,
+        "ref_images": [],
         "strength": 0.6,
         "control_layers": [
           {
@@ -1296,7 +1297,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"
@@ -1605,6 +1605,7 @@
         "qwen_image_quantization": "none",
         "qwen_image_shift": "auto",
         "clip_skip": 0,
+        "ref_images": [],
         "control_layers": [
           {
             "begin_step_percent": 0,

@@ -6,6 +6,7 @@ shared VAE's tiling settings survive the call.
 """
 
 from contextlib import contextmanager
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -26,6 +27,7 @@ class _LoadedVae:
 
     def __init__(self, vae: AutoencoderKLFlux2):
         self.model = vae
+        self.compute_device = torch.device("cpu")
 
     @contextmanager
     def model_on_device(self, *, working_memory: WorkingMemoryEstimate):
@@ -101,6 +103,40 @@ def test_the_shared_vae_keeps_its_own_tiling_settings(vae, image, monkeypatch: p
     assert (vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size) == before
 
 
+def test_conditional_reference_encode_uses_the_cpu_vae_in_an_accelerator_session(vae, monkeypatch):
+    real_encode = vae.encode
+
+    def encode(pixels, **kwargs):
+        assert pixels.device == torch.device("cpu")
+        assert pixels.dtype == vae.dtype
+        return real_encode(pixels, **kwargs)
+
+    attention_probe = Mock(wraps=ref_image_extension.flux2_vae_attention_materializes)
+    monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", attention_probe)
+    monkeypatch.setattr(vae, "encode", encode)
+    monkeypatch.setattr(ref_image_extension.TorchDevice, "choose_torch_device", lambda: torch.device("meta"))
+
+    latents = _encode(vae, Image.new("RGB", (32, 32)), tiling="if_attention_materializes")
+
+    assert attention_probe.call_args.args[2] == torch.device("cpu")
+    assert latents.device == torch.device("cpu")
+    assert latents.shape == (1, 32, 4, 4)
+
+
+def test_tiled_reference_encode_prices_working_memory_on_the_cpu_vae(vae, monkeypatch):
+    real_estimate = ref_image_extension.estimate_vae_working_memory_flux2
+
+    def estimate(**kwargs):
+        assert kwargs["device"] == torch.device("cpu")
+        assert kwargs["tile_size"] == REF_ENCODE_TILE_SIZE
+        return real_estimate(**kwargs)
+
+    monkeypatch.setattr(ref_image_extension, "estimate_vae_working_memory_flux2", estimate)
+    monkeypatch.setattr(ref_image_extension.TorchDevice, "choose_torch_device", lambda: torch.device("meta"))
+
+    _encode(vae, Image.new("RGB", (32, 32)))
+
+
 @pytest.mark.parametrize(
     ("total_gb", "estimate_gb", "expected"),
     [(24, 9.2, None), (8, 9.2, REF_ENCODE_TILE_SIZE), (8, 2.3, None)],
@@ -134,5 +170,36 @@ def test_an_untiled_encode_is_taken_only_where_it_fits_the_card(
     )
     assert (
         ref_image_extension.reference_encode_tile_size(pixels, vae, torch.device("cuda"), tiling="always")
+        == REF_ENCODE_TILE_SIZE
+    )
+
+
+def test_an_integrated_cuda_encode_uses_current_host_headroom(vae, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
+    monkeypatch.setattr(ref_image_extension, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(
+        ref_image_extension.TorchDevice, "integrated_cuda_memory_free", classmethod(lambda _cls, _device: 8 * 2**30)
+    )
+    monkeypatch.setattr(
+        ref_image_extension.torch.cuda,
+        "get_device_properties",
+        lambda _device: type("Props", (), {"total_memory": 24 * 2**30})(),
+    )
+    estimate = WorkingMemoryEstimate(
+        estimator="vae.flux2",
+        version=1,
+        features={},
+        terms=(WorkingMemoryTerm("untiled encode", 4.1 * 2**30, True),),
+        source="test",
+    )
+    monkeypatch.setattr(ref_image_extension, "estimate_vae_working_memory_flux2", lambda **_: estimate)
+
+    # Host headroom is 8 GiB, so the 4.1 GiB estimate exceeds half; the 24 GiB card total would not.
+    pixels = torch.zeros(1, 3, 64, 64)
+    assert (
+        ref_image_extension.reference_encode_tile_size(
+            pixels, vae, torch.device("cuda"), tiling="if_attention_materializes"
+        )
         == REF_ENCODE_TILE_SIZE
     )

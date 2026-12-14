@@ -1,6 +1,12 @@
 import type { FieldInputTemplate } from '@features/workflow/contracts';
 
 import { Input } from '@chakra-ui/react';
+import {
+  getWorkflowFieldNumericBounds,
+  getWorkflowFieldStep,
+  getWorkflowFieldStepIndexBounds,
+  toWorkflowFieldStepMultiple,
+} from '@features/workflow/utility';
 import { Slider } from '@platform/ui/Slider';
 import { SliderNumberField } from '@platform/ui/SliderNumberField';
 import {
@@ -29,16 +35,9 @@ const toFiniteNumber = (raw: string): number | undefined => {
 export const finiteNumberOrUndefined = (value: number | null | undefined): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-const positiveFiniteNumberOrUndefined = (value: number | null | undefined): number | undefined => {
-  const normalized = finiteNumberOrUndefined(value);
-
-  return normalized !== undefined && normalized > 0 ? normalized : undefined;
-};
-
 /**
- * The text exactly as typed, held while the control is focused and dropped on blur. Rendering the committed value
- * instead lets its echo rewrite the input under the caret (dropping a trailing `.` or `0`, moving the caret to the
- * end), and the Canvas rebuilds its flow model in a transition, so the echo can lag a keystroke behind.
+ * Held while focused: rendering the committed value lets its echo, which can lag a keystroke in Canvas, rewrite the
+ * input under the caret.
  */
 export const useFocusedDraft = () => {
   const [draft, setDraft] = useState<string | null>(null);
@@ -47,7 +46,6 @@ export const useFocusedDraft = () => {
   return [draft, setDraft, clearDraft] as const;
 };
 
-/** The slice of a field template the control reads: its kind, name, and the bounds it reports to the browser. */
 export type NumericInputTemplate = Pick<
   FieldInputTemplate,
   'exclusiveMaximum' | 'exclusiveMinimum' | 'maximum' | 'minimum' | 'multipleOf' | 'title' | 'type'
@@ -60,22 +58,34 @@ export interface NumericInputProps {
   id?: string;
   invalid?: boolean;
   onChange: (value: number | undefined) => void;
-  /** The arrow-key increment when the template declares no `multipleOf`. */
+  /** The arrow-key increment when the template accepts any value in range. */
   step?: number;
   template: NumericInputTemplate;
   value: unknown;
 }
 
-// Tenths, as in v6; a template's `multipleOf` or the host's `step` takes precedence.
-const FLOAT_STEP = '0.1';
+// Tenths, as in v6; the template's own step or the host's `step` takes precedence.
+const FLOAT_STEP = 0.1;
 
-/** A double-click anywhere in the box selects the whole value, not just the word under the pointer. */
+/** Browsers count steps from `min`, so on a stepped field each end must itself be a multiple the template admits. */
+const getInputRange = (template: NumericInputTemplate, step: number | null) => {
+  if (step === null) {
+    const { highest, lowest } = getWorkflowFieldNumericBounds(template);
+
+    return { max: highest, min: lowest };
+  }
+
+  const { first, last } = getWorkflowFieldStepIndexBounds(template, step);
+
+  return {
+    max: last === null ? null : toWorkflowFieldStepMultiple(last, step),
+    min: first === null ? null : toWorkflowFieldStepMultiple(first, step),
+  };
+};
+
 const selectInputText = (event: MouseEvent<HTMLInputElement>) => event.currentTarget.select();
 
-/**
- * The one numeric entry control for workflow values: the text stays as typed while focused, every parseable entry
- * commits unchanged, and the host marks what cannot run instead of the control correcting it.
- */
+/** Every parseable entry commits unchanged; the host marks what cannot run instead of the control correcting it. */
 export const NumericInput = ({
   ariaLabel,
   disabled,
@@ -86,7 +96,6 @@ export const NumericInput = ({
   template,
   value,
 }: NumericInputProps) => {
-  const isInteger = template.type.name === 'IntegerField';
   const [draft, setDraft, clearDraft] = useFocusedDraft();
   // Set while a wheel event passes through: the blur it causes must not end the draft.
   const wheelRefocus = useRef(false);
@@ -94,17 +103,15 @@ export const NumericInput = ({
   // alone cannot tell the field apart from a cleared one.
   const [hasBadInput, setHasBadInput] = useState(false);
   const text = draft ?? (typeof value === 'number' && Number.isFinite(value) ? String(value) : '');
-  const min = finiteNumberOrUndefined(template.minimum) ?? finiteNumberOrUndefined(template.exclusiveMinimum);
-  const max = finiteNumberOrUndefined(template.maximum) ?? finiteNumberOrUndefined(template.exclusiveMaximum);
-  const multipleOf = positiveFiniteNumberOrUndefined(template.multipleOf);
+  const templateStep = getWorkflowFieldStep(template);
+  const { max, min } = getInputRange(template, templateStep);
   const onInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const { validity, value: nextText } = event.currentTarget;
 
       setDraft(nextText);
       setHasBadInput(validity.badInput);
-      // Committed as typed: rounding, clamping, or dropping a sign would change what is on screen. The host marks
-      // fractional integers, out-of-range values, and an empty required field invalid instead.
+      // Committed as typed; the host marks fractional integers, out-of-range and empty required values instead.
       onChange(toFiniteNumber(nextText));
     },
     [onChange, setDraft]
@@ -120,8 +127,8 @@ export const NumericInput = ({
     },
     [clearDraft]
   );
-  // Chromium steps a focused number input on wheel and swallows the scroll. Dropping focus for the event lets the
-  // panel scroll instead; focus returns, with the draft and caret, once the scroll has been dispatched.
+  // Chromium steps a focused number input on wheel and swallows the scroll. Dropping focus for the event lets the panel
+  // scroll instead; focus returns, with the draft and caret, once the scroll has been dispatched.
   const onWheel = useCallback(
     (event: WheelEvent<HTMLInputElement>) => {
       const input = event.currentTarget;
@@ -147,8 +154,8 @@ export const NumericInput = ({
     [clearDraft]
   );
 
-  // Any non-empty text React writes replaces the bad entry on screen (a reset or undo landing a number), so the
-  // flag cannot outlive it; while the entry is held the text is empty, so a lagging Canvas echo leaves it alone.
+  // Any non-empty text React writes replaces the bad entry on screen (a reset or undo landing a number), so the flag
+  // cannot outlive it; while the entry is held the text is empty, so a lagging Canvas echo leaves it alone.
   if (hasBadInput && text !== '') {
     setHasBadInput(false);
   }
@@ -159,12 +166,10 @@ export const NumericInput = ({
       className="nodrag"
       disabled={disabled}
       id={id ? `${id}-number-input` : undefined}
-      max={max !== undefined ? String(max) : undefined}
-      min={min !== undefined ? String(min) : undefined}
+      max={max ?? undefined}
+      min={min ?? undefined}
       fontVariantNumeric="tabular-nums"
-      step={
-        multipleOf !== undefined ? String(multipleOf) : step !== undefined ? String(step) : isInteger ? '1' : FLOAT_STEP
-      }
+      step={templateStep ?? step ?? FLOAT_STEP}
       type="number"
       value={text}
       w="full"
@@ -180,7 +185,6 @@ export const NumericInput = ({
 export interface NumericSliderInputProps {
   ariaLabel?: string;
   disabled?: boolean;
-  /** The track; `getNodeFieldSliderRange` derives it from a bounded template. */
   range: { max: number; min: number; step: number };
   onChange: (value: number) => void;
   template: NumericInputTemplate;

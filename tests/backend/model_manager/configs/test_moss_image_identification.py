@@ -1,11 +1,11 @@
-"""Identifying MOSS-Image's transformer, VAE and pipeline folder, through the whole config factory.
+"""Identifying MOSS-Image's transformer, VAE and pipeline folder through the whole config factory.
 
-The single files are captured headers written back without their data (`write_header_only_safetensors`):
-identification reads nothing else, so every config class sees the real key names, shapes and dtypes, and a second
-config claiming the file shows up as a second match.
+Single-file fixtures use compact, valid safetensors payloads; quantized layouts keep the minimum valid tile geometry.
+The factory's unrelated Spandrel full-tensor fallback is stubbed.
 """
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -15,26 +15,44 @@ import numpy as np
 import pytest
 import torch
 
+from invokeai.backend.model_hash.model_hash import ModelHash
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
+from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_MossImage_Config
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_MossImage_Config,
     Main_Diffusers_MossImage_Config,
     Main_GGUF_MossImage_Config,
 )
+from invokeai.backend.model_manager.configs.spandrel import Spandrel_Checkpoint_Config
 from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-from tests.backend.model_manager.load.moss_image_fixtures import fuse_qkv_keys, int8_convrot_keys
+from tests.backend.model_manager.load.moss_image_fixtures import CONVROT_MARKER, fuse_qkv_keys, int8_convrot_keys
 from tests.backend.model_manager.load.state_dicts import moss_image_dit_keys, moss_image_vae_keys
-from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
+from tests.backend.model_manager.load.state_dicts.utils import write_shrunk_safetensors
 from tests.fixtures.quantized_payloads import q8_cr_marker, quantize_convrot, write_gguf
 
 Keys = dict[str, tuple[list[int], str]]
 
 
-def _identify(path: Path) -> Any:
-    return ModelConfigFactory.from_model_on_disk(path, allow_unknown=False)
+def _identify(path: Path, *, allow_unknown: bool = False) -> Any:
+    # Header-only fixtures cannot satisfy Spandrel's full tensor load.
+    def reject_spandrel(_mod) -> None:
+        raise NotAMatchError("not a Spandrel model")
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(Spandrel_Checkpoint_Config, "_load_spandrel_model", staticmethod(reject_spandrel))
+        return ModelConfigFactory.from_model_on_disk(path, hash_algo="random", allow_unknown=allow_unknown)
+
+
+def test_identification_does_not_hash_the_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Identification only needs keys and shapes from a compact safetensors header."""
+    monkeypatch.setattr(ModelHash, "_feed", lambda *_args: pytest.fail("hashed sparse fixture payload"))
+
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss-image-dit.safetensors", _dit()))
+
+    assert type(result.config) is Main_Checkpoint_MossImage_Config
 
 
 def _dit() -> Keys:
@@ -42,7 +60,7 @@ def _dit() -> Keys:
 
 
 def test_the_transformer_is_a_moss_image_checkpoint_and_nothing_else(tmp_path: Path) -> None:
-    result = _identify(write_header_only_safetensors(tmp_path / "moss-image-dit.safetensors", _dit()))
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss-image-dit.safetensors", _dit()))
 
     assert type(result.config) is Main_Checkpoint_MossImage_Config
     assert result.config.base is BaseModelType.MossImage
@@ -56,7 +74,7 @@ def test_comfy_orgs_fused_bf16_export_is_identified_as_the_same_checkpoint(tmp_p
     assert len(keys) == 379
     assert keys["layers.0.proj.qkv.weight"] == ([9216, 3072], "BF16")
 
-    result = _identify(write_header_only_safetensors(tmp_path / "moss_image_base_bf16.safetensors", keys))
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss_image_base_bf16.safetensors", keys))
 
     assert type(result.config) is Main_Checkpoint_MossImage_Config
     assert result.match_count == 1
@@ -70,7 +88,7 @@ def test_comfy_orgs_int8_convrot_export_is_identified_as_a_checkpoint(tmp_path: 
     assert keys["layers.0.proj.qkv.weight_scale"] == ([9216, 1], "F32")
 
     result = _identify(
-        write_header_only_safetensors(tmp_path / "moss_image_base_int8_convrot.safetensors", keys, markers)
+        write_shrunk_safetensors(tmp_path / "moss_image_base_int8_convrot.safetensors", keys, markers=markers)
     )
 
     assert type(result.config) is Main_Checkpoint_MossImage_Config
@@ -132,7 +150,7 @@ def test_a_comfyui_gguf_convrot_build_is_refused_with_its_reason(tmp_path: Path)
         architecture="moss_image",
     )
 
-    result = ModelConfigFactory.from_model_on_disk(path, allow_unknown=True)
+    result = ModelConfigFactory.from_model_on_disk(path, hash_algo="random", allow_unknown=True)
 
     assert result.config is None
     assert any("Q8_CR" in str(reason) for reason in result.invalid_matches)
@@ -141,7 +159,7 @@ def test_a_comfyui_gguf_convrot_build_is_refused_with_its_reason(tmp_path: Path)
 def test_a_comfyui_prefixed_transformer_is_still_identified(tmp_path: Path) -> None:
     keys = {f"model.diffusion_model.{key}": value for key, value in _dit().items()}
 
-    result = _identify(write_header_only_safetensors(tmp_path / "moss.safetensors", keys))
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss.safetensors", keys))
 
     assert type(result.config) is Main_Checkpoint_MossImage_Config
     assert result.match_count == 1
@@ -150,25 +168,61 @@ def test_a_comfyui_prefixed_transformer_is_still_identified(tmp_path: Path) -> N
 def test_the_vae_is_one_flux2_vae(tmp_path: Path) -> None:
     keys = dict(moss_image_vae_keys.state_dict_keys)
 
-    result = _identify(write_header_only_safetensors(tmp_path / "moss-image-vae.safetensors", keys))
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss-image-vae.safetensors", keys))
 
     assert type(result.config) is VAE_Checkpoint_Flux2_Config
     assert result.match_count == 1
 
 
-def test_a_lora_for_the_transformer_is_not_a_main_model(tmp_path: Path) -> None:
+def test_a_lora_for_the_transformer_is_a_moss_image_lora_not_a_main_model(tmp_path: Path) -> None:
     # A LoRA addresses the same modules, so the fingerprint's module names are all there.
     keys: Keys = {}
-    for module in ("shared_block_modulation", "final_linear_video", "text_embedder.blocks.0.qkv", "layers.0.proj.q"):
-        keys[f"diffusion_model.{module}.lora_A.weight"] = ([16, 3072], "BF16")
-        keys[f"diffusion_model.{module}.lora_B.weight"] = ([3072, 16], "BF16")
-        keys[f"diffusion_model.{module}.weight"] = ([3072, 3072], "BF16")
+    for module, rows, columns in (
+        ("shared_block_modulation", 18432, 3072),
+        ("final_linear_video", 128, 3072),
+        ("text_embedder.blocks.0.qkv", 9216, 3072),
+        ("layers.0.proj.q", 3072, 3072),
+    ):
+        keys[f"diffusion_model.{module}.lora_A.weight"] = ([16, columns], "BF16")
+        keys[f"diffusion_model.{module}.lora_B.weight"] = ([rows, 16], "BF16")
+        keys[f"diffusion_model.{module}.weight"] = ([rows, columns], "BF16")
 
-    result = ModelConfigFactory.from_model_on_disk(
-        write_header_only_safetensors(tmp_path / "moss-lora.safetensors", keys), allow_unknown=True
-    )
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss-lora.safetensors", keys), allow_unknown=True)
 
     assert isinstance(result.details[Main_Checkpoint_MossImage_Config.__name__], NotAMatchError)
+    # Its weights are no LoRA parameter, so the file is refused for them instead of installing as a partial LoRA.
+    assert isinstance(result.details[LoRA_LyCORIS_MossImage_Config.__name__], InvalidMatchError)
+
+
+def _torchao_fp8(
+    keys: Keys, *, scale_shape: list[int] | None = None, zero_point: bool = False, drop_scale_of: str | None = None
+) -> None:
+    """Store every block projection as unsloth's torchao build does: `_weight_qdata` plus a per-row `_weight_scale`
+    in place of `.weight`. `zero_point` makes the payload int8 with a zero point, as the INT8 build is."""
+    for key in [k for k in keys if re.fullmatch(r"layers\.\d+\.proj\.(q|k|v|o|ffn_up_gate|ffn_down)\.weight", k)]:
+        shape, _ = keys.pop(key)
+        layer = key.removesuffix(".weight")
+        keys[f"{layer}._weight_qdata"] = (shape, "I8" if zero_point else "F8_E4M3")
+        keys[f"{layer}._weight_scale"] = (scale_shape or [shape[0], 1], "F32")
+        if layer == drop_scale_of:
+            del keys[f"{layer}._weight_scale"]
+        if zero_point:
+            keys[f"{layer}._weight_zero_point"] = ([shape[0], 1], "I8")
+
+
+def test_unsloths_torchao_fp8_build_installs_with_fp8_storage_on(tmp_path: Path) -> None:
+    keys = _dit()
+    _torchao_fp8(keys)
+    # Header facts of MOSS-Image-Base-FP8.safetensors: 252 quantized layers, the embedders and heads dense bf16.
+    assert sum(k.endswith("._weight_qdata") for k in keys) == 252
+
+    result = _identify(write_shrunk_safetensors(tmp_path / "MOSS-Image-Base-FP8.safetensors", keys))
+
+    assert type(result.config) is Main_Checkpoint_MossImage_Config
+    assert result.match_count == 1
+    # Identification turns FP8 Storage on for a float8 denoiser, and the loader keeps the file's fp8 layers for it.
+    assert result.config.default_settings is not None
+    assert result.config.default_settings.fp8_storage is True
 
 
 @pytest.mark.parametrize(
@@ -181,8 +235,23 @@ def test_a_lora_for_the_transformer_is_not_a_main_model(tmp_path: Path) -> None:
         ),
         pytest.param(
             lambda keys: keys.update({"layers.0.proj.q.weight": ([3072, 3072], "F8_E4M3")}),
-            "fp8-quantized MOSS-Image transformers are not supported yet",
+            "plain or ComfyUI scaled fp8 weight",
             id="raw-fp8",
+        ),
+        pytest.param(
+            lambda keys: keys.update(
+                {
+                    "layers.0.proj.q.weight": ([3072, 3072], "F8_E4M3"),
+                    "layers.0.proj.q.weight_scale": ([3072, 1], "F32"),
+                }
+            ),
+            "plain or ComfyUI scaled fp8 weight",
+            id="comfy-scaled-fp8",
+        ),
+        pytest.param(
+            lambda keys: (_torchao_fp8(keys), keys.update({"layers.0.proj.k.weight_scale": ([3072], "F32")})),
+            "side channel on a weight that is not int8",
+            id="torchao-with-stray-scale",
         ),
         pytest.param(
             lambda keys: keys.update({"layers.0.proj.q.comfy_quant": ([32], "U8")}),
@@ -202,9 +271,19 @@ def test_a_lora_for_the_transformer_is_not_a_main_model(tmp_path: Path) -> None:
             id="packed-uint8-weights",
         ),
         pytest.param(
-            lambda keys: keys.update({"layers.0.proj.q._weight_qdata": ([3072, 3072], "F8_E4M3")}),
-            "torchao",
-            id="unsloth-fp8-torchao",
+            lambda keys: _torchao_fp8(keys, zero_point=True),
+            "carries a zero point",
+            id="unsloth-int8-torchao",
+        ),
+        pytest.param(
+            lambda keys: _torchao_fp8(keys, scale_shape=[3072, 24]),
+            "block-wise scales",
+            id="torchao-fp8-blockwise-scale",
+        ),
+        pytest.param(
+            lambda keys: _torchao_fp8(keys, drop_scale_of="layers.0.proj.q"),
+            "'layers.0.proj.q' has a quantized weight but no torchao scale",
+            id="torchao-half-pair",
         ),
         pytest.param(
             lambda keys: keys.update(
@@ -221,15 +300,50 @@ def test_an_unsupported_quantized_transformer_is_refused_not_registered(
     keys = _dit()
     quantize(keys)
 
-    result = ModelConfigFactory.from_model_on_disk(
-        write_header_only_safetensors(tmp_path / "moss-quantized.safetensors", keys), allow_unknown=True
-    )
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss-quantized.safetensors", keys), allow_unknown=True)
 
     # Final, not "unknown": nothing is written to the database.
     assert result.config is None
     refusal = result.details[Main_Checkpoint_MossImage_Config.__name__]
     assert isinstance(refusal, InvalidMatchError)
     assert message in str(refusal)
+
+
+def test_a_prefixed_stray_scaled_fp8_marker_beside_torchao_layers_is_refused_like_an_unprefixed_one(
+    tmp_path: Path,
+) -> None:
+    """The loader judges keys after stripping the ComfyUI prefix, so the installer must not let the marker through."""
+    keys = _dit()
+    _torchao_fp8(keys)
+    keys = {f"model.diffusion_model.{key}": value for key, value in keys.items()}
+    keys["model.diffusion_model.scaled_fp8"] = ([0], "F8_E4M3")
+
+    result = _identify(write_shrunk_safetensors(tmp_path / "moss-prefixed.safetensors", keys), allow_unknown=True)
+
+    assert result.config is None
+    refusal = result.details[Main_Checkpoint_MossImage_Config.__name__]
+    assert isinstance(refusal, InvalidMatchError)
+    assert "side channel on a weight that is not int8" in str(refusal)
+
+
+def test_a_file_mixing_torchao_fp8_and_int8_convrot_layers_is_refused_at_install(tmp_path: Path) -> None:
+    """The loader takes the int8 path or the fp8 path, so the other half of such a file could never be applied."""
+    keys = _dit()
+    _torchao_fp8(keys)
+    keys["text_embedder.blocks.0.qkv.weight"] = ([192, 4096], "I8")
+    keys["text_embedder.blocks.0.qkv.weight_scale"] = ([192, 1], "F32")
+
+    result = _identify(
+        write_shrunk_safetensors(
+            tmp_path / "moss-mixed.safetensors", keys, markers={"text_embedder.blocks.0.qkv": dict(CONVROT_MARKER)}
+        ),
+        allow_unknown=True,
+    )
+
+    assert result.config is None
+    refusal = result.details[Main_Checkpoint_MossImage_Config.__name__]
+    assert isinstance(refusal, InvalidMatchError)
+    assert "mixes torchao fp8 layers with ComfyUI-quantized" in str(refusal)
 
 
 def test_a_w4a8_build_is_refused_naming_what_does_load(tmp_path: Path) -> None:
@@ -243,9 +357,9 @@ def test_a_w4a8_build_is_refused_naming_what_does_load(tmp_path: Path) -> None:
         }
     )
 
-    result = ModelConfigFactory.from_model_on_disk(
-        write_header_only_safetensors(
-            tmp_path / "moss-w4a8.safetensors", keys, {"layers.0.proj.q": {"format": "w4a8"}}
+    result = _identify(
+        write_shrunk_safetensors(
+            tmp_path / "moss-w4a8.safetensors", keys, markers={"layers.0.proj.q": {"format": "w4a8"}}
         ),
         allow_unknown=True,
     )
@@ -253,7 +367,7 @@ def test_a_w4a8_build_is_refused_naming_what_does_load(tmp_path: Path) -> None:
     assert result.config is None
     refusal = str(result.details[Main_Checkpoint_MossImage_Config.__name__])
     assert "'w4a8'" in refusal
-    assert "bf16 or Comfy-Org int8_convrot build, or a GGUF" in refusal
+    assert "bf16, unsloth torchao FP8 or Comfy-Org int8_convrot build, or a GGUF" in refusal
     assert "Only Comfy-Org" not in refusal
 
 
@@ -261,8 +375,8 @@ def test_an_int8_build_of_another_format_than_int8_tensorwise_is_refused(tmp_pat
     keys, markers = int8_convrot_keys(_dit())
     markers["layers.0.proj.o"] = {"format": "int4_tensorwise", "convrot": True, "convrot_groupsize": 256}
 
-    result = ModelConfigFactory.from_model_on_disk(
-        write_header_only_safetensors(tmp_path / "moss-int8-mixed.safetensors", keys, markers), allow_unknown=True
+    result = _identify(
+        write_shrunk_safetensors(tmp_path / "moss-int8-mixed.safetensors", keys, markers=markers), allow_unknown=True
     )
 
     assert result.config is None
@@ -311,7 +425,7 @@ def _pipeline_folder(root: Path, *, transformer_class: str = "MOSSImageTransform
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         if content is None:
-            write_header_only_safetensors(path, {"weight": ([1], "BF16")})
+            write_shrunk_safetensors(path, {"weight": ([1], "BF16")})
         else:
             path.write_text(content)
     return root
@@ -340,7 +454,7 @@ def test_the_pipeline_folder_is_a_moss_image_diffusers_model(tmp_path: Path) -> 
 )
 def test_an_incomplete_pipeline_folder_names_what_is_missing(tmp_path: Path, missing: str) -> None:
     result = ModelConfigFactory.from_model_on_disk(
-        _pipeline_folder(tmp_path / "MOSS-Image-Base", skip=missing), allow_unknown=True
+        _pipeline_folder(tmp_path / "MOSS-Image-Base", skip=missing), hash_algo="random", allow_unknown=True
     )
 
     assert result.config is None
@@ -351,7 +465,9 @@ def test_an_incomplete_pipeline_folder_names_what_is_missing(tmp_path: Path, mis
 
 def test_a_pipeline_folder_with_another_transformer_is_refused(tmp_path: Path) -> None:
     result = ModelConfigFactory.from_model_on_disk(
-        _pipeline_folder(tmp_path / "MOSS-Image-Base", transformer_class="SomethingElse"), allow_unknown=True
+        _pipeline_folder(tmp_path / "MOSS-Image-Base", transformer_class="SomethingElse"),
+        hash_algo="random",
+        allow_unknown=True,
     )
 
     refusal = result.details[Main_Diffusers_MossImage_Config.__name__]

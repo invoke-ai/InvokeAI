@@ -75,7 +75,6 @@ const GRAPH_EDIT_CONFIDENCE = {
   addGraphElements: true,
   addNode: true,
   addNodeAndEdge: true,
-  advanceSeedFields: false,
   exposeField: false,
   moveFormElement: false,
   moveFormElementTo: false,
@@ -136,8 +135,8 @@ const CANVAS_EDIT_CONFIDENCE = {
   setCanvasBbox: 'high',
   setCanvasLayerPositions: 'high',
   setCanvasLayersEnabled: 'conditional',
-  // Display-only: hiding an overlay changes nothing about the generated image,
-  // so it must never re-route the invoke target.
+  // Display-only: hiding an overlay changes nothing about the generated image, so it must never re-route the invoke
+  // target.
   setCanvasLayersHidden: 'none',
   setCanvasSelectedLayer: 'none',
   setCanvasStagingAutoSwitch: 'none',

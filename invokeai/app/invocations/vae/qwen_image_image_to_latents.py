@@ -25,7 +25,6 @@ from invokeai.backend.stable_diffusion.diffusers_pipeline import (
     resize_unit_tensor,
     trim_unit_tensor_to_grid,
 )
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.qwen_image_vae import (
     QWEN_IMAGE_VAE_MIN_TILE_SIZE,
     as_qwen_image_vae,
@@ -153,7 +152,7 @@ class QwenImageImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoard)
             # Reinterpret an Anima-classified Wan VAE as AutoencoderKLQwenImage (identical weights).
             vae = as_qwen_image_vae(vae)
 
-            image_tensor = image_tensor.to(device=TorchDevice.choose_torch_device(), dtype=vae.dtype)
+            image_tensor = image_tensor.to(device=vae_info.compute_device, dtype=vae.dtype)
 
             # Tiling bounds the encode's peak memory to a single tile, which is what makes large
             # inputs (e.g. a 2560x1440 upscale round-trip) encodable while a multi-GB transformer

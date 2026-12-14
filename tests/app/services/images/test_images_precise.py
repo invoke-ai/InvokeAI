@@ -311,9 +311,9 @@ def test_bulk_delete_removes_the_precise_files_of_the_selected_images_only(stack
     stack.add("b.png", subfolder="x", precise=_uint16_rgba())
     stack.add("keep.png", precise=_float_rgb())
 
-    deleted, failed = stack.service.delete_images_by_names(["a.png", "b.png"])
+    outcome = stack.service.delete_many(["a.png", "b.png"])
 
-    assert (sorted(deleted), failed) == (["a.png", "b.png"], [])
+    assert (sorted(outcome.done), outcome.failed) == (["a.png", "b.png"], [])
     assert _files_under(stack.storage.precise_root) == {"keep.safetensors"}
     assert _asset_row(stack, "keep.png") is not None
     assert _asset_row(stack, "a.png") is None

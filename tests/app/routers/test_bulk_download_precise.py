@@ -3,7 +3,6 @@ and disk storage, driven directly and through `POST /api/v1/images/download`."""
 
 import io
 import logging
-import os
 import threading
 import time
 from collections.abc import Iterator
@@ -13,7 +12,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 
-from invokeai.app.services.bulk_download.bulk_download_common import BulkDownloadStatus
+from invokeai.app.services.bulk_download.bulk_download_common import BulkDownloadTargetException
 from invokeai.app.services.bulk_download.bulk_download_default import BulkDownloadService
 from invokeai.app.services.images.images_common import ImageExportFormat
 from invokeai.app.services.invoker import Invoker
@@ -47,12 +46,18 @@ def _zip(service: BulkDownloadService, item_id: str) -> ZipFile:
     return ZipFile(service.get_path(item_id + ".zip"))
 
 
-def _wait_until_built(service: BulkDownloadService, item_name: str) -> BulkDownloadStatus:
+def _wait_until_built(service: BulkDownloadService, item_name: str) -> bool:
+    """True once the archive is in place; False once the service has forgotten the job (it failed)."""
     deadline = time.monotonic() + 20
-    while (status := service.get_status(item_name)) is BulkDownloadStatus.BUILDING:
+    while service.get_owner(item_name) is not None:
+        try:
+            service.get_path(item_name)
+            return True
+        except BulkDownloadTargetException:
+            pass
         assert time.monotonic() < deadline, "the job did not finish"
         time.sleep(0.01)
-    return status
+    return False
 
 
 def _folder(service: BulkDownloadService) -> Path:
@@ -156,7 +161,7 @@ def test_the_archive_is_in_progress_until_complete_and_a_single_export_works_mea
     second = _upload(api, user1_token, encode_png(_raster(RasterChannels.RGB)))["image_name"]
     images = mock_invoker.services.images
     real_encode = images.encode_png16
-    seen: list[tuple[int, str | None, int, bool, list[str]]] = []
+    seen: list[tuple[int, int, bool, list[str]]] = []
 
     def encode_and_probe(image_name: str) -> bytes:
         # Mid-archive: the fetch endpoint is polled, a single export runs, and no final zip exists yet.
@@ -165,7 +170,6 @@ def test_the_archive_is_in_progress_until_complete_and_a_single_export_works_mea
         seen.append(
             (
                 poll.status_code,
-                poll.headers.get("retry-after"),
                 single.status_code,
                 (_folder(bulk) / "inflight.zip").exists(),
                 sorted(p.name for p in _folder(bulk).iterdir()),
@@ -181,8 +185,8 @@ def test_the_archive_is_in_progress_until_complete_and_a_single_export_works_mea
     finally:
         del images.encode_png16
 
-    assert [(code, retry, single, final) for code, retry, single, final, _ in seen] == [(202, "2", 200, False)] * 2
-    assert all(files == ["inflight.zip.part"] for *_, files in seen)
+    assert [(code, single, final) for code, single, final, _ in seen] == [(404, 200, False)] * 2
+    assert all(len(files) == 1 and files[0].endswith(".zip.partial") for *_, files in seen)
     done = api.get("/api/v1/images/download/inflight.zip", headers=_auth(user1_token))
     assert done.status_code == 200
     with ZipFile(io.BytesIO(done.content)) as archive:
@@ -190,7 +194,7 @@ def test_the_archive_is_in_progress_until_complete_and_a_single_export_works_mea
         assert len(archive.namelist()) == 2
 
 
-def test_a_job_failing_mid_archive_leaves_no_file_and_is_reported_once(
+def test_a_job_failing_mid_archive_leaves_no_file_and_is_forgotten(
     api: TestClient,  # noqa: F811
     mock_invoker: Invoker,
     user1_token: str,
@@ -205,10 +209,8 @@ def test_a_job_failing_mid_archive_leaves_no_file_and_is_reported_once(
         bulk.handler([first, second], None, "broken", user_id=_user_id(mock_invoker))
 
     assert list(_folder(bulk).iterdir()) == []
-    first_get = api.get("/api/v1/images/download/broken.zip", headers=_auth(user1_token))
-    second_get = api.get("/api/v1/images/download/broken.zip", headers=_auth(user1_token))
-    assert first_get.status_code == 500
-    assert second_get.status_code == 404
+    assert bulk.get_owner("broken.zip") is None
+    assert api.get("/api/v1/images/download/broken.zip", headers=_auth(user1_token)).status_code == 410
 
 
 def _block_encodes_until_stopped(mock_invoker: Invoker, bulk: BulkDownloadService) -> threading.Event:
@@ -277,7 +279,7 @@ def test_stop_waits_for_the_image_being_encoded_then_leaves_no_part_file_or_dire
         bulk.start_job(names, None, "stoppable", _user_id(mock_invoker), ImageExportFormat.PNG16)
         assert entered.wait(10)
         folder = _folder(bulk)
-        assert (folder / "stoppable.zip.part").exists()
+        assert [p.name for p in folder.iterdir()][0].endswith(".zip.partial")
 
         timer.start()
         started = time.monotonic()
@@ -291,28 +293,7 @@ def test_stop_waits_for_the_image_being_encoded_then_leaves_no_part_file_or_dire
     assert elapsed >= encode_ends_after - 0.5  # stop waited for the encode instead of giving up
     assert not any(t.is_alive() for t in threading.enumerate() if t.name == "bulk-download-stoppable")
     assert not folder.parent.exists()  # the part file was gone, so the temp directory could be removed
-    assert bulk.get_status("stoppable.zip") is BulkDownloadStatus.FAILED
-    assert "stopped" in (bulk.pop_failure("stoppable.zip") or "")
-
-
-def test_a_new_job_deletes_archives_nobody_fetched_for_an_hour(
-    api: TestClient,  # noqa: F811
-    mock_invoker: Invoker,
-    user1_token: str,
-    bulk: BulkDownloadService,
-) -> None:
-    name = _ordinary_upload(api, user1_token)
-    for item in ("old", "recent"):
-        bulk.handler([name], None, item, user_id="someone")
-    folder = _folder(bulk)
-    two_hours_ago = time.time() - 7200
-    os.utime(folder / "old.zip", (two_hours_ago, two_hours_ago))
-
-    bulk.handler([name], None, "next")
-
-    assert sorted(p.name for p in folder.iterdir()) == ["next.zip", "recent.zip"]
-    assert bulk.get_owner("old.zip") is None
-    assert bulk.get_owner("recent.zip") == "someone"
+    assert bulk.get_owner("stoppable.zip") is None
 
 
 def test_a_board_download_applies_the_format(
@@ -353,7 +334,7 @@ def test_the_download_route_passes_the_export_format_to_the_archive(
 
     assert response.status_code == 202
     item_name = response.json()["bulk_download_item_name"]
-    assert _wait_until_built(bulk, item_name) is BulkDownloadStatus.READY
+    assert _wait_until_built(bulk, item_name)
     with ZipFile(bulk.get_path(item_name)) as archive:
         assert archive.namelist() == [f"general/{Path(precise).stem}-16bit.png"]
     assert rejected.status_code == 422

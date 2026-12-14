@@ -1,5 +1,3 @@
-from enum import Enum
-
 DEFAULT_BULK_DOWNLOAD_ID = "default"
 
 
@@ -33,12 +31,3 @@ class BulkDownloadBusyError(BulkDownloadException):
     def __init__(self, message="Another 16-bit bulk download is being prepared"):
         super().__init__(message)
         self.message = message
-
-
-class BulkDownloadStatus(str, Enum):
-    """Where a download stands, as the fetch endpoint reports it."""
-
-    READY = "ready"
-    BUILDING = "building"
-    FAILED = "failed"
-    UNKNOWN = "unknown"

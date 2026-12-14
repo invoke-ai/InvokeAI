@@ -293,7 +293,7 @@ def test_an_untiled_encode_that_runs_out_of_memory_is_retried_tiled_and_the_tili
     context = MagicMock()
 
     ZImageImageToLatentsInvocation.vae_encode_or_retry_tiled(
-        context, _loaded(vae), torch.zeros(1, 3, 64, 64), tiled=False, deterministic=True
+        context, _loaded(vae), torch.zeros(1, 3, 64, 64), tiled=False
     )
 
     assert tiling_seen == [False, True]

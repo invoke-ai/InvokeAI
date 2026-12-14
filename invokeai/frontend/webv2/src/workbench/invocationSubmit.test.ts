@@ -1,9 +1,9 @@
 import type { MainModelConfig } from '@features/generation/contracts';
 import type { InvocationRoute } from '@workbench/invocationContracts';
 
-import { seedArchitectureCapabilities } from '@features/generation/core/architectureCapabilities.testing';
 import { dynamicPromptsKeys } from '@features/generation/prompts';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
@@ -72,8 +72,7 @@ const getActiveProject = (state: ReturnType<typeof createInitialWorkbenchState>)
 };
 import { createWorkbenchStore } from './workbenchStore';
 
-// Production words rejections from the locale; tests only need the structured rejection to reach the notice.
-const formatControlLayerError = ({ code, layerName }: { code: string; layerName: string }) => `${layerName}: ${code}`;
+const formatCanvasInvocationFailure = () => ({ message: 'canvas failure', title: 'canvas failure' });
 const formatUpscaleMetadataFailure = (name: string) => `metadataFailed: ${name}`;
 
 const field = (name: string, typeName: string, overrides: Record<string, unknown> = {}) => ({
@@ -200,7 +199,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
 
   const submit = async () => {
     const project = buildProject();
-    const route = resolveInvocationRoute(project, 'global', workflowRoute);
+    const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute);
     const commands = createWorkbenchStore().commands;
     const submitResolved = vi.spyOn(commands.generation, 'submitResolved');
     const notify = vi.spyOn(commands.notifications, 'add');
@@ -210,7 +209,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
 
     await submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -255,14 +254,14 @@ describe('submitResolvedInvocation with a workflow generator', () => {
     try {
       const submission = submitResolvedInvocation({
         commands,
-        formatControlLayerError,
+        formatCanvasInvocationFailure,
         formatUpscaleMetadataFailure,
         scopedDefaults: {},
         models: undefined,
         owner: captureAccountScope(),
         prepareCanvasInvocation: vi.fn(),
         project,
-        route: resolveInvocationRoute(project, 'global', workflowRoute),
+        route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
       });
 
       // The listing read did not hold generator resolution back: both started at once.
@@ -324,14 +323,14 @@ describe('submitResolvedInvocation with a workflow generator', () => {
 
     await submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
       prepareCanvasInvocation: vi.fn(),
       project,
-      route: resolveInvocationRoute(project, 'global', workflowRoute),
+      route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
       workflowId,
     });
 
@@ -345,14 +344,14 @@ describe('submitResolvedInvocation with a workflow generator', () => {
 
     await submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
       prepareCanvasInvocation: vi.fn(),
       project,
-      route: resolveInvocationRoute(project, 'global', workflowRoute),
+      route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
       workflowId: 'removed',
     });
 
@@ -434,7 +433,7 @@ describe('submitResolvedInvocation with a random dynamic prompt', () => {
       dynamicPromptsKeys.expansion({ combinatorial: false, max_prompts: 4, prompt: 'a {red|green} cat', seed: 7 }),
       { error: null, prompts: ['a green cat'] }
     );
-    const route = resolveInvocationRoute(project, 'global', {
+    const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', {
       destination: 'gallery',
       destinationLocked: false,
       sourceId,
@@ -448,7 +447,7 @@ describe('submitResolvedInvocation with a random dynamic prompt', () => {
 
     await submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -496,7 +495,7 @@ describe('submitResolvedInvocation without dynamic prompts', () => {
         values: { ...getDefaultGenerateSettings(model), model, modelKey: model.key, positivePrompt },
       })
     );
-    const route = resolveInvocationRoute(project, 'global', {
+    const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', {
       destination: 'gallery',
       destinationLocked: false,
       sourceId: 'generate',
@@ -509,7 +508,7 @@ describe('submitResolvedInvocation without dynamic prompts', () => {
 
     await submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -561,7 +560,7 @@ describe('submitResolvedInvocation without dynamic prompts', () => {
 
     await submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: undefined,
@@ -569,7 +568,7 @@ describe('submitResolvedInvocation without dynamic prompts', () => {
       prepareCanvasInvocation: vi.fn(),
       prepend: true,
       project,
-      route: resolveInvocationRoute(project, 'global', workflowRoute),
+      route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
     });
 
     expect(submitResolved).toHaveBeenCalledTimes(1);
@@ -614,7 +613,7 @@ describe('submitResolvedInvocation for Video', () => {
 
     await submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: [wanModel],
@@ -623,6 +622,7 @@ describe('submitResolvedInvocation for Video', () => {
       project,
       route: resolveInvocationRoute(
         project,
+        { hasAutoBoard: false },
         'global',
         { destination: 'gallery', destinationLocked: false, sourceId: 'video', sourceLocked: false },
         [wanModel]
@@ -708,7 +708,7 @@ describe('submitResolvedInvocation when the prompt changes while it expands', ()
     try {
       const submission = submitResolvedInvocation({
         commands: store.commands,
-        formatControlLayerError,
+        formatCanvasInvocationFailure,
         formatUpscaleMetadataFailure,
         scopedDefaults: {},
         models,
@@ -717,6 +717,7 @@ describe('submitResolvedInvocation when the prompt changes while it expands', ()
         project,
         route: resolveInvocationRoute(
           project,
+          { hasAutoBoard: false },
           'global',
           { destination: 'gallery', destinationLocked: false, sourceId, sourceLocked: false },
           models
@@ -770,7 +771,7 @@ describe("submitResolvedInvocation reads the user's defaults", () => {
       }
     );
     const project = getActiveProject(state);
-    const route = resolveInvocationRoute(project, 'global', {
+    const route = resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', {
       destination: 'gallery',
       destinationLocked: false,
       sourceId: 'canvas',
@@ -782,7 +783,7 @@ describe("submitResolvedInvocation reads the user's defaults", () => {
 
     await submitResolvedInvocation({
       commands: createWorkbenchStore().commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {
         canvas: { outputOnlyMaskedRegions: false },
@@ -846,14 +847,14 @@ describe('submitResolvedInvocation for Upscale', () => {
 
     await submitResolvedInvocation({
       commands,
-      formatControlLayerError,
+      formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
       models: [upscaler],
       owner: captureAccountScope(),
       prepareCanvasInvocation: vi.fn(),
       project,
-      route: resolveInvocationRoute(project, 'global', upscaleRoute, [upscaler]),
+      route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', upscaleRoute, [upscaler]),
     });
 
     return { notify, submitResolved };

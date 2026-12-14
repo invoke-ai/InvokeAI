@@ -19,7 +19,15 @@ register(
     # rather than Large (28/3.5) because Medium is the smaller, more commonly run model; defaults per
     # size, keyed on the variant, are a separate change.
     DefaultSettingsFacet(
-        {None: MainModelDefaultSettings(scheduler="euler_a", steps=40, cfg_scale=4.5, width=1024, height=1024)}
+        {None: MainModelDefaultSettings(scheduler="euler_a", steps=40, cfg_scale=4.5, width=1024, height=1024)},
+        # Any SD3 main whose name or file/folder name says "turbo", Diffusers or GGUF: Turbo and Large share an
+        # architecture and a config, so the name is the only signal. These follow Stability's step count and
+        # guidance for stable-diffusion-3.5-large-turbo (4 steps, guidance 0, i.e. no CFG -- CFG 1 here, where
+        # the denoise always mixes the two predictions). The card names no scheduler; SD3 always samples with its
+        # own flow sampler, on the reference's shifted schedule (`sd3_denoise.py`).
+        by_name_hint={
+            "turbo": MainModelDefaultSettings(scheduler="euler_a", steps=4, cfg_scale=1.0, width=1024, height=1024)
+        },
     ),
     ModalityFacet(frozenset({"txt2img", "img2img", "inpaint", "outpaint"}), metadata_slug="sd3"),
     FeaturesFacet(

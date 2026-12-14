@@ -50,11 +50,27 @@ class ErnieImageVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         latents = context.tensors.load(self.latents.latents_name)
 
         vae_info = context.models.load(self.vae.vae)
+        vae = vae_info.model
+        if not hasattr(vae, "bn"):
+            raise RuntimeError(
+                "Connected VAE has no `.bn` (BatchNorm) layer. ERNIE-Image expects an "
+                "AutoencoderKLFlux2-style VAE that wraps a BatchNorm denormalization stage."
+            )
+
         config = context.config.get()
         use_tiling = config.force_tiled_decode
-        # The estimator reads the decoder's latent grid (32 channels at H x W), which is what the unpatchified latents
-        # have; only their shape counts, so the BatchNorm denormalization can wait for the model.
-        grid = unpatchify_latents(latents)
+
+        # The VAE's intended device, not the device its weights currently sit on: partial loading may have
+        # offloaded them to RAM (see #9373).
+        device = vae_info.compute_device
+        vae_dtype = next(iter(vae.parameters())).dtype
+
+        # Denormalize + unpatchify before the model is locked, so the estimate sees the latent the decoder is
+        # handed: [B, 32, H, W]. The packed [B, 128, H/2, W/2] one is half as wide per side and would
+        # under-reserve fourfold. The FLUX.2 decode needs ~4.3 GB of activations at 1024px (cuDNN; ~6.6 GB on
+        # MIOpen), far above what the cache keeps free next to a resident ERNIE-Image transformer by default.
+        latents = latents.to(device=device, dtype=vae_dtype)
+        latents = unpatchify_latents(vae_denormalize(latents, vae.bn))
 
         # Like the FLUX.2 node: the cache is told what the decode needs, a decode that would claim most of the device
         # is tiled before it runs, and one that still runs out of memory is retried tiled. The node has no tile
@@ -62,34 +78,22 @@ class ErnieImageVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         def estimate(tiled: bool) -> WorkingMemoryEstimate:
             return estimate_vae_working_memory_flux2(
                 operation="decode",
-                image_tensor=grid,
-                vae=vae_info.model,
+                image_tensor=latents,
+                vae=vae,
                 tile_size=0 if tiled else None,
-                device=vae_info.compute_device,
+                device=device,
             )
 
         estimated_working_memory = estimate(use_tiling)
         if (
             not use_tiling
             and config.auto_tiled_decode
-            and should_pretile_vae_decode(vae_info.compute_device, estimated_working_memory.reservation_bytes)
+            and should_pretile_vae_decode(device, estimated_working_memory.reservation_bytes)
         ):
             use_tiling = True
             estimated_working_memory = estimate(use_tiling)
 
         with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
-            # The VAE's own compute device, as in the FLUX.2 node (partial loading can leave its weights on the CPU).
-            device = vae_info.compute_device
-            vae_dtype = next(iter(vae.parameters())).dtype
-            latents = latents.to(device=device, dtype=vae_dtype)
-
-            if not hasattr(vae, "bn"):
-                raise RuntimeError(
-                    "Connected VAE has no `.bn` (BatchNorm) layer. ERNIE-Image expects an "
-                    "AutoencoderKLFlux2-style VAE that wraps a BatchNorm denormalization stage."
-                )
-
-            latents = unpatchify_latents(vae_denormalize(latents, vae.bn))
 
             def decode() -> torch.Tensor:
                 return vae.decode(latents, return_dict=False)[0]
@@ -118,6 +122,10 @@ class ErnieImageVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         img = rearrange(img[0], "c h w -> h w c")
         img_np = (img * 255).byte().cpu().numpy()
         img_pil = Image.fromarray(img_np, mode="RGB")
+        del decoded, img
+        # Hand the decode's activations back to the device, as the other FLUX.2-VAE decodes do: the next session
+        # may need the room for the transformer this reservation pushed out.
+        TorchDevice.empty_cache()
 
         image_dto = save_decoded_image(context, img_pil, raster)
         return ImageOutput.build(image_dto)
