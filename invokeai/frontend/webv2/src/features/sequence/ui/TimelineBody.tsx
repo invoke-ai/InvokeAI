@@ -256,18 +256,21 @@ const Ruler = () => {
 const Playhead = () => {
   const playhead = useTimeline((state) => state.playhead);
   const pps = useTimeline((state) => state.pps);
-  const style = useMemo(() => ({ left: TRACK_HEADER_WIDTH + ticksToPx(playhead, pps) }), [playhead, pps]);
+  // Centred on the playhead's pixel; 2px wide so its dashes read over the selected clip's accent outline.
+  const style = useMemo(() => ({ left: TRACK_HEADER_WIDTH + ticksToPx(playhead, pps) - 1 }), [playhead, pps]);
 
   return (
     <Box
-      bg="accent.solid"
+      borderColor="yellow.solid"
+      borderLeftStyle="dashed"
+      borderLeftWidth="2px"
       bottom="0"
       data-testid="timeline-playhead"
       pointerEvents="none"
       position="absolute"
       style={style}
       top="0"
-      w="1px"
+      w="0"
       zIndex="2"
     />
   );
