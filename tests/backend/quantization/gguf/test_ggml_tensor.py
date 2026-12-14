@@ -1,4 +1,5 @@
 import gguf
+import numpy as np
 import pytest
 import torch
 
@@ -263,12 +264,12 @@ def test_shared_host_dequant_reservation_is_independent_of_device_kernel_bound(m
     assert peak_dequant_transient_bytes(linear, torch.float64) == 5408
 
 
-def test_bf16_device_dequant_reservation_keeps_measured_intermediates():
+def test_bf16_device_dequant_reservation_counts_only_result_and_packed_weight():
     from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 
     linear = _gguf_linear(256, 2, gguf.GGMLQuantizationType.BF16, torch.float16)
-    # 512 elements * (2-byte result + 6-byte BF16 intermediates), plus 1024 packed bytes.
-    assert peak_dequant_transient_bytes(linear, torch.float64) == 5120
+    # 512 elements * 2-byte result (BF16 is a byte view, cast to fp16), plus 1024 packed bytes.
+    assert peak_dequant_transient_bytes(linear, torch.float64) == 2048
 
 
 def test_dedicated_dequant_reservation_uses_largest_bytes_in_either_order(monkeypatch):
@@ -320,3 +321,36 @@ def test_new_device_dequant_kernel_keeps_conservative_intermediate_reservation(m
     # A newly registered device kernel has no measured table entry yet. Do not treat it as host-only.
     monkeypatch.setitem(DEQUANTIZE_FUNCTIONS, qtype, DEQUANTIZE_FUNCTIONS[gguf.GGMLQuantizationType.Q8_0])
     assert peak_ggml_linear_dequant_transient_bytes(linear) == 512 * (2 + 8) + packed.nbytes
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+@pytest.mark.parametrize("compute_dtype", [torch.bfloat16, torch.float16, torch.float32], ids=["bf16", "fp16", "fp32"])
+def test_bf16_dequantization_is_exact_for_every_bit_pattern(device, compute_dtype):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is not available.")
+
+    # All 65536 patterns, packed as uint8 rows like `gguf_sd_loader` stores them, read back with another shape.
+    # This covers the ties and the fp16 subnormal and overflow range of the bf16 -> fp16 cast.
+    packed_np = np.arange(1 << 16, dtype=np.uint16).view(np.uint8).reshape(256, 512)
+    tensor_shape = (4, 64, 256)
+    reference = torch.from_numpy(gguf.quants.dequantize(packed_np, gguf.GGMLQuantizationType.BF16))
+    reference = reference.to(compute_dtype).reshape(tensor_shape)
+    quantized = GGMLTensor(
+        torch.from_numpy(packed_np.copy()).to(device),
+        gguf.GGMLQuantizationType.BF16,
+        torch.Size(tensor_shape),
+        compute_dtype,
+    )
+
+    dequantized = quantized.get_dequantized_tensor()
+    result = dequantized.cpu()
+
+    assert result.shape == torch.Size(tensor_shape)
+    assert result.dtype == compute_dtype
+    # With bf16 compute a NaN keeps its stored payload while the reference canonicalizes it, so only the NaN
+    # positions are compared for them.
+    torch.testing.assert_close(result, reference, rtol=0, atol=0, equal_nan=True)
+    not_nan = ~torch.isnan(reference)
+    assert torch.equal(torch.signbit(result)[not_nan], torch.signbit(reference)[not_nan])
+    if compute_dtype is torch.bfloat16:
+        assert dequantized.untyped_storage().data_ptr() == quantized.quantized_data.untyped_storage().data_ptr()
