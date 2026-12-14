@@ -350,36 +350,86 @@ def test_broken_callbacks(tmp_path: Path, mm2_session: Session, capsys) -> None:
 
 
 @pytest.mark.timeout(timeout=10, method="thread")
-def test_cancel(tmp_path: Path, mm2_session: Session) -> None:
+def test_cancel_waiting_download_never_starts_it(tmp_path: Path) -> None:
+    session = TestSession()
+    session.mount("https://test.com/", TestAdapter(b"data", headers={"Content-Length": "4"}))
     event_bus = TestEventService()
-
-    queue = DownloadQueueService(requests_session=mm2_session, requests_session_is_trusted=True, event_bus=event_bus)
-    queue.start()
-
-    cancelled = False
-
-    def slow_callback(job: DownloadJob) -> None:
-        time.sleep(2)
-
-    def cancelled_callback(job: DownloadJob) -> None:
-        nonlocal cancelled
-        cancelled = True
-
-    job = queue.download(
-        source=AnyHttpUrl("http://www.civitai.com/models/12345"),
-        dest=tmp_path,
-        on_start=slow_callback,
-        on_cancelled=cancelled_callback,
+    queue = DownloadQueueService(
+        requests_session=session, requests_session_is_trusted=True, event_bus=event_bus, max_parallel_dl=1
     )
-    queue.cancel_job(job)
-    queue.join()
+    started, release = Event(), Event()
+    cancelled = []
 
+    def hold_worker(job: DownloadJob) -> None:
+        started.set()
+        release.wait(timeout=10)
+
+    queue.start()
+    try:
+        first = queue.download(AnyHttpUrl("https://test.com/first"), dest=tmp_path, on_start=hold_worker)
+        assert started.wait(timeout=5)
+        job = queue.download(AnyHttpUrl("https://test.com/waiting"), dest=tmp_path, on_cancelled=cancelled.append)
+        assert job.status == DownloadJobStatus.WAITING
+        queue.cancel_job(job)
+        release.set()
+        queue.join()
+    finally:
+        release.set()
+        queue.stop()
+        session.close()
+
+    assert first.status == DownloadJobStatus.COMPLETED
+    assert job.job_started is None
     assert job.status == DownloadJobStatus.CANCELLED
-    assert cancelled
-    events = event_bus.events
-    assert isinstance(events[-1], DownloadCancelledEvent)
-    assert events[-1].source == "http://www.civitai.com/models/12345"
-    queue.stop()
+    assert cancelled == [job]
+    assert [e.source for e in event_bus.events if isinstance(e, DownloadCancelledEvent)] == [str(job.source)]
+
+
+@pytest.mark.timeout(timeout=10, method="thread")
+@pytest.mark.parametrize("multifile", [False, True], ids=["single", "multifile"])
+def test_cancel_running_download(tmp_path: Path, mm2_session: Session, multifile: bool) -> None:
+    event_bus = TestEventService()
+    queue = DownloadQueueService(requests_session=mm2_session, requests_session_is_trusted=True, event_bus=event_bus)
+    started, release = Event(), Event()
+    cancelled = []
+
+    def hold_download(job: DownloadJob | MultiFileDownloadJob) -> None:
+        started.set()
+        release.wait(timeout=5)
+
+    queue.start()
+    try:
+        if multifile:
+            metadata = HuggingFaceMetadataFetch(mm2_session).from_id("stabilityai/sdxl-turbo")
+            assert isinstance(metadata, ModelMetadataWithFiles)
+            job = queue.multifile_download(
+                parts=metadata.download_urls(session=mm2_session),
+                dest=tmp_path,
+                on_start=hold_download,
+                on_cancelled=cancelled.append,
+            )
+        else:
+            job = queue.download(
+                source=AnyHttpUrl("http://www.civitai.com/models/12345"),
+                dest=tmp_path,
+                on_start=hold_download,
+                on_cancelled=cancelled.append,
+            )
+        assert started.wait(timeout=5)
+        assert job.status == DownloadJobStatus.RUNNING
+        queue.cancel_job(job)
+        release.set()
+        queue.join()
+
+        assert job.status == DownloadJobStatus.CANCELLED
+        assert cancelled == [job]
+        event = event_bus.events[-1]
+        assert isinstance(event, DownloadCancelledEvent)
+        if not multifile:
+            assert event.source == "http://www.civitai.com/models/12345"
+    finally:
+        release.set()
+        queue.stop()
 
 
 @pytest.mark.timeout(timeout=10, method="thread")
@@ -539,38 +589,6 @@ def test_multifile_download_error(tmp_path: Path, mm2_session: Session) -> None:
     assert job.error_type is not None
     assert "HTTPError(NOT FOUND)" in job.error_type
     assert DownloadJobStatus.ERROR in events
-    queue.stop()
-
-
-@pytest.mark.timeout(timeout=10, method="thread")
-def test_multifile_cancel(tmp_path: Path, mm2_session: Session, monkeypatch: Any) -> None:
-    event_bus = TestEventService()
-
-    queue = DownloadQueueService(requests_session=mm2_session, requests_session_is_trusted=True, event_bus=event_bus)
-    queue.start()
-
-    cancelled = False
-
-    def cancelled_callback(job: DownloadJob) -> None:
-        nonlocal cancelled
-        cancelled = True
-
-    fetcher = HuggingFaceMetadataFetch(mm2_session)
-    metadata = fetcher.from_id("stabilityai/sdxl-turbo")
-    assert isinstance(metadata, ModelMetadataWithFiles)
-
-    job = queue.multifile_download(
-        parts=metadata.download_urls(session=mm2_session),
-        dest=tmp_path,
-        on_cancelled=cancelled_callback,
-    )
-    queue.cancel_job(job)
-    queue.join()
-
-    assert job.status == DownloadJobStatus.CANCELLED
-    assert cancelled
-    events = event_bus.events
-    assert DownloadCancelledEvent in [type(x) for x in events]
     queue.stop()
 
 

@@ -2,6 +2,7 @@
 import type { CanvasEditRefusal, CanvasLayerEditRefusal, CanvasNodeContract } from '@workbench/canvas-engine/api';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { settleAnimations } from '@platform/browser/settleAnimations.testing';
 import { AppToaster, toaster } from '@platform/ui/toaster';
 import { system } from '@theme/system';
 import { getDocumentIndex, getDocumentLeaves } from '@workbench/canvas-engine/api';
@@ -137,6 +138,7 @@ describe('CanvasEditRefusalNotices', () => {
       'No layer to remove the selection from',
       'Select a paint layer, image, control layer or mask, then try again.',
     ],
+    ['staged-result', 'A result is waiting here', 'Accept or discard it, or hide its preview, to edit here.'],
   ] as const)('explains a %s refusal once however often it is pressed', async (status, title, message) => {
     const { emit } = await mount([], null);
     await emit({ status });
@@ -211,10 +213,12 @@ describe('CanvasEditRefusalNotices', () => {
       title: '“Photo” is locked',
     });
 
+    await settleAnimations(openToasts()[0]!);
     await userEvent.hover(openToasts()[0]!);
     await expect.poll(() => openToasts().every((toast) => toast.hasAttribute('data-stack'))).toBe(true);
 
     const photoOffer = openToasts().find((toast) => toast.textContent?.includes('“Photo” is locked'))!;
+    await settleAnimations(photoOffer);
     await userEvent.click(
       [...photoOffer.querySelectorAll('button')].find((button) => button.textContent === 'Paint on a new layer')!
     );
