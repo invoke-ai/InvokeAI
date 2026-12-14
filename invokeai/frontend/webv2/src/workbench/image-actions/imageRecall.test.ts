@@ -42,12 +42,7 @@ import {
 } from '@features/upscale/core/upscaleGraphCoverage.testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import {
-  buildImageRecallSettings,
-  getImageRecallCapabilities,
-  type ImageRecallKind,
-  recordsLoaderSelections,
-} from './imageRecall';
+import { buildImageRecallSettings, getImageRecallCapabilities, type ImageRecallKind } from './imageRecall';
 import { compileGenerateRecordCase, generateRecordCases, PROJECT_SETTINGS } from './imageRecordCases.testing';
 
 const sdxlModel: MainModelConfig = { base: 'sdxl', key: 'sdxl-model', name: 'SDXL', type: 'main' };

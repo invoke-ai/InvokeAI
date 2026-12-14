@@ -340,7 +340,7 @@ describe('SR model upscale graph', () => {
     );
   });
 
-  it("records the SR upscale on the source's metadata under its own keys, replacing an earlier upscale's", () => {
+  it("records the SR upscale on the source's metadata under its own keys, replacing an earlier upscale's and leaving out `rand_device`", () => {
     // A Refine result, upscaled again by an SR model: its `creativity` is the Refine pass's, kept as the source's.
     const source = {
       creativity: -5,
@@ -361,7 +361,6 @@ describe('SR model upscale graph', () => {
     expect(compile(srValues(), source).nodes.upscale_output?.metadata).toEqual({
       creativity: -5,
       positive_prompt: 'a lighthouse',
-      rand_device: 'cuda',
       ...upscale,
       upscale_model: {
         base: 'any',
