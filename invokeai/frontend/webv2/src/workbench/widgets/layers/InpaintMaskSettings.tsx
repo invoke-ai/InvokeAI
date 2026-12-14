@@ -10,9 +10,9 @@ import { type ColorSamplerEngine, useColorSampler } from '@workbench/widgets/can
 import {
   baselineConfig,
   type CanvasPreparedEngine,
-  reportMaskEdit,
   useStructuralPreview,
 } from '@workbench/widgets/canvas/useStructuralCommit';
+import { invertLayerMask } from '@workbench/widgets/layers/layerCommands';
 import { MASK_FILL_STYLES } from '@workbench/widgets/layers/layerOps';
 import { PaletteIcon } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
@@ -78,11 +78,10 @@ export const InpaintMaskSettings = ({ engine, layer }: InpaintMaskSettingsProps)
   );
 
   const notify = useNotify();
-  const handleInvert = useCallback(() => {
-    if (engine) {
-      reportMaskEdit(engine.layers.invertMask(layer.id), notify.error, t);
-    }
-  }, [engine, layer.id, notify, t]);
+  const handleInvert = useCallback(
+    () => invertLayerMask(engine, layer.id, notify.error, t),
+    [engine, layer.id, notify, t]
+  );
 
   const styleValue = useMemo(() => [fill.style], [fill.style]);
   const colorAria = t('widgets.layers.maskFill.color');

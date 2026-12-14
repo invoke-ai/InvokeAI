@@ -89,6 +89,7 @@ import {
   deleteLayers,
   duplicateLayers,
   groupLayers,
+  invertLayerMask,
   ungroupLayers,
   useLayerCommandAvailability,
   useLayerCommandDeps,
@@ -716,6 +717,11 @@ const LayerMenu = ({
     }
   }, [engine, layer.id, makeStatusError]);
 
+  const handleInvertMask = useCallback(
+    () => invertLayerMask(engine, layer.id, notify.error, t),
+    [engine, layer.id, notify, t]
+  );
+
   const { focusRegion } = useWorkbenchFocus();
   const handleOpenProperties = useCallback(() => {
     // A selected child row (reference image, mask modifier, adjustment) would keep its own editor in the pane.
@@ -948,6 +954,7 @@ const LayerMenu = ({
       duplicate: handleDuplicate,
       extractMaskedArea: handleExtractMaskedArea,
       group: handleGroup,
+      invertMask: handleInvertMask,
       fitToBbox: handleFitToBbox,
       flip: handleFlip,
       mergeDown: handleMerge,
@@ -987,6 +994,7 @@ const LayerMenu = ({
       handleFitToBbox,
       handleFlip,
       handleGroup,
+      handleInvertMask,
       handleMergeMasks,
       handleMergeSelected,
       handleLayerConfigAction,

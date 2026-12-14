@@ -68,7 +68,12 @@ import {
 } from 'lucide-react';
 
 import { COLOR_LABEL_ITEMS } from './colorLabels';
-import { layerCommandLabel, layerCommandTargets, removeFromGroupCommand } from './layerCommands';
+import {
+  INVERTIBLE_MASK_LAYER_TYPES,
+  layerCommandLabel,
+  layerCommandTargets,
+  removeFromGroupCommand,
+} from './layerCommands';
 import { canAddRegionalReferenceImage, canConvertRasterControl, canMergeLayerDown } from './layerOps';
 
 export type LayerContextActionId =
@@ -106,6 +111,7 @@ export type LayerContextActionId =
   | 'copy-to-clipboard'
   | 'crop-to-bbox'
   | 'extract-masked-area'
+  | 'invert-mask'
   | 'filter'
   | 'select-object'
   | 'run-workflow'
@@ -193,6 +199,7 @@ export interface LayerContextActionEffects {
   copyToClipboard(): Promise<void>;
   cropToBbox(): Promise<void>;
   extractMaskedArea(): Promise<void>;
+  invertMask(): void;
   booleanMerge(operation: BooleanRasterOperation): Promise<void>;
   copyTo(target: LayerType): void | Promise<void>;
   rasterize(): Promise<void>;
@@ -435,6 +442,9 @@ const isLayerFrozen = (context: LayerContextActionState): boolean =>
   context.layer.isLocked || (layerEntry(context)?.ancestorsLocked ?? false);
 const isLayerMutable = (context: LayerContextActionState): boolean =>
   isOperationFree(context) && !isLayerFrozen(context);
+/** Enabled in its own right and under every group above it. */
+const isLayerContributing = (context: LayerContextActionState): boolean =>
+  context.layer.isEnabled && layerEntry(context)?.ancestorsEnabled !== false;
 const CANVAS_NOT_READY_REASON = 'widgets.layers.actions.canvasNotReady';
 const OPERATION_LOCKED_REASON = 'widgets.layers.actions.operationLocked';
 /** Any target locked, by itself or by a group above it: the model refuses to move it out. */
@@ -837,6 +847,27 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
     order: 56,
     section: 'primary',
     supportedLayerTypes: INPAINT_ONLY,
+  },
+  {
+    defaultLabel: 'Invert mask',
+    getUnavailableReasonKey: (context) =>
+      !context.hasEngine
+        ? CANVAS_NOT_READY_REASON
+        : isLayerFrozen(context)
+          ? 'widgets.layers.actions.locked'
+          : !isLayerContributing(context)
+            ? 'widgets.layers.actions.disabled'
+            : OPERATION_LOCKED_REASON,
+    handler: ({ effects }) => effects.invertMask(),
+    icon: ContrastIcon,
+    id: 'invert-mask',
+    // The engine edits only a mask that contributes to generation, so a disabled one is refused as well as a locked one.
+    isEnabled: (context) => context.hasEngine && isLayerMutable(context) && isLayerContributing(context),
+    isVisible: alwaysVisible,
+    labelKey: 'widgets.layers.maskFill.invert',
+    order: 58,
+    section: 'primary',
+    supportedLayerTypes: INVERTIBLE_MASK_LAYER_TYPES,
   },
   {
     defaultLabel: 'Extract masked area',

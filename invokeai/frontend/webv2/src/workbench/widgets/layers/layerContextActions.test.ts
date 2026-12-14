@@ -107,6 +107,7 @@ const makeEffects = (): LayerContextActionEffects => ({
   delete: vi.fn(),
   duplicate: vi.fn(),
   extractMaskedArea: vi.fn(() => Promise.resolve()),
+  invertMask: vi.fn(),
   fitToBbox: vi.fn(),
   flip: vi.fn(),
   group: vi.fn(),
@@ -224,6 +225,7 @@ describe('getLayerContextActions', () => {
     ['control', 'add-curves', false],
     ['inpaint_mask', 'extract-masked-area', true],
     ['control', 'extract-masked-area', false],
+    ['raster', 'invert-mask', false],
   ] as const)('resolves %s visibility for %s', (type, actionId, expected) => {
     const action = getLayerContextActions(makeState(makeLayer(type))).find((item) => item.id === actionId);
     expect(Boolean(action)).toBe(expected);
@@ -294,6 +296,7 @@ describe('getLayerContextActions', () => {
       'copy-to-clipboard',
       'crop-to-bbox',
       'extract-masked-area',
+      'invert-mask',
       'filter',
       'select-object',
       'run-workflow',
@@ -392,6 +395,27 @@ describe('getLayerContextActions', () => {
       },
     });
     expect(byId(getLayerContextActions(makeState(lockedText)), 'rasterize').isDisabled).toBe(true);
+
+    for (const type of ['inpaint_mask', 'regional_guidance'] as const) {
+      const invert = byId(getLayerContextActions(makeState({ ...makeLayer(type), isLocked: true })), 'invert-mask');
+      expect(invert.isDisabled, type).toBe(true);
+      expect(invert.unavailableReasonKey, type).toBe('widgets.layers.actions.locked');
+    }
+  });
+
+  it('offers Invert mask only on a mask that contributes to generation', () => {
+    const excluded = { ...createInpaintMaskLayer('Mask', 'mask'), isEnabled: false };
+    const region = createRegionalGuidanceLayer('Region', undefined, 'region');
+    const inDisabledGroup = makeState(region, {
+      document: makeDocument([groupContract('G', [region], { isEnabled: false })]),
+    });
+
+    for (const state of [makeState(excluded), inDisabledGroup]) {
+      const invert = byId(getLayerContextActions(state), 'invert-mask');
+      expect(invert.isDisabled, state.layer.id).toBe(true);
+      expect(invert.unavailableReasonKey, state.layer.id).toBe('widgets.layers.actions.disabled');
+    }
+    expect(byId(getLayerContextActions(makeState(region)), 'invert-mask').isDisabled).toBe(false);
   });
 
   it('requires an engine and supported content for pixel actions', () => {
