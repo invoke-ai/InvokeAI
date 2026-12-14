@@ -370,6 +370,36 @@ describe('durable project persistence', () => {
     expect(api.updateProject).not.toHaveBeenCalled();
   });
 
+  it('loads open projects concurrently and keeps their session order', async () => {
+    const api = createApi();
+    const projects = [createDraftProject([]), createDraftProject([]), createDraftProject([])];
+    for (const project of projects) {
+      api.records.set(project.id, toRecord(project));
+    }
+    vi.mocked(api.loadSession).mockResolvedValue({
+      account: createInitialWorkbenchState().account,
+      activeProjectId: projects[0]!.id,
+      openProjectIds: projects.map((project) => project.id),
+    });
+    const releases: Array<() => void> = [];
+    const read = vi.mocked(api.getProject).getMockImplementation()!;
+    vi.mocked(api.getProject).mockImplementation(
+      (projectId, signal) =>
+        new Promise((resolve, reject) => {
+          releases.push(() => void read(projectId, signal).then(resolve, reject));
+        })
+    );
+    const loading = createService(captureAccountScope(), api).loadWorkbench();
+
+    await vi.waitFor(() => expect(releases).toHaveLength(3));
+    for (const release of releases.reverse()) {
+      release();
+    }
+    const loaded = await loading;
+
+    expect(loaded.state.projects.map((project) => project.id)).toEqual(projects.map((project) => project.id));
+  });
+
   it('activates a requested new project and restores it after saving and reloading', async () => {
     const owner = captureAccountScope();
     const api = createApi();

@@ -231,6 +231,9 @@ describe('getProjectGraphUndoEntry', () => {
       label: 'Change workflow node caching',
     });
     expect(getProjectGraphUndoEntry({ nodeId: 'n', position: { x: 1, y: 1 }, type: 'setNodePosition' })).toBeNull();
+    expect(
+      getProjectGraphUndoEntry({ fromDrag: true, positions: { n: { x: 1, y: 1 } }, type: 'setNodePositions' })
+    ).toBeNull();
     expect(getProjectGraphUndoEntry({ isOpen: false, nodeId: 'n', type: 'setNodeIsOpen' })).toBeNull();
   });
 });

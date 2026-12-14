@@ -13,7 +13,7 @@ import type {
 import type * as ImagePatchModule from '@workbench/canvas-engine/history/imagePatch';
 import type * as LayerSnapshotModule from '@workbench/canvas-engine/history/layerSnapshot';
 import type * as AdjustedSurfaceCacheModule from '@workbench/canvas-engine/render/adjustedSurfaceCache';
-import type { RasterSurface } from '@workbench/canvas-engine/render/raster';
+import type { RasterSurface, RasterSurfaceOptions } from '@workbench/canvas-engine/render/raster';
 import type {
   RasterCallLogEntry,
   StubRasterBackend,
@@ -1681,7 +1681,18 @@ const createPixelEditHarness = (
     width: 100,
   };
   const { projectId, store } = createReducerBackedStore(document);
-  const backend = createPixelWritingBackend(options.pixelWrites);
+  const pixelBackend = createPixelWritingBackend(options.pixelWrites);
+  const readbackSurfaces = new WeakSet<RasterSurface>();
+  const backend: StubRasterBackend = {
+    ...pixelBackend,
+    createSurface: (width, height, surfaceOptions?: RasterSurfaceOptions) => {
+      const surface = pixelBackend.createSurface(width, height);
+      if (surfaceOptions?.willReadFrequently) {
+        readbackSurfaces.add(surface);
+      }
+      return surface;
+    },
+  };
   const bitmapStore = options.bitmapStoreFactory?.({ backend, projectId, store }) ?? createSpyBitmapStore();
   const engine = createCanvasEngine({
     backend,
@@ -1703,6 +1714,7 @@ const createPixelEditHarness = (
     engine,
     layer,
     overlay,
+    readbackSurfaces,
     publishInitialCache: async () => {
       raf.flush();
       await flushMicrotasks();
@@ -1945,6 +1957,21 @@ describe('engine-owned pixel editing', () => {
       h.engine.lifecycle.dispose();
     }
   );
+
+  it('allocates the paint cache that replaces a materialized image layer for CPU readback', async () => {
+    const h = createRasterImageEraserHarness();
+    await h.publishInitialCache();
+
+    h.engine.tools.setTool('brush');
+    h.overlay.fire('pointerdown', pointerAt(20, 20));
+    h.overlay.fire('pointermove', pointerAt(25, 25));
+    h.overlay.fire('pointerup', pointerAt(25, 25, { buttons: 0 }));
+
+    const painted = await h.engine.exports.exportLayerPixels('image', { includeDisabled: true });
+    expect(painted.status).toBe('ok');
+    expect(painted.status === 'ok' && h.readbackSurfaces.has(painted.surface)).toBe(true);
+    h.engine.lifecycle.dispose();
+  });
 
   it('draws a Shift-click line from the last stroke end until a replay or document swap forgets it', async () => {
     const h = createRasterImageEraserHarness({ adjustments: [], blendMode: 'normal', opacity: 1 });
@@ -2655,6 +2682,7 @@ describe('drawLayerThumbnail', () => {
     expect(target.height).toBe(10);
     expect(calls.map((call) => call.op)).toEqual([
       'clearRect',
+      'globalAlpha',
       'createPattern',
       'fillStyle',
       'fillRect',
@@ -8115,8 +8143,11 @@ describe('engine selection: fill / erase', () => {
 });
 
 describe('engine selection: marching ants animation + overlay-only', () => {
-  it('stops the ants loop (no pending frames) on deselect and on detach', () => {
+  it('stops the ants loop (no pending frames or timers) on deselect and on detach', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const raf = createControllableRaf();
+    // Idle ants sleep on a timer between steps rather than polling frames.
+    const scheduled = () => raf.pendingCount() + vi.getTimerCount();
     vi.stubGlobal('requestAnimationFrame', raf.requestFrame);
     vi.stubGlobal('cancelAnimationFrame', raf.cancelFrame);
     vi.stubGlobal(
@@ -8145,17 +8176,18 @@ describe('engine selection: marching ants animation + overlay-only', () => {
     engine.selection.selectAll();
     raf.flush();
     raf.flush();
-    expect(raf.pendingCount()).toBeGreaterThan(0);
+    expect(scheduled()).toBeGreaterThan(0);
 
     engine.selection.deselect();
     raf.flush();
-    expect(raf.pendingCount()).toBe(0);
+    expect(scheduled()).toBe(0);
 
     engine.selection.selectAll();
     raf.flush();
-    expect(raf.pendingCount()).toBeGreaterThan(0);
+    expect(scheduled()).toBeGreaterThan(0);
     engine.surface.detach();
-    expect(raf.pendingCount()).toBe(0);
+    expect(scheduled()).toBe(0);
+    vi.useRealTimers();
 
     engine.lifecycle.dispose();
   });

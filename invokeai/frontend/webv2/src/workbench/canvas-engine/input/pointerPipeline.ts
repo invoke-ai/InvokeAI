@@ -150,6 +150,10 @@ const isDocumentRootTarget = (target: EventTarget | null): boolean => {
   return !target || tagName === 'BODY' || tagName === 'HTML';
 };
 
+/** Test fakes may omit layout. */
+export const readInputOrigin = (element: Element | null | undefined): { left: number; top: number } =>
+  element?.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+
 export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipeline => {
   let hovered = false;
   let hoverPoint: Vec2 | null = null;
@@ -175,9 +179,18 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
   // This pipeline acted on the Alt now down, so its release is prevented too.
   let altClaimed = false;
 
-  /** One layout read per coalesced batch; the element cannot move between a single event's samples. */
-  const inputOrigin = (): { left: number; top: number } =>
-    deps.getInputElement()?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  // Held through a drag: the surface does not move under its own gesture, and React commits between moves would turn
+  // every read into a forced layout.
+  let heldOrigin: { left: number; top: number } | null = null;
+  /** One layout read per coalesced batch, and per gesture while one is active. */
+  const inputOrigin = (): { left: number; top: number } => {
+    if (!gestureActive && !middlePanning) {
+      heldOrigin = null;
+      return readInputOrigin(deps.getInputElement());
+    }
+    heldOrigin ??= readInputOrigin(deps.getInputElement());
+    return heldOrigin;
+  };
 
   const observeControlUp = (): void => {
     controlKey = deps.hasFocus?.() === false ? 'unknown' : 'up';
@@ -204,8 +217,9 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
     };
   };
 
+  /** Hover needs only the latest sample; coalesced samples matter to the stroke a gesture draws. */
   const buildBatch = (event: PointerEvent, origin = inputOrigin()): PointerInput[] => {
-    const coalesced = event.getCoalescedEvents?.();
+    const coalesced = gestureActive ? event.getCoalescedEvents?.() : undefined;
     if (coalesced && coalesced.length > 0) {
       return coalesced.map((sample) => buildPointerInput(sample, origin));
     }

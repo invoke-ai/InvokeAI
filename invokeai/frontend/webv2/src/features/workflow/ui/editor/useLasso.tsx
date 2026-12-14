@@ -1,10 +1,9 @@
 import type { XYPosition } from '@features/workflow/contracts';
 
-import { Box } from '@chakra-ui/react';
 import {
   useEffect,
   useRef,
-  useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -18,6 +17,18 @@ import type { WorkflowFlowInstance } from './flowInstanceStore';
  */
 
 const MIN_POLYGON_POINTS = 3;
+
+/** Shown and drawn through refs, so pointer moves never render the editor. */
+export const POINTER_TOOL_OVERLAY_STYLE: CSSProperties = {
+  display: 'none',
+  height: '100%',
+  inset: 0,
+  overflow: 'visible',
+  pointerEvents: 'none',
+  position: 'absolute',
+  width: '100%',
+  zIndex: 4,
+};
 
 /** Ray-casting point-in-polygon. */
 const isInsidePolygon = (point: XYPosition, polygon: XYPosition[]): boolean => {
@@ -52,7 +63,10 @@ export const useLasso = ({
   /** Render inside the (position: relative) flow wrapper. */
   lassoOverlay: ReactNode;
 } => {
-  const [screenPoints, setScreenPoints] = useState<XYPosition[]>([]);
+  const overlayRef = useRef<SVGSVGElement>(null);
+  const polygonRef = useRef<SVGPolygonElement>(null);
+  const screenPointsRef = useRef({ count: 0, points: '' });
+  const selectedKeyRef = useRef<string | null>(null);
   const flowPointsRef = useRef<XYPosition[]>([]);
   const frameRef = useRef<number | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -68,6 +82,28 @@ export const useLasso = ({
     },
     []
   );
+
+  const drawOverlay = () => {
+    const { count, points } = screenPointsRef.current;
+
+    polygonRef.current?.setAttribute('points', points);
+
+    if (overlayRef.current) {
+      overlayRef.current.style.display = count >= 2 ? 'block' : 'none';
+    }
+  };
+
+  const addScreenPoint = (point: XYPosition) => {
+    const current = screenPointsRef.current;
+
+    screenPointsRef.current = { count: current.count + 1, points: `${current.points}${point.x},${point.y} ` };
+    drawOverlay();
+  };
+
+  const clearScreenPoints = () => {
+    screenPointsRef.current = { count: 0, points: '' };
+    drawOverlay();
+  };
 
   const applySelection = () => {
     const polygon = flowPointsRef.current;
@@ -95,7 +131,13 @@ export const useLasso = ({
       }
     }
 
-    onSelect(selectedIds);
+    // Each frame re-tests the whole polygon; only a changed result selects again.
+    const selectedKey = selectedIds.join('\n');
+
+    if (selectedKey !== selectedKeyRef.current) {
+      selectedKeyRef.current = selectedKey;
+      onSelect(selectedIds);
+    }
   };
 
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -119,14 +161,13 @@ export const useLasso = ({
     });
 
     flowPointsRef.current = [flowInstance.screenToFlowPosition({ x: event.clientX, y: event.clientY })];
-    setScreenPoints([toLocal(event.clientX, event.clientY)]);
+    selectedKeyRef.current = null;
+    clearScreenPoints();
+    addScreenPoint(toLocal(event.clientX, event.clientY));
 
     const onPointerMove = (moveEvent: globalThis.PointerEvent) => {
-      flowPointsRef.current = [
-        ...flowPointsRef.current,
-        flowInstance.screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY }),
-      ];
-      setScreenPoints((current) => [...current, toLocal(moveEvent.clientX, moveEvent.clientY)]);
+      flowPointsRef.current.push(flowInstance.screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY }));
+      addScreenPoint(toLocal(moveEvent.clientX, moveEvent.clientY));
 
       if (frameRef.current === null) {
         frameRef.current = requestAnimationFrame(() => {
@@ -141,7 +182,7 @@ export const useLasso = ({
       cleanupRef.current?.();
       applySelection();
       flowPointsRef.current = [];
-      setScreenPoints([]);
+      clearScreenPoints();
     };
 
     window.addEventListener('pointermove', onPointerMove);
@@ -163,18 +204,17 @@ export const useLasso = ({
     event.stopPropagation();
   };
 
-  const lassoOverlay =
-    screenPoints.length >= 2 ? (
-      <Box as="svg" h="full" inset="0" overflow="visible" pointerEvents="none" position="absolute" w="full" zIndex="4">
-        <polygon
-          fill="var(--xy-selection-background-color)"
-          points={screenPoints.map((point) => `${point.x},${point.y}`).join(' ')}
-          stroke="var(--xy-edge-stroke-selected)"
-          strokeDasharray="4 2"
-          strokeWidth="1"
-        />
-      </Box>
-    ) : null;
+  const lassoOverlay = (
+    <svg ref={overlayRef} aria-hidden style={POINTER_TOOL_OVERLAY_STYLE}>
+      <polygon
+        ref={polygonRef}
+        fill="var(--xy-selection-background-color)"
+        stroke="var(--xy-edge-stroke-selected)"
+        strokeDasharray="4 2"
+        strokeWidth="1"
+      />
+    </svg>
+  );
 
   return { lassoHandlers: { onClickCapture, onPointerDownCapture }, lassoOverlay };
 };

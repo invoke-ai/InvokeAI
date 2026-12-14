@@ -1,3 +1,5 @@
+import type { CanvasStateContractV3 } from '@workbench/canvas-engine/api';
+import type { Project } from '@workbench/projectContracts';
 import type { WidgetRuntimeApi, WidgetViewProps } from '@workbench/widgetContracts';
 import type { TFunction } from 'i18next';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
@@ -156,22 +158,15 @@ const CanvasHotkeyRegistration = ({
 export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   const { t } = useTranslation();
   const notify = useNotify();
-  const { canvas: canvasCommands, notifications, queue } = useWorkbenchCommands();
+  const { canvas: canvasCommands, notifications } = useWorkbenchCommands();
   const canvasDispatch = useCanvasProjectMutationDispatch();
   const queries = useWorkbenchQueries();
   const engine = useCanvasEngine();
   const projectId = useActiveProjectId();
-  const canvas = useActiveProjectSelector((project) => project.canvas);
-  const queueItems = useActiveProjectSelector((project) => project.queue.items);
-  const isStagingAutoSwitchHeld = useWorkbenchSelector((snapshot) => snapshot.activeAutoSwitchHolds.canvas);
-  const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
-  const { document, stagingArea } = canvas;
-  const fontReferences = useMemo(() => engine?.fonts.collectReferences(document) ?? [], [document, engine]);
   const operation = useCanvasOperation(engine);
   const operationKind = operation?.status === 'active' ? operation.identity.kind : null;
   const { isSaving, save: saveToGallery } = useCanvasGallerySave(engine);
   const { createFromBbox, isCreating } = useCreateFromBbox(engine);
-  const stagingRecovery = useStagingRecovery();
 
   // Warm the split invocation chunk when Canvas mounts so the first submission need not download it.
   useMountEffect(preloadCanvasInvocation);
@@ -230,26 +225,9 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     engine?.interaction.set('checkerColors', resolveCheckerColors());
   }, [engine, themeId]);
 
-  const stagingSlots = getCanvasStagingSlots(canvas, queueItems);
-  const selectedSlot = stagingSlots[stagingArea.selectedImageIndex];
-  const selectedCandidate = selectedSlot?.kind === 'candidate' ? selectedSlot.candidate : undefined;
-  const { isSaving: isSavingStagedResult, save: saveStagedResult } = useStagedResultGallerySave(
-    selectedCandidate?.imageName ?? null
-  );
-  const selectedPlaceholder = selectedSlot?.kind === 'placeholder' ? selectedSlot : null;
-  const hasStagingSlots = stagingSlots.length > 0;
-  const hasMultipleStagingSlots = stagingSlots.length > 1;
-  const isCanvasGenerationInFlight = queueItems.some(
-    (item) =>
-      item.snapshot.destination === 'canvas' &&
-      (item.status === 'pending' || item.status === 'running') &&
-      // Show progress only for this documentRevision; wholesale session swaps invalidate earlier denoise frames.
-      item.snapshot.canvas.documentRevision === canvas.documentRevision
-  );
   // Generation and staged results never lock the canvas; only a running operation (Filter, Select Object) holds the
   // document, and the engine's own guards refuse what cannot run meanwhile.
   const isDocumentEditingLocked = operationKind !== null;
-  const canAcceptStagedImage = engine !== null && selectedCandidate !== undefined && !isDocumentEditingLocked;
 
   // Files dragged in from the desktop show the gallery drag's zones and land the same way once uploaded.
   const queryClient = useQueryClient();
@@ -313,11 +291,13 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
           clientX: x,
           clientY: y,
           isInlineEditor: false,
-          selectedLayerId: engine?.tools.canTargetLayerFromContextMenu() ? canvas.document.selectedLayerId : null,
+          selectedLayerId: engine?.tools.canTargetLayerFromContextMenu()
+            ? queries.getSnapshot().activeProject.canvas.document.selectedLayerId
+            : null,
         }).target
       );
     },
-    [canvas.document.selectedLayerId, engine]
+    [engine, queries]
   );
   const { drag: fileDrag, handlers: fileDragHandlers } = useNativeFileDrag({
     findZone: findCanvasImageDropDestination,
@@ -446,6 +426,209 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
 
   useDndMonitor({ onDragEnd: handleCanvasImageDrop });
 
+  const executeCanvasHotkey = useCallback(
+    (commandId: string) => {
+      // Read at execution, so the shell does not re-render on every document edit.
+      const { document } = queries.getSnapshot().activeProject.canvas;
+      const selectedLayerIds = readLayerPanelState(projectId, document.selectedLayerId).selectedIds;
+      executeCanvasHotkeyCommand(commandId, {
+        copySelection,
+        cropAllLayers: () => {
+          if (engine) {
+            void cropAllLayersToFrame(engine.layers, notify, t);
+          }
+        },
+        dispatch: canvasDispatch,
+        document,
+        engine,
+        hasMultipleStagingSlots: hasMultipleCanvasStagingSlots(queries.getSnapshot().activeProject),
+        layerCommands: { engine, reportError: notify.error, t },
+        pasteFromClipboard,
+        reportLayerOperation: (refusal) => reportLayerOperation(refusal, notify.error, t),
+        reportMergeDownRefusal: (refusal) => reportMergeDownRefusal(document, refusal, showCanvasRefusalNotice, t),
+        reportTransformRefusal: (refusal, layerId) =>
+          reportTransformRefusal(
+            refusal,
+            { id: layerId, name: getDocumentNode(document, layerId)?.name ?? '' },
+            { error: notify.error, notice: showCanvasRefusalNotice },
+            t
+          ),
+        reportPreparedCommit: (outcome) => reportPreparedCommit(outcome, notify.error, t),
+        reportStructuralCommit: (result) => reportStructuralCommit(result, notify.error, t),
+        resetActiveColors: colorCommands.resetPair,
+        selectedLayerIds,
+        swapActiveColors: colorCommands.swapPair,
+        t,
+      });
+    },
+    [canvasDispatch, colorCommands, copySelection, engine, notify, pasteFromClipboard, projectId, queries, t]
+  );
+
+  const layerContextMenuTarget = useMemo(
+    () =>
+      contextMenuTarget?.layerId !== null && contextMenuTarget?.layerId !== undefined
+        ? { layerId: contextMenuTarget.layerId, x: contextMenuTarget.x, y: contextMenuTarget.y }
+        : null,
+    [contextMenuTarget]
+  );
+  const contextMenuBranch = resolveCanvasContextMenuBranch(contextMenuTarget, engine !== null);
+  // The two composite operations share one busy flag so they can't overlap.
+  const isCompositeMenuDisabled = !engine || isSaving || isCreating;
+  const saveToGallerySubmenu = useMemo(
+    () => <CanvasSaveToGallerySubmenu disabled={isCompositeMenuDisabled} onSave={saveToGallery} />,
+    [isCompositeMenuDisabled, saveToGallery]
+  );
+  const createFromBboxSubmenu = useMemo(
+    () => <CanvasCreateFromBboxSubmenu disabled={isCompositeMenuDisabled} onCreate={createFromBbox} />,
+    [createFromBbox, isCompositeMenuDisabled]
+  );
+  const compositeSubmenus = useMemo(
+    () => (
+      <>
+        {saveToGallerySubmenu}
+        {createFromBboxSubmenu}
+        {engine ? (
+          <CanvasCropAllLayersMenuItem documentEditingLocked={isDocumentEditingLocked} layers={engine.layers} />
+        ) : null}
+      </>
+    ),
+    [createFromBboxSubmenu, engine, isDocumentEditingLocked, saveToGallerySubmenu]
+  );
+  const canvasSurface = useMemo(
+    () => (engine ? <CanvasSurface engine={engine} instanceId={instance.id} /> : null),
+    [engine, instance.id]
+  );
+
+  return (
+    <Box
+      aria-label={t('widgets.canvas.surface')}
+      bg="bg.inset"
+      h="full"
+      overflow="hidden"
+      position="relative"
+      role="region"
+      w="full"
+      {...fileDragHandlers}
+    >
+      <CanvasHotkeyRegistration
+        key={[runtime.commands, runtime.hotkeys, t].map(hotkeyRegistrationKey).join(':')}
+        commands={runtime.commands}
+        hotkeys={runtime.hotkeys}
+        execute={executeCanvasHotkey}
+        t={t}
+      />
+      {engine ? (
+        <CanvasShortcutHintRegistration
+          key={`${projectId}:${instance.id}`}
+          engine={engine}
+          projectId={projectId}
+          instanceId={instance.id}
+        />
+      ) : null}
+      <CanvasColorFeed engine={engine} />
+      {engine ? <CanvasFrameLockFeed key={`${projectId}:frame-lock`} engine={engine} projectId={projectId} /> : null}
+      {engine ? (
+        <CanvasScrollInputFeed key={`${projectId}:scroll-input`} engine={engine} projectId={projectId} />
+      ) : null}
+      {engine ? <CanvasEditRefusalNotices key={`${projectId}:edit-refusals`} engine={engine} /> : null}
+      {engine ? (
+        <CanvasStagedRegionsFeed key={`${projectId}:staged-regions`} engine={engine} projectId={projectId} />
+      ) : null}
+      {engine ? <CanvasMissingFonts key={projectId} engine={engine} /> : null}
+      <CanvasSurfaceContextLayout
+        surface={canvasSurface}
+        onContextMenu={handleSurfaceContextMenu}
+        onKeyDown={handleSurfaceMenuKeyDown}
+      >
+        {!engine ? (
+          <Box role="status" position="absolute" inset="0" display="grid" placeItems="center" color="fg.muted">
+            {t('common.loading')}
+          </Box>
+        ) : null}
+        <CanvasImageDropOverlay fileDrag={fileDrag} isDocumentEditingLocked={isDocumentEditingLocked} />
+        {engine ? (
+          <>
+            <ToolStrip engine={engine} />
+            {vectorMenuTarget ? (
+              <VectorPathContextMenu engine={engine} target={vectorMenuTarget} onClose={closeVectorMenu} />
+            ) : null}
+            <CanvasFrameSizeReadout engine={engine} />
+            <ControlLayerCanvasOverlay engine={engine} isFileDragActive={fileDrag !== null} />
+            <CanvasLayerContextMenu
+              beforeDangerItems={compositeSubmenus}
+              engine={engine}
+              showGroupLabels
+              target={layerContextMenuTarget}
+              onClose={closeContextMenu}
+            />
+          </>
+        ) : null}
+        {contextMenuBranch === 'global' && contextMenuTarget ? (
+          <CanvasGlobalContextMenu target={contextMenuTarget} onClose={closeContextMenu}>
+            {compositeSubmenus}
+          </CanvasGlobalContextMenu>
+        ) : null}
+
+        {/* Staging keeps its bottom-center slot; the wrapper is click-through and the bar re-enables pointer events. */}
+        <CanvasBottomOverlay.Root>
+          <CanvasStaging
+            engine={engine}
+            isDocumentEditingLocked={isDocumentEditingLocked}
+            showProgress={settings[CANVAS_SHOW_PROGRESS_KEY]}
+          />
+        </CanvasBottomOverlay.Root>
+      </CanvasSurfaceContextLayout>
+    </Box>
+  );
+};
+
+const hasMultipleCanvasStagingSlots = (project: Project): boolean =>
+  getCanvasStagingSlots(project.canvas, project.queue.items).length > 1;
+
+/** Staging reads only the staging area and revision; a document edit must not re-render it. */
+const sameStagingInputs = (a: CanvasStateContractV3, b: CanvasStateContractV3): boolean =>
+  a.stagingArea === b.stagingArea && a.documentRevision === b.documentRevision;
+
+/** Subscribes to queue items and staging, so progress and queue churn re-render only the staging bar. */
+const CanvasStaging = ({
+  engine,
+  isDocumentEditingLocked,
+  showProgress,
+}: {
+  engine: CanvasEngineHandle | null;
+  isDocumentEditingLocked: boolean;
+  showProgress: boolean;
+}) => {
+  const { t } = useTranslation();
+  const notify = useNotify();
+  const { queue } = useWorkbenchCommands();
+  const canvasDispatch = useCanvasProjectMutationDispatch();
+  const projectId = useActiveProjectId();
+  // Fields other than the staging area and revision may be stale here; read nothing else from it.
+  const canvas = useActiveProjectSelector((project) => project.canvas, sameStagingInputs);
+  const queueItems = useActiveProjectSelector((project) => project.queue.items);
+  const isStagingAutoSwitchHeld = useWorkbenchSelector((snapshot) => snapshot.activeAutoSwitchHolds.canvas);
+  const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
+  const { stagingArea } = canvas;
+  const stagingRecovery = useStagingRecovery();
+  const stagingSlots = getCanvasStagingSlots(canvas, queueItems);
+  const selectedSlot = stagingSlots[stagingArea.selectedImageIndex];
+  const selectedCandidate = selectedSlot?.kind === 'candidate' ? selectedSlot.candidate : undefined;
+  const { isSaving: isSavingStagedResult, save: saveStagedResult } = useStagedResultGallerySave(
+    selectedCandidate?.imageName ?? null
+  );
+  const selectedPlaceholder = selectedSlot?.kind === 'placeholder' ? selectedSlot : null;
+  const hasStagingSlots = stagingSlots.length > 0;
+  const hasMultipleStagingSlots = stagingSlots.length > 1;
+  const isCanvasGenerationInFlight = queueItems.some(
+    (item) =>
+      item.snapshot.destination === 'canvas' &&
+      (item.status === 'pending' || item.status === 'running') &&
+      // Show progress only for this documentRevision; wholesale session swaps invalidate earlier denoise frames.
+      item.snapshot.canvas.documentRevision === canvas.documentRevision
+  );
+  const canAcceptStagedImage = engine !== null && selectedCandidate !== undefined && !isDocumentEditingLocked;
+
   /* eslint-disable react/preserve-manual-memoization -- imperative engine payload is mutable by design */
   const commitSelectedStagedImage = useCallback(
     (continueStaging: boolean) => {
@@ -539,7 +722,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     selectedPlaceholder?.queueItemId ?? '',
     selectedPlaceholder?.itemIndex ?? 0
   );
-  const progressImage = settings[CANVAS_SHOW_PROGRESS_KEY] ? selectedPlaceholderProgressImage : null;
+  const progressImage = showProgress ? selectedPlaceholderProgressImage : null;
 
   const previewSource = selectStagedPreviewSource({
     isVisible: stagingArea.isVisible,
@@ -563,197 +746,46 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     return () => engine?.previews.setStagedPreview(null);
   }, [engine]);
 
-  const executeCanvasHotkey = useCallback(
-    (commandId: string) => {
-      const selectedLayerIds = readLayerPanelState(projectId, document.selectedLayerId).selectedIds;
-      executeCanvasHotkeyCommand(commandId, {
-        copySelection,
-        cropAllLayers: () => {
-          if (engine) {
-            void cropAllLayersToFrame(engine.layers, notify, t);
-          }
-        },
-        dispatch: canvasDispatch,
-        document,
-        engine,
-        hasMultipleStagingSlots,
-        layerCommands: { engine, reportError: notify.error, t },
-        pasteFromClipboard,
-        reportLayerOperation: (refusal) => reportLayerOperation(refusal, notify.error, t),
-        reportMergeDownRefusal: (refusal) => reportMergeDownRefusal(document, refusal, showCanvasRefusalNotice, t),
-        reportTransformRefusal: (refusal, layerId) =>
-          reportTransformRefusal(
-            refusal,
-            { id: layerId, name: getDocumentNode(document, layerId)?.name ?? '' },
-            { error: notify.error, notice: showCanvasRefusalNotice },
-            t
-          ),
-        reportPreparedCommit: (outcome) => reportPreparedCommit(outcome, notify.error, t),
-        reportStructuralCommit: (result) => reportStructuralCommit(result, notify.error, t),
-        resetActiveColors: colorCommands.resetPair,
-        selectedLayerIds,
-        swapActiveColors: colorCommands.swapPair,
-        t,
-      });
-    },
-    [
-      canvasDispatch,
-      colorCommands,
-      copySelection,
-      document,
-      engine,
-      hasMultipleStagingSlots,
-      notify,
-      pasteFromClipboard,
-      projectId,
-      t,
-    ]
-  );
-
-  const layerContextMenuTarget = useMemo(
-    () =>
-      contextMenuTarget?.layerId !== null && contextMenuTarget?.layerId !== undefined
-        ? { layerId: contextMenuTarget.layerId, x: contextMenuTarget.x, y: contextMenuTarget.y }
-        : null,
-    [contextMenuTarget]
-  );
-  const contextMenuBranch = resolveCanvasContextMenuBranch(contextMenuTarget, engine !== null);
-  // The two composite operations share one busy flag so they can't overlap.
-  const isCompositeMenuDisabled = !engine || isSaving || isCreating;
-  const saveToGallerySubmenu = useMemo(
-    () => <CanvasSaveToGallerySubmenu disabled={isCompositeMenuDisabled} onSave={saveToGallery} />,
-    [isCompositeMenuDisabled, saveToGallery]
-  );
-  const createFromBboxSubmenu = useMemo(
-    () => <CanvasCreateFromBboxSubmenu disabled={isCompositeMenuDisabled} onCreate={createFromBbox} />,
-    [createFromBbox, isCompositeMenuDisabled]
-  );
-  const compositeSubmenus = useMemo(
-    () => (
-      <>
-        {saveToGallerySubmenu}
-        {createFromBboxSubmenu}
-        {engine ? (
-          <CanvasCropAllLayersMenuItem documentEditingLocked={isDocumentEditingLocked} layers={engine.layers} />
-        ) : null}
-      </>
-    ),
-    [createFromBboxSubmenu, engine, isDocumentEditingLocked, saveToGallerySubmenu]
-  );
-  const canvasSurface = useMemo(
-    () => (engine ? <CanvasSurface engine={engine} instanceId={instance.id} /> : null),
-    [engine, instance.id]
-  );
-
-  return (
-    <Box
-      aria-label={t('widgets.canvas.surface')}
-      bg="bg.inset"
-      h="full"
-      overflow="hidden"
-      position="relative"
-      role="region"
-      w="full"
-      {...fileDragHandlers}
-    >
-      <CanvasHotkeyRegistration
-        key={[runtime.commands, runtime.hotkeys, t].map(hotkeyRegistrationKey).join(':')}
-        commands={runtime.commands}
-        hotkeys={runtime.hotkeys}
-        execute={executeCanvasHotkey}
-        t={t}
+  return hasStagingSlots || isCanvasGenerationInFlight ? (
+    <CanvasBottomOverlay.Staging>
+      <StagingBar
+        antialiasProgressImages={antialiasProgressImages}
+        areThumbnailsVisible={stagingArea.areThumbnailsVisible}
+        autoSwitchMode={stagingArea.autoSwitchMode}
+        autoSwitchPaused={isStagingAutoSwitchHeld}
+        canAccept={canAcceptStagedImage}
+        hasMultipleSlots={hasMultipleStagingSlots}
+        isGenerating={isCanvasGenerationInFlight}
+        isSavingToGallery={isSavingStagedResult}
+        isVisible={stagingArea.isVisible}
+        selectedCandidate={selectedCandidate}
+        selectedImageIndex={stagingArea.selectedImageIndex}
+        selectedSlot={selectedSlot}
+        slots={stagingSlots}
+        onAccept={acceptStagedImage}
+        onCycle={cycleStagedImage}
+        onDiscardAll={discardAllStagedImages}
+        onDiscardSelected={discardSelectedStagedImage}
+        onPreloadCandidate={preloadStagedCandidate}
+        onSelectImage={selectStagedImage}
+        onSaveToGallery={saveStagedResult}
+        onSaveToLayerAndContinue={saveStagedImageAndContinue}
+        onSetAutoSwitch={setStagingAutoSwitch}
+        onStopGenerating={stagingRecovery.stopGenerating}
+        onToggleThumbnails={toggleStagingThumbnails}
+        onToggleVisibility={toggleStagingVisibility}
       />
-      {engine ? (
-        <CanvasShortcutHintRegistration
-          key={`${projectId}:${instance.id}`}
-          engine={engine}
-          projectId={projectId}
-          instanceId={instance.id}
-        />
-      ) : null}
-      <CanvasColorFeed engine={engine} />
-      {engine ? <CanvasFrameLockFeed key={`${projectId}:frame-lock`} engine={engine} projectId={projectId} /> : null}
-      {engine ? (
-        <CanvasScrollInputFeed key={`${projectId}:scroll-input`} engine={engine} projectId={projectId} />
-      ) : null}
-      {engine ? <CanvasEditRefusalNotices key={`${projectId}:edit-refusals`} engine={engine} /> : null}
-      {engine ? (
-        <CanvasStagedRegionsFeed key={`${projectId}:staged-regions`} engine={engine} projectId={projectId} />
-      ) : null}
-      {engine && fontReferences.length > 0 ? (
-        <Suspense fallback={null}>
-          <MissingFontsDialog key={projectId} engine={engine} groups={fontReferences} />
-        </Suspense>
-      ) : null}
-      <CanvasSurfaceContextLayout
-        surface={canvasSurface}
-        onContextMenu={handleSurfaceContextMenu}
-        onKeyDown={handleSurfaceMenuKeyDown}
-      >
-        {!engine ? (
-          <Box role="status" position="absolute" inset="0" display="grid" placeItems="center" color="fg.muted">
-            {t('common.loading')}
-          </Box>
-        ) : null}
-        <CanvasImageDropOverlay fileDrag={fileDrag} isDocumentEditingLocked={isDocumentEditingLocked} />
-        {engine ? (
-          <>
-            <ToolStrip engine={engine} />
-            {vectorMenuTarget ? (
-              <VectorPathContextMenu engine={engine} target={vectorMenuTarget} onClose={closeVectorMenu} />
-            ) : null}
-            <CanvasFrameSizeReadout engine={engine} />
-            <ControlLayerCanvasOverlay engine={engine} isFileDragActive={fileDrag !== null} />
-            <CanvasLayerContextMenu
-              beforeDangerItems={compositeSubmenus}
-              engine={engine}
-              showGroupLabels
-              target={layerContextMenuTarget}
-              onClose={closeContextMenu}
-            />
-          </>
-        ) : null}
-        {contextMenuBranch === 'global' && contextMenuTarget ? (
-          <CanvasGlobalContextMenu target={contextMenuTarget} onClose={closeContextMenu}>
-            {compositeSubmenus}
-          </CanvasGlobalContextMenu>
-        ) : null}
+    </CanvasBottomOverlay.Staging>
+  ) : null;
+};
 
-        {/* Staging keeps its bottom-center slot; the wrapper is click-through and the bar re-enables pointer events. */}
-        <CanvasBottomOverlay.Root>
-          {hasStagingSlots || isCanvasGenerationInFlight ? (
-            <CanvasBottomOverlay.Staging>
-              <StagingBar
-                antialiasProgressImages={antialiasProgressImages}
-                areThumbnailsVisible={stagingArea.areThumbnailsVisible}
-                autoSwitchMode={stagingArea.autoSwitchMode}
-                autoSwitchPaused={isStagingAutoSwitchHeld}
-                canAccept={canAcceptStagedImage}
-                hasMultipleSlots={hasMultipleStagingSlots}
-                isGenerating={isCanvasGenerationInFlight}
-                isSavingToGallery={isSavingStagedResult}
-                isVisible={stagingArea.isVisible}
-                selectedCandidate={selectedCandidate}
-                selectedImageIndex={stagingArea.selectedImageIndex}
-                selectedSlot={selectedSlot}
-                slots={stagingSlots}
-                onAccept={acceptStagedImage}
-                onCycle={cycleStagedImage}
-                onDiscardAll={discardAllStagedImages}
-                onDiscardSelected={discardSelectedStagedImage}
-                onPreloadCandidate={preloadStagedCandidate}
-                onSelectImage={selectStagedImage}
-                onSaveToGallery={saveStagedResult}
-                onSaveToLayerAndContinue={saveStagedImageAndContinue}
-                onSetAutoSwitch={setStagingAutoSwitch}
-                onStopGenerating={stagingRecovery.stopGenerating}
-                onToggleThumbnails={toggleStagingThumbnails}
-                onToggleVisibility={toggleStagingVisibility}
-              />
-            </CanvasBottomOverlay.Staging>
-          ) : null}
-        </CanvasBottomOverlay.Root>
-      </CanvasSurfaceContextLayout>
-    </Box>
-  );
+/** Owns the document subscription that font references need, away from the Canvas shell. */
+const CanvasMissingFonts = ({ engine }: { engine: CanvasEngineHandle }) => {
+  const document = useActiveProjectSelector((project) => project.canvas.document);
+  const fontReferences = useMemo(() => engine.fonts.collectReferences(document), [document, engine]);
+  return fontReferences.length > 0 ? (
+    <Suspense fallback={null}>
+      <MissingFontsDialog engine={engine} groups={fontReferences} />
+    </Suspense>
+  ) : null;
 };
