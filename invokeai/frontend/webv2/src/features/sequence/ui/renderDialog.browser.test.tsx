@@ -5,6 +5,7 @@ import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
 import { FORMAT_24, makeClip, makeDocument, SECOND } from '@features/sequence/core/sequence.testing';
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import i18next from 'i18next';
 import { act } from 'react';
@@ -45,15 +46,17 @@ const openDialog = async (store: TimelineStore, port: SequenceRenderPort) => {
     root!.render(
       <I18nextProvider i18n={i18n}>
         <ChakraProvider value={system}>
-          <DndContext>
-            <SequenceRenderProvider value={port}>
-              <TimelineStoreProvider value={store}>
-                <div style={{ display: 'flex', height: 360, width: 1200 }}>
-                  <TimelineEditor runtime={runtime} />
-                </div>
-              </TimelineStoreProvider>
-            </SequenceRenderProvider>
-          </DndContext>
+          <QueryClientProvider client={new QueryClient()}>
+            <DndContext>
+              <SequenceRenderProvider value={port}>
+                <TimelineStoreProvider value={store}>
+                  <div style={{ display: 'flex', height: 360, width: 1200 }}>
+                    <TimelineEditor runtime={runtime} />
+                  </div>
+                </TimelineStoreProvider>
+              </SequenceRenderProvider>
+            </DndContext>
+          </QueryClientProvider>
         </ChakraProvider>
       </I18nextProvider>
     )

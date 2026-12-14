@@ -1,3 +1,4 @@
+import type * as GalleryQueries from '@features/gallery/queries';
 import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
@@ -8,6 +9,7 @@ import { addClip, addTrack, addTransition, moveClip, placeVideo } from '@feature
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
 import { dragWithMouse } from '@platform/browser/mouseDrag.testing';
 import { toaster } from '@platform/ui/toaster';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import i18next from 'i18next';
 import { act, type ReactNode } from 'react';
@@ -45,6 +47,11 @@ const FOX = {
 
 /** What the gallery says of the dropped video's sound; unset, as for a video saved before it was recorded. */
 const sound = vi.hoisted(() => ({ hasAudio: undefined as boolean | undefined }));
+/** The gallery's answer for a video's audio peaks: fox.mp4 at full scale throughout, unless a test holds it. */
+const peaks = vi.hoisted(() => {
+  const loud = (_videoName: string) => Promise.resolve({ peaks: new Uint8Array(400).fill(255), peaksPerSecond: 100 });
+  return { fetch: loud, loud };
+});
 vi.mock('@features/gallery', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   galleryItems: {
@@ -56,6 +63,16 @@ vi.mock('@features/gallery', async (importOriginal) => ({
       }),
   },
 }));
+vi.mock('@features/gallery/queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof GalleryQueries>();
+  return {
+    ...actual,
+    galleryVideoAudioPeaksOptions: (...args: Parameters<typeof actual.galleryVideoAudioPeaksOptions>) => ({
+      ...actual.galleryVideoAudioPeaksOptions(...args),
+      queryFn: () => peaks.fetch(args[1]),
+    }),
+  };
+});
 
 // Every frame is already grabbed: a 1 px picture whose URL names the source time it shows.
 vi.mock('./clipFrameGrabber', () => ({
@@ -79,6 +96,7 @@ await i18n.use(initReactI18next).init({
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 let store: TimelineStore;
+let queryClient: QueryClient;
 const commandHandlers = new Map<string, () => unknown>();
 const hotkeyKeys = new Map<string, string[]>();
 const repeatIgnored = new Set<string>();
@@ -125,16 +143,18 @@ const Harness = ({ children }: { children?: ReactNode }) => {
   return (
     <I18nextProvider i18n={i18n}>
       <ChakraProvider value={system}>
-        <DndContext sensors={sensors}>
-          <DraggedVideo />
-          <div style={{ display: 'flex', height: 360, width: 960 }}>
-            {children ?? (
-              <TimelineStoreProvider value={store}>
-                <TimelineEditor runtime={runtime} />
-              </TimelineStoreProvider>
-            )}
-          </div>
-        </DndContext>
+        <QueryClientProvider client={queryClient}>
+          <DndContext sensors={sensors}>
+            <DraggedVideo />
+            <div style={{ display: 'flex', height: 360, width: 960 }}>
+              {children ?? (
+                <TimelineStoreProvider value={store}>
+                  <TimelineEditor runtime={runtime} />
+                </TimelineStoreProvider>
+              )}
+            </div>
+          </DndContext>
+        </QueryClientProvider>
       </ChakraProvider>
     </I18nextProvider>
   );
@@ -195,6 +215,8 @@ const lane = (index: number) => host!.querySelector(`[data-timeline-lane="${doc(
 
 beforeEach(() => {
   sound.hasAudio = undefined;
+  peaks.fetch = peaks.loud;
+  queryClient = new QueryClient();
   store = createTimelineStore();
   host = document.createElement('div');
   document.body.append(host);
@@ -724,6 +746,95 @@ describe('timeline', () => {
 
     await pick('Filmstrip', 'none');
     expect(frameTimes(videoClip())).toEqual([]);
+  });
+
+  it("draws an audio clip's waveform once its peaks arrive, tapered by a fade, and none on a collapsed track", async () => {
+    const table = { peaks: new Uint8Array(1000).fill(255), peaksPerSecond: 100 };
+    let arrive = (_table: typeof table) => {};
+    const held = new Promise<typeof table>((resolve) => {
+      arrive = resolve;
+    });
+    const fetchPeaks = vi.fn(() => held);
+    peaks.fetch = fetchPeaks;
+    withFox();
+    // A second clip of the same sound shares its read.
+    const [sound] = clipsOf('audio');
+    store.load({ ...doc(), clips: [...doc().clips, { ...sound!, id: 'again', linkId: null, start: 5 * SECOND }] });
+    await render();
+    const audioClip = () => host!.querySelector(`[data-clip-id="${sound!.id}"]`)!;
+    const waveform = () => audioClip().querySelector('canvas');
+    /** Painted rows in the column `seconds` into the clip (40 px/s). */
+    const height = (seconds: number) => {
+      const canvas = waveform()!;
+      const x = Math.floor(seconds * 40 * window.devicePixelRatio);
+      const { data } = canvas.getContext('2d')!.getImageData(x, 0, 1, canvas.height);
+      return data.filter((_, index) => index % 4 === 3 && data[index]! > 0).length;
+    };
+    expect(waveform()).toBeNull();
+
+    await act(async () => {
+      arrive(table);
+      await held;
+    });
+    await vi.waitFor(() => expect(waveform()).not.toBeNull());
+    expect(fetchPeaks).toHaveBeenCalledTimes(1);
+    expect(host!.querySelectorAll('canvas[data-waveform]')).toHaveLength(2);
+    const full = waveform()!.height;
+    expect(height(0.5)).toBe(full);
+    expect(height(2)).toBe(full);
+
+    const fadeIn = {
+      ...doc(),
+      clips: doc().clips.map((clip) => (clip.id === sound!.id ? { ...clip, fadeIn: SECOND } : clip)),
+    };
+    await act(() => store.load(fadeIn));
+    expect(Math.abs(height(0.5) - full / 2)).toBeLessThanOrEqual(2);
+    expect(height(2)).toBe(full);
+
+    await act(() => store.toggleCollapsed(sound!.trackId));
+    expect(waveform()).toBeNull();
+  });
+
+  it('draws only the scrolled-to part of a long audio clip, where the clip shows it', async () => {
+    // A minute of silence with one loud second, 30-31 s in: 1200-1240 px at 40 px/s.
+    const table = { peaks: new Uint8Array(6000), peaksPerSecond: 100 };
+    table.peaks.fill(255, 3000, 3100);
+    peaks.fetch = () => Promise.resolve(table);
+    const start = store.getSnapshot().document;
+    const placed = placeVideo(
+      start,
+      { ...FOX, audio: 'linked', durationSeconds: 60 },
+      { start: 0, trackId: start.tracks[0]!.id }
+    );
+    if (!placed.ok) {
+      throw new Error(JSON.stringify(placed.error));
+    }
+    store.load(placed.document);
+    store.rememberMedia('fox.mp4', 60 * SECOND);
+    await render();
+    const scroller = host!.querySelector<HTMLElement>('[data-timeline-scroller]')!;
+    await act(() => {
+      scroller.scrollLeft = 1000;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    const clip = host!.querySelector(`[data-clip-id="${clipsOf('audio')[0]!.id}"]`)!;
+    const canvas = await vi.waitFor(() => {
+      const found = clip.querySelector('canvas');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const canvasLeft = canvas.getBoundingClientRect().left - clip.getBoundingClientRect().left;
+    expect(canvasLeft).toBeGreaterThan(0);
+    expect(canvas.getBoundingClientRect().width).toBeLessThan(2400);
+    /** Whether anything is painted `px` from the clip's left edge. */
+    const painted = (px: number) => {
+      const x = Math.floor((px - canvasLeft) * window.devicePixelRatio);
+      const { data } = canvas.getContext('2d')!.getImageData(x, 0, 1, canvas.height);
+      return data.some((value, index) => index % 4 === 3 && value > 0);
+    };
+    expect(painted(1220)).toBe(true);
+    expect(painted(1180)).toBe(false);
+    expect(painted(1260)).toBe(false);
   });
 
   it('gives one clip its own frames and hides its name from the clip menu', async () => {

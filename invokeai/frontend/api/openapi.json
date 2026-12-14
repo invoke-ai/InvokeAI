@@ -10499,6 +10499,57 @@
         }
       }
     },
+    "/api/v1/videos/i/{video_name}/peaks": {
+      "get": {
+        "tags": ["videos"],
+        "summary": "Get Video Audio Peaks",
+        "description": "Returns an authorized video's audio peak table for drawing its waveform; computed on first request.",
+        "operationId": "get_video_audio_peaks",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "video_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The name of the video whose audio peaks to get",
+              "title": "Video Name"
+            },
+            "description": "The name of the video whose audio peaks to get"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoAudioPeaksDTO"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Video not found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/videos/i/{video_name}/urls": {
       "get": {
         "tags": ["videos"],
@@ -129908,6 +129959,24 @@
         "type": "object",
         "required": ["loc", "msg", "type"],
         "title": "ValidationError"
+      },
+      "VideoAudioPeaksDTO": {
+        "properties": {
+          "peaks_per_second": {
+            "type": "integer",
+            "title": "Peaks Per Second",
+            "description": "Buckets per second of audio; always 100."
+          },
+          "peaks": {
+            "type": "string",
+            "title": "Peaks",
+            "description": "Base64 of one unsigned byte per bucket from audio sample 0: the largest |sample| over all channels in the bucket, linear, 255 = full scale. Empty when the video has no sound."
+          }
+        },
+        "type": "object",
+        "required": ["peaks_per_second", "peaks"],
+        "title": "VideoAudioPeaksDTO",
+        "description": "A video's sound as a peak table, for drawing its waveform."
       },
       "VideoBoardArg": {
         "properties": {

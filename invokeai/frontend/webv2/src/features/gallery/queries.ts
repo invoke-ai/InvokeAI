@@ -19,6 +19,7 @@ export {
   galleryItemsInfiniteOptions,
   galleryKeys,
   galleryStarredStripOptions,
+  galleryVideoAudioPeaksOptions,
   galleryVideoMetadataOptions,
   isDateBoardId,
   getGalleryListingBoardsQuery,

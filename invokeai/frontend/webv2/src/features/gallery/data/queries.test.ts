@@ -1,10 +1,12 @@
 import type { GalleryItem, GalleryItemsPage } from '@features/gallery/core/items';
 
 import { AccountScopeExpiredError, accountLifecycle } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
 import { hashKey, InfiniteQueryObserver, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const backend = vi.hoisted(() => ({
+  getGalleryVideoAudioPeaks: vi.fn(),
   hydrateGalleryDateBoardItemPage: vi.fn(),
   isDateBoardId: vi.fn(),
   listGalleryBoards: vi.fn(),
@@ -28,6 +30,7 @@ import {
   galleryItemsPageOptions,
   galleryItemsInfiniteOptions,
   galleryStarredStripOptions,
+  galleryVideoAudioPeaksOptions,
   getGalleryItemListQueries,
   getFreshGalleryItemsPage,
   isGalleryItemsPageAwaitingRefresh,
@@ -503,5 +506,119 @@ describe('galleryStarredStripOptions', () => {
       offset: 0,
       starred: true,
     });
+  });
+});
+
+describe('video audio peaks query', () => {
+  const PEAKS = { peaks: new Uint8Array([1, 2]), peaksPerSecond: 100 };
+  /** Backend reads held until `answer` settles them; each rejects when its request is aborted. */
+  const held: { name: string; signal: AbortSignal; answer: (result: unknown) => void }[] = [];
+  const peaksFor = (queryClient: QueryClient, name: string) =>
+    queryClient.fetchQuery(galleryVideoAudioPeaksOptions(accountLifecycle.capture(), name));
+
+  beforeEach(() => {
+    accountLifecycle.activate('peaks-query-test');
+    held.length = 0;
+    backend.getGalleryVideoAudioPeaks.mockReset();
+    backend.getGalleryVideoAudioPeaks.mockImplementation(
+      (name: string, signal: AbortSignal) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason));
+          held.push({ answer: (result) => (result instanceof Error ? reject(result) : resolve(result)), name, signal });
+        })
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    // Aborts every read still held, which frees its place.
+    accountLifecycle.invalidate();
+  });
+
+  it('asks the server for two videos at a time and queues the rest', async () => {
+    const queryClient = createQueryClient();
+    const reads = ['a.mp4', 'b.mp4', 'c.mp4'].map((name) => peaksFor(queryClient, name));
+
+    await vi.waitFor(() => expect(held.map(({ name }) => name)).toEqual(['a.mp4', 'b.mp4']));
+    await Promise.resolve();
+    expect(backend.getGalleryVideoAudioPeaks).toHaveBeenCalledTimes(2);
+
+    held[0]!.answer(PEAKS);
+    await vi.waitFor(() => expect(held.map(({ name }) => name)).toEqual(['a.mp4', 'b.mp4', 'c.mp4']));
+    held[1]!.answer(PEAKS);
+    held[2]!.answer(PEAKS);
+    await expect(Promise.all(reads)).resolves.toEqual([PEAKS, PEAKS, PEAKS]);
+
+    // Every place came back exactly once: the next three reads again start two at a time.
+    ['d.mp4', 'e.mp4', 'f.mp4'].forEach((name) => void peaksFor(queryClient, name).catch(() => {}));
+    await vi.waitFor(() => expect(held).toHaveLength(5));
+    await Promise.resolve();
+    expect(held).toHaveLength(5);
+  });
+
+  it('takes a read cancelled while queued out of the queue, so it never holds a place', async () => {
+    const queryClient = createQueryClient();
+    void peaksFor(queryClient, 'a.mp4').catch(() => {});
+    void peaksFor(queryClient, 'b.mp4').catch(() => {});
+    const queued = new QueryObserver(queryClient, galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'c.mp4'));
+    const stopWatching = queued.subscribe(() => {});
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+
+    stopWatching();
+    held[0]!.answer(PEAKS);
+    void peaksFor(queryClient, 'd.mp4').catch(() => {});
+
+    await vi.waitFor(() => expect(held.map(({ name }) => name)).toEqual(['a.mp4', 'b.mp4', 'd.mp4']));
+  });
+
+  it('drops a read nobody watches any more, freeing its place for a queued one', async () => {
+    const queryClient = createQueryClient();
+    const watcher = new QueryObserver(queryClient, galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4'));
+    const stopWatching = watcher.subscribe(() => {});
+    void peaksFor(queryClient, 'b.mp4').catch(() => {});
+    void peaksFor(queryClient, 'c.mp4').catch(() => {});
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+
+    stopWatching();
+    held[0]!.answer(PEAKS);
+
+    await vi.waitFor(() => expect(held.map(({ name }) => name)).toContain('c.mp4'));
+    expect(held[0]!.signal.aborted).toBe(true);
+    expect(
+      queryClient.getQueryData(galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4').queryKey)
+    ).toBeUndefined();
+  });
+
+  it('keeps no result that lands after the account changes', async () => {
+    const queryClient = createQueryClient();
+    const options = galleryVideoAudioPeaksOptions(accountLifecycle.capture(), 'a.mp4');
+    const read = queryClient.fetchQuery(options);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+
+    accountLifecycle.activate('next-peaks-query-test');
+    held[0]!.answer(PEAKS);
+
+    await expect(read).rejects.toBeDefined();
+    expect(held[0]!.signal.aborted).toBe(true);
+    expect(queryClient.getQueryData(options.queryKey)).toBeUndefined();
+  });
+
+  it('asks a busy server again after a pause, but never after another failure', async () => {
+    vi.useFakeTimers();
+    const queryClient = createQueryClient();
+    const busy = peaksFor(queryClient, 'busy.mp4');
+    const broken = peaksFor(queryClient, 'broken.mp4');
+    void broken.catch(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    held[0]!.answer(new ApiError('busy', 503));
+    held[1]!.answer(new ApiError('broken', 500));
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(held).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(held.map(({ name }) => name)).toEqual(['busy.mp4', 'broken.mp4', 'busy.mp4']);
+    held[2]!.answer(PEAKS);
+    await expect(busy).resolves.toBe(PEAKS);
+    await expect(broken).rejects.toBeInstanceOf(ApiError);
   });
 });
