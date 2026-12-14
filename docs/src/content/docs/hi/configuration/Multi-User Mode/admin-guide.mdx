@@ -304,7 +304,7 @@ Administrator के रूप में, queue सबके jobs पूरे �
 | विषय | संक्षेप में |
 | --- | --- |
 | [Passwords](#passwords) | मज़बूत passwords अनिवार्य करने के लिए `strict_password_checking` चालू करें। |
-| [Sessions](#sessions) | Sign-in आखिरी बदलाव के 24 घंटे बाद तक, या एक हफ़्ते तक चलता है। Password बदलने से account के दूसरे sessions खत्म हो जाते हैं। |
+| [Sessions](#sessions) | Sign-in आखिरी बदलाव के 24 घंटे बाद तक, या डिफ़ॉल्ट रूप से 30 दिन तक "Keep me signed in" के साथ (`remember_me_token_days`) चलता है। Password बदलने से account के दूसरे sessions खत्म हो जाते हैं। |
 | [Signing key](#signing-key) | Database की copy वाला कोई भी व्यक्ति किसी भी user के रूप में sign in कर सकता है। Backups को सुरक्षित रखें। |
 | [Model downloads](#model-downloads) | Server private-network addresses से डाउनलोड करने से इनकार करता है। |
 | [Node filesystem access](#node-filesystem-access) | फ़ाइलें पढ़ने या लिखने वाले nodes आपकी तय की गई डायरेक्टरियों के अंदर रहते हैं। **Prompts from File** सिर्फ़ administrators के लिए है। |
@@ -316,7 +316,9 @@ Administrator के रूप में, queue सबके jobs पूरे �
 
 ### सेशन
 
-Sign-in user के आखिरी बदलाव से 24 घंटे तक चलता है, या **Keep me signed in for a week** के साथ 7 दिन। Session browser में रखा गया एक signed token (JWT) है। कुछ बदलने वाला हर action इसे renew करता है; सिर्फ़ browse करने से नहीं।
+Sign-in user के आखिरी बदलाव से 24 घंटे तक चलता है, या डिफ़ॉल्ट रूप से **Keep me signed in for 30 days** के साथ 30 दिन। Session browser में रखा गया एक signed token (JWT) है। कुछ बदलने वाला हर action इसे renew करता है; सिर्फ़ browse करने से नहीं।
+
+"Keep me signed in" की अवधि बदलने के लिए `remember_me_token_days` (1–3650) सेट करें; checkbox कॉन्फ़िगर किए गए दिनों की संख्या दिखाता है। नया मान restart के बाद लागू होता है, और मौजूदा sessions इसे अपने अगले renewal पर अपना लेते हैं। हर बदलाव session को renew करता है, इसलिए बड़े मान पर सक्रिय user को व्यावहारिक रूप से दोबारा sign in नहीं करना पड़ता।
 
 Sign out करने से token उस browser से हट जाता है, लेकिन server उसे revoke नहीं करता: किसी account के हर session को खत्म करने के लिए, उसका password बदलें। हर request database में account की जाँच करती है, इसलिए नीचे के बदलाव token के expire होने का इंतज़ार किए बिना लागू होते हैं।
 

@@ -1114,7 +1114,7 @@
     },
     {
       "category": "MULTIUSER",
-      "default": 7,
+      "default": 30,
       "description": "Session lifetime in days for logins with \"Remember me\" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.",
       "env_var": "INVOKEAI_REMEMBER_ME_TOKEN_DAYS",
       "literal_values": [],

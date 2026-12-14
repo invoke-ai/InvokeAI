@@ -186,7 +186,7 @@ class TestSlidingWindowTokenMiddleware:
 
     @pytest.mark.parametrize(
         ("configured_days", "expected_days"),
-        [(None, 7), (30, 30)],
+        [(None, 30), (7, 7)],
         ids=["default", "configured"],
     )
     def test_remember_me_token_refreshes_to_configured_lifetime(self, configured_days: int | None, expected_days: int):

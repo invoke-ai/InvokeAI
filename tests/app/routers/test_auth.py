@@ -136,8 +136,8 @@ def test_login_with_remember_me(monkeypatch: Any, mock_invoker: Invoker, client:
 
     assert response.status_code == 200
     json_response = response.json()
-    # Remember me defaults to 7 days = 604800 seconds
-    assert json_response["expires_in"] == 604800
+    # Remember me defaults to 30 days = 2592000 seconds
+    assert json_response["expires_in"] == 2592000
 
 
 def test_login_with_remember_me_honors_configured_lifetime(

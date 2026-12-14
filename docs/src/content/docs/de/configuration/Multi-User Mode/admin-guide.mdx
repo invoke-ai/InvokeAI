@@ -304,7 +304,7 @@ Unter **Settings → Server** können Administratoren außerdem **Generation dev
 | Thema | Kurz gesagt |
 | --- | --- |
 | [Passwörter](#passwords) | Schalten Sie `strict_password_checking` ein, um starke Passwörter zu verlangen. |
-| [Sitzungen](#sessions) | Eine Anmeldung gilt 24 Stunden nach der letzten Änderung oder eine Woche. Eine Passwortänderung beendet die anderen Sitzungen des Kontos. |
+| [Sitzungen](#sessions) | Eine Anmeldung gilt 24 Stunden nach der letzten Änderung oder standardmäßig 30 Tage mit „Keep me signed in“ (`remember_me_token_days`). Eine Passwortänderung beendet die anderen Sitzungen des Kontos. |
 | [Signaturschlüssel](#signing-key) | Jeder mit einer Kopie der Datenbank kann sich als beliebiger Benutzer anmelden. Schützen Sie Sicherungen. |
 | [Modell-Downloads](#model-downloads) | Der Server verweigert Downloads von Adressen in privaten Netzwerken. |
 | [Dateisystemzugriff von Nodes](#node-filesystem-access) | Nodes, die Dateien lesen oder schreiben, bleiben innerhalb der von Ihnen festgelegten Verzeichnisse. **Prompts from File** ist nur für Administratoren. |
@@ -316,7 +316,9 @@ Setzen Sie `strict_password_checking: true`, um mindestens 8 Zeichen mit einem G
 
 ### Sitzungen
 
-Eine Anmeldung gilt 24 Stunden ab der letzten Änderung, die ein Benutzer vornimmt, oder 7 Tage mit **Keep me signed in for a week**. Die Sitzung ist ein signiertes Token (JWT), das im Browser gespeichert wird. Jede Aktion, die etwas ändert, erneuert es; bloßes Durchsehen nicht.
+Eine Anmeldung gilt 24 Stunden ab der letzten Änderung, die ein Benutzer vornimmt, oder standardmäßig 30 Tage mit **Keep me signed in for 30 days**. Die Sitzung ist ein signiertes Token (JWT), das im Browser gespeichert wird. Jede Aktion, die etwas ändert, erneuert es; bloßes Durchsehen nicht.
+
+Mit `remember_me_token_days` (1–3650) ändern Sie die Dauer von „Keep me signed in“; das Kontrollkästchen zeigt die eingestellte Anzahl Tage. Der neue Wert gilt nach einem Neustart, und bestehende Sitzungen übernehmen ihn bei ihrer nächsten Erneuerung. Weil jede Änderung die Sitzung erneuert, meldet sich ein aktiver Benutzer bei einem großen Wert praktisch nie wieder an.
 
 Das Abmelden löscht das Token aus diesem Browser, aber der Server widerruft es nicht: Um jede Sitzung eines Kontos zu beenden, ändern Sie sein Passwort. Jede Anfrage prüft das Konto in der Datenbank, daher gelten die folgenden Änderungen, ohne dass auf den Ablauf des Tokens gewartet werden muss.
 

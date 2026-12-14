@@ -26354,7 +26354,7 @@ export type components = {
             /**
              * Remember Me Token Days
              * @description Session lifetime in days for logins with "Remember me" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.
-             * @default 7
+             * @default 30
              */
             remember_me_token_days?: number;
             /**

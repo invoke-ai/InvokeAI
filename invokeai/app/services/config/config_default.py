@@ -309,7 +309,7 @@ class InvokeAIAppConfig(BaseSettings):
     # MULTIUSER
     multiuser:                     bool = Field(default=True,               description="Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.")
     strict_password_checking:      bool = Field(default=False,              description="Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.")
-    remember_me_token_days:         int = Field(default=7, ge=1, le=3650,    description='Session lifetime in days for logins with "Remember me" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.')
+    remember_me_token_days:         int = Field(default=30, ge=1, le=3650,    description='Session lifetime in days for logins with "Remember me" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.')
 
     # IMAGE INDEX
     image_index_enabled:           bool = Field(default=True,               description="Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.")
