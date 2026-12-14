@@ -1,3 +1,4 @@
+import type { QueueFilterId } from '@features/queue/core/queueTabs';
 /* eslint-disable react-perf/jsx-no-jsx-as-prop */
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
@@ -20,8 +21,6 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-
-import type { QueueFilterId } from './queueFilters';
 
 import { QUEUE_FILTER_TABS_ID } from './QueueFilterTabs';
 import { useQueueUi, type QueueLocalRun } from './QueueUiContext';
@@ -48,9 +47,9 @@ const getLocalRunState = (run: QueueLocalRun, isConnected: boolean): LocalRunSta
   !isConnected ? 'offline' : (run.retry?.reason ?? 'submitting');
 
 /**
- * The rows of the Submitting section (`LocalRunsSection` in `QueueWidgetView`), loaded only once this tab has a run the backend has not
- * accepted. The canceled row leaves at once; focus moves to a neighbour's Cancel, else to the filter tabs above, never
- * the page.
+ * The rows of the Submitting section (`LocalRunsSection` in `QueueWidgetView`), loaded only once this tab has a run the
+ * backend has not accepted. The canceled row leaves at once; focus moves to a neighbour's Cancel, else to the filter
+ * tabs above, never the page.
  */
 export const LocalRunList = ({ filter, runs }: { filter: QueueFilterId; runs: readonly QueueLocalRun[] }) => {
   const { t } = useTranslation();

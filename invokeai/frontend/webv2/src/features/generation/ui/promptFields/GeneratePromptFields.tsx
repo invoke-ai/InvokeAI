@@ -100,8 +100,8 @@ export const GeneratePromptFields = ({
     [onCommitImmediate, projectId, t, ui]
   );
 
-  // The positive prompt also lands in the prompt box as an edit (Ctrl+Z); replacing the negative prompt as well
-  // needs the toast's Undo.
+  // The positive prompt also lands in the prompt box as an edit (Ctrl+Z); replacing the negative prompt as well needs
+  // the toast's Undo.
   const usePromptHistoryItem = useCallback(
     (prompt: PromptHistoryItem) => {
       if (!promptPolicy.negativeVisible) {
@@ -141,9 +141,9 @@ export const GeneratePromptFields = ({
     [onCommitImmediate]
   );
 
-  // Reset view mode when the template changes so prompts do not become unexpectedly read-only. Choosing or clearing
-  // one changes what generates without touching the prompt text, so it gets an Undo; keeping it in step with the
-  // catalog does not.
+  // Reset view mode when the template changes so prompts do not become unexpectedly read-only. Choosing or clearing one
+  // changes what generates without touching the prompt text, so it gets an Undo; keeping it in step with the catalog
+  // does not.
   const applyPromptTemplate = useCallback(
     (promptTemplate: PromptTemplateSnapshot | null, change: PromptTemplateChange = 'chosen') => {
       const patch = { promptTemplate, promptTemplateViewMode: false };
@@ -168,9 +168,11 @@ export const GeneratePromptFields = ({
         return;
       }
 
+      // Read after the flush: the negative prompt's draft may hold typing this render has not seen.
+      flushGenerateDrafts();
       commitWithUndo(
         flattenPromptTemplateExpansion({
-          authoredNegativePrompt: promptValues.negativePrompt,
+          authoredNegativePrompt: getPromptValues(ui.settings.readGenerateValues(projectId) ?? {}).negativePrompt,
           selectedPositivePrompt: positivePrompt,
           template: settings.promptTemplate,
         }),
@@ -179,7 +181,7 @@ export const GeneratePromptFields = ({
         true
       );
     },
-    [commitWithUndo, onCommitImmediate, promptValues.negativePrompt, settings.promptTemplate, t]
+    [commitWithUndo, onCommitImmediate, projectId, settings.promptTemplate, t, ui]
   );
 
   const handleDynamicPromptsChange = useCallback(

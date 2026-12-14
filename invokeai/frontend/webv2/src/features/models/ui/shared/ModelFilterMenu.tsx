@@ -7,15 +7,9 @@ import type { ReactNode } from 'react';
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { getModelBaseLabel } from '@features/models/core/baseIdentity';
 import { getModelTypeLabel } from '@features/models/core/taxonomy';
-import { IconButton, MenuContent, Scrollable } from '@platform/ui';
-import {
-  ArrowUpDownIcon,
-  CheckIcon,
-  ChevronRightIcon,
-  LayersIcon,
-  ShapesIcon,
-  SlidersHorizontalIcon,
-} from 'lucide-react';
+import { MenuContent, Scrollable } from '@platform/ui';
+import { ManagerFilterMenu, ManagerFilterResetItem } from '@platform/ui/ManagerLayout';
+import { ArrowUpDownIcon, CheckIcon, ChevronRightIcon, LayersIcon, ShapesIcon } from 'lucide-react';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -24,6 +18,8 @@ const SUBMENU_POSITIONING = { placement: 'right-start' } as const;
 
 export interface ModelFilterSortOption<Field extends ModelSortField = ModelSortField> {
   field: Field;
+  /** Direction a first selection of this field sorts in; ascending when omitted. */
+  initialDirection?: 'asc' | 'desc';
   labelKey: string;
 }
 
@@ -34,19 +30,21 @@ export const SORT_FIELD_OPTIONS: readonly ModelFilterSortOption[] = [
   { field: 'base', labelKey: 'models.sort.base' },
   { field: 'type', labelKey: 'models.sort.type' },
   { field: 'size', labelKey: 'models.sort.size' },
+  { field: 'added', initialDirection: 'desc', labelKey: 'models.sort.added' },
   { field: 'format', labelKey: 'models.sort.format' },
   { field: 'path', labelKey: 'models.sort.path' },
 ];
 
 /** Narrow sort callbacks to the supplied sort-field subset. */
 export const ModelFilterMenu = <Field extends ModelSortField>({
+  activeFilterCount,
   ariaLabel,
   availableBases,
   availableTypes,
   baseFilter,
   extraTypeItems,
-  isActive,
   onBaseFilterChange,
+  onResetFilters,
   onSortChange,
   onTypeFilterChange,
   sortDirection,
@@ -56,13 +54,16 @@ export const ModelFilterMenu = <Field extends ModelSortField>({
   typeFilter,
   typeSummary,
 }: {
+  /** Type and base filters in effect; sort order is not counted. */
+  activeFilterCount: number;
   ariaLabel: string;
   availableBases: string[];
   availableTypes: ModelTaxonomyType[];
   baseFilter: string | null;
   extraTypeItems?: ReactNode;
-  isActive: boolean;
   onBaseFilterChange: (base: string | null) => void;
+  /** Clears the counted filters; sort order stays. */
+  onResetFilters: () => void;
   onSortChange: (field: Field, direction: 'asc' | 'desc') => void;
   onTypeFilterChange: (type: ModelTaxonomyType | null) => void;
   sortDirection: 'asc' | 'desc';
@@ -79,8 +80,7 @@ export const ModelFilterMenu = <Field extends ModelSortField>({
   const isAllTypes = typeAllChecked ?? typeFilter === null;
   const sortLabelKey = sortFields.find((option) => option.field === sortField)?.labelKey;
   const sortDirectionLabel = sortDirection === 'asc' ? t('common.asc') : t('common.desc');
-  // `default` is the catalog's own order, so a direction on it would name
-  // something the user cannot act on.
+  // `default` is the catalog's own order, so a direction on it would name something the user cannot act on.
   const sortSummary = sortLabelKey
     ? sortField === 'default'
       ? t(sortLabelKey)
@@ -88,12 +88,12 @@ export const ModelFilterMenu = <Field extends ModelSortField>({
     : undefined;
 
   return (
-    <Menu.Root closeOnSelect={false} positioning={ROOT_POSITIONING}>
-      <Menu.Trigger asChild>
-        <IconButton aria-label={ariaLabel} color={isActive ? 'accent.solid' : 'fg.muted'} variant="outline">
-          <Icon as={SlidersHorizontalIcon} boxSize="4" />
-        </IconButton>
-      </Menu.Trigger>
+    <ManagerFilterMenu
+      activeCount={activeFilterCount}
+      closeOnSelect={false}
+      label={ariaLabel}
+      positioning={ROOT_POSITIONING}
+    >
       <Portal>
         <Menu.Positioner>
           <MenuContent minW="15rem" py="1">
@@ -135,10 +135,11 @@ export const ModelFilterMenu = <Field extends ModelSortField>({
             </FilterSubMenu>
             <Menu.Separator />
             <FilterSubMenu icon={ArrowUpDownIcon} label={t('models.sortBy')} summary={sortSummary}>
-              {sortFields.map(({ field, labelKey }) => (
+              {sortFields.map(({ field, initialDirection, labelKey }) => (
                 <SortFilterMenuItem
                   key={field}
                   field={field}
+                  initialDirection={initialDirection}
                   labelKey={labelKey}
                   sortDirection={sortDirection}
                   sortField={sortField}
@@ -146,10 +147,11 @@ export const ModelFilterMenu = <Field extends ModelSortField>({
                 />
               ))}
             </FilterSubMenu>
+            <ManagerFilterResetItem activeCount={activeFilterCount} onReset={onResetFilters} />
           </MenuContent>
         </Menu.Positioner>
       </Portal>
-    </Menu.Root>
+    </ManagerFilterMenu>
   );
 };
 
@@ -208,7 +210,7 @@ export const FilterMenuItem = memo(function FilterMenuItem({
 }: FilterMenuItemProps) {
   return (
     <Menu.Item aria-checked={isChecked} closeOnSelect={false} role="menuitemcheckbox" value={value} onClick={onSelect}>
-      <Icon as={CheckIcon} boxSize="3" opacity={isChecked ? 1 : 0} />
+      <Icon as={CheckIcon} boxSize="3" color="fg" opacity={isChecked ? 1 : 0} />
       <Menu.ItemText fontSize="md">{label}</Menu.ItemText>
       {trailing ? (
         <Text color="fg.subtle" fontSize="xs" ms="auto">
@@ -292,12 +294,14 @@ const BaseFilterMenuItem = memo(function BaseFilterMenuItem({
 
 const SortFilterMenuItem = memo(function SortFilterMenuItem({
   field,
+  initialDirection = 'asc',
   labelKey,
   sortDirection,
   sortField,
   onSortChange,
 }: {
   field: ModelSortField;
+  initialDirection?: 'asc' | 'desc';
   labelKey: string;
   sortDirection: 'asc' | 'desc';
   sortField: ModelSortField;
@@ -310,7 +314,9 @@ const SortFilterMenuItem = memo(function SortFilterMenuItem({
       isChecked={sortField === field}
       label={t(labelKey)}
       value={`sort-${field}`}
-      onSelect={() => onSortChange(field, sortField === field ? (sortDirection === 'asc' ? 'desc' : 'asc') : 'asc')}
+      onSelect={() =>
+        onSortChange(field, sortField === field ? (sortDirection === 'asc' ? 'desc' : 'asc') : initialDirection)
+      }
       trailing={sortField === field ? (sortDirection === 'asc' ? t('common.asc') : t('common.desc')) : undefined}
     />
   );

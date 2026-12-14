@@ -1,18 +1,19 @@
+import type { QueueFilterId } from '@features/queue/core/queueTabs';
+
 import { Text } from '@chakra-ui/react';
+import { getFilterCount, QUEUE_FILTERS } from '@features/queue/core/queueTabs';
 import { SegmentTabs, type SegmentTab } from '@platform/ui';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { QueueFilterId } from './queueFilters';
-
 import { useQueueCounts } from './queueDataStore';
-import { getFilterCount, QUEUE_FILTERS } from './queueFilters';
 
 export const QUEUE_FILTER_TABS_ID = 'queue-filter';
 
 /**
  * The queue's counts are its filters: each status tab carries how many items the scope holds in it, failures tinted
- * while there are any (All · Active · Done · Failed · Canceled).
+ * while there are any (All · Active · Done · Failed · Canceled). A narrow widget scrolls the strip rather than clipping
+ * labels or counts.
  */
 export const QueueFilterTabs = ({
   localRunCount,
@@ -55,6 +56,7 @@ export const QueueFilterTabs = ({
   return (
     <SegmentTabs
       isCompact
+      isScrollable
       activeId={value}
       ariaLabel={t('widgets.queue.filterRecentByStatus')}
       idBase={QUEUE_FILTER_TABS_ID}

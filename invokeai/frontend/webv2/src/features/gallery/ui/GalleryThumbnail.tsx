@@ -1,7 +1,7 @@
 import type { GalleryItem, GalleryItemKey, GalleryItemRef } from '@features/gallery/core/items';
 import type { GalleryThumbnailFit } from '@features/gallery/core/settings';
 
-import { Badge, chakra } from '@chakra-ui/react';
+import { Badge, Center, chakra, HStack, Text } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { formatGalleryVideoDuration, toGalleryItemKey, toGalleryItemRef } from '@features/gallery/core/items';
@@ -11,9 +11,11 @@ import {
   subscribeGalleryThumbnailRevision,
 } from '@features/gallery/queries';
 import { IconButton } from '@platform/ui/Button';
-import { StarIcon } from 'lucide-react';
+import { Tooltip } from '@platform/ui/Tooltip';
+import { ImageOffIcon, StarIcon, Trash2Icon, WrenchIcon } from 'lucide-react';
 import {
   useCallback,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -26,22 +28,25 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { getGalleryItemDragData, getGalleryItemDragId } from './galleryDnd';
-import { GalleryTileFrame } from './GalleryTileFrame';
+import {
+  GALLERY_TILE_MEDIA_SELECTOR,
+  GalleryTileFrame,
+  GalleryTileMedia,
+  getGalleryTileMediaRatio,
+} from './GalleryTileFrame';
 import { useGalleryImageRecovery } from './useGalleryImageRecovery';
 
-/** Desaturate armed and active touch drags, including the portalled preview. */
-/** The grid's one thumbnail Tab stop: the tile keyboard focus returns to. */
 export const GALLERY_TAB_STOP_SELECTOR = 'button[data-gallery-item-key][tabindex="0"]';
 
+/** Includes the portalled preview. */
 const THUMBNAIL_DRAG_CSS = { filter: 'saturate(0)' } as const;
 const THUMBNAIL_ARMED_CSS = { '&[data-drag-armed=true]': { filter: 'saturate(0)' } } as const;
 
-/**
- * Modified chords are app hotkeys (Mod+Enter invokes), never tile activation or a keyboard drag; modified clicks are
- * selection gestures, never an open.
- */
+/** Modified chords are app hotkeys (Mod+Enter invokes), not activation or drag; modified clicks only select. */
 const isModified = (event: KeyboardEvent | MouseEvent) =>
   event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+
+const stopPropagation = (event: MouseEvent) => event.stopPropagation();
 
 const PREVIEW_IMAGE_STYLE = {
   borderRadius: '0.375rem',
@@ -52,12 +57,8 @@ const PREVIEW_IMAGE_STYLE = {
   width: '100%',
 } as const;
 
-/** Leaves room for the star button in the opposite corner. */
 const LABEL_MAX_WIDTH = 'calc(100% - 2.25rem)';
-/**
- * A label that resolves mid-hover mounts already revealed; fade it in like the overlays it joins. Important
- * because the tile's hover reveal outranks a single-class rule.
- */
+/** `!important` because the tile's hover reveal outranks a single-class rule. */
 const LABEL_CSS = { '@starting-style': { opacity: '0 !important' } } as const;
 
 const THUMBNAIL_BUTTON_STYLE = {
@@ -72,6 +73,121 @@ const THUMBNAIL_BUTTON_STYLE = {
   position: 'absolute',
   width: '100%',
 } as const;
+
+interface MissingFileActions {
+  /** Null unless the caller administers the gallery's files. */
+  onOpenMaintenance: (() => void) | null;
+  onRemove: () => void;
+}
+
+/**
+ * Below this width a missing file's tile is the icon alone: the text and buttons would cover the star and the
+ * dimensions badge. The tile frame is the container.
+ */
+const MISSING_DETAIL_MAX_HIDDEN_WIDTH = '127px';
+const MISSING_TILE_FRAME_CSS = { containerType: 'inline-size' } as const;
+const MISSING_DRAG_CSS = [THUMBNAIL_DRAG_CSS, MISSING_TILE_FRAME_CSS];
+const MISSING_ARMED_CSS = [THUMBNAIL_ARMED_CSS, MISSING_TILE_FRAME_CSS];
+const MISSING_DETAIL_CSS = {
+  [`@container (max-width: ${MISSING_DETAIL_MAX_HIDDEN_WIDTH})`]: { display: 'none' },
+} as const;
+
+/** What replaces a tile's image when its file is gone. The tile's own button wraps it, so it holds no controls. */
+const GalleryMissingTileVisual = () => {
+  const { t } = useTranslation();
+
+  return (
+    <Tooltip
+      content={
+        <>
+          <Text as="div" fontWeight="medium">
+            {t('widgets.gallery.missingFile.title')}
+          </Text>
+          <Text as="div">{t('widgets.gallery.missingFile.hint')}</Text>
+        </>
+      }
+    >
+      <Center
+        bg="bg.subtle"
+        color="fg.muted"
+        flexDirection="column"
+        gap="1"
+        h="full"
+        inset="0"
+        position="absolute"
+        px="1"
+        w="full"
+      >
+        <ImageOffIcon aria-hidden="true" />
+        <Text css={MISSING_DETAIL_CSS} fontSize="xs" lineClamp={2} textAlign="center">
+          {t('widgets.gallery.missingFile.title')}
+        </Text>
+      </Center>
+    </Tooltip>
+  );
+};
+
+/** Revealed like the star, which it sits opposite of: pointer-only, the item menu has the keyboard path. */
+const GalleryMissingTileActions = ({ name, onOpenMaintenance, onRemove }: MissingFileActions & { name: string }) => {
+  const { t } = useTranslation();
+  const handleRemove = useCallback(
+    (event: MouseEvent) => {
+      event.stopPropagation();
+      onRemove();
+    },
+    [onRemove]
+  );
+  const handleOpenMaintenance = useCallback(
+    (event: MouseEvent) => {
+      event.stopPropagation();
+      onOpenMaintenance?.();
+    },
+    [onOpenMaintenance]
+  );
+
+  return (
+    <HStack
+      bottom="1"
+      className="gallery-thumb-overlay"
+      css={MISSING_DETAIL_CSS}
+      gap="1"
+      insetInlineEnd="1"
+      opacity={0}
+      position="absolute"
+      transition="opacity var(--wb-motion-duration-medium) ease"
+      zIndex="1"
+    >
+      {onOpenMaintenance ? (
+        <IconButton
+          aria-label={t('widgets.gallery.missingFile.maintenanceNamed', { name })}
+          colorPalette="gray"
+          size="xs"
+          tabIndex={-1}
+          tooltip={t('widgets.gallery.missingFile.maintenance')}
+          variant="solid"
+          onAuxClick={stopPropagation}
+          onClick={handleOpenMaintenance}
+          onDoubleClick={stopPropagation}
+        >
+          <WrenchIcon />
+        </IconButton>
+      ) : null}
+      <IconButton
+        aria-label={t('widgets.gallery.missingFile.removeNamed', { name })}
+        colorPalette="gray"
+        size="xs"
+        tabIndex={-1}
+        tooltip={t('widgets.gallery.missingFile.remove')}
+        variant="solid"
+        onAuxClick={stopPropagation}
+        onClick={handleRemove}
+        onDoubleClick={stopPropagation}
+      >
+        <Trash2Icon />
+      </IconButton>
+    </HStack>
+  );
+};
 
 const GalleryThumbnail = ({
   alwaysShowDimensions,
@@ -89,29 +205,32 @@ const GalleryThumbnail = ({
   onFocusLost,
   onOpen,
   onOpenInNewTab,
+  onOpenMaintenance,
+  onRemoveMissing,
   onToggleStarred,
 }: {
   alwaysShowDimensions: boolean;
   compareRole: string | null;
   dragItems: GalleryItemRef[];
-  /** Separates this gallery's drags from another instance showing the same item. */
   dragScope: string;
   fit: GalleryThumbnailFit;
-  /** Null while image-map labels are unavailable. */
   getItemLabel: ((item: GalleryItemRef) => Promise<string | null>) | null;
   isPrimary: boolean;
   isSelected: boolean;
-  /** The grid's one thumbnail Tab stop; the other thumbnails are reached with the arrow keys. */
+  /** The other thumbnails are reached with the arrow keys. */
   isTabStop: boolean;
   item: GalleryItem;
   onClick: (item: GalleryItem, event: MouseEvent) => void;
   onContextMenu: (item: GalleryItem, x: number, y: number) => void;
-  /** Runs after the tile left the document holding focus, once the grid has committed what replaced it. */
-  onFocusLost: (itemKey: GalleryItemKey) => void;
-  /** Double-click or Enter: show the item in the centre Preview. */
+  /** Runs once the grid has committed what replaced the tile; a reused slot-keyed `tile` may still hold focus. */
+  onFocusLost: (itemKey: GalleryItemKey, tile: HTMLElement) => void;
   onOpen: (item: GalleryItem) => void;
-  /** Middle click, when the Gallery setting opts in; null leaves the browser's middle-click behaviour alone. */
+  /** Null leaves the browser's middle-click behaviour alone. */
   onOpenInNewTab: ((item: GalleryItem) => void) | null;
+  /** Null unless the caller administers the gallery's files. */
+  onOpenMaintenance: (() => void) | null;
+  /** Deletes the item whose file is gone, through the host's confirmed deletion. */
+  onRemoveMissing: (item: GalleryItem) => void;
   onToggleStarred: (item: GalleryItem) => void;
 }) => {
   const { t } = useTranslation();
@@ -121,13 +240,14 @@ const GalleryThumbnail = ({
     getGalleryThumbnailRevision
   );
   const baseThumbnailUrl = item.thumbnailUrl || item.fullUrl;
-  // Only image thumbnails are regenerated by maintenance; a failed load of either kind recovers after an image move.
+  // Only image thumbnails are regenerated by maintenance; either kind recovers after an image move.
   const maintainedThumbnailUrl = useMemo(
     () =>
       item.kind === 'image' ? getRefreshedGalleryThumbnailUrl(baseThumbnailUrl, thumbnailRevision) : baseThumbnailUrl,
     [baseThumbnailUrl, item.kind, thumbnailRevision]
   );
-  const { onError: handleImageError, src: thumbnailUrl } = useGalleryImageRecovery(maintainedThumbnailUrl);
+  const { isMissing, onError: handleImageError, src: thumbnailUrl } = useGalleryImageRecovery(maintainedThumbnailUrl);
+  const missingHintId = useId();
   const isCompared = compareRole !== null;
   const duration = item.kind === 'video' ? formatGalleryVideoDuration(item.durationSeconds) : null;
 
@@ -148,16 +268,18 @@ const GalleryThumbnail = ({
     [listeners]
   );
 
-  // Portal the drag preview to escape the grid's overflow clipping and transformed virtual rows.
+  // Portal the preview to escape the grid's overflow clipping and transformed virtual rows.
   const tileRef = useRef<HTMLDivElement | null>(null);
   const [dragOrigin, setDragOrigin] = useState<DOMRect | null>(null);
 
   useLayoutEffect(() => {
-    setDragOrigin(isDragging ? (tileRef.current?.getBoundingClientRect() ?? null) : null);
+    const media = tileRef.current?.querySelector(GALLERY_TILE_MEDIA_SELECTOR) ?? tileRef.current;
+
+    setDragOrigin(isDragging ? (media?.getBoundingClientRect() ?? null) : null);
   }, [isDragging]);
 
   const itemKey = toGalleryItemKey(item);
-  // Covers focus anywhere in the tile, its star toggle included: a star click can move the item between sections.
+  // Covers the star toggle too: a star click can move the item between sections.
   const setTileRef = useCallback(
     (node: HTMLDivElement | null) => {
       tileRef.current = node;
@@ -169,7 +291,7 @@ const GalleryThumbnail = ({
 
       return () => {
         if (node.contains(document.activeElement)) {
-          queueMicrotask(() => onFocusLost(itemKey));
+          queueMicrotask(() => onFocusLost(itemKey, node));
         }
         tileRef.current = null;
         setNodeRef(null);
@@ -187,8 +309,7 @@ const GalleryThumbnail = ({
             pointerEvents: 'none',
             position: 'fixed',
             top: `${String(dragOrigin.top)}px`,
-            // Translate only: the full transform carries dnd-kit's scale factors,
-            // which squash the preview to whatever it is hovering over.
+            // Translate only: dnd-kit's scale factors squash the preview to whatever it hovers.
             transform: CSS.Translate.toString(transform),
             width: `${String(dragOrigin.width)}px`,
             zIndex: 1500,
@@ -197,6 +318,7 @@ const GalleryThumbnail = ({
     [dragOrigin, transform]
   );
 
+  const letterbox = fit === 'aspect' && getGalleryTileMediaRatio(item, fit) === null;
   const imageStyle = useMemo(
     () =>
       ({
@@ -204,21 +326,18 @@ const GalleryThumbnail = ({
         height: '100%',
         inset: 0,
         maxWidth: 'none',
-        objectFit: fit === 'aspect' ? 'contain' : 'cover',
+        objectFit: letterbox ? 'contain' : 'cover',
         position: 'absolute',
         width: '100%',
       }) as const,
-    [fit]
+    [letterbox]
   );
 
   const handleContextMenu = useCallback(
     (event: MouseEvent) => {
       event.preventDefault();
 
-      // A long-press that armed or started a touch drag is drag intent, not
-      // menu intent: the native menu is already suppressed by the sensor, and
-      // the app menu must not open under a gesture that is about to move the
-      // image.
+      // A long-press that armed a touch drag is drag intent: the app menu must not open under it.
       if (!isDragging) {
         onContextMenu(item, event.clientX, event.clientY);
       }
@@ -226,8 +345,19 @@ const GalleryThumbnail = ({
     [isDragging, item, onContextMenu]
   );
 
-  const handleClick = useCallback((event: MouseEvent) => onClick(item, event), [item, onClick]);
-  // The clicks before it have already selected the item.
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const handleClick = useCallback(
+    (event: MouseEvent) => {
+      const button = buttonRef.current;
+
+      // So the grid's focused tile, Tab stop and Enter/Space follow the item just selected.
+      if (button && !button.contains(event.target as Node)) {
+        button.focus({ preventScroll: true });
+      }
+      onClick(item, event);
+    },
+    [item, onClick]
+  );
   const handleDoubleClick = useCallback(
     (event: MouseEvent) => {
       if (!isModified(event)) {
@@ -237,18 +367,18 @@ const GalleryThumbnail = ({
     [item, onOpen]
   );
 
-  // Middle button only; the primary button's click/double-click stay selection and open. Its mousedown default
-  // (autoscroll on some platforms) is suppressed so the release reliably delivers the auxclick.
-  const handleMiddleMouseDown = useCallback(
-    (event: MouseEvent<HTMLButtonElement>) => {
+  // Middle button only, beside the drag sensor's mousedown; its default (autoscroll) is suppressed so auxclick fires.
+  const handleMouseDown = useCallback(
+    (event: MouseEvent) => {
       if (onOpenInNewTab && event.button === 1) {
         event.preventDefault();
       }
+      listeners?.onMouseDown?.(event);
     },
-    [onOpenInNewTab]
+    [listeners, onOpenInNewTab]
   );
   const handleAuxClick = useCallback(
-    (event: MouseEvent<HTMLButtonElement>) => {
+    (event: MouseEvent) => {
       if (onOpenInNewTab && event.button === 1) {
         event.preventDefault();
         event.stopPropagation();
@@ -258,7 +388,7 @@ const GalleryThumbnail = ({
     [item, onOpenInNewTab]
   );
 
-  // Enter opens and Space selects; neither starts a keyboard drag. Enter's default would click (select) first.
+  // Enter's default would click (select) first.
   const handleActivationKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>) => {
       if (isModified(event) || (event.key !== 'Enter' && event.key !== ' ')) {
@@ -278,8 +408,16 @@ const GalleryThumbnail = ({
     [item, onOpen]
   );
 
-  // Fetched on reveal rather than per rendered tile: labels cost a request each, and the cache makes repeat
-  // reveals free while still picking up a rebuilt vocabulary.
+  const frameCss = isDragging
+    ? isMissing
+      ? MISSING_DRAG_CSS
+      : THUMBNAIL_DRAG_CSS
+    : isMissing
+      ? MISSING_ARMED_CSS
+      : THUMBNAIL_ARMED_CSS;
+  const handleRemoveMissing = useCallback(() => onRemoveMissing(item), [item, onRemoveMissing]);
+
+  // Fetched on reveal, not per tile: labels cost a request each.
   const [label, setLabel] = useState<string | null>(null);
   const handleRevealLabel = useCallback(() => {
     if (getItemLabel) {
@@ -301,51 +439,75 @@ const GalleryThumbnail = ({
       ref={setTileRef}
       {...dragListeners}
       alwaysShowDimensions={alwaysShowDimensions}
-      boxShadow={isCompared ? 'inset 0 0 0 1px {colors.accent.solid}' : undefined}
-      css={isDragging ? THUMBNAIL_DRAG_CSS : THUMBNAIL_ARMED_CSS}
-      isSelected={isSelected || isCompared}
+      css={frameCss}
       item={item}
       opacity={isDragging ? 0.4 : undefined}
       role="listitem"
-      // Allow touch panning; the hold sensor yields to scrolling and arms drag only after a sustained hold.
+      // The hold sensor yields to scrolling and arms drag only after a sustained hold.
       touchAction="pan-y"
+      // On the whole cell so its letterbox gutter selects and opens like the media.
+      onAuxClick={handleAuxClick}
+      onClick={handleClick}
       onContextMenu={handleContextMenu}
+      onDoubleClick={handleDoubleClick}
       onFocus={handleRevealLabel}
+      onMouseDown={handleMouseDown}
       onPointerEnter={handleRevealLabel}
     >
-      <button
-        aria-current={isPrimary ? 'true' : undefined}
-        // Enter opens the item in Preview; Space keeps the button's own activation, which selects.
-        aria-keyshortcuts="Enter"
-        aria-label={
-          item.kind === 'video'
-            ? t('widgets.gallery.selectVideoForPreview', { duration, name: item.name })
-            : t('widgets.gallery.selectImageForPreview', { name: item.name })
-        }
-        aria-pressed={isSelected}
-        data-gallery-item-key={itemKey}
-        style={THUMBNAIL_BUTTON_STYLE}
-        tabIndex={isTabStop ? 0 : -1}
-        type="button"
-        onAuxClick={handleAuxClick}
-        onClick={handleClick}
-        onDoubleClick={handleDoubleClick}
-        onKeyDown={handleActivationKeyDown}
-        onMouseDown={handleMiddleMouseDown}
-      >
-        <img
-          alt={item.name}
-          decoding={item.kind === 'video' ? 'async' : undefined}
-          draggable={false}
-          src={thumbnailUrl}
-          style={imageStyle}
-          onError={handleImageError}
+      <GalleryTileMedia fit={fit} height={item.height} isSelected={isSelected || isCompared} width={item.width}>
+        <button
+          aria-current={isPrimary ? 'true' : undefined}
+          // The tooltip is pointer-only; the hint is the tile's description for everyone else.
+          aria-describedby={isMissing ? missingHintId : undefined}
+          aria-keyshortcuts="Enter"
+          aria-label={
+            item.kind === 'video'
+              ? t('widgets.gallery.selectVideoForPreview', { duration, name: item.name })
+              : t(
+                  isMissing ? 'widgets.gallery.selectMissingImageForPreview' : 'widgets.gallery.selectImageForPreview',
+                  {
+                    name: item.name,
+                  }
+                )
+          }
+          aria-pressed={isSelected}
+          data-gallery-item-key={itemKey}
+          ref={buttonRef}
+          style={THUMBNAIL_BUTTON_STYLE}
+          tabIndex={isTabStop ? 0 : -1}
+          type="button"
+          onKeyDown={handleActivationKeyDown}
+        >
+          {isMissing ? (
+            <GalleryMissingTileVisual />
+          ) : (
+            <img
+              alt={item.name}
+              decoding={item.kind === 'video' ? 'async' : undefined}
+              draggable={false}
+              src={thumbnailUrl}
+              style={imageStyle}
+              onError={handleImageError}
+            />
+          )}
+        </button>
+      </GalleryTileMedia>
+      {isMissing ? (
+        <span hidden id={missingHintId}>
+          {t('widgets.gallery.missingFile.hint')}
+        </span>
+      ) : null}
+      {isMissing ? (
+        <GalleryMissingTileActions
+          name={item.name}
+          onOpenMaintenance={onOpenMaintenance}
+          onRemove={handleRemoveMissing}
         />
-      </button>
+      ) : null}
       {/* The compare role owns this corner while comparing. */}
       {label && getItemLabel && !compareRole ? (
         <Badge
-          // Hover-dependent and heuristic: keep it out of the tile's accessible text, which the name already covers.
+          // Heuristic: keep it out of the tile's accessible text.
           aria-hidden="true"
           className="gallery-thumb-overlay"
           css={LABEL_CSS}
@@ -387,7 +549,9 @@ const GalleryThumbnail = ({
         transition="opacity var(--wb-motion-duration-medium) ease"
         variant="solid"
         zIndex="1"
+        onAuxClick={stopPropagation}
         onClick={handleToggleStarred}
+        onDoubleClick={stopPropagation}
       >
         <StarIcon fill={item.starred ? 'currentColor' : 'none'} />
       </IconButton>
@@ -403,7 +567,7 @@ const GalleryThumbnail = ({
   );
 };
 
-/** Resolve payloads per item so the grid passes one stable callback rather than recreated arrays. */
+/** One stable callback rather than recreated payload arrays. */
 export const GalleryThumbnailCell = ({
   getDragItems,
   item,

@@ -16,8 +16,8 @@ const DANGER_BUTTON_HOVER_STYLES = { bg: 'fg.error', color: 'bg.subtle' };
 
 /**
  * The one catastrophic action in Settings, in its own warning-toned area: it deletes every project the account has on
- * the server and every local setting, then reloads. Its confirmation names how many projects go, what survives (media
- * and boards), where to export first, and asks for a typed word.
+ * the server and resets the workbench preferences, then reloads; server settings, models and media are untouched. Its
+ * confirmation names how many projects go, what survives, where to export first, and asks for a typed word.
  */
 export const ClearSavedDataSettings = ({ description, label }: { description: string; label: string }) => {
   const { t } = useTranslation();
@@ -40,8 +40,8 @@ export const ClearSavedDataSettings = ({ description, label }: { description: st
   const openConfirm = useCallback(() => {
     setTyped('');
     setIsConfirmOpen(true);
-    // The count must be the server's now, not the one listed when the library last loaded (another tab may have
-    // created or deleted projects since); the listing on hand shows until the fresh one lands.
+    // The count must be the server's now, not the one listed when the library last loaded (another tab may have created
+    // or deleted projects since); the listing on hand shows until the fresh one lands.
     void refreshProjectLibrary();
   }, []);
   const closeConfirm = useCallback(() => setIsConfirmOpen(false), []);
@@ -113,7 +113,7 @@ export const ClearSavedDataSettings = ({ description, label }: { description: st
           <>
             <Text fontSize="md">{t(bodyKey, { projects })}</Text>
             <Text color="fg.muted" fontSize="md">
-              {t('settings.clearData.mediaKept')}
+              {t('settings.clearData.kept')}
             </Text>
             <HStack align="center" flexWrap="wrap" gap="2" justify="space-between">
               <Text color="fg.muted" fontSize="md">

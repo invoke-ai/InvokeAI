@@ -162,7 +162,7 @@ It checks only that the facets are *present*, not that their values are right.
 | `DefaultSettingsFacet` | yes | Steps, CFG or guidance, scheduler and size per variant (`None` is the fallback); optional `by_name_hint` | Stored on the model config at identification; prefills the UI |
 | `ModalityFacet` | yes | Modes (`txt2img`, `img2img`, `inpaint`, `outpaint`, video modes) and `metadata_slug` | Must equal `GENERATION_MODES`; which canvas tools the UI offers |
 | `FeaturesFacet` | yes | Negative prompt, `dimension_grid`, guidance label and range, scheduler set, control kinds, reference images, regional guidance, and more | Served to webv2 at `GET /api/v2/models/capabilities` |
-| `VaeFacet` | no | VAE bases (and channel counts) the architecture decodes with | Model loader VAE field, VAE picker, loader validation |
+| `VaeFacet` | no | VAE bases (and channel counts) the architecture decodes with | Model loader VAE field, the Generate VAE picker, which VAEs Related Models lets you link, loader validation |
 | `VariantFacet` | no | Variant enum per `ModelType` | Variant consistency tests |
 | `UNetDownscaleFacet` | no | UNet downscale factor | SD-family UNets only |
 
@@ -316,7 +316,7 @@ Configs identify a model on disk. Every non-abstract subclass of `Config_Base` r
 
    Widths and key prefixes are not enough where two families share them. A `model.`-prefixed Qwen3.5 export satisfies every heuristic of the Qwen3 encoder configs; only its `linear_attn` layers tell it apart, so `Qwen35Encoder_Checkpoint_Config` requires them and the Qwen3 configs reject them.
 
-   **Configs must exclude each other.** Identification iterates `Config_Base.CONFIG_CLASSES`, which is a set, so the order in the `AnyModelConfig` union decides nothing. When two configs match the same file, `matches_sort_key` breaks the tie, which amounts to chance. For every existing config whose heuristic the new files could satisfy, add a negative check on one side or both. The same applies to LoRA and VAE configs, whose heuristics are often loose, for example "any key starting with `transformer_blocks.`". Cover each exclusion with a detection test.
+   **Configs must exclude each other.** Identification iterates `Config_Base.CONFIG_CLASSES`, which is a set, so the order in the `AnyModelConfig` union decides nothing. When two configs match the same file, `matches_sort_key` breaks the tie, which amounts to chance. For every existing config whose heuristic the new files could satisfy, add a negative check on one side or both. The same applies to VAE configs, whose heuristics are often loose, for example "any key starting with `transformer_blocks.`". Cover each exclusion with a detection test. LoRA configs are the exception: one ordered recognition decides between them (see [LoRA](#lora) under optional features).
 
 3. **VAE config (only for a new VAE)** (`configs/vae.py`)
 
@@ -375,7 +375,7 @@ Every installed model is stored as its config's JSON in the `models` table. `Mod
 :::tip[Checklist: Model configs]{icon="approve-check"}
 - [ ] Main configs per format (Diffusers, checkpoint, GGUF)
 - [ ] Detection helper and variant detection
-- [ ] Mutual exclusion with every existing config the new files could match, with tests
+- [ ] Mutual exclusion with every existing config the new files could match, with tests (LoRA configs: the family's place in `LORA_FAMILIES` instead)
 - [ ] VAE config and exclusions in the existing VAE detectors (if the VAE is new)
 - [ ] Encoder configs (if the encoder type is new)
 - [ ] Every new config in the `AnyModelConfig` union
@@ -417,10 +417,31 @@ Loaders turn a config into an in-memory model. Every module in this folder is im
 
    Subclass `ModelLoader`, build the transformer under `accelerate.init_empty_weights()`, convert the keys to the diffusers layout, and load with `assign=True`. `Krea2CheckpointModel` and `Krea2GGUFCheckpointModel` in `krea2.py` show the full pattern:
    - stripping the ComfyUI prefix with `CheckpointPrefix.detect(sd).strip(sd)` (`invokeai/backend/model_manager/checkpoint_prefix.py`) rather than a hand-written loop
-   - reserving RAM before materializing, exactly once: build the empty model first, take the fp8 and nvfp4 side channels out of the state dict, then reserve, and only then fold or widen anything. A fold before the reservation lands on a cache that was never asked for the room. For fp8, nvfp4 and dense files the reservation is `reserve_for_load` (`invokeai/backend/quantization/load_plan.py`).
-   - quantized formats: ComfyUI `fp8_scaled`, `int8_convrot` and `nvfp4` (helpers in `invokeai/backend/quantization/`), and GGUF through `gguf_sd_loader`. For int8, call `install_int8_convrot_layers` instead of its individual steps. It makes the reservation itself through its `reserve` argument, so do not also call `reserve_for_load`; the steps' order matters, and skipping the first one loads a mixed checkpoint's fp8 weights without their scale.
-   - ComfyUI's packed int4 layers (`convrot_w4a4`, `int4_tensorwise`) install through the same call. Opt in only once a real int4 build of the model has been checked, and opt in everywhere the format is decided, as the Krea-2 loader and config do, or install and load disagree about the same file:
-     - pass `accept_int4=True` to `extract_int8_convrot_markers`, and pass the safetensors header (`header_layers=`) to it and to `reject_unmarked_int8_weights`: some converters name their layers only there;
+   - quantized formats: ComfyUI `fp8_scaled`, `int8_convrot` and `nvfp4`, and GGUF through `gguf_sd_loader`. For a
+     safetensors file, use `SingleFileCheckpoint` (`invokeai/backend/quantization/single_file_checkpoint.py`),
+     as every quantized single-file loader does except Wan, MiniMax H3, Mistral and the GGUF paths. See `z_image.py`
+     and `krea2.py` for examples. `SingleFileCheckpoint.recover(sd, ...)` takes the side channels out of
+     the state dict in the order they need: it pops the nvfp4 payloads, converts the keys, then reads the int8
+     markers, refuses unmarked int8 weights and recovers the fp8 scales in the model's key space. Declare which
+     formats the family decodes with `int8`, `accept_int4`, `nvfp4` and `scaled_fp8`. Recovery checks those
+     capabilities before any reservation. Use the conversion hook for family-specific layout checks and the load
+     hook for checks that require the model. A loader that refuses scaled fp8 can opt into
+     `drop_stray_fp8_sidecars` to discard leftover scale and marker keys when no float8 tensors are present.
+     Pass the key conversion as `convert=KeyConversion(...)`, and the header entries in the checkpoint's own
+     names. The conversion must carry the side channel: every `.comfy_quant`, weight scale and input scale ends
+     up beside its weight, split with it where a fused projection is split, and its `layers` re-keys the header
+     entries the same way (dropping any the family never reads) and `payloads` re-keys, splits or otherwise
+     transforms the popped nvfp4 payloads. A converter that only renames weights is wrapped by its family, as
+     `_native_conversion` in `krea2.py` wraps Krea-2's with `detach_layer_sidechannel` and
+     `reattach_layer_sidechannel`. `checkpoint.install(model, dtype, ...)` runs once the empty model is built.
+     It reserves RAM exactly once before folding or widening weights. The reservation covers the state dict as
+     it will be held, the nvfp4 layers and the recovered scales, including MXFP8 block-scale grids already
+     widened to float32 in `recover`. It then folds or keeps, casts, installs the packed layers, calls your
+     `load`, clears the state dict and attaches the kept scales. Build the log lines from the
+     `InstalledCheckpoint` it returns.
+   - the loaders that still assemble these steps themselves (helpers in `invokeai/backend/quantization/`) reserve once, after the side channels are out of the state dict and before any fold. A fold before the reservation lands on a cache that was never asked for the room. For fp8, nvfp4 and dense files the reservation is `reserve_for_load` (`invokeai/backend/quantization/load_plan.py`). For int8, call `install_int8_convrot_layers` instead of its individual steps. It makes the reservation itself through its `reserve` argument, so do not also call `reserve_for_load`. Its steps' order matters: skipping the first one loads a mixed checkpoint's fp8 weights without their scale.
+   - ComfyUI's packed int4 layers (`convrot_w4a4`, `int4_tensorwise`) install through the same calls. Opt in only once a real int4 build of the model has been checked, and opt in everywhere the format is decided, as the Krea-2 loader and config do, or install and load disagree about the same file:
+     - pass `accept_int4=True` and let the safetensors header name int8 layers (`int8_in_header=True` to `SingleFileCheckpoint.recover`, or `header_layers=` to `extract_int8_convrot_markers` and `reject_unmarked_int8_weights`): some converters name their layers only there;
      - refuse at install what the loader cannot decode with `_raise_for_undecodable_int8_weights` in `configs/main.py`, given the same formats (`accepted_convrot_formats(accept_int4=True)`) and `read_header=True`;
      - for GGUF, set the config's `DECODES_GGUF_CONVROT` to the same formats and load with `gguf_sd_loader(..., convrot="decode")`.
    - a loader that handles no quantization side channel (a VAE, an adapter, a non-strict `load_state_dict`) calls `reject_quantized_side_channel` so a quantized file is refused rather than loaded wrongly
@@ -576,10 +597,12 @@ Packages are discovered automatically. A directory of node modules without an `_
 
 3. **Denoise** (`new_model/new_model_denoise.py`)
 
+   Every denoise node must inherit `WithMetadata` (and must **not** inherit `WithBoard`), implement `_build_metadata(self) -> MetadataField` via `build_denoise_metadata(...)` without mutating `self.metadata.root`, and return `LatentsMetaOutput` (or a custom output subclassing `MetadataOutput` for multi-tensor outputs). Never create a separate `*_denoise_meta` wrapper node.
+
    ```python title="invokeai/app/invocations/new_model/new_model_denoise.py"
    @invocation("new_model_denoise", title="Denoise - NewModel", tags=["image", "new_model"],
                category="image", version="1.0.0", classification=Classification.Prototype)
-   class NewModelDenoiseInvocation(BaseInvocation):
+   class NewModelDenoiseInvocation(BaseInvocation, WithMetadata):
        latents: Optional[LatentsField] = InputField(default=None, description=FieldDescriptions.latents,
                                                     input=Input.Connection)
        denoise_mask: Optional[DenoiseMaskField] = InputField(default=None, description=FieldDescriptions.denoise_mask,
@@ -600,12 +623,29 @@ Packages are discovered automatically. A directory of node modules without an `_
        steps: int = InputField(default=8, gt=0, description=FieldDescriptions.steps)
        seed: int = InputField(default=0, description="Randomness seed for reproducibility.")
 
-       def invoke(self, context: InvocationContext) -> LatentsOutput:
+       def _build_metadata(self) -> MetadataField:
+           updates: dict[str, Any] = {
+               "generation_mode": "new_model_inpaint"
+               if self.denoise_mask is not None
+               else ("new_model_img2img" if self.latents is not None else "new_model_txt2img"),
+               "width": self.width,
+               "height": self.height,
+               "steps": self.steps,
+               "cfg_scale": self.cfg_scale,
+               "denoising_start": self.denoising_start,
+               "denoising_end": self.denoising_end,
+               "seed": self.seed,
+               "model": self.transformer.transformer,
+           }
+           updates["loras"] = serialize_lora_metadata(getattr(self.transformer, "loras", None))
+           return build_denoise_metadata(getattr(self, "metadata", None), updates)
+
+       def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
            # 1. Noise from the seed; init latents for img2img; clip the schedule by denoising_start/end.
            # 2. Load the transformer with a working-memory estimate; apply LoRA patches.
            # 3. Loop: model prediction, optional CFG, scheduler step,
            #    RectifiedFlowInpaintExtension merge when a denoise_mask is set, step callback.
-           # 4. Save and return the latents.
+           # 4. Save and return LatentsMetaOutput.build(..., metadata=self._build_metadata(), width=self.width, height=self.height).
            ...
    ```
 
@@ -613,7 +653,7 @@ Packages are discovered automatically. A directory of node modules without an `_
 
 4. **VAE encode and decode** (`vae/new_model_image_to_latents.py`, `vae/new_model_latents_to_image.py`)
 
-   Apply the VAE's latent normalization, scaling and shift or per-channel mean and std, exactly as the reference pipeline does. Handle tiling and give a working-memory estimate. The estimate helpers live in `invokeai/backend/util/vae_working_memory.py`, with calibration scripts in `scripts/calibrate_*_working_memory.py`. A new estimator declares an `EstimatorSpec`, returns a `WorkingMemoryEstimate` and takes its fitted coefficients from `invokeai/backend/working_memory/data/`, next to the measured points they were fitted on: the estimate must be at least each point and, where a fitted term decides it, at most 1.3 times it (or the point's `max_ratio`). The [model manager](/development/architecture/model-manager/) lists what such an estimator needs. `working_mem_bytes=<int>` remains for a plain reservation. Node types conventionally end in `_i2l` and `_l2i`.
+   Apply the VAE's latent normalization, scaling and shift or per-channel mean and std, exactly as the reference pipeline does. Handle tiling and give a working-memory estimate. Most estimate helpers live in `invokeai/backend/util/vae_working_memory.py`, with calibration scripts in `scripts/calibrate_*_working_memory.py`; one may also live with its model, as Qwen-Image-2.1's does in `invokeai/backend/qwen_image_2_1/vae.py`. A new estimator declares an `EstimatorSpec` in a module listed in `ESTIMATOR_MODULES` (`invokeai/backend/working_memory/spec.py`), returns a `WorkingMemoryEstimate` and takes its fitted coefficients from `invokeai/backend/working_memory/data/`, next to the measured points they were fitted on: the estimate must be at least each point and, where a fitted term decides it, at most 1.3 times it (or the point's `max_ratio`, or its entry with the reason in `UPPER_BOUND_EXCEPTIONS`, `invokeai/backend/working_memory/bounds.py`, where the data allows no line within that). The [model manager](/development/architecture/model-manager/) lists what such an estimator needs. `working_mem_bytes=<int>` remains for a plain reservation. Node types conventionally end in `_i2l` and `_l2i`.
 
 5. **LoRA loaders** (if LoRA is supported, see [Optional features](#12-optional-features))
 
@@ -624,7 +664,7 @@ Packages are discovered automatically. A directory of node modules without an `_
 - [ ] Package `invocations/new_model/` with `__init__.py`
 - [ ] Model loader with `ui_model_base` / `ui_model_type`, and `accepted_vae_bases()` on the VAE field
 - [ ] Text encoder matching the reference encoding, with a test
-- [ ] Denoise: grid equals `dimension_grid`, guidance bounds equal the facet, img2img, inpaint, previews, cancel, working memory
+- [ ] Denoise: inherits `WithMetadata` (never `WithBoard`), returns `LatentsMetaOutput`, builds metadata via `build_denoise_metadata`, grid equals `dimension_grid`, guidance bounds equal the facet, img2img, inpaint, previews, cancel, working memory
 - [ ] VAE encode and decode with the correct normalization
 :::
 
@@ -661,9 +701,25 @@ File: `invokeai/app/invocations/metadata.py`
 
    They must equal the `ModalityFacet` declaration: `<metadata_slug>_<mode>` for each mode. `tests/backend/architectures/test_modality.py` compares the two. webv2 writes `<slug>_txt2img`, and the canvas derives the other modes by replacing `txt2img`, so declare all four image modes if the canvas supports them.
 
-2. **Metadata fields (if needed).**
+2. **Register metadata labels and submodels in `CORE_METADATA_REGISTRY`.**
 
-   `CoreMetadataInvocation` (`core_metadata`) accepts extra fields, so architecture-specific keys such as the chosen encoder or VAE need no declaration. Declare a field only if it needs validation, or if a node output feeds it through an edge, as `ideogram4_caption` and `moss_image_layout_prompt` record the prompt assembled at run time. Adding one requires a node version bump and follows the `CORE_METADATA_VERSION` rules documented in [Media Metadata](/development/architecture/media-metadata/).
+   File: `invokeai/app/invocations/metadata_constants.py`
+
+   If your model introduces standalone submodel fields (e.g., custom text encoders, VAEs, or component sources) or new generation parameters, add them to `CORE_METADATA_REGISTRY`:
+
+   ```python title="invokeai/app/invocations/metadata_constants.py"
+   CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]], ...] = (
+       ...
+       ("new_model_text_encoder", T.MODEL),
+       ("new_model_custom_setting", T.FLOAT),
+   )
+   ```
+
+   This automatically adds the key to `Metadata Item Linked` (`CORE_LABELS`) and the matching typed extraction nodes (`Metadata to Float`, `Metadata to VAE`, etc.; `Metadata to Model` and `Metadata to SDXL Model` remain restricted to main-model labels via `CORE_LABELS_MAIN_MODEL` / `CORE_LABELS_SDXL_MODEL`), guarantees `* CUSTOM LABEL *` remains at index 0, and adds `T.MODEL` / `T.VAE` entries to `CORE_MODEL_LABELS` for submodel unwrapping during gallery recall.
+
+3. **Metadata fields (if needed).**
+
+   `CoreMetadataInvocation` (`core_metadata`) accepts extra fields, so architecture-specific keys such as the chosen encoder or VAE need no declaration. Declare a field only if it needs validation, or if a node output feeds it through an edge, as `ideogram4_caption` and `moss_image_layout_prompt` record the prompt assembled at run time. Adding one requires a `core_metadata` node version bump, an empty input for the field in every bundled workflow that embeds the node (a test fails for each that lacks one), and follows the `CORE_METADATA_VERSION` rules documented in [Media Metadata](/development/architecture/media-metadata/#evolving-the-record).
 </Steps>
 
 ---
@@ -743,7 +799,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
    REGEN_CAPABILITIES_FIXTURE=1 uv run --no-sync pytest tests/backend/architectures/test_capabilities_fixture.py
    ```
 
-   This rewrites `__fixtures__/architectureCapabilities.json`. The mock backend and the unit tests read it.
+   This rewrites `invokeai/frontend/webv2/src/features/models/core/__fixtures__/architectureCapabilities.json`. The mock backend and the unit tests read it. The Models feature owns the served table; Generation maps it onto its policy, and the Generate VAE picker and Related Models' VAE links both read the base's `VaeFacet` from it.
 
 2. **Mark the base as buildable**
 
@@ -796,9 +852,8 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
      addEdge(graph, seed, 'value', denoise, 'seed');
      addEdge(graph, denoise, 'latents', output, 'latents');
      addEdge(graph, modelLoader, 'vae', output, 'vae');
-     addMetadata(graph, output, settings, model, 'new_model_txt2img', projectSettings, {
-       vae: vaeModel ?? undefined,
-     });
+     // The loader node above already holds `vae_model`; `addMetadata` records it from there.
+     addMetadata(graph, output, settings, model, 'new_model_txt2img', projectSettings);
      return {
        // Mask-based regional guidance needs conditioning collectors, which this record then names.
        conditioning: null,
@@ -825,42 +880,49 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
 
    `FamilyGraph` requires each fact field, but its types do not prove that a nullable fact is present for the family's capabilities or that a node reference names the right node. Verify that the new base and every graph-changing variant participate in `generateGraphCases` (`graphCoverage.testing.ts`), which derives its bases from `SUPPORTED_GENERATE_BASES`. Extend `SHAPE_OVERRIDES` and `CANDIDATE_VARIANTS` as needed, and update the per-base expectations in `graph.test.ts`'s `family graph facts` tests. Those tests check the facts against emitted VAE, UNet, denoise and conditioning wiring.
 
+   Upscale refines with the same builder. A family in `IMAGE_TO_IMAGE_PIPELINES` is split into a pipeline, `buildZImagePipeline(input: FamilyPipelineInput, extras)`, which builds the loader, LoRAs, encoders, denoise and decode from the narrow `FamilyPipelineSettings`, and the Generate builder, which passes references, PiD and enhancers through the pipeline's hooks and adds metadata once the pipeline returns. `UPSCALE_ARCHITECTURES` is type-checked against that table, so supporting Upscale means the split plus an Upscale entry for its own choices (tile ControlNet, schedulers, defaults).
+
    Validation that only one architecture needs belongs in `getModelFamilyValidationReasons` (`baseGenerationPolicies.ts`).
 
 4. **Component pickers** (encoder, VAE, Diffusers component source)
 
    - Add a `case` to `getBaseComponentSectionPolicy` in `baseGenerationPolicies.ts`. Its `default` returns an empty policy silently.
+   - Give every component field of the builder's loader node an entry in `RECORDED_COMPONENT_FIELDS` (`src/features/generation/core/graphBuilder.ts`): node type, loader field, metadata key. `addMetadata` reads the record's components from the graph's loader nodes through that table, so a builder adds its loaders before it calls `addMetadata` and never stamps components by hand, and a field missing from the table is not recorded. `src/workbench/image-actions/recordedComponents.test.ts` fails for a model-valued node field that is neither in the table nor in its named exclusions.
    - Add encoder filters in `componentCompatibility.ts`. If a main model can bring its own components, update `isBundledMainForBase`. VAE acceptance comes from the backend.
    - A slot that only one variant needs goes into the policy conditionally: `getBaseComponentSectionPolicy` receives the model, so branch on `model.variant`, as FLUX.2 dev and Anima-3.8B do.
-   - A **new** settings key must be added in all of these places:
-     - `GenerateSettings` (`types.ts`)
-     - `GenerateComponentValueKey`, `COMPONENT_SETTING_LABELS`, `getComponentPolicyContext` and `getDefaultGenerateSettings` (`baseGenerationPolicies.ts`)
-     - the second `getComponentPolicyContext` in `src/features/generation/ui/GenerateComponentsSection.tsx`
-     - `normalizeGenerateSettings`, `cloneGenerateWidgetValues` and `syncGenerateWidgetValuesWithModels` (`settings.ts`)
-     - `RecalledComponentSetting` and `RECALLED_COMPONENTS` (`src/workbench/image-actions/imageRecall.ts`), under the metadata key the builder writes
-     - the test fixtures that build a complete `GenerateWidgetValues` literal (`imageRecall.test.ts`, `workbenchState.test.ts`, `importGalleryImages.test.ts`). Vitest does not type-check them; `lint:tsc` does.
+   - A **new** settings key is one row in `COMPONENT_SLOTS` (`src/features/generation/core/componentSlots.ts`). The `GenerateSettings` field, its default, persistence, cloning, catalog refresh, the policy context, the Components section's selection and recall all come from that row:
+     - `setting`: the `GenerateSettings` key.
+     - `label`: the English name issue text uses, as `widgets.generate.switchSubjects` words it.
+     - `holds`: `component`, `main` or `vae`, the kind of model the slot stores. It types the field. A malformed persisted or catalog record is not taken, nor, for a `main` or `vae` slot, one of another kind.
+     - `persistenceKey`: the slot's name in `default_settings.components` and in the generation record. Without one the Model Manager offers no default and recall reads nothing for it.
+     - `recallKeys`: the record keys recall reads instead of `persistenceKey` (the component source, which each family records under its own name).
+     - `dependsOn`: the slot it exists beside (the vision tower beside its encoder). Stored defaults drop it with that one, and recall keeps the panel's pick while it keeps the panel's parent.
+
+     Row order is observable: issues and model-switch changes list slots in it, and recall applies recorded components in it, judging each beside those before it. Put a dependent after its parent; the component source stays last. `componentSlots.test.ts` checks both.
+   - Still by hand: the policy `case` above, the `RECORDED_COMPONENT_FIELDS` entry, a `VARIATIONS` entry in the record write gate and an `IMAGE_RECALL_CONTRACT` entry for its record key (step 6), and the test fixtures that build a complete `GenerateWidgetValues` literal (`imageRecall.test.ts`, `workbenchState.test.ts`, `importGalleryImages.test.ts`). Vitest does not type-check those fixtures; `lint:tsc` does.
 
 5. **Canvas**
 
    - Name the encode node in the builder's `latents` record (step 3). Leave it `null` only when the architecture has no image-to-latents node.
-   - If the architecture uses the `strength^0.2` denoising-start curve, add it to `canvasDenoisingStart`.
+   - Record how its denoise clips `denoising_start` in `getDenoisingStartClipping` (`baseGenerationPolicies.ts`). Clipping by sigma value gives Canvas the `strength^0.2` curve; a node that clips by step index also records its sigmas and rounding, which Upscale aims Creativity with.
    - Add a case to `BASE_CASES` in `canvas/compileCanvasGraph.test.ts`.
 
 6. **Recall** (`src/workbench/image-actions/`)
 
-   - In `imageRecall.ts`, add one `RECALLED_COMPONENTS` entry per component key the builder writes into metadata (step 4). `hasComponentModels` and the component patch are derived from that table.
+   - Recall reads a component under the `persistenceKey` or `recallKeys` of its `COMPONENT_SLOTS` row (step 4), so each metadata key `RECORDED_COMPONENT_FIELDS` gives the loader's components needs a row that names it, except `vae`, `qwen_image_vae` and `refiner_model`, which have their own readers in `imageRecall.ts`.
    - A per-family setting that is not a model, such as Krea-2's rebalance or MOSS-Image's skip layers, needs its own metadata reader, a `RecalledField` member, its flag in `getImageRecallCapabilities` and its patch in `buildImageRecallSettings`.
    - Add the base to `GUIDANCE_BASES` in `recallParameters.ts` if it takes the shared guidance slider.
 
-   Nothing checks recall against what the builder writes, so test it.
+   Every metadata key the builder writes, component keys included, needs an entry in `IMAGE_RECALL_CONTRACT` (`imageRecallContract.test.ts`; video graphs have theirs in `videoRecallContract.test.ts`): `restores` with the settings it sets, or `consumed` or `ignored` with the reason. The contract compiles every shape of `generateGraphCases` with each recalled setting off its default (`recallTunedSettingsFor` in `graphCoverage.testing.ts`), fails for a written key without an entry, and checks that recall restores every `restores` entry and that an `ignored` key changes nothing. It sees only keys those graphs write: if the builder writes a key only under some setting, set that setting off its default in `recallTunedSettingsFor`, or add a dedicated case.
+
+   The write side has its own gate, `src/workbench/image-actions/imageRecordWriteGate.test.ts`: it varies each `GenerateSettings` key one at a time, in Generate graphs and in every Canvas mode (txt2img, img2img and inpaint, one shape per base), and when the compiled graph changes but the record does not, it fails. Settings the queue batch carries, such as the prompts and the seed, are invisible to it. Fix that by recording the setting (a builder extra, or a `RECORDED_COMPONENT_FIELDS` entry for a component). A new `GenerateSettings` key needs an entry in the gate's `VARIATIONS` table, and that entry must reach some fixture graph.
 
 7. **Model registry and labels**
 
    - `src/features/models/core/baseIdentity.ts`: `MODEL_BASES`, plus its pinned test
    - `src/features/models/core/types.ts`: `ModelBase`
    - `src/features/models/core/taxonomy.ts`: variant values -- labels in `MODEL_VARIANT_LABELS`, main-model variants in `MAIN_VARIANTS_BY_BASE`, the variants of other types in `VARIANTS_BY_TYPE`
-   - `src/features/models/core/relationships.ts`: which encoder and VAE types may link to the base
-   - `src/features/workflow/core/modelRequirements.ts`: `BASE_LABELS`
+   - `src/features/models/core/relationships.ts`: which encoder types may link to the base (VAE links follow the served `VaeFacet`)
    - New user-facing strings go in `invokeai/frontend/webv2/public/locales/en.json`.
 
    A new **model type** (an encoder family) has its own set:
@@ -881,7 +943,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
    pnpm test src/features/generation/core/graphCoverage.test.ts -u
    ```
 
-   This rewrites `__snapshots__/generateGraphNodeTypes.json`. Graph coverage and the remix round trip compile each base in the shapes listed in `graphCoverage.testing.ts`; a variant that changes the graph needs its own entry in `SHAPE_OVERRIDES`, and a component variant a slot filters for needs to be in `CANDIDATE_VARIANTS`, or neither test ever builds that graph. Then raise `SUPPORTED_BASE_COUNTS["generate"]` in `tests/app/invocations/test_frontend_graph_node_types.py`, and `LITERAL_FLOORS` if needed. That Python test checks every node type, edge field and literal value the builders emit against the backend's invocation registry.
+   This rewrites `__snapshots__/generateGraphNodeTypes.json`. Graph coverage and the image recall contract compile each base in the shapes listed in `graphCoverage.testing.ts`; a variant that changes the graph needs its own entry in `SHAPE_OVERRIDES`, and a component variant a slot filters for needs to be in `CANDIDATE_VARIANTS`, or neither test ever builds that graph. Then raise `SUPPORTED_BASE_COUNTS["generate"]` in `tests/app/invocations/test_frontend_graph_node_types.py`, and `LITERAL_FLOORS` if needed. That Python test checks every node type, edge field and literal value the builders emit against the backend's invocation registry.
 </Steps>
 
 :::tip[Checklist: webv2]{icon="approve-check"}
@@ -891,7 +953,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
 - [ ] Component slot policy (per variant where only one needs it), encoder filters, new settings keys everywhere
 - [ ] `FamilyGraph` facts checked through `generateGraphCases`, with `latents` and Canvas `BASE_CASES`
 - [ ] Non-null `conditioning` naming the global prompt nodes and collectors for mask-based regional guidance
-- [ ] Recall
+- [ ] Loader component fields in `RECORDED_COMPONENT_FIELDS`, recall with an `IMAGE_RECALL_CONTRACT` entry for every metadata key the builder writes, and the write gate green
 - [ ] Model registry, labels, `en.json`
 - [ ] `SHAPE_OVERRIDES` / `CANDIDATE_VARIANTS` for variant-dependent graphs
 - [ ] Graph snapshot regenerated, `SUPPORTED_BASE_COUNTS` raised
@@ -904,8 +966,9 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
 
 ### LoRA
 
-- **Backend config:** add `LoRA_LyCORIS_NewModel_Config(LoRA_LyCORIS_Config_Base, Config_Base)` in `configs/lora.py`. The key heuristics of LoRA configs are loose, so make the new config and the existing ones exclude each other, by module names and by shapes (inner dimension). Before adding one, check which existing config claims the new family's LoRAs today (several prefix-only probes accept any `diffusion_model.layers.N` or `transformer_blocks.N` key) and add the new family's markers to that probe's exclusions. Cover this with stripped LoRA fixtures in `tests/model_identification/stripped_models/` and a test that runs every LoRA config against real key layouts and expects exactly one to accept (`test_ernie_image_lora_probe_independence.py`).
-- **Conversion:** add a `lora_model_from_new_model_state_dict` in `invokeai/backend/patches/lora_conversions/` and a branch for the base in `load/model_loaders/lora.py`. Handle every naming convention in circulation: diffusers/PEFT, Kohya, and ComfyUI, including fused projections. Test that every layer of a real layout resolves to a module of the transformer built on the meta device.
+- **Family entry:** one recognition per file decides which family owns a LoRA. `LORA_FAMILIES` in `invokeai/backend/patches/lora_conversions/lora_families.py` is that precedence: the first family whose fingerprint fires owns the file, accepts it under a base or refuses it, and no later family is asked. Add one `LoRAFamily` entry: the fingerprint (`owns`) names the new transformer's own modules, plus facts about its own geometry where its names are shared; the judgement (`judge`) returns the base, or a `LoRARefusal` for a file that would fail or apply in part (`final=True` makes the installer show the reason). Put the predicates in the family's `<family>_lora_constants.py`. Never edit another family to keep it off the new files: place the entry before every family whose fingerprint would also fire on them (the loose ones, Z-Image, Qwen-Image and Stable Diffusion, sit last; several prefix-only fingerprints accept any `diffusion_model.layers.N` or `transformer_blocks.N` key), and after every family whose files the new fingerprint would claim and then refuse: the first owner decides, also when it refuses. SimpleTuner's flat `lycoris_` layout has its own module table in `lycoris_flat_lora_constants.py`, which the loader consults before the family's converter. If earlier versions registered the new family's files under another base, declare it in `registered_earlier_as` and the loader asks users to re-identify them.
+- **Backend config:** add `LoRA_LyCORIS_NewModel_Config(LoRA_LyCORIS_Config_Base, Config_Base)` in `configs/lora.py`, a record with the family's base (and a `LoRA_Diffusers_*` one if trainers save it as a diffusers folder). It reads the recognition and adds nothing but its own fields, such as a variant. Cover it with stripped LoRA fixtures in `tests/model_identification/stripped_models/`, and add the new layouts to the LoRA family corpus, which checks that every case is claimed by exactly one family or refused as recorded. Its cases live in the data module `tests/backend/model_manager/configs/lora_family_corpus.py`; a fixture under `tests/backend/patches/lora_conversions/lora_state_dicts/` joins it by itself once its file-name prefix is listed in `_FIXTURE_FAMILIES` there, with the outcome that prefix names.
+- **Conversion:** add a `lora_model_from_new_model_state_dict` in `invokeai/backend/patches/lora_conversions/` and make it the entry's `convert`, imported inside the function. `LoRALoader` converts with the family registered for the model's stored base. Handle every naming convention in circulation: diffusers/PEFT, Kohya, and ComfyUI, including fused projections. Test that every layer of a real layout resolves to a module of the transformer built on the meta device.
 - **Nodes:** `new_model_lora_loader` and `new_model_lora_collection_loader`. The denoise node patches the transformer; on quantized weights it uses sidecar patching (`requires_sidecar_patching`). A sidecar patch stays on the device for the whole run, so add its size to the working-memory reservation, also for fp8 weights, which the patcher puts on the sidecar by itself. Add it on top of the node's activation estimate; a node without one requests `max(its other transient, device_working_mem_gb) + patches`, because the cache only floors the request and the patches would otherwise take the room the floor holds for activations.
 - **webv2:** `addTransformerLoraCollectionLoader(...)` in the builder, and add the base to `LORA_SUPPORTED_BASES` (`baseGenerationPolicies.ts`), which decides whether Generate offers concepts at all. Add variant rules in `isLoraCompatibleWithModel` (`settings.ts`).
 
@@ -956,12 +1019,15 @@ Several tests pin hand-maintained tables, so a new architecture has to extend th
 | `tests/backend/architectures/test_variants.py` | A `base=Any` variant enum in `BASE_AGNOSTIC_VARIANT_ENUMS`; an architecture that gains variants out of the pinned list of variant-less ones. Otherwise it checks the variant lists and unique values itself |
 | `tests/backend/architectures/test_modality.py` | Nothing if `GENERATION_MODES` matches `ModalityFacet` |
 | `tests/backend/architectures/test_capabilities_fixture.py` | Regenerate the webv2 fixture (see section 11) |
+| `tests/app/invocations/test_denoise_metadata.py` | Automatically checks `WithMetadata` and `MetadataOutput` on every `*denoise*` node; add a per-node metadata contract test for the new denoise node |
 | `tests/app/invocations/test_frontend_graph_node_types.py` | `SUPPORTED_BASE_COUNTS`, possibly `LITERAL_FLOORS` |
 | `tests/app/invocations/test_ideal_size.py` | A row in `IDEAL_SIZE_AT_NODE_DEFAULTS`: the size Ideal Size returns for the base at the node's defaults, derived by hand from the declared default size and `dimension_grid` |
 | `tests/backend/model_manager/load/test_diffusers_0XX_compatibility.py` | New classes, when the dependency is bumped |
 | `tests/test_package_data.py` | Nothing if `package-data` covers the vendored files; it checks them |
-| `src/features/generation/core/graphCoverage.testing.ts` (webv2) | `SHAPE_OVERRIDES` and `CANDIDATE_VARIANTS` for variant-dependent graphs |
-| `src/workbench/image-actions/imageRecall.test.ts` (webv2) | The recorded component setting in the remix round-trip list |
+| `src/features/generation/core/graphCoverage.testing.ts` (webv2) | `SHAPE_OVERRIDES` and `CANDIDATE_VARIANTS` for variant-dependent graphs; a non-default value in `recallTunedSettingsFor` for a new recalled setting |
+| `src/workbench/image-actions/imageRecallContract.test.ts` (webv2) | An `IMAGE_RECALL_CONTRACT` entry for every metadata key the builder writes |
+| `src/features/generation/core/graphBuilder.ts` (webv2) | A `RECORDED_COMPONENT_FIELDS` entry for every component field of the loader node |
+| `src/workbench/image-actions/imageRecordWriteGate.test.ts` (webv2) | A `VARIATIONS` entry for a new `GenerateSettings` key |
 
 Beyond those tables, test what can silently go wrong:
 - detection of every format, including negative cases against similar architectures
@@ -1010,7 +1076,7 @@ Anima-2.9B (40 blocks instead of 28) needed only the second row. Anima-3.8B (52 
 
 2. **Config and migration.** A required `variant` field, detection from the checkpoint, `override_fields.pop("variant", None)` before detection, and a [migration](#persisted-records-and-migrations) for installed records. A model installed before the variant existed may already be the new kind; read its header in the migration rather than assume.
 
-3. **Declaration.** `VariantFacet`, per-variant `DefaultSettingsFacet` entries, the regenerated capabilities fixture. The model's defaults reach the UI through **Reset all to model defaults**; switching models keeps the user's settings.
+3. **Declaration.** `VariantFacet`, per-variant `DefaultSettingsFacet` entries, the regenerated capabilities fixture. The model's defaults reach the UI through **Apply model defaults**; switching models keeps the user's settings.
 
 4. **Invocations.** New inputs optional, so existing workflows keep validating; node version bumps. The model loader checks the main model's variant and fails with a message naming what is missing, rather than letting the denoise node meet a `None`.
 
@@ -1073,12 +1139,11 @@ A minimal txt2img integration with a Diffusers main model, reusing an existing V
       - supportedBases.ts
       - graph.ts
       - baseGenerationPolicies.ts
-      - \_\_fixtures\_\_/architectureCapabilities.json regenerated
       - \_\_snapshots\_\_/generateGraphNodeTypes.json regenerated
     - models/core
+      - \_\_fixtures\_\_/architectureCapabilities.json regenerated
       - baseIdentity.ts
       - types.ts
-    - workflow/core/modelRequirements.ts
 - tests
   - backend/architectures the tables in section 13
   - app/invocations/test_frontend_graph_node_types.py

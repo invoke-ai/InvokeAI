@@ -1,4 +1,3 @@
-import gc
 import json
 import math
 import re
@@ -20,6 +19,7 @@ from invokeai.backend.quantization.int8_convrot import (
     marker_layout,
 )
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import HostMemoryReserver, reserve_host_room
 
 logger = InvokeAILogger.get_logger()
 
@@ -74,11 +74,13 @@ class WrappedGGUFReader:
         return False
 
     def close(self):
-        """Drop this wrapper's references to the reader and its memory map, then collect.
+        """Drop this wrapper's references to the reader and its memory map.
 
-        The map closes once nothing references it. A caller's `with WrappedGGUFReader(path) as reader:` keeps the
-        reader, and through its tensor views the map, until that name goes out of scope -- for the callers here,
-        when they return -- so the collection releases only what reference cycles would otherwise hold.
+        The map closes once nothing references it, by reference count: the reader holds no cycle, so no collection
+        runs (a full one costs most of a second on a loaded process). A caller's
+        `with WrappedGGUFReader(path) as reader:` keeps the reader, and through its tensor views the map, until
+        that name goes out of scope -- for the callers here, when they return -- so the file can be deleted or
+        moved once the caller has returned, provided nothing it returned still views the file's data.
         """
         if hasattr(self.reader, "data"):
             try:
@@ -87,15 +89,13 @@ class WrappedGGUFReader:
             except (AttributeError, OSError, ValueError) as e:
                 logger.warning(f"Wasn't able to close GGUF memory map: {e}")
         del self.reader
-        gc.collect()
 
 
 def gguf_tensor_bytes(path: Path) -> dict[str, int]:
     """The stored size of each of a GGUF file's tensors, by name, from its header alone; no tensor data is read.
 
     For a loader that decides from the names which tensors to read, and sizes what it will read. The reader is
-    referenced by this expression only, so the memory map is released as soon as the sizes are read, without the
-    full collection `WrappedGGUFReader.close` runs, which costs most of a second on a loaded process (measured on
+    referenced by this expression only, so the memory map is released as soon as the sizes are read (measured on
     Windows, where a file still mapped cannot be deleted: it deletes at once with the collector disabled).
     """
     return {tensor.name: int(tensor.n_bytes) for tensor in _open_gguf_reader(path).tensors}
@@ -404,11 +404,21 @@ _UNQUANTIZED_GGML_TYPES = frozenset(
 _UNPACK_CHUNK_ELEMENTS = 1 << 24
 
 
+def ggml_unpack_is_zero_copy(value: GGMLTensor) -> bool:
+    """Whether unpacking ``value`` can alias its packed source storage."""
+    return (
+        value._ggml_quantization_type is gguf.GGMLQuantizationType.BF16 and value.compute_dtype is torch.bfloat16
+    ) or (
+        value._ggml_quantization_type in (gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.F32)
+        and value.compute_dtype is value.quantized_data.dtype
+    )
+
+
 def unpack_ggml_at_load(
     sd: dict[str, torch.Tensor],
     model: torch.nn.Module,
     skip_patterns: tuple[str, ...],
-    reserve: Callable[[int], None],
+    reserve: HostMemoryReserver,
 ) -> int:
     """Replace, in `sd`, the GGUF tensors that must not -- or need not -- stay packed. Returns the count.
 
@@ -424,12 +434,13 @@ def unpack_ggml_at_load(
     dequantized on every forward -- for a 53248-wide BF16 projection, a measured 1.87 GB transient
     per call.
 
-    The reservation is absolute, because `make_room` makes that much room rather than adding to the
+    The cache reservation is absolute, because `make_room` makes that much room rather than adding to the
     file-size reservation the framework made before the loader ran: everything that stays packed at
-    its packed size, everything replaced at its unpacked size, and one replacement in flight. BF16 is
+    its packed size, everything replaced at its unpacked size, and one replacement in flight. Host admission
+    is incremental because the GGUF reader already copied packed tensors into RAM. BF16 is
     reinterpreted rather than run through the GGML kernel, which widens through int32 and float32 on
     the way -- about 8 bytes per element. What is in flight beside a result is the packed original it
-    replaces and, for a quantized tensor, the temporaries of one row slice (see `_unpack`).
+    replaces and, for a quantized tensor, the temporaries of one row slice (see `unpack_ggml_tensor`).
     """
     linear_params = {
         f"{module_name}.{param_name}"
@@ -453,11 +464,46 @@ def unpack_ggml_at_load(
         for key, value in sd.items()
         if key not in unpacked
     )
-    in_flight = max((_in_flight_bytes(sd[key]) for key in keys), default=0)
-    reserve(kept + sum(unpacked.values()) + in_flight)
+    in_flight = max((sd[key].quantized_data.nbytes + ggml_unpack_temp_bytes(sd[key]) for key in keys), default=0)
+    reserved_bytes = kept + sum(unpacked.values()) + in_flight
+    # Same-dtype F16/F32 and BF16 unpacking are views of the mapped payload, so they add no host allocation.
+    zero_copy = {key for key in keys if ggml_unpack_is_zero_copy(sd[key])}
+    source_counts: dict[int, int] = {}
+    source_bytes: dict[int, int] = {}
+    source_storage_ids: dict[str, int] = {}
+    for value in sd.values():
+        source = (
+            value.quantized_data
+            if isinstance(value, GGMLTensor)
+            else value
+            if isinstance(value, torch.Tensor)
+            else None
+        )
+        if source is None or source.is_meta:
+            continue
+        storage = source.untyped_storage()
+        storage_id = storage.data_ptr()
+        source_counts[storage_id] = source_counts.get(storage_id, 0) + 1
+        source_bytes[storage_id] = storage.nbytes()
+    for key in keys:
+        source_storage_ids[key] = sd[key].quantized_data.untyped_storage().data_ptr()
+
+    # Outputs replace the copied GGUF sources in order; only the last alias releases a backing storage.
+    host_bytes_needed = 0
+    incremental_host_bytes = 0
+    for key in keys:
+        unpack_bytes = 0 if key in zero_copy else unpacked[key]
+        incremental_host_bytes += unpack_bytes
+        host_bytes_needed = max(host_bytes_needed, incremental_host_bytes + ggml_unpack_temp_bytes(sd[key]))
+        if key not in zero_copy:
+            storage_id = source_storage_ids[key]
+            source_counts[storage_id] -= 1
+            if source_counts[storage_id] == 0:
+                incremental_host_bytes -= source_bytes[storage_id]
+    reserve_host_room(reserve, reserved_bytes, host_bytes_needed)
     # One at a time, so each packed original is released as its replacement lands.
     for key in keys:
-        sd[key] = _unpack(sd[key])
+        sd[key] = unpack_ggml_tensor(sd[key])
     return len(keys)
 
 
@@ -468,17 +514,19 @@ def _row_slices(value: GGMLTensor) -> tuple[torch.Tensor, int, int]:
     return rows, per_row, max(1, _UNPACK_CHUNK_ELEMENTS // per_row)
 
 
-def _in_flight_bytes(value: GGMLTensor) -> int:
-    """What replacing `value` holds beside its result: the packed original, released only once the result
-    lands, and for a quantized tensor the decode temporaries of one slice."""
-    packed = value.quantized_data.nbytes
+def ggml_unpack_temp_bytes(value: GGMLTensor) -> int:
+    """Decode temporaries beside the output and packed original, bounded to one row slice.
+
+    Callers budget the original separately: a state dict can release it as its replacement lands,
+    whereas materializing a model parameter can leave its checkpoint alias alive.
+    """
     if value._ggml_quantization_type in _UNQUANTIZED_GGML_TYPES:
-        return packed
+        return 0
     rows, per_row, step = _row_slices(value)
-    return packed + HOST_DEQUANT_PEAK_COPIES * min(step, rows.shape[0]) * per_row * value.compute_dtype.itemsize
+    return HOST_DEQUANT_PEAK_COPIES * min(step, rows.shape[0]) * per_row * value.compute_dtype.itemsize
 
 
-def _unpack(value: GGMLTensor) -> torch.Tensor:
+def unpack_ggml_tensor(value: GGMLTensor) -> torch.Tensor:
     """`value` as a plain tensor in its compute dtype; BF16 as a view of its bytes, not a decode.
 
     A quantized tensor is decoded a slice of rows at a time into its preallocated result. GGML blocks

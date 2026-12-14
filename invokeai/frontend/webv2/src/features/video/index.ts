@@ -74,10 +74,10 @@ export {
   getAcceleratorSteps,
   getAcceleratorToggleResult,
   getDefaultVideoSettings,
+  getEffectiveVideoModel,
   getVideoComponentSectionPolicy,
   getVideoAspectRatioOptions,
   getVideoDimensions,
-  getVideoModelAvailabilityReasons,
   getVideoModelPolicy,
   getVideoModelSelectionResult,
   getVideoTargetResolutionOptions,
@@ -113,6 +113,8 @@ export {
 export { compileVideoGraph, type CompiledVideoGraph } from './core/graph';
 export {
   createDefaultVideoWidgetValues,
+  getVideoReadinessReasons,
+  getVideoWidgetSyncPatch,
   getVideoWidgetValidationReasons,
   resolveVideoSeed,
   syncVideoWidgetValuesWithModels,

@@ -5,14 +5,23 @@ import { Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { Button } from '@platform/ui/Button';
 import { MenuContent } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
-import { ActivityIcon, CheckIcon, GalleryHorizontalEndIcon, LocateOffIcon, type LucideIcon } from 'lucide-react';
+import {
+  ActivityIcon,
+  CheckIcon,
+  CirclePauseIcon,
+  GalleryHorizontalEndIcon,
+  LocateOffIcon,
+  type LucideIcon,
+} from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-/** The Preview's modes, which the Canvas staging bar shares. */
-type AutoSwitchMode = ViewerAutoSwitchMode;
+/** The menu's items in display order. */
+const AUTO_SWITCH_MODES = ['off', 'progress', 'latest'] as const satisfies readonly ViewerAutoSwitchMode[];
 
-const AUTO_SWITCH_MODES: readonly AutoSwitchMode[] = ['off', 'progress', 'latest'];
+/** `never` while a mode is unlisted, so a new policy mode fails to compile until listed. */
+type AutoSwitchMode =
+  Exclude<ViewerAutoSwitchMode, (typeof AUTO_SWITCH_MODES)[number]> extends never ? ViewerAutoSwitchMode : never;
 
 /** Both widgets name the modes with the staging bar's keys, so existing translations carry over. */
 const MODE_LABEL_KEYS: Record<AutoSwitchMode, string> = {
@@ -21,29 +30,30 @@ const MODE_LABEL_KEYS: Record<AutoSwitchMode, string> = {
   progress: 'widgets.canvas.staging.autoSwitchProgress',
 };
 
-/**
- * Each mode's shape says what it does, on the trigger and its menu item alike: Off is a crossed-out follow target (the
- * view stays put), In progress a live trace (it follows a generation as it streams), Newest the front of a stack (it
- * jumps to each finished result). Pin is not used for Off: the Preview filmstrip already marks a pinned session with it.
- */
+/** Icons by meaning; Pin is not Off because the filmstrip already marks pinned sessions with it. */
 const MODE_ICONS: Record<AutoSwitchMode, LucideIcon> = {
   latest: GalleryHorizontalEndIcon,
   off: LocateOffIcon,
   progress: ActivityIcon,
 };
 
-/**
- * Trigger styles per host, so it matches the controls beside it: a widget header's small, muted ghost buttons (24px,
- * 14px icons), or a floating toolbar's working-size ones (28px, 16px icons). The size recipe sets the icon, padding and
- * text, as it does for those neighbours.
- */
+/** Trigger styles per host: a widget header's ghost buttons or a floating toolbar's working size. */
 const TRIGGER_CHROME = {
   header: { button: { color: 'fg.muted', size: 'sm' } },
   toolbar: { button: { size: 'md' } },
 } as const;
 
+/** A paused trigger names what resumes it: the next Invoke to where this view shows results, or a comparison ending. */
+const PAUSED_LABEL_KEYS = {
+  canvas: 'widgets.canvas.staging.autoSwitchPausedCanvas',
+  compare: 'widgets.canvas.staging.autoSwitchPausedCompare',
+  gallery: 'widgets.canvas.staging.autoSwitchPausedGallery',
+} as const;
+
 interface AutoSwitchMenuProps {
   value: AutoSwitchMode;
+  /** While a pick holds following: what resumes it besides choosing a mode. */
+  pausedUntil: keyof typeof PAUSED_LABEL_KEYS | null;
   onChange: (mode: AutoSwitchMode) => void;
   positioning: { placement: 'bottom-end' | 'top-end' };
   /** `full` shows the current mode beside the icon; `compact` is the icon alone, named by its tooltip. */
@@ -59,6 +69,7 @@ interface AutoSwitchMenuProps {
 export const AutoSwitchMenu = ({
   chrome = 'toolbar',
   density,
+  pausedUntil,
   positioning,
   triggerCss,
   value,
@@ -68,9 +79,12 @@ export const AutoSwitchMenu = ({
   const { t } = useTranslation();
   const ids = useTooltipTriggerIds();
   const title = t('widgets.canvas.staging.autoSwitch');
+  const modeLabel = t(MODE_LABEL_KEYS[value]);
   // Names the current mode on the trigger and its tooltip, so a compact, icon-only trigger still says it.
-  const currentLabel = t('widgets.canvas.staging.autoSwitchCurrent', { mode: t(MODE_LABEL_KEYS[value]) });
-  const ModeIcon = MODE_ICONS[value];
+  const currentLabel = pausedUntil
+    ? t(PAUSED_LABEL_KEYS[pausedUntil], { mode: modeLabel })
+    : t('widgets.canvas.staging.autoSwitchCurrent', { mode: modeLabel });
+  const TriggerIcon = pausedUntil ? CirclePauseIcon : MODE_ICONS[value];
   const handleValueChange = useCallback(
     ({ value }: { value: string }) => {
       const mode = AUTO_SWITCH_MODES.find((candidate) => candidate === value);
@@ -94,10 +108,10 @@ export const AutoSwitchMenu = ({
             variant="ghost"
             {...TRIGGER_CHROME[chrome].button}
           >
-            <ModeIcon aria-hidden />
+            <TriggerIcon aria-hidden />
             {density === 'full' ? (
               <Text css={valueCss} fontSize="md">
-                {t(MODE_LABEL_KEYS[value])}
+                {pausedUntil ? t('widgets.canvas.staging.autoSwitchPausedValue', { mode: modeLabel }) : modeLabel}
               </Text>
             ) : null}
           </Button>

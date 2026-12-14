@@ -1,0 +1,76 @@
+---
+title: OpenAI
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke unterstützt die Bildgenerierungsmodelle von OpenAI — die GPT-Image-Familie und DALL·E 3 — über die OpenAI-API.
+
+:::note[DALL·E 2 entfernt]
+DALL·E 2 wurde von OpenAI abgekündigt und soll am 2026-05-12 abgeschaltet werden. Es wird in Invoke nicht mehr als Starter-Modell angeboten.
+:::
+
+## Einen API-Schlüssel erhalten
+
+<Steps>
+1. Öffnen Sie die [OpenAI API Platform](https://platform.openai.com/api-keys) und melden Sie sich an.
+2. Erstellen Sie einen neuen geheimen API-Schlüssel.
+3. Stellen Sie sicher, dass für Ihr Konto die Abrechnung eingerichtet ist — Bild-Endpunkte werden pro Anfrage bezahlt.
+</Steps>
+
+## Konfiguration
+
+Fügen Sie Ihren Schlüssel zu `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
+
+```yaml
+external_openai_api_key: "sk-..."
+
+# Optional — use this to point at a compatible proxy or Azure OpenAI deployment
+external_openai_base_url: "https://api.openai.com"
+```
+
+Starten Sie Invoke neu, damit die Änderung wirksam wird.
+
+## Verfügbare Modelle
+
+| Modell | Modi | Seitenverhältnisse | Batch | Hinweise |
+| --- | --- | --- | --- | --- |
+| **GPT Image 1.5** | txt2img, img2img | 1:1, 3:2, 2:3 | bis zu 10 | Schnellstes und günstigstes GPT-Image-Modell. |
+| **GPT Image 1** | txt2img, img2img | 1:1, 3:2, 2:3 | bis zu 10 | Höchste Qualität der GPT-Image-Familie. |
+| **GPT Image 1 Mini** | txt2img, img2img | 1:1, 3:2, 2:3 | bis zu 10 | ~80 % günstiger als GPT Image 1. |
+| **DALL·E 3** | nur txt2img | 1:1, 7:4, 4:7 | 1 | Keine Unterstützung für Referenzbilder oder Bearbeitung. |
+
+Inpainting (maskenbasierte Bearbeitung) wird für OpenAI-Modelle in Invoke derzeit nicht unterstützt. img2img mit der GPT-Image-Familie läuft ohne Maske über den Endpunkt `/v1/images/edits`.
+
+## Anbieterspezifische Optionen
+
+Wenn Sie ein GPT-Image-Modell auswählen, erhält das Panel Generate einen Abschnitt **Provider options**:
+
+- **Quality** — `low`, `medium`, `high` oder `auto`. Höhere Qualität kostet mehr und dauert länger.
+- **Background** — `auto`, `transparent` oder `opaque`. Verwenden Sie `transparent` für eine PNG-Ausgabe mit Alphakanal.
+- **Input fidelity** — `low` oder `high`, nur bei Modellen angeboten, die Bildeingaben annehmen (img2img oder Referenzbilder). Belassen Sie die Einstellung auf dem Standard des Anbieters, damit OpenAI wählt.
+
+DALL·E 2 und DALL·E 3 bieten diese Optionen nicht an.
+
+Sie werden in den Bildmetadaten gespeichert, daher stellen **Recall All** und **Remix** sie wieder her, wenn das Modell des Bildes ausgewählt ist.
+
+Der Abschnitt **Size** listet die festen Größen des Anbieters pro Seitenverhältnis auf (**Provider size**). Jede andere Größe wird der nächstliegenden zugeordnet, die der Anbieter akzeptiert.
+
+## Canvas
+
+GPT-Image-Modelle, die `img2img` angeben, können vom Canvas aus generieren: Ein leerer Generierungsrahmen führt Text-zu-Bild aus, und ein gefüllter sendet den zusammengesetzten Generierungsrahmen als Ausgangsbild. Invoke fordert die Anbietergröße an, deren Seitenverhältnis dem des Generierungsrahmens am nächsten kommt, etwa 1536×1024 für einen Rahmen von 640×512. Ein Text-zu-Bild-Ergebnis wird so skaliert, dass es den Generierungsrahmen abdeckt, und von der Mitte aus darauf zugeschnitten, sodass es nie verzerrt wird; wenn die Formen voneinander abweichen, wird an zwei gegenüberliegenden Rändern ein Streifen abgeschnitten. Bei Bild-zu-Bild wird das Ausgangsbild auf die Anbietergröße skaliert und das Ergebnis zurück auf den exakten Generierungsrahmen skaliert. Die Render-Größe, die Denoising-Stärke, Control-Layer und regionale Guidance gelten nicht und werden nicht angeboten. Inpainting und Outpainting sind für OpenAI-Modelle nicht verfügbar.
+
+DALL·E 3 generiert nur aus Text: Blenden Sie auf dem Canvas Raster-Layer aus oder verschieben Sie deren Inhalt aus dem Generierungsrahmen, um damit zu generieren.
+
+## Wie Anfragen weitergeleitet werden
+
+- Reine Text-zu-Bild-Anfragen gehen an `/v1/images/generations`.
+- Jede Anfrage mit einem Ausgangsbild oder Referenzbildern wird stattdessen an `/v1/images/edits` gesendet. Das geschieht automatisch — Sie müssen keinen Endpunkt auswählen.
+
+## Tipps
+
+<Steps>
+1. Batches mit GPT Image sind auf 10 pro Anfrage begrenzt. Größere Batches werden auf mehrere API-Aufrufe aufgeteilt.
+2. Die Kosten können bei GPT-Image-Generierungen in hoher Qualität schnell steigen. Beginnen Sie mit GPT Image 1 Mini, wenn Sie an Prompts feilen.
+3. Ratenbegrenzungen von OpenAI erscheinen als fehlgeschlagene Ausführungen — versuchen Sie es nach einer kurzen Wartezeit erneut.
+</Steps>

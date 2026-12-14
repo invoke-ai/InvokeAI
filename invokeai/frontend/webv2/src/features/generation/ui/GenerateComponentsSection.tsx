@@ -3,11 +3,14 @@ import type { ComponentModelConfig, GenerateModelConfig, GenerateSettings } from
 
 import { Box, Stack } from '@chakra-ui/react';
 import {
+  getComponentPolicyContext,
   getComponentSectionPolicy,
   getComponentSlotIssue,
+  getEmptyComponentSupplier,
   type ComponentPolicyContext,
   type ComponentSlotPolicy,
 } from '@features/generation/core/baseGenerationPolicies';
+import { GENERATE_COMPONENT_VALUE_KEYS } from '@features/generation/core/componentSlots';
 import { describeGenerationIssue } from '@features/generation/core/generationIssues';
 import {
   DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT,
@@ -39,58 +42,12 @@ const toComponentModel = (model: ModelConfig | null): ComponentModelConfig | nul
   isModelIdentifierConfig(model) ? model : null;
 
 const selectComponentSettings = pickGenerateSettings([
+  ...GENERATE_COMPONENT_VALUE_KEYS,
   'animaInpaintAdapterEnabled',
-  'animaInpaintAdapterModel',
   'animaInpaintAdapterWeight',
-  'clipEmbedModel',
-  'clipGEmbedModel',
-  'clipLEmbedModel',
-  'componentSourceModel',
-  'gemma2EncoderModel',
-  'ideogram4UnconditionalModel',
-  'mistralEncoderModel',
-  'pidDecoderModel',
+  'flux3PromptUpsamplerEnabled',
   'pidMode',
-  'qwen35EncoderModel',
-  'qwen3EncoderModel',
-  'qwen3VLEncoderModel',
-  'qwen3VLVisionTowerModel',
-  'qwenVLEncoderModel',
-  't5EncoderModel',
-  'vae',
-  'wanLowNoiseModel',
-  'wanT5EncoderModel',
 ]);
-
-type ComponentSettings = ReturnType<typeof selectComponentSettings>;
-
-const getComponentPolicyContext = (
-  model: GenerateModelConfig,
-  settings: ComponentSettings
-): ComponentPolicyContext => ({
-  model,
-  settings,
-  selectedComponents: {
-    clipEmbedModel: settings.clipEmbedModel,
-    clipGEmbedModel: settings.clipGEmbedModel,
-    clipLEmbedModel: settings.clipLEmbedModel,
-    componentSourceModel: settings.componentSourceModel,
-    mistralEncoderModel: settings.mistralEncoderModel,
-    qwen3EncoderModel: settings.qwen3EncoderModel,
-    qwenVLEncoderModel: settings.qwenVLEncoderModel,
-    qwen3VLEncoderModel: settings.qwen3VLEncoderModel,
-    qwen3VLVisionTowerModel: settings.qwen3VLVisionTowerModel,
-    qwen35EncoderModel: settings.qwen35EncoderModel,
-    animaInpaintAdapterModel: settings.animaInpaintAdapterModel,
-    wanT5EncoderModel: settings.wanT5EncoderModel,
-    wanLowNoiseModel: settings.wanLowNoiseModel,
-    ideogram4UnconditionalModel: settings.ideogram4UnconditionalModel,
-    t5EncoderModel: settings.t5EncoderModel,
-    pidDecoderModel: settings.pidDecoderModel,
-    gemma2EncoderModel: settings.gemma2EncoderModel,
-    vae: settings.vae,
-  },
-});
 
 const ComponentPicker = ({
   ctx,
@@ -118,20 +75,23 @@ const ComponentPicker = ({
   const error = slotIssue ?? (shownIssue ? describeGenerationIssue(t, shownIssue) : undefined);
   // A slot that names an incompatible selection keeps it visible, so the error has a value to point at and clear.
   const selectedValue = value && (!isIncompatible || slot.incompatibleMessage) ? value.key : null;
+  const supplier = getEmptyComponentSupplier(ctx.model, ctx.selectedComponents, slot.key);
+  const emptyPlaceholder =
+    slot.placeholder ??
+    (supplier ? t('widgets.generate.componentFrom', { name: supplier.name }) : t('widgets.generate.modelDefault'));
 
   return (
     // A fix button carries the issue id itself; without one this wrapper does, so a reveal lands on the slot.
     <Box data-issue-id={shownIssue && !shownIssue.fix ? shownIssue.id : undefined}>
-      <Field label={slot.label} helpText={slot.helpText} error={error}>
+      <Field label={slot.label} labelPlacement="inside" helpText={slot.helpText} error={error}>
         <ModelSelect
+          emptyLabel={!isRequired && (slot.placeholder || supplier) ? emptyPlaceholder : undefined}
           filter={slot.filter ? filter : undefined}
           invalid={Boolean(error)}
           isClearable
           modelTypes={modelTypes}
-          placeholder={
-            slot.placeholder ??
-            (isRequired ? t('widgets.generate.selectComponent') : t('widgets.generate.modelDefault'))
-          }
+          placeholder={isRequired ? t('widgets.generate.selectComponent') : emptyPlaceholder}
+          relatedTo={ctx.model.key}
           value={selectedValue}
           onChange={onChange}
         />
@@ -182,7 +142,7 @@ export const GenerateComponentsSection = ({ draft, onCommit, selectedModel }: Ge
       defaultOpen={policy.defaultOpen}
       sectionId="components"
     >
-      <Stack gap="2" p="2">
+      <Stack gap="2.5">
         {policy.slots.map((slot) => (
           <ComponentPickerRow key={slot.key} commitSlotValue={commitSlotValue} ctx={ctx!} slot={slot} />
         ))}

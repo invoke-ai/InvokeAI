@@ -2,9 +2,9 @@ import type { GalleryItemRef } from '@features/gallery/contracts';
 import type { GalleryMediaUsageCheck, GalleryMediaUsageReport } from '@features/gallery/mediaUsage';
 import type { ReactNode } from 'react';
 
-import { Box, Checkbox, Flex, Image, Stack, Text } from '@chakra-ui/react';
+import { Box, Checkbox, Flex, Stack, Text } from '@chakra-ui/react';
 import { formatGalleryMediaCounts, toGalleryItemKey } from '@features/gallery/contracts';
-import { GalleryMediaUsagePanel } from '@features/gallery/react';
+import { GalleryMediaUsagePanel, GalleryThumbnailImage } from '@features/gallery/react';
 import { galleryImageUrls, galleryVideoUrls } from '@features/gallery/utility';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
@@ -63,6 +63,8 @@ const countMedia = (t: Parameters<typeof formatGalleryMediaCounts>[0], itemRefs:
     videos: itemRefs.filter((ref) => ref.kind === 'video').length,
   });
 
+const DELETION_THUMBNAIL_STYLE = { height: '100%', objectFit: 'cover', width: '100%' } as const;
+
 const getThumbnailUrl = (ref: GalleryItemRef): string =>
   ref.kind === 'video' ? galleryVideoUrls.thumbnail(ref.name) : galleryImageUrls.thumbnail(ref.name);
 
@@ -84,14 +86,12 @@ const DeletionTargets = ({ itemRefs }: { itemRefs: readonly GalleryItemRef[] }) 
           flexShrink={0}
           overflow="hidden"
         >
-          <Image
+          <GalleryThumbnailImage
             alt={t(ref.kind === 'video' ? 'widgets.gallery.deleteTargetVideo' : 'widgets.gallery.deleteTargetImage', {
               index: index + 1,
             })}
-            boxSize="full"
-            draggable={false}
-            objectFit="cover"
-            src={getThumbnailUrl(ref)}
+            style={DELETION_THUMBNAIL_STYLE}
+            url={getThumbnailUrl(ref)}
           />
         </Box>
       ))}
@@ -131,8 +131,8 @@ export const useDeletionConfirmation = (): {
   const [isDeleting, setIsDeleting] = useState(false);
   // Read only when deletion is confirmed, so ticking it and then cancelling changes nothing.
   const [skipFutureConfirmations, setSkipFutureConfirmations] = useState(false);
-  // With routine confirmations already off, the dialog only appears because the media is in use or the request
-  // cannot skip it, which the opt-out does not cover.
+  // With routine confirmations already off, the dialog only appears because the media is in use or the request cannot
+  // skip it, which the opt-out does not cover.
   const confirmsRoutineDeletions = useWorkbenchPreferenceSelector((preferences) => preferences.confirmImageDeletion);
   const skipHintId = useId();
 
@@ -259,8 +259,8 @@ export const useDeletionConfirmation = (): {
       void patchWorkbenchPreferences({ confirmImageDeletion: false });
     }
 
-    // Deleting anyway while the check runs: its answer no longer matters, and the panel stops saying it is checking.
-    // A retry's earlier answer stays; a first check leaves nothing to show.
+    // Deleting anyway while the check runs: its answer no longer matters, and the panel stops saying it is checking. A
+    // retry's earlier answer stays; a first check leaves nothing to show.
     pending.usageCheckController.abort();
     setUsageCheck((current) =>
       current?.pending !== pending || current.check.status !== 'checking'
@@ -341,8 +341,6 @@ export const useDeletionConfirmation = (): {
         confirmLabel={t('widgets.gallery.deleteConfirmLabel')}
         finalFocusEl={returnFocus ?? undefined}
         isOpen={pendingDeletion !== null}
-        // The usage report arrives after the dialog opens; anchored at the top, it grows the dialog downward.
-        placement="top"
         title={t(titleKey, { count: itemCount })}
         onClose={settlePendingDeletion}
         onConfirm={handleConfirm}

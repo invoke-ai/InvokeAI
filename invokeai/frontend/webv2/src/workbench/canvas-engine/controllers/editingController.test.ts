@@ -46,13 +46,14 @@ const createTransformOptions = () => ({
   getDocument: () => null,
   getUserToolId: () => 'brush' as const,
   hasFloatingSelection: () => false,
+  getFloatingSelection: () => null,
+  setFloatingTransform: () => false,
   invalidate: vi.fn(),
   isGestureActive: () => false,
   peekCacheRect: () => undefined,
   pending: { get: () => null, set: vi.fn() },
   reportRefusal: vi.fn(),
   rebaseLineEnd: vi.fn(),
-  restoreCache: vi.fn(),
   select: vi.fn(),
   session: { get: () => null, set: vi.fn() },
   setOverride: vi.fn(),
@@ -67,8 +68,10 @@ const createSelectionPixelOptions = () => ({
   deleteDerived: vi.fn(),
   getDocument: () => null,
   getFillColor: () => '#000',
+  getTransformSessionLayerId: () => null,
   invalidateLayer: vi.fn(),
   isRasterCacheReady: () => true,
+  refusesUnderStagedResult: () => false,
   isGestureActive: () => false,
   layers: {} as never,
   markDirty: vi.fn(),
@@ -114,7 +117,6 @@ describe('EditingController', () => {
       transform: createTransformOptions(),
     });
 
-    // The exposed selection records history; floats and document swaps access the underlying state.
     controller.selection.clear();
     expect(selection.clear).toHaveBeenCalledTimes(1);
     controller.discardSelection();

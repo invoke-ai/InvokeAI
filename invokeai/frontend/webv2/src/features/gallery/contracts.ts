@@ -62,6 +62,7 @@ export {
 } from './core/semanticImageQuery';
 export {
   DEFAULT_GALLERY_SETTINGS,
+  getGalleryChosenAutoAddBoardId,
   getGalleryMediaFilter,
   getGallerySettings,
   isLegacyFollowAutoAdd,
@@ -87,6 +88,7 @@ export {
   getGalleryView,
   settleGallerySearchScope,
   settleGalleryValues,
+  withoutGalleryItemsLeavingView,
   type GallerySelectedImageQuery,
 } from './ui/galleryStateView';
 export {

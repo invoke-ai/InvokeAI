@@ -20,6 +20,8 @@ from invokeai.backend.model_manager.taxonomy import (
 class CogView4DiffusersModel(GenericDiffusersLoader):
     """Class to load CogView4 main models."""
 
+    _fixed_dtype = torch.bfloat16
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -39,21 +41,10 @@ class CogView4DiffusersModel(GenericDiffusersLoader):
 
         # We force bfloat16 for CogView4 models. It produces black images with float16. I haven't tracked down
         # specifically which model(s) is/are responsible.
-        dtype = torch.bfloat16
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                torch_dtype=dtype,
-                variant=variant,
-                local_files_only=True,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, local_files_only=True)
-            else:
-                raise e
+        dtype = self._decision(config, submodel_type).dtype
+        result = self._load_pretrained_variant(
+            load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
+        )
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result

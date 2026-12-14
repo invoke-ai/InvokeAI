@@ -20,6 +20,7 @@ import {
 } from '@features/workflow/graph';
 import { useInvocationTemplatesSnapshot, type InvocationTemplatesSnapshot } from '@features/workflow/react';
 import { createUuid } from '@platform/browser/randomUuid';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { socketHub } from '@platform/transport/socketHub';
 import { Button, CloseButton, Field, Select } from '@platform/ui';
@@ -35,7 +36,6 @@ import { useTranslation } from 'react-i18next';
 
 import { createLayerActionSession } from './layerActionSession';
 import {
-  reserveLayerWorkflowSeeds,
   runLayerWorkflow,
   type LayerWorkflowDestination,
   type LayerWorkflowFailureStage,
@@ -58,11 +58,7 @@ export interface LayerWorkflowAvailability {
   templatesSnapshot: InvocationTemplatesSnapshot;
 }
 
-/**
- * Every layer row observes the same immutable graph/template objects. Cache the
- * expensive injected-graph readiness probes by those identities so a long
- * layer list does the work once, while each row still gets live eligibility.
- */
+/** Readiness probes cached by the shared graph/template identities, so a long layer list does them once. */
 const availabilityCache = new WeakMap<
   ProjectGraphState,
   WeakMap<InvocationTemplatesSnapshot, LayerWorkflowAvailability>
@@ -205,11 +201,9 @@ export const RunLayerWorkflowDialog = ({
 }: RunLayerWorkflowDialogProps) => {
   const { t } = useTranslation();
   const notify = useNotify();
-  const { canvas, workflows } = useWorkbenchCommands();
+  const { canvas } = useWorkbenchCommands();
   const queryClient = useQueryClient();
   const projectId = useActiveProjectSelector((project) => project.id);
-  // The document the dialog offers to run; seed advances after the upload return to it, not to whatever is active.
-  const workflowId = availability.document.id;
   const [session] = useState(createLayerActionSession);
   const [selectionState, setSelectionState] = useState<SelectionState>(() => ({
     availability,
@@ -261,17 +255,8 @@ export const RunLayerWorkflowDialog = ({
     onClose();
   }, [onClose, session]);
 
-  const contentRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node) {
-        return;
-      }
-      return () => {
-        session.cancel();
-      };
-    },
-    [session]
-  );
+  // Not a ref cleanup on `Dialog.Content`: Ark reattaches its content refs on every render, so that cancels a live run.
+  useMountEffect(() => () => session.cancel());
 
   const handleOpenChange = useCallback(
     ({ open }: { open: boolean }) => {
@@ -346,26 +331,13 @@ export const RunLayerWorkflowDialog = ({
       selection,
       session,
       t,
-      workflows,
     }),
-    [availability, canvas, close, engine, layerId, notify, projectId, queryClient, selection, session, t, workflows]
+    [availability, canvas, close, engine, layerId, notify, projectId, queryClient, selection, session, t]
   );
 
   const run = useCallback(async (): Promise<void> => {
-    const {
-      availability,
-      canvas,
-      close,
-      engine,
-      layerId,
-      notify,
-      projectId,
-      queryClient,
-      selection,
-      session,
-      t,
-      workflows,
-    } = runContext;
+    const { availability, canvas, close, engine, layerId, notify, projectId, queryClient, selection, session, t } =
+      runContext;
     const { input, output } = selection;
 
     if (!engine || !input || !output) {
@@ -387,8 +359,6 @@ export const RunLayerWorkflowDialog = ({
       const operations = getCanvasOperations(engine);
       const result = await runLayerWorkflow({
         deps: {
-          advanceSeeds: (advances) =>
-            workflows.editGraph({ advances, type: 'advanceSeedFields' }, { projectId, workflowId }),
           appendStaging: (targetProjectId, candidate) =>
             canvas.appendStagingCandidate({ candidate, projectId: targetProjectId }),
           buildGraph: buildLayerWorkflowGraph,
@@ -398,7 +368,6 @@ export const RunLayerWorkflowDialog = ({
           getImage: galleryImages.resolve,
           isGuardCurrent: (guard) => engine.exports.isLayerExportGuardCurrent(guard),
           makeDurable: galleryDurability.makeCanvasAsset,
-          reserveSeeds: () => reserveLayerWorkflowSeeds(availability.document, availability.templatesSnapshot),
           runGraph: (options) => runUtilityGraph({ ...options, hub: socketHub }),
           saveToGallery: galleryDurability.save,
           touchGallery: () => {
@@ -451,7 +420,7 @@ export const RunLayerWorkflowDialog = ({
       }
       session.finish(request.token);
     }
-  }, [runContext, workflowId]);
+  }, [runContext]);
 
   const handleSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -480,7 +449,7 @@ export const RunLayerWorkflowDialog = ({
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
-          <Dialog.Content ref={contentRef}>
+          <Dialog.Content>
             <chakra.form onSubmit={handleSubmit}>
               <Dialog.Header>
                 <Dialog.Title>{t('widgets.layers.runWorkflow.title')}</Dialog.Title>

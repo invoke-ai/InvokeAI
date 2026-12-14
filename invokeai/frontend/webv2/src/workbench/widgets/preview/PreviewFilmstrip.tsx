@@ -4,6 +4,7 @@ import type { QueueProgressSession } from '@features/queue/contracts';
 import { Box, HStack, Skeleton } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
 import { toGalleryItemKey, toGalleryItemRef } from '@features/gallery/contracts';
+import { GalleryThumbnailImage, useIsGalleryImageMissing } from '@features/gallery/react';
 import { getGalleryItemDragData, getGalleryItemDragId } from '@features/gallery/utility';
 import { getDeterminateProgressPercent } from '@features/queue/contracts';
 import { useDeviceLabel } from '@features/queue/devices';
@@ -12,17 +13,16 @@ import { ProgressBadge } from '@platform/ui/ProgressBadge';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { StreamingImageFrame } from '@platform/ui/streaming-image/StreamingImageFrame';
 import { progressImageToStreamingSource } from '@platform/ui/streaming-image/streamingImageSource';
+import { releaseFocusOnRemoval } from '@workbench/focusRegions';
 import { PinIcon } from 'lucide-react';
 import { memo, useCallback, useMemo, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { PreviewDensity } from './previewDensity';
 
-/**
- * Render board thumbnails below the stage in the gallery's order: the starred strip, the live GPU slots, then the
- * listing, where each slot's result lands beside it. Reserve height outside media; item drag payloads work with
- * existing gallery targets.
- */
+import { getPreviewDockBarHeight, PREVIEW_DOCK_BAR_PROPS } from './previewDockBar';
+
+/** Thumbnails in the gallery's order: starred, live GPU slots, then the listing. */
 
 export const PreviewFilmstrip = ({
   density,
@@ -52,7 +52,6 @@ export const PreviewFilmstrip = ({
   sessions?: readonly QueueProgressSession[];
   onFollowSession?: (sessionId: string) => void;
   onUnpinSession?: () => void;
-  /** The project's live-frame antialiasing setting, mirrored on the live thumbs. */
   shouldAntialiasLiveImage?: boolean;
   /** Alt-click: arm this thumb for comparison against the selection. */
   onCompare?: (item: GalleryItem) => void;
@@ -86,18 +85,13 @@ export const PreviewFilmstrip = ({
     // Set explicit ScrollArea height and inline-size containment so the strip neither consumes widget height nor
     // expands its width.
     <Scrollable
-      bg="bg.subtle"
-      borderColor="border.subtle"
-      borderTopWidth="1px"
+      {...PREVIEW_DOCK_BAR_PROPS}
       contentProps={FILMSTRIP_CONTENT_PROPS}
       css={FILMSTRIP_CONTAIN_CSS}
       data-preview-filmstrip
-      flexShrink={0}
-      h={density === 'full' ? '3.75rem' : '2.75rem'}
+      h={getPreviewDockBarHeight(density)}
       minW="0"
       orientation="horizontal"
-      px="2"
-      w="full"
     >
       <HStack align="center" gap="1" h="full">
         {items.slice(0, leadingItemCount).map(renderItem)}
@@ -119,10 +113,7 @@ export const PreviewFilmstrip = ({
   );
 };
 
-/**
- * Show live/settling/queued slots with progress, device, and selected/pinned state; only running slots can be
- * followed.
- */
+/** Live, settling and queued slots; only running slots can be followed. */
 const FilmstripLiveThumb = ({
   isFollowed,
   isPinned,
@@ -186,20 +177,8 @@ const FilmstripLiveThumb = ({
       if (isFollowed) {
         node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
-      const region = node.closest<HTMLElement>('[role="region"]');
 
-      // React re-runs this cleanup when `isFollowed` flips while the node is
-      // still mounted — exactly the click that focused it — so only a node
-      // that really left the document gives focus away.
-      return () => {
-        if (document.activeElement === node) {
-          queueMicrotask(() => {
-            if (!node.isConnected) {
-              region?.focus({ preventScroll: true });
-            }
-          });
-        }
-      };
+      return releaseFocusOnRemoval(node);
     },
     [isFollowed]
   );
@@ -258,6 +237,8 @@ const FilmstripThumb = memo(function FilmstripThumb({
   onContextMenu?: (item: GalleryItem, x: number, y: number) => void;
   onSelect: (item: GalleryItem) => void;
 }) {
+  const { t } = useTranslation();
+  const isMissing = useIsGalleryImageMissing(item.kind === 'image' ? item.name : null);
   const itemRef = useMemo(() => toGalleryItemRef(item), [item]);
   const dragData = useMemo(() => getGalleryItemDragData([itemRef]), [itemRef]);
   const thumbnailSrc = item.thumbnailUrl || (item.kind === 'image' ? item.fullUrl : null);
@@ -285,24 +266,41 @@ const FilmstripThumb = memo(function FilmstripThumb({
     },
     [item, onContextMenu]
   );
-  const scrollIntoView = useCallback(
+  // A deletion can take the thumb away while it holds focus, in whatever later render its listing drops it.
+  const thumbRef = useCallback(
     (node: HTMLElement | null) => {
       setNodeRef(node);
 
-      if (node && isSelected) {
+      if (!node) {
+        return;
+      }
+      if (isSelected) {
         node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
+
+      const releaseFocus = releaseFocusOnRemoval(node);
+
+      return () => {
+        setNodeRef(null);
+        releaseFocus();
+      };
     },
     [isSelected, setNodeRef]
   );
 
   return (
     <Box
-      ref={scrollIntoView}
+      ref={thumbRef}
       {...listeners}
       as="button"
       aria-current={isSelected || undefined}
-      aria-label={item.kind === 'video' ? `Video ${item.name}` : item.name}
+      aria-label={
+        item.kind === 'video'
+          ? `Video ${item.name}`
+          : isMissing
+            ? t('widgets.gallery.missingFile.labelled', { label: item.name })
+            : item.name
+      }
       borderColor={isSelected ? 'accent.solid' : 'border.subtle'}
       borderWidth="2px"
       boxSize={size}
@@ -318,7 +316,7 @@ const FilmstripThumb = memo(function FilmstripThumb({
       onContextMenu={onContextMenu ? handleContextMenu : undefined}
     >
       {thumbnailSrc ? (
-        <img alt={item.name} loading="lazy" src={thumbnailSrc} style={FILMSTRIP_IMG_STYLE} />
+        <GalleryThumbnailImage alt={item.name} loading="lazy" style={FILMSTRIP_IMG_STYLE} url={thumbnailSrc} />
       ) : (
         <Box aria-hidden bg="bg.muted" h="full" w="full" />
       )}
@@ -336,8 +334,8 @@ const FILMSTRIP_THUMB_DRAG_CSS = { filter: 'saturate(0)' } as const;
 /** Match Gallery's desaturated data-drag-armed cue before held-touch movement starts dragging. */
 const FILMSTRIP_THUMB_ARMED_CSS = { '&[data-drag-armed=true]': { filter: 'saturate(0)' } } as const;
 
-// The thumb row centers itself with `h="full"`, which needs the content
-// wrapper to actually span the viewport height rather than shrink to it.
+// The thumb row centers itself with `h="full"`, which needs the content wrapper to actually span the viewport height
+// rather than shrink to it.
 const FILMSTRIP_CONTENT_PROPS = { h: 'full' } as const;
 
 const FILMSTRIP_IMG_STYLE = {

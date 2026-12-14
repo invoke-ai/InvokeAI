@@ -1,5 +1,6 @@
 import type { ModelInstallDownloadPart, ModelInstallJob } from '@features/models/core/types';
 
+import { getModelSourceHref } from '@features/models/core/taxonomy';
 import { getInstallSourceLabel, type InstallDownloadProgress } from '@features/models/data/installsStore';
 
 /** Row-level status: backend statuses folded into what the queue shows and offers actions for. */
@@ -34,6 +35,41 @@ export const isUnauthorizedFailure = (job: ModelInstallJob): boolean =>
   UNAUTHORIZED_TEXT.test(job.error ?? '') ||
   (job.error_traceback ?? '').includes('GatedRepoError');
 
+// 403 means the token was accepted but the account lacks access to the gated repo; 401 means no valid token.
+const ACCESS_DENIED_TEXT = /^forbidden\b|\b403 (client error|forbidden)\b|\bnot in the authorized list\b/i;
+const TOKEN_REQUIRED_TEXT = /^unauthorized\b|\b401 client error\b/i;
+
+/** Error text decides 401 vs 403; the traceback is only a fallback. */
+const getUnauthorizedKind = (job: ModelInstallJob): 'token' | 'access' =>
+  ACCESS_DENIED_TEXT.test(job.error ?? '')
+    ? 'access'
+    : TOKEN_REQUIRED_TEXT.test(job.error ?? '')
+      ? 'token'
+      : ACCESS_DENIED_TEXT.test(job.error_traceback ?? '')
+        ? 'access'
+        : 'token';
+
+const isHuggingFaceSource = (
+  job: ModelInstallJob
+): job is ModelInstallJob & { source: Exclude<ModelInstallJob['source'], string> } =>
+  typeof job.source === 'object' && job.source.type === 'hf';
+
+/** What an unauthorized row says; a repo link is offered only where requesting access is the fix. */
+export const getUnauthorizedPresentation = (job: ModelInstallJob): { messageKey: string; repoUrl: string | null } => {
+  if (!isHuggingFaceSource(job)) {
+    return { messageKey: 'models.accessTokenRequiredMessage', repoUrl: null };
+  }
+
+  if (getUnauthorizedKind(job) === 'token') {
+    return { messageKey: 'models.gatedRepoMessage', repoUrl: null };
+  }
+
+  return {
+    messageKey: 'models.gatedRepoAccessMessage',
+    repoUrl: job.source.repo_id ? getModelSourceHref(job.source.repo_id, 'hf_repo_id') : null,
+  };
+};
+
 export const getInstallRowStatus = (job: ModelInstallJob): InstallRowStatus => {
   switch (job.status) {
     case 'downloading':
@@ -59,9 +95,6 @@ export const isActiveRowStatus = (status: InstallRowStatus): status is 'download
 
 export const isSettledRowStatus = (status: InstallRowStatus): boolean =>
   status === 'installed' || status === 'failed' || status === 'unauthorized' || status === 'cancelled';
-
-export const isHuggingFaceSource = (job: ModelInstallJob): boolean =>
-  typeof job.source === 'object' && job.source.type === 'hf';
 
 /** The `source` string the install endpoint accepts, so a settled job can be resubmitted as-is. */
 export const getInstallJobSourceString = (job: ModelInstallJob): string => {
@@ -149,15 +182,15 @@ export const getProblemDownloadParts = (job: ModelInstallJob): ProblemDownloadPa
     }));
 
 /**
- * `restart_failed` only acts on errored or paused jobs with restartable parts; a cancelled job's temp dir is gone,
- * so it and anything else must be resubmitted. Restarting discards every incomplete part's partial file.
+ * `restart_failed` only acts on errored or paused jobs with restartable parts; a cancelled job's temp dir is gone, so
+ * it and anything else must be resubmitted. Restarting discards every incomplete part's partial file.
  */
 export const canRestartFailedParts = (job: ModelInstallJob): boolean =>
   job.status !== 'cancelled' && getProblemDownloadParts(job).length > 0;
 
 /**
- * Resume keeps partial files and re-requests the rest by range, which also recovers parts that failed transiently.
- * Only a part whose server refused the range needs a restart instead.
+ * Resume keeps partial files and re-requests the rest by range, which also recovers parts that failed transiently. Only
+ * a part whose server refused the range needs a restart instead.
  */
 export const canResumeInstall = (job: ModelInstallJob): boolean =>
   job.status === 'paused' && !(job.download_parts ?? []).some((part) => part.resume_required === true);
