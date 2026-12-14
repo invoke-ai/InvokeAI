@@ -244,10 +244,13 @@ class _EntryState(Enum):
 class _Classification(NamedTuple):
     state: _EntryState
     # The unfinished file (PARTIAL, LEGACY_PARTIAL) or the path that could not be read (UNKNOWN), and the first error
-    # reading it. `transient` marks an error a concurrent set-aside explains (the path vanished) rather than a fault.
+    # reading it. `transient` marks a failure a concurrent set-aside explains: the top-level entry itself is gone
+    # (this version's publisher only ever renames top-level entries away), so a failure below one that is still there
+    # is a fault, however it is reported. `dangling` marks a top-level link whose target is gone.
     where: Optional[Path] = None
     error: Optional[OSError] = None
     transient: bool = False
+    dangling: bool = False
 
 
 def _classify_cache_entry(entry: Path) -> _Classification:
@@ -267,9 +270,9 @@ def _classify_cache_entry(entry: Path) -> _Classification:
                 return _Classification(_EntryState.COMPLETE)
             dangling = _is_link(entry)
             error = FileNotFoundError(errno.ENOENT, "dangling link" if dangling else "no longer there", str(entry))
-            return _Classification(_EntryState.UNKNOWN, entry, error, transient=not dangling)
+            return _Classification(_EntryState.UNKNOWN, entry, error, transient=not dangling, dangling=dangling)
     except OSError as error:
-        return _Classification(_EntryState.UNKNOWN, entry, error, transient=isinstance(error, FileNotFoundError))
+        return _Classification(_EntryState.UNKNOWN, entry, error, transient=not os.path.lexists(entry))
     first_failure: Optional[tuple[Path, OSError]] = None
     pending = [entry]
     while pending:
@@ -286,7 +289,7 @@ def _classify_cache_entry(entry: Path) -> _Classification:
     if first_failure is None:
         return _Classification(_EntryState.COMPLETE)
     where, error = first_failure
-    return _Classification(_EntryState.UNKNOWN, where, error, transient=isinstance(error, FileNotFoundError))
+    return _Classification(_EntryState.UNKNOWN, where, error, transient=not os.path.lexists(entry))
 
 
 def _unreadable_entry_error(entry: Path, found: _Classification) -> OSError:
@@ -294,16 +297,20 @@ def _unreadable_entry_error(entry: Path, found: _Classification) -> OSError:
     first failure and names the entry, the path that failed and what to fix: nothing is downloaded or published
     beside an entry that may be complete, and a retry fails the same way until it is fixed."""
     assert found.error is not None and found.where is not None
-    if found.where == entry and _is_link(entry):
+    code = found.error.errno or errno.EIO
+    if found.dangling:
         reason = f"{found.where} is a dangling link (its target is gone)"
         fix = "Remove the dangling link or restore its target"
     else:
         reason = f"{found.where} cannot be read ({found.error.strerror or found.error})"
-        fix = "Fix the permissions of that path (or remove it if it is not needed)"
+        if code in (errno.EACCES, errno.EPERM):
+            fix = "Fix the permissions of that path"
+        elif code == errno.ENOENT:
+            fix = "That path is listed but cannot be opened (too long, or a name the system cannot open): remove or rename it"
+        else:
+            fix = "Make that path readable again, or remove it if it is not needed"
     return OSError(
-        found.error.errno or errno.EIO,
-        f"Cannot tell whether the cached download {entry} is complete: {reason}. {fix}, then try again.",
-        str(entry),
+        code, f"Cannot tell whether the cached download {entry} is complete: {reason}. {fix}, then try again."
     )
 
 
@@ -340,7 +347,7 @@ def _newest_mtime(path: Path) -> float:
                             newest = max(newest, child.stat(follow_symlinks=False).st_mtime)
                         except FileNotFoundError:
                             continue
-                        if _is_real_directory(child):
+                        if child.is_dir(follow_symlinks=False):
                             pending.append(Path(child.path))
             except FileNotFoundError:
                 continue
@@ -1878,8 +1885,12 @@ class ModelInstallService(ModelInstallServiceBase):
         for entry in clutter:
             try:
                 self._rename_with_retries(entry, staging / f"stale-{uuid.uuid4().hex}", attempts=1)
-            except OSError as error:
-                self._logger.warning(f"Could not set aside the unfinished download {entry}: {error}")
+            except PermissionError as error:
+                # Held open by an older version's writer. Later calls are lock-free hits and never revisit it.
+                self._logger.warning(
+                    f"Could not set aside the unfinished download {entry}: {error}. It is safe to delete once no "
+                    "older InvokeAI version is running."
+                )
         target = model_path / downloaded.name
         self._rename_with_retries(downloaded, target)
         return target
@@ -1948,13 +1959,14 @@ class ModelInstallService(ModelInstallServiceBase):
         holding one, when stopped; none of these is a usable model. By default an entry that cannot be read, or that
         vanished (a publisher can set an unfinished one aside while this runs), is a miss, never a path to return.
         With `fail_on_unreadable` (the caller is about to download, and publishing would refuse anyway) an entry that
-        stays unreadable raises instead, unless a finished one is found or the failure is a vanished path.
+        stays unreadable raises instead, unless a finished one is found or the entry itself vanished.
         """
         try:
             entries = list(model_path.iterdir()) if model_path.exists() else []
         except OSError as error:
-            if fail_on_unreadable and not isinstance(error, FileNotFoundError):
-                raise
+            if fail_on_unreadable and os.path.lexists(model_path):
+                failure = _Classification(_EntryState.UNKNOWN, model_path, error)
+                raise _unreadable_entry_error(model_path, failure) from error
             return None
         unreadable: Optional[tuple[Path, _Classification]] = None
         for entry in entries:

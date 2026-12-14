@@ -7245,8 +7245,8 @@ def test_publishing_never_adds_a_second_entry_beside_one_it_could_not_read(
     monkeypatch.setattr(Path, "exists", _exists)
 
     if unreadable_during == "first lookup":
-        # The lock-free lookup meets one failure, as it does when a publisher is moving the entry just then; it must
-        # fall through to the locked lookup, which finds the winner, instead of failing or downloading.
+        # The lock-free lookup meets one I/O error on the winner; it must fall through to the locked lookup, which
+        # finds the winner, instead of failing or downloading.
         cache_dir.mkdir(parents=True)
         winner.write_bytes(b"first")
         failures["left"] = 1
@@ -7691,6 +7691,126 @@ def test_download_and_cache_model_refuses_a_linked_cache_directory_and_touches_n
 
     assert [p.name for p in elsewhere.iterdir()] == ["other.downloading"]
     assert external.read_bytes() == b"keep"
+
+
+def _seed_repo_with_vae(cache_dir: Path) -> Path:
+    (cache_dir / "repo" / "vae").mkdir(parents=True)
+    (cache_dir / "repo" / "vae" / "model.safetensors").write_bytes(b"ok")
+    return cache_dir / "repo"
+
+
+def test_an_entry_renamed_away_during_the_scan_is_a_miss_and_the_call_goes_on_to_download(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A publisher in another process sets an unfinished entry aside while the locked lookup scans it: the scan then
+    fails with FileNotFoundError, which is no fault of the entry."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"], ["asset.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    repo = _seed_repo_with_vae(cache_dir)
+    (repo / "vae" / "weights.safetensors.downloading").write_bytes(b"partial")  # unfinished: the first lookup misses
+    real_scandir = os.scandir
+    moved: list[Path] = []
+    scans: list[str] = []
+
+    def _scandir(path: Any = ".") -> Any:
+        is_vae = isinstance(path, (str, os.PathLike)) and Path(os.fspath(path)).name == "vae"
+        if is_vae:
+            scans.append(os.fspath(path))
+        # The first scan is the lock-free lookup's; the entry goes away during the locked lookup's.
+        if is_vae and len(scans) == 2:
+            moved.append(tmp_path / "moved")
+            os.rename(repo, moved[0])
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+    assert mm2_installer.download_and_cache_model(url) == cache_dir / "asset.bin"
+    assert adapter.gets == 1
+    assert moved and moved[0].exists()
+
+
+def test_a_path_that_cannot_be_opened_while_its_entry_is_still_there_fails_the_call_before_downloading(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listed path that cannot be opened (a name Windows refuses, a path past MAX_PATH) fails the same way on every
+    call: it is a fault to report, never a vanished entry, and the hint is not about permissions."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    repo = _seed_repo_with_vae(cache_dir)
+    real_scandir = os.scandir
+
+    def _scandir(path: Any = ".") -> Any:
+        if isinstance(path, (str, os.PathLike)) and Path(os.fspath(path)).name == "vae":
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+    with pytest.raises(OSError, match="remove or rename it") as raised:
+        mm2_installer.download_and_cache_model(url)
+
+    assert raised.value.errno == errno.ENOENT
+    assert str(repo / "vae") in str(raised.value)
+    assert "permissions" not in str(raised.value)
+    assert adapter.gets == 0
+
+
+def test_an_unreadable_source_directory_fails_the_call_before_downloading_with_a_message_that_says_what_to_fix(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"payload"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    real_iterdir = Path.iterdir
+
+    def _iterdir(path: Path) -> Any:
+        if path == cache_dir:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", _iterdir)
+
+    with pytest.raises(OSError, match="Cannot tell whether") as raised:
+        mm2_installer.download_and_cache_model(url)
+
+    assert raised.value.errno == errno.EACCES
+    assert str(cache_dir) in str(raised.value) and "permissions" in str(raised.value)
+    assert isinstance(raised.value.__cause__, PermissionError)
+    assert adapter.gets == 0
+
+
+def test_a_leftover_that_vanishes_before_it_is_set_aside_stops_the_publication(
+    mm2_installer: ModelInstallService, mm2_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a held file (PermissionError) is left behind. If an older version finished `x.downloading` into `x` just
+    now, publishing beside the fresh `x` would put two entries in the directory."""
+    url = "https://example.test/asset.bin"
+    mm2_session.mount(url, _NumberedPayloadAdapter([b"payload"], ["asset.bin"]))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    leftover = cache_dir / "x.downloading"
+    leftover.write_bytes(b"partial")
+    real_rename = os.rename
+
+    def _rename(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(src) == leftover:
+            real_rename(src, cache_dir / "x")  # the older writer finishes first
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(src))
+        real_rename(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", _rename)
+
+    with pytest.raises(FileNotFoundError):
+        mm2_installer.download_and_cache_model(url)
+
+    assert [p.name for p in cache_dir.iterdir()] == ["x"]
 
 
 @pytest.mark.parametrize("kind", ["symlink", "junction"])
