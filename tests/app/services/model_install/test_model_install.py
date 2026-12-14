@@ -7062,15 +7062,6 @@ def test_download_and_cache_model_never_follows_links_when_reaping(
     _age(foreign / "notes.txt")
     _age(foreign)
     cache_dir.parent.mkdir(parents=True, exist_ok=True)
-    # A linked `.staging` pointing at somebody's directory.
-    _make_dir_link(root, elsewhere, kind)
-
-    mm2_installer.download_and_cache_model(url)
-
-    assert (foreign / "notes.txt").read_bytes() == b"keep"
-
-    # A link named like an installer directory, in a real `.staging`.
-    _remove_dir_link(root)
     root.mkdir()
     _make_dir_link(root / _OLD_DL, foreign, kind)
     other_url = url + "&again=1"  # a miss, so the reaper runs again
@@ -7232,35 +7223,37 @@ def test_download_and_cache_model_publishes_by_rename_and_never_copies(
     assert path.read_bytes() == data
 
 
-def test_publishing_never_replaces_an_entry_the_completeness_check_could_not_read(
-    mm2_installer: ModelInstallService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("persistent", [False, True])
+def test_publishing_never_adds_a_second_entry_beside_one_it_could_not_read(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, persistent: bool
 ) -> None:
-    """One I/O error while checking a finished entry reads as "not complete"; the publisher must still not move the
-    entry aside, as only an unfinished download of an older version is."""
-    cache_dir = tmp_path / "cache" / "source"
+    """An I/O error while inspecting the first winner must end in that winner or in an error, never in a second file
+    published beside it (two downloads of one source name their file differently)."""
+    url = "https://example.test/asset.bin"
+    mm2_session.mount(url, _NumberedPayloadAdapter([b"second"], ["two.bin"]))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
     cache_dir.mkdir(parents=True)
-    existing = cache_dir / "a.bin"
-    existing.write_bytes(b"first")
-    before = (existing.stat().st_ino, existing.stat().st_mtime_ns)
-    staging = tmp_path / "cache" / ".staging" / "dl-0"
-    staging.mkdir(parents=True)
-    (staging / "a.bin").write_bytes(b"second")
+    winner = cache_dir / "one.bin"
+    winner.write_bytes(b"first")
     real_exists = Path.exists
-    failures = {"left": 1}
+    failures = {"left": 10**6 if persistent else 1}
 
     def _exists(path: Path, *args: Any, **kwargs: Any) -> bool:
-        if path == existing and failures["left"]:
+        if path == winner and failures["left"]:
             failures["left"] -= 1
             raise OSError(errno.EIO, "disk error")
         return real_exists(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "exists", _exists)
 
-    assert mm2_installer._publish_cache_entry(staging / "a.bin", cache_dir, staging) == existing
+    if persistent:
+        with pytest.raises(OSError, match="complete"):
+            mm2_installer.download_and_cache_model(url)
+    else:
+        assert mm2_installer.download_and_cache_model(url) == winner
 
-    assert failures["left"] == 0
-    assert existing.read_bytes() == b"first"
-    assert (existing.stat().st_ino, existing.stat().st_mtime_ns) == before
+    assert [p.name for p in cache_dir.iterdir()] == ["one.bin"]
+    assert winner.read_bytes() == b"first"
 
 
 def test_download_and_cache_model_keeps_a_file_whose_name_starts_with_a_dot(
@@ -7542,7 +7535,7 @@ def test_download_and_cache_model_keeps_the_first_published_file_when_a_second_d
 def test_download_and_cache_model_keeps_a_repo_published_by_another_writer_recovering_the_same_interruption(
     mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Writer B finds the legacy entry unfinished when it checks before publishing, then writer A tries to publish.
+    """Writer B is about to set the unfinished legacy entry aside and publish, then writer A tries to publish.
 
     Without a lock around B's check and move, A sets aside B's finished repo and the path B returned changes under
     it. Here A cannot enter while B holds the cache's lock, and B's repo, published first, stays as it is.
@@ -7550,14 +7543,17 @@ def test_download_and_cache_model_keeps_a_repo_published_by_another_writer_recov
     cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
     repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)
     other = _second_installer(mm2_installer, mm2_session)
-    b_downloaded, b_checked, b_release = threading.Event(), threading.Event(), threading.Event()
+    b_checked, b_release = threading.Event(), threading.Event()
 
-    # A starts downloading only once B has made its publish check.
+    # A starts downloading only once B has made its publish check; B makes it only once A has missed the cache and
+    # is downloading, so both writers take the download path whichever thread the scheduler runs first.
     a_download = mm2_installer._multifile_download
 
     a_downloaded: list[bool] = []
+    a_entered = threading.Event()
 
     def _a_download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
+        a_entered.set()
         assert b_checked.wait(timeout=30)
         a_downloaded.append(True)
         return a_download(*args, **kwargs)
@@ -7568,23 +7564,21 @@ def test_download_and_cache_model_keeps_a_repo_published_by_another_writer_recov
 
     def _b_download(*args: Any, **kwargs: Any) -> MultiFileDownloadJob:
         job = b_download(*args, **kwargs)
-        b_downloaded.set()
+        assert a_entered.wait(timeout=30)  # outside the cache's lock, which A needs for its own check
         return job
 
     monkeypatch.setattr(other, "_multifile_download", _b_download)
 
-    # B's first check after its download is the one before publishing, made under the cache's lock. B stays there,
-    # having found the entry unfinished, until the test releases it.
-    b_check = other._completed_cache_entry
+    # B holds the cache's lock from entering the publication, before it has looked at the unfinished entry, until the
+    # test releases it.
+    b_publish = other._publish_cache_entry
 
-    def _paused_check(model_path: Path) -> Optional[Path]:
-        entry = b_check(model_path)
-        if entry is None and b_downloaded.is_set():
-            b_checked.set()
-            assert b_release.wait(timeout=30)
-        return entry
+    def _paused_publish(*args: Any, **kwargs: Any) -> Path:
+        b_checked.set()
+        assert b_release.wait(timeout=30)
+        return b_publish(*args, **kwargs)
 
-    monkeypatch.setattr(other, "_completed_cache_entry", _paused_check)
+    monkeypatch.setattr(other, "_publish_cache_entry", _paused_publish)
 
     def _identity(path: Path) -> dict[str, tuple[int, int]]:
         return {
@@ -7617,6 +7611,103 @@ def test_download_and_cache_model_keeps_a_repo_published_by_another_writer_recov
     # The files A returned are the ones B published: nothing was moved away or replaced.
     assert snapshots["a"] == snapshots["b"] == _identity(first)
     _assert_complete_repo(first, cache_dir, diffusers_dir)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+@pytest.mark.parametrize("linked", ["source", ".staging", ".locks"])
+@pytest.mark.parametrize("age_days", [2, 0])
+def test_download_and_cache_model_refuses_a_linked_cache_directory_and_touches_nothing_behind_it(
+    mm2_installer: ModelInstallService,
+    mm2_session,
+    embedding_file: Path,
+    tmp_path: Path,
+    kind: str,
+    linked: str,
+    age_days: float,
+) -> None:
+    """A link to somebody's directory is refused before any cleanup, set-aside or publication: a day-old or a fresh
+    `.downloading` file behind it survives, and nothing is added to it."""
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(embedding_file.read_bytes(), _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    external = elsewhere / "other.downloading"
+    external.write_bytes(b"keep")
+    _age(external, age_days)
+    cache_dir.parent.mkdir(parents=True, exist_ok=True)
+    link = cache_dir if linked == "source" else cache_dir.parent / linked
+    _make_dir_link(link, elsewhere, kind)
+
+    with pytest.raises(ValueError, match="symlink or junction"):
+        mm2_installer.download_and_cache_model(url)
+
+    assert [p.name for p in elsewhere.iterdir()] == ["other.downloading"]
+    assert external.read_bytes() == b"keep"
+
+
+def _deny_listing(monkeypatch: pytest.MonkeyPatch, directory_name: str) -> None:
+    """Make the operating system refuse to enumerate directories of that name, as a missing read permission does."""
+    real_scandir = os.scandir
+
+    def _scandir(path: Any = ".") -> Any:
+        if Path(os.fspath(path)).name == directory_name:
+            raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+
+def test_an_unreadable_nested_directory_never_makes_a_cache_entry_look_complete(
+    mm2_installer: ModelInstallService, diffusers_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_dir = tmp_path / "cache" / "source"
+    repo_dir = _seed_interrupted_repo_download(cache_dir, diffusers_dir)  # its unfinished file is inside `vae`
+    staging = tmp_path / "cache" / ".staging" / "dl-0"
+    (staging / "repo").mkdir(parents=True)
+    (staging / "repo" / "model_index.json").write_bytes(b"done")
+    _deny_listing(monkeypatch, "vae")
+
+    # Lookup: not a hit. Publishing: neither replaces nor moves the entry whose state is unknown.
+    assert mm2_installer._completed_cache_entry(cache_dir) is None
+    with pytest.raises(OSError, match="complete"):
+        mm2_installer._publish_cache_entry(staging / "repo", cache_dir, staging)
+
+    assert [p.name for p in cache_dir.iterdir()] == [repo_dir.name]
+    assert (repo_dir / "vae" / "diffusion_pytorch_model.fp16.safetensors.downloading").exists()
+    assert (staging / "repo" / "model_index.json").exists()
+
+    # A download with an unreadable part is not published either.
+    (staging / "bad" / "vae").mkdir(parents=True)
+    other_cache = tmp_path / "cache" / "other"
+    with pytest.raises(ValueError, match="cannot be cached"):
+        mm2_installer._publish_cache_entry(staging / "bad", other_cache, staging)
+    assert not other_cache.exists()
+
+
+def test_a_download_holding_an_unfinished_file_in_a_subdirectory_is_never_published(
+    mm2_installer: ModelInstallService, tmp_path: Path
+) -> None:
+    """Lookup rejects any descendant ending in `.downloading`, so publishing must refuse the same layouts: what is
+    published is a stable hit, and an earlier result is never replaced."""
+    cache_dir = tmp_path / "cache" / "source"
+    staging = tmp_path / "cache" / ".staging" / "dl-0"
+    (staging / "good").mkdir(parents=True)
+    (staging / "good" / "model.safetensors").write_bytes(b"ok")
+    (staging / "bad" / "part.downloading").mkdir(parents=True)
+    (staging / "bad" / "part.downloading" / "model.safetensors").write_bytes(b"ok")
+
+    with pytest.raises(ValueError, match="cannot be cached"):
+        mm2_installer._publish_cache_entry(staging / "bad", cache_dir, staging)
+    assert not cache_dir.exists()
+
+    first = mm2_installer._publish_cache_entry(staging / "good", cache_dir, staging)
+    with pytest.raises(ValueError, match="cannot be cached"):
+        mm2_installer._publish_cache_entry(staging / "bad", cache_dir, staging)
+
+    assert [p.name for p in cache_dir.iterdir()] == ["good"]
+    assert mm2_installer._completed_cache_entry(cache_dir) == first
+    assert (first / "model.safetensors").read_bytes() == b"ok"
 
 
 def test_single_file_hugging_face_install_sends_its_configured_token_to_the_pinned_url(
