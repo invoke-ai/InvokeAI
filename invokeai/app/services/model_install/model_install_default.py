@@ -227,6 +227,25 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
+def _identity(path: Path) -> tuple[int, int]:
+    """Which directory a name is right now (its link itself, not what it leads to). Raises what `os.lstat` raises."""
+    status = os.lstat(path)
+    return status.st_dev, status.st_ino
+
+
+def _confirmed_gone(path: Path) -> bool:
+    """Whether a path is positively known not to exist: `os.lstat` says so. Any other failure (a missing search
+    permission on the parent, say) leaves it unknown, which is not the same as gone; `os.path.lexists` reports every
+    error as 'gone'."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def _is_real_directory(entry: "os.DirEntry[str]") -> bool:
     """A directory that is one itself, not a symlink or junction leading to one. `os.scandir` reports a junction as a
     directory, and `Path.rglob` walks into it, so every walk of the cache decides with this."""
@@ -244,35 +263,70 @@ class _EntryState(Enum):
 class _Classification(NamedTuple):
     state: _EntryState
     # The unfinished file (PARTIAL, LEGACY_PARTIAL) or the path that could not be read (UNKNOWN), and the first error
-    # reading it. `transient` marks a failure a concurrent set-aside explains: the top-level entry itself is gone
-    # (this version's publisher only ever renames top-level entries away), so a failure below one that is still there
-    # is a fault, however it is reported. `dangling` marks a top-level link whose target is gone.
+    # reading it. `transient` marks a result a concurrent set-aside explains: after the scan the top-level entry is gone
+    # or is no longer the directory that was scanned (this version's publisher only ever renames top-level entries
+    # away), so a failure below one that is still the same is a fault, however it is reported. `dangling` marks a
+    # top-level link whose target is gone; `unfinished_link` one that leads to a download that is not finished (a
+    # directory that is not, or a file named like an unfinished one).
     where: Optional[Path] = None
     error: Optional[OSError] = None
     transient: bool = False
     dangling: bool = False
+    unfinished_link: bool = False
 
 
 def _classify_cache_entry(entry: Path) -> _Classification:
     """What a name in a cache directory is. The one rule behind lookup, publishing and setting aside.
 
-    A link (symlink or junction) is a leaf and never followed. A directory is scanned with `os.scandir`, which reports
-    an unreadable directory (`Path.rglob` skips it silently, so an unfinished repo with an unreadable part would look
-    finished); a part that cannot be read makes the entry UNKNOWN, unless an unfinished file is found anyway.
+    A directory is scanned with `os.scandir`, which reports an unreadable directory (`Path.rglob` skips it silently,
+    so an unfinished repo with an unreadable part would look finished); a part that cannot be read makes the entry
+    UNKNOWN, unless an unfinished file is found anyway. A link to a file is a finished download, unless the file it
+    leads to is named like an unfinished one. A link to a directory is scanned through the link, read-only; links
+    inside are leaves and never followed. Such a link is served only if what it leads to is finished; otherwise the
+    entry is UNKNOWN and not transient, so it is neither served, set aside nor downloaded beside: the user made the
+    link, and only the user can fix it.
+
+    An open directory iterator on POSIX yields nothing, and raises nothing, once the directory is renamed away and
+    removed, and a scan of a tree that was replaced meanwhile fails below a name that still exists. Every scan
+    therefore counts only if the name still is the directory it started with afterwards; otherwise the entry is
+    UNKNOWN and transient.
     """
     if entry.name.lower() in _CACHE_NOISE_FILES:
         return _Classification(_EntryState.IGNORED)
     if entry.name.endswith(_IN_PROGRESS_SUFFIX):
         return _Classification(_EntryState.LEGACY_PARTIAL, entry)
     try:
-        if _is_link(entry) or not entry.is_dir():
+        linked = _is_link(entry)
+        if not entry.is_dir():
             if entry.exists():
+                if linked and os.path.realpath(entry).endswith(_IN_PROGRESS_SUFFIX):
+                    error = OSError(errno.EIO, "unfinished download", str(entry))
+                    return _Classification(_EntryState.UNKNOWN, entry, error, unfinished_link=True)
                 return _Classification(_EntryState.COMPLETE)
-            dangling = _is_link(entry)
-            error = FileNotFoundError(errno.ENOENT, "dangling link" if dangling else "no longer there", str(entry))
-            return _Classification(_EntryState.UNKNOWN, entry, error, transient=not dangling, dangling=dangling)
+            error = FileNotFoundError(errno.ENOENT, "dangling link" if linked else "no longer there", str(entry))
+            return _Classification(_EntryState.UNKNOWN, entry, error, transient=not linked, dangling=linked)
+        before = _identity(entry)
     except OSError as error:
-        return _Classification(_EntryState.UNKNOWN, entry, error, transient=not os.path.lexists(entry))
+        return _Classification(_EntryState.UNKNOWN, entry, error, transient=_confirmed_gone(entry))
+    scanned = _scan_directory(entry)
+    try:
+        replaced = _identity(entry) != before
+    except OSError as error:
+        if not _confirmed_gone(entry):
+            return _Classification(_EntryState.UNKNOWN, entry, error)
+        replaced = True
+    if replaced:
+        error = FileNotFoundError(errno.ENOENT, "set aside while it was read", str(entry))
+        return _Classification(_EntryState.UNKNOWN, entry, error, transient=True)
+    if linked and scanned.state is not _EntryState.COMPLETE:
+        error = scanned.error or OSError(errno.EIO, "unfinished download", str(entry))
+        return _Classification(_EntryState.UNKNOWN, entry, error, unfinished_link=True)
+    return scanned
+
+
+def _scan_directory(entry: Path) -> _Classification:
+    """The state of a directory tree from reading it alone. Whether the tree was replaced meanwhile is for the caller
+    to check; this result is only as good as that."""
     first_failure: Optional[tuple[Path, OSError]] = None
     pending = [entry]
     while pending:
@@ -289,7 +343,7 @@ def _classify_cache_entry(entry: Path) -> _Classification:
     if first_failure is None:
         return _Classification(_EntryState.COMPLETE)
     where, error = first_failure
-    return _Classification(_EntryState.UNKNOWN, where, error, transient=not os.path.lexists(entry))
+    return _Classification(_EntryState.UNKNOWN, where, error)
 
 
 def _unreadable_entry_error(entry: Path, found: _Classification) -> OSError:
@@ -298,7 +352,10 @@ def _unreadable_entry_error(entry: Path, found: _Classification) -> OSError:
     beside an entry that may be complete, and a retry fails the same way until it is fixed."""
     assert found.error is not None and found.where is not None
     code = found.error.errno or errno.EIO
-    if found.dangling:
+    if found.unfinished_link:
+        reason = f"{found.where} is a link to a download that is unfinished or cannot be read"
+        fix = "Remove the link or fix what it leads to"
+    elif found.dangling:
         reason = f"{found.where} is a dangling link (its target is gone)"
         fix = "Remove the dangling link or restore its target"
     else:
@@ -1748,13 +1805,18 @@ class ModelInstallService(ModelInstallServiceBase):
         # written to for a day (any source). Publishing sets the unfinished entries of an older version aside
         # whatever their age (see `_publish_cache_entry`).
         #
-        # An entry that cannot be read (a permission, a dangling link) fails the call before anything is downloaded,
-        # and publishing refuses to publish beside one: it may be a complete entry, and the directory must never
-        # hold two. The lock-free lookup treats it as a miss, as a publisher may be setting the entry aside just then.
+        # An entry that cannot be read (a permission, a dangling link, a link to an unfinished repo) fails the call
+        # before anything is downloaded, and publishing refuses to publish beside one: it may be a complete entry,
+        # and the directory must never hold two. The lock-free lookup treats it as a miss, as a publisher may be
+        # setting the entry aside just then.
         #
-        # A source directory, `.staging` or `.locks` that is a symlink or junction is refused before anything in the
-        # cache is renamed or removed through it, and again under the lock before publishing. Hits write nothing, so a
-        # linked source directory holding a finished entry is served.
+        # A source directory, `.staging` or `.locks` that is a symlink or junction is checked right before anything in
+        # the cache is renamed or removed through it, and again under the lock before publishing (a link made in
+        # between is not guarded against). Hits write nothing, so a linked source directory holding a finished entry
+        # is served. A link to a repo directory or file is served only if what it leads to is finished; otherwise it
+        # fails the call like any entry that cannot be read. The cleanup removes the staging directory (and its lock
+        # file) only if it is still the one this call created, reached through a real `.staging`: a swapped one is
+        # left alone.
         #
         # The per-process lock only avoids downloading the same source twice in one process (parallel multi-GPU
         # sessions requesting the same model, e.g. the LaMa infill model). It is keyed by the cache directory, so
@@ -1775,8 +1837,10 @@ class ModelInstallService(ModelInstallServiceBase):
 
             staging = model_path.parent / _CACHE_STAGING_DIR / _new_staging_name()
             staging_lock = FileLock(staging.with_name(f"{staging.name}.lock"), mode=_CACHE_LOCK_MODE)
+            created: Optional[tuple[int, int]] = None
             try:
                 staging.mkdir(parents=True)
+                created = _identity(staging)
                 staging_lock.acquire()
                 model_source = self._guess_source(str(source))
                 remote_files, _ = self._remote_files_from_source(model_source)
@@ -1800,14 +1864,31 @@ class ModelInstallService(ModelInstallServiceBase):
                     entry = self._publish_cache_entry(staging / job.download_path.name, model_path, staging)
                 return entry
             finally:
-                rmtree(staging, ignore_errors=True)
-                staging_lock.release()
-                if staging.exists():
-                    self._logger.warning(f"Could not remove {staging}; it is removed once it is a day old.")
-                else:
-                    # Best effort: on Windows a reaper that opened the lock file meanwhile denies the unlink, and
-                    # that must neither replace the result nor hide the download's error.
-                    self._discard(Path(staging_lock.lock_file))
+                try:
+                    # Only the directory this call created is removed: `.staging` may have been swapped for a link
+                    # meanwhile, and the same name behind it is somebody else's.
+                    ours = created is not None and self._is_own_staging(staging, created)
+                    if ours:
+                        rmtree(staging, ignore_errors=True)
+                    elif created is not None and not _confirmed_gone(staging):
+                        self._logger.warning(f"Not removing {staging}: it is no longer the directory this call made.")
+                finally:
+                    staging_lock.release()
+                if ours:
+                    if staging.exists():
+                        self._logger.warning(f"Could not remove {staging}; it is removed once it is a day old.")
+                    else:
+                        # Best effort: on Windows a reaper that opened the lock file meanwhile denies the unlink, and
+                        # that must neither replace the result nor hide the download's error.
+                        self._discard(Path(staging_lock.lock_file))
+
+    @staticmethod
+    def _is_own_staging(staging: Path, created: tuple[int, int]) -> bool:
+        """Whether `staging` is still the directory made under `created`, reached through a real `.staging`."""
+        try:
+            return not _is_link(staging.parent) and _identity(staging) == created
+        except OSError:
+            return False
 
     @staticmethod
     def _reject_linked_cache_directories(model_path: Path) -> None:
@@ -1928,9 +2009,9 @@ class ModelInstallService(ModelInstallServiceBase):
                 if _is_link(entry):
                     continue
                 with lock.acquire(timeout=0):
-                    if os.path.lexists(entry) and _newest_mtime(entry) < cutoff:
+                    if not _confirmed_gone(entry) and _newest_mtime(entry) < cutoff:
                         ModelInstallService._discard(entry)
-                if not os.path.lexists(entry):
+                if _confirmed_gone(entry):
                     ModelInstallService._discard(Path(lock.lock_file))
             except (Timeout, OSError):
                 continue
@@ -1959,12 +2040,13 @@ class ModelInstallService(ModelInstallServiceBase):
         holding one, when stopped; none of these is a usable model. By default an entry that cannot be read, or that
         vanished (a publisher can set an unfinished one aside while this runs), is a miss, never a path to return.
         With `fail_on_unreadable` (the caller is about to download, and publishing would refuse anyway) an entry that
-        stays unreadable raises instead, unless a finished one is found or the entry itself vanished.
+        stays unreadable raises instead, unless a finished one is found or the entry itself vanished or was replaced
+        while it was read.
         """
         try:
             entries = list(model_path.iterdir()) if model_path.exists() else []
         except OSError as error:
-            if fail_on_unreadable and os.path.lexists(model_path):
+            if fail_on_unreadable and not _confirmed_gone(model_path):
                 failure = _Classification(_EntryState.UNKNOWN, model_path, error)
                 raise _unreadable_entry_error(model_path, failure) from error
             return None
