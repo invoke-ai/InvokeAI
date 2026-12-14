@@ -20,7 +20,7 @@ from invokeai.app.invocations.flux3 import flux3_prompt_upsampler
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import ModelsInterface
-from invokeai.backend import llava_onevision_pipeline, text_llm_pipeline
+from invokeai.backend import llava_onevision_pipeline, streaming_generation, text_llm_pipeline
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
@@ -125,6 +125,28 @@ def _leave_stream_worker_running(cache, model):
         with pytest.raises(RuntimeError, match="generation stalled"):
             text_llm_pipeline.TextLLMPipeline(loaded, _Processor()).run("prompt")
     assert model.worker.is_alive()
+
+
+@pytest.mark.parametrize("generation", [ModelType.TextLLM], indirect=True)
+def test_readiness_progress_is_reported_before_generation_starts(generation, monkeypatch):
+    _, record, model, _, run, _ = generation
+    progress_reported = threading.Event()
+    original_report = record.report_generation_progress
+    original_generate = model.generate
+
+    def report_progress(token):
+        original_report(token)
+        progress_reported.set()
+
+    def generate_after_progress(streamer, **kwargs):
+        assert progress_reported.wait(5), "generation started without a readiness progress report"
+        return original_generate(streamer, **kwargs)
+
+    monkeypatch.setattr(record, "report_generation_progress", report_progress)
+    monkeypatch.setattr(model, "generate", generate_after_progress)
+    monkeypatch.setattr(streaming_generation, "CANCEL_POLL_INTERVAL", 60)
+
+    assert run() == "ok"
 
 
 @pytest.fixture(params=[ModelType.TextLLM, ModelType.LlavaOnevision])

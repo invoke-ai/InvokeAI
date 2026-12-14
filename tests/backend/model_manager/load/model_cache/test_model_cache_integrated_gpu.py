@@ -3221,7 +3221,13 @@ def test_windows_integrated_external_load_drops_cpu_weights_only_for_remaining_c
 
 @pytest.mark.parametrize(
     ("scenario", "host_room", "device_room", "drop"),
-    [("mapped", MB, 8 * MB, True), ("private", MB, 8 * MB, False), ("device-short", MB, MB, False)],
+    [
+        ("mapped", MB, 8 * MB, True),
+        ("private", MB, 8 * MB, False),
+        ("device-short", MB, MB, False),
+        ("ineffective", MB, 8 * MB, True),
+    ],
+    ids=["mapped", "private", "device-short", "ineffective"],
 )
 def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commit(
     mock_logger: MagicMock, tmp_path, scenario: str, host_room: int, device_room: int, drop: bool
@@ -3241,22 +3247,32 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
             assert entry.cached_model.get_cpu_state_dict() is None
             del model, entry
 
+            if scenario == "ineffective":
+                private = torch.nn.Linear(512, 768, bias=False)
+                cache.put("private", private)
+                _entry(cache, "private").awaiting_first_use = False
+                del private
+
             def limits(*_args, **_kwargs):
-                if "mapped" not in cache._cached_models:
+                if "mapped" not in cache._cached_models and scenario != "ineffective":
                     return 8 * MB, 8 * MB
                 return host_room, device_room
 
             with (
                 patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
                 patch.object(CachedModelWithPartialLoad, "cur_vram_bytes", return_value=MB),
+                patch.object(cache.memory_manager, "_inactive_cuda_split_bytes", return_value=0),
                 patch(
                     "invokeai.backend.util._windows_weight_transfer.is_mapped",
                     return_value=scenario != "private",
                 ),
             ):
-                assert cache.make_room_in_vram(4 * MB) == (8 * MB if drop else min(host_room, device_room))
+                available = cache.make_room_in_vram(4 * MB)
+            assert available == (8 * MB if scenario == "mapped" else min(host_room, device_room))
 
             assert ("mapped" not in cache._cached_models) is drop
+            if scenario == "ineffective":
+                assert set(cache._cached_models) == {"private"}
     finally:
         cache.shutdown()
 
