@@ -129,24 +129,29 @@ Invoke's open-source development is funded by its sponsors. If Invoke is valuabl
 
 ### Studio Tier ($250/mo)
 
-<a href="https://everxcloud.ai/en"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/sponsorship-readme/.github/readme/everxcloud.webp" alt="EverXCloud Logo" width="90" align="middle"> EverXCloud</a>
+<table>
+<tr><td align="right"><a href="https://everxcloud.ai/en"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/sponsorship-readme/.github/readme/everxcloud.webp" alt="EverXCloud Logo" width="90"></a></td><td><a href="https://everxcloud.ai/en">EverXCloud</a></td></tr>
+</table>
 
 ### Power Users Tier ($50/mo)
 
-<a href="https://github.com/mickr777"><img src="https://github.com/mickr777.png?size=64" width="32" height="32" align="middle" alt=""> mickr777</a> &nbsp;
-<a href="https://github.com/Astroburner"><img src="https://github.com/Astroburner.png?size=64" width="32" height="32" align="middle" alt=""> Astroburner</a> &nbsp;
-and 2 anonymous donors
-
+<table>
+<tr><td align="right"><a href="https://github.com/mickr777"><img src="https://github.com/mickr777.png?size=64" width="32" height="32" alt=""></a></td><td><a href="https://github.com/mickr777">mickr777</a></td></tr>
+<tr><td align="right"><a href="https://github.com/Astroburner"><img src="https://github.com/Astroburner.png?size=64" width="32" height="32" alt=""></a></td><td><a href="https://github.com/Astroburner">Astroburner</a></td></tr>
+<tr><td colspan="2">and 2 anonymous donors</td></tr>
+</table>
 
 ### Backers Tier ($15/mo)
 
-<a href="https://github.com/apokolypsse"><img src="https://github.com/apokolypsse.png?size=64" width="32" height="32" align="middle" alt=""> apokolypsse</a> &nbsp;
-<a href="https://github.com/Romeotechguy"><img src="https://github.com/Romeotechguy.png?size=64" width="32" height="32" align="middle" alt=""> Romeotechguy</a> &nbsp;
-<a href="https://github.com/Pynshe9"><img src="https://github.com/Pynshe9.png?size=64" width="32" height="32" align="middle" alt=""> Pynshe9</a> &nbsp;
-<a href="https://github.com/CarstenD74"><img src="https://github.com/CarstenD74.png?size=64" width="32" height="32" align="middle" alt=""> CarstenD74</a> &nbsp;
-<a href="https://github.com/zamjoor"><img src="https://github.com/zamjoor.png?size=64" width="32" height="32" align="middle" alt=""> zamjoor</a> &nbsp;
-<a href="https://github.com/FusionBreak"><img src="https://github.com/FusionBreak.png?size=64" width="32" height="32" align="middle" alt=""> FusionBreak</a> &nbsp;
-and 2 anonymous donors
+<table>
+<tr><td align="right"><a href="https://github.com/apokolypsse"><img src="https://github.com/apokolypsse.png?size=64" width="32" height="32" alt=""></a></td><td><a href="https://github.com/apokolypsse">apokolypsse</a></td></tr>
+<tr><td align="right"><a href="https://github.com/Romeotechguy"><img src="https://github.com/Romeotechguy.png?size=64" width="32" height="32" alt=""></a></td><td><a href="https://github.com/Romeotechguy">Romeotechguy</a></td></tr>
+<tr><td align="right"><a href="https://github.com/Pynshe9"><img src="https://github.com/Pynshe9.png?size=64" width="32" height="32" alt=""></a></td><td><a href="https://github.com/Pynshe9">Pynshe9</a></td></tr>
+<tr><td align="right"><a href="https://github.com/CarstenD74"><img src="https://github.com/CarstenD74.png?size=64" width="32" height="32" alt=""></a></td><td><a href="https://github.com/CarstenD74">CarstenD74</a></td></tr>
+<tr><td align="right"><a href="https://github.com/zamjoor"><img src="https://github.com/zamjoor.png?size=64" width="32" height="32" alt=""></a></td><td><a href="https://github.com/zamjoor">zamjoor</a></td></tr>
+<tr><td align="right"><a href="https://github.com/FusionBreak"><img src="https://github.com/FusionBreak.png?size=64" width="32" height="32" alt=""></a></td><td><a href="https://github.com/FusionBreak">FusionBreak</a></td></tr>
+<tr><td colspan="2">and 2 anonymous donors</td></tr>
+</table>
 
 ## Thanks
 
