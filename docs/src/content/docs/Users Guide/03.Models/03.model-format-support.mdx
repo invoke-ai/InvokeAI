@@ -275,6 +275,12 @@ timestep, text and guidance embedders, `norm_out` and the final `proj_out`; thes
 A kohya file holding only such layers, with no transformer block or text-encoder layer, is not recognized as FLUX,
 because Qwen-Image and SD 3 name some of them alike. On FLUX.2 the guidance embedder exists in FLUX.2 [dev] only.
 
+SDXL LoRAs that name the same UNet layer in both the Stability AI (`input_blocks_…`) and the diffusers
+(`down_blocks_…`) conventions load. Merge tools that concatenate two LoRAs write such files. Both copies are
+applied (summed), and identical copies apply once. Such a LoRA can therefore act stronger than in apps that apply only
+one copy, so a lower weight may help. Plain LoRA copies whose shapes do not match, for example from different model
+families, make the LoRA fail to load when a generation uses it, with an error that names the LoRA.
+
 SimpleTuner's LyCORIS training writes its layers with the model's own module names flattened behind a `lycoris_`
 prefix (for example `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`). Files in this layout are recognized
 on FLUX.1 (both `lycoris_` and `lycoris__` spellings), FLUX.2, SDXL, Z-Image and Wan, as they already were on
