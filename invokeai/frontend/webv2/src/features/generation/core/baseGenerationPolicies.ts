@@ -3585,8 +3585,8 @@ const getComponentValidationIssues = (model: GenerateModelConfig, settings: Gene
 };
 
 /**
- * What a validation answers for: the generation mode being compiled, or `canvasFrame` for Canvas readiness, where the
- * mode is only known once the composite exists. Local models differ only for FLUX Fill, which edits an image.
+ * The generation mode being compiled, or `canvasFrame` for Canvas readiness, where the mode is only known once the
+ * composite exists.
  */
 export type GenerationValidationMode = ExternalGenerationMode | 'outpaint' | 'canvasFrame';
 
