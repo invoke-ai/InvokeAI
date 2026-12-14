@@ -273,6 +273,14 @@ describe('GenerateRenderSection seed field', () => {
 });
 
 describe('GenerateRenderSection denoising strength', () => {
+  it('omits latent strength for SenseNova Canvas editing', async () => {
+    harness.invocationSourceId = 'canvas';
+    await render(senseNovaModel, {}, true);
+
+    expect(host?.querySelector('[data-testid="strength-field"]')).toBeNull();
+    expect(host?.querySelector('[data-testid="strength-badge"]')).toBeNull();
+  });
+
   it('adds the canvas strength to the header badges and under guidance only when the canvas is the destination', async () => {
     await render(sd1Model);
 

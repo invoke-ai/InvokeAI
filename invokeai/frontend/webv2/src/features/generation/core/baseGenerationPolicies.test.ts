@@ -597,6 +597,27 @@ describe('component policies', () => {
     }
   });
 
+  it('reserves a SenseNova reference slot only for a populated Canvas frame', () => {
+    const model = createModel('sensenova', { format: 'diffusers' });
+    const settings = createSettings(model, {
+      referenceImages: Array.from({ length: 4 }, (_, i) => ({
+        config: { image: referenceImage, type: 'sensenova_reference_image' },
+        id: `ref-${i}`,
+        isEnabled: true,
+      })),
+    });
+
+    expect(needsEmptyCanvasFrameForReferenceBudget(model, settings)).toBe(true);
+    expect(getGenerationValidationReasons(model, settings, 'canvasFrame')).toEqual([]);
+    expect(getGenerationValidationReasons(model, settings, 'txt2img')).toEqual([]);
+    expect(getGenerationValidationReasons(model, settings, 'img2img')).toEqual([
+      `${model.name} needs one reference image slot for the Canvas source. Turn off or remove a reference image.`,
+    ]);
+    settings.referenceImages[0]!.isEnabled = false;
+    expect(needsEmptyCanvasFrameForReferenceBudget(model, settings)).toBe(false);
+    expect(getGenerationValidationReasons(model, settings, 'img2img')).toEqual([]);
+  });
+
   it('warns when only visible Canvas content would exceed the reference budget', () => {
     const model: GenerateModelConfig = {
       ...externalModel,

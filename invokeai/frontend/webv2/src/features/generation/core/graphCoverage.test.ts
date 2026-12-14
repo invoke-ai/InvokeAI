@@ -146,6 +146,38 @@ const sdxlCanvasCase = (colorCompensation: boolean) => {
   return { base: 'sdxl' as const, filled, graph, shape };
 };
 
+const senseNovaCanvasCase = () => {
+  const shape: ModelShape = {
+    label: 'canvas-img2img',
+    overrides: { format: 'diffusers' },
+  };
+  const { filled, model, settings } = satisfiedSettingsFor('sensenova', shape);
+  const { backendGraph: graph } = compileCanvasGraph({
+    bbox: { height: 512, width: 512, x: 0, y: 0 },
+    compositeImageName: 'canvas-input.png',
+    compositing: {
+      coherenceEdgeSize: 16,
+      coherenceMinDenoise: 0,
+      coherenceMode: 'Gaussian Blur',
+      infillColorValue: { a: 1, b: 0, g: 0, r: 0 },
+      infillMethod: 'lama',
+      infillPatchmatchDownscaleSize: 1,
+      infillTileSize: 32,
+      maskBlur: 16,
+      outputOnlyMaskedRegions: false,
+    },
+    destination: 'canvas',
+    mode: 'img2img',
+    model,
+    projectSettings: { useCpuNoise: true, useNsfwChecker: false, useWatermark: false },
+    scaling: { height: 1024, method: 'manual', width: 1024 },
+    settings,
+    strength: 1,
+  });
+
+  return { base: 'sensenova' as const, filled, graph, shape };
+};
+
 const fluxFillCanvasCase = () => {
   const shape: ModelShape = {
     label: 'canvas-fill-outpaint-masked',
@@ -372,6 +404,7 @@ describe('generate graph coverage', () => {
       sdxlCanvasCase(false),
       sdxlCanvasCase(true),
       fluxFillCanvasCase(),
+      senseNovaCanvasCase(),
       krea2EditCase(),
     ];
 

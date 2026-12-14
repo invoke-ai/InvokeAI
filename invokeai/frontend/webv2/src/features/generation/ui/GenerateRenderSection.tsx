@@ -863,9 +863,10 @@ export const GenerateRenderSection = ({
     </GenerateCollapsibleSection>
   );
 
-  // Switching source remounts the section's subtree, as the Size section does. A hosted provider edits the canvas
-  // composite at its own strength, so the canvas adds none for it.
-  return project.invocationSourceId === 'canvas' && selectedModel?.type !== 'external_image_generator' ? (
+  // Hosted and SenseNova edits use image conditioning rather than the Canvas latent denoising strength.
+  return project.invocationSourceId === 'canvas' &&
+    selectedModel?.type !== 'external_image_generator' &&
+    familyBase !== 'sensenova' ? (
     <CanvasDenoisingStrengthSlot>{renderSection}</CanvasDenoisingStrengthSlot>
   ) : (
     renderSection(null)

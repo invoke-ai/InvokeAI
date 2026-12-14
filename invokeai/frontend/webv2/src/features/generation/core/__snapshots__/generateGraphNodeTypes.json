@@ -451,11 +451,13 @@
     },
     "sensenova": {
       "componentsFilled": {
-        "diffusers": []
+        "diffusers": [],
+        "canvas-img2img": []
       },
       "nodeTypes": [
         "core_metadata",
         "img_nsfw",
+        "img_resize",
         "img_watermark",
         "integer",
         "sensenova_denoise",
@@ -811,6 +813,7 @@
           "sd3_txt2img",
           "sdxl_img2img",
           "sdxl_txt2img",
+          "sensenova_img2img",
           "sensenova_txt2img",
           "txt2img",
           "wan_txt2img",
@@ -1894,6 +1897,27 @@
       "outputs": [
         "image"
       ]
+    },
+    "img_resize": {
+      "inputs": [
+        "image",
+        "metadata"
+      ],
+      "literalInputs": {
+        "height": [
+          512
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          false
+        ],
+        "width": [
+          512
+        ]
+      },
+      "outputs": []
     },
     "img_watermark": {
       "inputs": [

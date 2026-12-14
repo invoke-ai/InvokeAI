@@ -3684,6 +3684,15 @@ export const getGenerationValidationIssues = (
     return issues;
   }
 
+  if (model.base === 'sensenova' && mode === 'img2img' && needsEmptyCanvasFrameForReferenceBudget(model, settings)) {
+    issues.push(
+      createUntranslatedGenerationIssue(
+        `${model.name} needs one reference image slot for the Canvas source. Turn off or remove a reference image.`,
+        REFERENCE_IMAGES_TARGET
+      )
+    );
+  }
+
   issues.push(...getComponentValidationIssues(model, settings));
   const guidanceReason = getGuidanceBoundReason(model, settings.cfgScale);
 
@@ -3722,6 +3731,11 @@ export const needsEmptyCanvasFrameForReferenceBudget = (
   model: GenerateModelConfig | undefined,
   settings: Pick<GenerateSettings, 'referenceImages'>
 ): boolean => {
+  if (model?.base === 'sensenova') {
+    const limit = getReferenceImageLimit(model);
+    return limit > 0 && settings.referenceImages.filter(isReferenceImageActive).length === limit;
+  }
+
   if (
     !model ||
     model.type !== 'external_image_generator' ||

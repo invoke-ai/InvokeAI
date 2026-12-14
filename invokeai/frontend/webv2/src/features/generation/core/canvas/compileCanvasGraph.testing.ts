@@ -118,7 +118,12 @@ export const compile = (
     strength: overrides.strength ?? 0.6,
   });
 
-export const canvasModesFor = (model: MainModelConfig, settings: GenerateSettings): CanvasCompileMode[] =>
-  getFamilyGraphBuilder(model.base)?.(settings, model, false, PROJECT_SETTINGS).latents
+export const canvasModesFor = (model: MainModelConfig, settings: GenerateSettings): CanvasCompileMode[] => {
+  if (model.base === 'sensenova') {
+    return ['txt2img', 'img2img'];
+  }
+
+  return getFamilyGraphBuilder(model.base)?.(settings, model, false, PROJECT_SETTINGS).latents
     ? ['txt2img', 'img2img', 'inpaint']
     : ['txt2img'];
+};

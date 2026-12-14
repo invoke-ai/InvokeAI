@@ -2,6 +2,7 @@ import type { BackendGraphContract } from '@features/generation/core/contracts';
 import type {
   ComponentModelConfig,
   GenerateModelConfig,
+  GenerateReferenceImage,
   GenerateSettings,
   MainModelConfig,
 } from '@features/generation/core/types';
@@ -93,6 +94,13 @@ const ernieImageModel: MainModelConfig = {
   format: 'diffusers',
   key: 'ernie-image-model',
   name: 'ERNIE-Image',
+  type: 'main',
+};
+const senseNovaModel: MainModelConfig = {
+  base: 'sensenova',
+  format: 'diffusers',
+  key: 'sensenova',
+  name: 'SenseNova',
   type: 'main',
 };
 const externalModel: GenerateModelConfig = {
@@ -536,14 +544,7 @@ describe('compileCanvasGraph', () => {
     });
 
     it('records the SenseNova bbox dimensions instead of its processing dimensions', () => {
-      const model: MainModelConfig = {
-        base: 'sensenova',
-        format: 'diffusers',
-        key: 'sensenova',
-        name: 'SenseNova',
-        type: 'main',
-      };
-      const { backendGraph } = compile(model, 'txt2img', {
+      const { backendGraph } = compile(senseNovaModel, 'txt2img', {
         bbox: { height: 512, width: 512, x: 0, y: 0 },
         scaling: { height: 1024, method: 'manual', width: 1024 },
       });
@@ -1543,5 +1544,69 @@ describe('compileCanvasGraph — Krea-2 edit references', () => {
       { image_name: 'pose.png' },
       { image_name: 'depth.png' },
     ]);
+  });
+});
+
+describe('SenseNova Canvas editing', () => {
+  const reference = (imageName: string, isEnabled = true): GenerateReferenceImage => ({
+    config: {
+      image: { original: { image: { height: 512, image_name: imageName, width: 512 } } },
+      type: 'sensenova_reference_image',
+    },
+    id: imageName,
+    isEnabled,
+  });
+
+  it('conditions on the canvas source first without encoding latents or recalling the source as a reference', () => {
+    const references = [reference('first.png'), reference('off.png', false), reference('last.png')];
+    const { backendGraph } = compile(senseNovaModel, 'img2img', {
+      bbox: { height: 512, width: 512, x: 0, y: 0 },
+      scaling: { height: 1024, method: 'manual', width: 1024 },
+      settings: { referenceImages: references, sensenovaImageCfgScale: 1.5, sensenovaTimestepShift: 4.5 },
+      strength: 0,
+    });
+
+    expect(backendGraph.nodes.pos_cond.reference_images).toEqual([
+      { image_name: 'canvas-composite.png' },
+      { image_name: 'first.png' },
+      { image_name: 'last.png' },
+    ]);
+    expect(backendGraph.nodes.canvas_i2l).toBeUndefined();
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({
+      height: 1024,
+      img_cfg_scale: 1.5,
+      timestep_shift: 4.5,
+      width: 1024,
+    });
+    expect(backendGraph.nodes.denoise_latents).not.toHaveProperty('denoising_start');
+    expect(backendGraph.nodes.canvas_output).toMatchObject({ height: 512, type: 'img_resize', width: 512 });
+    const metadata = getNodeByType(backendGraph, 'core_metadata');
+    expect(metadata).toMatchObject({
+      generation_mode: 'sensenova_img2img',
+      height: 512,
+      ref_images: [references[0], references[2]],
+      sensenova_img_cfg_scale: 1.5,
+      sensenova_timestep_shift: 4.5,
+      width: 512,
+    });
+    expect(metadata).not.toHaveProperty('strength');
+  });
+
+  it('reserves one reference slot only when editing the canvas source', () => {
+    const referenceImages = Array.from({ length: 4 }, (_, i) => reference(`ref-${i}.png`));
+
+    const textGraph = compile(senseNovaModel, 'txt2img', { settings: { referenceImages } }).backendGraph;
+    expect(textGraph.nodes.pos_cond.reference_images).toHaveLength(4);
+    expect(() => compile(senseNovaModel, 'img2img', { settings: { referenceImages } })).toThrow(
+      'SenseNova needs one reference image slot for the Canvas source.'
+    );
+
+    referenceImages[3]!.isEnabled = false;
+    const editGraph = compile(senseNovaModel, 'img2img', { settings: { referenceImages } }).backendGraph;
+    expect(editGraph.nodes.pos_cond.reference_images).toHaveLength(4);
+  });
+
+  it.each(['inpaint', 'outpaint'] as const)('rejects %s rather than compiling a latent edit', (mode) => {
+    expect(() => compile(senseNovaModel, mode)).toThrow(`SenseNova does not support ${mode}ing on the canvas`);
   });
 });
