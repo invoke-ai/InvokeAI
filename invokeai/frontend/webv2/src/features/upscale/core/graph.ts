@@ -299,14 +299,19 @@ const createOneModelUpscaleGraph = (): BackendGraphContract => {
  * The source's metadata with this upscale's keys. It sits on the output node as a literal: a `core_metadata` node
  * would validate old keys against today's fields and overwrite the source's `metadata_version`. The `upscale_` keys
  * name the upscale that made an image, so a source's own go, whichever mode wrote them; keys of the source's
- * generation stay, a Refine record's `creativity` included.
+ * generation stay, a Refine record's `creativity` included. `rand_device` goes too: it marks a record whose writer
+ * named every loader selection, and the copy embeds no workflow, so it cannot tell a workflow run (whose loader took
+ * picks the record never names) from the plain graph run that mark vouches for, and recall would clear picks the
+ * source used.
  */
 const recordUpscaleOnSourceMetadata = (
   sourceMetadata: Record<string, unknown> | null,
   image: ImageWithDims,
   upscale: Record<`upscale_${string}`, unknown>
 ): Record<string, unknown> => ({
-  ...Object.fromEntries(Object.entries(sourceMetadata ?? {}).filter(([key]) => !key.startsWith('upscale_'))),
+  ...Object.fromEntries(
+    Object.entries(sourceMetadata ?? {}).filter(([key]) => key !== 'rand_device' && !key.startsWith('upscale_'))
+  ),
   upscale_initial_image: { height: image.height, image_name: image.image_name, width: image.width },
   ...upscale,
 });

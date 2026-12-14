@@ -1,6 +1,5 @@
 {
   "search.label": "Search docs",
-  "page.translateLink": "Translate this page",
   "page.reportIssue": "Report an issue",
   "page.updated": "Updated <time>{{date}}</time>",
   "page.breadcrumb": "Breadcrumb",

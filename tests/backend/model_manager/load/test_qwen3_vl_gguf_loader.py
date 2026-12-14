@@ -5,7 +5,9 @@ matrices and the production ``gguf_sd_loader`` reads it, so the tensors arrive a
 wrappers the loader has to cope with. See ``qwen3vl_gguf_fixture`` for what is and is not simulated.
 """
 
-from unittest.mock import call, create_autospec
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, call, create_autospec
 
 import gguf
 import pytest
@@ -13,21 +15,27 @@ import torch
 import transformers.configuration_utils
 
 import invokeai.backend.model_manager.load.model_loaders.krea2 as krea2_loaders
+from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_GGUF_Config
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_GGUF_Config
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
+from invokeai.backend.model_manager.load.model_loaders import z_image
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Qwen3VLEncoderGGUFLoader
-from invokeai.backend.model_manager.taxonomy import Qwen3VLVariantType
+from invokeai.backend.model_manager.load.model_loaders.z_image import Qwen3EncoderGGUFLoader
+from invokeai.backend.model_manager.taxonomy import Qwen3VLVariantType, SubModelType
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES as PEAK_COPIES
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.qwen3.qwen3_tokenizer import load_bundled_qwen3_tokenizer
+from invokeai.backend.qwen3_vl import qwen3_vl_assets
 from tests.backend.model_manager.load.qwen3vl_gguf_fixture import (
     FILL_VALUE,
     HIDDEN_SIZE,
     QUANT_TOLERANCE,
     load_tiny_gguf_encoder,
 )
+from tests.fixtures.tokenizer_admission import AdmissionCache, make_loader
 
 
 def _dequantized(tensor: torch.Tensor) -> torch.Tensor:
@@ -92,6 +100,73 @@ def test_the_embedding_weight_is_materialized(loaded_encoder) -> None:
     loaded_encoder.language_model.embed_tokens(torch.tensor([[0, 1, 2]]))
 
 
+@pytest.mark.parametrize(
+    "loader_cls, config_cls, asset_owner, bundled",
+    [
+        (Qwen3EncoderGGUFLoader, Qwen3Encoder_GGUF_Config, z_image, load_bundled_qwen3_tokenizer),
+        (
+            Qwen3VLEncoderGGUFLoader,
+            Qwen3VLEncoder_GGUF_Config,
+            qwen3_vl_assets,
+            qwen3_vl_assets.load_bundled_qwen3_vl_tokenizer,
+        ),
+    ],
+    ids=["qwen3", "qwen3-vl"],
+)
+@pytest.mark.parametrize("integrated", [True, False])
+def test_the_bundled_tokenizer_is_sized_from_its_assets(
+    monkeypatch, tmp_path, loader_cls, config_cls, asset_owner, bundled, integrated
+) -> None:
+    """A cold estimate scans the actual bundled assets once; a warm estimate needs no scan."""
+    loader = make_loader(loader_cls, AdmissionCache(integrated=integrated, headroom=0))
+    model_path = tmp_path / "encoder.gguf"
+    model_path.write_bytes(b"weights")
+    config = config_cls.model_construct(path=str(model_path), name="tiny")
+
+    tokenizer_dir = tmp_path / "tokenizer_assets"
+    tokenizer_dir.mkdir()
+    (tokenizer_dir / "tokenizer.json.gz").write_bytes(b"\0" * 1000)
+    (tokenizer_dir / "tokenizer_config.json").write_bytes(b"\0" * 2000)
+    (tokenizer_dir / "model.safetensors").write_bytes(b"\0" * 4096)
+    monkeypatch.setattr(asset_owner, "_TOKENIZER_DIR", tokenizer_dir)
+    cache_info = MagicMock(return_value=SimpleNamespace(currsize=0))
+    monkeypatch.setattr(bundled, "cache_info", cache_info)
+    iterdir = Path.iterdir
+    scans = []
+
+    def count_scan(path):
+        if path == tokenizer_dir:
+            scans.append(path)
+        return iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", count_scan)
+
+    # Pin the public estimators, not their implementation's helper.
+    assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == 3000
+    assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == 3000 + 130 * 2**20
+
+    scans.clear()
+    cache_info.reset_mock()
+    assert loader._get_load_size_estimates(config, model_path, SubModelType.Tokenizer) == (
+        3000,
+        3000 + 130 * 2**20 if integrated else None,
+    )
+    assert len(scans) == 1
+    assert cache_info.call_count == 1
+
+    scans.clear()
+    cache_info.reset_mock()
+    cache_info.return_value = SimpleNamespace(currsize=1)
+    assert loader._get_load_size_estimates(config, model_path, SubModelType.Tokenizer) == (
+        0,
+        0 if integrated else None,
+    )
+    assert scans == []
+    assert cache_info.call_count == 1
+    assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == 0
+    assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == 0
+
+
 def test_a_krea2_shaped_forward_produces_hidden_states(loaded_encoder) -> None:
     """Every other test here stops at "the weights are in the right modules". This one runs the call
     the Krea-2 node makes, through the cache's GGUF-aware layers, over the packed weights.
@@ -136,7 +211,9 @@ def test_the_embedding_materialization_is_reserved(monkeypatch, tmp_path) -> Non
     # This tiny embedding fits in one slice. The whole tensor's logical size, not its packed
     # element count, gives both the output and the decode allowance.
     expected = packed_bytes + buffer_bytes + (1 + PEAK_COPIES) * embed_weight.shape.numel() * torch.float32.itemsize
-    assert ram_cache.make_room.call_args_list == [call(expected)]
+    assert ram_cache.make_room.call_args_list == [
+        call(expected, host_bytes_needed=(1 + PEAK_COPIES) * embed_weight.shape.numel() * embed_weight.element_size())
+    ]
 
 
 def test_the_architecture_config_comes_from_the_bundle_and_never_the_network(monkeypatch, tmp_path) -> None:

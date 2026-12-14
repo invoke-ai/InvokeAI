@@ -168,6 +168,7 @@ describe('model-only upscale graph', () => {
     metadata_version: 1,
     model: { key: 'legacy-main', model_name: 'old shape' },
     positive_prompt: 'a lighthouse',
+    rand_device: 'cpu',
     seed: 42,
     // An SR model result as the source: its upscale keys must not survive into this upscale.
     upscale_creativity: 3,
@@ -238,7 +239,7 @@ describe('model-only upscale graph', () => {
     });
   });
 
-  it("copies the source image's metadata verbatim, replacing only what it says about an earlier upscale", () => {
+  it("copies the source image's metadata, replacing what it says about an earlier upscale and leaving out `rand_device`", () => {
     const metadata = compileModelOnlyUpscaleGraph({
       destination: 'gallery',
       image,

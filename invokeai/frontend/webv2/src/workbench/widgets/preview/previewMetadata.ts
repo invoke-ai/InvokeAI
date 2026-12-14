@@ -179,6 +179,15 @@ export const parsePreviewMetadata = (
     'ltx2_scheduler',
     'ltx2_distilled',
     'ltx2_audio_enabled',
+    'ltx2_audio_cfg_scale',
+    'ltx2_stg_scale',
+    'ltx2_modality_scale',
+    'ltx2_context_frames',
+    'ltx2_two_stage',
+    'ltx2_conditioning_role',
+    'minimax_h3_hybrid_start_block',
+    'source_video_start_frame',
+    'source_video_end_frame',
   ];
   const automaticFields = new Set([
     'z_image_shift',
@@ -241,6 +250,10 @@ export const parsePreviewMetadata = (
     'wan_t5_encoder_model',
     'minimax_h3_transformer_model',
     'minimax_h3_text_encoder_model',
+    'minimax_h3_component_source',
+    'minimax_h3_hybrid_base_model',
+    'ltx2_text_encoder_model',
+    'ltx2_component_source',
     'ideogram4_unconditional_model',
     'clip_g_model',
     'clip_l_model',
@@ -252,6 +265,30 @@ export const parsePreviewMetadata = (
   ];
   for (const key of componentFields) {
     push(key, metadataLabel(key), metadata[key] === null ? t('common.auto') : modelName(metadata[key]));
+  }
+  const mediaName = (value: unknown): string | null =>
+    isRecord(value) ? (getString(value, 'image_name') ?? getString(value, 'video_name')) : null;
+  for (const key of ['first_frame_image', 'last_frame_image', 'source_video', 'ltx2_conditioning_video']) {
+    push(key, metadataLabel(key), mediaName(metadata[key]));
+  }
+  if (Array.isArray(metadata.minimax_h3_references)) {
+    metadata.minimax_h3_references.slice(0, 100).forEach((reference, index) => {
+      if (!isRecord(reference)) {
+        return;
+      }
+      const name = getString(reference, 'image_name') ?? getString(reference, 'video_name');
+      if (name === null) {
+        return;
+      }
+      const start = getFiniteNumber(reference, 'start_frame');
+      const end = getFiniteNumber(reference, 'end_frame');
+      const parts = [
+        name,
+        getString(reference, 'detail') ?? getString(reference, 'conditioning'),
+        start !== null && end !== null ? t('widgets.preview.metadataFrameRange', { end, start }) : null,
+      ];
+      push(`minimax_h3_references-${index}`, metadataLabel('minimax_h3_references'), parts.filter(Boolean).join(' · '));
+    });
   }
   if (Array.isArray(metadata.ideogram4_color_palette)) {
     push(

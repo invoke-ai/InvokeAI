@@ -379,14 +379,9 @@ class TestProbeAcceptance:
 
 
 class TestProbeMutualExclusivity:
-    """Regression: Anima's probe must REJECT Wan-native LoRA keys, so probing
-    is correct regardless of which config the factory iterates first.
-
-    ``Config_Base.CONFIG_CLASSES`` is a ``set``, so iteration order is
-    non-deterministic across Python process restarts. Probes therefore need
-    to be mutually exclusive at the per-config level — see also
-    ``test_wan_lora_probe_independence.py`` for the broader cross-architecture
-    coverage."""
+    """Regression: Anima's recognition must REJECT Wan-native LoRA keys. Anima
+    precedes Wan in ``LORA_FAMILIES``, so a fingerprint that fired on Wan keys
+    would take Wan's files."""
 
     def test_anima_rejects_wan_native_lora(self):
         """Wan native LoRAs (``diffusion_model.blocks.X.self_attn.q.lora_*``)
