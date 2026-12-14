@@ -1475,6 +1475,7 @@ class MemoryManager:
                 remaining_pool_bytes: int | None = None
                 remaining_device_bytes = 0
                 pool_ceiling_is_sound: bool | None = None
+                mapped_file_keys: set[str] | None = None
 
                 def can_offload(entry: CacheRecord) -> bool:
                     return entry is not protected and not entry.is_locked and not entry.in_first_use_window
@@ -1551,6 +1552,7 @@ class MemoryManager:
                     all-or-nothing ceiling shows every eligible drop still cannot cover the request."""
                     nonlocal vram_bytes_freed, models_cleared, integrated_bytes_freed
                     nonlocal remaining_pool_bytes, remaining_device_bytes, pool_ceiling_is_sound
+                    nonlocal mapped_file_keys
                     for key in stage_keys:
                         cache_entry = cache._cached_models.get(key)
                         if cache_entry is None:
@@ -1584,7 +1586,19 @@ class MemoryManager:
                             missing = required_device_room - device_room
                             if pool_ceiling_is_sound:
                                 assert remaining_pool_bytes is not None
-                                missing = max(vram_bytes_shortfall - remaining_pool_bytes, missing)
+                                if (
+                                    sys.platform == "win32"
+                                    and mapped_file_keys is None
+                                    and host_room + remaining_pool_bytes < vram_bytes_required
+                                ):
+                                    mapped_file_keys = {
+                                        entry.key
+                                        for entry in cache._cached_models.values()
+                                        if can_drop(entry) and self._may_retain_file_mapping(entry)
+                                    }
+                                # A mapped view defeats only the host-byte estimate; device room remains bounded.
+                                if not mapped_file_keys:
+                                    missing = max(vram_bytes_shortfall - remaining_pool_bytes, missing)
                             # A device entry can be the last live block in a native segment. Only its
                             # inactive splits are missing from the measured physical budget. A segment
                             # release cannot grow the cap. The caller measures again after the drop.
@@ -1612,6 +1626,8 @@ class MemoryManager:
                             continue
                         epoch = TorchDevice.release_epoch()
                         cache._delete_cache_entry(cache_entry)
+                        if mapped_file_keys is not None:
+                            mapped_file_keys.discard(cache_entry.key)
                         del cache_entry
                         models_cleared += 1
                         integrated_bytes_freed += entry_pool_bytes

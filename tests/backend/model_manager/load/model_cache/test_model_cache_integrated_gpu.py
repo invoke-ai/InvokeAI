@@ -3219,6 +3219,48 @@ def test_windows_integrated_external_load_drops_cpu_weights_only_for_remaining_c
         cache.shutdown()
 
 
+@pytest.mark.parametrize(
+    ("scenario", "host_room", "device_room", "drop"),
+    [("mapped", MB, 8 * MB, True), ("private", MB, 8 * MB, False), ("device-short", MB, MB, False)],
+)
+def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commit(
+    mock_logger: MagicMock, tmp_path, scenario: str, host_room: int, device_room: int, drop: bool
+):
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda(platform="win32"):
+            model = torch.nn.Linear(512, 512, bias=False)
+            if scenario != "private":
+                path = tmp_path / "mapped.bin"
+                path.write_bytes(b"\0" * (4 * MB))
+                model.weight = torch.nn.Parameter(torch.from_file(str(path), shared=False, size=512 * 512))
+            cache.put("mapped", model)
+            entry = _entry(cache, "mapped")
+            entry.awaiting_first_use = False
+            assert entry.cached_model.get_cpu_state_dict() is None
+            del model, entry
+
+            def limits(*_args, **_kwargs):
+                if "mapped" not in cache._cached_models:
+                    return 8 * MB, 8 * MB
+                return host_room, device_room
+
+            with (
+                patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
+                patch.object(CachedModelWithPartialLoad, "cur_vram_bytes", return_value=MB),
+                patch(
+                    "invokeai.backend.util._windows_weight_transfer.is_mapped",
+                    return_value=scenario != "private",
+                ),
+            ):
+                assert cache.make_room_in_vram(4 * MB) == (8 * MB if drop else min(host_room, device_room))
+
+            assert ("mapped" not in cache._cached_models) is drop
+    finally:
+        cache.shutdown()
+
+
 def test_windows_integrated_partial_load_keeps_cpu_weights_while_the_cuda_pool_shrinks(mock_logger: MagicMock):
     cache = _make_cuda_cache(mock_logger, keep_ram_copy=False)
     _ignore_device_counters(cache)
