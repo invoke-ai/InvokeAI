@@ -36,6 +36,21 @@ describe('parseSequenceDocument', () => {
     );
   });
 
+  it("keeps a clip's own frames and hidden name, and rejects values it does not know", () => {
+    const shown = {
+      ...valid,
+      clips: [{ ...valid.clips[0]!, frames: 'filmstrip', hideName: true }, ...valid.clips.slice(1)],
+    };
+    expect(parseSequenceDocument(shown)).toEqual({ document: shown, ok: true });
+    const clip = valid.clips[0]!;
+    expect(parseSequenceDocument({ ...valid, clips: [{ ...clip, frames: 'tail' }, ...valid.clips.slice(1)] }).ok).toBe(
+      false
+    );
+    expect(parseSequenceDocument({ ...valid, clips: [{ ...clip, hideName: false }, ...valid.clips.slice(1)] }).ok).toBe(
+      false
+    );
+  });
+
   it('rejects a newer schema version', () => {
     expect(parseSequenceDocument({ ...valid, schemaVersion: 2 }).ok).toBe(false);
   });

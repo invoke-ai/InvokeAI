@@ -1,5 +1,6 @@
 import { createItemId } from '@platform/browser/randomUuid';
 
+import type { ClipFramesMode } from './clipFrames';
 import type { BlendingType, Clip, Keyframe, Region, SequenceDocument, Track, Transition } from './document';
 import type { FrameRate } from './ticks';
 
@@ -97,7 +98,9 @@ const touchedLockedTrack = (prev: SequenceDocument, next: SequenceDocument): str
       trackId: doc.clips.find((clip) => clip.id === transition.fromClipId)?.trackId ?? '',
     }));
   return [
-    ...touched(prev.clips, next.clips, (clip) => JSON.stringify({ ...clip, linkId: null })),
+    ...touched(prev.clips, next.clips, ({ frames: _frames, hideName: _hideName, ...clip }) =>
+      JSON.stringify({ ...clip, linkId: null })
+    ),
     ...touched(prev.regions, next.regions, lockedContent),
     ...touched(transitionsOf(prev), transitionsOf(next), (transition) => JSON.stringify(transition)),
   ].find((trackId) => locked.has(trackId));
@@ -591,6 +594,41 @@ export const updateTrack = (
         tracks: doc.tracks.map((track) => (track.id === trackId ? { ...track, ...patch } : track)),
       })
     : notFound(trackId);
+
+/**
+ * Sets how one clip draws on the timeline, even on a locked track; its linked partner keeps its own. A `frames` key
+ * set to undefined returns the clip to the timeline's default.
+ */
+export const setClipAppearance = (
+  doc: SequenceDocument,
+  clipId: string,
+  appearance: { frames?: ClipFramesMode; hideName?: boolean }
+): EditResult => {
+  if (!doc.clips.some((clip) => clip.id === clipId)) {
+    return notFound(clipId);
+  }
+  const clips = doc.clips.map((clip) => {
+    if (clip.id !== clipId) {
+      return clip;
+    }
+    // Assigned in place, so a setting that does not change leaves the clip's JSON, and so the undo history, alone.
+    const next: Clip = { ...clip };
+    if ('frames' in appearance) {
+      if (appearance.frames === undefined) {
+        delete next.frames;
+      } else {
+        next.frames = appearance.frames;
+      }
+    }
+    if (appearance.hideName) {
+      next.hideName = true;
+    } else if ('hideName' in appearance) {
+      delete next.hideName;
+    }
+    return next;
+  });
+  return commit(doc, { ...doc, clips });
+};
 
 /** Swaps a track with its neighbour of the same kind. */
 /** Removes an empty, unlocked track; the timeline keeps at least one track of each kind for drops to land on. */

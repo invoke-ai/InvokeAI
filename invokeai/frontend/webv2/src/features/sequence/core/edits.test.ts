@@ -18,6 +18,7 @@ import {
   removeTrack,
   removeTrackBlocker,
   removeTransition,
+  setClipAppearance,
   setTransitionType,
   splitClip,
   trimClip,
@@ -632,5 +633,39 @@ describe('blending transitions', () => {
     const removed = expectDocument(removeClip(added, 'v'));
     expect(removed.transitions).toEqual([]);
     expect(clipById(removed, 'w').start).toBe(540_000);
+  });
+});
+
+describe('setClipAppearance', () => {
+  it("sets a clip's frames and hidden name, leaving its linked partner alone, and clears them back", () => {
+    const set = expectDocument(setClipAppearance(linkedPair, 'v', { frames: 'filmstrip', hideName: true }));
+    expect(clipById(set, 'v')).toMatchObject({ frames: 'filmstrip', hideName: true });
+    expect(clipById(set, 'a')).toEqual(clipById(linkedPair, 'a'));
+
+    const cleared = expectDocument(setClipAppearance(set, 'v', { frames: undefined, hideName: false }));
+    expect(clipById(cleared, 'v')).toEqual(clipById(linkedPair, 'v'));
+  });
+
+  it('changes only the setting it names', () => {
+    const set = expectDocument(setClipAppearance(linkedPair, 'v', { frames: 'none', hideName: true }));
+    expect(clipById(expectDocument(setClipAppearance(set, 'v', { hideName: false })), 'v').frames).toBe('none');
+    expect(clipById(expectDocument(setClipAppearance(set, 'v', { frames: 'head' })), 'v').hideName).toBe(true);
+  });
+
+  it('applies on a locked track', () => {
+    const locked = {
+      ...linkedPair,
+      tracks: linkedPair.tracks.map((track) => (track.id === 'v1' ? { ...track, locked: true } : track)),
+    };
+    expect(clipById(expectDocument(setClipAppearance(locked, 'v', { hideName: true })), 'v').hideName).toBe(true);
+  });
+
+  it('is kept by both halves of a split', () => {
+    const set = expectDocument(setClipAppearance(linkedPair, 'v', { frames: 'headTail', hideName: true }));
+    const split = expectDocument(splitClip(set, 'v', SECOND));
+    expect(split.clips.filter((clip) => clip.source.stream === 'video')).toMatchObject([
+      { frames: 'headTail', hideName: true },
+      { frames: 'headTail', hideName: true },
+    ]);
   });
 });

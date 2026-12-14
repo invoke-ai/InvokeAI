@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { CLIP_FRAMES_MODES } from './clipFrames';
 import { isAllowedFps, isOnFrame } from './ticks';
 
 const zId = z.string().min(1);
@@ -19,7 +20,10 @@ const zTrack = z.object({
 const zClip = z.object({
   fadeIn: zTicks.optional(),
   fadeOut: zTicks.optional(),
+  // View settings, kept without a schema version raise: a build that strips them only shows the timeline defaults.
+  frames: z.enum(CLIP_FRAMES_MODES).optional(),
   gainDb: z.number().finite().optional(),
+  hideName: z.literal(true).optional(),
   id: zId,
   linkId: zId.nullable(),
   // Media names stay under `videoName`/`imageName`: the server's media-reference index finds only those keys.

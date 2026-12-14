@@ -7202,7 +7202,8 @@
         "none": "None",
         "head": "Head",
         "headTail": "Head and tail",
-        "filmstrip": "Filmstrip"
+        "filmstrip": "Filmstrip",
+        "timelineDefault": "Timeline default ({{mode}})"
       },
       "linkedSelection": "Linked selection",
       "undo": "Undo",
@@ -7273,7 +7274,9 @@
         "transitionNeedsNext": "Put the next clip right where this one ends on the same track",
         "transitionNextOnOtherTrack": "The next clip is on another track. Drag it onto this clip's track, right after it",
         "transitionTaken": "This clip or the next one already has a transition",
-        "transitionTooShort": "This clip or the next one is too short for a transition"
+        "transitionTooShort": "This clip or the next one is too short for a transition",
+        "hideName": "Hide name",
+        "showName": "Show name"
       },
       "transitionLabel": "{{type}} from {{from}} to {{to}}, {{start}} to {{end}}",
       "transitionTypes": {

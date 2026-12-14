@@ -3,7 +3,7 @@ import type { ClipPreview, TimelineState } from '@features/sequence/core/timelin
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import { Box, HStack, Icon, Image, Menu, Portal, Text } from '@chakra-ui/react';
-import { clipFrameTiles, type FrameTile } from '@features/sequence/core/clipFrames';
+import { CLIP_FRAMES_MODES, clipFrameTiles, type FrameTile } from '@features/sequence/core/clipFrames';
 import { BLENDING_TYPES, clipEnd } from '@features/sequence/core/document';
 import {
   addTransition,
@@ -11,6 +11,7 @@ import {
   linkClips,
   moveClip,
   removeClip,
+  setClipAppearance,
   splitClip,
   trimClip,
   unlinkClip,
@@ -30,7 +31,7 @@ import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { MenuActionItem, MenuContent, MenuHeadingGroup, useContextMenu } from '@platform/ui/Menu';
-import { BlendIcon, Link2Icon, Link2OffIcon, ScissorsIcon, Trash2Icon } from 'lucide-react';
+import { BlendIcon, EyeIcon, EyeOffIcon, Link2Icon, Link2OffIcon, ScissorsIcon, Trash2Icon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -88,7 +89,8 @@ const sameFrames = (a: ClipFrames, b: ClipFrames) =>
 
 /** The pictures a video clip draws where the viewport shows it. */
 const clipFrames = (state: TimelineState, clip: Clip, collapsed: boolean): ClipFrames => {
-  if (clip.source.stream !== 'video' || collapsed || state.clipFrames === 'none') {
+  const mode = clip.frames ?? state.clipFrames;
+  if (clip.source.stream !== 'video' || collapsed || mode === 'none') {
     return NO_FRAMES;
   }
   const { format } = state.document;
@@ -96,7 +98,7 @@ const clipFrames = (state: TimelineState, clip: Clip, collapsed: boolean): ClipF
   const left = ticksToPx(geometry.start, state.pps);
   const frame = frameTicks(state.document);
   const tilePx = Math.round(FRAME_TILE_HEIGHT * (format ? format.width / format.height : 16 / 9));
-  const tiles = clipFrameTiles(state.clipFrames, {
+  const tiles = clipFrameTiles(mode, {
     frame,
     in: geometry.in,
     out: geometry.out,
@@ -330,22 +332,26 @@ export const TimelineClip = ({
             videoName={name}
           />
         ))}
-        <HStack
-          bg={frames.tiles.length > 0 ? 'bg.panel/80' : undefined}
-          gap="1"
-          maxW="full"
-          minW="0"
-          mx="-1"
-          position="relative"
-          px="1"
-          rounded="xs"
-          w="fit-content"
-        >
-          {clip.linkId !== null ? <Icon as={Link2Icon} boxSize="3" color="fg.muted" flex="none" /> : null}
-          <Text color="fg" fontSize={collapsed ? 'xs' : 'sm'} lineHeight={collapsed ? '1.2' : '1.6'} truncate>
-            {name}
-          </Text>
-        </HStack>
+        {clip.hideName && clip.linkId === null ? null : (
+          <HStack
+            bg={frames.tiles.length > 0 ? 'bg.panel/80' : undefined}
+            gap="1"
+            maxW="full"
+            minW="0"
+            mx="-1"
+            position="relative"
+            px="1"
+            rounded="xs"
+            w="fit-content"
+          >
+            {clip.linkId !== null ? <Icon as={Link2Icon} boxSize="3" color="fg.muted" flex="none" /> : null}
+            {clip.hideName ? null : (
+              <Text color="fg" fontSize={collapsed ? 'xs' : 'sm'} lineHeight={collapsed ? '1.2' : '1.6'} truncate>
+                {name}
+              </Text>
+            )}
+          </HStack>
+        )}
         {collapsed ? null : (
           <>
             <Box data-handle="" left="0" cursor="ew-resize" />
@@ -482,6 +488,18 @@ const ClipMenu = ({
   );
   const remove = useCallback(() => edit((doc) => removeClip(doc, clip.id)), [clip.id, edit]);
   const unlink = useCallback(() => edit((doc) => unlinkClip(doc, clip.id)), [clip.id, edit]);
+  const toggleName = useCallback(
+    () => edit((doc) => setClipAppearance(doc, clip.id, { hideName: !clip.hideName })),
+    [clip.hideName, clip.id, edit]
+  );
+  const defaultFrames = useTimeline((state) => state.clipFrames);
+  const pickFrames = useCallback(
+    ({ value }: { value: string }) => {
+      const frames = CLIP_FRAMES_MODES.find((mode) => mode === value);
+      edit((doc) => setClipAppearance(doc, clip.id, { frames }));
+    },
+    [clip.id, edit]
+  );
 
   return (
     <Menu.Root
@@ -524,6 +542,32 @@ const ClipMenu = ({
                 ))}
               </MenuHeadingGroup>
             ) : null}
+            {clip.source.stream === 'video' ? (
+              <MenuHeadingGroup label={t('widgets.timeline.clipFrames.label')}>
+                <Menu.RadioItemGroup value={clip.frames ?? 'default'} onValueChange={pickFrames}>
+                  <Menu.RadioItem value="default">
+                    <Menu.ItemIndicator />
+                    <Menu.ItemText>
+                      {t('widgets.timeline.clipFrames.timelineDefault', {
+                        mode: t(`widgets.timeline.clipFrames.${defaultFrames}`),
+                      })}
+                    </Menu.ItemText>
+                  </Menu.RadioItem>
+                  {CLIP_FRAMES_MODES.map((mode) => (
+                    <Menu.RadioItem key={mode} value={mode}>
+                      <Menu.ItemIndicator />
+                      <Menu.ItemText>{t(`widgets.timeline.clipFrames.${mode}`)}</Menu.ItemText>
+                    </Menu.RadioItem>
+                  ))}
+                </Menu.RadioItemGroup>
+              </MenuHeadingGroup>
+            ) : null}
+            <MenuActionItem
+              icon={clip.hideName ? EyeIcon : EyeOffIcon}
+              label={t(clip.hideName ? 'widgets.timeline.clipMenu.showName' : 'widgets.timeline.clipMenu.hideName')}
+              value="toggleName"
+              onSelect={toggleName}
+            />
             {candidates.map((other) => (
               <LinkMenuItem key={other.id} clipId={clip.id} other={other} trackName={trackNames[other.trackId] ?? ''} />
             ))}

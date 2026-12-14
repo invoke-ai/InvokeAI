@@ -726,6 +726,38 @@ describe('timeline', () => {
     expect(frameTimes(videoClip())).toEqual([]);
   });
 
+  it('gives one clip its own frames and hides its name from the clip menu', async () => {
+    withFox();
+    await render();
+    const frameTimes = () => [...videoClip().querySelectorAll('img')].map((img) => Number(img.src.split('#')[1]));
+    const chooseFromClipMenu = async (value: string) => {
+      await userEvent.click(videoClip(), { button: 'right', position: { x: 150, y: 10 } });
+      const item = await vi.waitFor(() => {
+        const found = document.querySelector<HTMLElement>(`[role="menu"][data-state="open"] [data-value="${value}"]`);
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      await userEvent.click(item);
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"][data-state="open"]')).toBeNull());
+    };
+    await vi.waitFor(() => expect(frameTimes()).toEqual([0]));
+
+    await chooseFromClipMenu('filmstrip');
+    expect(clipsOf('video')[0]!.frames).toBe('filmstrip');
+    expect(frameTimes()).toEqual([0, (45 * SECOND) / 24, (91 * SECOND) / 24]);
+
+    await chooseFromClipMenu('default');
+    expect(clipsOf('video')[0]).not.toHaveProperty('frames');
+    expect(frameTimes()).toEqual([0]);
+
+    await chooseFromClipMenu('toggleName');
+    expect(videoClip().textContent).not.toContain('fox.mp4');
+    expect(videoClip().getAttribute('aria-label')).toContain('fox.mp4');
+    // The link mark stays: it is not part of the name.
+    expect(videoClip().querySelector('svg[class*="link"]')).not.toBeNull();
+    expect(clipsOf('audio')[0]).not.toHaveProperty('hideName');
+  });
+
   it('keeps a sequence it cannot read out of reach, saying why', async () => {
     const project = storedProject({ schemaVersion: 2, tracks: 'newer' });
     await act(() =>
