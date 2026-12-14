@@ -12,6 +12,9 @@ from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 from torch.overrides import TorchFunctionMode
 
+from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
+    CachedModelOnlyFullLoad,
+)
 from invokeai.backend.model_manager.load.model_cache.tensor_aliases import move_shared
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.util import _windows_weight_transfer as win
@@ -282,6 +285,29 @@ def test_windows_forward_skips_trim_but_placement_keeps_it(tmp_path: Path, monke
     with _CudaCopies():
         assert torch.equal(move_shared(weight, _DEVICE, moved), weight)
     assert mapped.queries and mapped.trims
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["keep-ram-copy", "no-ram-copy"])
+def test_windows_full_load_trims_mapped_weights_and_preserves_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keep_ram_copy: bool
+) -> None:
+    page = mmap.PAGESIZE
+    monkeypatch.setattr(weight_transfer, "sys", SimpleNamespace(platform="win32"))
+    path = tmp_path / "weights"
+    values = torch.arange(2 * page, dtype=torch.uint8)
+    path.write_bytes(values.numpy().tobytes())
+    weight = torch.from_file(str(path), size=2 * page, dtype=torch.uint8)
+    mapped = _MappedPages(weight.data_ptr(), [0x8001, 0x8001])
+    monkeypatch.setattr(win, "_memory_api", lambda: (mapped, mapped))
+    model = torch.nn.Module()
+    model.weight = torch.nn.Parameter(weight, requires_grad=False)
+    cached = CachedModelOnlyFullLoad(model, _DEVICE, values.nbytes, keep_ram_copy=keep_ram_copy)
+
+    with _CudaCopies():
+        cached.full_load_to_vram()
+
+    assert mapped.trims == [(weight.data_ptr(), 2 * page)]
+    assert torch.equal(model.weight, values)
 
 
 def test_dedicated_cuda_skips_storage_inspection(monkeypatch: pytest.MonkeyPatch) -> None:

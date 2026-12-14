@@ -672,7 +672,14 @@ class MemoryManager:
             elif type(tensor) in (torch.Tensor, torch.nn.Parameter):
                 storage_tensors = (tensor,)
             elif tensor.device.type != "cpu":
-                continue
+                # Int8Params can keep its CPU SCB/CB separate from the accelerator weight.
+                storage_tensors = tuple(
+                    sidecar
+                    for name in ("CB", "SCB")
+                    if isinstance(sidecar := getattr(tensor, name, None), torch.Tensor)
+                )
+                if not storage_tensors:
+                    continue
             else:
                 return True
 

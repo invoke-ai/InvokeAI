@@ -146,13 +146,13 @@ def stream_generation(
     last_emit = 0.0
     try:
         placement_poll_interval = min(CANCEL_POLL_INTERVAL, timeout / 2)
-        while not model_ready.wait(placement_poll_interval):
+        while True:
+            ready = model_ready.wait(placement_poll_interval)
             check_canceled()
             if isinstance(model, LoadedModelWithoutConfig):
                 model.report_generation_progress(progress_token)
-        check_canceled()
-        if isinstance(model, LoadedModelWithoutConfig):
-            model.report_generation_progress(progress_token)
+            if ready:
+                break
         iterator = iter(streamer)
         deadline = time.monotonic() + timeout
         while True:

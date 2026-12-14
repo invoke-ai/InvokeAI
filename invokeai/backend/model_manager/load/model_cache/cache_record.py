@@ -132,6 +132,8 @@ class CacheRecord:
         check_canceled: Callable[[], None],
         synchronous_placement: bool = False,
     ) -> None:
+        if token is None:
+            raise ValueError("Generation turn token cannot be None")
         deadline = time.monotonic() + timeout
         while True:
             check_canceled()
@@ -163,10 +165,11 @@ class CacheRecord:
 
     def release_generation_turn(self, token: object) -> None:
         with self._generation_state_lock:
-            if self._generation_progress_token is token:
-                self._generation_progress_token = None
-                self._generation_progress_at = None
-                self._generation_owner = None
+            if token is None or self._generation_progress_token is not token:
+                raise RuntimeError(f"Generation turn for model {self.key} is not owned by this token")
+            self._generation_progress_token = None
+            self._generation_progress_at = None
+            self._generation_owner = None
         self._generation_lock.release()
 
     def lock(self, *, ram_only: bool = False) -> None:

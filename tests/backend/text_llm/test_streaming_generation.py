@@ -97,14 +97,18 @@ def _load(cache, key="model"):
     return LoadedModelWithoutConfig(record, cache, claim)
 
 
-def _signal_generation_wait(record):
+def _signal_generation_wait(record, *, after_acquire=False):
     waiting = threading.Event()
     original_lock = record._generation_lock
 
     class SignalingLock:
         def acquire(self, timeout=-1):
-            waiting.set()
-            return original_lock.acquire(timeout=timeout)
+            if not after_acquire:
+                waiting.set()
+            acquired = original_lock.acquire(timeout=timeout)
+            if after_acquire and acquired:
+                waiting.set()
+            return acquired
 
         def release(self):
             original_lock.release()
@@ -343,6 +347,7 @@ def test_flux3_waits_for_the_streaming_turn_on_the_same_record(generation, monke
 
 
 @pytest.mark.parametrize("emit_progress", [True, False], ids=["tokens-keep-waiter-alive", "silent-holder-times-out"])
+@pytest.mark.parametrize("generation", [ModelType.TextLLM], indirect=True)
 def test_flux3_waiter_deadline_tracks_placement_and_tokens(generation, monkeypatch, emit_progress):
     cache, record, model, _, run, _ = generation
     upsampler = _load(cache)
@@ -455,11 +460,17 @@ def test_flux3_placement_failure_releases_generation_turn(generation, monkeypatc
                     pytest.fail("placement must fail before entering the model")
 
     retry = _load(cache)
+    retry_deadline = time.monotonic() + 3
+
+    def retry_check_canceled():
+        if time.monotonic() >= retry_deadline:
+            raise AssertionError("failed placement leaked its generation turn")
+
     with ExitStack() as resources:
         with retry.model_for_generation(
             resources,
             timeout=1,
-            check_canceled=lambda: None,
+            check_canceled=retry_check_canceled,
             poll_interval=0.01,
             progress_token=object(),
             owner="retry",
@@ -468,8 +479,41 @@ def test_flux3_placement_failure_releases_generation_turn(generation, monkeypatc
     assert cache.locks_held() == 0
 
 
+def test_cancellation_immediately_after_generation_turn_acquisition_releases_it(generation):
+    cache, record, _, _, _, _ = generation
+    loaded = _load(cache)
+    acquired = _signal_generation_wait(record, after_acquire=True)
+
+    def cancel_after_acquisition():
+        if acquired.is_set():
+            raise CanceledException
+
+    with ExitStack() as resources:
+        with pytest.raises(CanceledException):
+            loaded.model_for_generation(
+                resources,
+                timeout=1,
+                check_canceled=cancel_after_acquisition,
+                poll_interval=0.01,
+                progress_token=object(),
+                owner="canceled holder",
+            )
+    retry = _load(cache)
+    retry_token = object()
+    with ExitStack() as resources:
+        with retry.model_for_generation(
+            resources,
+            timeout=1,
+            check_canceled=lambda: None,
+            poll_interval=0.01,
+            progress_token=retry_token,
+            owner="retry",
+        ):
+            pass
+
+
 def test_late_progress_from_a_previous_turn_does_not_extend_the_next_wait(generation):
-    cache, _, _, _, _, _ = generation
+    cache, record, _, _, _, _ = generation
     previous = _load(cache)
     old_token = object()
     with ExitStack() as resources:
@@ -495,6 +539,16 @@ def test_late_progress_from_a_previous_turn_does_not_extend_the_next_wait(genera
             progress_token=current_token,
             owner="current test holder",
         ):
+            with pytest.raises(RuntimeError, match="not owned"):
+                record.release_generation_turn(old_token)
+            with pytest.raises(ValueError, match="cannot be None"):
+                record.acquire_generation_turn(
+                    None,
+                    "invalid waiter",
+                    timeout=1,
+                    poll_interval=0.01,
+                    check_canceled=lambda: None,
+                )
 
             def report_stale_progress():
                 if time.monotonic() - started > 1:
