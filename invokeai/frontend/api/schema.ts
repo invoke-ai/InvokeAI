@@ -36539,6 +36539,9 @@ export type components = {
          *     The repo's ``model_index.json`` names legacy remote-code classes and cannot be loaded by diffusers; the
          *     ``modular_model_index.json`` names the components, and the diffusers-format ones live in ``transformer_diffusers/``
          *     and ``vae_diffusers/`` (the repo's own ``transformer/`` and ``vae/`` are legacy copies and are never used).
+         *
+         *     Once the modular index names this pipeline the folder is this model: a partial download (no transformer or VAE
+         *     config in those subfolders) is refused with `InvalidMatchError` instead of registering as an unknown model.
          */
         Main_Diffusers_MiniMaxH3Image_Config: {
             /**
