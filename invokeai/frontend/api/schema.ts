@@ -1672,7 +1672,8 @@ export type paths = {
          * @description Gets a full-resolution image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active.
+         *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+         *     when the image storage folder itself is unavailable.
          */
         get: operations["get_image_full"];
         put?: never;
@@ -1684,7 +1685,8 @@ export type paths = {
          * @description Gets a full-resolution image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active.
+         *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+         *     when the image storage folder itself is unavailable.
          */
         head: operations["get_image_full_head"];
         patch?: never;
@@ -1702,7 +1704,8 @@ export type paths = {
          * @description Gets a thumbnail image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active.
+         *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+         *     when the image storage folder itself is unavailable.
          */
         get: operations["get_image_thumbnail"];
         put?: never;
@@ -66815,6 +66818,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The image record exists but its file is missing from storage */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -66823,6 +66833,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -66856,6 +66873,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The image record exists but its file is missing from storage */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -66864,6 +66888,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -66897,6 +66928,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The image record exists but its file is missing from storage */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -66905,6 +66943,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

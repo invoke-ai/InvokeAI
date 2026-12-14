@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterable, Literal, Mapping
 import torch
 
 from invokeai.backend.quantization.block_scale_tiles import check_tile_layout, unblock_scale_grid
-from invokeai.backend.util.ram import HostMemoryReserver, require_ram_headroom
+from invokeai.backend.util.ram import HostMemoryReserver, reserve_host_room
 
 FP8_DTYPE = torch.float8_e4m3fn
 
@@ -660,7 +660,7 @@ def admit_fp8_scale_extraction(
         return
     host_bytes_needed = fp8_scale_extraction_host_bytes(sd, layer_hints)
     if host_bytes_needed:
-        require_ram_headroom(reserve(0, host_bytes_needed=host_bytes_needed), host_bytes_needed)
+        reserve_host_room(reserve, 0, host_bytes_needed)
 
 
 def _normalize_weight_scale(scale: torch.Tensor) -> torch.Tensor:
