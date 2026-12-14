@@ -1,5 +1,12 @@
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
-import { getSeedSequenceLength, getSeedStep, planSeedSubmission, SEED_MAX, wrapSeed } from '@platform/core/seed';
+import {
+  getIdenticalIterationCount,
+  getSeedSequenceLength,
+  getSeedStep,
+  planSeedSubmission,
+  SEED_MAX,
+  wrapSeed,
+} from '@platform/core/seed';
 import { describe, expect, it } from 'vitest';
 
 import type { GenerateWidgetValues, LoraModelConfig, MainModelConfig } from './types';
@@ -528,43 +535,26 @@ describe('getSeedSequenceLength', () => {
   });
 });
 
+describe('getIdenticalIterationCount', () => {
+  it.each([
+    ['fixed', 4, 4],
+    ['fixed', 1, 0],
+    ['increment', 4, 0],
+    ['decrement', 4, 0],
+    ['random', 4, 0],
+  ] as const)('counts a %s seed over %i iterations as %i identical', (seedMode, batchCount, expected) => {
+    expect(getIdenticalIterationCount({ batchCount, seedMode })).toBe(expected);
+  });
+});
+
 describe('planSeedSubmission', () => {
   const plan = (seedMode: Parameters<typeof planSeedSubmission>[0]['seedMode'], startSeed = 42, batchCount = 3) =>
     planSeedSubmission({ batchCount, promptCount: 1, seedBehaviour: 'per-iteration', seedMode, startSeed });
 
-  it('advances the editable seed past the batch only in the stepping modes', () => {
-    expect(plan('increment')).toEqual({
-      lastSeed: 44,
-      nextSeed: 45,
-      seedMode: 'increment',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: 1,
-    });
-    expect(plan('decrement')).toEqual({
-      lastSeed: 40,
-      nextSeed: 39,
-      seedMode: 'decrement',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: -1,
-    });
-    expect(plan('fixed')).toEqual({
-      lastSeed: 42,
-      nextSeed: null,
-      seedMode: 'fixed',
-      sequenceLength: 1,
-      startSeed: 42,
-      step: 0,
-    });
-    expect(plan('random')).toEqual({
-      lastSeed: 44,
-      nextSeed: null,
-      seedMode: 'random',
-      sequenceLength: 3,
-      startSeed: 42,
-      step: 1,
-    });
+  it('spans the seeds one submission walks from the entered seed, wrapping past 0', () => {
+    expect(plan('increment')).toEqual({ lastSeed: 44, sequenceLength: 3, startSeed: 42 });
+    expect(plan('decrement', 1)).toEqual({ lastSeed: 4_294_967_295, sequenceLength: 3, startSeed: 1 });
+    expect(plan('fixed')).toEqual({ lastSeed: 42, sequenceLength: 1, startSeed: 42 });
   });
 });
 

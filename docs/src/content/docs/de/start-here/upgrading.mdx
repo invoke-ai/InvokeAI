@@ -1,0 +1,179 @@
+---
+title: Upgrade auf v7
+lastUpdated: 2026-11-20
+---
+
+import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
+
+Das Upgrade einer bestehenden Installation auf v7 lässt sich nicht rückgängig machen. Diese Seite erklärt, was das Upgrade ändert, wo sich die Sicherung Ihrer Datenbank befindet, wie Sie zu einer älteren Version zurückkehren und wieder zu v7 wechseln und wie Sie v7 ausprobieren, ohne Ihre aktuelle Installation anzutasten.
+
+:::caution[Bevor Sie einen Docker-Container ersetzen]
+Ein älterer ROCm-Compose-Dienst mit einem eigenen `INVOKEAI_ROOT` hat Ihre Datenbank und Dateien möglicherweise in der beschreibbaren Schicht des Containers gespeichert, außerhalb seines Volumes. Bevor Sie `docker compose up`, `docker compose down` oder `./run.sh` ausführen, vergleichen Sie das Root-Verzeichnis im Startprotokoll des alten Containers mit seinen Mounts. Compose kann den einzigen Container, der diese Daten enthält, entfernen oder neu erstellen. Wenn das Root-Verzeichnis außerhalb der Mounts liegt, [sichern Sie die Daten, bevor Sie den Container ersetzen](/configuration/docker/#recover-data-before-replacing-a-container).
+:::
+
+## Vor dem Upgrade einer Einzelbenutzer-Installation
+
+InvokeAI erfordert jetzt standardmäßig eine Anmeldung, auch auf localhost. Wenn Sie bisher ohne Konto gearbeitet haben, schließen Sie Jobs in der Warteschlange ab und speichern Sie die Workbench-Projekte, Wildcards, privaten Prompt-Vorlagen und privaten Schriftarten, die Sie mit Ihrem neuen Konto verwenden möchten, **bevor Sie den Modus wechseln**. Legen Sie den ersten Administrator an, solange nur Sie den Server erreichen können: Bis er existiert, sieht jeder, der den Server erreicht, **Set up Invoke** und kann das Konto für sich beanspruchen. Mit `host: 0.0.0.0` in `invokeai.yaml` gilt das für alle in Ihrem Netzwerk, setzen Sie den Wert daher zuerst auf `127.0.0.1`. Die [Upgrade-Anleitung für Einzelbenutzer](/configuration/multi-user-mode/admin-guide/#upgrading-from-single-user-mode) behandelt Export, private Einrichtung und Import. Wenn Sie das Upgrade bereits durchgeführt haben, folgen Sie [diesen Schritten](/configuration/multi-user-mode/admin-guide/#if-you-have-already-upgraded), um Ihre bisherige Arbeit zu übernehmen.
+
+## Netzwerkzugriff mit Docker Compose
+
+Nachdem Sie die Compose-Dateien aktualisiert haben, können andere Geräte keine Verbindung mehr zu Invoke herstellen. Wie Sie Invoke wieder freigeben, lesen Sie unter [Den Container ausführen](/configuration/docker/#run-the-container).
+
+## Das Upgrade lässt sich nicht rückgängig machen
+
+Wenn v7 zum ersten Mal auf einer bestehenden Installation startet, aktualisiert es die Datenbank unter `<root>/databases/invokeai.db` direkt. Danach können ältere Versionen sie nicht mehr verwenden:
+
+- v6.14 und neuer sowie frühere v7-Builds brechen beim Start mit einem Fehler ab, der mit `Database contains unknown applied migration IDs` beginnt.
+- v6.13 und älter erkennen das Update nicht. Sie starten, protokollieren `Database update needed`, schreiben eine Sicherung und protokollieren `Database updated successfully`, obwohl sie nichts geändert haben. Anschließend laufen sie mit einer Datenbank, für die sie nicht geschrieben wurden; dort können sie sich fehlerhaft verhalten oder die Datenbank beschädigen. Das tun sie bei jedem Start, und jede dieser Sicherungen enthält die v7-Datenbank, keine v6-Datenbank.
+
+Stellen Sie eine Sicherung wieder her, bevor Sie eine ältere Version auf dieser Installation ausführen.
+
+Das Update ändert nur die Datenbank. Ihre Bilder in `outputs/` und Ihre Modelle bleiben unverändert.
+
+## Sicherungen
+
+Vor jedem Update der Datenbank kopiert Invoke sie in eine Sicherung im selben Ordner, `<root>/databases/`:
+
+```text
+invokeai_backup_<YYYYMMDD>-<HHMMSS>.db
+```
+
+Werden zwei Sicherungen in derselben Sekunde angelegt, erhält die spätere eine Nummer, z. B. `invokeai_backup_20261019-093000-1.db`. Vor dem Update zeigt das Startprotokoll eine Warnung an, die die Sicherung nennt:
+
+```text
+Updating the database at <root>/databases/invokeai.db. Older versions of InvokeAI cannot use it after this update. Its current state is backed up to <root>/databases/invokeai_backup_20261019-093000.db; ...
+```
+
+Invoke löscht niemals Sicherungen. Löschen Sie alte Sicherungen selbst, sobald Sie sie nicht mehr benötigen.
+
+### Welche Sicherung Sie wiederherstellen
+
+Um zu v6 zurückzukehren, stellen Sie die Sicherung wieder her, die beim **ersten Start von v7** geschrieben wurde. Sie enthält Ihre Datenbank in dem Zustand, in dem v6 sie hinterlassen hat. Ihr Name enthält Datum und Uhrzeit dieses ersten Starts in der Ortszeit Ihres Computers, und die Namen sind zeitlich sortiert: Es ist die erste Sicherung zum Zeitpunkt dieses Starts oder danach.
+
+- **Keine ältere Sicherung.** v6 schreibt Sicherungen mit demselben Namensschema, wenn es die Datenbank selbst aktualisiert. Ältere Dateien sind daher frühere v6-Zustände, ohne Ihre seitherige Arbeit.
+- **Keine neuere Sicherung.** Jede davon enthält eine Datenbank, die v6 nicht verwenden kann: v7 schreibt bei jedem Update der Datenbank eine, und v6.13 und älter schreiben bei jedem Start auf ihr eine, wie oben beschrieben. Wenn Sie bereits eine ältere Version auf der v7-Datenbank gestartet haben, ist die neueste Sicherung eine davon.
+
+Das Protokoll dieses ersten v7-Starts nennt die Datei in der Zeile `Backing up database to <root>/databases/invokeai_backup_<YYYYMMDD>-<HHMMSS>.db`. v7.0.0-alpha.1 bis alpha.3 protokollieren nur diese Zeile; spätere Versionen nennen sie zusätzlich in der oben gezeigten Warnung. Ohne dieses Protokoll richten Sie sich nach dem Zeitpunkt des ersten Starts.
+
+Nichts, was Sie in v7 nach diesem Start getan haben, ist in der Sicherung enthalten. Bilder, die Sie in v7 generiert haben, bleiben in `outputs/`, aber die Galerie von v6 zeigt sie nicht an. Modelle, die Sie in v7 installiert haben, bleiben im Modellordner, aber die Modellliste von v6 enthält sie nicht.
+
+:::caution[In v7 installierte Modelle]
+v6 führt die Modelle, die Sie in v7 installiert haben, als verwaist auf, und seine Funktion **Sync Models** im Model Manager bietet an, sie zu löschen. Behalten Sie sie, wenn Sie eventuell zu v7 zurückkehren: Die v7-Datenbank, die Sie beiseitegelegt haben, `invokeai.db.v7`, verwendet sie weiterhin.
+:::
+
+v7 fügt einer `invokeai.yaml` ohne `multiuser`-Zeile `multiuser: true` hinzu, und v6.13 und neuer lesen diese Zeile. Wenn Sie also bisher ohne Konto gearbeitet haben, fordern auch diese Versionen Sie nun auf, sich anzumelden oder einen Administrator anzulegen. Um dort ohne Konten zu arbeiten, setzen Sie `multiuser: false` und halten Sie den Server [nur lokal erreichbar](/configuration/multi-user-mode/admin-guide/#single-user-mode). v6.12 und älter verweigern mit dieser Datei den Start: Kopieren Sie `invokeai.yaml.bak`, die v7 beim ersten Start daneben gespeichert hat, nach `invokeai.yaml`.
+
+### MySQL und MariaDB
+
+Invoke legt keine Sicherung einer Server-Datenbank an. Sichern Sie sie vor dem Upgrade selbst, wie unter [MySQL und MariaDB](/configuration/external-database/) beschrieben. Um zurückzukehren, stellen Sie diese Sicherung wieder her und führen Sie dieselben Prüfungen für den privaten Start und die Anmeldung durch, die unten beschrieben sind.
+
+## Eine Sicherung wiederherstellen
+
+<Steps>
+
+1. Beenden Sie Invoke.
+
+2. Öffnen Sie den Ordner `databases` in Ihrem Root-Verzeichnis.
+
+3. Legen Sie die aktuelle Datenbank beiseite: Benennen Sie `invokeai.db` in `invokeai.db.v7` um.
+
+4. **Erforderlich:** Wenn `invokeai.db-wal` oder `invokeai.db-shm` vorhanden sind, benennen Sie sie in `invokeai.db.v7-wal` und `invokeai.db.v7-shm` um. Blieben sie an Ort und Stelle, würde das Write-Ahead-Log der v7-Datenbank auf die wiederhergestellte Datei angewendet und könnte sie beschädigen. So umbenannt bleiben die drei Dateien eine vollständige Kopie Ihrer v7-Datenbank.
+
+5. Kopieren Sie die gewählte Sicherung nach `invokeai.db`. Kopieren Sie sie, statt sie umzubenennen, damit die Sicherung unverändert bleibt.
+
+6. [Starten Sie die ältere Version privat und überprüfen Sie die wiederhergestellte Datenbank](#first-start-after-switching-databases).
+
+</Steps>
+
+Die Schritte 3 bis 5 als Befehle, mit Ihrem Root-Verzeichnis und dem Namen der Sicherung eingesetzt:
+
+<Tabs syncKey="operatingSystem">
+  <TabItem label="Windows" icon="seti:windows">
+    ```ps
+    cd <root>\databases
+    Rename-Item invokeai.db invokeai.db.v7
+    if (Test-Path invokeai.db-wal) { Rename-Item invokeai.db-wal invokeai.db.v7-wal }
+    if (Test-Path invokeai.db-shm) { Rename-Item invokeai.db-shm invokeai.db.v7-shm }
+    Copy-Item invokeai_backup_<YYYYMMDD>-<HHMMSS>.db invokeai.db
+    ```
+  </TabItem>
+  <TabItem label="Linux/MacOS" icon="linux">
+    ```bash
+    cd <root>/databases
+    mv invokeai.db invokeai.db.v7
+    if [ -e invokeai.db-wal ]; then mv invokeai.db-wal invokeai.db.v7-wal; fi
+    if [ -e invokeai.db-shm ]; then mv invokeai.db-shm invokeai.db.v7-shm; fi
+    cp invokeai_backup_<YYYYMMDD>-<HHMMSS>.db invokeai.db
+    ```
+  </TabItem>
+</Tabs>
+
+Wenn Sie v7 mit der wiederhergestellten Datenbank starten, wird sie erneut aktualisiert, wie bei Ihrem ersten v7-Start: v7 schreibt eine weitere Sicherung und protokolliert die Warnung. Die aktualisierte Datenbank enthält nichts von Ihrer früheren Arbeit in v7; diese steckt in `invokeai.db.v7`. Um damit weiterzuarbeiten, wechseln Sie stattdessen zu dieser Datenbank zurück.
+
+## Zur v7-Datenbank zurückwechseln
+
+Um nach dem Wiederherstellen einer Sicherung zu v7 zurückzukehren, setzen Sie die beiseitegelegte v7-Datenbank wieder ein. Was Sie seit der Wiederherstellung in v6 getan haben, ist darin nicht enthalten. Modelle, die Sie seitdem in v6 installiert haben, fehlen in der Modellliste von v7, und v7 führt sie als verwaist auf.
+
+<Steps>
+
+1. Beenden Sie Invoke.
+
+2. Öffnen Sie den Ordner `databases` in Ihrem Root-Verzeichnis.
+
+3. Legen Sie die wiederhergestellte Datenbank beiseite: Benennen Sie `invokeai.db` in `invokeai.db.v6` um und, falls vorhanden, `invokeai.db-wal` und `invokeai.db-shm` in `invokeai.db.v6-wal` und `invokeai.db.v6-shm`.
+
+4. Benennen Sie `invokeai.db.v7` in `invokeai.db` um.
+
+5. **Erforderlich:** Wenn `invokeai.db.v7-wal` oder `invokeai.db.v7-shm` vorhanden sind, benennen Sie sie in `invokeai.db-wal` und `invokeai.db-shm` um. Das Write-Ahead-Log kann Änderungen enthalten, die noch nicht in die Datenbankdatei geschrieben wurden, und SQLite findet es nur unter dem Namen der Datenbank.
+
+6. [Starten Sie v7 privat und überprüfen Sie die wiederhergestellte Datenbank](#first-start-after-switching-databases). Ein Administrator, den Sie mit der v6-Datenbank angelegt haben, existiert nur in dieser Datenbank. Die v7-Datenbank benötigt möglicherweise noch ihren ersten Administrator.
+
+</Steps>
+
+Die Schritte 3 bis 5 als Befehle:
+
+<Tabs syncKey="operatingSystem">
+  <TabItem label="Windows" icon="seti:windows">
+    ```ps
+    cd <root>\databases
+    Rename-Item invokeai.db invokeai.db.v6
+    if (Test-Path invokeai.db-wal) { Rename-Item invokeai.db-wal invokeai.db.v6-wal }
+    if (Test-Path invokeai.db-shm) { Rename-Item invokeai.db-shm invokeai.db.v6-shm }
+    Rename-Item invokeai.db.v7 invokeai.db
+    if (Test-Path invokeai.db.v7-wal) { Rename-Item invokeai.db.v7-wal invokeai.db-wal }
+    if (Test-Path invokeai.db.v7-shm) { Rename-Item invokeai.db.v7-shm invokeai.db-shm }
+    ```
+  </TabItem>
+  <TabItem label="Linux/MacOS" icon="linux">
+    ```bash
+    cd <root>/databases
+    mv invokeai.db invokeai.db.v6
+    if [ -e invokeai.db-wal ]; then mv invokeai.db-wal invokeai.db.v6-wal; fi
+    if [ -e invokeai.db-shm ]; then mv invokeai.db-shm invokeai.db.v6-shm; fi
+    mv invokeai.db.v7 invokeai.db
+    if [ -e invokeai.db.v7-wal ]; then mv invokeai.db.v7-wal invokeai.db-wal; fi
+    if [ -e invokeai.db.v7-shm ]; then mv invokeai.db.v7-shm invokeai.db-shm; fi
+    ```
+  </TabItem>
+</Tabs>
+
+### Erster Start nach dem Wechsel der Datenbank
+
+Diese Schritte gelten in beide Richtungen. Jede Datenbank hat ihre eigenen Konten und ihren eigenen Einrichtungsstatus.
+
+1. Trennen Sie vor dem Start von InvokeAI externe Reverse-Proxy-Routen, Tunnel und Portweiterleitungen. Konfigurieren Sie den Server oder Docker-Host so, dass er [nur auf Loopback lauscht](/configuration/multi-user-mode/admin-guide/#verify-local-only-access). Prüfen Sie bei Versionen, die Konten unterstützen, ob `invokeai.yaml` die Zeile `multiuser: true` enthält, und entfernen Sie jede Überschreibung durch die Umgebungsvariable `INVOKEAI_MULTIUSER=false`, oder setzen Sie `INVOKEAI_MULTIUSER=true` in der Serverumgebung. Ohne diese Zeile starten v6.12 bis v7.0.0-beta.2 ohne Anmeldung. Die aktuelle Version fügt die Zeile beim Start am Ende der Datei hinzu. Wenn sie das nicht kann, etwa weil die Datei schreibgeschützt ist, protokolliert sie stattdessen eine Warnung; prüfen Sie daher, ob die Zeile vorhanden ist.
+2. Starten Sie die gewünschte Version und überprüfen Sie, dass der Zugriff nur lokal möglich ist. Prüfen Sie, ob der Datenbankpfad im Startprotokoll mit der wiederhergestellten Datei übereinstimmt, bzw. bei MySQL oder MariaDB mit der konfigurierten Server-Datenbank. Prüfen Sie bei Docker außerdem, ob der Daten-Mount auf die wiederhergestellten Daten zeigt.
+3. Öffnen Sie InvokeAI bei Versionen mit Konten in einer neuen Browsersitzung und vergewissern Sie sich, dass eine Anmeldung verlangt wird. Melden Sie sich mit einem Administrator aus der aktiven Datenbank an, oder schließen Sie die Einrichtung des ersten Administrators privat ab, wenn diese Datenbank älter ist als die Einrichtungsfunktion. Erscheint die Einrichtung, obwohl Sie ein bestehendes Konto erwartet haben, prüfen Sie Datenbank und Docker-Mount erneut. Stellen Sie den Netzwerkzugriff erst wieder her, nachdem Sie die Anmeldung als Administrator und die erwarteten Daten überprüft haben. Halten Sie bei älteren Versionen ohne Konten den Server privat oder verlangen Sie eine Authentifizierung an einem Reverse Proxy und erlauben Sie Fernzugriff nur über diesen Proxy.
+
+## v7 parallel zu v6 betreiben
+
+Geben Sie v7 vor dem ersten Start ein eigenes Root-Verzeichnis **und eine eigene Datenbank**. Um SQLite im neuen Root-Verzeichnis zu verwenden, entfernen Sie ein geerbtes `INVOKEAI_DB_URL`, entfernen Sie `db_url` aus der v7-Konfiguration und prüfen Sie, ob `db_dir` innerhalb des neuen Root-Verzeichnisses aufgelöst wird. Lassen Sie v7 bei MySQL oder MariaDB auf eine separate, leere Datenbank zeigen. Prüfen Sie, ob alle absoluten Speicherpfade oder Umgebungsüberschreibungen für v7 auf eigene Dateien zeigen, einschließlich Ausgaben und Modellen.
+
+- **Launcher:** Installieren Sie v7 in einen neuen, leeren Ordner. Wählen Sie nicht Ihre bestehende Installation aus: Damit wird diese direkt aktualisiert. Der Ordner, in den Sie installieren, ist das Root-Verzeichnis von v7.
+- **Manuelle Installation:** Installieren Sie v7 in ein neues Verzeichnis, wie unter [Manuelle Installation](/start-here/manual/) beschrieben, und starten Sie es mit `--root`, gesetzt auf dieses Verzeichnis, oder setzen Sie die Umgebungsvariable `INVOKEAI_ROOT`. `--root` hat Vorrang vor `INVOKEAI_ROOT`, und dieses hat Vorrang vor dem Verzeichnis der aktiven virtuellen Umgebung; siehe [InvokeAI-Root-Verzeichnis](/configuration/invokeai-yaml/#invokeai-root-directory).
+
+:::caution[Halten Sie die Modellordner getrennt]
+Lassen Sie `models_dir` der beiden Installationen nicht auf denselben Ordner zeigen. Jede Installation kennt nur die Modelle, die sie selbst installiert hat. Daher führt **Clean up orphaned models** im Model Manager der einen Installation die Modelle der anderen Installation als verwaist auf und bietet an, sie zu löschen.
+:::
+
+[Starten Sie v7 privat und richten Sie seinen ersten Administrator ein](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode). Prüfen Sie im Startprotokoll Root-Verzeichnis und Datenbank von v7 und vergewissern Sie sich dann, dass die Anmeldung als Administrator funktioniert und die Galerie neu und leer ist, bevor Sie den Netzwerkzugriff aktivieren.
