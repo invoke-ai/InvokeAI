@@ -1,4 +1,4 @@
-import { Alert, chakra, Icon, Input, Link, Stack } from '@chakra-ui/react';
+import { Alert, chakra, Flex, Icon, Input, Link, Stack, Text } from '@chakra-ui/react';
 import { createSetupSchema, PASSWORD_RULES_HINT, type SetupFormValues } from '@features/identity/core/schemas';
 import {
   completeAdminSetup,
@@ -11,8 +11,8 @@ import { DOCS_URL } from '@platform/runtime/appMetadata';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, Field } from '@platform/ui';
 import { Navigate, useNavigate } from '@tanstack/react-router';
-import { ExternalLinkIcon } from 'lucide-react';
-import { useCallback, useId, useMemo, type ChangeEvent, type FormEvent } from 'react';
+import { ExternalLinkIcon, LockKeyholeIcon } from 'lucide-react';
+import { useCallback, useId, useMemo, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AuthFormAlert, AuthScreen } from './AuthScreen';
@@ -20,6 +20,7 @@ import { PasswordInput, PasswordStrengthMeter } from './PasswordInput';
 
 const INITIAL_VALUES: SetupFormValues = { confirmPassword: '', displayName: '', email: '', password: '' };
 const EARLIER_WORK_GUIDE_URL = `${DOCS_URL}configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode`;
+const SIGN_IN_FAQ_URL = `${DOCS_URL}configuration/multi-user-mode/sign-in-faq/`;
 
 export const SetupScreen = () => {
   const { t } = useTranslation();
@@ -86,7 +87,8 @@ export const SetupScreen = () => {
     <AuthScreen footer={t('auth.setupFooter')} subtitle={t('auth.setupSubtitle')} title={t('auth.setupTitle')}>
       <chakra.form display="flex" flexDirection="column" gap="4" onSubmit={handleSubmit}>
         {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
-        <Field error={form.errors.email} label={t('users.email')}>
+        <LocalAccountNote />
+        <Field error={form.errors.email} helpText={t('auth.setupEmailHelp')} label={t('users.email')}>
           <Input
             aria-invalid={form.errors.email ? true : undefined}
             autoComplete="email"
@@ -160,21 +162,38 @@ const EarlierWorkNotice = ({ descriptionId }: { descriptionId: string }) => {
         <Alert.Description fontSize="md" id={descriptionId}>
           {t('auth.setupEarlierWorkDescription')}
         </Alert.Description>
-        {/* Inline, so a wrapped label keeps the icon after its last word. */}
-        <Link
-          alignSelf="flex-start"
-          display="inline"
-          fontSize="md"
-          fontWeight="600"
-          href={EARLIER_WORK_GUIDE_URL}
-          rel="noreferrer"
-          target="_blank"
-          variant="underline"
-        >
-          {t('auth.setupEarlierWorkGuide')}
-          <Icon as={ExternalLinkIcon} boxSize="3" ms="1" verticalAlign="-1px" />
-        </Link>
+        <GuideLink href={EARLIER_WORK_GUIDE_URL}>{t('auth.setupEarlierWorkGuide')}</GuideLink>
       </Alert.Content>
     </Alert.Root>
   );
 };
+
+const LocalAccountNote = () => {
+  const { t } = useTranslation();
+
+  return (
+    <Flex align="flex-start" color="fg.muted" gap="2">
+      <Icon as={LockKeyholeIcon} aria-hidden boxSize="4" flexShrink={0} mt="0.5" />
+      <Text fontSize="md">
+        {t('auth.setupLocalAccount')} <GuideLink href={SIGN_IN_FAQ_URL}>{t('auth.setupLocalAccountGuide')}</GuideLink>
+      </Text>
+    </Flex>
+  );
+};
+
+// Inline, so a wrapped label keeps the icon after its last word.
+const GuideLink = ({ children, href }: { children: ReactNode; href: string }) => (
+  <Link
+    alignSelf="flex-start"
+    display="inline"
+    fontSize="md"
+    fontWeight="600"
+    href={href}
+    rel="noreferrer"
+    target="_blank"
+    variant="underline"
+  >
+    {children}
+    <Icon as={ExternalLinkIcon} boxSize="3" ms="1" verticalAlign="-1px" />
+  </Link>
+);
