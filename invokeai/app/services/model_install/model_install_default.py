@@ -200,9 +200,8 @@ _IN_PROGRESS_SUFFIX = in_progress_path(Path("x")).suffix
 # into (`dl-<uuid>`, each guarded by a `dl-<uuid>.lock` file held while its writer lives), and the lock files of the
 # cache directories (one per cache directory, named like it).
 _CACHE_STAGING_DIR = ".staging"
-# Only entries of `.staging` named like this are the installer's: a cache directory may be shared or custom, so
-# anything else in there is somebody else's and never touched.
-_CACHE_STAGING_NAME = re.compile(r"dl-[0-9a-f]{32}")
+# Only entries of `.staging` named like this (a staging directory or its lock file) are the installer's: a cache
+# directory may be shared or custom, so anything else in there is somebody else's and never touched.
 _CACHE_STAGING_OR_LOCK_NAME = re.compile(r"(dl-[0-9a-f]{32})(\.lock)?")
 _CACHE_LOCK_DIR = ".locks"
 # Orphans (left by a crashed process) older than this are removed; active writers keep touching their files.
@@ -228,51 +227,126 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
-def _is_reserved_cache_name(name: str) -> bool:
-    """Whether a file name can never be a cache entry: an unfinished download or a file manager's file. Lookup skips
-    these and publishing refuses them, so what is published is always found again."""
-    return name.endswith(_IN_PROGRESS_SUFFIX) or name.lower() in _CACHE_NOISE_FILES
+def _is_real_directory(entry: "os.DirEntry[str]") -> bool:
+    """A directory that is one itself, not a symlink or junction leading to one. `os.scandir` reports a junction as a
+    directory, and `Path.rglob` walks into it, so every walk of the cache decides with this."""
+    return entry.is_dir(follow_symlinks=False) and not entry.is_junction()
 
 
 class _EntryState(Enum):
-    COMPLETE = "complete"
-    PARTIAL = "partial"  # positively an unfinished download: it, or something inside it, ends in `.downloading`
+    COMPLETE = "complete"  # a finished download: the only state that is, or may be published as, an entry
+    IGNORED = "ignored"  # a file a file manager adds to a directory: never an entry, left where it is
+    LEGACY_PARTIAL = "legacy-partial"  # named like an unfinished download (`.downloading`): an older version's leftover
+    PARTIAL = "partial"  # a directory with an unfinished download inside: an older version would take it as the entry
     UNKNOWN = "unknown"  # a part of it could not be read, so what it is cannot be told
 
 
-def _classify_cache_entry(entry: Path) -> _EntryState:
-    """Whether a cache entry is a finished download. The one rule behind lookup, publishing and setting aside.
+class _Classification(NamedTuple):
+    state: _EntryState
+    # The unfinished file (PARTIAL, LEGACY_PARTIAL) or the path that could not be read (UNKNOWN), and the first error
+    # reading it. `transient` marks an error a concurrent set-aside explains (the path vanished) rather than a fault.
+    where: Optional[Path] = None
+    error: Optional[OSError] = None
+    transient: bool = False
+
+
+def _classify_cache_entry(entry: Path) -> _Classification:
+    """What a name in a cache directory is. The one rule behind lookup, publishing and setting aside.
 
     A link (symlink or junction) is a leaf and never followed. A directory is scanned with `os.scandir`, which reports
     an unreadable directory (`Path.rglob` skips it silently, so an unfinished repo with an unreadable part would look
     finished); a part that cannot be read makes the entry UNKNOWN, unless an unfinished file is found anyway.
     """
+    if entry.name.lower() in _CACHE_NOISE_FILES:
+        return _Classification(_EntryState.IGNORED)
     if entry.name.endswith(_IN_PROGRESS_SUFFIX):
-        return _EntryState.PARTIAL
+        return _Classification(_EntryState.LEGACY_PARTIAL, entry)
     try:
         if _is_link(entry) or not entry.is_dir():
-            return _EntryState.COMPLETE if entry.exists() else _EntryState.UNKNOWN
-    except OSError:
-        return _EntryState.UNKNOWN
-    unreadable = False
+            if entry.exists():
+                return _Classification(_EntryState.COMPLETE)
+            dangling = _is_link(entry)
+            error = FileNotFoundError(errno.ENOENT, "dangling link" if dangling else "no longer there", str(entry))
+            return _Classification(_EntryState.UNKNOWN, entry, error, transient=not dangling)
+    except OSError as error:
+        return _Classification(_EntryState.UNKNOWN, entry, error, transient=isinstance(error, FileNotFoundError))
+    first_failure: Optional[tuple[Path, OSError]] = None
     pending = [entry]
     while pending:
+        directory = pending.pop()
         try:
-            with os.scandir(pending.pop()) as children:
+            with os.scandir(directory) as children:
                 for child in children:
                     if child.name.endswith(_IN_PROGRESS_SUFFIX):
-                        return _EntryState.PARTIAL
-                    if child.is_dir(follow_symlinks=False) and not child.is_junction():
+                        return _Classification(_EntryState.PARTIAL, Path(child.path))
+                    if _is_real_directory(child):
                         pending.append(Path(child.path))
-        except OSError:
-            unreadable = True
-    return _EntryState.UNKNOWN if unreadable else _EntryState.COMPLETE
+        except OSError as error:
+            first_failure = first_failure or (directory, error)
+    if first_failure is None:
+        return _Classification(_EntryState.COMPLETE)
+    where, error = first_failure
+    return _Classification(_EntryState.UNKNOWN, where, error, transient=isinstance(error, FileNotFoundError))
+
+
+def _unreadable_entry_error(entry: Path, found: _Classification) -> OSError:
+    """The error for an entry whose state cannot be told, to be raised `from found.error`. It keeps the errno of the
+    first failure and names the entry, the path that failed and what to fix: nothing is downloaded or published
+    beside an entry that may be complete, and a retry fails the same way until it is fixed."""
+    assert found.error is not None and found.where is not None
+    if found.where == entry and _is_link(entry):
+        reason = f"{found.where} is a dangling link (its target is gone)"
+        fix = "Remove the dangling link or restore its target"
+    else:
+        reason = f"{found.where} cannot be read ({found.error.strerror or found.error})"
+        fix = "Fix the permissions of that path (or remove it if it is not needed)"
+    return OSError(
+        found.error.errno or errno.EIO,
+        f"Cannot tell whether the cached download {entry} is complete: {reason}. {fix}, then try again.",
+        str(entry),
+    )
+
+
+def _refusal_to_cache(downloaded: Path, found: _Classification) -> ValueError:
+    """Why a finished download cannot be published."""
+    if found.state is _EntryState.IGNORED:
+        reason = "it is a file a file manager adds to folders, which the cache never returns"
+    elif found.state is _EntryState.LEGACY_PARTIAL:
+        reason = (
+            f"its name ends in {_IN_PROGRESS_SUFFIX!r}, which marks an unfinished download that the cache never returns"
+        )
+    elif found.state is _EntryState.PARTIAL:
+        reason = f"it contains the unfinished download {found.where}"
+    else:
+        reason = f"{found.where} cannot be read ({found.error})"
+    return ValueError(f"A download named {downloaded.name!r} cannot be cached: {reason}.")
 
 
 def _newest_mtime(path: Path) -> float:
-    """The latest modification time of a file, or of anything inside a directory."""
+    """The latest modification time of a file, or of anything inside a directory. A symlink or junction inside is
+    skipped: what it leads to is somebody else's, and may be large or fresh."""
     try:
-        return max((p.stat().st_mtime for p in [path, *path.rglob("*")] if p.exists()), default=0.0)
+        newest = os.lstat(path).st_mtime
+        if _is_link(path) or not path.is_dir():
+            return newest
+        pending = [path]
+        while pending:
+            try:
+                with os.scandir(pending.pop()) as children:
+                    for child in children:
+                        if child.is_symlink() or child.is_junction():
+                            continue
+                        try:
+                            newest = max(newest, child.stat(follow_symlinks=False).st_mtime)
+                        except FileNotFoundError:
+                            continue
+                        if _is_real_directory(child):
+                            pending.append(Path(child.path))
+            except FileNotFoundError:
+                continue
+        return newest
+    except FileNotFoundError:
+        return 0.0
     except OSError:
         return time.time()
 
@@ -1645,7 +1719,6 @@ class ModelInstallService(ModelInstallServiceBase):
     ) -> Path:
         """Download the model file located at source to the models cache and return its Path."""
         model_path = self._download_cache_path(str(source), self._app_config)
-        self._reject_linked_cache_directories(model_path)
 
         # The cache directory holds one and only one downloaded file or directory, named by the download (the
         # content-disposition header, or the repo folder), so its name is not known in advance.
@@ -1658,19 +1731,23 @@ class ModelInstallService(ModelInstallServiceBase):
         # is never replaced or moved away, so looking for one needs no lock and no write access.
         #
         # What decides the directory's contents runs under a lock file across processes (in `.locks` beside the cache
-        # directories, so it is never an entry): the check on a miss, and publishing, which re-checks. The first
-        # publisher wins; a later download is discarded. The downloads run outside that lock.
+        # directories, so it is never an entry): publishing, which checks the directory again. The first publisher
+        # wins; a later download is discarded. The downloads run outside that lock.
         #
         # A writer's staging directory sits in the shared `.staging` directory beside the cache directories (same
         # filesystem, so the publishing rename is atomic) and is guarded by its own lock file for as long as the
         # writer lives. A cache hit never reaps, so it stays lock-free and write-free. A miss reaps orphans, which
         # bounds how long a crashed writer's leftovers occupy disk: unguarded staging directories nothing has
-        # written to for a day (any source) and legacy `.downloading` files of older versions in this source's
-        # directory (never younger ones). Publishing sets every unfinished entry of an older version aside whatever
-        # its age, and refuses to publish beside an entry it cannot read (see `_publish_cache_entry`).
+        # written to for a day (any source). Publishing sets the unfinished entries of an older version aside
+        # whatever their age (see `_publish_cache_entry`).
         #
-        # A source directory, `.staging` or `.locks` that is a symlink or junction is refused up front: nothing in the
-        # cache is renamed or removed through a link.
+        # An entry that cannot be read (a permission, a dangling link) fails the call before anything is downloaded,
+        # and publishing refuses to publish beside one: it may be a complete entry, and the directory must never
+        # hold two. The lock-free lookup treats it as a miss, as a publisher may be setting the entry aside just then.
+        #
+        # A source directory, `.staging` or `.locks` that is a symlink or junction is refused before anything in the
+        # cache is renamed or removed through it, and again under the lock before publishing. Hits write nothing, so a
+        # linked source directory holding a finished entry is served.
         #
         # The per-process lock only avoids downloading the same source twice in one process (parallel multi-GPU
         # sessions requesting the same model, e.g. the LaMa infill model). It is keyed by the cache directory, so
@@ -1681,21 +1758,12 @@ class ModelInstallService(ModelInstallServiceBase):
             return cached
 
         with self._download_cache_lock(str(model_path)):
-            cached = self._completed_cache_entry(model_path)
+            cached = self._completed_cache_entry(model_path, fail_on_unreadable=True)
             if cached is not None:
                 return cached
 
+            self._reject_linked_cache_directories(model_path)
             file_lock = self._cache_file_lock(model_path)
-            trash: list[Path] = []
-            try:
-                with self._holding_cache_file_lock(file_lock, model_path):
-                    trash = self._set_aside_legacy_partials(model_path, _CACHE_ORPHAN_MAX_AGE_SECONDS)
-                    cached = self._completed_cache_entry(model_path)
-            finally:
-                for item in trash:
-                    self._discard(item)
-            if cached is not None:
-                return cached
             self._reap_staging_orphans(model_path.parent / _CACHE_STAGING_DIR)
 
             staging = model_path.parent / _CACHE_STAGING_DIR / _new_staging_name()
@@ -1748,9 +1816,9 @@ class ModelInstallService(ModelInstallServiceBase):
 
     @staticmethod
     def _cache_file_lock(model_path: Path) -> FileLock:
-        """The cross-process lock of one cache directory. Its file sits in a dot directory beside the cache directories,
-        which no source name can collide with (`_download_cache_path` rejects those), and bears the directory's name unchanged: a suffix could push
-        a name that fits the filesystem's limit over it."""
+        """The cross-process lock of one cache directory. Its file sits in a dot directory beside the cache
+        directories, which no source name can collide with (`_download_cache_path` rejects those), and bears the
+        directory's name unchanged: a suffix could push a name that fits the filesystem's limit over it."""
         lock_dir = model_path.parent / _CACHE_LOCK_DIR
         lock_dir.mkdir(parents=True, exist_ok=True)
         return FileLock(lock_dir / model_path.name, mode=_CACHE_LOCK_MODE)
@@ -1781,23 +1849,37 @@ class ModelInstallService(ModelInstallServiceBase):
         is removed with it, and one that cannot be read stops the publication with its error, as it may be a complete
         entry and the directory must never hold two. What is published is itself complete by the same rule, so a
         later lookup finds it.
+
+        An unfinished directory has to be set aside (an older version would take it for the entry, and it may carry the
+        target's name); a leftover `.downloading` file only clutters, and lookup skips it, so one that cannot be moved
+        (an older version still holds it open) is logged and left.
         """
-        if _is_reserved_cache_name(downloaded.name) or _classify_cache_entry(downloaded) is not _EntryState.COMPLETE:
-            raise ValueError(f"A download named {downloaded.name!r} cannot be cached.")
-        partials: list[Path] = []
+        found = _classify_cache_entry(downloaded)
+        if found.state is not _EntryState.COMPLETE:
+            raise _refusal_to_cache(downloaded, found) from found.error
+        # The link check made before the download is stale by now: nothing may be renamed or removed through a link.
+        self._reject_linked_cache_directories(model_path)
+        must_move: list[Path] = []
+        clutter: list[Path] = []
         if model_path.exists():
             for entry in model_path.iterdir():
-                if entry.name.lower() in _CACHE_NOISE_FILES:
-                    continue
-                state = _classify_cache_entry(entry)
-                if state is _EntryState.COMPLETE:
+                found = _classify_cache_entry(entry)
+                if found.state is _EntryState.COMPLETE:
                     return entry
-                if state is _EntryState.UNKNOWN:
-                    raise OSError(errno.EIO, "Cannot tell whether a cache entry is complete", str(entry))
-                partials.append(entry)
+                if found.state is _EntryState.UNKNOWN:
+                    raise _unreadable_entry_error(entry, found) from found.error
+                if found.state is _EntryState.PARTIAL:
+                    must_move.append(entry)
+                elif found.state is _EntryState.LEGACY_PARTIAL:
+                    clutter.append(entry)
         model_path.mkdir(parents=True, exist_ok=True)
-        for entry in partials:
+        for entry in must_move:
             self._rename_with_retries(entry, staging / f"stale-{uuid.uuid4().hex}")
+        for entry in clutter:
+            try:
+                self._rename_with_retries(entry, staging / f"stale-{uuid.uuid4().hex}", attempts=1)
+            except OSError as error:
+                self._logger.warning(f"Could not set aside the unfinished download {entry}: {error}")
         target = model_path / downloaded.name
         self._rename_with_retries(downloaded, target)
         return target
@@ -1818,35 +1900,13 @@ class ModelInstallService(ModelInstallServiceBase):
                 delay *= 2
 
     @staticmethod
-    def _set_aside_legacy_partials(model_path: Path, min_age_seconds: float) -> list[Path]:
-        """Rename `.downloading` files an older version left in a cache directory, once nothing has written to them for
-        `min_age_seconds`, to fresh names in `.staging`; the caller deletes them once it no longer holds the lock."""
-        cutoff = time.time() - min_age_seconds
-        set_aside: list[Path] = []
-        try:
-            entries = list(model_path.iterdir())
-        except OSError:
-            return set_aside
-        for entry in entries:
-            try:
-                if entry.name.endswith(_IN_PROGRESS_SUFFIX) and _newest_mtime(entry) < cutoff:
-                    trash = model_path.parent / _CACHE_STAGING_DIR / _new_staging_name()
-                    trash.parent.mkdir(parents=True, exist_ok=True)
-                    os.rename(entry, trash)
-                    set_aside.append(trash)
-            except OSError:
-                continue
-        return set_aside
-
-    @staticmethod
     def _reap_staging_orphans(staging_root: Path) -> None:
         """Remove the installer's staging entries (directories, or files of set-aside partials) nothing has written to
         for a day, unless their writer still holds their lock, and lock files whose entry is gone. Anything not named
-        like one (see `_CACHE_STAGING_NAME`), a symlink or junction, or a linked `.staging` is left alone."""
+        like one (see `_CACHE_STAGING_OR_LOCK_NAME`) or a symlink or junction is left alone. The caller has refused a
+        linked `.staging`."""
         cutoff = time.time() - _CACHE_ORPHAN_MAX_AGE_SECONDS
         try:
-            if _is_link(staging_root):
-                return
             stems = {m.group(1) for e in staging_root.iterdir() if (m := _CACHE_STAGING_OR_LOCK_NAME.fullmatch(e.name))}
         except OSError:
             return
@@ -1881,22 +1941,30 @@ class ModelInstallService(ModelInstallServiceBase):
             pass
 
     @staticmethod
-    def _completed_cache_entry(model_path: Path) -> Optional[Path]:
+    def _completed_cache_entry(model_path: Path, fail_on_unreadable: bool = False) -> Optional[Path]:
         """The finished download in a cache directory, or None.
 
         Older versions downloaded into the cache directory itself and left `.downloading` files, or directories
-        holding one, when stopped; none of these is a usable model. An entry that cannot be read, or that vanished
-        (a publisher can set an unfinished one aside while this runs), is a miss, never a path to return.
+        holding one, when stopped; none of these is a usable model. By default an entry that cannot be read, or that
+        vanished (a publisher can set an unfinished one aside while this runs), is a miss, never a path to return.
+        With `fail_on_unreadable` (the caller is about to download, and publishing would refuse anyway) an entry that
+        stays unreadable raises instead, unless a finished one is found or the failure is a vanished path.
         """
         try:
             entries = list(model_path.iterdir()) if model_path.exists() else []
-        except OSError:
+        except OSError as error:
+            if fail_on_unreadable and not isinstance(error, FileNotFoundError):
+                raise
             return None
+        unreadable: Optional[tuple[Path, _Classification]] = None
         for entry in entries:
-            if _is_reserved_cache_name(entry.name):
-                continue
-            if _classify_cache_entry(entry) is _EntryState.COMPLETE:
+            found = _classify_cache_entry(entry)
+            if found.state is _EntryState.COMPLETE:
                 return entry
+            if found.state is _EntryState.UNKNOWN and not found.transient:
+                unreadable = unreadable or (entry, found)
+        if unreadable is not None and fail_on_unreadable:
+            raise _unreadable_entry_error(*unreadable) from unreadable[1].error
         return None
 
     def _download_cache_lock(self, key: str) -> threading.Lock:
