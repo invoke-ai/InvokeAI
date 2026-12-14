@@ -3,15 +3,21 @@ import type { MouseEvent } from 'react';
 
 import { HStack, Icon, Separator, Text } from '@chakra-ui/react';
 import { GalleryPickerPopover } from '@features/gallery/picker';
+import { CLIP_FRAMES_MODES, type ClipFramesMode } from '@features/sequence/core/clipFrames';
 import { clipEnd } from '@features/sequence/core/document';
 import { addTrack } from '@features/sequence/core/edits';
 import { formatFps } from '@features/sequence/core/render';
 import { fitPps, ppsToSlider, sliderToPps } from '@features/sequence/core/timelineScale';
 import { Button, IconButton, ToggleIconButton } from '@platform/ui/Button';
+import { IconRadioMenu } from '@platform/ui/Menu';
 import { Slider } from '@platform/ui/Slider';
 import {
   FilmIcon,
   FilePlus2Icon,
+  GalleryHorizontalIcon,
+  ImageIcon,
+  ImageOffIcon,
+  ImagesIcon,
   Link2Icon,
   MagnetIcon,
   MinusIcon,
@@ -36,6 +42,13 @@ const SLIDER_MAX = 1000;
 
 const ACCEPT_VIDEO = ['video'] as const;
 
+const CLIP_FRAMES_ICONS = {
+  filmstrip: GalleryHorizontalIcon,
+  head: ImageIcon,
+  headTail: ImagesIcon,
+  none: ImageOffIcon,
+} as const satisfies Record<ClipFramesMode, unknown>;
+
 export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem) => void }) => {
   const { t } = useTranslation();
   const store = useTimelineStore();
@@ -43,6 +56,16 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
   const format = useTimeline((state) => state.document.format);
   const tool = useTimeline((state) => state.tool);
   const snap = useTimeline((state) => state.snap);
+  const clipFrames = useTimeline((state) => state.clipFrames);
+  const clipFramesOptions = useMemo(
+    () =>
+      CLIP_FRAMES_MODES.map((value) => ({
+        icon: CLIP_FRAMES_ICONS[value],
+        label: t(`widgets.timeline.clipFrames.${value}`),
+        value,
+      })),
+    [t]
+  );
   const linkedSelection = useTimeline((state) => state.linkedSelection);
   const canUndo = useTimeline((state) => state.past.length > 0);
   const canRedo = useTimeline((state) => state.future.length > 0);
@@ -137,6 +160,16 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
         icon={Link2Icon}
         label={t('widgets.timeline.linkedSelection')}
         onCheckedChange={store.setLinkedSelection}
+      />
+      <IconRadioMenu
+        label={t('widgets.timeline.clipFrames.label')}
+        options={clipFramesOptions}
+        tooltip={t('widgets.timeline.clipFrames.label')}
+        triggerLabel={t('widgets.timeline.clipFrames.trigger', {
+          mode: t(`widgets.timeline.clipFrames.${clipFrames}`),
+        })}
+        value={clipFrames}
+        onValueChange={store.setClipFrames}
       />
       <Separator h="5" orientation="vertical" />
       <IconButton

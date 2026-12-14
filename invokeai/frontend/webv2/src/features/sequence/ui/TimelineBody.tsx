@@ -55,8 +55,8 @@ export const TimelineBody = () => {
   const pan = useRef<{ left: number; top: number; x: number; y: number } | null>(null);
 
   // Ctrl/Cmd+wheel (and a trackpad pinch, which arrives as one) zooms about the pointer; other wheels scroll natively.
-  // Non-passive, so a ref.
-  const zoomOnWheel = useCallback(
+  // Non-passive, so a ref. The ref also reports the scrolled span, which clips draw pictures for.
+  const bindScroller = useCallback(
     (element: HTMLDivElement | null) => {
       if (!element) {
         return;
@@ -78,8 +78,17 @@ export const TimelineBody = () => {
         flushSync(() => store.setPps(next));
         element.scrollLeft = seconds * next - x;
       };
+      const reportViewport = () =>
+        store.setViewport(element.scrollLeft, Math.max(0, element.clientWidth - TRACK_HEADER_WIDTH));
+      const resizes = new ResizeObserver(reportViewport);
+      resizes.observe(element);
+      element.addEventListener('scroll', reportViewport, { passive: true });
       element.addEventListener('wheel', handleWheel, { passive: false });
-      return () => element.removeEventListener('wheel', handleWheel);
+      return () => {
+        resizes.disconnect();
+        element.removeEventListener('scroll', reportViewport);
+        element.removeEventListener('wheel', handleWheel);
+      };
     },
     [store]
   );
@@ -113,7 +122,7 @@ export const TimelineBody = () => {
 
   return (
     <Box
-      ref={zoomOnWheel}
+      ref={bindScroller}
       {...{ [TIMELINE_SCROLLER_ATTRIBUTE]: '' }}
       flex="1"
       minH="0"

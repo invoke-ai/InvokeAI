@@ -2,7 +2,8 @@ import type { BlendingType, Clip } from '@features/sequence/core/document';
 import type { ClipPreview, TimelineState } from '@features/sequence/core/timelineStore';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
-import { Box, HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
+import { Box, HStack, Icon, Image, Menu, Portal, Text } from '@chakra-ui/react';
+import { clipFrameTiles, type FrameTile } from '@features/sequence/core/clipFrames';
 import { BLENDING_TYPES, clipEnd } from '@features/sequence/core/document';
 import {
   addTransition,
@@ -27,15 +28,18 @@ import {
 import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { MenuActionItem, MenuContent, MenuHeadingGroup, useContextMenu } from '@platform/ui/Menu';
 import { BlendIcon, Link2Icon, Link2OffIcon, ScissorsIcon, Trash2Icon } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 const HANDLE_PX = 6;
+/** An expanded lane's height less the clip's insets. */
+const FRAME_TILE_HEIGHT = 43;
 
 interface Gesture {
   edge: ClipEdge;
@@ -68,6 +72,43 @@ const displayed = (state: TimelineState, clip: Clip) => {
   };
 };
 
+interface ClipFrames {
+  frame: number;
+  tilePx: number;
+  tiles: FrameTile[];
+}
+
+const NO_FRAMES: ClipFrames = { frame: 1, tilePx: 0, tiles: [] };
+
+const sameFrames = (a: ClipFrames, b: ClipFrames) =>
+  a.frame === b.frame &&
+  a.tilePx === b.tilePx &&
+  a.tiles.length === b.tiles.length &&
+  a.tiles.every((tile, index) => tile.at === b.tiles[index]!.at && tile.left === b.tiles[index]!.left);
+
+/** The pictures a video clip draws where the viewport shows it. */
+const clipFrames = (state: TimelineState, clip: Clip, collapsed: boolean): ClipFrames => {
+  if (clip.source.stream !== 'video' || collapsed || state.clipFrames === 'none') {
+    return NO_FRAMES;
+  }
+  const { format } = state.document;
+  const geometry = displayed(state, clip);
+  const left = ticksToPx(geometry.start, state.pps);
+  const frame = frameTicks(state.document);
+  const tilePx = Math.round(FRAME_TILE_HEIGHT * (format ? format.width / format.height : 16 / 9));
+  const tiles = clipFrameTiles(state.clipFrames, {
+    frame,
+    in: geometry.in,
+    out: geometry.out,
+    pps: state.pps,
+    tilePx,
+    visibleLeft: state.viewport.left - left,
+    visibleRight: state.viewport.left + state.viewport.width - left,
+    widthPx: ticksToPx(geometry.out - geometry.in, state.pps),
+  });
+  return { frame, tilePx, tiles };
+};
+
 const CLIP_CSS = {
   '&[data-selected]': { outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
   '&[data-partner-selected]': { outline: '2px dashed {colors.accent.solid}', outlineOffset: '1px' },
@@ -95,6 +136,9 @@ export const TimelineClip = ({
   const pps = useTimeline((state) => state.pps);
   const fps = useTimeline((state) => state.document.format?.fps ?? null);
   const geometry = useTimeline((state) => displayed(state, clip));
+  const frames = useTimeline((state) => clipFrames(state, clip, collapsed), sameFrames);
+  // A gesture in progress shows only pictures already grabbed, so a drag does not queue a grab per pointer move.
+  const isPreviewing = useTimeline((state) => isPreviewed(state, clip) !== null);
   const isSelected = useTimeline((state) => state.selectedId === clip.id);
   const isPartnerSelected = useTimeline(
     (state) =>
@@ -275,7 +319,28 @@ export const TimelineClip = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
       >
-        <HStack gap="1" minW="0">
+        {frames.tiles.map((tile) => (
+          <ClipFrame
+            key={`${tile.left}:${tile.at}:${isPreviewing}`}
+            at={tile.at}
+            frame={frames.frame}
+            left={tile.left}
+            request={!isPreviewing}
+            tilePx={frames.tilePx}
+            videoName={name}
+          />
+        ))}
+        <HStack
+          bg={frames.tiles.length > 0 ? 'bg.panel/80' : undefined}
+          gap="1"
+          maxW="full"
+          minW="0"
+          mx="-1"
+          position="relative"
+          px="1"
+          rounded="xs"
+          w="fit-content"
+        >
           {clip.linkId !== null ? <Icon as={Link2Icon} boxSize="3" color="fg.muted" flex="none" /> : null}
           <Text color="fg" fontSize={collapsed ? 'xs' : 'sm'} lineHeight={collapsed ? '1.2' : '1.6'} truncate>
             {name}
@@ -299,6 +364,50 @@ export const TimelineClip = ({
       ) : null}
     </>
   );
+};
+
+const ClipFrame = ({
+  at,
+  frame,
+  left,
+  request,
+  tilePx,
+  videoName,
+}: {
+  at: number;
+  frame: number;
+  left: number;
+  /** False shows the picture only once grabbed for another reason. */
+  request: boolean;
+  tilePx: number;
+  videoName: string;
+}) => {
+  const grabber = useClipFrameGrabber();
+  const peek = useCallback(() => grabber.peek(videoName, at), [at, grabber, videoName]);
+  const url = useSyncExternalStore(grabber.subscribe, peek);
+  useMountEffect(() => {
+    const release = grabber.hold(videoName, at);
+    const withdraw = request ? grabber.request(videoName, at, frame) : undefined;
+    return () => {
+      release();
+      withdraw?.();
+    };
+  });
+  const style = useMemo(() => ({ left, width: tilePx }), [left, tilePx]);
+
+  return url ? (
+    <Image
+      alt=""
+      draggable={false}
+      fit="cover"
+      h="full"
+      pointerEvents="none"
+      position="absolute"
+      src={url}
+      style={style}
+      top="0"
+    />
+  ) : null;
 };
 
 const ClipMenu = ({

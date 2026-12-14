@@ -7196,6 +7196,14 @@
       "addVideoTrack": "Video track",
       "addAudioTrack": "Audio track",
       "snap": "Snap",
+      "clipFrames": {
+        "label": "Clip frames",
+        "trigger": "Clip frames: {{mode}}",
+        "none": "None",
+        "head": "Head",
+        "headTail": "Head and tail",
+        "filmstrip": "Filmstrip"
+      },
       "linkedSelection": "Linked selection",
       "undo": "Undo",
       "redo": "Redo",

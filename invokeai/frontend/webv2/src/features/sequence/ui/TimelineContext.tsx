@@ -8,6 +8,8 @@ import { toaster } from '@platform/ui/toaster';
 import { createContext, use, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import type { ClipFrameGrabber } from './clipFrameGrabber';
+
 const TimelineStoreContext = createContext<TimelineStore | null>(null);
 
 export const TimelineStoreProvider = TimelineStoreContext.Provider;
@@ -18,6 +20,18 @@ export const useTimelineStore = (): TimelineStore => {
     throw new Error('useTimelineStore needs a TimelineStoreProvider');
   }
   return store;
+};
+
+const ClipFrameGrabberContext = createContext<ClipFrameGrabber | null>(null);
+
+export const ClipFrameGrabberProvider = ClipFrameGrabberContext.Provider;
+
+export const useClipFrameGrabber = (): ClipFrameGrabber => {
+  const grabber = use(ClipFrameGrabberContext);
+  if (!grabber) {
+    throw new Error('useClipFrameGrabber needs a ClipFrameGrabberProvider');
+  }
+  return grabber;
 };
 
 export const useTimeline = <Selected,>(

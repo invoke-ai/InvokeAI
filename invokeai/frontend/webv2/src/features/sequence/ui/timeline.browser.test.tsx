@@ -57,6 +57,17 @@ vi.mock('@features/gallery', async (importOriginal) => ({
   },
 }));
 
+// Every frame is already grabbed: a 1 px picture whose URL names the source time it shows.
+vi.mock('./clipFrameGrabber', () => ({
+  createClipFrameGrabber: () => ({
+    hold: () => () => {},
+    peek: (_videoName: string, at: number) => `data:image/gif;base64,R0lGODlhAQABAAAAACw=#${at}`,
+    request: () => () => {},
+    reset: () => {},
+    subscribe: () => () => {},
+  }),
+}));
+
 const i18n = i18next.createInstance();
 await i18n.use(initReactI18next).init({
   fallbackLng: 'en',
@@ -683,6 +694,36 @@ describe('timeline', () => {
     // Another tab emptied it: the timeline follows.
     await act(() => projectA.replace({ ...(projectA.port.read() as object), clips: [] }));
     expect(clipElements()).toHaveLength(0);
+  });
+
+  it("draws a video clip's first frame, following a trimmed start, and the frames the Clip frames menu picks", async () => {
+    withFox();
+    await render();
+    const frameTimes = (clip: Element) => [...clip.querySelectorAll('img')].map((img) => Number(img.src.split('#')[1]));
+    const pick = async (current: string, option: string) => {
+      await userEvent.click(button(`Clip frames: ${current}`));
+      await userEvent.click(document.querySelector(`[role="menuitemradio"][data-value="${option}"]`)!);
+    };
+    const audioClip = host!.querySelector(`[data-clip-id="${clipsOf('audio')[0]!.id}"]`)!;
+
+    await vi.waitFor(() => expect(frameTimes(videoClip())).toEqual([0]));
+    expect(frameTimes(audioClip)).toEqual([]);
+
+    const rect = videoClip().getBoundingClientRect();
+    await dragBy({ x: rect.left + 2, y: rect.top + rect.height / 2 }, 40);
+    expect(frameTimes(videoClip())).toEqual([SECOND]);
+    await run('timeline.undo');
+
+    // The 4 s clip is 160 px wide at 40 px/s; a 16:9 tile is 76 px.
+    await pick('Head', 'headTail');
+    expect(frameTimes(videoClip())).toEqual([0, 4 * SECOND - SECOND / 24]);
+
+    await pick('Head and tail', 'filmstrip');
+    expect(frameTimes(videoClip())).toEqual([0, (45 * SECOND) / 24, (91 * SECOND) / 24]);
+    expect(frameTimes(audioClip)).toEqual([]);
+
+    await pick('Filmstrip', 'none');
+    expect(frameTimes(videoClip())).toEqual([]);
   });
 
   it('keeps a sequence it cannot read out of reach, saying why', async () => {

@@ -20,9 +20,16 @@ import { toaster } from '@platform/ui/toaster';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { createClipFrameGrabber } from './clipFrameGrabber';
 import { useSequenceProject } from './SequenceProjectContext';
 import { TimelineBody } from './TimelineBody';
-import { TimelineStoreProvider, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+import {
+  ClipFrameGrabberProvider,
+  TimelineStoreProvider,
+  useTimeline,
+  useTimelineEdit,
+  useTimelineStore,
+} from './TimelineContext';
 import { isTimelineLaneDropData, TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
 import { TimelineToolbar } from './TimelineToolbar';
 
@@ -70,6 +77,11 @@ const measureVideo: MeasureMedia = (videoName) =>
     .resolve({ kind: 'video', name: videoName })
     .then((item) => (item.kind === 'video' ? Math.round(item.durationSeconds * TICKS_PER_SECOND) : null))
     .catch(() => null);
+
+const videoUrl = (videoName: string) =>
+  galleryItems
+    .resolve({ kind: 'video', name: videoName })
+    .then((item) => (item.kind === 'video' ? item.fullUrl : null));
 
 /** The store lives as long as the view shows one project; the project holds the sequence itself. */
 export const TimelineWidgetView = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
@@ -120,6 +132,8 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
   const edit = useTimelineEdit();
   const { i18n, t } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
+  const [frameGrabber] = useState(() => createClipFrameGrabber(videoUrl));
+  useMountEffect(() => frameGrabber.reset);
 
   const place = useCallback(
     async (refs: readonly GalleryItemRef[], trackId: string | null, start: number) => {
@@ -232,7 +246,9 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       {/* Remounted per language so titles and the captured `edit`'s toasts follow it. */}
       <TimelineHotkeys key={i18n.language} run={runCommand} runtime={runtime} />
       <TimelineToolbar onAddVideo={addAtPlayhead} />
-      <TimelineBody />
+      <ClipFrameGrabberProvider value={frameGrabber}>
+        <TimelineBody />
+      </ClipFrameGrabberProvider>
     </Flex>
   );
 };
