@@ -2,7 +2,7 @@ import type { InvocationSourceId, ResultDestination } from './invocationContract
 import type { WidgetInstanceId, WidgetTypeId } from './widgetContracts';
 
 /** Presets name arrangements, not invocation sources; graphWidgets owns source resolution. */
-export type BuiltInLayoutPresetId = 'compose' | 'edit' | 'automate' | 'video';
+export type BuiltInLayoutPresetId = 'compose' | 'edit' | 'automate' | 'video' | 'video-edit';
 
 export type LayoutPresetId = BuiltInLayoutPresetId | (string & {});
 

@@ -1,0 +1,400 @@
+import type { Clip } from '@features/sequence/core/document';
+import type { ClipPreview, TimelineState } from '@features/sequence/core/timelineStore';
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
+
+import { Box, HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
+import { clipEnd } from '@features/sequence/core/document';
+import { linkClips, moveClip, removeClip, splitClip, trimClip, unlinkClip } from '@features/sequence/core/edits';
+import {
+  adjacentTrackId,
+  type ClipEdge,
+  DRAG_THRESHOLD_PX,
+  frameTicks,
+  gesturePreview,
+  partnerOf,
+  trimRange,
+} from '@features/sequence/core/timelineGesture';
+import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
+import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
+import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
+import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
+import { Link2Icon, Link2OffIcon, ScissorsIcon, Trash2Icon } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+
+import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+
+const HANDLE_PX = 6;
+
+interface Gesture {
+  edge: ClipEdge;
+  x0: number;
+  y0: number;
+  /** False until the pointer passes the drag threshold. */
+  dragging: boolean;
+}
+
+const isPreviewed = (state: TimelineState, clip: Clip): ClipPreview | null => {
+  const preview = state.preview;
+  if (!preview) {
+    return null;
+  }
+  if (preview.clipId === clip.id) {
+    return preview;
+  }
+  const dragged = state.document.clips.find((other) => other.id === preview.clipId);
+  return dragged && clip.linkId !== null && dragged.linkId === clip.linkId ? preview : null;
+};
+
+/** The clip as drawn: its preview while a gesture on it or its partner is in progress. */
+const displayed = (state: TimelineState, clip: Clip) => {
+  const preview = isPreviewed(state, clip);
+  const { delta = 0, edge = 'move' } = preview ?? {};
+  return {
+    in: clip.source.in + (edge === 'in' ? delta : 0),
+    out: clip.source.out + (edge === 'out' ? delta : 0),
+    start: clip.start + (edge === 'out' ? 0 : delta),
+  };
+};
+
+const CLIP_CSS = {
+  '&[data-selected]': { outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
+  '&[data-partner-selected]': { outline: '2px dashed {colors.accent.solid}', outlineOffset: '1px' },
+  '&:focus-visible': { outline: '2px solid {colors.accent.focusRing}', outlineOffset: '2px' },
+  '& [data-handle]': { bg: 'fg', bottom: 0, opacity: 0.25, position: 'absolute', top: 0, w: `${HANDLE_PX}px` },
+} as const;
+
+export const TimelineClip = ({
+  clip,
+  collapsed,
+  locked,
+  trackName,
+}: {
+  clip: Clip;
+  collapsed: boolean;
+  locked: boolean;
+  trackName: string;
+}) => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const pps = useTimeline((state) => state.pps);
+  const fps = useTimeline((state) => state.document.format?.fps ?? null);
+  const geometry = useTimeline((state) => displayed(state, clip));
+  const isSelected = useTimeline((state) => state.selectedClipId === clip.id);
+  const isPartnerSelected = useTimeline(
+    (state) =>
+      state.linkedSelection &&
+      clip.linkId !== null &&
+      state.document.clips.some(
+        (other) => other.id !== clip.id && other.id === state.selectedClipId && other.linkId === clip.linkId
+      )
+  );
+  const gesture = useRef<Gesture | null>(null);
+  // How far a clip dragged over another lane is drawn from its own.
+  const [laneOffset, setLaneOffset] = useState(0);
+  const menu = useContextMenu();
+  const { release: releaseMenu, value: shownAnchor } = useExitRetainedValue(menu.anchor);
+
+  const left = ticksToPx(geometry.start, pps);
+  const width = Math.max(2, ticksToPx(geometry.out - geometry.in, pps) - 1);
+  const style = useMemo(
+    () => ({ left, transform: laneOffset ? `translateY(${laneOffset}px)` : undefined, width }),
+    [laneOffset, left, width]
+  );
+  const name = clip.source.videoName;
+
+  const handlePointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) {
+        return;
+      }
+      event.stopPropagation();
+      const state = store.getSnapshot();
+      store.select(clip.id);
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (state.tool === 'split') {
+        const laneLeft = rect.left - ticksToPx(clip.start, state.pps);
+        edit((doc) => splitClip(doc, clip.id, pxToTicks(event.clientX - laneLeft, state.pps)));
+        return;
+      }
+      const edge =
+        event.clientX - rect.left < HANDLE_PX ? 'in' : rect.right - event.clientX < HANDLE_PX ? 'out' : 'move';
+      event.currentTarget.setPointerCapture(event.pointerId);
+      gesture.current = { dragging: false, edge, x0: event.clientX, y0: event.clientY };
+    },
+    [clip.id, clip.start, edit, store]
+  );
+
+  const endGesture = useCallback(() => {
+    gesture.current = null;
+    setLaneOffset(0);
+    store.setPreview(null);
+  }, [store]);
+
+  const handlePointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      const current = gesture.current;
+      const dx = event.clientX - (current?.x0 ?? 0);
+      if (!current || (!current.dragging && Math.hypot(dx, event.clientY - current.y0) < DRAG_THRESHOLD_PX)) {
+        return;
+      }
+      current.dragging = true;
+      let laneTrackId: string | null = null;
+      let offset = 0;
+      if (current.edge === 'move') {
+        const lane = event.currentTarget.ownerDocument
+          .elementFromPoint(event.clientX, event.clientY)
+          ?.closest<HTMLElement>('[data-timeline-lane]');
+        const ownLane = event.currentTarget.parentElement;
+        if (lane && ownLane && lane.dataset.trackKind === clip.source.stream && lane.dataset.timelineLane) {
+          laneTrackId = lane.dataset.timelineLane;
+          offset = lane.getBoundingClientRect().top - ownLane.getBoundingClientRect().top;
+        }
+      }
+      setLaneOffset(offset);
+      store.setPreview(gesturePreview(store.getSnapshot(), { clipId: clip.id, edge: current.edge }, dx, laneTrackId));
+    },
+    [clip.id, clip.source.stream, store]
+  );
+
+  const handlePointerUp = useCallback(() => {
+    const preview = store.getSnapshot().preview;
+    endGesture();
+    if (!preview || preview.clipId !== clip.id || (preview.delta === 0 && preview.trackId === clip.trackId)) {
+      return;
+    }
+    const { delta, edge, trackId } = preview;
+    edit((doc) =>
+      edge === 'move'
+        ? moveClip(doc, clip.id, clip.start + delta, trackId)
+        : trimClip(doc, clip.id, edge, clip.source[edge] + delta)
+    );
+  }, [clip, edit, endGesture, store]);
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey) {
+        return;
+      }
+      const { document, mediaTicks } = store.getSnapshot();
+      const frame = frameTicks(document);
+      const step = event.key === 'ArrowLeft' ? -frame : event.key === 'ArrowRight' ? frame : 0;
+      const vertical = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+      if (event.key === 'Escape' && gesture.current) {
+        endGesture();
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        store.select(clip.id);
+      } else if (step !== 0 && event.altKey) {
+        const edge = event.shiftKey ? 'out' : 'in';
+        const range = trimRange(document, clip, edge, mediaTicks);
+        const delta = Math.min(range.max, Math.max(range.min, step));
+        if (delta === 0) {
+          return;
+        }
+        edit((doc) => trimClip(doc, clip.id, edge, clip.source[edge] + delta));
+      } else if (step !== 0 && !event.shiftKey) {
+        const partner = partnerOf(document.clips, clip);
+        const start = Math.max(clip.start + step, clip.start - Math.min(clip.start, partner?.start ?? clip.start));
+        edit((doc) => moveClip(doc, clip.id, start));
+      } else if (vertical !== 0 && event.altKey) {
+        const trackId = adjacentTrackId(document, clip, vertical);
+        const scroller = event.currentTarget.closest('[data-timeline-scroller]');
+        if (trackId) {
+          // The clip remounts in its new lane; keep keyboard focus on it.
+          flushSync(() => edit((doc) => moveClip(doc, clip.id, clip.start, trackId)));
+          scroller?.querySelector<HTMLElement>(`[data-clip-id="${clip.id}"]`)?.focus();
+        }
+      } else {
+        return;
+      }
+      event.preventDefault();
+    },
+    [clip, edit, endGesture, store]
+  );
+
+  const handleFocus = useCallback(() => store.select(clip.id), [clip.id, store]);
+
+  const openMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      store.select(clip.id);
+      const target = event.currentTarget;
+      menu.open({ ...getContextMenuPoint(event), restoreFocus: () => target.focus() });
+    },
+    [clip.id, menu, store]
+  );
+
+  return (
+    <>
+      <Box
+        aria-label={t('widgets.timeline.clipLabel', {
+          end: formatTimecode(geometry.start + geometry.out - geometry.in, fps),
+          name,
+          start: formatTimecode(geometry.start, fps),
+          track: trackName,
+        })}
+        aria-pressed={isSelected}
+        bg={clip.source.stream === 'video' ? 'blue.muted' : 'green.muted'}
+        bottom={collapsed ? '0.5' : '1'}
+        css={CLIP_CSS}
+        cursor={locked ? 'not-allowed' : 'grab'}
+        data-clip-id={clip.id}
+        data-partner-selected={isPartnerSelected || undefined}
+        data-selected={isSelected || undefined}
+        overflow="hidden"
+        position="absolute"
+        px="2"
+        role="button"
+        rounded="sm"
+        style={style}
+        tabIndex={0}
+        top={collapsed ? '0.5' : '1'}
+        touchAction="none"
+        userSelect="none"
+        onContextMenu={openMenu}
+        onFocus={handleFocus}
+        onKeyDown={handleKeyDown}
+        onLostPointerCapture={endGesture}
+        onPointerCancel={endGesture}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+      >
+        <HStack gap="1" minW="0">
+          {clip.linkId !== null ? <Icon as={Link2Icon} boxSize="3" color="fg.muted" flex="none" /> : null}
+          <Text color="fg" fontSize={collapsed ? 'xs' : 'sm'} lineHeight={collapsed ? '1.2' : '1.6'} truncate>
+            {name}
+          </Text>
+        </HStack>
+        {collapsed ? null : (
+          <>
+            <Box data-handle="" left="0" cursor="ew-resize" />
+            <Box data-handle="" right="0" cursor="ew-resize" />
+          </>
+        )}
+      </Box>
+      {shownAnchor ? (
+        <ClipMenu
+          anchor={shownAnchor}
+          clip={clip}
+          isOpen={menu.anchor !== null}
+          onClose={menu.close}
+          onExitComplete={releaseMenu}
+        />
+      ) : null}
+    </>
+  );
+};
+
+const ClipMenu = ({
+  anchor,
+  clip,
+  isOpen,
+  onClose,
+  onExitComplete,
+}: {
+  anchor: { x: number; y: number };
+  clip: Clip;
+  isOpen: boolean;
+  onClose: () => void;
+  onExitComplete: () => void;
+}) => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const candidates = useTimeline((state) =>
+    state.document.clips.filter(
+      (other) =>
+        other.source.stream !== clip.source.stream &&
+        other.linkId !== clip.linkId &&
+        other.start < clipEnd(clip) &&
+        clip.start < clipEnd(other)
+    )
+  );
+  const canSplit = useTimeline((state) => clip.start < state.playhead && state.playhead < clipEnd(clip));
+  const trackNames = useTimeline((state) =>
+    Object.fromEntries(state.document.tracks.map((track) => [track.id, track.name]))
+  );
+  const positioning = useMemo(
+    () => ({
+      getAnchorRect: () => ({ height: 1, width: 1, x: anchor.x, y: anchor.y }),
+      placement: 'bottom-start' as const,
+    }),
+    [anchor]
+  );
+  const handleOpenChange = useCallback(
+    ({ open }: { open: boolean }) => {
+      if (!open) {
+        onClose();
+      }
+    },
+    [onClose]
+  );
+  const split = useCallback(
+    () => edit((doc) => splitClip(doc, clip.id, store.getSnapshot().playhead)),
+    [clip.id, edit, store]
+  );
+  const remove = useCallback(() => edit((doc) => removeClip(doc, clip.id)), [clip.id, edit]);
+  const unlink = useCallback(() => edit((doc) => unlinkClip(doc, clip.id)), [clip.id, edit]);
+
+  return (
+    <Menu.Root
+      lazyMount
+      open={isOpen}
+      positioning={positioning}
+      unmountOnExit
+      onExitComplete={onExitComplete}
+      onOpenChange={handleOpenChange}
+    >
+      <Portal>
+        <Menu.Positioner>
+          <MenuContent minW="12rem">
+            <MenuActionItem
+              disabled={!canSplit}
+              icon={ScissorsIcon}
+              label={t('widgets.timeline.clipMenu.split')}
+              value="split"
+              onSelect={split}
+            />
+            {clip.linkId !== null ? (
+              <MenuActionItem
+                icon={Link2OffIcon}
+                label={t('widgets.timeline.clipMenu.unlink')}
+                value="unlink"
+                onSelect={unlink}
+              />
+            ) : null}
+            {candidates.map((other) => (
+              <LinkMenuItem key={other.id} clipId={clip.id} other={other} trackName={trackNames[other.trackId] ?? ''} />
+            ))}
+            <Menu.Separator />
+            <MenuActionItem
+              icon={Trash2Icon}
+              label={t('widgets.timeline.clipMenu.delete')}
+              tone="danger"
+              value="delete"
+              onSelect={remove}
+            />
+          </MenuContent>
+        </Menu.Positioner>
+      </Portal>
+    </Menu.Root>
+  );
+};
+
+const LinkMenuItem = ({ clipId, other, trackName }: { clipId: string; other: Clip; trackName: string }) => {
+  const { t } = useTranslation();
+  const edit = useTimelineEdit();
+  const link = useCallback(() => edit((doc) => linkClips(doc, clipId, other.id)), [clipId, edit, other.id]);
+
+  return (
+    <MenuActionItem
+      icon={Link2Icon}
+      label={t('widgets.timeline.clipMenu.linkWith', { name: other.source.videoName, track: trackName })}
+      value={`link:${other.id}`}
+      onSelect={link}
+    />
+  );
+};

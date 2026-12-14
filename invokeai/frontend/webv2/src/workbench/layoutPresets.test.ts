@@ -21,6 +21,7 @@ describe('built-in layout preset descriptors', () => {
       't:topbar.presets.builtInLabels.edit',
       't:topbar.presets.builtInLabels.video',
       't:topbar.presets.builtInLabels.automate',
+      't:topbar.presets.builtInLabels.videoEdit',
     ]);
     expect(getLayoutPresetLabel({ label: 'My layout' }, t)).toBe('My layout');
   });

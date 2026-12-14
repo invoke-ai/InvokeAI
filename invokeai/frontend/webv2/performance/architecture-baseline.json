@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 829052,
+        "brotliBytes": 831732,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 828465,
+        "gzipBytes": 830950,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2149981,
+        "initialRawBytes": 2156347,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 118808,
+        "ownedRawBytes": 118802,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1313717,
+        "brotliBytes": 1318780,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1306635,
+        "gzipBytes": 1311138,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3639126,
+        "initialRawBytes": 3651339,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 183143,
+        "ownedRawBytes": 183509,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -1190,6 +1190,7 @@
           "source:src/workbench/widgets/shared/DropZoneLabel.tsx",
           "source:src/workbench/widgets/shared/useDroppedFileUpload.ts",
           "source:src/workbench/widgets/shortcuts/manifest.ts",
+          "source:src/workbench/widgets/timeline/manifest.ts",
           "source:src/workbench/widgets/upscale/manifest.ts",
           "source:src/workbench/widgets/video/manifest.ts",
           "source:src/workbench/widgets/workflow/manifest.ts",
@@ -1202,7 +1203,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-12-08",
+  "capturedAt": "2026-12-14",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

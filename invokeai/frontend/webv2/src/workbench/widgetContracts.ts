@@ -22,6 +22,7 @@ export type FirstPartyWidgetTypeId =
   | 'queue'
   | 'queue-status'
   | 'server-status'
+  | 'timeline'
   | 'upscale'
   | 'video'
   | 'users'
