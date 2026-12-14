@@ -38,10 +38,11 @@ register(
     VaeFacet(
         frozenset(
             {
-                # The same 16-channel checkpoint is registered under either base depending on which
+                # The same 16-channel checkpoint is registered under any of these bases depending on which
                 # family it was installed for.
                 VaeCompatibility(BaseModelType.QwenImage),
                 VaeCompatibility(BaseModelType.Anima),
+                VaeCompatibility(BaseModelType.Wan, latent_channels=16),
             }
         )
     ),

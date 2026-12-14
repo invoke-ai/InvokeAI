@@ -171,6 +171,11 @@ export interface QueueItemReadModel {
   errorTraceback?: string | null;
   errorType?: string | null;
   fieldValues?: QueueNodeFieldValue[] | null;
+  /**
+   * How the server last read the item: in full, or its list columns only (no results, error, workflow name or
+   * priority). Absent once an event or a guess changed its status since, or when it came from elsewhere.
+   */
+  hydration?: 'full' | 'summary';
   id: number;
   origin?: string | null;
   /** The workflow-call parent this item runs for; null or absent on root items. */
@@ -222,6 +227,20 @@ export interface QueueCounts {
   userPending?: number | null;
   waiting: number;
 }
+
+/** Where each status is counted; exhaustive, so a new status cannot go uncounted. */
+export const QUEUE_STATUS_COUNT_KEYS = {
+  canceled: 'canceled',
+  completed: 'completed',
+  failed: 'failed',
+  in_progress: 'inProgress',
+  pending: 'pending',
+  waiting: 'waiting',
+} as const satisfies Record<QueueItemStatus, keyof QueueCounts>;
+
+/** The order the server runs pending items in: highest priority first, then oldest first. */
+export const compareQueuedItems = (left: QueueItemReadModel, right: QueueItemReadModel): number =>
+  (right.priority ?? 0) - (left.priority ?? 0) || left.id - right.id;
 
 export interface PersonalQueueActivity {
   inProgress: number;
@@ -361,6 +380,8 @@ export interface QueueBackendPort extends QueueFeatureCommands {
    */
   readActiveItemIds(scope?: QueueQueryScope, signal?: AbortSignal): Promise<QueueItemIdsReadModel>;
   readItemsById(itemIds: number[], signal?: AbortSignal): Promise<QueueItemReadModel[]>;
+  /** The items' list columns only (`mapQueueItemSummaryDTO`), in request order; missing ids are gone. */
+  readItemSummaries?(itemIds: number[], signal?: AbortSignal): Promise<QueueItemReadModel[]>;
   readNext(scope?: QueueQueryScope, signal?: AbortSignal): Promise<QueueItemReadModel | null>;
   readStatus(scope?: QueueQueryScope, signal?: AbortSignal): Promise<QueueStatusReadModel>;
   readItemDetail(itemId: number, signal?: AbortSignal): Promise<QueueItemDetailReadModel>;

@@ -1,0 +1,112 @@
+---
+title: MySQL और MariaDB
+sidebar:
+  order: 3
+---
+
+InvokeAI अपने boards, इमेज records, workflows, projects, queue और अकाउंट्स को एक डेटाबेस में रखता है। डिफ़ॉल्ट रूप से यह `db_dir` में एक SQLite फ़ाइल होती है, जिसके लिए किसी सेटअप की ज़रूरत नहीं होती। जिस server पर InvokeAI कई लोगों के लिए होस्ट किया जाता है, वहाँ डेटाबेस इसके बजाय MySQL या MariaDB डेटाबेस हो सकता है, जिसे server के दूसरे डेटाबेस के साथ चलाया और बैकअप किया जाता है।
+
+## आवश्यकताएँ
+
+- MySQL 8.4 या नया, या MariaDB 10.11 या नया, InnoDB storage engine के साथ।
+- Server पर `max_allowed_packet` कम से कम 64 MiB। MariaDB का डिफ़ॉल्ट 16 MiB है; 64 MiB से कम होने पर InvokeAI शुरू होने से मना कर देता है, क्योंकि एक बड़ा project एक ही statement में स्टोर होता है। इसे server के कॉन्फ़िगरेशन में सेट करें और server को रीस्टार्ट करें:
+
+  ```ini
+  [mysqld]
+  max_allowed_packet=64M
+  ```
+
+- `invokeai` package का `mysql` extra, जो PyMySQL driver इंस्टॉल करता है: `pip install "invokeai[mysql]"`, या source checkout में `uv sync --extra mysql`। Docker इमेज में यह शामिल है।
+
+## डेटाबेस बनाना
+
+InvokeAI के लिए एक खाली डेटाबेस और एक अकाउंट बनाएँ। InvokeAI पहली बार शुरू होने पर अपनी tables बनाता है, हर एक को उस character set और collations के साथ जिसकी उसे ज़रूरत है।
+
+MySQL:
+
+```sql
+CREATE DATABASE invokeai CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+CREATE USER 'invokeai'@'%' IDENTIFIED BY 'a-strong-password';
+GRANT ALL PRIVILEGES ON invokeai.* TO 'invokeai'@'%';
+```
+
+MariaDB:
+
+```sql
+CREATE DATABASE invokeai CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin;
+CREATE USER 'invokeai'@'%' IDENTIFIED BY 'a-strong-password';
+GRANT ALL PRIVILEGES ON invokeai.* TO 'invokeai'@'%';
+```
+
+## InvokeAI को कॉन्फ़िगर करना
+
+`invokeai.yaml` में `db_url` सेट करें, या `INVOKEAI_DB_URL` environment variable:
+
+```yaml
+db_url: mariadb+pymysql://invokeai:a-strong-password@db.example:3306/invokeai
+```
+
+MySQL के लिए `mysql+pymysql://` और MariaDB के लिए `mariadb+pymysql://` का उपयोग करें। पासवर्ड के जिन अक्षरों का URL में कोई अर्थ होता है (`@`, `:`, `/`, `%`, `#`), उन्हें percent-encode करना ज़रूरी है, जैसे `@` को `%40`। InvokeAI शुरू होते समय `db_url` पढ़ता है, और अपनी सेटिंग्स में उसे बिना पासवर्ड के दिखाता है। `db_dir` और `db_synchronous` सिर्फ़ SQLite डेटाबेस पर लागू होते हैं।
+
+**नए इंस्टॉलेशन** के लिए, खाली डेटाबेस के साथ InvokeAI शुरू करने से पहले [निजी administrator सेटअप निर्देशों](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode) का पालन करें। ऊपर के SQL में दिया गया डेटाबेस user, InvokeAI administrator से अलग है। InvokeAI शुरू होते समय tables बनाता है। Startup log में डेटाबेस host और नाम की पुष्टि करें, पहला InvokeAI administrator निजी तौर पर बनाएँ और नेटवर्क एक्सेस चालू करने से पहले sign-in की पुष्टि करें।
+
+**मौजूदा इंस्टॉलेशन** के लिए, जब तक आप source डेटाबेस कॉपी न कर लें, target को खाली छोड़ दें। बाद में शुरू होने पर InvokeAI सक्रिय डेटाबेस को अपने संस्करण तक अपडेट करता है। [InvokeAI को अपग्रेड करने से पहले उसका बैकअप लें](/configuration/multi-user-mode/admin-guide/#backups)।
+
+## मौजूदा इंस्टॉल को ले जाना
+
+`invoke-db-copy` किसी इंस्टॉल के SQLite डेटाबेस को एक नए, खाली server डेटाबेस में कॉपी करता है। यह सिर्फ़ डेटाबेस कॉपी करता है: इमेज, models और दूसरी फ़ाइलें root डायरेक्टरी में जहाँ हैं वहीं रहती हैं। SQLite डेटाबेस में कोई बदलाव नहीं होता।
+
+1. InvokeAI को रोकें और [इंस्टॉलेशन का बैकअप लें](/configuration/multi-user-mode/admin-guide/#backups)। अगर SQLite डेटाबेस को अपडेट की ज़रूरत है, तो `db_url` और `INVOKEAI_DB_URL` को unset छोड़ दें। Source SQLite फ़ाइल के साथ [अपग्रेड की गई रिलीज़ को निजी तौर पर शुरू करें](/start-here/upgrading/#first-start-after-switching-databases), डेटाबेस और administrator की पुष्टि करें, फिर InvokeAI को फिर से रोकें। कॉपी के दौरान बाहरी routes बंद रखें।
+2. `invokeai.yaml` में `db_url` (या `INVOKEAI_DB_URL`) को नए डेटाबेस पर सेट करें। अभी InvokeAI शुरू न करें: वह नए डेटाबेस को खाली ही शुरू कर देगा।
+3. कॉपी की जाँच करें, जिसमें अभी कुछ भी कॉपी नहीं होता:
+
+   ```bash
+   invoke-db-copy --check
+   ```
+
+4. कॉपी करें:
+
+   ```bash
+   invoke-db-copy
+   ```
+
+5. [InvokeAI को निजी तौर पर शुरू करें और कॉपी किए गए डेटाबेस की पुष्टि करें](/start-here/upgrading/#first-start-after-switching-databases)। नेटवर्क एक्सेस वापस चालू करने से पहले जाँचें कि startup log में इच्छित MySQL या MariaDB डेटाबेस का नाम है और administrator sign-in तथा अपेक्षित डेटा मौजूद हैं।
+
+`invoke-db-copy` उस इंस्टॉल को लेता है जिसमें वह चलता है, या जिसका नाम `--root` बताता है, और उस डेटाबेस में कॉपी करता है जिसका नाम उसका `db_url` बताता है। `--target URL` कोई दूसरा डेटाबेस बताता है; command line पर दिया गया पासवर्ड कंप्यूटर के दूसरे users को दिखता है और shell की history में रह जाता है।
+
+यह SQLite डेटाबेस के एक snapshot से कॉपी करता है, जिसे यह डेटाबेस की डायरेक्टरी में बनाता है और बाद में डिलीट कर देता है: इसके लिए डेटाबेस जितनी खाली जगह चाहिए। Target खाली होना चाहिए, जाँच के लिए भी, और कोई भी InvokeAI process उसका उपयोग नहीं कर रहा होना चाहिए।
+
+जब server किसी row को अस्वीकार करेगा, तो यह कुछ भी कॉपी करने से पहले रुक जाता है:
+
+- **ऐसी rows जिनकी foreign keys किसी ऐसी row की ओर इशारा करती हैं जो अब नहीं है**, जिन्हें SQLite डेटाबेस रख सकता है लेकिन server अस्वीकार करता है। `--orphans skip` उन्हें reference के बिना कॉपी करता है जहाँ डेटाबेस उसे वैसे भी हटा देता (ऐसा board जिसकी cover इमेज नहीं रही, बिना cover के रहता है), और बाकी को छोड़ देता है, साथ में वह सब भी जिसे डेटाबेस उनके साथ डिलीट करता है। रिपोर्ट हर table के हिसाब से बताती है कि क्या छोड़ा गया।
+- **ऐसे मान जो server के column की क्षमता से लंबे हैं**, और `max_allowed_packet` के आधे से बड़ी rows।
+
+दो तरह के मान उस रूप में कॉपी किए जाते हैं जिसमें server उन्हें स्टोर करता है:
+
+- **इमेज index के ऐसे vocabulary terms जो सिर्फ़ A-Z के बाहर के किसी अक्षर के case में अलग हैं** (`Äpfel` और `äpfel`), जिन्हें server बराबर मानता है: यह उनमें से एक को रखता है।
+- **भिन्न (fraction) के साथ स्टोर किया गया किसी model का फ़ाइल size**, जिसे bytes की पूर्ण संख्या के रूप में लिखा जाता है।
+
+कॉपी करने के बाद, `invoke-db-copy` कॉपी की हर table की तुलना उसके source से row-दर-row करता है, और सिर्फ़ तभी वे records लिखता है जो उसे InvokeAI द्वारा स्वीकार किया जाने वाला डेटाबेस बनाते हैं। अगर कॉपी विफल होती है या मेल नहीं खाती, तो InvokeAI target को अस्वीकार कर देता है: डेटाबेस को drop करें, उसे फिर से खाली बनाएँ, और `invoke-db-copy` फिर से चलाएँ।
+
+## SQLite पर वापस जाना
+
+`invoke-db-copy --to-sqlite FILE` server डेटाबेस को वापस एक नई SQLite फ़ाइल में कॉपी करता है। सिर्फ़ `db_url` हटाना वापस जाने का तरीका नहीं है: तब InvokeAI वह SQLite डेटाबेस खोलता है जिसका उपयोग वह move से पहले करता था, उसी हालत में जैसा वह तब था। उसके बाद बनाए गए boards, इमेज records, workflows और अकाउंट्स उसमें नहीं होते, और gallery उसके बाद बनाई गई इमेज अब नहीं दिखाती, भले ही उनकी फ़ाइलें outputs फ़ोल्डर में हों।
+
+1. InvokeAI को रोकें और [server डेटाबेस सहित इंस्टॉलेशन का बैकअप लें](/configuration/multi-user-mode/admin-guide/#backups)। अगर source को अपडेट की ज़रूरत है, तो `db_url` को server डेटाबेस पर ही रखें, [अपग्रेड की गई रिलीज़ को निजी तौर पर शुरू करें](/start-here/upgrading/#first-start-after-switching-databases), डेटाबेस और administrator की पुष्टि करें, फिर InvokeAI को फिर से रोकें। कॉपी के दौरान बाहरी routes बंद रखें। `invoke-db-copy` ऐसे server डेटाबेस को कॉपी करने से मना कर देता है जिसका उपयोग कोई InvokeAI process कर रहा हो।
+2. एक नई फ़ाइल में कॉपी करें:
+
+   ```bash
+   invoke-db-copy --to-sqlite invokeai-from-server.db
+   ```
+
+3. इंस्टॉल की डेटाबेस डायरेक्टरी (`db_dir`, डिफ़ॉल्ट रूप से root में `databases`) में, पिछली `invokeai.db` और उससे मेल खाने वाली कोई भी `invokeai.db-wal` और `invokeai.db-shm` फ़ाइलों को एक साथ किसी अलग बैकअप डायरेक्टरी में ले जाएँ। नई फ़ाइल को `invokeai.db` के रूप में उसकी जगह रखें।
+4. `invokeai.yaml` से `db_url` और environment से `INVOKEAI_DB_URL` हटाएँ। [InvokeAI को निजी तौर पर शुरू करें और कॉपी किए गए डेटाबेस की पुष्टि करें](/start-here/upgrading/#first-start-after-switching-databases)। नेटवर्क एक्सेस वापस चालू करने से पहले सक्रिय SQLite path, administrator sign-in और server डेटाबेस से अपेक्षित डेटा की जाँच करें।
+
+Source वह डेटाबेस है जिसका नाम `db_url` बताता है, जब तक `--source URL` कोई दूसरा न बताए; उसमें कोई बदलाव नहीं होता। नई फ़ाइल तभी दिखती है जब हर table अपने source से मेल खाती है, इसलिए विफल कॉपी कोई फ़ाइल पीछे नहीं छोड़ती, और `invoke-db-copy` कभी किसी मौजूदा फ़ाइल को overwrite नहीं करता। Ids वैसे ही आगे बढ़ते हैं जैसे server पर बढ़ रहे थे: किसी queue item को ऐसा id नहीं मिलता जो server पहले ही दे चुका हो।
+
+## सीमाएँ
+
+- **हर डेटाबेस के लिए एक InvokeAI process।** शुरू होते समय एक process, चलते छूट गए queue items को रद्द करता है और अपने साथ आने वाले workflows और style presets को अपडेट करता है, जिसे दूसरा process पलट देगा। पहला process डेटाबेस पर एक lock रखता है; दूसरा शुरू होने से मना कर देता है। अगर कोई process अपना कनेक्शन बंद किए बिना खत्म हो जाता है, क्योंकि उसका कंप्यूटर crash हो गया या नेटवर्क चला गया, तो server दस मिनट के भीतर उसका lock छोड़ देता है; मना करने का संदेश वह query बताता है जिससे कनेक्शन ढूँढकर उसे `KILL` से जल्दी खत्म किया जा सकता है।
+- **एक डेटाबेस सर्वर।** कई लिखने वाले servers वाले सेटअप (Galera, कई primaries वाला group replication) सपोर्ट नहीं हैं।
+- **व्यस्त डेटाबेस।** जब कोई request किसी दूसरे द्वारा रखे गए lock का बहुत देर तक इंतज़ार करता है, कोई खाली कनेक्शन नहीं पाता, या server तक नहीं पहुँच पाता, तो वह HTTP 503 और `Retry-After: 1` के साथ विफल होता है, और उसे दोहराया जा सकता है। अगर ऐसा अक्सर होता है, तो server पर बहुत ज़्यादा भार है या कोई दूसरा प्रोग्राम InvokeAI के डेटाबेस में locks रखे हुए है।
+- **Command-line टूल्स।** अकाउंट commands (`invoke-useradd`, `invoke-userdel`, `invoke-usermod`, `invoke-userlist`) और maintenance scripts, कॉन्फ़िगर किए गए डेटाबेस का उपयोग करते हैं। वे ऐसे डेटाबेस को अस्वीकार करते हैं जिसे InvokeAI ने उनके संस्करण तक अपडेट नहीं किया है। अपग्रेड के बाद, उनका उपयोग करने से पहले [InvokeAI को निजी तौर पर शुरू करें और सक्रिय डेटाबेस की पुष्टि करें](/start-here/upgrading/#first-start-after-switching-databases)।

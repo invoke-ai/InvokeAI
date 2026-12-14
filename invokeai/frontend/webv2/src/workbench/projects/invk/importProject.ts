@@ -225,6 +225,7 @@ export const createArchiveMediaMaterializer = (
           boardId,
           category: item.category,
           contentType: mimeForEntryName(item.name, item.kind),
+          ...(item.createdAt === undefined ? {} : { createdAt: item.createdAt }),
           ...(deps.signal === undefined ? {} : { signal: deps.signal }),
         };
         const name =

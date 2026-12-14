@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from invokeai.app.services.config.config_default import DB_SYNCHRONOUS
+from invokeai.app.services.shared.database.dialect import warm_glob_classes
 from invokeai.app.services.shared.database.engines import (
     SERVER_DIALECTS,
     WRITE_INTENT,
@@ -119,6 +120,8 @@ class Database:
         self._disposed = False
         # The instance lock of a server database (see `hold_instance_lock`).
         self._instance_lock: Optional[InstanceLock] = None
+        if sqlite is not None:
+            warm_glob_classes()
         self.queries = Queries(self)
 
     @classmethod
