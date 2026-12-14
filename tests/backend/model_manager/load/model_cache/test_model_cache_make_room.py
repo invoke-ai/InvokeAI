@@ -7,6 +7,7 @@ import weakref
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import gguf
 import pytest
 import torch
 from safetensors import safe_open
@@ -21,6 +22,9 @@ from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.load.model_loaders.ltx2 import LTX2Gemma4EncoderModel
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
+from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
 from invokeai.backend.util import _windows_weight_transfer, devices
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 from tests.backend.model_manager.conftest import patch_integrated_cuda
@@ -431,6 +435,68 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
             assert "idle1" not in cache._cached_models
             assert "idle2" not in cache._cached_models
             assert result.ram_headroom_satisfied
+    finally:
+        cache.shutdown()
+
+
+def test_impossible_host_request_preserves_accelerator_resident_quantized_cache_entry(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    cache = _make_cache()
+    try:
+        cache.memory_manager.local_ram_cache_size_bytes = 64 * GB
+        module = torch.nn.Linear(32, 1, bias=False, device="meta")
+        quantized = GGMLTensor(
+            torch.empty(34, dtype=torch.uint8, device="meta"),
+            gguf.GGMLQuantizationType.Q8_0,
+            torch.Size((1, 32)),
+            torch.float32,
+        )
+        module.weight = torch.nn.Parameter(quantized, requires_grad=False)
+        cache.put("quantized", module)
+        patch_integrated_cuda(monkeypatch, cache=cache, platform="win32")
+        monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: MB)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
+
+        result = cache.make_room(0, host_bytes_needed=GB)
+
+        assert not result.ram_headroom_satisfied
+        assert result.models_cleared == 0
+        assert "quantized" in cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+def test_quantized_device_wrapper_still_checks_its_cpu_side_payload_for_mapping(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+):
+    cache = _make_cache()
+    try:
+        cache.memory_manager.local_ram_cache_size_bytes = 64 * GB
+        scale_path = tmp_path / "scale.bin"
+        scale_path.write_bytes(b"\0\0\0\0")
+        module = torch.nn.Module()
+        quantized = SDNQTensor(
+            data=torch.empty((1, 32), dtype=torch.int8, device="meta"),
+            quantization_type=SDNQQuantizationType.INT8_SYM,
+            tensor_shape=torch.Size((1, 32)),
+            compute_dtype=torch.float32,
+            scale=torch.from_file(str(scale_path), shared=False, size=1),
+        )
+        module.register_buffer("quantized", quantized)
+        cache.put("quantized", module)
+        patch_integrated_cuda(monkeypatch, cache=cache, platform="win32")
+        monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: MB)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
+        monkeypatch.setattr(_windows_weight_transfer, "is_mapped", lambda start, nbytes: True)
+
+        result = cache.make_room(0, host_bytes_needed=GB)
+
+        assert not result.ram_headroom_satisfied
+        assert result.models_cleared == 1
+        assert "quantized" not in cache._cached_models
     finally:
         cache.shutdown()
 

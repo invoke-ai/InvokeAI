@@ -257,7 +257,7 @@ class CachedModelOnlyFullLoad:
                     continue
                 key = storage_key(v)
                 if key not in copied:
-                    copied[key] = copy_weight_to_device(v, self._compute_device, copy=True)
+                    copied[key] = copy_weight_to_device(v, self._compute_device, copy=True, placement=True)
                 new_state_dict[k] = copied[key]
             self._model.load_state_dict(new_state_dict, assign=True)
         elif isinstance(self._model, torch.nn.Module) and self._alias_groups:
@@ -272,7 +272,9 @@ class CachedModelOnlyFullLoad:
                 for name, tensor in chain(module._parameters.items(), module._buffers.items()):
                     if tensor is not None and needs_bounded_transfer(tensor, self._compute_device):
                         source = tensor.detach() if name in module._parameters else tensor
-                        self._bind_slot(module, name, copy_weight_to_device(source, self._compute_device))
+                        self._bind_slot(
+                            module, name, copy_weight_to_device(source, self._compute_device, placement=True)
+                        )
         self._model.to(self._compute_device)
         self._move_quantized_param_sidecars(self._compute_device)
 

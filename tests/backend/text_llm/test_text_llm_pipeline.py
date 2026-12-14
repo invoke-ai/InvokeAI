@@ -433,7 +433,7 @@ def test_stalled_generation_does_not_block_later_generation(monkeypatch: pytest.
     release_stalled_model = threading.Event()
     stalled_model.generate.side_effect = lambda **kwargs: release_stalled_model.wait()
 
-    with pytest.raises(RuntimeError, match="Text generation stalled"):
+    with pytest.raises(RuntimeError, match="Text LLM generation stalled"):
         TextLLMPipeline(stalled_model, _make_mock_tokenizer()).run("test", device=torch.device("cpu"))
 
     healthy_model = MagicMock()

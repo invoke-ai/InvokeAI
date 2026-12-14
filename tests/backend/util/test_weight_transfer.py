@@ -254,13 +254,45 @@ def test_windows_unproven_ranges_are_never_trimmed(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(win, "_memory_api", lambda: (mapped, mapped))
     with _CudaCopies() as copies:
         for view in (weight, weight[: 2 * page_elements : 2], weight[0].expand(page_elements)):
-            assert torch.equal(cast_to_device(view, _DEVICE), view)
+            assert torch.equal(weight_transfer.copy_weight_to_device(view, _DEVICE, placement=True), view)
     assert not copies.blocks and not mapped.queries
 
     monkeypatch.setattr(mapped, "K32QueryWorkingSetEx", lambda *_: False)
     with _CudaCopies():
-        assert torch.equal(cast_to_device(weight[:page_elements], _DEVICE), weight[:page_elements])
+        assert torch.equal(
+            weight_transfer.copy_weight_to_device(weight[:page_elements], _DEVICE, placement=True),
+            weight[:page_elements],
+        )
     assert not mapped.trims
+
+
+def test_windows_forward_skips_trim_but_placement_keeps_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(weight_transfer, "sys", SimpleNamespace(platform="win32"))
+    path = tmp_path / "weights"
+    path.write_bytes(bytes(4 * mmap.PAGESIZE))
+    weight = torch.from_file(str(path), size=mmap.PAGESIZE, dtype=torch.uint8)
+    mapped = _MappedPages(weight.data_ptr(), [0x8001] * 4)
+    monkeypatch.setattr(win, "_memory_api", lambda: (mapped, mapped))
+
+    with _CudaCopies():
+        assert torch.equal(cast_to_device(weight, _DEVICE), weight)
+    assert not mapped.queries and not mapped.trims
+
+    moved = {}
+    with _CudaCopies():
+        assert torch.equal(move_shared(weight, _DEVICE, moved), weight)
+    assert mapped.queries and mapped.trims
+
+
+def test_dedicated_cuda_skips_storage_inspection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(weight_transfer, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(weight_transfer, "device_is_integrated_cuda", lambda _: False)
+
+    def unexpected_storage_check(_):
+        raise AssertionError("dedicated CUDA must not inspect CPU storage")
+
+    monkeypatch.setattr(weight_transfer, "_external_storage", unexpected_storage_check)
+    assert not weight_transfer.needs_bounded_transfer(torch.empty(1), _DEVICE)
 
 
 def test_shadow_copy_remains_independent_on_the_same_device() -> None:
@@ -287,7 +319,7 @@ def test_windows_trim_leaves_a_private_edit_and_a_locked_page_intact(tmp_path: P
         pytest.skip("Windows denied the one-page working-set lock")
     try:
         with _CudaCopies():
-            result = cast_to_device(weight, _DEVICE)
+            result = weight_transfer.copy_weight_to_device(weight, _DEVICE, placement=True)
         # Inspect before reading the source again, which would bring the pages back.
         pages = (ctypes.c_size_t * 16)()
         pages[::2] = range(start, start + weight.nbytes, page)

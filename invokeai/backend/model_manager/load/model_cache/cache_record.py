@@ -2,7 +2,7 @@ import threading
 import time
 import weakref
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
@@ -122,23 +122,52 @@ class CacheRecord:
     # bounded instead by the holds themselves, which are armed only while a worker is alive.
     abandonment_release_pending: bool = False
 
-    def begin_generation(self, token: object, owner: str) -> None:
-        with self._generation_state_lock:
-            self._generation_progress_token = token
-            self._generation_progress_at = time.monotonic()
-            self._generation_owner = owner
+    def acquire_generation_turn(
+        self,
+        token: object,
+        owner: str,
+        *,
+        timeout: float,
+        poll_interval: float,
+        check_canceled: Callable[[], None],
+        synchronous_placement: bool = False,
+    ) -> None:
+        deadline = time.monotonic() + timeout
+        while True:
+            check_canceled()
+            with self._generation_state_lock:
+                progress_at = self._generation_progress_at
+                placement_active = self._generation_progress_token is not None and progress_at is None
+                holder = self._generation_owner
+                now = time.monotonic()
+            if progress_at is not None:
+                deadline = max(deadline, progress_at + timeout)
+            elif placement_active:
+                deadline = max(deadline, now + timeout)
+            remaining = deadline - now
+            if remaining <= 0:
+                raise RuntimeError(
+                    f"Model {self.key} is busy generating after {timeout}s without progress (holder: {holder})"
+                )
+            if self._generation_lock.acquire(timeout=min(remaining, poll_interval)):
+                with self._generation_state_lock:
+                    self._generation_progress_token = token
+                    self._generation_progress_at = None if synchronous_placement else time.monotonic()
+                    self._generation_owner = owner
+                return
 
     def report_generation_progress(self, token: object) -> None:
         with self._generation_state_lock:
             if self._generation_progress_token is token:
                 self._generation_progress_at = time.monotonic()
 
-    def end_generation(self, token: object) -> None:
+    def release_generation_turn(self, token: object) -> None:
         with self._generation_state_lock:
             if self._generation_progress_token is token:
                 self._generation_progress_token = None
                 self._generation_progress_at = None
                 self._generation_owner = None
+        self._generation_lock.release()
 
     def lock(self, *, ram_only: bool = False) -> None:
         """Both kinds prevent eviction. Only a device holder depends on the current placement."""

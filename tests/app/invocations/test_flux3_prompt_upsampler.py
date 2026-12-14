@@ -11,7 +11,7 @@ from contextlib import contextmanager, nullcontext
 from functools import cache
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 import torch
@@ -187,10 +187,21 @@ def test_the_mode_follows_the_inputs(fields: dict[str, Any], mode: str) -> None:
 
 def test_model_manager_progress_is_reported_for_every_generated_token() -> None:
     harness = _Harness()
+    original_generate = harness.model.generate
 
+    def check_ready_progress(**kwargs: Any) -> torch.Tensor:
+        assert harness.loaded.report_generation_progress.call_args_list == [
+            call(harness.generation_kwargs["progress_token"])
+        ]
+        return original_generate(**kwargs)
+
+    harness.model.generate = check_ready_progress
     harness.run(prompt="A sea.")
 
-    assert harness.loaded.report_generation_progress.call_count == len(harness.model.answer_ids)
+    token = harness.generation_kwargs["progress_token"]
+    assert harness.loaded.report_generation_progress.call_args_list == [call(token)] * (
+        len(harness.model.answer_ids) + 1
+    )
     assert harness.generation_kwargs["owner"] == "FLUX.3 prompt upsampler"
 
 

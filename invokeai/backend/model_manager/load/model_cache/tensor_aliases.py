@@ -78,6 +78,6 @@ def move_shared(tensor: torch.Tensor, device: torch.device, moved: dict[StorageK
     key = storage_key(tensor)
     already_moved = moved.get(key)
     if already_moved is None:
-        already_moved = copy_weight_to_device(tensor, device)
+        already_moved = copy_weight_to_device(tensor, device, placement=True)
         moved[key] = already_moved
     return already_moved

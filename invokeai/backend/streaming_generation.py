@@ -145,9 +145,14 @@ def stream_generation(
     chunks: list[str] = []
     last_emit = 0.0
     try:
-        while not model_ready.wait(CANCEL_POLL_INTERVAL):
+        placement_poll_interval = min(CANCEL_POLL_INTERVAL, timeout / 2)
+        while not model_ready.wait(placement_poll_interval):
             check_canceled()
+            if isinstance(model, LoadedModelWithoutConfig):
+                model.report_generation_progress(progress_token)
         check_canceled()
+        if isinstance(model, LoadedModelWithoutConfig):
+            model.report_generation_progress(progress_token)
         iterator = iter(streamer)
         deadline = time.monotonic() + timeout
         while True:

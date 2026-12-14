@@ -19,10 +19,11 @@ from invokeai.app.invocations import llava_onevision_vllm, text_llm
 from invokeai.app.invocations.flux3 import flux3_prompt_upsampler
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
+from invokeai.app.services.shared.invocation_context import ModelsInterface
 from invokeai.backend import llava_onevision_pipeline, text_llm_pipeline
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import memory_manager
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.taxonomy import ModelType
 from invokeai.backend.util import device_pool
@@ -169,7 +170,7 @@ def generation(request, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("mode", ["callback", "timeout", "after_end"])
 def test_early_return_keeps_cache_and_loan_until_generation_exits(generation, mode, monkeypatch):
-    cache, record, model, events, run, _ = generation
+    cache, record, model, events, run, model_type = generation
     model.mode = mode
     # An exception from the callback is not a timeout from the queue.
     callback_error = queue.Empty("progress failed")
@@ -200,7 +201,8 @@ def test_early_return_keeps_cache_and_loan_until_generation_exits(generation, mo
         patch.setattr(_Processor, "__call__", lambda *a, **kw: pytest.fail("prepared inputs before admission"))
         patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.05)
         patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.05)
-        with pytest.raises(RuntimeError, match="busy"):
+        expected_holder = "Text LLM" if model_type is ModelType.TextLLM else "LLaVA OneVision image-to-prompt"
+        with pytest.raises(RuntimeError, match=f"holder: {expected_holder}"):
             run()
     assert cache.lock(record, None)
     cache.unlock(record)
@@ -254,8 +256,8 @@ def test_generation_wait_follows_holder_output_past_its_timeout(generation, monk
             errors.append(error)
 
     with monkeypatch.context() as patch:
-        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.2)
-        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.2)
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 1)
+        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 1)
         holder = threading.Thread(target=run_and_capture)
         holder.start()
         waiter = None
@@ -265,7 +267,7 @@ def test_generation_wait_follows_holder_output_past_its_timeout(generation, monk
             waiter = threading.Thread(target=run_and_capture)
             waiter.start()
             assert waiting.wait(30)
-            waiter.join(0.35)
+            waiter.join(2)
             assert waiter.is_alive()
         finally:
             model.release.set()
@@ -296,7 +298,8 @@ def test_flux3_waits_for_the_streaming_turn_on_the_same_record(generation, monke
     context = MagicMock()
     context.models.get_config.return_value = SimpleNamespace(type=ModelType.TextLLM, name="model", supports_images=True)
     context.models.load.return_value = upsampler
-    context.models.offload_from_vram.side_effect = lambda identifier: offloads.append(identifier.key)
+    context.models._services.model_manager.load.ram_cache.offload_model_from_vram.side_effect = offloads.append
+    context.models.offload_from_vram = lambda identifier: ModelsInterface.offload_from_vram(context.models, identifier)
     context.util.is_canceled.side_effect = canceled.is_set
     monkeypatch.setattr(
         flux3_prompt_upsampler, "load_text_llm_tokenizer_and_processor", lambda *a, **kw: (None, object())
@@ -316,12 +319,13 @@ def test_flux3_waits_for_the_streaming_turn_on_the_same_record(generation, monke
         try:
             assert waiting.wait(30)
             if outcome == "cancel":
-                canceled.set()
-                with pytest.raises(CanceledException):
-                    future.result(timeout=30)
-                assert calls == []
-                assert offloads == ["model"]
-                assert record.is_locked
+                with MODEL_LOAD_LOCK.write_lock():
+                    canceled.set()
+                    with pytest.raises(CanceledException):
+                        future.result(timeout=2)
+                    assert calls == []
+                    assert offloads == []
+                    assert record.is_locked
             else:
                 with pytest.raises(TimeoutError):
                     future.result(timeout=0.05)
@@ -338,10 +342,20 @@ def test_flux3_waits_for_the_streaming_turn_on_the_same_record(generation, monke
         assert cache._cached_models.get("model") is None
 
 
-def test_flux3_token_progress_extends_a_waiter_deadline(generation, monkeypatch):
+@pytest.mark.parametrize("emit_progress", [True, False], ids=["tokens-keep-waiter-alive", "silent-holder-times-out"])
+def test_flux3_waiter_deadline_tracks_placement_and_tokens(generation, monkeypatch, emit_progress):
     cache, record, model, _, run, _ = generation
     upsampler = _load(cache)
     started, release = threading.Event(), threading.Event()
+    placement_started, finish_placement = threading.Event(), threading.Event()
+    original_cache_lock = cache.lock
+
+    def slow_cache_lock(*args, **kwargs):
+        placement_started.set()
+        assert finish_placement.wait(5)
+        return original_cache_lock(*args, **kwargs)
+
+    monkeypatch.setattr(cache, "lock", slow_cache_lock)
     results, errors = [], []
     context = MagicMock()
     context.models.get_config.return_value = SimpleNamespace(type=ModelType.TextLLM, name="model", supports_images=True)
@@ -350,8 +364,11 @@ def test_flux3_token_progress_extends_a_waiter_deadline(generation, monkeypatch)
 
     def upsample(active, *args, on_generation_progress, **kwargs):
         started.set()
-        while not release.wait(0.01):
-            on_generation_progress()
+        if emit_progress:
+            while not release.wait(0.01):
+                on_generation_progress()
+        else:
+            assert release.wait(5)
         return "upscaled caption"
 
     monkeypatch.setattr(
@@ -370,21 +387,32 @@ def test_flux3_token_progress_extends_a_waiter_deadline(generation, monkeypatch)
             errors.append(error)
 
     with monkeypatch.context() as patch:
-        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.2)
-        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.2)
-        patch.setattr(flux3_prompt_upsampler, "STREAM_TIMEOUT", 0.2)
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 1)
+        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 1)
+        patch.setattr(flux3_prompt_upsampler, "STREAM_TIMEOUT", 1)
         holder = threading.Thread(target=call, args=(lambda: node.invoke(context).value,))
         holder.start()
         waiter = None
         try:
-            assert started.wait(30)
+            assert placement_started.wait(30)
             waiting = _signal_generation_wait(record)
             waiter = threading.Thread(target=call, args=(run,))
             waiter.start()
             assert waiting.wait(30)
-            waiter.join(0.5)
+            waiter.join(2)
             assert waiter.is_alive()
+            finish_placement.set()
+            assert started.wait(30)
+            waiter.join(2)
+            if emit_progress:
+                assert waiter.is_alive()
+            else:
+                assert not waiter.is_alive()
+                assert len(errors) == 1
+                assert isinstance(errors[0], RuntimeError)
+                assert "holder: FLUX.3 prompt upsampler" in str(errors[0])
         finally:
+            finish_placement.set()
             release.set()
             holder.join(30)
             if waiter is not None and waiter.ident is not None:
@@ -393,9 +421,50 @@ def test_flux3_token_progress_extends_a_waiter_deadline(generation, monkeypatch)
     assert not holder.is_alive()
     assert waiter is not None
     assert not waiter.is_alive()
-    assert not errors
     assert "upscaled caption" in results
-    assert "ok" in results
+    if emit_progress:
+        assert not errors
+        assert "ok" in results
+    else:
+        assert len(errors) == 1
+        assert "ok" not in results
+    assert cache.locks_held() == 0
+
+
+@pytest.mark.parametrize("generation", [ModelType.TextLLM], indirect=True)
+def test_flux3_placement_failure_releases_generation_turn(generation, monkeypatch):
+    cache, _, _, _, _, _ = generation
+    loaded = _load(cache)
+
+    def fail_placement(*args, **kwargs):
+        raise RuntimeError("placement failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cache, "lock", fail_placement)
+        with ExitStack() as resources:
+            with pytest.raises(RuntimeError, match="placement failed"):
+                with loaded.model_for_generation(
+                    resources,
+                    timeout=1,
+                    check_canceled=lambda: None,
+                    poll_interval=0.01,
+                    progress_token=object(),
+                    owner="FLUX.3 prompt upsampler",
+                    synchronous_placement=True,
+                ):
+                    pytest.fail("placement must fail before entering the model")
+
+    retry = _load(cache)
+    with ExitStack() as resources:
+        with retry.model_for_generation(
+            resources,
+            timeout=1,
+            check_canceled=lambda: None,
+            poll_interval=0.01,
+            progress_token=object(),
+            owner="retry",
+        ):
+            pass
     assert cache.locks_held() == 0
 
 
@@ -405,7 +474,12 @@ def test_late_progress_from_a_previous_turn_does_not_extend_the_next_wait(genera
     old_token = object()
     with ExitStack() as resources:
         with previous.model_for_generation(
-            resources, timeout=1, check_canceled=lambda: None, poll_interval=0.01, progress_token=old_token
+            resources,
+            timeout=1,
+            check_canceled=lambda: None,
+            poll_interval=0.01,
+            progress_token=old_token,
+            owner="previous test holder",
         ):
             pass
 
@@ -414,7 +488,12 @@ def test_late_progress_from_a_previous_turn_does_not_extend_the_next_wait(genera
     started = time.monotonic()
     with ExitStack() as resources:
         with current.model_for_generation(
-            resources, timeout=1, check_canceled=lambda: None, poll_interval=0.01, progress_token=current_token
+            resources,
+            timeout=1,
+            check_canceled=lambda: None,
+            poll_interval=0.01,
+            progress_token=current_token,
+            owner="current test holder",
         ):
 
             def report_stale_progress():
@@ -429,12 +508,14 @@ def test_late_progress_from_a_previous_turn_does_not_extend_the_next_wait(genera
                         timeout=0.05,
                         check_canceled=report_stale_progress,
                         poll_interval=0.01,
+                        progress_token=object(),
+                        owner="test waiter",
                     )
     assert cache.locks_held() == 0
 
 
 def test_generation_wait_for_model_placement_is_outside_output_timeout(generation, monkeypatch):
-    cache, _, model, _, run, _ = generation
+    cache, record, model, _, run, _ = generation
     entered = threading.Event()
     release = threading.Event()
     original_lock = cache.lock
@@ -445,20 +526,41 @@ def test_generation_wait_for_model_placement_is_outside_output_timeout(generatio
         return original_lock(*args, **kwargs)
 
     monkeypatch.setattr(cache, "lock", slow_lock)
+
     model.mode = "healthy"
-    result = []
+    results, errors = [], []
+
+    def run_and_capture():
+        try:
+            results.append(run())
+        except BaseException as error:
+            errors.append(error)
+
     with monkeypatch.context() as patch:
-        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 0.05)
-        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 0.05)
-        caller = threading.Thread(target=lambda: result.append(run()))
-        caller.start()
-        assert entered.wait(30)
-        caller.join(0.15)
-        assert caller.is_alive()
-        release.set()
-        caller.join(30)
-    assert not caller.is_alive()
-    assert result == ["ok"]
+        patch.setattr(text_llm_pipeline, "STREAM_TIMEOUT", 1)
+        patch.setattr(llava_onevision_pipeline, "STREAM_TIMEOUT", 1)
+        holder = threading.Thread(target=run_and_capture)
+        holder.start()
+        waiter = None
+        try:
+            assert entered.wait(30)
+            waiting = _signal_generation_wait(record)
+            waiter = threading.Thread(target=run_and_capture)
+            waiter.start()
+            assert waiting.wait(30)
+            waiter.join(2)
+            assert waiter.is_alive()
+        finally:
+            release.set()
+            holder.join(30)
+            if waiter is not None and waiter.ident is not None:
+                waiter.join(30)
+
+    assert not holder.is_alive()
+    assert waiter is not None and not waiter.is_alive()
+    assert not errors
+    assert results == ["ok", "ok"]
+    assert cache.locks_held() == 0
 
 
 def test_generation_wait_is_cancellable(generation, monkeypatch):

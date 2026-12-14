@@ -167,7 +167,7 @@ class TextLLMPipeline:
             self._model,
             device=device,
             tokenizer=self._tokenizer,
-            label="Text",
+            label="Text LLM",
             timeout=STREAM_TIMEOUT,
             progress_callback=progress_callback,
             is_canceled=is_canceled,

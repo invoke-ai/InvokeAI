@@ -655,20 +655,40 @@ class MemoryManager:
 
     @staticmethod
     def _may_retain_file_mapping(cache_entry: CacheRecord) -> bool:
+        from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+        from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
         from invokeai.backend.util._windows_weight_transfer import is_mapped
 
         # One view can keep the entire Windows mapping committed, even in a retained CPU copy.
         cached = cache_entry.cached_model
         shadow = cached.get_cpu_state_dict() or {}
         for tensor in chain(shadow.values(), cached.model.parameters(), cached.model.buffers()):
-            if type(tensor) not in (torch.Tensor, torch.nn.Parameter) or tensor.layout != torch.strided:
+            if not isinstance(tensor, torch.Tensor):
                 return True
-            if tensor.device.type != "cpu":
+            if isinstance(tensor, SDNQTensor):
+                storage_tensors = tensor.storage_tensors()
+            elif isinstance(tensor, GGMLTensor):
+                storage_tensors = (tensor.quantized_data,)
+            elif type(tensor) in (torch.Tensor, torch.nn.Parameter):
+                storage_tensors = (tensor,)
+            elif tensor.device.type != "cpu":
                 continue
-            storage = tensor.untyped_storage()
-            # Both mmap and pread have fixed-size storage. Only a known private allocation rules out a mapping.
-            if not storage.resizable() and is_mapped(storage.data_ptr(), storage.nbytes()) is not False:
+            else:
                 return True
+
+            if not storage_tensors:
+                return True
+            for storage_tensor in storage_tensors:
+                if not isinstance(storage_tensor, torch.Tensor):
+                    return True
+                if storage_tensor.device.type != "cpu":
+                    continue
+                if storage_tensor.layout != torch.strided:
+                    return True
+                storage = storage_tensor.untyped_storage()
+                # Both mmap and pread have fixed-size storage. Only a known private allocation rules out a mapping.
+                if not storage.resizable() and is_mapped(storage.data_ptr(), storage.nbytes()) is not False:
+                    return True
         return False
 
     @staticmethod

@@ -43,7 +43,7 @@ class LlavaOnevisionPipeline:
             self._vllm_model,
             device=device,
             tokenizer=tokenizer,
-            label="Image-to-prompt",
+            label="LLaVA OneVision image-to-prompt",
             timeout=STREAM_TIMEOUT,
             progress_callback=progress_callback,
             is_canceled=is_canceled,
