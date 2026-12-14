@@ -1,0 +1,120 @@
+---
+title: SD1.5- und SDXL-Geschwindigkeit
+description: Zwei optionale Einstellungen für SD1.5 und SDXL, float16-Akkumulation im UNet und ein bfloat16-VAE, und was jede kostet.
+lastUpdated: 2026-12-04
+sidebar:
+  order: 9
+---
+
+Zwei globale Einstellungen beschleunigen die Generierung mit SD1.5 und SDXL. Beide sind **optional**, und beide können das Bild beim
+selben Seed verändern. Sie sind voneinander unabhängig: Verwenden Sie eine oder beide. Setzen Sie sie in Ihrer
+[`invokeai.yaml`](/configuration/invokeai-yaml/) und starten Sie InvokeAI neu.
+
+## Float16-Akkumulation
+
+```yaml
+fp16_accumulation: true # default: false
+```
+
+Eine Matrixmultiplikation in float16 kann ihre Produkte in float16 oder in float32 aufsummieren. PyTorch akkumuliert standardmäßig in float32,
+was genauer ist; `fp16_accumulation` lässt die GPU in float16 akkumulieren, was schneller ist. InvokeAI schaltet es nur ein,
+während das UNet eines SD1.5-, SDXL- oder SDXL-Refiner-Modells entrauscht, und danach wieder aus. Text-Encoder und
+VAEs laufen nicht innerhalb dieses Fensters.
+
+Gemessen auf einer RTX 4090 mit einem SDXL-Modell in float16 (Classifier-Free Guidance, Batch von 2) ist der UNet-Schritt 1,15- bis
+1,2-mal schneller:
+
+| Bildgröße | UNet-Schritt, Standard | UNet-Schritt, `fp16_accumulation` | Beschleunigung |
+| --- | --- | --- | --- |
+| 720×1280 | 133,9 ms | 111,5 ms | 1,20× |
+| 1440×2560 | 595,7 ms | 519,9 ms | 1,15× |
+
+Bei 1024×1024 ist der Schritt etwa 1,19-mal schneller. Ein ganzes 1024×1024-Bild mit 30 Schritten verkürzte sich von 4,59 s auf 3,89 s.
+
+Was Sie erwarten können:
+
+- **Bilder ändern sich beim selben Seed.** Die Komposition bleibt, die Feindetails unterscheiden sich. Gegenüber dem Standardergebnis in
+  float16 lag der Unterschied bei 23 bis 41 dB PSNR, etwas mehr Veränderung, als allein der Wechsel des Attention-Kernels bewirkt
+  (27 bis 46 dB).
+- **Nur float16-Modelle auf NVIDIA-GPUs sind betroffen.** SD1.5 und SDXL laufen auf den meisten GPUs in float16; ein Modell, das in
+  bfloat16 oder float32 läuft, bleibt unverändert. Die Einstellung wird nicht angewendet auf AMD (ROCm), wo sie auf einer RX
+  9060 XT keinen Effekt zeigte, auf der CPU oder auf Apple Silicon, und nicht auf SD2, das nicht gemessen ist.
+- **Das Flag gilt für den ganzen Prozess.** PyTorch bietet die Einstellung nur für den ganzen Prozess an, nicht pro GPU oder
+  pro Thread. InvokeAI hält sie nur während eines SD1.5- oder SDXL-Denoise, aber jede andere Arbeit im selben InvokeAI-Prozess,
+  die zu dieser Zeit läuft, akkumuliert für diese Zeit ebenfalls in float16: eine zweite Sitzung auf einer anderen GPU oder, auf einer einzelnen GPU,
+  ein Modell, das neben dem Denoise läuft, etwa ein LLM zur Prompt-Erweiterung. Sie wird zurückgeschaltet, wenn das letzte solche Denoise
+  endet.
+
+## VAE-Genauigkeit
+
+```yaml
+sd_vae_half_precision: float16 # default; or bfloat16
+```
+
+Der VAE der Nodes Latents to Image und Image to Latents für SD1.5 und SDXL sowie der Nodes Create Denoise Mask und Create
+Gradient Mask läuft in float32, wenn die Option `fp32` des Nodes eingeschaltet ist, und sonst in halber Genauigkeit.
+`sd_vae_half_precision` wählt diese halbe Genauigkeit. Die Invoke-Oberfläche sendet `fp32`, sofern Sie **VAE Precision** nicht auf
+FP16 stellen (der Standard ist FP32). Die Einstellung und der unten beschriebene Fallback wirken in der Oberfläche also erst, wenn VAE Precision auf FP16 steht, und
+in Workflows und API-Aufrufen, die `fp32` ausgeschaltet lassen. Unter `bfloat16` bedeuten das „FP16“ der Oberfläche und das
+`vae_precision: fp16` der Metadaten bfloat16.
+
+Der Standard `float16` ist der genauere der beiden, aber manche SDXL-VAEs laufen darin über: Ihre Ausgabe enthält
+nicht endliche Werte, und das Bild wird schwarz. `bfloat16` hat den Wertebereich von float32, sodass dieser Überlauf nicht vorkommt. Es ist
+etwas ungenauer und braucht auf NVIDIA-GPUs denselben Arbeitsspeicher wie float16 (gemessen); auf AMD (MIOpen)
+zeigen die mit InvokeAI gelieferten Messungen beim Dekodieren unter Windows bis etwa das Dreifache des Arbeitsspeichers von float16 und beim Kodieren etwa
+das 1,5-Fache, unter Linux etwa dasselbe. AMD-GPUs behalten bfloat16 unabhängig von ihrer Generation; Geschwindigkeit und
+Speicherbedarf auf älteren wie der RX-6000-Serie sind nicht gemessen. Die Option `fp32` der Nodes führt den VAE immer in
+float32 aus. Mit `keep_ram_copy_of_weights: false` behält ein VAE, der zuletzt in bfloat16 lief, bfloat16-gerundete Gewichte, bis er
+ausgelagert wird, und jeder spätere Lauf dieses VAE, auch in float16, beginnt mit diesen gerundeten Gewichten.
+
+Gemessen auf einer RTX 4090 mit SDXL-VAEs bei Bildern von 1440×2560:
+
+| | float32 | bfloat16 |
+| --- | --- | --- |
+| Gekacheltes Dekodieren | 1,60 s | 0,91 s |
+| Ungekacheltes Kodieren | 0,79 s | 0,37 s |
+
+Ein bfloat16-Decode wich vom float32-Decode um 54,8 dB PSNR ab (im Mittel 0,2 von 255 Stufen); ein anderer SDXL-VAE
+kam bei 1024×1024 auf 49 dB. Ein getesteter VAE lief in float16 bei allen vier Bildern über, im Encode und im Decode,
+und lief in bfloat16 ohne Probleme.
+
+Auf einem Gerät ohne bfloat16-Hardware (NVIDIA-GPUs vor Ampere (RTX-30-Serie, A100)) läuft `bfloat16` als float32, und
+auf der CPU läuft der VAE in float32.
+
+### Ein ganzer Workflow
+
+Ein zweistufiger Workflow auf einer RTX 4090 mit diesem VAE: 720×1280, 50 Schritte, dann ein bikubisches Hochskalieren auf 1440×2560, ein Image-to-Latents-
+Encode, 25 Schritte ab einem Denoising-Start von 0,5 und ein gekacheltes Decode. Median pro Bild (Minimum bis Maximum) über 6
+Bilder je Einstellung, ohne dass sonst etwas lief:
+
+| Einstellung | Zeit pro Bild |
+| --- | --- |
+| VAE-Nodes in float32 | 24,2 s (24,0-26,0) |
+| VAE-Nodes in float16, automatischer Fallback auf bfloat16 (eine Warnung) | 22,9 s (22,9-25,0) |
+| `fp16_accumulation`, VAE-Nodes in float32 | 21,5 s (21,4-21,6) |
+| `fp16_accumulation` und `sd_vae_half_precision: bfloat16` | 20,3 s (20,2-20,3) |
+
+Beide Einstellungen zusammen sind 1,19-mal schneller als die Standardwerte der Invoke-Oberfläche (VAE-Nodes in float32) und 1,13-mal schneller als
+der eigene Standard der Nodes (VAE-Nodes in float16 mit dem automatischen Fallback: 22,9 s gegenüber 20,3 s).
+
+Mit bfloat16-VAE-Nodes stimmte das Endbild mit dem float32-Bild bei 31,4 bis 31,6 dB PSNR überein: dasselbe Bild mit leichten
+Detailunterschieden, da der bfloat16-Encode den zweiten Durchgang speist. Mit `fp16_accumulation` (allein oder mit dem
+bfloat16-VAE) lag die Übereinstimmung bei 22 bis 26 dB: dieselbe Komposition und andere Details, ohne Artefakte in den
+geprüften Ausschnitten.
+
+Der Gewinn in der Invoke-Oberfläche ist daher: Stellen Sie VAE Precision auf FP16 und `sd_vae_half_precision: bfloat16`, und die
+VAE-Nodes laufen in halber Genauigkeit statt in float32 (die bfloat16-VAE-Nodes sind die schnelleren der beiden in der Tabelle
+oben), ohne schwarze Bilder.
+
+### Automatischer Fallback
+
+Sie brauchen `bfloat16` nicht, um schwarze Bilder zu vermeiden. Wenn ein VAE, der in float16 läuft, aus endlichen
+Latents eine nicht endliche Ausgabe erzeugt, protokolliert InvokeAI eine Warnung, die den VAE nennt, wiederholt die Operation in bfloat16 (float32 auf der CPU
+und auf einem Gerät ohne bfloat16-Hardware) und merkt sich den VAE bis zum Neustart von InvokeAI. Spätere Läufe mit diesem VAE gehen
+direkt auf den Fallback, sodass nur der erste für den fehlgeschlagenen Versuch zahlt, der einen zusätzlichen Lauf der Operation kostet.
+`sd_vae_half_precision: bfloat16` überspringt diesen Versuch für jeden VAE. Der Fallback gilt für dieselben vier Nodes;
+bfloat16- oder float32-Läufe prüft er nicht. Sind die Latents, die das Decode erhält, bereits nicht endlich (ein NaN aus dem
+Denoise), wird der VAE nicht verantwortlich gemacht: Es wird nichts wiederholt oder gemerkt, und das Log sagt, dass die Latents nicht endlich sind.
+
+Ist der Fallback float32, braucht die Wiederholung mehr Speicher, als der float16-Versuch reserviert hat. Die Wiederholung berechnet und
+reserviert ihren Speicher für float32 neu, statt in der float16-Reservierung zu laufen.
