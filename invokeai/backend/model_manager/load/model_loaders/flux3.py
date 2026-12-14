@@ -55,8 +55,12 @@ from invokeai.backend.quantization.fp8_scaled import (
     translate_torchao_fp8_layers,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
-from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
-from invokeai.backend.quantization.gguf.utils import TORCH_COMPATIBLE_QTYPES
+from invokeai.backend.quantization.gguf.loaders import (
+    UNQUANTIZED_GGML_TYPES,
+    ggml_unpack_is_zero_copy,
+    gguf_sd_loader,
+    unpack_ggml_at_load,
+)
 from invokeai.backend.quantization.int8_convrot import (
     parse_comfy_quant_marker,
 )
@@ -343,8 +347,8 @@ class Flux3GGUFCheckpointModel(ModelLoader):
         if adaln is not None:
             if isinstance(adaln, GGMLTensor):
                 output_bytes = adaln.tensor_shape.numel() * compute_dtype.itemsize
-                if adaln._ggml_quantization_type in TORCH_COMPATIBLE_QTYPES:
-                    conversion_bytes = output_bytes if adaln.quantized_data.dtype == compute_dtype else 2 * output_bytes
+                if adaln._ggml_quantization_type in UNQUANTIZED_GGML_TYPES:
+                    conversion_bytes = output_bytes if ggml_unpack_is_zero_copy(adaln) else 2 * output_bytes
                 else:
                     conversion_bytes = output_bytes * (1 + HOST_DEQUANT_PEAK_COPIES)
             else:
