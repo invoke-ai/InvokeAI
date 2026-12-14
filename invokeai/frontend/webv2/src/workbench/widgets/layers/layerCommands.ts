@@ -4,6 +4,8 @@ import type {
   CanvasDocumentContractV3,
   CanvasDocumentModel,
   CanvasEngineLayerCapability,
+  CanvasLayerCapability,
+  CanvasLayerContract,
   DocumentCommand,
   PrepareEditResult,
   StructuralCommitResult,
@@ -15,7 +17,11 @@ import { nextLayerName } from '@workbench/canvasProjectMutations';
 import { publishLayerPanelSelection, readLayerPanelState, setLayerGroupExpanded } from '@workbench/layerPanelState';
 import { useNotify } from '@workbench/useNotify';
 import { useCanvasDocumentRead } from '@workbench/widgets/canvas/engineStoreHooks';
-import { reportLayerOperation, reportStructuralCommit } from '@workbench/widgets/canvas/useStructuralCommit';
+import {
+  reportLayerOperation,
+  reportMaskEdit,
+  reportStructuralCommit,
+} from '@workbench/widgets/canvas/useStructuralCommit';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -296,6 +302,26 @@ export const duplicateLayers = async (deps: LayerCommandDeps, ids: readonly stri
   }
   reportError(t('widgets.layers.actions.actionFailed'), t('widgets.layers.actions.copyFailed'));
   return 'failed';
+};
+
+export const INVERTIBLE_MASK_LAYER_TYPES = ['inpaint_mask', 'regional_guidance'] as const;
+
+export const isInvertibleMaskLayer = (layer: CanvasLayerContract): boolean =>
+  (INVERTIBLE_MASK_LAYER_TYPES as readonly string[]).includes(layer.type);
+
+/**
+ * Inverts a mask layer as one undo step: the Properties pane, the layer menu and the Canvas command all run this.
+ * The engine refuses a locked, disabled or unready layer, and the refusal is reported; `busy` and an empty domain stay silent.
+ */
+export const invertLayerMask = (
+  engine: { readonly layers: Pick<CanvasLayerCapability, 'invertMask'> } | null,
+  layerId: string,
+  reportError: (title: string, message: string) => void,
+  t: TFunction
+): void => {
+  if (engine) {
+    reportMaskEdit(engine.layers.invertMask(layerId), reportError, t);
+  }
 };
 
 type LayerCommandReadEngine = CanvasCoreStoreCapability & {

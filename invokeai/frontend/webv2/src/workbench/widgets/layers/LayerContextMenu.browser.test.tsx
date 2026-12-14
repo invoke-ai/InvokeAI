@@ -178,6 +178,17 @@ describe('Layers context menu over a real engine', () => {
     expect(engine.history.getEntries().past).toEqual(['Merge masks']);
   });
 
+  it('inverts a mask as one undo step', async () => {
+    // An empty mask needs no decoded pixels, so the engine can invert it without a mounted stage.
+    const empty = { bitmap: null, fill: { color: '#e45050', style: 'solid' }, offset: { x: 0, y: 0 } };
+    const { engine, openMenu } = await renderMenu([maskLayer('mask', { mask: empty } as Partial<CanvasLayerContract>)]);
+
+    await openMenu('mask');
+    await act(() => item('Invert mask').click());
+
+    await vi.waitFor(() => expect(engine.history.getEntries().past).toEqual(['Invert mask']));
+  });
+
   it('removes a layer from its group as one undo step', async () => {
     const { document, engine, openMenu } = await renderMenu([
       groupContract('G', [imageLayer('child'), imageLayer('sibling')]),

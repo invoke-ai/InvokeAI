@@ -123,7 +123,7 @@ describe('getLayerContextMenuLayout', () => {
     ]);
   });
 
-  it('keeps the primary section lean now the panes own the per-type additions', () => {
+  it('lists the per-type primary actions for masks', () => {
     const inpaint = createInpaintMaskLayer('Mask', 'mask');
     const regional = createRegionalGuidanceLayer('Region', undefined, 'region');
 
@@ -137,6 +137,7 @@ describe('getLayerContextMenuLayout', () => {
         'flip(flip-horizontal,flip-vertical)',
         'add-noise',
         'add-denoise-limit',
+        'invert-mask',
         'extract-masked-area',
       ],
       presentation: 'list',
@@ -151,6 +152,7 @@ describe('getLayerContextMenuLayout', () => {
         'flip(flip-horizontal,flip-vertical)',
         'regional-auto-negative',
         'add-reference-image',
+        'invert-mask',
       ],
       presentation: 'list',
     });

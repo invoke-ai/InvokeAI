@@ -44,9 +44,9 @@ import {
   baselineConfig,
   type CanvasPreparedEngine,
   type PreparedCommitOutcome,
-  reportMaskEdit,
   useStructuralPreview,
 } from '@workbench/widgets/canvas/useStructuralCommit';
+import { invertLayerMask } from '@workbench/widgets/layers/layerCommands';
 import { MASK_FILL_STYLES } from '@workbench/widgets/layers/layerOps';
 import { PaletteIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
@@ -356,11 +356,10 @@ export const RegionalGuidanceSettings = ({ engine, layer }: RegionalGuidanceSett
   );
 
   const notify = useNotify();
-  const handleInvert = useCallback(() => {
-    if (engine) {
-      reportMaskEdit(engine.layers.invertMask(layer.id), notify.error, t);
-    }
-  }, [engine, layer.id, notify, t]);
+  const handleInvert = useCallback(
+    () => invertLayerMask(engine, layer.id, notify.error, t),
+    [engine, layer.id, notify, t]
+  );
 
   const styleValue = useMemo(() => [fill.style], [fill.style]);
 

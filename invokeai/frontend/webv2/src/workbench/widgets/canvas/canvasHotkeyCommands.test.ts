@@ -5,6 +5,7 @@ import type {
   CanvasInteractionState,
   CanvasLayerContract,
   CanvasNodeContract,
+  MaskEditResult,
   MergeDownResult,
   NewRasterLayerResult,
 } from '@workbench/canvas-engine/api';
@@ -81,6 +82,7 @@ const createEngine = (interaction: Partial<CanvasInteractionState> = {}) => {
     },
     layers: {
       clearMask: vi.fn(() => ({ status: 'committed' })),
+      invertMask: vi.fn((): MaskEditResult => ({ status: 'committed' })),
       commitPrepared: vi.fn(() => ({ status: 'committed' as const })),
       endStructuralPreview: vi.fn(),
       commitStructural: vi.fn(),
@@ -400,6 +402,39 @@ describe('mergeDown', () => {
     expect(explainMergeDown(document)).toEqual([
       [`merge-down:b:${reason}`, title, `widgets.layers.actions.${message}`],
     ]);
+  });
+});
+
+describe('invertMask', () => {
+  const maskOf = (type: 'inpaint_mask' | 'regional_guidance') =>
+    rasterLayer('m', { type } as Partial<CanvasLayerContract>);
+
+  it.each(['inpaint_mask', 'regional_guidance'] as const)(
+    'inverts a selected %s and reports a refusal as the Properties button does',
+    (type) => {
+      const engine = createEngine();
+      engine.layers.invertMask.mockReturnValueOnce({ status: 'locked' });
+      const ctx = contextOf({ document: documentOf([maskOf(type)], 'm'), engine, selectedLayerIds: ['m'] });
+
+      executeCanvasHotkeyCommand('canvas.invertMask', ctx);
+
+      expect(engine.layers.invertMask).toHaveBeenCalledExactlyOnceWith('m');
+      expect(ctx.layerCommands.reportError).toHaveBeenCalledExactlyOnceWith(
+        'widgets.layers.actions.actionFailed',
+        'widgets.layers.actions.locked'
+      );
+    }
+  );
+
+  it.each([
+    ['a raster layer', documentOf([rasterLayer('a')], 'a')],
+    ['a group', { ...documentOf([], 'g'), stacks: stacksFrom([groupContract('g', [maskOf('inpaint_mask')])]) }],
+    ['nothing', documentOf([maskOf('inpaint_mask')], null)],
+  ])('does nothing with %s selected', (_, document) => {
+    const ctx = contextOf({ document });
+    executeCanvasHotkeyCommand('canvas.invertMask', ctx);
+    expect((ctx.engine as ReturnType<typeof createEngine>).layers.invertMask).not.toHaveBeenCalled();
+    expect(ctx.layerCommands.reportError).not.toHaveBeenCalled();
   });
 });
 

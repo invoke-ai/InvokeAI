@@ -37,6 +37,8 @@ import {
   deleteLayers,
   duplicateLayers,
   groupLayers,
+  invertLayerMask,
+  isInvertibleMaskLayer,
   prepareNewRasterLayer,
   ungroupLayers,
   type LayerCommandDeps,
@@ -82,6 +84,7 @@ export const CANVAS_ONLY_HOTKEYS = [
   ['canvas.cropAllLayersToFrame', 'widgets.canvas.contextMenu.cropAllLayersToBbox', []],
   ['canvas.flipHorizontal', 'widgets.transform.flipHorizontal', []],
   ['canvas.flipVertical', 'widgets.transform.flipVertical', []],
+  ['canvas.invertMask', 'widgets.layers.maskFill.invert', []],
 ] as const satisfies readonly HotkeyTableEntry[];
 
 const FLIP_LABEL_KEYS = {
@@ -265,6 +268,11 @@ export const executeCanvasHotkeyCommand = (commandId: string, ctx: CanvasHotkeyC
       ctx.reportLayerOperation(flipped.status);
     } else if (flipped && flipped.status !== 'previewed') {
       ctx.reportStructuralCommit(flipped);
+    }
+  } else if (commandId === 'canvas.invertMask') {
+    // Only a selected mask has pixels to invert; any other selection leaves the command a no-op.
+    if (selectedLayer && isInvertibleMaskLayer(selectedLayer)) {
+      invertLayerMask(engine, selectedLayer.id, ctx.layerCommands.reportError, ctx.layerCommands.t);
     }
   } else if (commandId === 'canvas.toggleNonRasterLayers') {
     // Hide overlays without disabling generation content; showing restores individually hidden nodes too.
