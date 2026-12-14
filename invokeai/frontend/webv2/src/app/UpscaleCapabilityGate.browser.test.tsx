@@ -212,8 +212,9 @@ describe('Upscale Refine, Model only and SR model modes', () => {
     await renderUpscale();
     await pickMode('widgets.upscale.modeSrModel');
 
-    // The Diffusers folder picked first decodes with its own VAE, at the default 4×.
-    expect(storedValues()).toMatchObject({ creativity: 5, mode: 'sr-model', srModel: { key: 'sr' }, srVae: null });
+    // The panel resolves to the Diffusers folder picked first, which decodes with its own VAE, at the default 4×.
+    // Storing it belongs to the app's sync runtime, as for Refine's model.
+    expect(storedValues()).toMatchObject({ creativity: 5, mode: 'sr-model', srModel: null, srVae: null });
     expect(sectionLabels()).toEqual([]);
     expect(host.textContent).toContain('widgets.upscale.modeSrModelHelp');
     expect(host.textContent).toContain('widgets.upscale.srModelHelp');
@@ -229,7 +230,7 @@ describe('Upscale Refine, Model only and SR model modes', () => {
     await userEvent.click(pickerIn('widgets.upscale.srModel')!);
     await userEvent.click(page.getByRole('option', { name: /Kandinsky ImageSR Q8_0/ }));
 
-    // Invoke checks the stored values, so the GGUF build's VAE is stored with it, not only shown.
+    // A pick stores what it resolves to, as a main-model pick does: the GGUF build with the FLUX.1 VAE it needs.
     await expect.poll(storedValues).toMatchObject({ srModel: { key: 'sr-gguf' }, srVae: { key: 'flux-vae' } });
     expect(host.textContent).toContain('widgets.upscale.srVaeHelp');
 

@@ -868,7 +868,7 @@ export const selectUpscaleMainModel = (
       };
 };
 
-/** Stores the VAE the panel shows for the pick: Invoke's readiness reads stored values, not the panel's sync. */
+/** A pick stores what it resolves to, as a main-model pick does: the build with the FLUX.1 VAE it needs, if any. */
 export const selectUpscaleSrModel = (
   values: Pick<UpscaleWidgetValues, 'srVae'>,
   srModel: SrModelConfig,
