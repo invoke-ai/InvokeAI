@@ -82,7 +82,9 @@ export interface PointerPipeline {
 const toPointerType = (type: string): PointerInput['pointerType'] =>
   type === 'pen' ? 'pen' : type === 'touch' ? 'touch' : 'mouse';
 
-const isAltKey = (event: KeyboardEvent): boolean => event.code === 'AltLeft' || event.code === 'AltRight';
+// AltGr reports AltRight but types characters; it is not the Alt hold.
+const isAltKey = (event: KeyboardEvent): boolean =>
+  (event.code === 'AltLeft' || event.code === 'AltRight') && event.key !== 'AltGraph';
 const isBboxKey = (event: KeyboardEvent): boolean =>
   event.code === 'KeyC' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 

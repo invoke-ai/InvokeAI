@@ -65,7 +65,7 @@ El **Scheduler** es el algoritmo que decide cuánto ruido eliminar en cada paso.
 La **Seed** establece el ruido inicial de la imagen. El mismo modelo, prompt, semilla y ajustes reproducen la misma imagen, lo que te permite cambiar un ajuste cada vez y comparar los resultados.
 
 * **New seed** elige una semilla aleatoria.
-* **Seed mode** establece cómo se eligen las semillas: **Random** elige una semilla inicial nueva cada vez que pulsas Invoke, **Fixed** reutiliza la semilla del campo, e **Increment** y **Decrement** usan semillas sucesivas, contando hacia arriba o hacia abajo de una en una. Una línea bajo el campo muestra las semillas que usará el próximo lote.
+* **Seed mode** establece cómo se eligen las semillas: **Random** elige una semilla inicial nueva cada vez que pulsas Invoke, **Fixed** reutiliza la semilla del campo, e **Increment** y **Decrement** cuentan hacia arriba o hacia abajo de una en una a lo largo de cada lote, y cada vez que pulsas Invoke empiezan de nuevo por la semilla del campo. Una línea bajo el campo muestra las semillas que usará el próximo lote.
 * **Recent seeds** muestra miniaturas de imágenes recientes. Haz clic en una para reutilizar su semilla; el modo cambia a Fixed.
 
 ### Opciones específicas del modelo
