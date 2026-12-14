@@ -4,6 +4,8 @@ import { captureOidcReturn, identityTransportAuthAdapter, startIdentityCredentia
 import { preventFileDropNavigation } from '@platform/browser/fileDropNavigation';
 import { registerServiceWorker } from '@platform/pwa/registerServiceWorker';
 import { configureHttpAuth } from '@platform/transport/http';
+import { configureConfirmationToasts } from '@platform/ui/toaster';
+import { getWorkbenchPreferences } from '@workbench/settings/store';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -19,6 +21,7 @@ configureHttpAuth(identityTransportAuthAdapter);
 // reload from repeating the exchange. The router has already read the address when its module loaded, so its first
 // location still holds `?oidc=…`; the login route's `validateSearch` keeps only `returnTo`, which drops it.
 captureOidcReturn();
+configureConfirmationToasts(() => getWorkbenchPreferences().notifyOnSuccess);
 // Follows other tabs' sign-in, sign-out and token renewals for the page's lifetime.
 startIdentityCredentialSync();
 registerServiceWorker();

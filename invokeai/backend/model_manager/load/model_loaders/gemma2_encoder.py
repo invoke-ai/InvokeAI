@@ -23,7 +23,7 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
     GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
@@ -84,19 +84,12 @@ def _convert_gemma_llamacpp_to_pytorch(sd: dict[str, Any]) -> dict[str, Any]:
 class Gemma2EncoderLoader(ModelLoader):
     """Loads a Gemma-2 causal LM directory and exposes its decoder + tokenizer."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(model_path)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(model_path, runtime_overhead_bytes=GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path, GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -146,20 +139,13 @@ class Gemma2EncoderGGUFLoader(ModelLoader):
     metadata. Mirrors the Qwen3 GGUF encoder loader in ``z_image.py``.
     """
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        # The tokenizer lives in GGUF metadata; do not reserve the weight payload.
         if submodel_type is SubModelType.Tokenizer:
-            # The tokenizer is serialized in the GGUF metadata; it does not read the weight payload.
-            return 0
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return _GEMMA2_GGUF_TOKENIZER_HOST_BYTES
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(None, _GEMMA2_GGUF_TOKENIZER_HOST_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,

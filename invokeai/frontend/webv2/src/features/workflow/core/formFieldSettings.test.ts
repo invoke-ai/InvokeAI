@@ -250,6 +250,14 @@ describe('applyNodeFieldFormSettings', () => {
     );
   });
 
+  it('measures an authored bound against the tighter one when the template declares both kinds', () => {
+    const both = template('FloatField', { exclusiveMaximum: 10, exclusiveMinimum: 5, maximum: 20, minimum: 0 });
+
+    expect(applyNodeFieldFormSettings(both, { component: 'slider', kind: 'number', max: 5 })).toBe(both);
+    expect(applyNodeFieldFormSettings(both, { component: 'slider', kind: 'number', min: 10 })).toBe(both);
+    expect(getNodeFieldSliderRange(both)).toEqual({ max: 9.99, min: 5.01, step: 0.01 });
+  });
+
   it('returns the template itself for string settings and unchanged bounds', () => {
     const base = template('StringField');
 

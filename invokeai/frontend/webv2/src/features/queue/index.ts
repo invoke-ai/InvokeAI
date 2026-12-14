@@ -61,6 +61,7 @@ export {
   type InvocationStartedEvent,
   type QueueItemStatusChangedEvent,
 } from './data/events';
+export { removeDeletedQueueResultImages } from './data/queries';
 export {
   createProductionQueueRuntime,
   createProductionQueueReceiptAcknowledgements,
