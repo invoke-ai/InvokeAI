@@ -7239,6 +7239,12 @@
       "trackMenu": "Track menu for {{name}}",
       "moveUp": "Move up",
       "moveDown": "Move down",
+      "deleteTrack": "Delete track",
+      "deleteTrackBlocked": {
+        "last": "The timeline keeps at least one track of each kind",
+        "locked": "Unlock the track first",
+        "notEmpty": "Move or delete its clips first"
+      },
       "collapse": "Collapse {{name}}",
       "hide": "Hide {{name}}",
       "mute": "Mute {{name}}",

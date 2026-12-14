@@ -416,6 +416,30 @@ describe('timeline', () => {
     expect(dissolve.textContent).toContain('The next clip is on another track');
   });
 
+  it('deletes an empty track from its menu, and says why a track with clips stays', async () => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    await render();
+    const openMenu = async (name: string) => {
+      await userEvent.click(button(`Track menu for ${name}`));
+      return vi.waitFor(() => {
+        const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+          candidate.textContent?.startsWith('Delete track')
+        );
+        expect(found).toBeDefined();
+        return found!;
+      });
+    };
+
+    const keep = await openMenu('V1');
+    expect(keep.getAttribute('aria-disabled')).toBe('true');
+    expect(keep.textContent).toContain('Move or delete its clips first');
+    await userEvent.keyboard('{Escape}');
+
+    await userEvent.click(await openMenu('V2'));
+    await vi.waitFor(() => expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1']));
+  });
+
   it('offers no transition between clips too short for one frame of it', async () => {
     const frame = { ...FOX, audio: 'none' as const, durationSeconds: 1 / 24 };
     store.edit((document) => placeVideo(document, frame, { start: 0, trackId: document.tracks[0]!.id }));

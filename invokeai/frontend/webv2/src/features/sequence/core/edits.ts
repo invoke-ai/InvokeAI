@@ -593,6 +593,36 @@ export const updateTrack = (
     : notFound(trackId);
 
 /** Swaps a track with its neighbour of the same kind. */
+/** Removes an empty, unlocked track; the timeline keeps at least one track of each kind for drops to land on. */
+export const removeTrack = (doc: SequenceDocument, trackId: string): EditResult => {
+  const track = doc.tracks.find((candidate) => candidate.id === trackId);
+  if (!track) {
+    return notFound(trackId);
+  }
+  const blocker = removeTrackBlocker(doc, track);
+  if (blocker === 'locked') {
+    return { error: { code: 'locked', trackId }, ok: false };
+  }
+  if (blocker) {
+    return invalid(`track ${trackId} ${blocker === 'notEmpty' ? 'is not empty' : 'is the last of its kind'}`);
+  }
+  return commit(doc, { ...doc, tracks: doc.tracks.filter((other) => other.id !== trackId) });
+};
+
+/** Why a track cannot be removed, or null. */
+export const removeTrackBlocker = (doc: SequenceDocument, track: Track): 'locked' | 'notEmpty' | 'last' | null => {
+  if (track.locked) {
+    return 'locked';
+  }
+  if (
+    doc.clips.some((clip) => clip.trackId === track.id) ||
+    doc.regions.some((region) => region.trackId === track.id)
+  ) {
+    return 'notEmpty';
+  }
+  return doc.tracks.some((other) => other.kind === track.kind && other.id !== track.id) ? null : 'last';
+};
+
 export const moveTrack = (doc: SequenceDocument, trackId: string, direction: -1 | 1): EditResult => {
   const index = doc.tracks.findIndex((track) => track.id === trackId);
   if (index < 0) {

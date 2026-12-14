@@ -1,7 +1,7 @@
 import type { Track } from '@features/sequence/core/document';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
-import { moveTrack, updateTrack } from '@features/sequence/core/edits';
+import { moveTrack, removeTrack, removeTrackBlocker, updateTrack } from '@features/sequence/core/edits';
 import { IconButton, ToggleIconButton } from '@platform/ui/Button';
 import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
@@ -13,6 +13,7 @@ import {
   EyeIcon,
   HeadphonesIcon,
   LockIcon,
+  Trash2Icon,
   VolumeXIcon,
 } from 'lucide-react';
 import { useCallback } from 'react';
@@ -30,6 +31,7 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
   const triggerIds = useTooltipTriggerIds();
   const canMoveUp = useTimeline((state) => isSameKindAt(state.document.tracks, track, -1));
   const canMoveDown = useTimeline((state) => isSameKindAt(state.document.tracks, track, 1));
+  const removeBlocker = useTimeline((state) => removeTrackBlocker(state.document, track));
   const name = { name: track.name };
 
   const toggleCollapsed = useCallback(() => store.toggleCollapsed(track.id), [store, track.id]);
@@ -41,6 +43,7 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
   );
   const moveUp = useCallback(() => edit((doc) => moveTrack(doc, track.id, -1)), [edit, track.id]);
   const moveDown = useCallback(() => edit((doc) => moveTrack(doc, track.id, 1)), [edit, track.id]);
+  const remove = useCallback(() => edit((doc) => removeTrack(doc, track.id)), [edit, track.id]);
 
   return (
     <HStack
@@ -79,6 +82,15 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
                 label={t('widgets.timeline.moveDown')}
                 value="down"
                 onSelect={moveDown}
+              />
+              <MenuActionItem
+                icon={Trash2Icon}
+                label={t('widgets.timeline.deleteTrack')}
+                unavailableReason={
+                  removeBlocker ? t(`widgets.timeline.deleteTrackBlocked.${removeBlocker}`) : undefined
+                }
+                value="delete"
+                onSelect={remove}
               />
             </MenuContent>
           </Menu.Positioner>

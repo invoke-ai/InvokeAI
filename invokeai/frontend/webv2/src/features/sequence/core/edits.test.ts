@@ -15,6 +15,8 @@ import {
   placeVideo,
   placeVideos,
   removeClip,
+  removeTrack,
+  removeTrackBlocker,
   removeTransition,
   setTransitionType,
   splitClip,
@@ -423,6 +425,23 @@ describe('tracks', () => {
     expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1']);
     expect(expectDocument(moveTrack(doc, 'v2', -1)).tracks.map((track) => track.id)).toEqual(['v2', 'v1', 'a1']);
     expect(moveTrack(doc, 'v2', 1)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+  });
+
+  it('are removed only when empty, unlocked and not the last of their kind', () => {
+    const doc = expectDocument(addTrack(expectDocument(addTrack(linkedPair, 'video', 'v2')), 'audio', 'a2'));
+
+    expect(expectDocument(removeTrack(doc, 'v2')).tracks.map((track) => track.id)).toEqual(['v1', 'a1', 'a2']);
+    expect(expectDocument(removeTrack(doc, 'a2')).tracks.map((track) => track.id)).toEqual(['v1', 'v2', 'a1']);
+    expect(removeTrack(doc, 'v1')).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    expect(doc.tracks.map((track) => removeTrackBlocker(doc, track))).toEqual(['notEmpty', null, 'notEmpty', null]);
+    expect(removeTrack(expectDocument(updateTrack(doc, 'v2', { locked: true })), 'v2')).toMatchObject({
+      error: { code: 'locked', trackId: 'v2' },
+      ok: false,
+    });
+    const emptied = expectDocument(removeClip(linkedPair, 'v'));
+    expect(removeTrack(emptied, 'v1')).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    expect(removeTrackBlocker(emptied, emptied.tracks[0]!)).toBe('last');
+    expect(removeTrack(doc, 'gone')).toMatchObject({ error: { code: 'not-found' }, ok: false });
   });
 
   it('change flags on a locked track while its clips stay locked', () => {
