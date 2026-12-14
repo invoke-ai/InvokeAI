@@ -1,5 +1,6 @@
 import { ChakraProvider } from '@chakra-ui/react';
-import { AppToaster, createActionToast, toaster } from '@platform/ui/toaster';
+import { settleAnimations } from '@platform/browser/settleAnimations.testing';
+import { AppToaster, configureConfirmationToasts, createActionToast, toaster } from '@platform/ui/toaster';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act } from 'react';
@@ -41,6 +42,7 @@ const toastNamed = (title: string): HTMLElement | null =>
 const isGone = (title: string) => toastNamed(title)?.getAttribute('data-state') !== 'open';
 
 afterEach(async () => {
+  configureConfirmationToasts(() => true);
   await act(() => toaster.remove());
   await act(() => root?.unmount());
   host?.remove();
@@ -98,6 +100,7 @@ describe('AppToaster', () => {
 
     const front = toastNamed(titles[4]!)!;
 
+    await settleAnimations(front);
     await act(() => userEvent.hover(front));
     await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles);
 
@@ -125,7 +128,7 @@ describe('AppToaster', () => {
 
     await expect.poll(() => oldest.hasAttribute('data-stack')).toBe(true);
     expect(document.activeElement).toBe(close);
-    expect(getComputedStyle(oldest).opacity).toBe('1');
+    await expect.poll(() => getComputedStyle(oldest).opacity).toBe('1');
     expect(getComputedStyle(oldest).overflowY).toBe('visible');
     expect(getComputedStyle(close.parentElement!).opacity).toBe('1');
 
@@ -167,11 +170,13 @@ describe('AppToaster', () => {
     expect(getComputedStyle(back).overflowY).toBe('hidden');
     expect([...back.children].every((child) => getComputedStyle(child).opacity === '0')).toBe(true);
 
+    await settleAnimations(front);
     await act(() => userEvent.hover(front));
 
     await expect.poll(() => back.hasAttribute('data-stack')).toBe(true);
     expect(getComputedStyle(back).overflowY).toBe('visible');
 
+    await settleAnimations(back);
     await act(() => userEvent.click(retry));
 
     expect(onRetry).toHaveBeenCalledOnce();
@@ -350,5 +355,20 @@ describe('AppToaster', () => {
 
     expect(onUndo).toHaveBeenCalledOnce();
     editor.remove();
+  });
+
+  it('closes a loading toast that settles as a muted confirmation', async () => {
+    await renderToaster();
+    configureConfirmationToasts(() => false);
+    let id = '';
+    await act(() => {
+      id = toaster.create({ duration: Number.POSITIVE_INFINITY, title: 'Importing', type: 'loading' });
+    });
+    await expect.poll(() => toastNamed('Importing')?.getAttribute('data-state')).toBe('open');
+
+    await act(() => toaster.update(id, { duration: undefined, title: 'Imported', type: 'success' }));
+
+    await expect.poll(() => isGone('Importing')).toBe(true);
+    expect(toastNamed('Imported')).toBeNull();
   });
 });

@@ -129,6 +129,15 @@ jobs:
         run: 'pnpm test:browser --shard=${{ matrix.shard }}/${{ strategy.job-total }}'
         shell: bash
 
+      - name: upload failed browser test screenshots
+        if: ${{ always() && failure() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: webv2-browser-failures-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: invokeai/frontend/webv2/.vitest/attachments/failure-screenshots/**/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   performance:
     name: 'webv2 tests: performance'
     needs: changes

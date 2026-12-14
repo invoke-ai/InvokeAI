@@ -18,7 +18,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     SubModelType,
 )
-from invokeai.backend.util.ram import require_ram_headroom
+from invokeai.backend.util.ram import reserve_host_room
 
 
 def _untagged_weights_size(model_class: type, path: Path, config: Any) -> int:
@@ -90,10 +90,7 @@ class GenericDiffusersLoader(ModelLoader):
 
         if self._ram_cache.host_admission_applies():
             fallback_bytes = _untagged_weights_size(model_class, path, kwargs.get("config"))
-            require_ram_headroom(
-                self._ram_cache.make_room(fallback_bytes, host_bytes_needed=fallback_bytes),
-                fallback_bytes,
-            )
+            reserve_host_room(self._ram_cache.make_room, fallback_bytes, fallback_bytes)
         return model_class.from_pretrained(path, **kwargs)
 
     def get_hf_load_class(self, model_path: Path, submodel_type: Optional[SubModelType] = None) -> type:

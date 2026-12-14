@@ -10,8 +10,8 @@ Two parts:
 
 - `PinnedStorageRegistry` page-locks CPU storages in place (``cudaHostRegister``, no second copy), shared by holders.
   `CachedModelWithPartialLoad` keeps the RAM-copy weights its streaming modules stream registered.
-- `stream_to_device` issues the asynchronous copy of a registered tensor, or of a small one through a pinned staging
-  buffer. Everything else returns None, and the caller copies synchronously as before.
+- `stream_to_device` issues the asynchronous copy of a registered tensor. Dedicated GPUs can also stream small
+  tensors through pinned staging buffers. Everything else returns None for the caller's synchronous copy.
 
 Runs on CUDA devices: NVIDIA, and AMD through ROCm, where the HIP runtime provides the same calls
 (measured on an RX 9060 XT with ROCm 10: registration works, outputs bit-identical).
@@ -23,6 +23,7 @@ import logging
 import mmap
 import os
 import queue
+import sys
 import threading
 from collections import deque
 from contextlib import contextmanager
@@ -427,9 +428,27 @@ class PinnedStorageRegistry:
     def _has_work_to_drain(self) -> bool:
         return not self._deferred.empty() or self._pending_freed
 
-    def update(self, holder: PinHolder, storages: Iterable[torch.UntypedStorage], register_new: bool = True) -> None:
+    def _pin_room_locked(self, device: torch.device, reserve_bytes: int) -> int:
+        """Physical room for a new page lock, excluding pending registrations and the lock's remaining needs."""
+        host = _host_memory_available()
+        if sys.platform == "win32":
+            # On Windows even registering private pages reduces the CUDA pool. Its allocation limits are
+            # independent of pageable RAM. Sample directly here: the registry lock already guards pending pins.
+            room = min(host, TorchDevice.integrated_cuda_memory_free(device) - reserve_bytes)
+        else:
+            room = host - reserve_bytes
+        return room - self._host_reserved_bytes
+
+    def update(
+        self,
+        holder: PinHolder,
+        storages: Iterable[torch.UntypedStorage],
+        register_new: bool = True,
+        *,
+        reserve_bytes: int = 0,
+    ) -> None:
         """Mark ``holder`` active and streaming exactly ``storages``, and register those it does not hold yet, as far
-        as they fit under the hard cap and, on an integrated-CUDA device, the current host-memory headroom. What it
+        as they fit under the hard cap and, on integrated CUDA, above the lock's physical reserve. What it
         holds beyond them stays registered, reclaimable. Never raises a driver
         error. Registration and the first call's self-test run on ``holder.device``.
         ``register_new=False``: the lock did not plan the VRAM for the copies that would follow, so the holder
@@ -492,7 +511,7 @@ class PinnedStorageRegistry:
                             continue
                         # The live headroom sample already reflects completed page faults. Only pending faults need a
                         # separate commitment; subtracting `_pinned_bytes` here would charge registered pages twice.
-                        host_room = _host_memory_available() - self._host_reserved_bytes
+                        host_room = self._pin_room_locked(holder.device, reserve_bytes)
                         if nbytes > host_room:
                             self._log_headroom()
                             continue
@@ -516,7 +535,7 @@ class PinnedStorageRegistry:
                     try:
                         if integrated and key not in self._entries and not storage.is_pinned():
                             nbytes = storage.nbytes()
-                            host_room = _host_memory_available() - self._host_reserved_bytes + reserved.get(key, 0)
+                            host_room = self._pin_room_locked(holder.device, reserve_bytes) + reserved.get(key, 0)
                             if nbytes > host_room:
                                 self._log_headroom()
                                 release_reserved(key, locked=True)
@@ -926,6 +945,8 @@ class _DeviceStreamer:
 
     def __init__(self, device: torch.device) -> None:
         self.device = device
+        # On integrated CUDA a new pinned buffer would spend shared memory the lock reserved for other work.
+        self._allow_staging = not device_is_integrated_cuda(device)
         self._side = torch.cuda.Stream(device)
         self._lock = threading.Lock()
         # Events recorded on the compute stream after each copy, oldest first, with the bytes they release.
@@ -947,8 +968,9 @@ class _DeviceStreamer:
         PINNED_STORAGES.drain_deferred()
         storage = t.untyped_storage()
         nbytes = t.nbytes
+        can_stage = self._allow_staging and nbytes <= STAGE_MAX_BYTES
         if not PINNED_STORAGES.is_wanted_on(storage, self.device) and (
-            nbytes > STAGE_MAX_BYTES or not PINNED_STORAGES.wants_anything_on(self.device)
+            not can_stage or not PINNED_STORAGES.wants_anything_on(self.device)
         ):
             return None
         with self._lock:
@@ -967,7 +989,7 @@ class _DeviceStreamer:
                         self._announced = True
                         logger.info(f"async_weight_streaming: weights in RAM stream to {self.device} asynchronously.")
                 else:
-                    if nbytes > STAGE_MAX_BYTES:
+                    if not can_stage:
                         return None
                     try:
                         staged = torch.empty(t.shape, dtype=t.dtype, pin_memory=True)

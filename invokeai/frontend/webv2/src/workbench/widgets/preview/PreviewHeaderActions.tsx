@@ -85,6 +85,8 @@ export const PreviewHeaderActions = (_props: WidgetViewProps) => {
       <AutoSwitchMenu
         chrome="header"
         density="compact"
+        // A comparison waiting for its second image keeps the hold through an Invoke (`releaseAutoSwitchHoldForSubmission`).
+        pausedUntil={livePreview.held ? (cancelCompare ? 'compare' : 'gallery') : null}
         positioning={AUTO_SWITCH_POSITIONING}
         value={autoSwitch}
         onChange={setAutoSwitch}

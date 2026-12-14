@@ -177,20 +177,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: restore LFS cache
-        if: ${{ env.MERGE_QUEUE_VERIFIED != 'true' }}
-        uses: actions/cache@v5
-        with:
-          path: .git/lfs
-          # Checkout leaves LFS pointer files, so their hash is the content key.
-          key: lfs-${{ hashFiles('tests/test_model_probe/stripped_models/**', 'tests/model_identification/stripped_models/**') }}
-          restore-keys: lfs-
-
-      - name: pull LFS files
-        if: ${{ env.MERGE_QUEUE_VERIFIED != 'true' }}
-        run: git lfs pull
-        shell: bash
-
       - name: skip, passed in the merge queue
         if: ${{ env.MERGE_QUEUE_VERIFIED == 'true' }}
         run: echo "This job passed on this commit in the merge queue; the 'merge queue results' job lists the run."
@@ -250,6 +236,20 @@ jobs:
               # test_check_pr_metadata.py parses the template as a body.
               - '.github/pull_request_template.md'
 
+      - name: restore LFS cache
+        if: ${{ steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true }}
+        uses: actions/cache@v5
+        with:
+          path: .git/lfs
+          # Checkout leaves LFS pointer files, so their hash is the content key.
+          key: lfs-${{ hashFiles('tests/test_model_probe/stripped_models/**', 'tests/model_identification/stripped_models/**') }}
+          restore-keys: lfs-
+
+      - name: pull LFS files
+        if: ${{ steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true }}
+        run: git lfs pull
+        shell: bash
+
       - name: setup uv
         if: ${{ steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true }}
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
@@ -270,6 +270,7 @@ jobs:
       # not catch (only ImportError/OSError). Removing the module turns that into the ImportError
       # mediapipe falls back on. No test needs a real audio device.
       - name: prepare server core
+        shell: pwsh
         if: ${{ matrix.prepare-server-core && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
         run: |
           $result = Install-WindowsFeature -Name Server-Media-Foundation
@@ -365,6 +366,7 @@ jobs:
           python-version: cpython-3.12-windows-aarch64-none
 
       - name: prepare the ARM64 runner
+        shell: pwsh
         # The imageio-ffmpeg sdist bundles no ffmpeg binary; the video tests find one on PATH. Chocolatey's
         # package is an x64 build, which Windows on ARM runs under emulation.
         run: |
@@ -446,20 +448,6 @@ jobs:
         uses: actions/checkout@v6
         with:
           persist-credentials: false
-
-      - name: restore LFS cache
-        if: ${{ inputs.always_run != true }}
-        uses: actions/cache@v5
-        with:
-          path: .git/lfs
-          # Checkout leaves LFS pointer files, so their hash is the content key.
-          key: lfs-${{ hashFiles('tests/test_model_probe/stripped_models/**', 'tests/model_identification/stripped_models/**') }}
-          restore-keys: lfs-
-
-      - name: pull LFS files
-        if: ${{ inputs.always_run != true }}
-        run: git lfs pull
-        shell: bash
 
       - name: check for changed python files
         if: ${{ inputs.always_run != true }}
