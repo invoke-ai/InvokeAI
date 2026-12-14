@@ -105,8 +105,10 @@ export {
   isGalleryNavigationCurrent,
   isGalleryNavigationStateUnchanged,
   requestGalleryItemReveal,
+  resolveGalleryNavigationPlace,
   type GalleryNavigationSnapshot,
   type GalleryRevealAnnouncement,
   type GalleryNavigationDirection,
   type GalleryNavigationEntry,
+  type GalleryNavigationPlace,
 } from './core/selection';

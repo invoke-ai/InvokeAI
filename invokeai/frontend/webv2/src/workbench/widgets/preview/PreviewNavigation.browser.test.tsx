@@ -1303,6 +1303,50 @@ describe('preview keyboard navigation boundary', () => {
     );
   });
 
+  it('steps from the place the shown item held when starring or unstarring moves it between strip and listing', async () => {
+    const top = { ...createImageItem('starred-top', '2026-07-23T00:00:00.000Z'), starred: true };
+    const [first, middle, last] = ['first', 'middle', 'last'].map((name, index) =>
+      createImageItem(name, `2026-07-2${2 - index}T00:00:00.000Z`)
+    ) as [GalleryImageItem, GalleryImageItem, GalleryImageItem];
+    let board = [top, first, middle, last];
+    const setStarred = async (item: GalleryImageItem, starred: boolean) => {
+      board = board.map((candidate) => (candidate.name === item.name ? { ...candidate, starred } : candidate));
+      mocks.galleryItemPages = [{ items: board, total: board.filter((candidate) => !candidate.starred).length }];
+      mocks.galleryStripItems = board.filter((candidate) => candidate.starred);
+      await act(async () => {
+        publishGalleryValues({ selectedImage: { ...item, starred } });
+        await Promise.resolve();
+      });
+      await act(() => queryClient!.invalidateQueries());
+    };
+    const expectStep = async (key: 'ArrowLeft' | 'ArrowRight', name: string) => {
+      await pressArrow(key);
+      expect(mocks.commands.gallery.selectItem).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name }),
+        undefined,
+        expect.any(Number),
+        true
+      );
+    };
+
+    mocks.galleryStripItems = [top];
+    mocks.galleryItemPages = [{ items: board, total: 3 }];
+    setGalleryValues({ recentImages: [], selectedImage: middle, selectedImageName: middle.name });
+    await render();
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(2);
+
+    await setStarred(middle, true);
+    await expect.poll(() => headerPosition).toEqual({ boardItemCount: 4, isLoadingBoard: false, selectedIndex: 1 });
+    await expectStep('ArrowRight', 'last');
+    await expectStep('ArrowLeft', 'first');
+
+    setGalleryValues({ selectedImage: top, selectedImageName: top.name });
+    await rerender();
+    await setStarred(top, false);
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(1);
+    await expectStep('ArrowRight', 'middle');
+  });
+
   it('handles one arrow press as exactly one selection and claims the key', async () => {
     await render();
     const event = await pressArrow('ArrowRight');
