@@ -607,13 +607,11 @@ def _convert_qwen_image(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> 
 
 def _convert_stable_diffusion(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "ModelPatchRaw":
     from invokeai.backend.patches.lora_conversions.sd_lora_conversion_utils import lora_model_from_sd_state_dict
-    from invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils import (
-        convert_sdxl_keys_to_diffusers_format,
-    )
+    from invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils import lora_model_from_sdxl_state_dict
 
     # SD 1 and SD 2 keys are used as they are.
     if load.base == BaseModelType.StableDiffusionXL:
-        state_dict = convert_sdxl_keys_to_diffusers_format(state_dict)
+        return lora_model_from_sdxl_state_dict(state_dict=state_dict, name=load.name)
     return lora_model_from_sd_state_dict(state_dict=state_dict)
 
 

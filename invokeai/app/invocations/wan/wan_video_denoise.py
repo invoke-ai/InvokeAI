@@ -35,10 +35,8 @@ from invokeai.app.invocations.metadata import (
 )
 from invokeai.app.invocations.model import WanTransformerField
 from invokeai.app.invocations.wan.wan_denoise import (
-    WAN_MAX_RESIDENT_TRANSFORMER_BYTES,
     WanDenoiseInvocation,
     _ExpertSwapper,
-    _get_wan_transformer_working_mem_bytes,
     _resolve_variant,
     _validate_ref_condition_shape,
     _validate_ref_image_present,
@@ -336,9 +334,6 @@ class WanVideoDenoiseInvocation(BaseInvocation, WithMetadata):
             return proxy._lora_iterator(context, low_loras)
 
         optimize_memory = context.config.get().wan_memory_optimization
-        working_mem_bytes = _get_wan_transformer_working_mem_bytes(device, enabled=optimize_memory)
-        if working_mem_bytes is not None:
-            context.logger.info("Wan memory optimization: limiting resident transformer weights to about 2 GiB")
         with ExitStack() as exit_stack:
             swapper = _ExpertSwapper(
                 context=context,
@@ -347,10 +342,7 @@ class WanVideoDenoiseInvocation(BaseInvocation, WithMetadata):
                 inference_dtype=inference_dtype,
                 high_lora_factory=high_lora_factory if high_loras else None,
                 low_lora_factory=low_lora_factory if low_loras else None,
-                working_mem_bytes=working_mem_bytes,
-                max_resident_model_bytes=(
-                    WAN_MAX_RESIDENT_TRANSFORMER_BYTES if working_mem_bytes is not None else None
-                ),
+                optimize_memory=optimize_memory,
                 variant=variant,
                 latent_shape=latents.shape,
                 token_timesteps=first_frame_mask is not None,
