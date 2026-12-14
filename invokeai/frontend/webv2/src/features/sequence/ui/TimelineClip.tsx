@@ -3,8 +3,8 @@ import type { ClipPreview, TimelineState } from '@features/sequence/core/timelin
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import { Box, HStack, Icon, Image, Menu, Portal, Text } from '@chakra-ui/react';
-import { CLIP_FRAMES_MODES, clipFrameTiles, type FrameTile } from '@features/sequence/core/clipFrames';
-import { BLENDING_TYPES, clipEnd } from '@features/sequence/core/document';
+import { clipFrameTiles, type FrameTile } from '@features/sequence/core/clipFrames';
+import { BLENDING_TYPES, CLIP_FRAMES_MODES, clipEnd } from '@features/sequence/core/document';
 import {
   addTransition,
   defaultTransitionTicks,

@@ -1,7 +1,6 @@
-import { pxToTicks } from './timelineScale';
+import type { ClipFramesMode } from './document';
 
-export const CLIP_FRAMES_MODES = ['none', 'head', 'headTail', 'filmstrip'] as const;
-export type ClipFramesMode = (typeof CLIP_FRAMES_MODES)[number];
+import { pxToTicks } from './timelineScale';
 
 /** A picture drawn in a clip: `left` in px from the clip's left edge, `at` the source time it shows, on a frame. */
 export interface FrameTile {

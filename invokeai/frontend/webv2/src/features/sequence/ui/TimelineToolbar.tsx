@@ -3,8 +3,7 @@ import type { MouseEvent } from 'react';
 
 import { HStack, Icon, Separator, Text } from '@chakra-ui/react';
 import { GalleryPickerPopover } from '@features/gallery/picker';
-import { CLIP_FRAMES_MODES, type ClipFramesMode } from '@features/sequence/core/clipFrames';
-import { clipEnd } from '@features/sequence/core/document';
+import { CLIP_FRAMES_MODES, type ClipFramesMode, clipEnd } from '@features/sequence/core/document';
 import { addTrack } from '@features/sequence/core/edits';
 import { formatFps } from '@features/sequence/core/render';
 import { fitPps, ppsToSlider, sliderToPps } from '@features/sequence/core/timelineScale';

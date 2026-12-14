@@ -1,8 +1,7 @@
 import { createItemId } from '@platform/browser/randomUuid';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 
-import type { ClipFramesMode } from './clipFrames';
-import type { SequenceDocument } from './document';
+import type { ClipFramesMode, SequenceDocument } from './document';
 import type { EditError, EditResult } from './edits';
 
 import { clampPps } from './timelineScale';

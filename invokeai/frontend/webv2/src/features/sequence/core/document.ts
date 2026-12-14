@@ -1,6 +1,5 @@
 import { z } from 'zod';
 
-import { CLIP_FRAMES_MODES } from './clipFrames';
 import { isAllowedFps, isOnFrame } from './ticks';
 
 const zId = z.string().min(1);
@@ -16,6 +15,10 @@ const zTrack = z.object({
   off: z.boolean(),
   solo: z.boolean(),
 });
+
+/** The pictures a video clip draws on the timeline; here, not with the tile layout, so the schema loads alone. */
+export const CLIP_FRAMES_MODES = ['none', 'head', 'headTail', 'filmstrip'] as const;
+export type ClipFramesMode = (typeof CLIP_FRAMES_MODES)[number];
 
 const zClip = z.object({
   fadeIn: zTicks.optional(),

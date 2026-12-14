@@ -1,7 +1,15 @@
 import { createItemId } from '@platform/browser/randomUuid';
 
-import type { ClipFramesMode } from './clipFrames';
-import type { BlendingType, Clip, Keyframe, Region, SequenceDocument, Track, Transition } from './document';
+import type {
+  BlendingType,
+  Clip,
+  ClipFramesMode,
+  Keyframe,
+  Region,
+  SequenceDocument,
+  Track,
+  Transition,
+} from './document';
 import type { FrameRate } from './ticks';
 
 import { clipEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
