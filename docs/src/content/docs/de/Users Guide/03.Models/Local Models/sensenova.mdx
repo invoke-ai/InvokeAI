@@ -1,7 +1,7 @@
 ---
 title: SenseNova
-description: Bilder mit dem nativen Modell SenseNova-U1.6-8B-MoT generieren.
-lastUpdated: 2026-12-13
+description: Bilder mit dem nativen Modell SenseNova-U1.6-8B-MoT generieren und bearbeiten.
+lastUpdated: 2026-12-14
 sidebar:
   order: 9.5
 ---
@@ -10,8 +10,7 @@ SenseNova-U1.6-8B-MoT ist ein natives multimodales Modell auf Basis
 der NEO-unify-Architektur. Es generiert Bilder direkt in RGB, ohne
 einen separaten VAE oder Textencoder.
 
-InvokeAI unterstützt die Text-zu-Bild-Generierung mit dem ursprünglichen
-BF16-Modell.
+InvokeAI unterstützt die Text-zu-Bild-Generierung und anweisungsbasierte Bildbearbeitung mit dem ursprünglichen BF16-Modell.
 
 ## Installation
 
@@ -53,6 +52,16 @@ Hardware generiert werden kann.
 
 SenseNova erzeugt das initiale Rauschen auf dem Ausführungsgerät. Derselbe Seed garantiert keine identischen Bilder auf unterschiedlichen Geräten oder Beschleuniger-Backends.
 
+## Bildbearbeitung
+
+Fügen Sie in Generate unter **Guidance** bis zu vier aktivierte Referenzbilder hinzu. Beschreiben Sie die Änderung im positiven Prompt, zum Beispiel *Ersetze die rote Jacke im ersten Bild durch die blaue Jacke aus dem zweiten Bild.* Die Referenzen werden in Listenreihenfolge gelesen. Sie können Referenzen vor der Generierung zuschneiden, neu anordnen, aktivieren oder deaktivieren.
+
+**Image CFG** unter Render steuert den Einfluss der Referenzbilder. Der Standardwert ist 1.0; höhere Werte verstärken die Bildführung. Referenzbilder benötigen zusätzlichen Arbeitsspeicher während der Generierung.
+
+Platzieren Sie auf dem Canvas ein Bild auf einer Rasterebene und positionieren Sie die Bounding Box über dem zu bearbeitenden Bereich. InvokeAI verwendet das zusammengesetzte Rasterbild innerhalb der Bounding Box als erste Referenz. Damit bleiben bis zu drei weitere aktivierte Referenzen unter Guidance möglich. Beschreiben Sie die gewünschte Änderung im Prompt und starten Sie die Generierung. Das Modell bearbeitet die gesamte Bounding Box, nicht eine gemalte Maske. Mit **Scale Before Processing** ändern Sie die Verarbeitungsauflösung; die Ausgabe wird wieder auf die Größe der Bounding Box skaliert. Die herkömmliche Denoising-Stärke ist hier nicht anwendbar.
+
+Die Bildmetadaten speichern Image CFG, Shift und die vom Benutzer hinzugefügten Referenzbilder für **Recall All**. Das automatisch verwendete Canvas-Komposit wird nicht zu den wiederhergestellten Guidance-Referenzen hinzugefügt.
+
 ## Hardwareanforderungen
 
 Die Modellautoren empfehlen 24 GB VRAM und 64 GB Arbeitsspeicher
@@ -71,8 +80,7 @@ wird unterstützt. Einzeldatei-Konvertierungen, quantisierte
 Checkpoints (einschließlich FP8, INT8-ConvRot und GGUF) und
 FP8 Storage werden nicht unterstützt.
 
-Negative Prompts, Bild-zu-Bild-Generierung, Bildbearbeitung,
-Inpainting, Referenzbilder, LoRAs und ControlNets werden nicht unterstützt.
+Negative Prompts, maskiertes Inpainting, Outpainting, Regional Guidance, LoRAs und ControlNets werden nicht unterstützt.
 
 ## Lizenz
 

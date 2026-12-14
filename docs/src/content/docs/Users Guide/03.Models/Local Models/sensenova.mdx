@@ -1,7 +1,7 @@
 ---
 title: SenseNova
-description: Generate images with the native SenseNova-U1.6-8B-MoT model.
-lastUpdated: 2026-12-13
+description: Generate and edit images with the native SenseNova-U1.6-8B-MoT model.
+lastUpdated: 2026-12-14
 sidebar:
   order: 9.5
 ---
@@ -10,7 +10,7 @@ SenseNova-U1.6-8B-MoT is a native multimodal model based on the
 NEO-unify architecture. It generates images directly in RGB without
 a separate VAE or text encoder.
 
-InvokeAI supports text-to-image generation with the original BF16 model.
+InvokeAI supports text-to-image generation and instruction-based image editing with the original BF16 model.
 
 ## Installation
 
@@ -50,6 +50,16 @@ resolution will fit on your hardware.
 
 SenseNova generates its initial noise on the execution device. The same seed is not guaranteed to reproduce identical images across different devices or accelerator backends.
 
+## Image editing
+
+In Generate, add up to four enabled reference images in **Guidance**. Describe the edit in the positive prompt, for example *Replace the red jacket in the first image with the blue jacket from the second image.* References are read in list order. You can crop, reorder, enable or disable references before generating.
+
+**Image CFG** in Render controls the influence of the reference images. It defaults to 1.0; higher values increase image guidance. Reference images require additional working memory.
+
+On the Canvas, place an image on a raster layer and position the bounding box over the area to edit. InvokeAI uses the raster composite inside the bounding box as the first reference, leaving room for up to three additional enabled references in Guidance. Describe the desired change in the prompt and invoke. The model edits the entire bounding box, not a painted mask. Use **Scale Before Processing** to change the processing resolution; the output is resized back to the bounding box. Conventional denoising strength does not apply.
+
+Image metadata records Image CFG, Shift and the user-provided reference images for **Recall All**. The automatically supplied Canvas composite is not added to the recalled Guidance references.
+
 ## Hardware requirements
 
 The model authors recommend 24 GB of VRAM and 64 GB of system RAM
@@ -67,8 +77,7 @@ Only the original sharded BF16 model is supported. Single-file
 conversions, quantized checkpoints (including FP8, INT8-ConvRot
 and GGUF), and FP8 Storage are not supported.
 
-Negative prompts, image-to-image generation, image editing, inpainting,
-reference images, LoRAs and ControlNets are not supported.
+Negative prompts, masked inpainting, outpainting, Regional Guidance, LoRAs and ControlNets are not supported.
 
 ## License
 

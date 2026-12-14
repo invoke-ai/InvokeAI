@@ -1,7 +1,7 @@
 ---
 title: Generate Panel Reference
 description: Every section of the Generate panel in detail — size, render settings, negative prompts, advanced options, resetting to defaults, concepts, reference images and the prompt tools.
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-14
 sidebar:
   order: 1
 ---
@@ -74,6 +74,7 @@ Some families add their own controls to the Render section:
 
 * **DyPE** (FLUX.1) — position extrapolation for sizes above the 1024px training resolution. **Auto** turns it on above 1536px, **Area** by image area and **4K optimized** is a fixed tuning; **Manual** exposes the **scale (λs)** and **exponent (λt)**.
 * **Shift** (Z-Image, Qwen Image) — an override for the sampling schedule's timestep shift, from 0.1 to 10. Left on auto, the model derives it from the image size; Qwen Image's Lightning LoRAs are trained for `3`. SenseNova uses a numeric Shift from 0.1 to 10, defaulting to 3.0, without an automatic option.
+* **Image CFG** (SenseNova) — controls reference image guidance, defaulting to 1.0. Higher values increase image guidance.
 * **Seed variance** (Krea-2, Z-Image) — perturbs the prompt conditioning so nearby seeds give more varied images; **Variance strength** and **Randomized channels** set how much.
 * **Conditioning rebalance** (Krea-2) — see [Krea-2](/users-guide/models/local-models/krea-2/).
 * **Prompt upsampler** (FLUX.3) — rewrites the prompt into a detailed caption before each generation, reading reference images and Regional Guidance boxes; see [FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-in-generation).
@@ -163,6 +164,7 @@ What a reference does, and what options it has, depends on the model family:
 | **FLUX.1 Kontext** | Kontext edits or recombines the reference images according to your prompt. | The Kontext model, on the row. |
 | **FLUX.2, Qwen Image Edit, Qwen-Image-2.1** | The model reads the references directly and uses them as your prompt instructs, for example *put the jacket from the first image on the person in the second*. | None. |
 | **FLUX.3** | As FLUX.2, with up to ten references. The prompt names them by the tag on each row, such as `<ref_image_0>`; click the tag to copy it. The tag follows the row's position, not its name. | None. |
+| **SenseNova** | Instruction-based editing with up to four enabled references, read in list order. On the Canvas, the composite occupies one slot, leaving up to three additional references. | **Image CFG** in Render. |
 | **Krea-2** | **Style**: one reference's look — palette, texture, rendering — is transferred into the image while the prompt keeps driving the content. **Edit**: up to three references for an edit LoRA, such as a pose skeleton or a depth map, read in list order. See [Krea-2 style reference](/users-guide/models/local-models/krea-2/#style-reference) and [edit LoRAs](/users-guide/models/local-models/krea-2/#edit-loras-and-reference-images). | **Style strength** (0–2; 0 turns the reference off) on the row for Style, with **Mode** (**Style** or **Edit**) in its settings; an Edit reference has **Mode** on the row. |
 
 Reference images require an extra model for SD 1.5, SDXL, FLUX.1 and Anima (an IP-Adapter or FLUX Redux model). These are available as starter models in the Model Manager, and an installed IP-Adapter is selected automatically.

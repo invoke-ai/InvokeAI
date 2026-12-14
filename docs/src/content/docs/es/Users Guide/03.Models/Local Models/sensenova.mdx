@@ -1,7 +1,7 @@
 ---
 title: SenseNova
-description: Genera imágenes con el modelo nativo SenseNova-U1.6-8B-MoT.
-lastUpdated: 2026-12-13
+description: Genera y edita imágenes con el modelo nativo SenseNova-U1.6-8B-MoT.
+lastUpdated: 2026-12-14
 sidebar:
   order: 9.5
 ---
@@ -10,8 +10,7 @@ SenseNova-U1.6-8B-MoT es un modelo multimodal nativo basado en la
 arquitectura NEO-unify. Genera imágenes directamente en RGB sin
 un VAE ni un codificador de texto independientes.
 
-InvokeAI admite la generación de texto a imagen con el modelo
-BF16 original.
+InvokeAI admite la generación de texto a imagen y la edición de imágenes mediante instrucciones con el modelo BF16 original.
 
 ## Instalación
 
@@ -52,6 +51,16 @@ no garantiza que una resolución sea viable en tu hardware.
 
 SenseNova genera el ruido inicial en el dispositivo de ejecución. La misma semilla no garantiza imágenes idénticas en distintos dispositivos o backends de aceleración.
 
+## Edición de imágenes
+
+En Generate, añade hasta cuatro imágenes de referencia activadas en **Guidance**. Describe el cambio en el prompt positivo, por ejemplo *Sustituye la chaqueta roja de la primera imagen por la chaqueta azul de la segunda.* Las referencias se leen en el orden de la lista. Puedes recortarlas, reordenarlas, activarlas o desactivarlas antes de generar.
+
+**Image CFG** en Render controla la influencia de las imágenes de referencia. Su valor predeterminado es 1.0; los valores más altos aumentan la guía de imagen. Las imágenes de referencia requieren memoria de trabajo adicional.
+
+En Canvas, coloca una imagen en una capa ráster y sitúa el cuadro delimitador sobre la zona que quieras editar. InvokeAI utiliza la composición ráster dentro del cuadro como primera referencia, dejando espacio para hasta tres referencias adicionales activadas en Guidance. Describe el cambio en el prompt e inicia la generación. El modelo edita todo el cuadro delimitador, no una máscara pintada. Usa **Scale Before Processing** para cambiar la resolución de procesamiento; la salida se vuelve a escalar al tamaño del cuadro delimitador. La intensidad de denoising convencional no se aplica.
+
+Los metadatos de la imagen registran Image CFG, Shift y las imágenes de referencia aportadas por el usuario para **Recall All**. La composición de Canvas añadida automáticamente no se incluye entre las referencias de Guidance recuperadas.
+
 ## Requisitos de hardware
 
 Los autores del modelo recomiendan 24 GB de VRAM y 64 GB de RAM
@@ -69,9 +78,7 @@ Solo se admite el modelo BF16 original dividido en varios archivos.
 No se admiten conversiones de archivo único, checkpoints cuantizados
 (incluidos FP8, INT8-ConvRot y GGUF) ni FP8 Storage.
 
-No se admiten prompts negativos, generación de imagen a imagen,
-edición de imágenes, inpainting, imágenes de referencia, LoRAs ni
-ControlNets.
+No se admiten prompts negativos, inpainting con máscara, outpainting, Regional Guidance, LoRAs ni ControlNets.
 
 ## Licencia
 

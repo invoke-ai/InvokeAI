@@ -1,7 +1,7 @@
 ---
 title: Referencia del panel Generate
 description: Cada sección del panel Generate en detalle — tamaño, ajustes de renderizado, prompts negativos, opciones avanzadas, restablecer valores predeterminados, conceptos, imágenes de referencia y las herramientas de prompt.
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-14
 sidebar:
   order: 1
 ---
@@ -74,6 +74,7 @@ Algunas familias añaden sus propios controles a la sección Render:
 
 * **DyPE** (FLUX.1): extrapolación de posiciones para tamaños superiores a la resolución de entrenamiento de 1024px. **Auto** la activa por encima de 1536px, **Area** según el área de la imagen y **4K optimized** es un ajuste fijo; **Manual** muestra **scale (λs)** y **exponent (λt)**.
 * **Shift** (Z-Image, Qwen Image): una sustitución del desplazamiento de timestep de la programación de muestreo, de 0.1 a 10. Si se deja en automático, el modelo lo deduce del tamaño de la imagen; los LoRAs Lightning de Qwen Image están entrenados para `3`. SenseNova utiliza un Shift numérico de 0.1 a 10, con un valor predeterminado de 3.0 y sin opción automática.
+* **Image CFG** (SenseNova): controla la guía mediante imágenes de referencia, con un valor predeterminado de 1.0. Los valores más altos aumentan la guía de imagen.
 * **Seed variance** (Krea-2, Z-Image): perturba el condicionamiento del prompt para que semillas cercanas den imágenes más variadas; **Variance strength** y **Randomized channels** establecen en qué medida.
 * **Conditioning rebalance** (Krea-2): consulta [Krea-2](/users-guide/models/local-models/krea-2/).
 * **Prompt upsampler** (FLUX.3): reescribe el prompt en una descripción detallada antes de cada generación, leyendo las imágenes de referencia y las cajas de Regional Guidance; consulta [FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-in-generation).
@@ -163,6 +164,7 @@ Lo que hace una referencia, y qué opciones tiene, depende de la familia del mod
 | **FLUX.1 Kontext** | Kontext edita o recombina las imágenes de referencia según tu prompt. | El modelo Kontext, en la fila. |
 | **FLUX.2, Qwen Image Edit, Qwen-Image-2.1** | El modelo lee las referencias directamente y las usa como indica tu prompt, por ejemplo *put the jacket from the first image on the person in the second*. | Ninguna. |
 | **FLUX.3** | Como FLUX.2, con hasta diez referencias. El prompt las nombra con la etiqueta de cada fila, como `<ref_image_0>`; haz clic en la etiqueta para copiarla. La etiqueta sigue a la posición de la fila, no a su nombre. | Ninguna. |
+| **SenseNova** | Edición mediante instrucciones con hasta cuatro referencias activadas, leídas en el orden de la lista. En Canvas, la composición ocupa una plaza, dejando hasta tres referencias adicionales. | **Image CFG** en Render. |
 | **Krea-2** | **Style**: el aspecto de una referencia (paleta, textura, renderizado) se transfiere a la imagen mientras el prompt sigue dirigiendo el contenido. **Edit**: hasta tres referencias para un LoRA de edición, como un esqueleto de pose o un mapa de profundidad, leídas en el orden de la lista. Consulta [referencia de estilo de Krea-2](/users-guide/models/local-models/krea-2/#style-reference) y [LoRAs de edición](/users-guide/models/local-models/krea-2/#edit-loras-and-reference-images). | **Style strength** (0–2; 0 desactiva la referencia) en la fila para Style, con **Mode** (**Style** o **Edit**) en sus ajustes; una referencia Edit tiene **Mode** en la fila. |
 
 Las imágenes de referencia requieren un modelo adicional para SD 1.5, SDXL, FLUX.1 y Anima (un modelo IP-Adapter o FLUX Redux). Están disponibles como modelos iniciales en el Model Manager, y un IP-Adapter instalado se selecciona automáticamente.
