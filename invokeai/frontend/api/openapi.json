@@ -45928,6 +45928,18 @@
             "type": "boolean",
             "title": "Is Installed",
             "description": "Whether or not the model is already installed"
+          },
+          "installed_model_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Model Key",
+            "description": "Key of the installed model at this path, which may be recorded under another path to the same file"
           }
         },
         "type": "object",

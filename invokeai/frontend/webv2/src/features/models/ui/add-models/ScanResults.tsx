@@ -2,6 +2,7 @@
 import type { FoundModel } from '@features/models/core/types';
 
 import { HStack, Icon, Stack, Text } from '@chakra-ui/react';
+import { useModelsSelector } from '@features/models/data/modelsStore';
 import {
   InstallSourceContextMenu,
   type InstallSourceStatus,
@@ -50,7 +51,16 @@ export const ScanResults = ({
   // Live library state: `is_installed` is a scan-time snapshot, so a model installed from this list would otherwise
   // keep offering Install forever.
   const installedSourceKeys = useInstalledSourceKeys();
-  const installedKeyOf = (result: FoundModel) => findInstalledLocalPathKey(result.path, installedSourceKeys);
+  const models = useModelsSelector((snapshot) => snapshot.models);
+  // A row reached through a link matches no recorded path; the scan names its model, kept while the library has it.
+  const installedKeyOf = (result: FoundModel): string | null => {
+    const byPath = findInstalledLocalPathKey(result.path, installedSourceKeys);
+    const scanned = result.installed_model_key;
+    if (byPath !== null || !scanned) {
+      return byPath;
+    }
+    return models.some((model) => model.key === scanned) ? scanned : null;
+  };
   const isRowInstalled = (result: FoundModel) => result.is_installed || installedKeyOf(result) !== null;
   const statusOf = (result: FoundModel): InstallSourceStatus => ({
     installedModelKey: installedKeyOf(result),

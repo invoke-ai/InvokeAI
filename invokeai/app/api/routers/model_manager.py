@@ -484,6 +484,18 @@ def reidentify_model(
 class FoundModel(BaseModel):
     path: str = Field(description="Path to the model")
     is_installed: bool = Field(description="Whether or not the model is already installed")
+    installed_model_key: Optional[str] = Field(
+        default=None,
+        description="Key of the installed model at this path, which may be recorded under another path to the same file",
+    )
+
+
+def _resolved_path(path: pathlib.Path) -> pathlib.Path:
+    """The path with symlinks resolved, or as given when it cannot be resolved (e.g. it now runs through a loop)."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path.absolute()
 
 
 @model_manager_router.get(
@@ -543,16 +555,22 @@ async def scan_for_models(
             # If the search path includes the main models directory, we need to exclude core models from the list.
             # TODO(MM2): Core models should be handled by the model manager so we can determine if they are installed
             # without needing to crawl the filesystem.
-            core_models_path = pathlib.Path(models_path, "core").resolve()
-            non_core_model_paths = [p for p in found_model_paths if not p.is_relative_to(core_models_path)]
+            core_models_path = _resolved_path(pathlib.Path(models_path, "core"))
 
-            installed_models = ApiDependencies.invoker.services.model_manager.store.search_by_attr()
-            # Compare resolved paths: a model that was installed through one symlink and is discovered through
-            # another one is the same file, and plain string comparison would report it as not installed.
-            installed_paths = {(models_path / m.path).resolve() for m in installed_models}
-
-            # Check if the model is installed by comparing paths.
-            return [FoundModel(path=str(p), is_installed=p.resolve() in installed_paths) for p in non_core_model_paths]
+            # Compare resolved paths: the walker reports each file under whichever name it reached first, which can be
+            # a link into or out of `core`, or a different name than the one the model was installed under.
+            installed_keys = {
+                _resolved_path(models_path / m.path): m.key
+                for m in ApiDependencies.invoker.services.model_manager.store.search_by_attr()
+            }
+            results: list[FoundModel] = []
+            for found_path in found_model_paths:
+                resolved = _resolved_path(found_path)
+                if resolved.is_relative_to(core_models_path):
+                    continue
+                key = installed_keys.get(resolved)
+                results.append(FoundModel(path=str(found_path), is_installed=key is not None, installed_model_key=key))
+            return results
 
         # The store query and the path comparison are blocking work; this handler is async only to watch the request.
         scan_results = await asyncio.to_thread(classify_found_models)

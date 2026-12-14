@@ -5,7 +5,7 @@ anything that escapes it. Identification can now reject a file outright — a ch
 a PiD decoder and found unusable, or anything at all when `allow_unknown_models` is off — where it
 previously always produced at worst an `Unknown_Config` record.
 
-Two layers keep that from ending the boot: `ModelSearch._walk_directory` wraps every
+Two layers keep that from ending the boot: `ModelSearch._scan_directory` wraps every
 `on_model_found` call, and the callback itself catches `InvalidModelConfigException`. This pins the
 outcome rather than either mechanism, so removing one without the other is caught here: startup
 completes, and the unusable file is not registered.

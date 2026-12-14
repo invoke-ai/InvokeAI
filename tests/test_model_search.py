@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -235,3 +236,27 @@ def test_model_search_survives_a_symlink_cycle(model_search: tuple[ModelSearch, 
 
     assert len(found) == 1
     assert next(iter(found)).name == "model.ckpt"
+
+
+def test_model_search_walks_the_shortest_path_to_a_linked_directory(
+    model_search: tuple[ModelSearch, Path], monkeypatch: pytest.MonkeyPatch
+):
+    """A directory first reached past the depth limit must not hide a shorter path to it."""
+    search, tmp_path = model_search
+    # Directory order is up to the filesystem; list the deep branch first, the order that used to hide `child`.
+    real_scandir = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda path: sorted(real_scandir(path), key=lambda entry: entry.name))
+
+    child = tmp_path / "child"
+    (child / "inner").mkdir(parents=True)
+    (child / "inner" / "model.ckpt").write_text("")
+    deep = tmp_path / "a_deep"
+    for _ in range(18):
+        deep = deep / "a"
+    deep.mkdir(parents=True)
+    # At the depth limit itself: the link is walked, but `inner` below it is not.
+    (deep / "to_child").symlink_to(child, target_is_directory=True)
+
+    found = search.search(tmp_path)
+
+    assert found == {tmp_path.resolve() / "child" / "inner" / "model.ckpt"}

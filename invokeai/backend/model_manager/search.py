@@ -20,6 +20,7 @@ Example usage:
 """
 
 import os
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -106,24 +107,31 @@ class ModelSearch:
         self.search_completed()
         return self.models_found
 
-    def _walk_directory(self, path: Path, max_depth: int = 20) -> None:
-        """Recursively walk the directory tree, looking for models."""
+    def _walk_directory(self, root: Path, max_depth: int = 20) -> None:
+        """Walk the directory tree breadth-first, looking for models.
+
+        The same directory can be reached more than once when it is symlinked into several places, which is how
+        tools like Stability Matrix share one model directory between apps. Each physical directory is walked once,
+        so a model behind a link is reported once, and symlink cycles end. Breadth-first order makes that one visit
+        the shallowest: a directory first reached past `max_depth` would otherwise hide a shorter path to it.
+        """
+        pending = deque([root])
+        while pending:
+            pending.extend(self._scan_directory(pending.popleft(), max_depth))
+
+    def _scan_directory(self, absolute_path: Path, max_depth: int) -> list[Path]:
+        """Report the models in one directory and return the subdirectories still to walk."""
         if self.should_stop is not None and self.should_stop():
             raise ModelSearchCancelled(f"model search of {self._directory} was cancelled")
-        absolute_path = Path(path)
         if (
             len(absolute_path.parts) - len(self._directory.parts) > max_depth
             or not absolute_path.exists()
             or absolute_path.parent in self.models_found
         ):
-            return
-        # The same directory can be reached more than once when it is symlinked into several places, which is how
-        # tools like Stability Matrix share one model directory between apps. Walk each physical directory once,
-        # otherwise every model behind the link is reported twice (and only one of the two paths matches what the
-        # model manager has on record). Resolving also breaks symlink cycles.
+            return []
         resolved_path = absolute_path.resolve()
         if resolved_path in self._visited_dirs:
-            return
+            return []
         self._visited_dirs.add(resolved_path)
         entries = os.scandir(absolute_path.as_posix())
         entries = [entry for entry in entries if not entry.name.startswith(".")]
@@ -142,12 +150,11 @@ class ModelSearch:
         ):
             try:
                 self.model_found(absolute_path)
-                return
             except KeyboardInterrupt:
                 raise
             except Exception as e:
                 self.logger.warning(str(e))
-                return
+            return []
 
         for n in file_names:
             if n.endswith((".ckpt", ".bin", ".pth", ".safetensors", ".pt", ".gguf")):
@@ -158,5 +165,4 @@ class ModelSearch:
                 except Exception as e:
                     self.logger.warning(str(e))
 
-        for d in dirs:
-            self._walk_directory(absolute_path / d)
+        return [absolute_path / d.name for d in dirs]

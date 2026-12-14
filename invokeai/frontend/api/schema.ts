@@ -18261,6 +18261,11 @@ export type components = {
              * @description Whether or not the model is already installed
              */
             is_installed: boolean;
+            /**
+             * Installed Model Key
+             * @description Key of the installed model at this path, which may be recorded under another path to the same file
+             */
+            installed_model_key?: string | null;
         };
         /**
          * Fp8StorageSupport

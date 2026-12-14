@@ -303,6 +303,8 @@ export interface ModelInstallJob {
 export interface FoundModel {
   path: string;
   is_installed: boolean;
+  /** Set when the installed record names another path to the same file, such as a symlinked folder. */
+  installed_model_key?: string | null;
 }
 
 /** Result of `/api/v2/models/hugging_face` metadata lookup. */
