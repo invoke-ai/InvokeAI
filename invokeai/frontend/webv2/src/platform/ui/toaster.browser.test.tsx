@@ -1,4 +1,5 @@
 import { ChakraProvider } from '@chakra-ui/react';
+import { settleAnimations } from '@platform/browser/settleAnimations.testing';
 import { AppToaster, configureConfirmationToasts, createActionToast, toaster } from '@platform/ui/toaster';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -99,6 +100,7 @@ describe('AppToaster', () => {
 
     const front = toastNamed(titles[4]!)!;
 
+    await settleAnimations(front);
     await act(() => userEvent.hover(front));
     await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles);
 
@@ -126,7 +128,7 @@ describe('AppToaster', () => {
 
     await expect.poll(() => oldest.hasAttribute('data-stack')).toBe(true);
     expect(document.activeElement).toBe(close);
-    expect(getComputedStyle(oldest).opacity).toBe('1');
+    await expect.poll(() => getComputedStyle(oldest).opacity).toBe('1');
     expect(getComputedStyle(oldest).overflowY).toBe('visible');
     expect(getComputedStyle(close.parentElement!).opacity).toBe('1');
 
@@ -168,11 +170,13 @@ describe('AppToaster', () => {
     expect(getComputedStyle(back).overflowY).toBe('hidden');
     expect([...back.children].every((child) => getComputedStyle(child).opacity === '0')).toBe(true);
 
+    await settleAnimations(front);
     await act(() => userEvent.hover(front));
 
     await expect.poll(() => back.hasAttribute('data-stack')).toBe(true);
     expect(getComputedStyle(back).overflowY).toBe('visible');
 
+    await settleAnimations(back);
     await act(() => userEvent.click(retry));
 
     expect(onRetry).toHaveBeenCalledOnce();

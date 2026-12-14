@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 830633,
+        "brotliBytes": 829052,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 829454,
+        "gzipBytes": 828465,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2151060,
+        "initialRawBytes": 2149981,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 119381,
+        "ownedRawBytes": 118808,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1311134,
+        "brotliBytes": 1313717,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1303711,
+        "gzipBytes": 1306635,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3635367,
+        "initialRawBytes": 3639126,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 178889,
+        "ownedRawBytes": 183143,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -509,6 +509,7 @@
           "source:src/app/ThemeController.tsx",
           "source:src/app/UpscaleUiAdapter.tsx",
           "source:src/app/VideoUiAdapter.tsx",
+          "source:src/app/WidgetModelSyncRuntime.tsx",
           "source:src/app/WorkbenchApp.tsx",
           "source:src/app/WorkflowCommandShortcut.tsx",
           "source:src/app/WorkflowUiAdapter.tsx",
@@ -520,6 +521,7 @@
           "source:src/app/queueStagedResults.ts",
           "source:src/app/router.tsx",
           "source:src/app/startupRedirect.ts",
+          "source:src/app/widgetModelSync.ts",
           "source:src/app/workbenchPorts.tsx",
           "source:src/assets/SplashImage.webp",
           "source:src/features/fonts/data/keys.ts",
@@ -721,7 +723,6 @@
           "source:src/features/queue/runtime/receiptAcknowledgements.ts",
           "source:src/features/queue/ui/QueueUiContext.tsx",
           "source:src/features/queue/ui/cancelCurrent.ts",
-          "source:src/features/queue/ui/currentBatchItems.ts",
           "source:src/features/queue/ui/queueActionRequests.ts",
           "source:src/features/queue/ui/queueConfirmationStore.ts",
           "source:src/features/queue/ui/queueDataStore.ts",
@@ -1201,7 +1202,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-11-26",
+  "capturedAt": "2026-12-08",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

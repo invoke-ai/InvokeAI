@@ -189,6 +189,9 @@ export const Select = <T extends CollectionItem>({
   );
 };
 
+// Zag tabs the viewport until it measures no overflow; opening focus must land on the listbox, which owns the arrow keys.
+const ITEMS_VIEWPORT_PROPS = { tabIndex: -1 } as const;
+
 const SelectItems = ({
   children,
   maxH,
@@ -199,7 +202,7 @@ const SelectItems = ({
   ref: React.RefObject<HTMLDivElement | null>;
 }) =>
   maxH ? (
-    <Scrollable ref={ref} maxH={maxH}>
+    <Scrollable ref={ref} maxH={maxH} viewportProps={ITEMS_VIEWPORT_PROPS}>
       {children}
     </Scrollable>
   ) : (

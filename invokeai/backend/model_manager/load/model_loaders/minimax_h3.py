@@ -41,7 +41,7 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
 )
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -52,7 +52,7 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.model_manager.util.qwen3_vl import normalize_qwen3vl_rope_config
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
 
 _H3_SUPPORTED_NOTE = "Only unquantized and Comfy 'int8_tensorwise' (int8/int8-convrot) single files are supported."
 
@@ -113,21 +113,12 @@ def _raise_if_no_weight_shards(submodel_path: Path, submodel_label: str) -> None
 class MiniMaxH3DiffusersModel(ModelLoader):
     """Loader for MiniMax H3 diffusers-format models (FL2VA)."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(model_path, submodel_type.value)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(
-                model_path, submodel_type.value, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
-            )
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / submodel_type.value, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -271,9 +262,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
 
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         additional_bytes = _pruned_cast_host_bytes(sd, config.pruned, source_tensors_mapped=True)
-        require_ram_headroom(
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-        )
+        reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
 
         # The AdaLN-curve projections are stored f16 but run float32 (see the pruned class). So does
         # the curve table they read: the class declares it float32 and `_curve_temb` lerps it with a
