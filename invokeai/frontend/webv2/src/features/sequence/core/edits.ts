@@ -691,8 +691,27 @@ export const placeVideos = (
     if (!result.ok) {
       return result;
     }
+    const length = Math.round(video.durationSeconds * TICKS_PER_SECOND);
+    at = firstGap(result.document, target, at, length);
     result = placeVideo(result.document, video, { start: at, trackId: target });
-    at += Math.round(video.durationSeconds * TICKS_PER_SECOND);
+    at += length;
   }
   return result;
+};
+
+/** The first start at or after `start` where `length` ticks fit on the track: a drop onto a clip lands after it. */
+const firstGap = (doc: SequenceDocument, trackId: string, start: number, length: number): number => {
+  const items = [
+    ...doc.clips.filter((clip) => clip.trackId === trackId).map((clip) => ({ end: clipEnd(clip), start: clip.start })),
+    ...doc.regions
+      .filter((region) => region.trackId === trackId)
+      .map((region) => ({ end: region.start + region.duration, start: region.start })),
+  ].sort((a, b) => a.start - b.start);
+  let at = start;
+  for (const item of items) {
+    if (item.start < at + length && at < item.end) {
+      at = item.end;
+    }
+  }
+  return at;
 };

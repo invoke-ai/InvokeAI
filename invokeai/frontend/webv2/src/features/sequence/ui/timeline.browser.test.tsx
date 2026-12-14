@@ -398,6 +398,24 @@ describe('timeline', () => {
     expect(chip()).not.toBeNull();
   });
 
+  it('says so when the next clip is on another track', async () => {
+    withFox();
+    // A drop below the tracks puts the second video on V2, starting before the first one ends.
+    store.edit((document) => placeVideo(document, { ...FOX, audio: 'none' }, { start: 2 * SECOND, trackId: null }));
+    await render();
+
+    await act(() => videoClip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const dissolve = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.startsWith('Dissolve')
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(dissolve.getAttribute('aria-disabled')).toBe('true');
+    expect(dissolve.textContent).toContain('The next clip is on another track');
+  });
+
   it('offers no transition between clips too short for one frame of it', async () => {
     const frame = { ...FOX, audio: 'none' as const, durationSeconds: 1 / 24 };
     store.edit((document) => placeVideo(document, frame, { start: 0, trackId: document.tracks[0]!.id }));

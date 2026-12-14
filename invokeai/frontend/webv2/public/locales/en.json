@@ -7257,6 +7257,7 @@
         "linkWith": "Link with {{name}} on {{track}}",
         "addTransition": "Add transition to next clip",
         "transitionNeedsNext": "Put the next clip right where this one ends on the same track",
+        "transitionNextOnOtherTrack": "The next clip is on another track. Drag it onto this clip's track, right after it",
         "transitionTaken": "This clip or the next one already has a transition",
         "transitionTooShort": "This clip or the next one is too short for a transition"
       },

@@ -466,6 +466,34 @@ describe('placeVideo', () => {
     expect(new Set(pictures.map((clip) => clip.trackId))).toEqual(new Set([doc.tracks[1]!.id]));
   });
 
+  it('lands a drop onto a clip right after it, on the same tracks, so the two abut', () => {
+    const occupied = makeDocument({
+      clips: [makeClip('v', { linkId: 'L' }), makeClip('a', { linkId: 'L' }, 'audio')],
+      format: FORMAT_24,
+    });
+    // Dropped at 1 s onto v (0-2 s): the first lands at 2 s and the second follows it.
+    const doc = expectDocument(placeVideos(occupied, [VIDEO, VIDEO], { start: SECOND, trackId: 'v1' }));
+
+    expect(doc.tracks.map((track) => track.id)).toEqual(['v1', 'a1']);
+    expect(doc.clips.slice(2).map((clip) => [clip.source.stream, clip.trackId, clip.start])).toEqual([
+      ['video', 'v1', 2 * SECOND],
+      ['audio', 'a1', 2 * SECOND],
+      ['video', 'v1', 4 * SECOND],
+      ['audio', 'a1', 4 * SECOND],
+    ]);
+  });
+
+  it('lands a drop onto a clip in the first gap after it that fits', () => {
+    const occupied = makeDocument({
+      clips: [makeClip('v'), makeClip('w', { start: 2.5 * SECOND })],
+      format: FORMAT_24,
+    });
+    const doc = expectDocument(placeVideos(occupied, [{ ...VIDEO, audio: 'none' }], { start: SECOND, trackId: 'v1' }));
+
+    // The half-second gap between v and w is too short for a 2 s clip, so it lands after w.
+    expect(doc.clips[2]).toMatchObject({ start: 4.5 * SECOND, trackId: 'v1' });
+  });
+
   it('puts an audio upload only on audio', () => {
     const doc = expectDocument(placeVideo(makeDocument(), { ...VIDEO, audio: 'only' }, { start: 0, trackId: 'v1' }));
     expect(doc.clips).toMatchObject([{ linkId: null, source: { stream: 'audio' }, trackId: 'a1' }]);

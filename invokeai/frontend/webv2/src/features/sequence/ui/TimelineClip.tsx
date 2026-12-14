@@ -14,6 +14,7 @@ import {
   trimClip,
   unlinkClip,
 } from '@features/sequence/core/edits';
+import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import {
   adjacentTrackId,
   type ClipEdge,
@@ -329,7 +330,15 @@ const ClipMenu = ({
   const transitionBlocker = useTimeline((state) => {
     const next = state.document.clips.find((other) => other.trackId === clip.trackId && other.start === clipEnd(clip));
     if (!next) {
-      return 'transitionNeedsNext';
+      // A clip starting on another video track during or just after this one is usually the one meant.
+      const elsewhere = state.document.clips.some(
+        (other) =>
+          other.source.stream === 'video' &&
+          other.trackId !== clip.trackId &&
+          other.start > clip.start &&
+          other.start <= clipEnd(clip) + TICKS_PER_SECOND
+      );
+      return elsewhere ? 'transitionNextOnOtherTrack' : 'transitionNeedsNext';
     }
     if (
       state.document.transitions.some(
