@@ -2,6 +2,7 @@ import type { SequenceDocument } from '@features/sequence/core/document';
 import type { EditError, EditResult } from '@features/sequence/core/edits';
 import type { TimelineState, TimelineStore } from '@features/sequence/core/timelineStore';
 
+import { SLIDE_BACK_BLOCKED } from '@features/sequence/core/edits';
 import { type EqualityFn, shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { toaster } from '@platform/ui/toaster';
 import { createContext, use, useCallback } from 'react';
@@ -39,8 +40,13 @@ export const useTimelineEdit = () => {
         const track = store.getSnapshot().document.tracks.find((candidate) => candidate.id === error.trackId);
         toaster.create({ title: t('widgets.timeline.notices.locked', { track: track?.name ?? '' }), type: 'warning' });
       } else if (error?.code === 'invalid') {
+        const reason = error.issues.some((issue) => issue.startsWith(SLIDE_BACK_BLOCKED))
+          ? 'slideBackDescription'
+          : error.issues.some((issue) => issue.startsWith('transition '))
+            ? 'transitionDescription'
+            : 'invalidDescription';
         toaster.create({
-          description: t('widgets.timeline.notices.invalidDescription'),
+          description: t(`widgets.timeline.notices.${reason}`),
           title: t('widgets.timeline.notices.invalid'),
           type: 'warning',
         });

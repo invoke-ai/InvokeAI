@@ -1,6 +1,7 @@
 import type { GenerateWidgetValues, ImageWithDims } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 import type {
+  QueueBackendGraph,
   QueueCompiledSubmission,
   QueueHistoryItemStatus,
   QueueRunErrorCode,
@@ -459,6 +460,17 @@ type WorkbenchReducerAction =
       /** `'native'` runs the upscaler once, unsized. */
       scale: number | 'native';
       sourceMetadata: Record<string, unknown> | null;
+      backendSupportsCancellation: boolean;
+    }
+  | {
+      /** A graph built whole by its owner (a sequence render): queued as is, to the gallery, from Video. */
+      type: 'submitPrebuiltGraph';
+      projectId: string;
+      graph: QueueBackendGraph;
+      label: string;
+      width: number;
+      height: number;
+      galleryBoardId: string | null;
       backendSupportsCancellation: boolean;
     }
   | {
@@ -4348,6 +4360,59 @@ const submitModelOnlyUpscale = (
   );
 };
 
+const enqueuePrebuiltGraph = (
+  project: Project,
+  {
+    backendSupportsCancellation,
+    galleryBoardId,
+    graph,
+    height,
+    label,
+    width,
+  }: Extract<WorkbenchReducerAction, { type: 'submitPrebuiltGraph' }>
+): Project => {
+  const submittedAt = now();
+  const queueItemId = createId('queue-item');
+  const queueItem: QueueItem = {
+    cancellable: backendSupportsCancellation,
+    id: queueItemId,
+    localRecoveryState: 'local-only',
+    snapshot: {
+      backendSubmission: { batchCount: 1, graph, kind: 'workflow' },
+      // Restoration refuses a run without the canvas it was queued against, so it carries one like any other.
+      canvas: {
+        document: {
+          bbox: { ...project.canvas.document.bbox },
+          height: project.canvas.document.height,
+          width: project.canvas.document.width,
+        },
+        documentRevision: project.canvas.documentRevision,
+      },
+      destination: 'gallery',
+      filterIntermediateResults: false,
+      galleryBoardId,
+      graph: { id: graph.id, label },
+      presentation: { batchCount: 1, height, width },
+      sourceId: 'video',
+      submittedAt,
+    },
+    status: 'pending',
+  };
+
+  return {
+    ...project,
+    events: prependProjectEvent(project.events, {
+      createdAt: submittedAt,
+      id: createId('event'),
+      runId: queueItemId,
+      summary: `Submitted immutable ${label} graph to gallery`,
+      type: 'queue-submitted',
+    }),
+    invocation: { ...project.invocation, lastSubmittedRunId: queueItemId },
+    queue: { items: [queueItem, ...project.queue.items] },
+  };
+};
+
 const submitInvocationSnapshot = (
   project: Project,
   defaults: ScopedDefaults,
@@ -5653,6 +5718,13 @@ const reduceWorkbenchAction = (
         updateProjectById(state, action.projectId, (project) =>
           submitModelOnlyUpscale(project, state.scopedDefaults, action)
         ),
+        action.projectId
+      );
+    }
+    case 'submitPrebuiltGraph': {
+      return withEnqueuedRun(
+        state,
+        updateProjectById(state, action.projectId, (project) => enqueuePrebuiltGraph(project, action)),
         action.projectId
       );
     }

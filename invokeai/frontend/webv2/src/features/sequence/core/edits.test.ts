@@ -8,19 +8,22 @@ import {
   addClip,
   addRegion,
   addTrack,
+  addTransition,
   linkClips,
   moveClip,
   moveTrack,
   placeVideo,
   placeVideos,
   removeClip,
+  removeTransition,
+  setTransitionType,
   splitClip,
   trimClip,
   unlinkClip,
   updateKeyframeFromSource,
   updateTrack,
 } from './edits';
-import { FORMAT_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
+import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const MEDIA_24 = { fps: 24, height: 720, width: 1280 };
 
@@ -471,5 +474,116 @@ describe('placeVideo', () => {
   it('puts a silent video only on video', () => {
     const doc = expectDocument(placeVideo(makeDocument(), { ...VIDEO, audio: 'none' }, { start: 0, trackId: 'v1' }));
     expect(doc.clips).toMatchObject([{ linkId: null, source: { stream: 'video' }, trackId: 'v1' }]);
+  });
+});
+
+describe('blending transitions', () => {
+  // v (1.5 s) abuts w, then x and an unattached region; v and w have linked sound on a1.
+  const doc = makeDocument({
+    clips: [
+      makeClip('v', { linkId: 'L1', source: { in: 0, out: 1.5 * SECOND, stream: 'video', videoName: 'v.mp4' } }),
+      makeClip(
+        'va',
+        { linkId: 'L1', source: { in: 0, out: 1.5 * SECOND, stream: 'audio', videoName: 'v.mp4' } },
+        'audio'
+      ),
+      makeClip('w', { linkId: 'L2', start: 1.5 * SECOND }),
+      makeClip('wa', { linkId: 'L2', start: 1.5 * SECOND }, 'audio'),
+      makeClip('x', { start: 3.5 * SECOND }),
+    ],
+    format: FORMAT_24,
+    regions: [makeRegion('r', { start: 6 * SECOND })],
+  });
+  const added = expectDocument(addTransition(doc, 'v', 'dissolve'));
+  const transitionId = added.transitions[0]!.id;
+
+  it('overlap the next clip by half the shorter clip at most, sliding it, later items and partners left', () => {
+    expect(added.transitions).toEqual([
+      { duration: 540_000, fromClipId: 'v', id: transitionId, regionId: null, toClipId: 'w', type: 'dissolve' },
+    ]);
+    expect(added.clips.map((clip) => [clip.id, clip.start])).toEqual([
+      ['v', 0],
+      ['va', 0],
+      ['w', 540_000],
+      ['wa', 540_000],
+      ['x', 1_980_000],
+    ]);
+    expect(added.regions[0]!.start).toBe(3_780_000);
+  });
+
+  it('slide everything back when removed, and change type in place', () => {
+    expect(expectDocument(removeTransition(added, transitionId))).toEqual(doc);
+    expect(expectDocument(setTransitionType(added, transitionId, 'wipe')).transitions[0]!.type).toBe('wipe');
+  });
+
+  it('refuse a clip with no abutting next clip, or a second transition on either side', () => {
+    expect(addTransition(doc, 'x', 'dip')).toMatchObject({ error: { code: 'invalid' } });
+    expect(addTransition(added, 'v', 'dip')).toMatchObject({ error: { code: 'invalid' } });
+  });
+
+  it('refuse a move, trim or split that changes the overlap, naming the transition', () => {
+    for (const result of [
+      moveClip(added, 'w', SECOND),
+      trimClip(added, 'v', 'out', SECOND),
+      trimClip(added, 'w', 'in', 0.25 * SECOND),
+      splitClip(added, 'w', SECOND),
+    ]) {
+      expect(result).toMatchObject({
+        error: { issues: expect.arrayContaining([expect.stringMatching(/^transition /)]) },
+      });
+    }
+  });
+
+  it('refuse a removal whose slide back would overlap an item, saying so', () => {
+    // wa now ends at 1_980_000; unlinked y sits there, where wa would slide back over it.
+    const blocked = { ...added, clips: [...added.clips, makeClip('y', { start: 1_980_000 }, 'audio')] };
+    expect(removeTransition(blocked, transitionId)).toEqual({
+      error: { code: 'invalid', issues: ['slide back blocked: y overlaps wa'] },
+      ok: false,
+    });
+  });
+
+  it('refuse a link change on a clip a transition joins, naming the transition', () => {
+    for (const result of [unlinkClip(added, 'w'), unlinkClip(added, 'va'), linkClips(added, 'x', 'wa')]) {
+      expect(result).toEqual({
+        error: { code: 'invalid', issues: [`transition ${transitionId} joins a clip whose link would change`] },
+        ok: false,
+      });
+    }
+  });
+
+  it('refuse a type change on a locked track', () => {
+    const locked = { ...added, tracks: added.tracks.map((track) => ({ ...track, locked: track.id === 'v1' })) };
+    expect(setTransitionType(locked, transitionId, 'wipe')).toEqual({
+      error: { code: 'locked', trackId: 'v1' },
+      ok: false,
+    });
+  });
+
+  it('refuse a default blend under one frame, and never take a whole clip', () => {
+    const pair = (frames: number) =>
+      makeDocument({
+        clips: [
+          makeClip('p', { source: { in: 0, out: frames * FRAME_24, stream: 'video', videoName: 'p.mp4' } }),
+          makeClip('q', {
+            source: { in: 0, out: frames * FRAME_24, stream: 'video', videoName: 'q.mp4' },
+            start: frames * FRAME_24,
+          }),
+        ],
+        format: FORMAT_24,
+      });
+    expect(addTransition(pair(1), 'p', 'dissolve')).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    const three = expectDocument(addTransition(pair(3), 'p', 'dissolve'));
+    expect(three.transitions[0]!.duration).toBe(FRAME_24);
+    expect(clipById(three, 'q').start).toBe(2 * FRAME_24);
+  });
+
+  it('keep the transition on the overlapping half of a split, and drop it with either clip', () => {
+    const split = expectDocument(splitClip(added, 'w', 2 * SECOND));
+    expect(split.transitions[0]).toMatchObject({ fromClipId: 'v', toClipId: 'w' });
+
+    const removed = expectDocument(removeClip(added, 'v'));
+    expect(removed.transitions).toEqual([]);
+    expect(clipById(removed, 'w').start).toBe(540_000);
   });
 });

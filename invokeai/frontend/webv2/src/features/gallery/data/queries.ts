@@ -247,6 +247,8 @@ export const galleryKeys = {
     [...galleryKeys.itemsRoot(), 'video-metadata', getAccountKey(owner), videoName] as const,
   videoHasWorkflow: (owner: AccountScope, videoName: string) =>
     [...galleryKeys.itemsRoot(), 'video-has-workflow', getAccountKey(owner), videoName] as const,
+  videoProject: (owner: AccountScope, videoName: string) =>
+    [...galleryKeys.itemsRoot(), 'video-project', getAccountKey(owner), videoName] as const,
 };
 
 /** Null when none is recorded or the item is gone (404); other failures reject. Metadata never changes. */

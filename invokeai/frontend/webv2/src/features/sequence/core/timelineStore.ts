@@ -23,7 +23,8 @@ export interface TimelineState {
   future: readonly SequenceDocument[];
   pps: number;
   playhead: number;
-  selectedClipId: string | null;
+  /** The selected clip or transition. */
+  selectedId: string | null;
   collapsedTrackIds: readonly string[];
   tool: TimelineTool;
   snap: boolean;
@@ -55,7 +56,7 @@ export const createEmptySequence = (): SequenceDocument => ({
 });
 
 const keepSelection = (state: TimelineState, document: SequenceDocument) =>
-  document.clips.some((clip) => clip.id === state.selectedClipId) ? state.selectedClipId : null;
+  [...document.clips, ...document.transitions].some((item) => item.id === state.selectedId) ? state.selectedId : null;
 
 /** One sequence document with its edit history and view state; `load` swaps in another document and drops history. */
 export const createTimelineStore = (document: SequenceDocument = createEmptySequence()) => {
@@ -69,7 +70,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     playhead: 0,
     pps: 40,
     preview: null,
-    selectedClipId: null,
+    selectedId: null,
     snap: true,
     tool: 'select',
     refusal: null,
@@ -87,7 +88,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
       [from]: state[from].slice(0, -1),
       [to]: [...state[to], state.document].slice(-HISTORY_LIMIT),
       preview: null,
-      selectedClipId: keepSelection(state, target),
+      selectedId: keepSelection(state, target),
     });
   };
 
@@ -115,12 +116,12 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         future: [],
         past: [...state.past, state.document].slice(-HISTORY_LIMIT),
         preview: null,
-        selectedClipId: keepSelection(state, result.document),
+        selectedId: keepSelection(state, result.document),
       });
       return null;
     },
     load: (next: SequenceDocument) =>
-      patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedClipId: null }),
+      patch({ document: next, future: [], past: [], preview: null, refusal: null, selectedId: null }),
     /** Shows nothing and refuses edits, for `refusal`, until a document loads. */
     refuse: (refusal: TimelineRefusal) =>
       patch({
@@ -129,13 +130,13 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         past: [],
         preview: null,
         refusal,
-        selectedClipId: null,
+        selectedId: null,
       }),
     redo: () => step('future'),
     rememberMedia: (videoName: string, ticks: number) =>
       patch({ mediaTicks: { ...store.getSnapshot().mediaTicks, [videoName]: ticks } }),
     undo: () => step('past'),
-    select: (selectedClipId: string | null) => patch({ selectedClipId }),
+    select: (selectedId: string | null) => patch({ selectedId }),
     setLinkedSelection: (linkedSelection: boolean) => patch({ linkedSelection }),
     setPlayhead: (ticks: number) => patch({ playhead: Math.max(0, Math.round(ticks)) }),
     setPps: (pps: number) => patch({ pps: clampPps(pps) }),

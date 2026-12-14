@@ -49745,6 +49745,9 @@
                   "$ref": "#/components/schemas/SegmentAnythingInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/SequenceRenderInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/ShowImageInvocation"
                 },
                 {
@@ -60704,6 +60707,9 @@
                 "$ref": "#/components/schemas/SegmentAnythingInvocation"
               },
               {
+                "$ref": "#/components/schemas/SequenceRenderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/ShowImageInvocation"
               },
               {
@@ -62457,6 +62463,9 @@
                 "$ref": "#/components/schemas/SegmentAnythingInvocation"
               },
               {
+                "$ref": "#/components/schemas/SequenceRenderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/ShowImageInvocation"
               },
               {
@@ -63674,6 +63683,9 @@
           "segment_anything": {
             "$ref": "#/components/schemas/MaskOutput"
           },
+          "sequence_render": {
+            "$ref": "#/components/schemas/VideoOutput"
+          },
           "show_image": {
             "$ref": "#/components/schemas/ImageOutput"
           },
@@ -64170,6 +64182,7 @@
           "seamless",
           "seedream_image_generation",
           "segment_anything",
+          "sequence_render",
           "show_image",
           "spandrel_image_to_image",
           "spandrel_image_to_image_autoscale",
@@ -65269,6 +65282,9 @@
               },
               {
                 "$ref": "#/components/schemas/SegmentAnythingInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SequenceRenderInvocation"
               },
               {
                 "$ref": "#/components/schemas/ShowImageInvocation"
@@ -66601,6 +66617,9 @@
               },
               {
                 "$ref": "#/components/schemas/SegmentAnythingInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SequenceRenderInvocation"
               },
               {
                 "$ref": "#/components/schemas/ShowImageInvocation"
@@ -117566,6 +117585,136 @@
         "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/MaskOutput"
+        }
+      },
+      "SequenceRenderInvocation": {
+        "category": "video",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Render a timeline sequence (clips, tracks, transitions and audio) to one video.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "sequence": {
+            "anyOf": [
+              {
+                "maxLength": 4000000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The sequence document as JSON, as the timeline saves it.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Sequence"
+          },
+          "range_start": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740992,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Start of the part to render, in ticks. Set both or neither.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Range Start"
+          },
+          "range_end": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740992,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "End of the part to render, in ticks. Set both or neither.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Range End"
+          },
+          "mode": {
+            "default": "preview",
+            "description": "Preview renders at half size and encodes fast; high quality at full size.",
+            "enum": ["preview", "high_quality"],
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "preview",
+            "orig_required": false,
+            "title": "Mode",
+            "type": "string"
+          },
+          "type": {
+            "const": "sequence_render",
+            "default": "sequence_render",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["video", "sequence", "render"],
+        "title": "Render Sequence",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/VideoOutput"
         }
       },
       "SessionProcessorStatus": {

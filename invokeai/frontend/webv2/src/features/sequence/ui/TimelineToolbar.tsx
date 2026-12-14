@@ -5,6 +5,7 @@ import { HStack, Icon, Separator, Text } from '@chakra-ui/react';
 import { GalleryPickerPopover } from '@features/gallery/picker';
 import { clipEnd } from '@features/sequence/core/document';
 import { addTrack } from '@features/sequence/core/edits';
+import { formatFps } from '@features/sequence/core/render';
 import { fitPps, ppsToSlider, sliderToPps } from '@features/sequence/core/timelineScale';
 import { Button, IconButton, ToggleIconButton } from '@platform/ui/Button';
 import { Slider } from '@platform/ui/Slider';
@@ -17,12 +18,14 @@ import {
   MousePointer2Icon,
   PlusIcon,
   Redo2Icon,
+  ClapperboardIcon,
   ScissorsIcon,
   Undo2Icon,
 } from 'lucide-react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { RenderDialog } from './RenderDialog';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 export const TIMELINE_SCROLLER_ATTRIBUTE = 'data-timeline-scroller';
@@ -30,8 +33,6 @@ export const TRACK_HEADER_WIDTH = 168;
 
 const ZOOM_STEP = 1.4;
 const SLIDER_MAX = 1000;
-
-const formatFps = ({ den, num }: { den: number; num: number }) => String(Math.round((num / den) * 100) / 100);
 
 const ACCEPT_VIDEO = ['video'] as const;
 
@@ -46,6 +47,14 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
   const canUndo = useTimeline((state) => state.past.length > 0);
   const canRedo = useTimeline((state) => state.future.length > 0);
   const pps = useTimeline((state) => state.pps);
+  const hasClips = useTimeline((state) => state.document.clips.length > 0);
+  const [isRenderOpen, setRenderOpen] = useState(false);
+  const [renderOpening, setRenderOpening] = useState(0);
+  const openRender = useCallback(() => {
+    setRenderOpening((count) => count + 1);
+    setRenderOpen(true);
+  }, []);
+  const closeRender = useCallback(() => setRenderOpen(false), []);
   const sliderValue = useMemo(() => [Math.round(ppsToSlider(pps) * SLIDER_MAX)], [pps]);
   const sliderLabel = useMemo(() => [t('widgets.timeline.zoom')], [t]);
 
@@ -185,6 +194,17 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
       <Text color="fg.muted" fontSize="sm" fontVariantNumeric="tabular-nums" minW="16" textAlign="end">
         {t('widgets.timeline.ppsReadout', { pps: Math.round(pps) })}
       </Text>
+      <Separator h="5" orientation="vertical" />
+      <Button
+        size="xs"
+        unavailableReason={hasClips ? undefined : t('widgets.timeline.render.noClips')}
+        variant="outline"
+        onClick={openRender}
+      >
+        <Icon as={ClapperboardIcon} boxSize="3" />
+        {t('widgets.timeline.render.button')}
+      </Button>
+      <RenderDialog open={isRenderOpen} opening={renderOpening} onClose={closeRender} />
     </HStack>
   );
 };

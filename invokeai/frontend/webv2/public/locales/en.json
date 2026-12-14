@@ -6802,7 +6802,9 @@
         "downloadImage": "Download image",
         "downloadVideo": "Download video",
         "editOnCanvasHint": "Adds an image layer and opens Canvas",
+        "editSequence": "Edit sequence",
         "extendInVideo": "Extend in Video",
+        "restoreSequence": "Restore sequence as new project",
         "imagesSelected_one": "{{count}} image selected",
         "imagesSelected_other": "{{count}} images selected",
         "itemsSelected_one": "{{count}} item selected",
@@ -7202,6 +7204,37 @@
       "zoomOut": "Zoom out",
       "zoom": "Timeline zoom",
       "ppsReadout": "{{pps}} px/s",
+      "render": {
+        "button": "Render sequence",
+        "noClips": "Add a clip to render the sequence",
+        "title": "Render sequence",
+        "range": "Range",
+        "whole": "Whole sequence",
+        "inOut": "In to out",
+        "quality": "Quality",
+        "preview": "Preview",
+        "highQuality": "High quality",
+        "output": "Output",
+        "size": "Size",
+        "frameRate": "Frame rate",
+        "duration": "Duration",
+        "seconds": "{{seconds}} s",
+        "board": "Board",
+        "currentBoard": "The gallery's current board",
+        "hiddenTracks": "Hidden tracks are left out: {{tracks}}",
+        "mutedTracks": "Muted tracks are left out: {{tracks}}",
+        "unsoloedTracks": "An audio track is soloed, so these are left out: {{tracks}}",
+        "gapRegions_one": "{{count}} region renders as a gap: generated regions are not rendered yet",
+        "gapRegions_other": "{{count}} regions render as gaps: generated regions are not rendered yet",
+        "submit": "Render",
+        "queueLabel": "Sequence render",
+        "blockers": {
+          "tooManyClips": "A render takes at most {{clips}} clips",
+          "emptyRange": "In to out lies past the last clip",
+          "tooManyStacked": "More than {{clips}} video clips play at once; hide some video tracks",
+          "tooLong": "A render can be at most {{hours}} hours long"
+        }
+      },
       "tracks": "Tracks",
       "trackMenu": "Track menu for {{name}}",
       "moveUp": "Move up",
@@ -7221,12 +7254,32 @@
         "splitNeedsPlayhead": "Click the ruler or an empty part of a track to put the playhead inside this clip",
         "delete": "Delete",
         "unlink": "Unlink",
-        "linkWith": "Link with {{name}} on {{track}}"
+        "linkWith": "Link with {{name}} on {{track}}",
+        "addTransition": "Add transition to next clip",
+        "transitionNeedsNext": "Put the next clip right where this one ends on the same track",
+        "transitionTaken": "This clip or the next one already has a transition",
+        "transitionTooShort": "This clip or the next one is too short for a transition"
+      },
+      "transitionLabel": "{{type}} from {{from}} to {{to}}, {{start}} to {{end}}",
+      "transitionTypes": {
+        "dissolve": "Dissolve",
+        "dip": "Dip to black",
+        "wipe": "Wipe"
+      },
+      "transitionShort": {
+        "dissolve": "Dissolve",
+        "dip": "Dip",
+        "wipe": "Wipe"
+      },
+      "transitionMenu": {
+        "remove": "Remove transition"
       },
       "notices": {
         "locked": "{{track}} is locked",
         "invalid": "That edit does not fit the sequence",
         "invalidDescription": "Clips on one track cannot overlap, and a trim must keep part of the clip.",
+        "transitionDescription": "That changes where a transition's clips overlap. Remove the transition first.",
+        "slideBackDescription": "Something now sits where the clips would slide back to. Move it first.",
         "unknownFps": "{{name}} has no known frame rate",
         "unknownFpsDescription": "The first clip sets the sequence frame rate. Add a video whose frame rate is known first.",
         "loadFailed": "Could not load {{name}}",

@@ -148,7 +148,76 @@ describe('parseSequenceDocument', () => {
       /transition t references a missing clip/,
       { ...valid, transitions: [{ ...valid.transitions[0]!, toClipId: 'gone' }] },
     ],
+    [
+      /transition d needs its clips to overlap on one video track by its duration/,
+      { ...valid, transitions: [{ ...valid.transitions[0]!, duration: SECOND, id: 'd', type: 'dissolve' }] },
+    ],
+    [
+      /transition d needs its clips to overlap on one video track by its duration/,
+      {
+        ...valid,
+        clips: [valid.clips[0]!, valid.clips[1]!, makeClip('v2', { start: 1.5 * SECOND })],
+        transitions: [{ ...valid.transitions[0]!, duration: SECOND, id: 'd', type: 'dissolve' }],
+      },
+    ],
+    [
+      /transition d needs its clips to overlap on one video track by its duration/,
+      { ...valid, transitions: [{ ...valid.transitions[0]!, id: 'd', type: 'dissolve' }] },
+    ],
+    [
+      /transition d needs its clips to overlap on one video track by its duration/,
+      {
+        ...valid,
+        clips: [
+          ...valid.clips,
+          makeClip(
+            'b',
+            { source: { in: 0, out: 2 * SECOND, stream: 'audio', videoName: 'b.mp4' }, start: SECOND },
+            'audio'
+          ),
+        ],
+        transitions: [{ duration: SECOND, fromClipId: 'a', id: 'd', regionId: null, toClipId: 'b', type: 'dissolve' }],
+      },
+    ],
+    [
+      // Start order v, v2, z: z overlaps v, which is not its neighbour.
+      /^z overlaps v$/,
+      {
+        ...valid,
+        clips: [
+          valid.clips[0]!,
+          valid.clips[1]!,
+          makeClip('v2', { start: SECOND }),
+          makeClip('z', {
+            source: { in: 0, out: 0.25 * SECOND, stream: 'video', videoName: 'z.mp4' },
+            start: 1.5 * SECOND,
+          }),
+        ],
+        transitions: [{ ...valid.transitions[0]!, duration: SECOND, id: 'd', type: 'dissolve' }],
+      },
+    ],
+    [
+      /transition t2 joins a clip that already has a transition on that side/,
+      { ...valid, transitions: [...valid.transitions, { ...valid.transitions[0]!, id: 't2' }] },
+    ],
   ];
+
+  it('accepts clips and their linked partners overlapping by a blending transition', () => {
+    const blended = makeDocument({
+      clips: [
+        makeClip('v', { linkId: 'L' }),
+        makeClip('a', { linkId: 'L' }, 'audio'),
+        makeClip('w', { linkId: 'M', start: SECOND }),
+        makeClip('b', { linkId: 'M', start: SECOND }, 'audio'),
+      ],
+      format: FORMAT_24,
+      transitions: [{ duration: SECOND, fromClipId: 'v', id: 'd', regionId: null, toClipId: 'w', type: 'dip' }],
+    });
+    expect(parseSequenceDocument(blended).ok).toBe(true);
+    expect(parseSequenceDocument({ ...blended, transitions: [] })).toMatchObject({
+      issues: ['w overlaps v', 'b overlaps a'],
+    });
+  });
 
   it.each(violations)('reports %s', (issue, document) => {
     const result = parseSequenceDocument(document);

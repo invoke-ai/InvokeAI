@@ -3,7 +3,7 @@ import type { KeyboardEvent, PointerEvent } from 'react';
 
 import { Box, Flex, Text } from '@chakra-ui/react';
 import { useGalleryItemDroppable } from '@features/gallery/utility';
-import { clipEnd } from '@features/sequence/core/document';
+import { clipEnd, isBlending } from '@features/sequence/core/document';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { clampPps, formatTimecode, pxToTicks, rulerSteps, ticksToPx } from '@features/sequence/core/timelineScale';
@@ -15,6 +15,7 @@ import { TimelineClip } from './TimelineClip';
 import { useTimeline, useTimelineStore } from './TimelineContext';
 import { acceptsTimelineDrag, TIMELINE_ORIGIN_ATTRIBUTE, type TimelineLaneDropData } from './timelineDnd';
 import { TIMELINE_SCROLLER_ATTRIBUTE, TRACK_HEADER_WIDTH } from './TimelineToolbar';
+import { TimelineTransition } from './TimelineTransition';
 import { TrackHeader } from './TrackHeader';
 
 const RULER_HEIGHT = 24;
@@ -279,6 +280,15 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
   const store = useTimelineStore();
   // A clip dragged to another track stays rendered here, offset, so the drag is not lost to a remount.
   const clips = useTimeline((state) => state.document.clips.filter((clip) => clip.trackId === track.id));
+  const transitions = useTimeline((state) =>
+    state.document.transitions
+      .filter(isBlending)
+      .filter(
+        (transition) => state.document.clips.find((clip) => clip.id === transition.fromClipId)?.trackId === track.id
+      )
+  );
+  // Later clips draw over earlier ones, so the clip a transition blends into sits on top of the overlap.
+  const layers = new Map([...clips].sort((a, b) => a.start - b.start).map((clip, index) => [clip.id, index]));
   const data = useMemo<TimelineLaneDropData>(() => ({ kind: 'timeline-lane', trackId: track.id }), [track.id]);
   const { isOver, setNodeRef } = useGalleryItemDroppable(acceptsTimelineDrag, {
     data,
@@ -305,12 +315,23 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
       data-timeline-lane={track.id}
       data-track-kind={track.kind}
       flex="1"
+      isolation="isolate"
       opacity={track.off ? 0.4 : 1}
       position="relative"
       onPointerDown={seek}
     >
       {clips.map((clip) => (
-        <TimelineClip key={clip.id} clip={clip} collapsed={collapsed} locked={track.locked} trackName={track.name} />
+        <TimelineClip
+          key={clip.id}
+          clip={clip}
+          collapsed={collapsed}
+          layer={layers.get(clip.id) ?? 0}
+          locked={track.locked}
+          trackName={track.name}
+        />
+      ))}
+      {transitions.map((transition) => (
+        <TimelineTransition key={transition.id} layer={clips.length} transition={transition} />
       ))}
     </Box>
   );

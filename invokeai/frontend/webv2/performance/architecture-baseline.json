@@ -2,10 +2,10 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 831691,
+        "brotliBytes": 831696,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 830864,
+        "gzipBytes": 830894,
         "imageRawBytes": 44398,
         "initialRawBytes": 2156858,
         "largestAssetRawBytes": 770754,
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1318964,
+        "brotliBytes": 1321853,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1311421,
+        "gzipBytes": 1314323,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3653503,
+        "initialRawBytes": 3661893,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 184147,
+        "ownedRawBytes": 181597,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -735,6 +735,8 @@
           "source:src/features/queue/ui/queueViewModel.ts",
           "source:src/features/queue/ui/useDeviceLabel.ts",
           "source:src/features/queue/widget.ts",
+          "source:src/features/sequence/core/document.ts",
+          "source:src/features/sequence/core/ticks.ts",
           "source:src/features/sequence/index.ts",
           "source:src/features/sequence/ui/SequenceProjectContext.tsx",
           "source:src/features/upscale/core/graph.ts",

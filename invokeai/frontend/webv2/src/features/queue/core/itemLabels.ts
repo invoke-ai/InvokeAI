@@ -46,8 +46,11 @@ export const getQueueItemReadModelLabel = (item: QueueItemReadModel): string => 
  * readers are: a run restored from an older journal may lack parts of it.
  */
 export const getQueueItemSnapshotLabel = (item: QueueItem): string => {
-  const submission = (item.snapshot as Partial<QueueItem['snapshot']> | undefined)?.backendSubmission;
+  const snapshot = item.snapshot as Partial<QueueItem['snapshot']> | undefined;
+  const submission = snapshot?.backendSubmission;
   const workflowName = submission?.kind === 'workflow' ? readWorkflowName(submission.workflow) : '';
+  // A prebuilt Video graph (a sequence render) has neither a workflow nor a prompt; no other run takes this branch.
+  const prebuiltLabel = snapshot?.sourceId === 'video' && submission?.kind === 'workflow' ? snapshot.graph?.label : '';
 
-  return shortenQueueLabel(workflowName || getQueueItemSnapshotPositivePrompt(item));
+  return shortenQueueLabel(workflowName || prebuiltLabel || getQueueItemSnapshotPositivePrompt(item));
 };

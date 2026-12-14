@@ -1,10 +1,19 @@
-import type { Clip } from '@features/sequence/core/document';
+import type { BlendingType, Clip } from '@features/sequence/core/document';
 import type { ClipPreview, TimelineState } from '@features/sequence/core/timelineStore';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import { Box, HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
-import { clipEnd } from '@features/sequence/core/document';
-import { linkClips, moveClip, removeClip, splitClip, trimClip, unlinkClip } from '@features/sequence/core/edits';
+import { BLENDING_TYPES, clipEnd } from '@features/sequence/core/document';
+import {
+  addTransition,
+  defaultTransitionTicks,
+  linkClips,
+  moveClip,
+  removeClip,
+  splitClip,
+  trimClip,
+  unlinkClip,
+} from '@features/sequence/core/edits';
 import {
   adjacentTrackId,
   type ClipEdge,
@@ -17,8 +26,8 @@ import {
 import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
-import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
-import { Link2Icon, Link2OffIcon, ScissorsIcon, Trash2Icon } from 'lucide-react';
+import { MenuActionItem, MenuContent, MenuHeadingGroup, useContextMenu } from '@platform/ui/Menu';
+import { BlendIcon, Link2Icon, Link2OffIcon, ScissorsIcon, Trash2Icon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -68,11 +77,14 @@ const CLIP_CSS = {
 export const TimelineClip = ({
   clip,
   collapsed,
+  layer,
   locked,
   trackName,
 }: {
   clip: Clip;
   collapsed: boolean;
+  /** Stacking order: a later clip draws over the one it blends from. */
+  layer: number;
   locked: boolean;
   trackName: string;
 }) => {
@@ -82,13 +94,13 @@ export const TimelineClip = ({
   const pps = useTimeline((state) => state.pps);
   const fps = useTimeline((state) => state.document.format?.fps ?? null);
   const geometry = useTimeline((state) => displayed(state, clip));
-  const isSelected = useTimeline((state) => state.selectedClipId === clip.id);
+  const isSelected = useTimeline((state) => state.selectedId === clip.id);
   const isPartnerSelected = useTimeline(
     (state) =>
       state.linkedSelection &&
       clip.linkId !== null &&
       state.document.clips.some(
-        (other) => other.id !== clip.id && other.id === state.selectedClipId && other.linkId === clip.linkId
+        (other) => other.id !== clip.id && other.id === state.selectedId && other.linkId === clip.linkId
       )
   );
   const gesture = useRef<Gesture | null>(null);
@@ -100,8 +112,8 @@ export const TimelineClip = ({
   const left = ticksToPx(geometry.start, pps);
   const width = Math.max(2, ticksToPx(geometry.out - geometry.in, pps) - 1);
   const style = useMemo(
-    () => ({ left, transform: laneOffset ? `translateY(${laneOffset}px)` : undefined, width }),
-    [laneOffset, left, width]
+    () => ({ left, transform: laneOffset ? `translateY(${laneOffset}px)` : undefined, width, zIndex: layer }),
+    [laneOffset, layer, left, width]
   );
   const name = clip.source.videoName;
 
@@ -314,6 +326,20 @@ const ClipMenu = ({
     )
   );
   const canSplit = useTimeline((state) => clip.start < state.playhead && state.playhead < clipEnd(clip));
+  const transitionBlocker = useTimeline((state) => {
+    const next = state.document.clips.find((other) => other.trackId === clip.trackId && other.start === clipEnd(clip));
+    if (!next) {
+      return 'transitionNeedsNext';
+    }
+    if (
+      state.document.transitions.some(
+        (transition) => transition.fromClipId === clip.id || transition.toClipId === next.id
+      )
+    ) {
+      return 'transitionTaken';
+    }
+    return defaultTransitionTicks(state.document, clip, next) > 0 ? null : 'transitionTooShort';
+  });
   const trackNames = useTimeline((state) =>
     Object.fromEntries(state.document.tracks.map((track) => [track.id, track.name]))
   );
@@ -366,6 +392,20 @@ const ClipMenu = ({
                 onSelect={unlink}
               />
             ) : null}
+            {clip.source.stream === 'video' ? (
+              <MenuHeadingGroup label={t('widgets.timeline.clipMenu.addTransition')}>
+                {BLENDING_TYPES.map((type) => (
+                  <AddTransitionItem
+                    key={type}
+                    clipId={clip.id}
+                    type={type}
+                    unavailableReason={
+                      transitionBlocker ? t(`widgets.timeline.clipMenu.${transitionBlocker}`) : undefined
+                    }
+                  />
+                ))}
+              </MenuHeadingGroup>
+            ) : null}
             {candidates.map((other) => (
               <LinkMenuItem key={other.id} clipId={clip.id} other={other} trackName={trackNames[other.trackId] ?? ''} />
             ))}
@@ -395,6 +435,31 @@ const LinkMenuItem = ({ clipId, other, trackName }: { clipId: string; other: Cli
       label={t('widgets.timeline.clipMenu.linkWith', { name: other.source.videoName, track: trackName })}
       value={`link:${other.id}`}
       onSelect={link}
+    />
+  );
+};
+
+const AddTransitionItem = ({
+  clipId,
+  type,
+  unavailableReason,
+}: {
+  clipId: string;
+  type: BlendingType;
+  unavailableReason: string | undefined;
+}) => {
+  const { t } = useTranslation();
+  const edit = useTimelineEdit();
+  // shortcut: always the default duration; take one from a duration field here once users need to set it.
+  const add = useCallback(() => edit((doc) => addTransition(doc, clipId, type)), [clipId, edit, type]);
+
+  return (
+    <MenuActionItem
+      icon={BlendIcon}
+      label={t(`widgets.timeline.transitionTypes.${type}`)}
+      unavailableReason={unavailableReason}
+      value={`transition:${type}`}
+      onSelect={add}
     />
   );
 };

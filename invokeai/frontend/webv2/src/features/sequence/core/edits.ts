@@ -1,10 +1,11 @@
 import { createItemId } from '@platform/browser/randomUuid';
 
-import type { Clip, Keyframe, Region, SequenceDocument, Track, Transition } from './document';
+import type { BlendingType, Clip, Keyframe, Region, SequenceDocument, Track, Transition } from './document';
 import type { FrameRate } from './ticks';
 
-import { clipEnd, parseSequenceDocument, segmentCount } from './document';
+import { clipEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
 import { nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
+import { frameTicks } from './timelineGesture';
 
 export type EditError =
   | { code: 'not-found'; id: string }
@@ -89,9 +90,16 @@ const touchedLockedTrack = (prev: SequenceDocument, next: SequenceDocument): str
       ...after.filter((item) => !beforeIds.has(item.id)).map((item) => item.trackId),
     ];
   };
+  // A transition sits on its clips' track.
+  const transitionsOf = (doc: SequenceDocument) =>
+    doc.transitions.map((transition) => ({
+      ...transition,
+      trackId: doc.clips.find((clip) => clip.id === transition.fromClipId)?.trackId ?? '',
+    }));
   return [
     ...touched(prev.clips, next.clips, (clip) => JSON.stringify({ ...clip, linkId: null })),
     ...touched(prev.regions, next.regions, lockedContent),
+    ...touched(transitionsOf(prev), transitionsOf(next), (transition) => JSON.stringify(transition)),
   ].find((trackId) => locked.has(trackId));
 };
 
@@ -361,6 +369,125 @@ export const removeClip = (doc: SequenceDocument, clipId: string): EditResult =>
   });
 };
 
+/**
+ * Slides every clip and region on `fixed`'s track starting at or after `from` (but `fixed`, the transition's earlier
+ * clip, which may start there when the transition spans all of it), and the linked partners of moved clips, by
+ * `delta`. Regions attached to a moved clip are left to `commit`, which moves them with their clip's end.
+ */
+const ripple = (doc: SequenceDocument, fixed: Clip, from: number, delta: number): SequenceDocument => {
+  const trackId = fixed.trackId;
+  const moved = new Set(
+    doc.clips
+      .filter((clip) => clip.trackId === trackId && clip.start >= from && clip.id !== fixed.id)
+      .map((clip) => clip.id)
+  );
+  for (const clip of doc.clips.filter((other) => moved.has(other.id))) {
+    const partner = partnerOf(doc, clip);
+    if (partner) {
+      moved.add(partner.id);
+    }
+  }
+  return {
+    ...doc,
+    clips: doc.clips.map((clip) => (moved.has(clip.id) ? { ...clip, start: clip.start + delta } : clip)),
+    regions: doc.regions.map((region) =>
+      region.trackId === trackId && region.start >= from && !(region.attach && moved.has(region.attach.clipId))
+        ? { ...region, start: region.start + delta }
+        : region
+    ),
+  };
+};
+
+const DEFAULT_TRANSITION_TICKS = TICKS_PER_SECOND;
+
+/** 1 s, at most half the shorter clip, on the frame grid; 0 when half the shorter clip is under one frame. */
+export const defaultTransitionTicks = (doc: SequenceDocument, from: Clip, to: Clip): number => {
+  const frame = frameTicks(doc);
+  const shorter = Math.min(from.source.out - from.source.in, to.source.out - to.source.in);
+  return Math.floor(Math.min(DEFAULT_TRANSITION_TICKS, shorter / 2) / frame) * frame;
+};
+
+/**
+ * Joins a clip to the clip that starts where it ends on its track with a blending transition, sliding that clip and
+ * everything after it on the track (with linked partners) left by the duration, so the two overlap by exactly it.
+ * The default duration is `defaultTransitionTicks`; clips too short for one frame of it are refused.
+ */
+export const addTransition = (
+  doc: SequenceDocument,
+  fromClipId: string,
+  type: BlendingType,
+  duration?: number
+): EditResult => {
+  const from = doc.clips.find((clip) => clip.id === fromClipId);
+  if (!from) {
+    return notFound(fromClipId);
+  }
+  const to = doc.clips.find((clip) => clip.trackId === from.trackId && clip.start === clipEnd(from));
+  if (!to) {
+    return invalid(`clip ${fromClipId} has no clip starting where it ends`);
+  }
+  if (doc.transitions.some((transition) => transition.fromClipId === from.id || transition.toClipId === to.id)) {
+    return invalid(`clip ${fromClipId} or the next clip already has a transition`);
+  }
+  const length = duration === undefined ? defaultTransitionTicks(doc, from, to) : snap(doc, duration);
+  if (length <= 0) {
+    return invalid(`clip ${fromClipId} or the next clip is too short for a transition`);
+  }
+  const transition: Transition = {
+    duration: length,
+    fromClipId,
+    id: createItemId('transition'),
+    regionId: null,
+    toClipId: to.id,
+    type,
+  };
+  const rippled = ripple(doc, from, to.start, -length);
+  return commit(doc, { ...rippled, transitions: [...doc.transitions, transition] });
+};
+
+/** Issue prefix for a transition removal whose slide back would overlap another item. */
+export const SLIDE_BACK_BLOCKED = 'slide back blocked';
+
+/** Removes a transition; a blending one slides its later clip and everything after it back right by its duration. */
+export const removeTransition = (doc: SequenceDocument, transitionId: string): EditResult => {
+  const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
+  if (!transition) {
+    return notFound(transitionId);
+  }
+  const from = doc.clips.find((clip) => clip.id === transition.fromClipId);
+  const to = doc.clips.find((clip) => clip.id === transition.toClipId);
+  const rest = doc.transitions.filter((other) => other.id !== transitionId);
+  const next = from && to && isBlending(transition) ? ripple(doc, from, to.start, transition.duration) : doc;
+  const result = commit(doc, { ...next, transitions: rest });
+  // Only the slide back can collide: something now sits where the later clips would return to.
+  return !result.ok && result.error.code === 'invalid' && next !== doc
+    ? { error: { code: 'invalid', issues: [`${SLIDE_BACK_BLOCKED}: ${result.error.issues.join('; ')}`] }, ok: false }
+    : result;
+};
+
+/** A link change would change which partners a blending transition lets overlap, so it is refused while one joins them. */
+const linkChangeBlocked = (doc: SequenceDocument, clips: Clip[]): EditResult | null => {
+  const changed = new Set(clips.filter((clip, index) => clip.linkId !== doc.clips[index]!.linkId).map((c) => c.id));
+  const transition = doc.transitions.find(
+    (candidate) => isBlending(candidate) && (changed.has(candidate.fromClipId) || changed.has(candidate.toClipId))
+  );
+  return transition ? invalid(`transition ${transition.id} joins a clip whose link would change`) : null;
+};
+
+export const setTransitionType = (doc: SequenceDocument, transitionId: string, type: BlendingType): EditResult => {
+  const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
+  if (!transition) {
+    return notFound(transitionId);
+  }
+  if (!isBlending(transition)) {
+    return invalid(`transition ${transitionId} is not a blending transition`);
+  }
+  return commit(doc, {
+    ...doc,
+    transitions: doc.transitions.map((other) => (other.id === transitionId ? { ...other, type } : other)),
+  });
+};
+
 /** Links one video and one audio clip, dropping any link either had before. */
 export const linkClips = (doc: SequenceDocument, clipIdA: string, clipIdB: string): EditResult => {
   if (clipIdA === clipIdB) {
@@ -379,7 +506,7 @@ export const linkClips = (doc: SequenceDocument, clipIdA: string, clipIdB: strin
     }
     return clip.linkId !== null && oldLinks.has(clip.linkId) ? { ...clip, linkId: null } : clip;
   });
-  return commit(doc, { ...doc, clips });
+  return linkChangeBlocked(doc, clips) ?? commit(doc, { ...doc, clips });
 };
 
 export const unlinkClip = (doc: SequenceDocument, clipId: string): EditResult => {
@@ -390,7 +517,7 @@ export const unlinkClip = (doc: SequenceDocument, clipId: string): EditResult =>
   const clips = doc.clips.map((other) =>
     other.id === clipId || (clip.linkId !== null && other.linkId === clip.linkId) ? { ...other, linkId: null } : other
   );
-  return commit(doc, { ...doc, clips });
+  return linkChangeBlocked(doc, clips) ?? commit(doc, { ...doc, clips });
 };
 
 /** Replaces a keyframe's image with its linked source frame; accepted segments using that keyframe go out of date. */

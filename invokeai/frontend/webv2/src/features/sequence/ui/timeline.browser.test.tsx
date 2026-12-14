@@ -4,7 +4,7 @@ import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, KeyboardSensor, MouseSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
 import { getGalleryItemDragData } from '@features/gallery/utility';
-import { addTrack, moveClip, placeVideo } from '@features/sequence/core/edits';
+import { addClip, addTrack, addTransition, moveClip, placeVideo } from '@features/sequence/core/edits';
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
 import { dragWithMouse } from '@platform/browser/mouseDrag.testing';
 import { toaster } from '@platform/ui/toaster';
@@ -70,6 +70,7 @@ let root: Root | null = null;
 let store: TimelineStore;
 const commandHandlers = new Map<string, () => unknown>();
 const hotkeyKeys = new Map<string, string[]>();
+const repeatIgnored = new Set<string>();
 const runtime: TimelineRuntimeApi = {
   commands: {
     register: ({ handler, id }) => {
@@ -78,8 +79,11 @@ const runtime: TimelineRuntimeApi = {
     },
   },
   hotkeys: {
-    register: ({ commandId, defaultKeys }) => {
+    register: ({ commandId, defaultKeys, ignoreRepeat }) => {
       hotkeyKeys.set(commandId, defaultKeys);
+      if (ignoreRepeat) {
+        repeatIgnored.add(commandId);
+      }
       return () => hotkeyKeys.delete(commandId);
     },
   },
@@ -175,6 +179,7 @@ const dragBy = (from: { x: number; y: number }, dx: number, dy = 0) =>
     [from, { x: from.x + dx / 2, y: from.y + dy / 2 }, { x: from.x + dx, y: from.y + dy }],
     window.innerWidth
   );
+const playhead = () => host!.querySelector<HTMLElement>('[aria-label="Playhead"]')!;
 const lane = (index: number) => host!.querySelector(`[data-timeline-lane="${doc().tracks[index]!.id}"]`)!;
 
 beforeEach(() => {
@@ -354,6 +359,105 @@ describe('timeline', () => {
     expect(store.getSnapshot().playhead).toBe(SECOND);
   });
 
+  it('adds, changes and removes a dissolve from the menus, sliding the next clip and its sound, with undo', async () => {
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    await render();
+    const chooseFrom = async (element: Element, label: string) => {
+      await userEvent.click(element, { button: 'right' });
+      const item = await vi.waitFor(() => {
+        const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (candidate) => candidate.textContent === label
+        );
+        expect(found).toBeDefined();
+        return found!;
+      });
+      await userEvent.click(item);
+    };
+    const starts = () => doc().clips.map((clip) => clip.start);
+    const chip = () => host!.querySelector<HTMLElement>('[data-transition-id]');
+
+    await chooseFrom(videoClip(), 'Dissolve');
+    await vi.waitFor(() => expect(starts()).toEqual([0, 0, 3 * SECOND, 3 * SECOND]));
+    expect(chip()!.getAttribute('aria-label')).toBe('Dissolve from fox.mp4 to fox.mp4, 00:03.00 to 00:04.00');
+
+    await chooseFrom(chip()!, 'Wipe');
+    await vi.waitFor(() => expect(doc().transitions[0]!.type).toBe('wipe'));
+
+    await chooseFrom(chip()!, 'Remove transition');
+    await vi.waitFor(() => expect(starts()).toEqual([0, 0, 4 * SECOND, 4 * SECOND]));
+    expect(chip()).toBeNull();
+    // Focus lands on the playhead, which selects nothing for a held Delete to remove.
+    await vi.waitFor(() => expect(document.activeElement).toBe(playhead()));
+    expect(store.getSnapshot().selectedId).not.toBe(videoClip().dataset.clipId);
+
+    await run('timeline.undo');
+    expect(starts()).toEqual([0, 0, 3 * SECOND, 3 * SECOND]);
+    expect(chip()).not.toBeNull();
+  });
+
+  it('offers no transition between clips too short for one frame of it', async () => {
+    const frame = { ...FOX, audio: 'none' as const, durationSeconds: 1 / 24 };
+    store.edit((document) => placeVideo(document, frame, { start: 0, trackId: document.tracks[0]!.id }));
+    store.edit((document) => placeVideo(document, frame, { start: SECOND / 24, trackId: document.tracks[0]!.id }));
+    await render();
+
+    // A frame is under a pixel wide at this zoom, so the menu opens as a context-menu event would open it.
+    await act(() => videoClip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const dissolve = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.startsWith('Dissolve')
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(dissolve.getAttribute('aria-disabled')).toBe('true');
+    expect(dissolve.textContent).toContain('too short for a transition');
+  });
+
+  it('removes the selected transition with Delete, keeping focus on its clip, and says why a blocked one stays', async () => {
+    const notice = vi.spyOn(toaster, 'create');
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    store.edit((document) => addTransition(document, clipsOf('video')[0]!.id, 'dissolve'));
+    await render();
+    const chip = () => host!.querySelector<HTMLElement>('[data-transition-id]');
+
+    await act(() => chip()!.focus());
+    await run('timeline.deleteClip');
+    expect(doc().transitions).toEqual([]);
+    expect(document.activeElement).toBe(playhead());
+    // A held key's auto-repeat does not run Delete again on whatever is selected next.
+    expect(repeatIgnored).toContain('timeline.deleteClip');
+    expect(clipsOf('video')).toHaveLength(2);
+
+    // The second sound now ends at 7 s; an unlinked sound there is where it would slide back to.
+    await run('timeline.undo');
+    store.edit((document) =>
+      addClip(
+        document,
+        {
+          id: 'y',
+          linkId: null,
+          source: { in: 0, out: SECOND, stream: 'audio', videoName: 'fox.mp4' },
+          start: 7 * SECOND,
+          trackId: clipsOf('audio')[0]!.trackId,
+        },
+        { fps: 24, height: 720, width: 1280 }
+      )
+    );
+    await act(() => chip()!.focus());
+    await run('timeline.deleteClip');
+    expect(doc().transitions).toHaveLength(1);
+    expect(notice).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Something now sits where the clips would slide back to. Move it first.' })
+    );
+  });
+
   it('drops a gallery video from the keyboard past the start of the lane', async () => {
     await render();
     const source = host!.querySelector('button')!;
@@ -445,7 +549,7 @@ describe('timeline', () => {
 
     videoClip().focus();
     await userEvent.keyboard('{Enter}');
-    expect(store.getSnapshot().selectedClipId).toBe(clipsOf('video')[0]!.id);
+    expect(store.getSnapshot().selectedId).toBe(clipsOf('video')[0]!.id);
 
     await userEvent.keyboard('{ArrowRight}');
     expect(clipsOf('video')[0]!.start).toBe(SECOND + frame);

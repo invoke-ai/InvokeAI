@@ -5,7 +5,7 @@ import { type DragEndEvent, useDndMonitor } from '@dnd-kit/core';
 import { type GalleryItem, galleryItems, type GalleryItemRef } from '@features/gallery';
 import { isGalleryItemDragData } from '@features/gallery/utility';
 import { clipEnd } from '@features/sequence/core/document';
-import { type PlacedVideo, placeVideos, removeClip, splitClip } from '@features/sequence/core/edits';
+import { type PlacedVideo, placeVideos, removeClip, removeTransition, splitClip } from '@features/sequence/core/edits';
 import {
   createTimelineProjectSync,
   type MeasureMedia,
@@ -29,13 +29,27 @@ import { TimelineToolbar } from './TimelineToolbar';
 /** The slice of the widget runtime the timeline registers its rebindable keys with. */
 export interface TimelineRuntimeApi {
   commands: { register(command: { id: string; title: string; handler: () => unknown }): () => void };
-  hotkeys: { register(hotkey: { id: string; commandId: string; defaultKeys: string[]; title: string }): () => void };
+  hotkeys: {
+    register(hotkey: {
+      id: string;
+      commandId: string;
+      defaultKeys: string[];
+      title: string;
+      ignoreRepeat?: boolean;
+    }): () => void;
+  };
 }
 
 const TIMELINE_HOTKEYS = [
   { defaultKeys: ['mod+z'], id: 'timeline.undo', titleKey: 'widgets.timeline.commands.undo' },
   { defaultKeys: ['mod+shift+z', 'mod+y'], id: 'timeline.redo', titleKey: 'widgets.timeline.commands.redo' },
-  { defaultKeys: ['delete', 'backspace'], id: 'timeline.deleteClip', titleKey: 'widgets.timeline.commands.deleteClip' },
+  // A held Delete removes one item, not every item that takes focus after it.
+  {
+    defaultKeys: ['delete', 'backspace'],
+    id: 'timeline.deleteClip',
+    ignoreRepeat: true,
+    titleKey: 'widgets.timeline.commands.deleteClip',
+  },
   { defaultKeys: ['s'], id: 'timeline.split', titleKey: 'widgets.timeline.commands.split' },
 ] as const;
 
@@ -184,14 +198,18 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       if (active !== rootRef.current?.ownerDocument.body && !rootRef.current?.contains(active ?? null)) {
         return;
       }
-      const { document, playhead, selectedClipId } = store.getSnapshot();
-      const selected = document.clips.find((clip) => clip.id === selectedClipId);
+      const { document, playhead, selectedId } = store.getSnapshot();
+      const selected = document.clips.find((clip) => clip.id === selectedId);
+      const transition = document.transitions.find((candidate) => candidate.id === selectedId);
       if (id === 'timeline.undo') {
         store.undo();
       } else if (id === 'timeline.redo') {
         store.redo();
       } else if (id === 'timeline.deleteClip' && selected) {
         edit((doc) => removeClip(doc, selected.id));
+      } else if (id === 'timeline.deleteClip' && transition && !edit((doc) => removeTransition(doc, transition.id))) {
+        // The chip is gone; focus the playhead, which selects nothing, so a held Delete cannot reach a clip.
+        rootRef.current?.querySelector<HTMLElement>(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`)?.focus();
       } else if (id === 'timeline.split' && selected && selected.start < playhead && playhead < clipEnd(selected)) {
         edit((doc) => splitClip(doc, selected.id, playhead));
       }
@@ -223,11 +241,13 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
 const TimelineHotkeys = ({ run, runtime }: { run: (id: TimelineCommandId) => void; runtime: TimelineRuntimeApi }) => {
   const { t } = useTranslation();
   useMountEffect(() => {
-    const disposers = TIMELINE_HOTKEYS.flatMap(({ defaultKeys, id, titleKey }) => {
+    const disposers = TIMELINE_HOTKEYS.flatMap((hotkey) => {
+      const { defaultKeys, id, titleKey } = hotkey;
       const title = t(titleKey);
+      const ignoreRepeat = 'ignoreRepeat' in hotkey ? { ignoreRepeat: hotkey.ignoreRepeat } : {};
       return [
         runtime.commands.register({ handler: () => run(id), id, title }),
-        runtime.hotkeys.register({ commandId: id, defaultKeys: [...defaultKeys], id, title }),
+        runtime.hotkeys.register({ commandId: id, defaultKeys: [...defaultKeys], id, title, ...ignoreRepeat }),
       ];
     });
     return () => disposers.forEach((dispose) => dispose());

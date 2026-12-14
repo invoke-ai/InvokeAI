@@ -326,6 +326,7 @@ const createCommands = (
           runtime: { boardDestinationIds: getGalleryBoardDestinationIds() },
           type: 'submitModelOnlyUpscale',
         }),
+      submitPrebuiltGraph: command('submitPrebuiltGraph'),
       submitResolved: command('submitResolvedInvocationSnapshot'),
       toggleDestinationLock: command('toggleDestinationLock'),
       toggleRoutingLock: command('toggleRoutingLock'),

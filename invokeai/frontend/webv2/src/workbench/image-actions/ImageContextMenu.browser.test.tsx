@@ -28,15 +28,28 @@ const findGalleryItem = vi.fn();
 
 vi.mock('@workbench/image-actions/useFindGalleryItem', () => ({ useFindGalleryItem: () => findGalleryItem }));
 vi.mock('@workbench/useOpenWorkbenchWidget', () => ({ useOpenWorkbenchWidget: () => vi.fn() }));
-vi.mock('@workbench/projects/library', () => ({
-  useProjectLibrarySelector: (selector: (snapshot: { summaries: [] }) => unknown) => selector({ summaries: [] }),
+// The projects this account can open, as the library lists them.
+const libraryMock = vi.hoisted(() => ({
+  refresh: vi.fn(() => Promise.resolve()),
+  summaries: [] as { id: string; name: string }[],
 }));
+vi.mock('@workbench/projects/library', () => ({
+  getProjectLibrary: () => ({ status: 'ready', summaries: libraryMock.summaries }),
+  refreshProjectLibrary: () => libraryMock.refresh(),
+  useProjectLibrarySelector: (selector: (snapshot: typeof libraryMock) => unknown) => selector(libraryMock),
+}));
+const openProject = vi.hoisted(() => vi.fn((_projectId: string, _name: string) => Promise.resolve()));
+vi.mock('@workbench/projects/useProjectActions', () => ({ useProjectActions: () => ({ openProject }) }));
 const commandsMock = vi.hoisted(() => ({
   gallery: { setCompareItem: vi.fn() },
   generation: { setSource: vi.fn(), submitModelOnlyUpscale: vi.fn() },
+  layout: { activatePreset: vi.fn(() => Promise.resolve()) },
   notifications: { add: vi.fn() },
+  projects: { create: vi.fn(() => ({ id: 'restored' })) },
+  sequence: { set: vi.fn() },
   widgets: { patchValues: vi.fn() },
 }));
+const activeProjectMock = vi.hoisted(() => ({ id: 'project-1' }));
 const galleryMock = vi.hoisted(() => ({
   metadata: vi.fn((): Promise<Record<string, unknown> | null> => Promise.resolve(null)),
   resolve: vi.fn((imageName: string) => Promise.resolve({ hasWorkflow: imageName === 'made-by-workflow.png' })),
@@ -86,6 +99,10 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useWidgetValuesSelector: (_widgetId: string, selector: (values: Record<string, unknown>) => unknown) =>
     selector(galleryValuesMock.current),
   useWorkbenchCommands: () => commandsMock,
+  useWorkbenchQueries: () => ({
+    getProject: () => null,
+    getSnapshot: () => ({ activeProject: activeProjectMock }),
+  }),
 }));
 // Keys stand in for copy; the one interpolated value a test reads, an upscale factor, is shown as the locale does.
 vi.mock('react-i18next', () => ({
@@ -525,6 +542,106 @@ describe('ImageContextMenu video placement', () => {
 
     const signals = [galleryMock.videoMetadata.mock.lastCall?.[1], galleryMock.resolveItem.mock.lastCall?.[1]];
     expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
+  });
+
+  it('offers Edit sequence only on a sequence render, and opens its project in Video Edit', async () => {
+    const sequence = { id: 'seq', schemaVersion: 1 };
+    galleryMock.videoMetadata.mockResolvedValueOnce({ positive_prompt: 'a fox' });
+    await renderVideoMenu(createActions(vi.fn()), item('video', 'generated.mp4'));
+    await vi.waitFor(() =>
+      expect(galleryMock.videoMetadata).toHaveBeenLastCalledWith('generated.mp4', expect.anything())
+    );
+    // Past the metadata answer, so the item would have mounted by now.
+    await act(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 50);
+        })
+    );
+    expect(() => getMenuItem('widgets.gallery.itemMenu.editSequence')).toThrow();
+    expect(() => getMenuItem('widgets.gallery.itemMenu.restoreSequence')).toThrow();
+    await act(() => root?.unmount());
+
+    libraryMock.summaries = [{ id: 'project-2', name: 'Cut' }];
+    galleryMock.videoMetadata.mockResolvedValueOnce({ sequence_render: { mode: 'preview', sequence } });
+    const record = { hasWorkflow: false, kind: 'video', projectId: 'project-2' };
+    galleryMock.resolveItem.mockResolvedValueOnce(record);
+    openProject.mockImplementationOnce(() => {
+      activeProjectMock.id = 'project-2';
+      return Promise.resolve();
+    });
+    // The listing says it embeds no workflow, so the video record is read for its project alone.
+    const render = { ...item('video', 'render.mp4'), hasWorkflow: false };
+    await renderVideoMenu(createActions(vi.fn()), render);
+    await vi.waitFor(() =>
+      expect(getMenuItem('widgets.gallery.itemMenu.editSequence').getAttribute('aria-disabled')).not.toBe('true')
+    );
+    await pickItem('widgets.gallery.itemMenu.editSequence');
+
+    await vi.waitFor(() => expect(commandsMock.layout.activatePreset).toHaveBeenCalledExactlyOnceWith('video-edit'));
+    expect(openProject).toHaveBeenCalledExactlyOnceWith('project-2', 'Cut');
+    expect(commandsMock.projects.create).not.toHaveBeenCalled();
+    libraryMock.summaries = [];
+    activeProjectMock.id = 'project-1';
+  });
+
+  /** A sequence this build reads: no clips, no tracks. */
+  const readableSequence = {
+    clips: [],
+    format: null,
+    id: 'seq',
+    inOut: null,
+    regions: [],
+    schemaVersion: 1,
+    tracks: [],
+    transitions: [],
+  };
+  const renderedVideo = async (name: string, sequence: unknown, projectId: string) => {
+    galleryMock.videoMetadata.mockResolvedValueOnce({ sequence_render: { mode: 'preview', sequence } });
+    const record = { hasWorkflow: false, kind: 'video', projectId };
+    galleryMock.resolveItem.mockResolvedValueOnce(record);
+    const video = { ...item('video', name), hasWorkflow: false };
+    await renderVideoMenu(createActions(vi.fn()), video);
+  };
+  const settle = () =>
+    act(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 50);
+        })
+    );
+
+  it('reads the project library again before offering Restore for a project it does not list yet', async () => {
+    libraryMock.refresh.mockImplementationOnce(() => {
+      libraryMock.summaries = [{ id: 'project-new', name: 'Shared since' }];
+      return Promise.resolve();
+    });
+    await renderedVideo('fresh.mp4', readableSequence, 'project-new');
+
+    await vi.waitFor(() =>
+      expect(getMenuItem('widgets.gallery.itemMenu.editSequence').getAttribute('aria-disabled')).not.toBe('true')
+    );
+    expect(() => getMenuItem('widgets.gallery.itemMenu.restoreSequence')).toThrow();
+    libraryMock.summaries = [];
+  });
+
+  it('offers Restore only for a sequence this build reads', async () => {
+    await renderedVideo('gone.mp4', readableSequence, 'project-gone');
+    await vi.waitFor(() =>
+      expect(getMenuItem('widgets.gallery.itemMenu.restoreSequence').getAttribute('aria-disabled')).not.toBe('true')
+    );
+    await act(() => root?.unmount());
+
+    await renderedVideo('unreadable.mp4', { ...readableSequence, schemaVersion: 2 }, 'project-gone');
+    await vi.waitFor(() =>
+      expect(galleryMock.resolveItem).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name: 'unreadable.mp4' }),
+        expect.anything()
+      )
+    );
+    await settle();
+    expect(() => getMenuItem('widgets.gallery.itemMenu.restoreSequence')).toThrow();
+    expect(() => getMenuItem('widgets.gallery.itemMenu.editSequence')).toThrow();
   });
 
   const openReuseSubmenu = async (): Promise<void> => {

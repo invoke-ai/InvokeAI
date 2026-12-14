@@ -20,6 +20,8 @@ import {
 } from '@features/gallery/contracts';
 import { galleryKeys } from '@features/gallery/queries';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { getQueueItemSnapshotLabel } from '@features/queue/contracts';
+import { createQueueItemBackendSubmission } from '@features/queue/runtime';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { getWorkflowGeneratorKey } from '@features/workflow/utility';
 import { queryClient } from '@platform/query/client';
@@ -39,6 +41,7 @@ import { captureInvocationRuntimeInputs } from './invocationPreparation';
 import { layoutPresets } from './layoutPresets';
 import { resolveSavedLayoutPreset } from './layoutPresetSnapshots';
 import { getActiveProjectGraph } from './projectWorkflows';
+import { normalizeRestoredQueueItem } from './queue-integration/queueRunRestoration';
 import { getProjectWidgetValues } from './widgetState';
 import { getAutoSwitchHolds, normalizeWorkbenchAccount, normalizeWorkbenchProject } from './workbenchState';
 import {
@@ -760,6 +763,52 @@ describe('model-only upscale submissions', () => {
     expect(after.invocation).toEqual({ ...before.invocation, lastSubmittedRunId: after.queue.items[0]?.id });
     expect(after.widgetInstances).toEqual(before.widgetInstances);
     expect(after.widgetGraphs).toEqual(before.widgetGraphs);
+  });
+});
+
+describe('prebuilt graph submissions', () => {
+  it('queues a sequence render as a Video run that survives a reload and replays as a workflow enqueue', () => {
+    const graph = {
+      edges: [],
+      id: 'sequence-render-graph',
+      nodes: { sequence_render: { board: { board_id: 'board-1' }, id: 'sequence_render', type: 'sequence_render' } },
+    };
+    const before = createInitialWorkbenchState();
+    const state = workbenchReducer(before, {
+      backendSupportsCancellation: true,
+      galleryBoardId: 'board-1',
+      graph,
+      height: 360,
+      label: 'Sequence render',
+      projectId: before.activeProjectId,
+      type: 'submitPrebuiltGraph',
+      width: 640,
+    });
+    const project = getActiveProject(state);
+    const item = project.queue.items[0]!;
+
+    expect(project.queue.items).toHaveLength(1);
+    expect(project.invocation).toEqual({ ...getActiveProject(before).invocation, lastSubmittedRunId: item.id });
+    expect(item.snapshot).toMatchObject({
+      destination: 'gallery',
+      galleryBoardId: 'board-1',
+      presentation: { batchCount: 1, height: 360, width: 640 },
+      sourceId: 'video',
+    });
+    expect(item.snapshot).not.toHaveProperty('resultNodeIds');
+    expect(getQueueItemSnapshotLabel(item)).toBe('Sequence render');
+    const { localRecoveryState: _local, ...journaled } = item;
+    expect(normalizeRestoredQueueItem(JSON.parse(JSON.stringify(journaled)))).toEqual(journaled);
+    expect(createQueueItemBackendSubmission(project, item)).toEqual({
+      kind: 'workflow',
+      request: {
+        batchCount: 1,
+        destination: 'gallery',
+        graph,
+        projectId: project.id,
+        sourceQueueItemId: item.id,
+      },
+    });
   });
 });
 
