@@ -85,6 +85,7 @@ const createTestBackend = (overrides: Partial<QueueBackendPort> = {}): QueueBack
   pauseProcessor: vi.fn(),
   readCurrent: vi.fn(),
   readItemIds: vi.fn(),
+  readActiveItemIds: vi.fn().mockResolvedValue({ itemIds: [] }),
   readItemsById: vi.fn().mockResolvedValue([]),
   readNext: vi.fn(),
   readStatus: vi.fn(),
@@ -353,6 +354,7 @@ describe('queue runtime', () => {
       pauseProcessor: vi.fn(),
       readCurrent: vi.fn(),
       readItemIds: vi.fn(),
+      readActiveItemIds: vi.fn().mockResolvedValue({ itemIds: [] }),
       readItemsById: vi.fn().mockResolvedValue([]),
       readNext: vi.fn(),
       readStatus: vi.fn(),
@@ -1166,6 +1168,37 @@ describe('queue runtime', () => {
     await runtime.dispose();
   });
 
+  it('keeps the 500 streak of a run whose answer took longer than five minutes to come', async () => {
+    vi.useFakeTimers();
+    const workbench = createWorkbenchQueueHistory();
+    const startedAt = Date.now();
+    const slowServerError = () =>
+      new Promise((_resolve, reject) => {
+        setTimeout(() => reject(new ApiError('graph validation crashed', 500)), 6 * 60_000);
+      });
+    const enqueueGenerate = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('graph validation crashed', 500))
+      .mockImplementation(slowServerError);
+    const runtime = createQueueRuntime({
+      ...runtimeServices,
+      backend: createTestBackend({ enqueueGenerate, listItems: vi.fn().mockResolvedValue([]) }),
+      history: workbench.history,
+      journal: createTestJournal(),
+    });
+
+    runtime.start();
+    // The second attempt starts at 1 s and its 500 arrives six minutes later.
+    await vi.advanceTimersByTimeAsync(6 * 60_000 + 2_000);
+
+    expect(enqueueGenerate).toHaveBeenCalledTimes(2);
+    expect(workbench.getRun()).toMatchObject({
+      status: 'pending',
+      submissionRetry: { failureCount: 2, serverErrorCount: 2, serverErrorSince: startedAt },
+    });
+    await runtime.dispose();
+  });
+
   it.each([
     { error: new ApiError('request timeout', 408), reason: 'unavailable', status: 408 },
     { error: new TypeError('Failed to fetch'), reason: 'unreachable', status: null },
@@ -1592,6 +1625,7 @@ describe('queue runtime video board routing', () => {
       pauseProcessor: vi.fn(),
       readCurrent: vi.fn().mockResolvedValue(null),
       readItemIds: vi.fn().mockResolvedValue({ itemIds: [] }),
+      readActiveItemIds: vi.fn().mockResolvedValue({ itemIds: [] }),
       readItemsById: vi.fn().mockResolvedValue([]),
       readNext: vi.fn().mockResolvedValue(null),
       readStatus: vi.fn().mockResolvedValue({
@@ -1932,6 +1966,38 @@ describe('queue runtime retries', () => {
     timestamp: 0,
     updated_at: '2026-07-17T00:00:00.000Z',
     user_id: 'user',
+  });
+
+  it('retains concurrent presentation through final result delivery and clears it when the run closes', async () => {
+    const queueItem: QueueItem = {
+      ...createPendingQueueItem(),
+      backendBatchId: 'batch',
+      backendItemIds: [41, 42],
+      status: 'running',
+    };
+    const origin = buildQueueItemOrigin(queueItem.id, 'project-1');
+    const { commands, emit, notify, runtime } = createRetryHarness(queueItem, {
+      getItem: vi.fn((id: number) => Promise.resolve({ batchId: 'batch', id, origin, status: 'in_progress' as const })),
+      readActiveItemIds: vi.fn().mockResolvedValue({ itemIds: [41, 42], executingRootItemIds: [41, 42] }),
+    });
+    let observedDuringDelivery: boolean | undefined;
+    vi.mocked(commands.routeResults).mockImplementation(() => {
+      observedDuringDelivery = activeProgressTargetStore.hasObservedConcurrency(queueItem.id);
+      queueItem.status = 'completed';
+      notify();
+    });
+
+    try {
+      runtime.start();
+      await vi.waitFor(() => expect(activeProgressTargetStore.hasObservedConcurrency(queueItem.id)).toBe(true));
+      emit('queue_item_status_changed', completedEvent(41, origin, 'canvas'));
+      emit('queue_item_status_changed', completedEvent(42, origin, 'canvas'));
+      await vi.waitFor(() => expect(commands.routeResults).toHaveBeenCalledTimes(1));
+      expect(observedDuringDelivery).toBe(true);
+      await vi.waitFor(() => expect(activeProgressTargetStore.hasObservedConcurrency(queueItem.id)).toBe(false));
+    } finally {
+      await runtime.dispose();
+    }
   });
 
   it('reopens the run that owns a retried item and routes its rerun to the run destination', async () => {

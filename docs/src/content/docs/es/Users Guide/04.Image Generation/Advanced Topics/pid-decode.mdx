@@ -1,0 +1,108 @@
+---
+title: Decodificación con superresolución PiD
+lastUpdated: 2026-10-18
+sidebar:
+  order: 11
+---
+
+import { Steps, Aside, Tabs, TabItem } from '@astrojs/starlight/components'
+
+**PiD** (Pixel Diffusion Decoder) es una forma alternativa de convertir los latentes de un modelo en una imagen. En lugar de la decodificación VAE habitual, ejecuta una breve difusión en el espacio de píxeles que produce un resultado con **superresolución 4×** en una sola pasada de pocos pasos, de modo que una generación de 512×512 sale como una imagen detallada de 2048×2048.
+
+Como decodifica en el espacio de píxeles y está condicionado por tu prompt, PiD suele recuperar más detalle de textura y bordes que una decodificación VAE simple seguida de un escalador.
+
+<Aside type="note">
+En la pestaña **Generate** y en el **Canvas**, PiD reemplaza el paso de decodificación VAE de una generación: lo activas *antes* de generar, no se aplica a una imagen terminada. Para ejecutar PiD sobre una imagen que ya tienes, usa el nodo aparte **PiD Upscale (4x)** en el editor de workflows ([ver más abajo](#running-pid-on-an-existing-image)).
+</Aside>
+
+## Modelos compatibles
+
+PiD funciona con estos modelos base:
+
+| Modelo base | Decodificador PiD que debes instalar |
+|---|---|
+| FLUX.1 | PiD Decoder FLUX |
+| FLUX.2 Klein (4B / 9B) | PiD Decoder FLUX.2 |
+| FLUX.3 Klein / Klein Base | **PiD Decoder FLUX.2** (FLUX.3 comparte el VAE de FLUX.2) |
+| Stable Diffusion 3 | PiD Decoder SD3 |
+| SDXL | PiD Decoder SDXL |
+| Z-Image / Z-Image Turbo | **PiD Decoder FLUX** (Z-Image comparte el VAE de FLUX.1) |
+| Qwen-Image | PiD Decoder Qwen-Image |
+| MOSS-Image | **PiD Decoder FLUX.2** (MOSS-Image comparte el VAE de FLUX.2) |
+
+<Aside type="tip">
+Z-Image no tiene un decodificador PiD propio: cuando hay un modelo Z-Image activo, el selector de decodificadores muestra los decodificadores **FLUX**. Es lo esperado. Del mismo modo, MOSS-Image usa los decodificadores **FLUX.2**.
+</Aside>
+
+## Qué necesitas instalar
+
+PiD necesita dos modelos adicionales, ambos disponibles en **Model Manager → Starter Models**:
+
+<Steps>
+1. Un **PiD Decoder** para tu modelo base (p. ej., *PiD Decoder FLUX (2K)*). Algunas bases ofrecen un preset *2K* y otro *2K-to-4K*; SDXL y Qwen-Image solo incluyen el preset *2K-to-4K*.
+2. El **Gemma 2 2B (PiD caption encoder)**: PiD lo usa para condicionar la decodificación según tu prompt. Se instala automáticamente como dependencia de cualquier decodificador PiD y lo comparten todos.
+</Steps>
+
+La descarga de un decodificador PiD de primera generación ocupa unos 5 GB, la de un decodificador PiD 1.5 unos 2.8 GB (1.6 GB para su versión int8) y el codificador Gemma-2 compartido unos 5 GB. Una vez cargado, un decodificador se ejecuta con precisión completa y ocupa unos 5.6 GB en ambas generaciones; la versión int8 de PiD 1.5 mantiene sus capas de transformer en int8 y ocupa unos 2 GB.
+
+<Aside type="note">
+La mayoría de los modelos iniciales instalan los checkpoints de PiD de primera generación de NVIDIA, que están repartidos entre las carpetas `checkpoints/` y `checkpoints_deprecated/` del repositorio `nvidia/PiD` según el backbone y el preset. La segunda generación de NVIDIA, **PiD 1.5**, existe para FLUX.1, FLUX.2 y Qwen-Image en el preset *2K-to-4K*. Los tres son Starter Models (*PiD 1.5 Decoder FLUX*, *PiD 1.5 Decoder FLUX.2*, *PiD 1.5 Decoder Qwen-Image*), instalados a partir de las versiones de archivo único de Comfy-Org. Ambas generaciones decodifican mediante los mismos nodos.
+
+Solo funcionan las versiones `_4step`: los archivos sin ese sufijo son los decodificadores maestros sin destilar de NVIDIA, que necesitan un sampler diferente, y se rechazan durante la identificación del modelo. Las versiones `_4step_int8_convrot` (cada decodificador PiD 1.5 tiene un Starter Model *int8*) mantienen las capas de transformer del decodificador en int8: unos 2 GB una vez cargado en lugar de 5.6 GB, con un resultado prácticamente idéntico al de la versión de precisión completa.
+</Aside>
+
+El codificador de descripciones Gemma-2 también puede ser un **GGUF** de archivo único (p. ej., `gemma-2-2b-it-Q4_K_M.gguf`) que instales manualmente: InvokeAI lo carga de forma nativa y mantiene cuantizados los grandes pesos de proyección en lugar de expandirlos en memoria, lo que reduce notablemente el consumo del codificador. Solo se aceptan los GGUF de Gemma-2-**2b**: la proyección de descripciones de PiD está fijada a su estado oculto de 2304 dimensiones.
+
+## Activar PiD
+
+Abre los ajustes de **Generation** de un modelo compatible y despliega las opciones avanzadas. Encontrarás un control **PiD Decode** con tres modos:
+
+<Tabs>
+  <TabItem label="Off">
+    Decodificación VAE estándar. No requiere modelos PiD.
+  </TabItem>
+  <TabItem label="Fit">
+    Genera al tamaño solicitado, decodifica a 4× con PiD y luego reduce el resultado de nuevo al tamaño solicitado. Es la opción predeterminada segura y funciona en todas partes: el resultado coincide exactamente con tu cuadro delimitador, por lo que se integra limpiamente en el Canvas.
+  </TabItem>
+  <TabItem label="Native">
+    Trata las dimensiones solicitadas como el **objetivo 4×**: la imagen se genera al objetivo ÷ 4 y la salida 4× completa de PiD se usa directamente (sin reducción), conservando todo el detalle añadido. Ideal cuando quieres un resultado grande y muy detallado.
+  </TabItem>
+</Tabs>
+
+Cuando el modo PiD no es *Off*, elige tu **PiD Decoder** y tu **Gemma-2 Encoder** debajo del selector de modo. El control **PiD Steps** (4 de forma predeterminada) establece cuántos pasos de decodificación se ejecutan: los checkpoints publicados están entrenados para 4.
+
+PiD está disponible tanto en la pestaña **Generate** (texto a imagen) como en el **Canvas** (imagen a imagen), en los modos Fit y Native.
+
+En el editor de workflows, cada base tiene su propio nodo de decodificación PiD, como *Latents to Image - Qwen-Image + PiD (4x SR)*. Toman el latente sin ruido tal como lo produjo el modelo; solo el nodo de **FLUX.2** necesita además el VAE de FLUX.2 conectado, porque lee las estadísticas latentes del VAE para llevar el latente a la forma con la que se entrenó PiD.
+
+## Ejecutar PiD sobre una imagen existente
+
+Todo lo anterior describe PiD como un paso de *decodificación*: necesita el latente que el modelo acaba de producir, por lo que solo existe dentro de una generación. Si quieres pasar por PiD una imagen que ya tienes, el editor de workflows tiene un nodo aparte, **PiD Upscale (4x)**.
+
+Codifica tu imagen con el VAE de FLUX y pasa el latente resultante al decodificador PiD, lo que da un resultado 4× en una sola pasada: el equivalente en PiD de un escalado con ESRGAN / SUPIR. Conecta un VAE de FLUX, un decodificador PiD de **FLUX** y el codificador Gemma-2 y, opcionalmente, dale una descripción de la imagen (el decodificador está condicionado por descripciones; una descripción vacía es la opción más barata, pero normalmente da un resultado peor).
+
+<Aside type="caution">
+Este nodo es un **prototipo** y solo funciona con FLUX en ambos sentidos: requiere el VAE de FLUX.1 (que también usa Z-Image; se rechaza un VAE de otra familia) y un decodificador PiD de FLUX. Como la entrada es una imagen simple y no el propio latente del modelo que la generó, los resultados son menos fieles que los de PiD usado como decodificación.
+</Aside>
+
+## Consejos y limitaciones
+
+En GPU con VRAM limitada, activa las optimizaciones de memoria experimentales de PiD en `invokeai.yaml` y luego reinicia InvokeAI:
+
+```yaml
+pid_memory_optimization: true
+```
+
+Este ajuste se aplica a todos los decodificadores PiD compatibles. Reduce el pico de memoria de activaciones y del sampler procesando partes de la ruta de píxeles por fragmentos y ejecutando los valores intermedios del sampler en float32 en lugar de float64: medido en una RTX 4090, una decodificación de 2048px ocupa unos 2.7–3.4 GB de VRAM además del decodificador en lugar de 5.5–6.1 GB, y una decodificación de 4096px unos 11–14 GB, lo que cabe en una tarjeta de 24 GB solo con este ajuste activado. La velocidad de decodificación prácticamente no cambia.
+
+Está desactivado de forma predeterminada porque **cambia la imagen decodificada**. No se garantiza que la ruta optimizada combinada sea idéntica bit a bit a la ruta predeterminada: la división en fragmentos puede cambiar los kernels de GPU y las reducciones elegidas, y los cálculos del sampler en float32 difieren de la ruta predeterminada en float64. El sampler de pocos pasos amplifica eso en una diferencia pequeña pero real (~43 dB de PSNR: visualmente indistinguible, numéricamente no idéntica). Una semilla que reproducía una imagen con el ajuste desactivado no la reproducirá exactamente con el ajuste activado y, como se trata de una opción de `invokeai.yaml` para todo el servidor, no se registra en los metadatos de la imagen: en su lugar, cada decodificación registra en el log que se ejecutó optimizada.
+
+- **Desactiva "Scale Before Processing"** en el Canvas cuando uses PiD: PiD ya decodifica a 4×, así que el escalado previo inflaría el trabajo y está bloqueado.
+- **Inpaint / Outpaint** aún no son compatibles con PiD; usa texto a imagen o imagen a imagen.
+- **SDXL Refiner** no se puede combinar con PiD; desactiva uno de los dos.
+- El uso de memoria de PiD crece con la resolución de *salida*. Una salida de 2048px solo necesita un poco más de margen que una decodificación normal, pero el modo Native con tamaños objetivo grandes (p. ej., un resultado de 4096px) es bastante más pesado.
+- Las variantes Turbo (p. ej., Z-Image Turbo) funcionan como siempre: el número bajo de pasos / la ausencia de CFG solo afecta a la generación; el número de pasos de PiD es independiente.
+
+<Aside type="caution">
+El *código* del decodificador PiD es Apache-2.0, pero NVIDIA publica los *pesos* preentrenados bajo una licencia no comercial / de investigación. Tenlo en cuenta si redistribuyes los checkpoints.
+</Aside>

@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator Guide
-description: Turn on multi-user mode, manage accounts, and keep a shared InvokeAI server safe.
-lastUpdated: 2026-10-26
+description: Set up the first administrator, manage accounts, and keep a shared InvokeAI server safe.
+lastUpdated: 2026-11-20
 sidebar:
   order: 4
 ---
@@ -26,30 +26,26 @@ There are two roles. Any number of accounts can be administrators.
 
 Roles are read from the database on every request, so promoting or demoting someone takes effect on their next action. See [When changes take effect](#when-changes-take-effect).
 
-## Turn on multi-user mode
+## Set up multi-user mode
+
+Multi-user mode is on by default. See [Upgrading from single-user mode](#upgrading-from-single-user-mode) if your install predates this default.
 
 <Steps>
 
-1. **Back up.** Stop InvokeAI and copy the `databases` folder in your root directory. See [Backups](#backups).
+1. **Keep setup private.** Stop InvokeAI. On an existing install, [back up the installation](#backups). Disable any reverse proxy, tunnel or port forward that gives others access to InvokeAI. Configure [local-only access](#verify-local-only-access) for your installation. Anyone who can reach the setup page can create the first administrator, and that account also receives the [work made in single-user mode](#earlier-work-from-single-user-mode).
 
-2. **Edit `invokeai.yaml`** in your root directory and add `multiuser: true`. To let other computers on your network reach the server, also add `host: 0.0.0.0`:
+2. **Start in multi-user mode.** Set `multiuser: true` in `invokeai.yaml` or use the default. Remove any `INVOKEAI_MULTIUSER=false` environment override. To require strong passwords, set `strict_password_checking: true`. Start InvokeAI, verify the listener as described below, then open `http://localhost:9090` on the server. On a remote server, use a private SSH tunnel to its loopback address.
 
-   ```yaml
-   multiuser: true
-   host: 0.0.0.0                  # optional: listen on the network, not only this computer
-   strict_password_checking: true # optional: require strong passwords
-   ```
-
-3. **Start InvokeAI** from the launcher or with `invokeai-web`. With `host: 0.0.0.0`, other computers open `http://<server-address>:9090`.
-
-4. **Create the first administrator.** The first browser to open InvokeAI shows **Set up Invoke**. Enter:
+3. **Create the first administrator.** On **Set up Invoke**, enter:
    - **Email**: the sign-in name. It cannot be changed later. It must look like an email address, though `admin@localhost` also works; nothing is ever sent to it.
    - **Display name** (optional): shown to other users instead of the email.
    - **Password** and **Confirm password**.
 
-   Select **Create administrator account**, then sign in.
+   Select **Create administrator account**, then sign in. If an administrator already exists, sign in with that account. If the installation has work from single-user mode, a **Your earlier work comes with you** notice above the button says that the account you create receives it. See [Earlier work from single-user mode](#earlier-work-from-single-user-mode).
 
-5. **Add the other users** from the Launchpad's **Users** page, or with `invoke-useradd`. See [Manage users](#manage-users).
+4. **Add the other users** from the Launchpad's **Users** page or with `invoke-useradd`. See [Manage users](#manage-users).
+
+5. **Enable network access if needed.** After confirming administrator sign-in, configure [HTTPS](#https-and-internet-access) and enable the intended network route. With a reverse proxy on the same host, keep InvokeAI on loopback. For a direct LAN connection, bind to the server's LAN address and restart. If you change Docker's port mapping, reuse the data volume that contains the administrator account.
 
 </Steps>
 
@@ -61,20 +57,71 @@ Browsers turn off the clipboard and Web Locks for plain-HTTP pages at a network 
 InvokeAI cannot recover a password. If you lose the last administrator's password, reset it from the command line with [`invoke-usermod`](#troubleshooting).
 :::
 
-To go back to single-user mode, set `multiuser: false` (or remove the line) and restart. Browsers that had InvokeAI open may need a hard refresh.
+### Verify local-only access
+
+- **Native install.** Set `host: 127.0.0.1` in `invokeai.yaml`. The server process's `INVOKEAI_HOST` environment variable takes precedence, so unset it or set it to `127.0.0.1` in your launcher or service environment. After starting, inspect the listening socket for your port. For example, on Linux run `ss -ltn 'sport = :9090'`, on macOS run `lsof -nP -iTCP:9090 -sTCP:LISTEN`, or on Windows run `Get-NetTCPConnection -LocalPort 9090 -State Listen`. The local address should be loopback only (`127.0.0.1` or `::1`). A wildcard or LAN address accepts network connections.
+- **Docker.** Leave the listener inside the container on `0.0.0.0`. With the supplied Compose file, set `HOST_INVOKEAI_IP=127.0.0.1` in `.env`. For older Compose files, set the port mapping itself to `127.0.0.1:9090:9090`. With `docker run`, use `--publish 127.0.0.1:9090:9090`. Keep untrusted containers off the same Docker network. After starting, run `docker port <container> 9090/tcp` on the host and confirm the published address is `127.0.0.1:9090`. Substitute your configured port in these checks.
+
+### Single-user mode
+
+Before disabling sign-in, disconnect external routes and [verify local-only access](#verify-local-only-access) with sign-in still enabled. Every visitor in single-user mode has full administrator control. Single-user mode lists only the work of the internal `system` account, so first return each account's work you want there with `invoke-usermod --email <your email> --return-to-single-user` (see [Return work to single-user mode](#return-work-to-single-user-mode)). Then set `multiuser: false` in `invokeai.yaml` or set `INVOKEAI_MULTIUSER=false` in the container environment. Restart with the same network configuration. Browsers that had InvokeAI open may need a hard refresh.
+
+:::caution[Single-user mode is deprecated]
+Single-user mode will be removed in a future release.
+:::
+
+### Upgrading from single-user mode
+
+Earlier versions ran in single-user mode by default. Upgrading with no `multiuser` setting now enables sign-in, even on localhost. The administrator you create on **Set up Invoke** receives the [work made in single-user mode](#earlier-work-from-single-user-mode). To go back to single-user mode later, [return it](#return-work-to-single-user-mode) first. If you want to keep working without accounts, check that the effective setting is explicitly `multiuser: false` and keep the server [local only](#single-user-mode). Earlier versions dropped `multiuser: false` from `invokeai.yaml` when they rewrote it, so check the file even if you set it before. The current version keeps the line.
+
+1. **Before switching, finish queued work.** Stop submitting jobs and let pending and running jobs finish in single-user mode. After the switch, the queue keeps running jobs even before an administrator exists, and they run as `system`. **Prompts from File** checks the submitting account when the node runs, and `system` has no administrator role in multi-user mode, so that node fails in such a job. Jobs that have not started when the administrator is created move to the administrator and run as that account. If a job is still running when you create the administrator, nothing moves: the account is created, the work stays with `system`, and the **Users** page offers it once the job finishes.
+2. **Set up accounts privately.** Follow [Set up multi-user mode](#set-up-multi-user-mode) to back up, restart and create the administrator before allowing network access. Hard-refresh any browser tabs left open across the switch. Update API clients to [sign in and send a token](/configuration/multi-user-mode/api-guide/).
+3. **Give other users copies if needed.** Projects, wildcards and private prompt templates belong to one account. To give another user a copy, sign in as the administrator, [export the project](/users-guide/projects/introduction/#exporting-and-importing), [the wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) or [the templates](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates), and import them while signed in as that user.
+
+### If you have already upgraded
+
+On an installation that already has an administrator, the work made in single-user mode stays with the internal `system` account. This happens when the administrator was created before this release, with `invoke-useradd --admin`, or while a job of `system`'s was running: your projects, wildcards, private prompt templates and private fonts are missing, and boards appear under another user. Nothing was deleted. Sign in as an administrator and open **Launchpad → Users**. Above the account list, a banner says that earlier work is waiting. Select **Transfer to me**, check the list of what will move, and confirm. The work moves to the administrator who confirms, so sign in as the account that should own it. After an administrator signs in, a notification also points to the banner while there is work to transfer, once per account in each browser. Without the web interface, run `invoke-usermod --email <administrator's email> --transfer-single-user-work`, which moves the same work by the same rules and prints what moved. The legacy interface (`--web-legacy`) has no banner, so use that command or [the single-user work endpoints](/configuration/multi-user-mode/api-guide/#single-user-work) there.
+
+Let running jobs finish first: while a job of `system`'s is running, **Transfer to me** moves nothing and says to try again when it finishes. A running job reads and saves as `system`, and would fail once its images moved.
+
+### Earlier work from single-user mode
+
+Work created in single-user mode belongs to the internal `system` account, which cannot sign in. When the first administrator is created on **Set up Invoke**, that work moves to the new account in the same step: if the move fails, no administrator is created and setup can be tried again. If a job of `system`'s is running at that moment, the administrator is created and nothing moves. An administrator created with `invoke-useradd --admin` receives it only with `--transfer-single-user-work`. In each case the **Users** page and `invoke-usermod --transfer-single-user-work` offer the work afterwards. On an installation that already has an administrator, an administrator moves it to their own account with **Transfer to me** on the **Users** page, as [If you have already upgraded](#if-you-have-already-upgraded) describes. The server log lists how many items of each kind moved.
+
+**What moves:** projects and each project's workspace, boards, images and videos, your own workflows, prompt templates and system prompts you created, wildcards, private uploaded fonts, and queue items: jobs that have not started and finished jobs. Saved interface settings move at setup, to the new administrator, who has none of their own, even when a running job holds the rest back. They also move with `--transfer-single-user-work`, keeping any setting the administrator already has, and back to `system` with `--return-to-single-user`. **Transfer to me** leaves them with `system`: an open tab rewrites them.
+
+**What stays with `system`:**
+
+- Content that ships with InvokeAI and that every account sees: the default prompt templates, default workflows, default system prompts, and fonts from the font directory. Shared font uploads have no owner.
+- Saved interface settings, when an existing administrator selects **Transfer to me**. The administrator keeps their own.
+- Files uploaded through the managed files API. Each file records its owner on disk, so a moved workflow or job that uses one cannot read it. No built-in node uses them.
+- A wildcard whose name the administrator already uses, and a private font whose file the administrator already has. Neither copy is changed. After a transfer, the confirmation says how many of each stayed behind. To take a wildcard over, rename yours and select **Transfer to me** again. A font with the same file is already yours.
+
+You can repeat **Transfer to me**: it moves only what `system` received since.
+
+### Return work to single-user mode
+
+Single-user mode runs as the internal `system` account and lists only its work. Before switching back with `multiuser: false`, return the work of each account you want to keep using:
+
+1. Let that account's queued and running jobs finish, or cancel them, and close its browser tabs. A queued job would otherwise run as `system`, which may not read a board another account shared with this one.
+2. Run `invoke-usermod --email <your email> --return-to-single-user`. It asks for confirmation unless you pass `--force`, then prints what moved.
+3. Set `multiuser: false` and restart, as [Single-user mode](#single-user-mode) describes.
+
+The same rules apply as for a transfer, in the other direction: the account's projects, boards, images and videos, own workflows, prompt templates, system prompts, wildcards, private fonts, saved interface settings and queue items move; nothing moves while it has queued or running jobs; and a wildcard name, private font file or interface setting key that `system` already holds stays with the account and is reported. The account itself is kept, and other accounts' work does not move. Any account's work can be returned. To give it to an administrator again, use **Transfer to me**.
 
 ### What happens to existing data
 
-Switching modes changes no data. Every record keeps its owner, and the mode decides who can see it. In single-user mode everything you create belongs to an internal account named `system`, which cannot sign in.
+Switching modes preserves ownership, except that the first administrator [receives the work of single-user mode](#earlier-work-from-single-user-mode), and `--return-to-single-user` [returns an account's work](#return-work-to-single-user-mode) for switching back.
 
 | Data | Single-user → multi-user | Multi-user → single-user |
 | --- | --- | --- |
-| Boards, images, videos | Owned by `system`: only administrators can open them | All visible: the single-user mode user is an administrator |
-| Projects | Owned by `system`: no account can open them. They come back when you return to single-user mode | Only projects created in single-user mode are listed. Each account's projects come back when you return to multi-user mode |
-| Library workflows | Public, owned by `system`: every user can open, duplicate or download them from **Shared with me** | All visible |
-| Accounts | Kept. Created in multi-user mode only | Kept, unused until you switch back |
-
-Content that accounts create in multi-user mode stays theirs across any number of switches. There is no tool yet to move `system`-owned content to another account.
+| Boards, images, videos | Move to the first administrator. Other accounts can view media on boards they can read | All visible to the single-user administrator |
+| Projects | Move to the first administrator. To give others a copy, export and import it | Only projects `system` owns are listed: return an account's projects first |
+| Wildcards | Move to the first administrator. Each account has its own collection | Only the collection `system` owns is listed: return an account's wildcards first |
+| Private prompt templates | Move to the first administrator | Templates `system` owns appear under **Your templates**: return an account's templates first |
+| Private uploaded fonts | Move to the first administrator | Only private uploads `system` owns appear under **My fonts**: return an account's fonts first |
+| Library workflows | Move to the first administrator and keep their sharing. Users can open, duplicate or download public workflows from **Shared with me** | All visible |
+| Accounts | Existing accounts retain their work | Kept for the next switch back to multi-user mode |
 
 ### Upgrading from v6
 
@@ -90,7 +137,7 @@ Board visibility becomes general access: private boards become **Restricted**, s
 <Tabs>
   <TabItem label="Web UI">
 
-Open the Launchpad's **Users** page, or choose **Manage users** in your account menu (your name at the bottom of the Launchpad's sidebar). From inside a project, choose **Launchpad** in the app menu first.
+Open the Launchpad's **Users** page, or choose **Manage users** in your account menu (your name at the bottom of the Launchpad's sidebar). From inside a project, choose **Manage › Users** in the app menu.
 
 | To | Do this |
 | --- | --- |
@@ -109,14 +156,16 @@ Four commands manage accounts from a terminal. Run them in the InvokeAI environm
 
 | Command | Does | Example |
 | --- | --- | --- |
-| `invoke-useradd` | Adds a user. `--admin` makes them an administrator | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
-| `invoke-usermod` | Changes the display name, password or role (`--admin`, `--no-admin`) | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
+| `invoke-useradd` | Adds a user. `--admin` makes them an administrator; with `--transfer-single-user-work` too, the new administrator also receives the [work of single-user mode](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
+| `invoke-usermod` | Changes the display name, password or role (`--admin`, `--no-admin`). On its own, `--transfer-single-user-work` gives an administrator the work of single-user mode, and `--return-to-single-user` [returns an account's work](#return-work-to-single-user-mode) to it | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
 | `invoke-userdel` | Deletes a user. Asks for confirmation unless you pass `--force` | `invoke-userdel --email ana@example.com` |
 | `invoke-userlist` | Lists every account. `--json` prints JSON | `invoke-userlist` |
 
 - **Prompts.** `invoke-useradd` prompts for everything unless you pass `--email` or `--password`, and then needs both. `invoke-usermod` and `invoke-userdel` prompt for everything unless you pass `--email`; without it, other options such as `--name` are ignored. `invoke-userlist` never prompts.
 - Passwords set here must always have at least 8 characters with an uppercase letter, a lowercase letter and a digit, whatever `strict_password_checking` says.
 - The commands cannot change an email or deactivate an account. Use the web UI for deactivation.
+- If `invoke-useradd --transfer-single-user-work` cannot transfer the work, for example while a job of single-user mode is running, it still creates the account, says so, and exits with an error. Transfer the work later with `invoke-usermod --transfer-single-user-work` or from the **Users** page.
+- Interactive `invoke-useradd` asks whether a new administrator should receive the work of single-user mode.
 - Every command takes `--root <path>`. Without it the root is `$INVOKEAI_ROOT`, then the active virtual environment's parent folder, then `~/invokeai`.
 
 <details>
@@ -124,6 +173,7 @@ Four commands manage accounts from a terminal. Run them in the InvokeAI environm
 
 ```text
 usage: invoke-useradd [-h] [--root ROOT] [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+                      [--transfer-single-user-work]
 
 Add a user to the InvokeAI database
 
@@ -138,13 +188,16 @@ options:
                         User password
   --name NAME, -n NAME  User display name (optional)
   --admin, -a           Make user an administrator
+  --transfer-single-user-work
+                        With --admin: also give the new administrator the work made in single-user mode
 
 If no arguments are provided, the script will run in interactive mode.
 ```
 
 ```text
 usage: invoke-usermod [-h] [--root ROOT] [--email EMAIL] [--name NAME] [--password PASSWORD]
-                      [--admin | --no-admin]
+                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user]
+                      [--force]
 
 Modify a user in the InvokeAI database
 
@@ -160,6 +213,12 @@ options:
                         New password
   --admin, -a           Grant administrator privileges
   --no-admin            Remove administrator privileges
+  --transfer-single-user-work
+                        Give this administrator the work made in single-user mode (as Transfer to me on the
+                        Users page)
+  --return-to-single-user
+                        Move this account's work to single-user mode; run it before setting multiuser: false
+  --force, -f           With --return-to-single-user: do not ask first
 
 If no arguments are provided, the script will run in interactive mode.
 ```
@@ -203,7 +262,7 @@ Examples:
   </TabItem>
 </Tabs>
 
-Two accounts are protected everywhere: you cannot delete, deactivate or demote the **last active administrator** (promote someone else first), and you cannot delete, deactivate, promote or set a password for the internal `system` account, which owns everything created in single-user mode.
+Two accounts are protected everywhere: you cannot delete, deactivate or demote the **last active administrator** (promote someone else first), and you cannot delete, deactivate, promote or set a password for the internal `system` account, which owns what was created in single-user mode until an administrator [receives it](#earlier-work-from-single-user-mode), and keeps the bundled templates, workflows and system prompts.
 
 ### Deleting a user
 
@@ -375,14 +434,16 @@ InvokeAI has had no security audit and has no login rate limiting or lockout. Pr
 
 ## Backups
 
-The `databases` folder holds the accounts, the signing key and every record; `outputs` holds the image and video files.
+Stop InvokeAI and leave it stopped until both the database and the files have been backed up. This keeps account and project records in sync with the files they reference.
 
-- **What to copy:** `databases/`, `outputs/` and `invokeai.yaml`. `models/` is optional, since models can be downloaded again.
-- **Stop InvokeAI first.** The database runs in write-ahead log mode, and a running server can hold recent changes in `invokeai.db-wal` beside the database file. Copy the whole folder, never the `.db` file alone while the server runs.
-- **Automatic backups.** Before every database update, such as an upgrade, InvokeAI saves `databases/invokeai_backup_<YYYYMMDD>-<HHMMSS>.db`. Gallery maintenance saves its own in `databases/backup/`. InvokeAI never deletes either.
-- **MySQL or MariaDB.** InvokeAI makes no backups of a server database. Use `mysqldump` or `mariadb-dump`.
+1. Copy the complete InvokeAI root and any configured storage or configuration files outside it. Include image and video files (`outputs_dir`), uploaded fonts including private fonts (`fonts_storage_dir`), prompt-template preview images (`style_presets_dir`) and workflow thumbnails (`workflow_thumbnails_dir`). Keep original models you cannot download again.
+2. Back up the **active database**, which holds the accounts, signing key, projects and other records.
+   - **SQLite.** Copy the whole `db_dir` (by default `databases/` under the root) with all writers stopped. Keep any `invokeai.db-wal` and `invokeai.db-shm` beside `invokeai.db`. Recent commits may still be in the write-ahead log. A complete root copy already covers the default location.
+   - **MySQL or MariaDB.** Take a consistent dump of the database named by `db_url`, for example with `mysqldump --single-transaction` or `mariadb-dump --single-transaction` for its InnoDB tables. Keep schema changes paused until the dump completes. You need this dump alongside the root copy. InvokeAI makes no automatic backup of a server database.
 
-To restore, follow [Restore a backup](/start-here/upgrading/#restore-a-backup): it explains which file to pick and how to handle the `-wal` and `-shm` files.
+Before a SQLite database update, InvokeAI saves `invokeai_backup_<YYYYMMDD>-<HHMMSS>.db` in `db_dir`. To roll back an upgrade, follow [Restore a backup](/start-here/upgrading/#restore-a-backup) to select and restore the pre-upgrade snapshot. Gallery maintenance saves its SQLite snapshots in `db_dir/backup/`. Those snapshots contain the database records only.
+
+To restore a **manual backup**, stop InvokeAI and keep all writers stopped throughout the restore. For SQLite, first move the destination's `invokeai.db` and any `invokeai.db-wal` and `invokeai.db-shm` together to a separate directory. Restore the root and external files from the same backup, placing its `invokeai.db` and any accompanying `-wal` and `-shm` files together in the configured `db_dir`. For MySQL or MariaDB, restore the root and external files and load the matching dump with the database server's tools. [Restart privately and verify the active database and administrator](/start-here/upgrading/#first-start-after-switching-databases) before restoring network access.
 
 ## Troubleshooting
 
@@ -392,9 +453,9 @@ To restore, follow [Restore a backup](/start-here/upgrading/#restore-a-backup): 
 | "User account is disabled" | Turn the user's **Active** switch back on in **Users**. |
 | Lost the only administrator password | `invoke-usermod --email <admin-email> --password <new>`. It works with the server stopped or running. |
 | "Cannot remove the last administrator" | Promote another account first. |
-| "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` owns the content created in single-user mode. Leave it as it is. |
+| "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` owns the bundled content and anything from single-user mode not yet transferred. Leave it as it is. To move its work to your account, see [Earlier work from single-user mode](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** appears again | The server found no active administrator in its database. Check that it uses the same root and database as before (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
-| Other computers cannot connect | Set `host: 0.0.0.0`, restart, and allow port 9090 (or your `port`) through the server's firewall. |
+| Other computers cannot connect | Confirm administrator sign-in locally, then check the listener, port mapping or proxy for your intended network route. See [Set up multi-user mode](#set-up-multi-user-mode). After updating a Docker Compose setup, see [Run the Container](/configuration/docker/#run-the-container). |
 | "Database is locked" | InvokeAI already uses write-ahead logging and waits 5 seconds for a lock. Another program is holding the database: an open `sqlite3` shell, a backup or sync tool. Find it with `fuser databases/invokeai.db` on Linux. Keep the database on a local disk: write-ahead logging may not engage on network file systems. |
 | Database update fails at startup | Set `log_level: debug` in `invokeai.yaml` and start again to see the error. With SQLite, the database was backed up first and each migration rolls back when it fails; see [Upgrading](/start-here/upgrading/) to restore the backup. With MySQL or MariaDB there is no automatic backup, and a failed migration's changes are not rolled back: it runs again from the start at the next start. Restore your own backup if it keeps failing. |
 | Slow on a large library | An administrator can run **Compact database** under **Settings → Data & workspace**. It can take a long time and pauses database activity while it runs. |

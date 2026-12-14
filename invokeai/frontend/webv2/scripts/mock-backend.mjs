@@ -18,6 +18,17 @@ import {
 import { fixturePng, mediaDimensions } from './mock-media.mjs';
 import { createWorkingMemoryMock, WORKING_MEMORY_SCENARIOS } from './mock-working-memory.mjs';
 
+/**
+ * The server's case folding (`fold_case` in the database layer): each character becomes its simple lowercase, and
+ * stays as it is where that lowercase is more than one character (`İ`).
+ */
+const foldCase = (text) =>
+  Array.from(String(text), (character) => {
+    const lowered = character.toLowerCase();
+
+    return Array.from(lowered).length === 1 ? lowered : character;
+  }).join('');
+
 /** The canvas schema every mock project declares; the real server keeps the same floor per record. */
 const DEFAULT_CANVAS_SCHEMA_VERSION = 3;
 
@@ -73,7 +84,8 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
 
 /**
  * POST /__faults overrides until POST /__reset: capabilities, `intermediatesCaller` (user/multiuser-admin enable auth),
- * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant) and calibration (mock-working-memory.mjs).
+ * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant), `missingImageFiles` (image names whose records stay
+ * listed while `/full` and `/thumbnail` answer 410; default none) and calibration (mock-working-memory.mjs).
  */
 const CAPABILITY_FAULTS = new Set(['ok', 'error', 'empty']);
 const INTERMEDIATES_CALLERS = new Set(['admin', 'user', 'multiuser-admin']);
@@ -87,6 +99,7 @@ const IMAGE_MOVE_TICKS = 2;
 const createFaults = () => ({
   capabilities: 'ok',
   imageMoves: 'idle',
+  missingImageFiles: [],
   intermediatesCaller: 'admin',
   workingMemory: 'ok',
 });
@@ -328,6 +341,7 @@ const STARTER_MODEL = {
   is_installed: false,
   name: 'Fixture Starter',
   source: 'https://example.invalid/fixture-starter.safetensors',
+  source_urls: ['https://example.invalid/models/fixture-starter'],
   type: 'main',
 };
 
@@ -347,7 +361,17 @@ const STARTER_MODELS_RESPONSE = {
   starter_bundles: {
     'sd-1': { models: [STARTER_MODEL], name: 'Stable Diffusion 1.5' },
     sdxl: {
-      models: [{ ...STARTER_MODEL, base: 'sdxl', name: 'Fixture Starter XL' }],
+      models: [
+        {
+          ...STARTER_MODEL,
+          base: 'sdxl',
+          name: 'Fixture Starter XL',
+          source_urls: [
+            'https://example.invalid/models/fixture-starter-xl',
+            'https://example.invalid/models/fixture-starter-xl-quantized',
+          ],
+        },
+      ],
       name: 'SDXL',
     },
   },
@@ -425,15 +449,12 @@ const createState = (profile, clock) => {
   return {
     boardMembers: new Map(),
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
-    // Dismiss the beta notice and What's New notes so journeys start on the requested page.
-    clientState: new Map([
-      [
-        'webv2:workbench-settings',
-        JSON.stringify({ betaNoticeAcknowledged: true, whatsNewSeenVersion: MOCK_APP_VERSION }),
-      ],
-    ]),
+    // Dismiss the What's New notes so journeys start on the requested page.
+    clientState: new Map([['webv2:workbench-settings', JSON.stringify({ whatsNewSeenVersion: MOCK_APP_VERSION })]]),
     externalProviders: createExternalProviderConfigs(fixture.models),
     images: new Map(fixture.images.map((image) => [image.image_name, clone(image)])),
+    /** The generation metadata `GET /images/i/{name}/metadata` serves per image name; only `POST /__image-metadata` seeds entries. */
+    imageMetadata: new Map(),
     imageStorage: createImageStorage(),
     models,
     modelProbes: new Map(),
@@ -908,7 +929,7 @@ const filterGalleryItems = (state, url, faults, { createdDate, starredFirst } = 
   const mediaKind = getRequestedMediaKind(url);
   const origin = url.searchParams.get('origin');
   const starred = getOptionalBoolean(url, 'starred');
-  const searchTerm = url.searchParams.get('search_term')?.trim().toLocaleLowerCase() ?? '';
+  const searchTerm = foldCase(url.searchParams.get('search_term')?.trim() ?? '');
 
   return getGalleryCandidates(state)
     .filter(({ item, origin: itemOrigin, searchable }) => {
@@ -944,7 +965,7 @@ const filterGalleryItems = (state, url, faults, { createdDate, starredFirst } = 
         return false;
       }
       if (searchTerm) {
-        const document = `${JSON.stringify(searchable ?? {})} ${item.created_at}`.toLocaleLowerCase();
+        const document = foldCase(`${JSON.stringify(searchable ?? {})} ${item.created_at}`);
 
         if (!document.includes(searchTerm)) {
           return false;
@@ -1000,7 +1021,7 @@ const listVideos = (state, url) => {
   const boardId = url.searchParams.get('board_id');
   const categories = getRequestedCategories(url);
   const intermediate = getOptionalBoolean(url, 'is_intermediate');
-  const searchTerm = url.searchParams.get('search_term')?.trim().toLocaleLowerCase() ?? '';
+  const searchTerm = foldCase(url.searchParams.get('search_term')?.trim() ?? '');
   const orderDir = url.searchParams.get('order_dir')?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
   const starredFirst = url.searchParams.get('starred_first') !== 'false';
   const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
@@ -1021,8 +1042,7 @@ const listVideos = (state, url) => {
       }
 
       return (
-        !searchTerm ||
-        `${JSON.stringify(video.metadata ?? {})} ${video.created_at}`.toLocaleLowerCase().includes(searchTerm)
+        !searchTerm || foldCase(`${JSON.stringify(video.metadata ?? {})} ${video.created_at}`).includes(searchTerm)
       );
     })
     .map(toVideoDto)
@@ -1065,6 +1085,7 @@ const boardSnapshotItems = (state, boardId) => {
       .filter((image) => image.board_id === boardId && !image.is_intermediate && visible(image.image_category))
       .map((image) => ({
         category: image.image_category,
+        created_at: image.created_at,
         kind: 'image',
         name: image.image_name,
         starred: Boolean(image.starred),
@@ -1079,6 +1100,7 @@ const boardSnapshotItems = (state, boardId) => {
       )
       .map((video) => ({
         category: video.video_category,
+        created_at: video.created_at,
         kind: 'video',
         name: video.video_name,
         starred: Boolean(video.starred),
@@ -1145,7 +1167,7 @@ const listImages = (state, url) => {
   const createdFrom = url.searchParams.get('created_from');
   const createdTo = url.searchParams.get('created_to');
   const orderDir = url.searchParams.get('order_dir')?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
-  const searchTerm = url.searchParams.get('search_term')?.trim().toLocaleLowerCase() ?? '';
+  const searchTerm = foldCase(url.searchParams.get('search_term')?.trim() ?? '');
   const starredFirst = url.searchParams.get('starred_first') === 'true';
   const offset = Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0);
   const limit = Math.max(0, Number(url.searchParams.get('limit') ?? 100) || 0);
@@ -1168,7 +1190,7 @@ const listImages = (state, url) => {
       return false;
     }
 
-    return !searchTerm || image.image_name.toLocaleLowerCase().includes(searchTerm);
+    return !searchTerm || foldCase(image.image_name).includes(searchTerm);
   });
 
   items.sort((left, right) => {
@@ -1347,6 +1369,19 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         return json(200, { keys: entries.map(({ record }) => record.key), ok: true });
       }
 
+      if (method === 'POST' && path === '/__image-metadata') {
+        // Test seam: the generation metadata an image's record serves, which the fixtures leave empty.
+        const body = await readJsonBody(request);
+        if (!state.images.has(body.image_name)) {
+          return json(404, { detail: 'Image not found' });
+        }
+        if (!body.metadata || typeof body.metadata !== 'object' || Array.isArray(body.metadata)) {
+          return json(400, { detail: 'metadata must be an object' });
+        }
+        state.imageMetadata.set(body.image_name, clone(body.metadata));
+        return json(200, { ok: true });
+      }
+
       if (path === '/__faults') {
         if (method === 'POST') {
           const body = await readJsonBody(request);
@@ -1404,6 +1439,16 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             });
           }
 
+          if (body.missingImageFiles !== undefined) {
+            const names = body.missingImageFiles;
+
+            if (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || !state.images.has(name))) {
+              return json(400, { detail: 'missingImageFiles must list existing image names' });
+            }
+
+            faults.missingImageFiles = [...names];
+          }
+
           if (imageMoves !== undefined && imageMoves !== null) {
             if (!IMAGE_MOVE_FAULTS.has(imageMoves)) {
               return json(400, { detail: `Unknown image moves fault: ${String(imageMoves)}` });
@@ -1451,6 +1496,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       if (method === 'GET' && path === '/api/v1/auth/status') {
         return json(200, {
           admin_email: null,
+          has_single_user_work: false,
           multiuser_enabled: isMultiuserCaller(faults),
           setup_required: false,
           strict_password_checking: false,
@@ -1469,6 +1515,18 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         if (method === 'POST' && (path === '/api/v1/auth/media-cookie' || path === '/api/v1/auth/logout')) {
           return json(200, { success: true });
+        }
+        // The mock never had single-user mode: no work waits, and a transfer moves nothing.
+        if (path === '/api/v1/auth/single-user-work' || path === '/api/v1/auth/single-user-work/transfer') {
+          if (!isAdminCaller(faults)) {
+            return json(403, { detail: 'Admin privileges required' });
+          }
+          if (method === 'GET' && path === '/api/v1/auth/single-user-work') {
+            return json(200, {});
+          }
+          if (method === 'POST' && path === '/api/v1/auth/single-user-work/transfer') {
+            return json(200, { moved: {}, skipped: {} });
+          }
         }
       }
 
@@ -2147,7 +2205,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(200, scopedItems.find((item) => item.status === 'in_progress') ?? null);
         }
         if (action === 'next') {
-          return json(200, scopedItems.find((item) => item.status === 'pending' || item.status === 'waiting') ?? null);
+          // Like the backend: only a pending item is next; a waiting one has already started.
+          return json(200, scopedItems.find((item) => item.status === 'pending') ?? null);
         }
         if (action === 'list_all') {
           return json(200, scopedItems);
@@ -2193,19 +2252,52 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               )
           );
         }
+        if (action === 'active_ids' && method === 'GET') {
+          // Match the production status-indexed active-id read, within the requested origin scope.
+          const idsForStatus = (status) =>
+            scopedItems
+              .filter((item) => item.status === status)
+              .map((item) => item.item_id)
+              .sort((left, right) => right - left);
+          const isScoped = url.searchParams.has('origin_prefix');
+          const executingRoots = new Set(
+            isScoped
+              ? scopedItems
+                  .filter((item) => item.status === 'in_progress')
+                  .map((item) => item.root_item_id ?? item.item_id)
+              : []
+          );
+          const waitingIds = idsForStatus('waiting');
+          const requiredWaitingIds = waitingIds.filter((id) => executingRoots.has(id));
+          const ordinaryWaitingIds = waitingIds
+            .filter((id) => !executingRoots.has(id))
+            .slice(0, Math.max(0, 50 - requiredWaitingIds.length));
+          const ids = [
+            ...idsForStatus('in_progress'),
+            ...[...requiredWaitingIds, ...ordinaryWaitingIds].sort((left, right) => right - left),
+          ];
+          return json(200, {
+            executing_root_item_ids: isScoped ? [...executingRoots].sort((left, right) => left - right) : null,
+            item_ids: ids,
+            total_count: ids.length,
+          });
+        }
         if (action === 'item_ids' || action === 'list') {
           const descending = url.searchParams.get('order_dir')?.toUpperCase() !== 'ASC';
-          const itemIds = scopedItems.map((item) => item.item_id).sort((left, right) => left - right);
+          const itemIds = [...scopedItems]
+            .sort(
+              (left, right) =>
+                (descending
+                  ? right.created_at.localeCompare(left.created_at)
+                  : left.created_at.localeCompare(right.created_at)) || left.item_id - right.item_id
+            )
+            .map((item) => item.item_id);
           // Like the backend: a limit returns the head of the order, and total_count is then the number returned.
           const limit = action === 'item_ids' ? url.searchParams.get('limit') : null;
 
           if (limit !== null && !(/^\d+$/.test(limit) && Number(limit) >= 1 && Number(limit) <= 1000)) {
             return json(422, { detail: 'limit must be an integer from 1 to 1000' });
           }
-          if (descending) {
-            itemIds.reverse();
-          }
-
           const returned = limit === null ? itemIds : itemIds.slice(0, Number(limit));
 
           return json(200, { item_ids: returned, total_count: returned.length });
@@ -2219,7 +2311,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
           let canceled = 0;
           for (const item of scopedItems) {
-            if (item.status === 'pending' || item.status === 'in_progress') {
+            if (ACTIVE_QUEUE_STATUSES.has(item.status)) {
               item.status = 'canceled';
               canceled += 1;
             }
@@ -2903,7 +2995,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         const now = timestamp(state);
         const image = {
           board_id: boardId && state.boards.has(boardId) ? boardId : null,
-          created_at: now,
+          created_at: url.searchParams.get('created_at') ?? now,
           deleted_at: null,
           has_workflow: false,
           height: 1,
@@ -2925,6 +3017,11 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         state.images.set(imageName, image);
         response.setHeader('location', image.image_url);
         return json(201, image);
+      }
+
+      // Bulk downloads are not modeled, so no account has archives to resume.
+      if (method === 'POST' && path === '/api/v1/images/download/claim') {
+        return json(200, { bulk_download_item_names: [] });
       }
 
       if (method === 'POST' && (path === '/api/v1/images/star' || path === '/api/v1/images/unstar')) {
@@ -2985,7 +3082,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           state.images.set(imageName, {
             ...clone(source),
             board_id: boardId,
-            created_at: now,
             image_name: imageName,
             image_url: `/api/v1/images/i/${imageName}/full`,
             is_intermediate: false,
@@ -3032,7 +3128,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           state.videos.set(videoName, {
             ...clone(source),
             board_id: boardId,
-            created_at: now,
             is_intermediate: false,
             starred: false,
             updated_at: now,
@@ -3067,10 +3162,13 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       }
 
       const imageAssetMatch = /^\/api\/v1\/images\/i\/([^/]+)\/(full|thumbnail)$/.exec(path);
-      if (method === 'GET' && imageAssetMatch) {
+      if ((method === 'GET' || method === 'HEAD') && imageAssetMatch) {
         const imageName = decodeURIComponent(imageAssetMatch[1]);
 
         const image = state.images.get(imageName);
+        if (image && faults.missingImageFiles.includes(imageName)) {
+          return json(410, { detail: 'Image file missing' });
+        }
         return image
           ? writePng(response, image, imageAssetMatch[2] === 'thumbnail')
           : json(404, { detail: 'Image not found' });
@@ -3087,7 +3185,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
       const imageMetadataMatch = /^\/api\/v1\/images\/i\/([^/]+)\/metadata$/.exec(path);
       if (method === 'GET' && imageMetadataMatch) {
-        return json(200, {});
+        return json(200, state.imageMetadata.get(decodeURIComponent(imageMetadataMatch[1])) ?? {});
       }
 
       const imageMatch = /^\/api\/v1\/images\/i\/([^/]+)$/.exec(path);
@@ -3129,7 +3227,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         const video = {
           board_id: boardId && state.boards.has(boardId) ? boardId : null,
-          created_at: timestamp(state),
+          created_at: url.searchParams.get('created_at') ?? timestamp(state),
           duration: 1,
           fps: 10,
           graph: null,
@@ -3585,7 +3683,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
       if (method === 'GET' && (path === '/api/v1/workflows' || path === '/api/v1/workflows/')) {
         const categories = url.searchParams.getAll('categories');
-        const query = url.searchParams.get('query')?.trim().toLocaleLowerCase() ?? '';
+        const query = foldCase(url.searchParams.get('query')?.trim() ?? '');
         const tags = url.searchParams.getAll('tags');
         const isPublic = url.searchParams.get('is_public');
         const page = Math.max(0, Number(url.searchParams.get('page') ?? 0) || 0);
@@ -3596,11 +3694,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         const orderBy = url.searchParams.get('order_by') ?? 'updated_at';
         const sign = url.searchParams.get('direction') === 'ASC' ? 1 : -1;
-        // As the server: NOCASE names, NULLs last in both directions, the id breaking ties.
-        const sortKey = (workflow) =>
-          orderBy === 'name'
-            ? workflow.name.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-            : (workflow[orderBy] ?? null);
+        // As the server: names folded, NULLs last in both directions, the id breaking ties.
+        const sortKey = (workflow) => (orderBy === 'name' ? foldCase(workflow.name) : (workflow[orderBy] ?? null));
         const compare = (left, right) => (left === right ? 0 : left < right ? -1 : 1);
         const compareKeys = (left, right) =>
           left === right ? 0 : left === null ? 1 : right === null ? -1 : sign * compare(left, right);
@@ -3608,7 +3703,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           .filter(
             (workflow) =>
               (categories.length === 0 || categories.includes(workflow.category)) &&
-              (!query || `${workflow.name} ${workflow.description}`.toLocaleLowerCase().includes(query)) &&
+              (!query ||
+                foldCase(`${workflow.name}\n${workflow.description}\n${workflow.tags ?? ''}`).includes(query)) &&
               (tags.length === 0 || tags.some((tag) => workflowTags(workflow).includes(tag))) &&
               (isPublic === null || String(workflow.is_public) === isPublic) &&
               matchesOpened(workflow)

@@ -64,6 +64,7 @@ const applied: PromptTemplateSnapshot = {
   negativePrompt: '',
   positivePrompt: '{prompt}, cinematic',
 };
+const PROMPT_EDITOR = { element: () => null };
 const render = async (activeTemplate: PromptTemplateSnapshot | null, { withOtherTooltip = false } = {}) => {
   host = document.createElement('div');
   document.body.append(host);
@@ -78,7 +79,13 @@ const render = async (activeTemplate: PromptTemplateSnapshot | null, { withOther
               <button type="button">other</button>
             </Tooltip>
           ) : null}
-          <PromptTemplatesButton activeTemplate={activeTemplate} showSyntaxHighlighting={false} onApply={vi.fn()} />
+          <PromptTemplatesButton
+            activeTemplate={activeTemplate}
+            promptEditor={PROMPT_EDITOR}
+            showSyntaxHighlighting={false}
+            onApply={vi.fn()}
+            onMerge={vi.fn()}
+          />
         </ChakraProvider>
       </I18nextProvider>
     );
@@ -200,13 +207,21 @@ describe('the prompt templates button', () => {
             <div data-testid="upscale">
               <PromptTemplatesButton
                 activeTemplate={null}
+                promptEditor={PROMPT_EDITOR}
                 showSyntaxHighlighting={false}
                 takesPendingDraft={false}
                 onApply={vi.fn()}
+                onMerge={vi.fn()}
               />
             </div>
             <div data-testid="generate">
-              <PromptTemplatesButton activeTemplate={null} showSyntaxHighlighting={false} onApply={vi.fn()} />
+              <PromptTemplatesButton
+                activeTemplate={null}
+                promptEditor={PROMPT_EDITOR}
+                showSyntaxHighlighting={false}
+                onApply={vi.fn()}
+                onMerge={vi.fn()}
+              />
             </div>
           </ChakraProvider>
         </I18nextProvider>

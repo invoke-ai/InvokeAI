@@ -1,4 +1,5 @@
-import type { WidgetViewProps } from '@workbench/widgetContracts';
+import type { WidgetRuntimeApi, WidgetViewProps } from '@workbench/widgetContracts';
+import type { TFunction } from 'i18next';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 
 import { Box } from '@chakra-ui/react';
@@ -28,11 +29,10 @@ import {
   useWidgetValuesSelector,
   useWorkbenchCommands,
   useWorkbenchQueries,
+  useWorkbenchSelector,
 } from '@workbench/WorkbenchContext';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-
-import type { VectorPathMenuTarget } from './VectorPathContextMenu';
 
 import { useModelGridSize } from './bboxGrid';
 import { CanvasBottomOverlay } from './CanvasBottomOverlay';
@@ -53,6 +53,7 @@ import { CANVAS_ONLY_HOTKEYS, executeCanvasHotkeyCommand } from './canvasHotkeyC
 import { findCanvasImageDropDestination, resolveCanvasImageDrop, type CanvasImageDropData } from './canvasImageDnd';
 import { CanvasImageDropOverlay } from './CanvasImageDropOverlay';
 import { CanvasSaveToGallerySubmenu } from './CanvasSaveToGallerySubmenu';
+import { CanvasScrollInputFeed } from './CanvasScrollInputFeed';
 import {
   CANVAS_SETTINGS,
   CANVAS_SHOW_PROGRESS_KEY,
@@ -64,6 +65,7 @@ import { CanvasSurface } from './CanvasSurface';
 import { CanvasSurfaceContextLayout } from './CanvasSurfaceContextLayout';
 import {
   CANVAS_COMPANION_HOTKEYS,
+  type HotkeyTableEntry,
   reportMergeDownRefusal,
   reportTransformRefusal,
   showCanvasRefusalNotice,
@@ -85,10 +87,7 @@ import { useStagingRecovery } from './useCanvasRecovery';
 import { useCreateFromBbox } from './useCreateFromBbox';
 import { useStagedResultGallerySave } from './useStagedResultGallerySave';
 import { reportLayerOperation, reportPreparedCommit, reportStructuralCommit } from './useStructuralCommit';
-
-const VectorPathContextMenu = lazy(() =>
-  import('./VectorPathContextMenu').then((module) => ({ default: module.VectorPathContextMenu }))
-);
+import { VectorPathContextMenu, type VectorPathMenuTarget } from './VectorPathContextMenu';
 
 const MissingFontsDialog = lazy(() =>
   import('./MissingFontsDialog').then((module) => ({ default: module.MissingFontsDialog }))
@@ -109,6 +108,50 @@ const CanvasShortcutHintRegistration = ({
   return null;
 };
 
+// Reset only the registration lease when its APIs or translator change, leaving Canvas state mounted.
+let hotkeyRegistrationKeys: WeakMap<object, number> | null = null;
+let nextHotkeyRegistrationKey = 0;
+const hotkeyRegistrationKey = (identity: object): number => {
+  hotkeyRegistrationKeys ??= new WeakMap();
+  let key = hotkeyRegistrationKeys.get(identity);
+  if (key === undefined) {
+    key = ++nextHotkeyRegistrationKey;
+    hotkeyRegistrationKeys.set(identity, key);
+  }
+  return key;
+};
+
+const CanvasHotkeyRegistration = ({
+  commands,
+  hotkeys,
+  execute,
+  t,
+}: Pick<WidgetRuntimeApi, 'commands' | 'hotkeys'> & { execute: (commandId: string) => void; t: TFunction }) => {
+  const executeCommand = useEffectEvent(execute);
+  // useMountEffect is the repository's mount/unmount effect boundary.
+  /* eslint-disable react-hooks/rules-of-hooks */
+  useMountEffect(() => {
+    const entries: readonly HotkeyTableEntry[] = [...CANVAS_COMPANION_HOTKEYS, ...CANVAS_ONLY_HOTKEYS];
+    const disposers = entries.flatMap(([id, titleKey, defaultKeys, options]) => {
+      const title = t(titleKey);
+      return [
+        commands.register({ handler: () => executeCommand(id), id, title }),
+        hotkeys.register({
+          allowInEditable: false,
+          commandId: id,
+          defaultKeys: [...defaultKeys],
+          id,
+          title,
+          ...options,
+        }),
+      ];
+    });
+    return () => disposers.forEach((dispose) => dispose());
+  });
+  /* eslint-enable react-hooks/rules-of-hooks */
+  return null;
+};
+
 /** Wire reducer chrome, commands, settings, and staging around the pixel/input engine. */
 export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   const { t } = useTranslation();
@@ -120,6 +163,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   const projectId = useActiveProjectId();
   const canvas = useActiveProjectSelector((project) => project.canvas);
   const queueItems = useActiveProjectSelector((project) => project.queue.items);
+  const isStagingAutoSwitchHeld = useWorkbenchSelector((snapshot) => snapshot.activeAutoSwitchHolds.canvas);
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
   const { document, stagingArea } = canvas;
   const fontReferences = useMemo(() => engine?.fonts.collectReferences(document) ?? [], [document, engine]);
@@ -344,26 +388,29 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   );
 
   /** The engine produces selected pixels; widget code owns system clipboard writes and optional cutting. */
-  const copySelection = useEffectEvent((cut: boolean) => {
-    const mountedEngine = engine;
-    if (!mountedEngine) {
-      return;
-    }
-    void (async () => {
-      try {
-        await copyCanvasSelection(mountedEngine.selection, cut, copyImage);
-      } catch (error) {
-        notifications.add({
-          kind: 'error',
-          message: error instanceof ClipboardUnavailableError ? t('common.copyUnavailable') : undefined,
-          title: t('widgets.canvas.clipboard.copyFailed'),
-        });
+  const copySelection = useCallback(
+    (cut: boolean) => {
+      const mountedEngine = engine;
+      if (!mountedEngine) {
+        return;
       }
-    })();
-  });
+      void (async () => {
+        try {
+          await copyCanvasSelection(mountedEngine.selection, cut, copyImage);
+        } catch (error) {
+          notifications.add({
+            kind: 'error',
+            message: error instanceof ClipboardUnavailableError ? t('common.copyUnavailable') : undefined,
+            title: t('widgets.canvas.clipboard.copyFailed'),
+          });
+        }
+      })();
+    },
+    [engine, notifications, t]
+  );
 
-  /** Pastes an image off the system clipboard as a new layer over the bbox. */
-  const pasteFromClipboard = useEffectEvent(() => {
+  /** Pastes an image off the system clipboard as a new layer. */
+  const pasteFromClipboard = useCallback(() => {
     const mountedEngine = engine;
     if (!mountedEngine) {
       return;
@@ -389,12 +436,13 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         notifications.add({ kind: 'error', title: t('widgets.canvas.clipboard.pasteFailed') });
         return;
       }
-      const result = mountedEngine.selection.pasteImage(pixels);
-      if (result.status !== 'created') {
+      const result = await mountedEngine.selection.pasteImage(pixels);
+      // The engine reports a paste under a staged result itself.
+      if (result.status !== 'created' && result.status !== 'staged-result') {
         reportLayerOperation(result.status, notify.error, t);
       }
     })();
-  });
+  }, [engine, notifications, notify.error, t]);
 
   useDndMonitor({ onDragEnd: handleCanvasImageDrop });
 
@@ -515,53 +563,52 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     return () => engine?.previews.setStagedPreview(null);
   }, [engine]);
 
-  const executeCanvasHotkey = useEffectEvent((commandId: string) => {
-    const selectedLayerIds = readLayerPanelState(projectId, document.selectedLayerId).selectedIds;
-    executeCanvasHotkeyCommand(commandId, {
+  const executeCanvasHotkey = useCallback(
+    (commandId: string) => {
+      const selectedLayerIds = readLayerPanelState(projectId, document.selectedLayerId).selectedIds;
+      executeCanvasHotkeyCommand(commandId, {
+        copySelection,
+        cropAllLayers: () => {
+          if (engine) {
+            void cropAllLayersToFrame(engine.layers, notify, t);
+          }
+        },
+        dispatch: canvasDispatch,
+        document,
+        engine,
+        hasMultipleStagingSlots,
+        layerCommands: { engine, reportError: notify.error, t },
+        pasteFromClipboard,
+        reportLayerOperation: (refusal) => reportLayerOperation(refusal, notify.error, t),
+        reportMergeDownRefusal: (refusal) => reportMergeDownRefusal(document, refusal, showCanvasRefusalNotice, t),
+        reportTransformRefusal: (refusal, layerId) =>
+          reportTransformRefusal(
+            refusal,
+            { id: layerId, name: getDocumentNode(document, layerId)?.name ?? '' },
+            { error: notify.error, notice: showCanvasRefusalNotice },
+            t
+          ),
+        reportPreparedCommit: (outcome) => reportPreparedCommit(outcome, notify.error, t),
+        reportStructuralCommit: (result) => reportStructuralCommit(result, notify.error, t),
+        resetActiveColors: colorCommands.resetPair,
+        selectedLayerIds,
+        swapActiveColors: colorCommands.swapPair,
+        t,
+      });
+    },
+    [
+      canvasDispatch,
+      colorCommands,
       copySelection,
-      cropAllLayers: () => {
-        if (engine) {
-          void cropAllLayersToFrame(engine.layers, notify, t);
-        }
-      },
-      dispatch: canvasDispatch,
       document,
       engine,
       hasMultipleStagingSlots,
-      layerCommands: { engine, reportError: notify.error, t },
+      notify,
       pasteFromClipboard,
-      reportLayerOperation: (refusal) => reportLayerOperation(refusal, notify.error, t),
-      reportMergeDownRefusal: (refusal) => reportMergeDownRefusal(document, refusal, showCanvasRefusalNotice, t),
-      reportTransformRefusal: (refusal, layerId) =>
-        reportTransformRefusal(
-          refusal,
-          { id: layerId, name: getDocumentNode(document, layerId)?.name ?? '' },
-          { error: notify.error, notice: showCanvasRefusalNotice },
-          t
-        ),
-      reportPreparedCommit: (outcome) => reportPreparedCommit(outcome, notify.error, t),
-      reportStructuralCommit: (result) => reportStructuralCommit(result, notify.error, t),
-      resetActiveColors: colorCommands.resetPair,
-      selectedLayerIds,
-      swapActiveColors: colorCommands.swapPair,
+      projectId,
       t,
-    });
-  });
-
-  useEffect(() => {
-    // Exclude editable targets so tool letters and size brackets do not intercept typing.
-    const disposers = [...CANVAS_COMPANION_HOTKEYS, ...CANVAS_ONLY_HOTKEYS].flatMap(([id, titleKey, defaultKeys]) => {
-      const title = t(titleKey);
-      return [
-        runtime.commands.register({ handler: () => executeCanvasHotkey(id), id, title }),
-        runtime.hotkeys.register({ allowInEditable: false, commandId: id, defaultKeys: [...defaultKeys], id, title }),
-      ];
-    });
-
-    return () => {
-      disposers.forEach((dispose) => dispose());
-    };
-  }, [runtime.commands, runtime.hotkeys, t]);
+    ]
+  );
 
   const layerContextMenuTarget = useMemo(
     () =>
@@ -609,6 +656,13 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       w="full"
       {...fileDragHandlers}
     >
+      <CanvasHotkeyRegistration
+        key={[runtime.commands, runtime.hotkeys, t].map(hotkeyRegistrationKey).join(':')}
+        commands={runtime.commands}
+        hotkeys={runtime.hotkeys}
+        execute={executeCanvasHotkey}
+        t={t}
+      />
       {engine ? (
         <CanvasShortcutHintRegistration
           key={`${projectId}:${instance.id}`}
@@ -619,6 +673,9 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       ) : null}
       <CanvasColorFeed engine={engine} />
       {engine ? <CanvasFrameLockFeed key={`${projectId}:frame-lock`} engine={engine} projectId={projectId} /> : null}
+      {engine ? (
+        <CanvasScrollInputFeed key={`${projectId}:scroll-input`} engine={engine} projectId={projectId} />
+      ) : null}
       {engine ? <CanvasEditRefusalNotices key={`${projectId}:edit-refusals`} engine={engine} /> : null}
       {engine ? (
         <CanvasStagedRegionsFeed key={`${projectId}:staged-regions`} engine={engine} projectId={projectId} />
@@ -643,9 +700,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
           <>
             <ToolStrip engine={engine} />
             {vectorMenuTarget ? (
-              <Suspense fallback={null}>
-                <VectorPathContextMenu engine={engine} target={vectorMenuTarget} onClose={closeVectorMenu} />
-              </Suspense>
+              <VectorPathContextMenu engine={engine} target={vectorMenuTarget} onClose={closeVectorMenu} />
             ) : null}
             <CanvasFrameSizeReadout engine={engine} />
             <ControlLayerCanvasOverlay engine={engine} isFileDragActive={fileDrag !== null} />
@@ -672,6 +727,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
                 antialiasProgressImages={antialiasProgressImages}
                 areThumbnailsVisible={stagingArea.areThumbnailsVisible}
                 autoSwitchMode={stagingArea.autoSwitchMode}
+                autoSwitchPaused={isStagingAutoSwitchHeld}
                 canAccept={canAcceptStagedImage}
                 hasMultipleSlots={hasMultipleStagingSlots}
                 isGenerating={isCanvasGenerationInFlight}

@@ -9,6 +9,8 @@ the loader cannot widen it. A view whose role reads images also runs the file's 
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -20,10 +22,12 @@ from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLVisionModel
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.backend.model_manager.configs.roles import view_as
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Qwen3VLEncoder_Config
+from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import krea2
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Qwen3VLEncoderCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.text_llm import TextLLMQwen3VLLoader
 from invokeai.backend.model_manager.taxonomy import ModelType, Qwen3VLVariantType, SubModelType
+from invokeai.backend.quantization.fp8_scaled import FP8_WEIGHT_DTYPES
 from invokeai.backend.qwen3_vl.qwen3_vl_assets import load_bundled_qwen3_vl_tokenizer
 from invokeai.backend.text_llm_pipeline import TextLLMPipeline
 from invokeai.backend.util.devices import TorchDevice
@@ -265,7 +269,9 @@ def test_an_mxfp8_head_named_only_in_the_header_is_decoded(monkeypatch: pytest.M
 def test_an_lm_head_the_loader_cannot_widen_is_refused_before_room_is_reserved(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, head: dict[str, torch.Tensor], metadata, message: str
 ) -> None:
-    view = _view(tmp_path, {**_comfy_file(_reference(tied=False)), **head}, Qwen3VLVariantType.Qwen3VL_8B)
+    view = _view(
+        tmp_path, {**_comfy_file(_reference(tied=False)), **head}, Qwen3VLVariantType.Qwen3VL_8B, metadata=metadata
+    )
     run = _run(monkeypatch, tied=False)
 
     with pytest.raises(ValueError, match=message):
@@ -281,12 +287,30 @@ def _fp8_gate_proj(reference: Qwen3VLForConditionalGeneration) -> dict[str, torc
     }
 
 
-@pytest.mark.parametrize("cpu_only", [None, True], ids=["on the device", "cpu only"])
-def test_a_cpu_only_view_computes_in_float32_with_its_fp8_weights_folded(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cpu_only: bool | None
+def _fp8_policy(monkeypatch: pytest.MonkeyPatch, device: torch.device, *, supported: bool) -> None:
+    """The process' device, and whether it keeps fp8 weights for its matmul and for storage."""
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", staticmethod(lambda: device))
+    monkeypatch.setattr(TorchDevice, "choose_torch_dtype", staticmethod(lambda: torch.bfloat16))
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda d: supported and d.type != "cpu")
+    monkeypatch.setattr(
+        load_default, "_device_supports_fp8_storage", lambda d, _logger=None: supported and d.type != "cpu"
+    )
+
+
+@pytest.mark.parametrize(
+    ("cpu_only", "supported", "expected"),
+    [
+        pytest.param(None, True, {torch.float8_e4m3fn, torch.bfloat16}, id="device keeping fp8"),
+        pytest.param(None, False, {torch.bfloat16}, id="device folding fp8"),
+        pytest.param(True, True, {torch.float32}, id="cpu only"),
+    ],
+)
+def test_the_view_decodes_by_the_load_decision_of_the_device_it_runs_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cpu_only: bool | None, supported: bool, expected: set
 ) -> None:
-    """bfloat16 configured on a device that keeps fp8 weights for its matmul: the view on that device keeps them, a
-    CPU-only one widens everything to float32, as CPU-only Text LLMs do. Loaded, not run (no CPU bf16 forward)."""
+    """bfloat16 configured: a device that keeps fp8 weights keeps them in the view as in the encoder, one that does not
+    folds them to bfloat16, and a CPU-only record widens everything to float32, as CPU-only Text LLMs do. Loaded, not
+    run (no CPU bf16 forward)."""
     reference = _reference(tied=True)
     view = _view(
         tmp_path,
@@ -295,19 +319,105 @@ def test_a_cpu_only_view_computes_in_float32_with_its_fp8_weights_folded(
         cpu_only=cpu_only,
     )
     run = _run(monkeypatch, tied=True, compute_dtype=torch.bfloat16)
-    accelerator = torch.device("cuda")
-    monkeypatch.setattr(TorchDevice, "choose_torch_device", staticmethod(lambda: accelerator))
-    run.loader._torch_device = accelerator
-    monkeypatch.setattr(krea2, "should_keep_fp8_weights", lambda device: device.type != "cpu")
-    monkeypatch.setattr(krea2, "_device_supports_fp8_storage", lambda device, _logger=None: device.type != "cpu")
+    _fp8_policy(monkeypatch, torch.device("cuda"), supported=supported)
 
     model = run.load(view, None)
 
-    dtypes = {parameter.dtype for parameter in model.parameters()}
-    if cpu_only:
-        assert dtypes == {torch.float32}
-    else:
-        assert torch.float8_e4m3fn in dtypes and torch.float32 not in dtypes
+    assert {parameter.dtype for parameter in model.parameters()} == expected
+
+
+def test_devices_with_different_fp8_policies_never_share_the_views_weights(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Device caches adopt a canonical CPU copy by key. The view built where fp8 stays packed differs from the one built
+    where it is folded, so their keys must differ -- and a device with the same policy keeps the same key."""
+    view = _view(tmp_path, _comfy_file(_reference(tied=True)), Qwen3VLVariantType.Qwen3VL_4B)
+
+    def key(device: torch.device, *, supported: bool, cpu_only: bool | None = None) -> str:
+        run = _run(monkeypatch, tied=True, compute_dtype=torch.bfloat16)
+        _fp8_policy(monkeypatch, device, supported=supported)
+        return run.loader._get_cache_key(view.model_copy(update={"cpu_only": cpu_only}), None)
+
+    keeps_fp8 = key(torch.device("cuda", 0), supported=True)
+    folds_fp8 = key(torch.device("cuda", 1), supported=False)
+    assert keeps_fp8 != folds_fp8
+    assert key(torch.device("cuda", 2), supported=True) == keeps_fp8
+    assert key(torch.device("cuda", 0), supported=True, cpu_only=True) not in {keeps_fp8, folds_fp8}
+
+
+@pytest.mark.parametrize("tied", [True, False], ids=["4b", "8b"])
+def test_an_unscaled_fp8_layer_never_turns_the_embedding_or_the_head_into_unscaled_fp8(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tied: bool
+) -> None:
+    """A build with an unscaled fp8 Linear takes the FP8 Storage pass; on a 4B it must leave the table the head ties to
+    alone, as the attach branch does, and the encoder with it."""
+    reference = _reference(tied=tied)
+    gate_proj = quantize_scaled_fp8(reference.model.language_model.layers[0].mlp.gate_proj.weight.detach()).codes
+    head = {} if tied else {"lm_head.weight": reference.lm_head.weight.detach().to(torch.bfloat16)}
+    variant = Qwen3VLVariantType.Qwen3VL_4B if tied else Qwen3VLVariantType.Qwen3VL_8B
+    view = _view(
+        tmp_path, {**_comfy_file(reference), "model.layers.0.mlp.gate_proj.weight": gate_proj, **head}, variant
+    )
+    run = _run(monkeypatch, tied=tied, compute_dtype=torch.bfloat16)
+    _fp8_policy(monkeypatch, torch.device("cuda"), supported=True)
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: False)
+
+    model = run.load(view, None)
+
+    assert model.model.language_model.layers[0].mlp.gate_proj.weight.dtype in FP8_WEIGHT_DTYPES
+    assert model.get_input_embeddings().weight.dtype == torch.bfloat16
+    assert model.lm_head.weight.dtype == torch.bfloat16
+    assert (model.lm_head.weight is model.get_input_embeddings().weight) is tied
+    encoder = _prepare(
+        monkeypatch, _seam(Qwen3VLEncoderCheckpointLoader, "_load_text_encoder", torch.bfloat16), tied=tied
+    )
+    encoder.loader._torch_device = torch.device("cuda")
+    assert encoder.load(view_as(view, ModelType.Qwen3VLEncoder)).get_input_embeddings().weight.dtype == torch.bfloat16
+
+
+def test_whether_the_head_ties_is_read_from_the_encoders_variant_not_the_views_role(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The role is fixed at install; the record's variant can be corrected later. An 8B file without a head that was
+    installed as a 4B got the role because the 4B ties, and once fixed to 8B must be refused, not served with its
+    embedding as the head."""
+    path = tmp_path / "qwen3vl.safetensors"
+    save_file(_comfy_file(_reference(tied=False)), str(path))
+    record = qwen3_vl_encoder_file("vl", Qwen3VLVariantType.Qwen3VL_4B).model_copy(update={"path": str(path)})
+    view = view_as(record.model_copy(update={"variant": Qwen3VLVariantType.Qwen3VL_8B}), ModelType.TextLLM)
+    run = _run(monkeypatch, tied=False)
+
+    with pytest.raises(ValueError, match="lm_head.weight"):
+        run.load(view, None)
+    assert run.reserved == []
+
+
+def test_a_file_stored_relative_to_the_models_folder_loads_through_the_cache_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Installs inside the models folder record a relative path, which `_load_and_cache` makes absolute only after the
+    cache key was asked for. The decode must read the resolved path, not the copy the key was computed from."""
+    root = tmp_path / "models"
+    (root / "abc").mkdir(parents=True)
+    save_file(_comfy_file(_reference(tied=True)), str(root / "abc" / "q.safetensors"))
+    view = view_as(
+        qwen3_vl_encoder_file("vl", Qwen3VLVariantType.Qwen3VL_4B).model_copy(update={"path": "abc/q.safetensors"}),
+        ModelType.TextLLM,
+    )
+    run = _run(monkeypatch, tied=True)
+    loader = run.loader
+    loader._app_config = SimpleNamespace(models_path=root, log_memory_usage=False)
+    loaded: list[object] = []
+    loader._ram_cache = MagicMock(
+        shared_cpu_weights=None, make_room=lambda needed, **_kwargs: run.reserved.append(needed)
+    )
+    loader._ram_cache.get_with_first_use_claim.side_effect = [IndexError, IndexError, ("record", None)]
+    loader._ram_cache.put.side_effect = lambda key, model, **_: loaded.append(model)
+
+    record, _claim = loader._load_and_cache(view, None)
+
+    assert record == "record"
+    assert isinstance(loaded[0], Qwen3VLForConditionalGeneration)
 
 
 def test_the_text_side_is_its_own_tokenizer_stopping_at_the_end_of_the_turn_and_no_processor(

@@ -26,6 +26,8 @@ from invokeai.app.services.users.users_common import (
     LAST_ADMIN_DETAIL,
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
+    SingleUserWork,
+    SingleUserWorkTransfer,
     UserCreateRequest,
     UserDTO,
     UserUpdateRequest,
@@ -154,6 +156,10 @@ class SetupStatusResponse(BaseModel):
     multiuser_enabled: bool = Field(description="Whether multiuser mode is enabled")
     strict_password_checking: bool = Field(description="Whether strict password requirements are enforced")
     admin_email: str | None = Field(default=None, description="Email of the first active admin user, if any")
+    has_single_user_work: bool = Field(
+        default=False,
+        description="Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup",
+    )
 
 
 @auth_router.get("/status", response_model=SetupStatusResponse)
@@ -178,15 +184,17 @@ def get_setup_status() -> SetupStatusResponse:
     user_service = ApiDependencies.invoker.services.users
     setup_required = not user_service.has_admin()
 
-    # Only expose admin_email during initial setup to avoid leaking
-    # administrator identity on public deployments.
+    # Only expose admin_email and has_single_user_work during initial setup, to avoid leaking
+    # them on public deployments and querying for them on every app load.
     admin_email = user_service.get_admin_email() if setup_required else None
+    has_single_user_work = setup_required and user_service.has_single_user_work()
 
     return SetupStatusResponse(
         setup_required=setup_required,
         multiuser_enabled=True,
         strict_password_checking=config.strict_password_checking,
         admin_email=admin_email,
+        has_single_user_work=has_single_user_work,
     )
 
 
@@ -356,7 +364,7 @@ def setup_admin(
     """Set up initial administrator account.
 
     This endpoint can only be called once, when no admin user exists. It creates
-    the first admin user for the system.
+    the first admin user for the system, who receives the work made in single-user mode.
 
     Args:
         request: Admin account details (email, display_name, password)
@@ -399,6 +407,41 @@ def setup_admin(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
     return SetupResponse(success=True, user=user)
+
+
+def _require_multiuser() -> None:
+    if not ApiDependencies.invoker.services.configuration.multiuser:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Work from single-user mode can be transferred only in multiuser mode.",
+        )
+
+
+@auth_router.get("/single-user-work", response_model=SingleUserWork)
+def get_single_user_work(current_user: AdminUser) -> SingleUserWork:
+    """What a transfer would move to the calling administrator from the internal `system` account, by kind. Requires
+    admin privileges."""
+    _require_multiuser()
+    return ApiDependencies.invoker.services.users.single_user_work(current_user.user_id)
+
+
+@auth_router.post("/single-user-work/transfer", response_model=SingleUserWorkTransfer)
+def transfer_single_user_work(current_user: AdminUser) -> SingleUserWorkTransfer:
+    """Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,
+    and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
+
+    Nothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state
+    stays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>
+    --return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received
+    since. Requires admin privileges.
+    """
+    _require_multiuser()
+    try:
+        return ApiDependencies.invoker.services.users.transfer_single_user_work(current_user.user_id)[0]
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
 
 
 # ---------------------------------------------------------------------------

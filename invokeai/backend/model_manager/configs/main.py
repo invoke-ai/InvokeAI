@@ -19,7 +19,11 @@ from invokeai.backend.flux.controlnet.state_dict_utils import (
 from invokeai.backend.flux3.checkpoint_quantization import flux3_header_layers, reject_unloadable_quantization
 from invokeai.backend.flux3.conversion import FLUX3_NATIVE_FLOW_MAP_KEY, flux3_native_key_to_diffusers
 from invokeai.backend.ltx2 import checkpoint_layout as ltx2_layout
-from invokeai.backend.model_manager.checkpoint_prefix import COMFYUI_KEY_PREFIXES, CheckpointPrefix
+from invokeai.backend.model_manager.checkpoint_prefix import (
+    COMFYUI_KEY_PREFIXES,
+    FLUX_BUNDLED_COMPONENT_PREFIXES,
+    CheckpointPrefix,
+)
 from invokeai.backend.model_manager.configs.base import (
     Checkpoint_Config_Base,
     Config_Base,
@@ -93,6 +97,7 @@ from invokeai.backend.quantization.int8_convrot import (
     int8_weights_without_a_decodable_marker,
     read_comfy_quant_markers,
 )
+from invokeai.backend.quantization.nvfp4 import WEIGHT_SCALE_2_SUFFIX
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.sd3.checkpoint_layout import is_sd3_mmdit, sd3_transformer_config
@@ -639,6 +644,21 @@ def _get_flux_variant(state_dict: dict[str | int, Any]) -> FluxVariantType | Non
         return FluxVariantType.Schnell
 
 
+def _raise_for_flux_nvfp4_transformer(state_dict: dict[str | int, Any]) -> None:
+    prefix = CheckpointPrefix.detect(state_dict).prefix
+    if any(
+        isinstance(key, str)
+        and key.endswith(WEIGHT_SCALE_2_SUFFIX)
+        and key.startswith(prefix)
+        and not key.startswith(FLUX_BUNDLED_COMPONENT_PREFIXES)
+        for key in state_dict
+    ):
+        raise InvalidMatchError(
+            "FLUX transformer checkpoints with NVFP4 are not supported. "
+            "Choose a supported FLUX.1 or FLUX.2 checkpoint from the Model Manager."
+        )
+
+
 class Main_Checkpoint_FLUX_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
     """Model config for main checkpoint models."""
 
@@ -660,6 +680,8 @@ class Main_Checkpoint_FLUX_Config(Checkpoint_Config_Base, Main_Config_Base, Conf
         cls._validate_does_not_look_like_bnb_quantized(mod)
 
         cls._validate_does_not_look_like_gguf_quantized(mod)
+
+        _raise_for_flux_nvfp4_transformer(mod.load_state_dict())
 
         variant = override_fields.pop("variant", None) or cls._get_variant_or_raise(mod)
 
@@ -738,6 +760,8 @@ class Main_Checkpoint_Flux2_Config(Checkpoint_Config_Base, Main_Config_Base, Con
         cls._validate_does_not_look_like_bnb_quantized(mod)
 
         cls._validate_does_not_look_like_gguf_quantized(mod)
+
+        _raise_for_flux_nvfp4_transformer(mod.load_state_dict())
 
         variant = override_fields.pop("variant", None) or cls._get_variant_or_raise(mod)
 
@@ -2078,12 +2102,26 @@ class Main_Checkpoint_MiniMaxH3_Config(Checkpoint_Config_Base, Main_Config_Base,
         if _has_ggml_tensors(state_dict):
             raise NotAMatchError("GGUF-quantized MiniMax H3 checkpoints are not supported yet")
 
-        variant = override_fields.pop("variant", None) or (
-            MiniMaxH3VariantType.REF2VA if "ref2va" in mod.path.name.lower() else MiniMaxH3VariantType.FL2VA
-        )
+        variant = MiniMaxH3VariantType(override_fields.pop("variant", None) or cls._get_variant(mod))
         pruned = "adaln_t_table" in state_dict
 
         return cls(**override_fields, variant=variant, pruned=pruned)
+
+    @classmethod
+    def _get_variant(cls, mod: ModelOnDisk) -> MiniMaxH3VariantType:
+        """Determine the task variant from the file name, the only signal these files carry.
+
+        A community hybrid merge (``minimax_h3_hybrid_fl2va_ref2va_b25-49``) keeps FL2VA's body
+        but takes the AdaLN projections of blocks X..49 - the ones that route reference modality -
+        from Ref2VA, so it needs Ref2VA's reference rows and identifies as REF2VA. Under FL2VA the
+        reference workflow it exists for stays locked away.
+        """
+        name = mod.path.name.lower()
+        return (
+            MiniMaxH3VariantType.REF2VA
+            if any(marker in name for marker in ("ref2va", "hybrid"))
+            else MiniMaxH3VariantType.FL2VA
+        )
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2909,8 +2947,8 @@ _BENIGN_EXTRA_MODULES = frozenset(
 # test precisely so merged-LoRA mains aren't turned away — so the loader has to admit
 # them too, or the two halves disagree about the same file.
 #
-# Kept in step with the suffix set ``LoRA_LyCORIS_Wan_Config`` matches on
-# (``configs/lora.py``): kohya, PEFT, DoRA and LoKr. Matched against the *last* path
+# Kept in step with the suffix set Wan's LoRA recognition requires
+# (``lora_conversions.lora_families``): kohya, PEFT, DoRA and LoKr. Matched against the *last* path
 # segment rather than as a substring anywhere in the key, so a future conditioning branch
 # that merely contains "lora_a" in a module name still trips the backstop instead of
 # being silently discarded by it.
@@ -3076,7 +3114,7 @@ def _has_wan_transformer_block_weights(state_dict: dict[str | int, Any]) -> bool
 
     Deliberately a *positive* structural test rather than a "reject anything with
     lora_A keys" exclusion: main models with merged-in LoRA weights sometimes retain
-    those keys (see ``LoRA_LyCORIS_*_Config._validate_looks_like_lora``), and
+    those keys (see ``SD_LORA_KEY_PREFIXES`` in ``lora_conversions.sd_lora_constants``), and
     rejecting them would be the same over-restrictiveness this probe exists to fix.
     """
     attention_weights = (

@@ -716,6 +716,15 @@ def test_caches_larger_than_half_the_card_are_not_kept(monkeypatch: pytest.Monke
     assert not prefix_cache_fits(2 * 4 * 4200 * RELEASED_KV_BYTES, cuda)
 
 
+def test_integrated_cuda_prefix_cache_uses_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(f"{DENOISE}.device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(f"{DENOISE}.TorchDevice.integrated_cuda_memory_free", lambda _device: 20 * 2**30)
+    cuda = torch.device("cuda")
+    assert prefix_cache_fits(10 * 2**30, cuda)
+    assert not prefix_cache_fits(11 * 2**30, cuda)
+
+
 @pytest.mark.parametrize(("integrated", "fits"), [(False, False), (True, True)], ids=["discrete", "integrated"])
 def test_a_discrete_xpu_card_is_limited_like_any_dedicated_card(
     monkeypatch: pytest.MonkeyPatch, integrated: bool, fits: bool
@@ -1613,6 +1622,28 @@ def test_a_sidecar_reserves_what_its_forward_allocates(kinds: list[str], monkeyp
     weight_copy = _W * _W * torch.float32.itemsize
     beyond_cpu = max(_CUDA_ONLY_COPIES.get(kind, 0) for kind in kinds) * weight_copy
     assert abs(reserved - beyond_cpu - mode.peak) < weight_copy / 2, (reserved / weight_copy, mode.peak / weight_copy)
+
+
+@pytest.mark.parametrize("kind", ["peft-dora", "lycoris-dora"])
+@torch.no_grad()
+def test_bfloat16_sidecar_reserves_promoted_dora_workspace(kind: str) -> None:
+    # The base cast lives alongside the FP32 DoRA calculation. Measure that calculation with
+    # actual BF16 factors and base, and include the already-materialized BF16 base in the bound.
+    transformer = torch.nn.Module()
+    block = torch.nn.Module()
+    block.attn = torch.nn.Module()
+    block.attn.to_q = torch.nn.Linear(_W, _W, bias=False, dtype=torch.bfloat16)
+    transformer.transformer_blocks = torch.nn.ModuleList([block])
+    patch = _sidecar_kind(kind)
+    patch.to(dtype=torch.bfloat16)
+    layer = next(iter(patch.layers.values()))
+    base = block.attn.to_q.weight
+    mode = _PeakAllocation()
+    with mode:
+        layer.get_parameters({"weight": base}, 1.0)
+
+    reserved = _reserve(patch, transformer, seq_len=2, dtype=torch.bfloat16)
+    assert reserved >= patch.calc_size() + base.nbytes + mode.peak
 
 
 def test_a_dora_lora_runs_on_an_int8_transformer(monkeypatch: pytest.MonkeyPatch) -> None:

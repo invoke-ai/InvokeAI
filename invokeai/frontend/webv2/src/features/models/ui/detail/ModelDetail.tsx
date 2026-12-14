@@ -8,6 +8,7 @@ import {
   supportsExternalModelSettings,
   type ExternalModelSettingsModel,
 } from '@features/models/core/externalModelFields';
+import { isSafeUrl } from '@features/models/core/modelSettingsIO';
 import { isLinkableModel } from '@features/models/core/relationships';
 import { isAbsoluteModelPath, resolveModelAbsolutePath } from '@features/models/core/schemas';
 import {
@@ -33,7 +34,7 @@ import { areArraysEqual } from '@platform/state/selectors';
 import { Button, IconButton, MenuContent } from '@platform/ui';
 import { HuggingFaceIcon } from '@platform/ui/VendoredIcon';
 import { ExternalLinkIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react';
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { CpuOnlySetting, supportsCpuOnlySetting } from './CpuOnlySetting';
@@ -43,7 +44,7 @@ import { ExternalModelSection } from './ExternalModelSection';
 import { MissingFileBadge, ModelBaseBadge, ModelFormatBadge } from './ModelBadges';
 import { ModelEditForm } from './ModelEditForm';
 import { ModelImageUpload } from './ModelImageUpload';
-import { ModelSettingsMenuItems } from './ModelSettingsMenuItems';
+import { ModelSettingsImportInput, ModelSettingsMenuItems } from './ModelSettingsMenuItems';
 import { RelatedModelsSection } from './RelatedModelsSection';
 import { MemoizedTriggerPhrasesEditor } from './TriggerPhrasesEditor';
 import { UnrecordedFactNotice } from './UnrecordedFactNotice';
@@ -81,6 +82,7 @@ type ModelIdentityModel = Pick<
   | 'source'
   | 'source_type'
   | 'source_url'
+  | 'source_urls'
   | 'type'
   | 'variant'
 >;
@@ -133,6 +135,7 @@ const selectModelIdentity = (snapshot: ModelsSnapshot, modelKey: string): ModelI
         source: model.source,
         source_type: model.source_type,
         source_url: model.source_url,
+        source_urls: model.source_urls,
         type: model.type,
         variant: model.variant,
       }
@@ -144,13 +147,15 @@ const selectDefaultSettingsModel = (snapshot: ModelsSnapshot, modelKey: string):
 
   // `base` and `format` are projected too: together with the type they are the loader key the backend answers the FP8
   // Storage question on, and all three parts change the answer. `variant` joins them for Generate's scheduler rules,
-  // which differ by variant within a base.
+  // which differ by variant within a base; `name` and `submodels` join them for its component rules.
   return model
     ? {
         base: model.base,
         default_settings: model.default_settings,
         format: model.format,
         key: model.key,
+        name: model.name,
+        submodels: model.submodels,
         type: model.type,
         variant: model.variant,
       }
@@ -377,6 +382,8 @@ const ModelDetailActions = ({
 }) => {
   const { t } = useTranslation();
   const [isActionBusy, setIsActionBusy] = useState(false);
+  const [isImportBusy, setIsImportBusy] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <HStack flexShrink={0} gap="1" justify="flex-end" ms="auto" wrap="wrap">
@@ -395,7 +402,7 @@ const ModelDetailActions = ({
           <IconButton
             aria-label={t('models.actions')}
             data-model-actions-trigger=""
-            loading={isActionBusy}
+            loading={isActionBusy || isImportBusy}
             variant="ghost"
           >
             <Icon as={MoreHorizontalIcon} boxSize="4" />
@@ -405,7 +412,9 @@ const ModelDetailActions = ({
           <Menu.Positioner>
             <MenuContent minW="12rem">
               <ModelActionMenuItems
-                extraItems={<ModelSettingsMenuItems modelKey={model.key} />}
+                extraItems={
+                  <ModelSettingsMenuItems modelKey={model.key} onImport={() => importInputRef.current?.click()} />
+                }
                 model={model}
                 onBusyChange={setIsActionBusy}
                 onRequestConfirm={onRequestConfirm}
@@ -414,6 +423,7 @@ const ModelDetailActions = ({
           </Menu.Positioner>
         </Portal>
       </Menu.Root>
+      <ModelSettingsImportInput modelKey={model.key} ref={importInputRef} onBusyChange={setIsImportBusy} />
     </HStack>
   );
 };
@@ -536,6 +546,26 @@ const RelatedModelsSectionContainer = memo(function RelatedModelsSectionContaine
   return <RelatedModelsSection model={model} onError={handleSectionError} />;
 });
 
+const AttributeValue = ({ href, value }: { href: string | undefined; value: string }) =>
+  href ? (
+    <chakra.a
+      alignItems="center"
+      display="inline-flex"
+      gap="1"
+      href={href}
+      minW="0"
+      rel="noreferrer"
+      target="_blank"
+      wordBreak="break-all"
+      _hover={{ textDecoration: 'underline' }}
+    >
+      {value}
+      <Icon as={ExternalLinkIcon} boxSize="3" color="fg.subtle" flexShrink={0} />
+    </chakra.a>
+  ) : (
+    value
+  );
+
 const ModelAttributes = ({ isMissing, model }: { isMissing: boolean; model: ModelIdentityModel }) => {
   const { i18n, t } = useTranslation();
   const modelsDir = useModelsSelector((snapshot) => snapshot.modelsDir);
@@ -547,7 +577,15 @@ const ModelAttributes = ({ isMissing, model }: { isMissing: boolean; model: Mode
   // Allow repointing absolute-path installs, including missing files.
   const canUpdatePath = isAbsoluteModelPath(model.path) || isMissing;
 
-  const attributes: { action?: ReactNode; href?: string; label: string; value: string }[] = [
+  const sourceHref = getModelSourceHref(model.source, model.source_type);
+  const modelPages = [...new Set(model.source_urls ?? [])].filter(
+    (url) => url !== model.source_url && url !== sourceHref
+  );
+
+  const attributes: ({ action?: ReactNode; label: string } & (
+    | { href?: string; value: string }
+    | { links: readonly string[] }
+  ))[] = [
     { label: t('models.fileSize'), value: formatBytes(model.file_size) },
     { label: t('models.variant'), value: model.variant ?? '—' },
     { label: t('models.predictionType'), value: model.prediction_type ?? '—' },
@@ -585,20 +623,20 @@ const ModelAttributes = ({ isMissing, model }: { isMissing: boolean; model: Mode
       value: fullPath,
     },
     {
-      href: getModelSourceHref(model.source, model.source_type) ?? undefined,
+      href: sourceHref ?? undefined,
       label: t('models.source'),
       value: model.source,
     },
-    // Render legacy non-HTTP(S) source links as text rather than unsafe anchors.
     ...(model.source_url
       ? [
           {
-            href: model.source_url.startsWith('http') ? model.source_url : undefined,
+            href: isSafeUrl(model.source_url) ? model.source_url : undefined,
             label: t('models.sourceUrl'),
             value: model.source_url,
           },
         ]
       : []),
+    ...(modelPages.length ? [{ label: t('models.modelPage', { count: modelPages.length }), links: modelPages }] : []),
     // Format-specific attrs; truthiness also skips repo_variant's '' default.
     ...(model.format === 'diffusers' && model.repo_variant
       ? [{ label: t('models.repoVariant'), value: model.repo_variant }]
@@ -622,23 +660,14 @@ const ModelAttributes = ({ isMissing, model }: { isMissing: boolean; model: Mode
               {attribute.label}
             </DataList.ItemLabel>
             <DataList.ItemValue alignItems="center" display="flex" fontSize="xs" gap="1" overflowWrap="anywhere">
-              {attribute.href ? (
-                <chakra.a
-                  alignItems="center"
-                  display="inline-flex"
-                  gap="1"
-                  href={attribute.href}
-                  minW="0"
-                  rel="noreferrer"
-                  target="_blank"
-                  wordBreak="break-all"
-                  _hover={{ textDecoration: 'underline' }}
-                >
-                  {attribute.value}
-                  <Icon as={ExternalLinkIcon} boxSize="3" color="fg.subtle" flexShrink={0} />
-                </chakra.a>
+              {'links' in attribute ? (
+                <Stack alignItems="flex-start" gap="1" minW="0">
+                  {attribute.links.map((url) => (
+                    <AttributeValue key={url} href={isSafeUrl(url) ? url : undefined} value={url} />
+                  ))}
+                </Stack>
               ) : (
-                attribute.value
+                <AttributeValue href={attribute.href} value={attribute.value} />
               )}
               {attribute.action ?? null}
             </DataList.ItemValue>

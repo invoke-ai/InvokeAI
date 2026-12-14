@@ -5,13 +5,15 @@ export {
   type GalleryItemActions,
   type GalleryItemActionsOptions,
   type GalleryItemContextMenuProps,
+  type GalleryItemContextMenuRequest,
   type GalleryItemContextMenuTarget,
   type GalleryHostProjectContext,
   type GalleryUiAdapter,
+  useGalleryItemContextMenu,
   useHostGalleryBoards,
   useOptionalGalleryHostProjectContext,
 } from './ui/GalleryUiContext';
-export { useGalleryImageRecovery } from './ui/useGalleryImageRecovery';
+export { GalleryThumbnailImage, useGalleryImageRecovery, useIsGalleryImageMissing } from './ui/useGalleryImageRecovery';
 export { GalleryMediaUsagePanel } from './ui/GalleryMediaUsagePanel';
 export type { GalleryProjectRef } from './core/types';
 // Only the eager UI port and leaf hooks live here. This entry is bundled with the eager gallery-state chunk; reaching a

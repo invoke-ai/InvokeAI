@@ -127,6 +127,7 @@ describe('Select', () => {
     expect(separators[0]!.nextElementSibling?.getAttribute('role')).toBe('option');
     expect(separators[0]!.nextElementSibling?.textContent).toContain('None');
 
+    await expect.element(listbox).toHaveFocus();
     await act(() => userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}'));
     expect(onValueChange).toHaveBeenLastCalledWith(expect.objectContaining({ value: ['none'] }));
   });

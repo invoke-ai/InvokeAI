@@ -5,6 +5,7 @@ import {
   flattenInvkBoardItems,
   INVK_MAX_BOARDS,
   parseInvkBoardSnapshot,
+  toInvkBoards,
   type InvkBoardItem,
 } from './board';
 import { InvkFormatError } from './format';
@@ -16,8 +17,12 @@ const item = (overrides: Partial<InvkBoardItem> = {}): InvkBoardItem => ({
   kind: 'image',
   name: 'a.png',
   starred: false,
+  createdAt: '2026-03-04T05:06:07.123Z',
   ...overrides,
 });
+
+/** What a version 1 or 2 file holds: the same item without a time. */
+const legacy = ({ createdAt: _createdAt, ...rest }: InvkBoardItem): InvkBoardItem => rest;
 
 const inbox = (items: InvkBoardItem[], name = 'Project') => ({ archived: false, isInbox: true, items, name });
 const member = (items: InvkBoardItem[], name = 'Member', archived = false) => ({
@@ -72,11 +77,46 @@ describe('parseInvkBoardSnapshot', () => {
   });
 
   /** Dev builds wrote version 1 with the inbox alone; it reads as a project with no other boards. */
-  it('reads a version 1 entry as a lone inbox', () => {
-    expect(parseInvkBoardSnapshot({ items: [item({ name: 'b.png' }), item()], version: 1 })).toEqual({
-      boards: [{ archived: false, isInbox: true, items: [item(), item({ name: 'b.png' })], name: '' }],
+  it('reads a version 1 entry as a lone inbox, its items without a time', () => {
+    expect(parseInvkBoardSnapshot({ items: [legacy(item({ name: 'b.png' })), legacy(item())], version: 1 })).toEqual({
+      boards: [{ archived: false, isInbox: true, items: [legacy(item()), legacy(item({ name: 'b.png' }))], name: '' }],
       version: 2,
     });
+  });
+
+  it('reads a version 2 entry whose items carry no time, as every file written before the time existed', () => {
+    expect(
+      parseInvkBoardSnapshot({
+        boards: [inbox([legacy(item())]), member([legacy(item({ name: 'm.png' }))])],
+        version: 2,
+      })
+    ).toEqual({ boards: [inbox([legacy(item())]), member([legacy(item({ name: 'm.png' }))])], version: 2 });
+  });
+
+  it('keeps the time of an item that has one', () => {
+    expect(parseInvkBoardSnapshot({ boards: [inbox([item()])], version: 2 }).boards[0]?.items[0]?.createdAt).toBe(
+      '2026-03-04T05:06:07.123Z'
+    );
+  });
+
+  it('refuses an item whose time is not a real UTC timestamp, and one without a time is fine', () => {
+    expect(() => parseInvkBoardSnapshot({ boards: [inbox([legacy(item())])], version: 2 })).not.toThrow();
+
+    for (const createdAt of [
+      '',
+      '0099-01-01T00:00:00Z',
+      '1969-12-31T23:59:59Z',
+      'yesterday',
+      '2026-03-04',
+      '2026-03-04T05:06:07',
+      '2026-03-04T05:06:07+02:00',
+      '2026-13-45T25:61:61Z',
+      // Dates `Date` would roll forward, which the server refuses.
+      '2026-02-30T00:00:00Z',
+      '2026-03-04T24:00:00Z',
+    ]) {
+      expectRefusal({ boards: [inbox([item({ createdAt })])], version: 2 });
+    }
   });
 
   it('treats an image and a video of the same name as different items', () => {
@@ -154,6 +194,16 @@ describe('parseInvkBoardSnapshot', () => {
     expectRefusal({ boards: [{ ...inbox([]), extra: true }], version: 2 });
   });
 
+  /** The compatibility invariant: an older build reads a newer optional item field by dropping it. */
+  it('drops an unknown key on an item, which is what lets an optional item field stay in version 2', () => {
+    const parsed = parseInvkBoardSnapshot({
+      boards: [inbox([{ ...legacy(item()), future: 'field' } as never])],
+      version: 2,
+    });
+
+    expect(parsed.boards[0]?.items).toEqual([legacy(item())]);
+  });
+
   it('tells a newer version apart from a damaged file', () => {
     expectRefusal({ boards: [inbox([])], version: 3 }, 'unsupported-version');
     expectRefusal({ version: 'two' });
@@ -169,7 +219,88 @@ describe('parseInvkBoardSnapshot', () => {
   });
 });
 
+describe('toInvkBoards', () => {
+  it('carries the server record of each item, its creation time included', () => {
+    expect(
+      toInvkBoards([
+        {
+          archived: true,
+          board_id: 'b1',
+          is_inbox: false,
+          items: [
+            {
+              category: 'mask',
+              created_at: '2026-03-04T05:06:07.123000Z',
+              kind: 'video',
+              name: 'v.mp4',
+              starred: true,
+            },
+          ],
+          name: 'Old',
+        },
+      ])
+    ).toEqual([
+      {
+        archived: true,
+        isInbox: false,
+        items: [
+          item({
+            category: 'mask',
+            createdAt: '2026-03-04T05:06:07.123000Z',
+            kind: 'video',
+            name: 'v.mp4',
+            starred: true,
+          }),
+        ],
+        name: 'Old',
+      },
+    ]);
+  });
+
+  it('leaves out the time of an item whose stored time the server could not read', () => {
+    const [board] = toInvkBoards([
+      {
+        archived: false,
+        board_id: 'b1',
+        is_inbox: true,
+        items: [{ category: 'general', created_at: null, kind: 'image', name: 'odd.png', starred: false }],
+        name: 'Project',
+      },
+    ]);
+
+    expect(board?.items[0]).toEqual({ category: 'general', kind: 'image', name: 'odd.png', starred: false });
+    expect(board?.items[0]).not.toHaveProperty('createdAt');
+  });
+});
+
 describe('buildInvkBoardSnapshot', () => {
+  it('writes an item whose time the reader would refuse without it, rather than failing the export', () => {
+    // A row from before 1970 (the CLI importer records a file's modification time), and forms the server never answers.
+    for (const createdAt of ['1969-12-31T23:59:59Z', '2026-03-04 05:06:07.123', '2026-02-30T00:00:00Z', 'soon']) {
+      const snapshot = buildInvkBoardSnapshot([inbox([item({ createdAt }), item({ name: 'ok.png' })])]);
+
+      expect(snapshot.boards[0]?.items).toEqual([legacy(item()), item({ name: 'ok.png' })]);
+      expect(parseInvkBoardSnapshot(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
+    }
+  });
+
+  it('writes the times the server answers with, whatever fraction digits they carry, and reads them back', () => {
+    const snapshot = buildInvkBoardSnapshot([
+      inbox([
+        item({ createdAt: '2020-05-06T08:00:00Z' }),
+        item({ createdAt: '2020-05-06T08:00:00.123000Z', name: 'b.png' }),
+        item({ createdAt: '2020-05-06T08:00:05.1Z', name: 'c.png' }),
+      ]),
+    ]);
+
+    expect(snapshot.boards[0]?.items.map((entry) => entry.createdAt)).toEqual([
+      '2020-05-06T08:00:00Z',
+      '2020-05-06T08:00:00.123000Z',
+      '2020-05-06T08:00:05.1Z',
+    ]);
+    expect(parseInvkBoardSnapshot(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
+  });
+
   it('refuses to write more boards than a reader accepts', () => {
     const boards = [
       inbox([]),

@@ -111,6 +111,7 @@ const adapter: GalleryUiAdapter = {
     add: (...args: unknown[]) => mocks.notificationsAdd(...args),
     reportError: (...args: unknown[]) => mocks.notificationsReportError(...args),
   },
+  openItemContextMenu: noop,
   projectId: 'project-1',
   projectName: 'Project',
   projects: [],
@@ -306,7 +307,7 @@ describe('focused gallery upload action', () => {
     );
     expect(mocks.invalidateGallery).toHaveBeenCalledOnce();
     expect(mocks.notificationsAdd).toHaveBeenCalledWith({
-      kind: 'success',
+      kind: 'info',
       message: '2 images and 2 videos uploaded to Board 1. 1 failed. Images and videos appear in Uploads.',
       title: 'Uploaded 4 of 5 files',
     });

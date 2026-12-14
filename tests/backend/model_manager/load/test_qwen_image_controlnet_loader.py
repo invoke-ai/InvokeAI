@@ -231,12 +231,11 @@ def test_an_instantx_file_an_earlier_version_recorded_as_a_main_model_is_refused
             name: torch.empty(shape, dtype=torch.bfloat16) for name, (shape, _dtype) in state_dict_keys.items()
         }
     path = tmp_path / "Qwen-Image-InstantX-ControlNet-Union.safetensors"
-    path.touch()
+    safetensors.torch.save_file({"_fixture": torch.zeros(1, dtype=torch.int8)}, path)
     seam = Seam(
         loader=QwenImageCheckpointModel,
         module=qwen_image,
         entry="_load_from_singlefile",
-        load_file_host=safetensors.torch,
         compute_dtype=torch.bfloat16,
         patches_device=True,
         sets_torch_dtype=False,

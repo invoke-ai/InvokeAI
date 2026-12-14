@@ -14,16 +14,23 @@ import {
   clampAnimaInpaintAdapterWeight,
   clampDimension,
   clampPidSteps,
+  DEFAULT_COMPONENT_SLOTS,
+  type DefaultComponentSlot,
   cloneGenerateWidgetValues,
+  getComponentSlot,
   isIdeogram4SamplerPreset,
   deriveAspectRatioId,
   getCompatibleReferenceImages,
+  getComponentSlotsSuppliedByRecord,
+  getSourceSuppliableSlots,
   getDimensionGrid,
+  getEffectivePrompts,
   getExternalProviderOptionKeys,
   getExternalResolutionPresets,
   getGenerateModelSelectionResult,
   getGenerationUiPolicy,
   isComponentCompatibleWithModel,
+  getModelDefaultComponents,
   getSettingsWithModelDefaults,
   isKnownScheduler,
   isLoraCompatibleWithModel,
@@ -65,7 +72,7 @@ import {
   resolveModelDefaultVae,
 } from '@features/generation/settings';
 import { hasArchitectureCapabilities } from '@features/models/architectures';
-import { SEED_MAX } from '@platform/core/seed';
+import { SEED_MAX, type SeedMode } from '@platform/core/seed';
 
 import {
   mergeOpposingWanLoraTargets,
@@ -84,7 +91,25 @@ const hasCanvasRecall = (metadata: unknown): boolean =>
     't2iAdapters' in metadata ||
     typeof (metadata.strength ?? metadata.denoise_strength) === 'number');
 
-export type ImageRecallKind = 'all' | 'remix' | 'prompts' | 'seed' | 'dimensions' | 'clipSkip';
+export type ImageRecallKind =
+  | 'all'
+  | 'remix'
+  | 'prompts'
+  | 'positivePrompt'
+  | 'negativePrompt'
+  | 'seed'
+  | 'dimensions'
+  | 'clipSkip';
+
+/**
+ * Every remix path (image, video, queue item, recall API) takes its seed mode from here. A remix keeps a recording's
+ * settings for a new take, and Random is the one mode that cannot start where the source did: a fixed seed repeats it,
+ * and a stepping one may sit on it.
+ */
+export const withRemixSeedMode = <Values extends { seedMode: SeedMode }>(values: Values): Values => ({
+  ...values,
+  seedMode: 'random',
+});
 
 export interface ImageRecallCapabilities {
   all: boolean;
@@ -109,6 +134,7 @@ export const EMPTY_IMAGE_RECALL_CAPABILITIES: ImageRecallCapabilities = {
 type RecalledField =
   | 'model'
   | 'vae'
+  | 'vaeSettings'
   | 'prompts'
   | 'seed'
   | 'size'
@@ -145,6 +171,13 @@ export interface ImageRecallSkip {
 }
 
 export interface ImageRecallResult {
+  /** The component settings recall set from the image, an explicit empty one included; a pick it rejected is not. */
+  appliedComponents: DefaultComponentSlot['setting'][];
+  /**
+   * The standalone picks recall emptied because the image supplies them itself (its main bundles them, or its record
+   * names the slot explicitly empty, or it ran without them); the panel held one before.
+   */
+  cleared: (DefaultComponentSlot['setting'] | 'vae')[];
   fields: RecalledField[];
   skipped: ImageRecallSkip[];
   values: GenerateWidgetValues;
@@ -416,44 +449,84 @@ const getMetadataMainModel = (
   models: readonly ComponentModelConfig[]
 ): MainModelConfig | null | undefined => getModelFromMetadata(metadata, key, models, isMainModelConfig);
 
+/** The key a record names its VAE under, whether or not the model resolves; older records use a base's own key. */
+const getRecordedVaeKey = (metadata: unknown, model: GenerateModelConfig): string | null => {
+  if (!isRecord(metadata)) {
+    return null;
+  }
+  const legacyKey = ({ 'qwen-image': 'qwen_image_vae', wan: 'wan_vae_model' } as Record<string, string>)[model.base];
+
+  return 'vae' in metadata ? 'vae' : legacyKey && legacyKey in metadata ? legacyKey : null;
+};
+
 const getMetadataVae = (
   metadata: unknown,
   model: GenerateModelConfig,
   vaeModels: VaeModelConfig[]
 ): VaeModelConfig | null | undefined => {
-  if (!isRecord(metadata)) {
-    return undefined;
-  }
-  const legacyKey = ({ 'qwen-image': 'qwen_image_vae', wan: 'wan_vae_model' } as Record<string, string>)[model.base];
-  if (!('vae' in metadata) && legacyKey && legacyKey in metadata) {
-    metadata = { ...metadata, vae: metadata[legacyKey] };
-  }
-  if (!isRecord(metadata) || !('vae' in metadata)) {
+  const key = getRecordedVaeKey(metadata, model);
+
+  if (!key || !isRecord(metadata)) {
     return undefined;
   }
 
-  if (metadata.vae === null) {
+  if (metadata[key] === null) {
     return null;
   }
 
-  const vae = resolveMetadataModel(metadata.vae, vaeModels);
+  const vae = resolveMetadataModel(metadata[key], vaeModels);
 
   return vae && isVaeCompatibleWithGenerateModel(model, vae) ? vae : undefined;
 };
 
+const getMetadataVaePrecision = (metadata: unknown): 'fp16' | 'fp32' | null => {
+  const precision = getString(metadata, 'vae_precision');
+
+  return precision === 'fp16' || precision === 'fp32' ? precision : null;
+};
+
+/** The decode settings a record restores onto `model`: only those its panel shows. Recall and its actions both ask. */
+const getMetadataVaeSettings = (
+  metadata: unknown,
+  model: GenerateModelConfig
+): Partial<Pick<GenerateWidgetValues, 'colorCompensation' | 'vaePrecision'>> => {
+  const policy = getGenerationUiPolicy(model);
+  const vaePrecision = getMetadataVaePrecision(metadata);
+  const colorCompensation = getBoolean(metadata, 'color_compensation');
+
+  return {
+    ...(vaePrecision !== null && policy.vaePrecisionVisible ? { vaePrecision } : {}),
+    ...(colorCompensation !== null && policy.colorCompensationVisible ? { colorCompensation } : {}),
+  };
+};
+
+/** Whether the record holds decode settings the panel of `model` would restore. */
+export const hasRecallableVaeSettings = (metadata: unknown, model: GenerateModelConfig): boolean =>
+  Object.keys(getMetadataVaeSettings(metadata, model)).length > 0;
+
 const getPromptPatch = (
-  metadata: unknown
+  metadata: unknown,
+  kind: 'prompts' | 'positivePrompt' | 'negativePrompt' = 'prompts'
 ): Partial<
-  Pick<GenerateWidgetValues, 'negativePrompt' | 'positivePrompt' | 'promptTemplate' | 'promptTemplateViewMode'>
+  Pick<
+    GenerateWidgetValues,
+    'negativePrompt' | 'negativePromptEnabled' | 'positivePrompt' | 'promptTemplate' | 'promptTemplateViewMode'
+  >
 > => {
-  const positivePrompt = getString(metadata, 'positive_prompt');
-  const negativePrompt = getNullableString(metadata, 'negative_prompt');
+  const positivePrompt = kind === 'negativePrompt' ? null : getString(metadata, 'positive_prompt');
+  const negativePrompt = kind === 'positivePrompt' ? undefined : getNullableString(metadata, 'negative_prompt');
   // The recorded prompt already has any template baked in; clearing the active template stops a second wrap.
   const clearTemplate = positivePrompt !== null || negativePrompt !== undefined;
 
   return {
     ...(positivePrompt !== null ? { positivePrompt } : {}),
     ...(negativePrompt !== undefined ? { negativePrompt: negativePrompt ?? '' } : {}),
+    // Empty text cannot distinguish disabled from empty; only an explicit null turns the toggle off.
+    ...(negativePrompt
+      ? { negativePromptEnabled: true }
+      : negativePrompt === null
+        ? { negativePromptEnabled: false }
+        : {}),
     ...(clearTemplate ? { promptTemplate: null, promptTemplateViewMode: false } : {}),
   };
 };
@@ -544,6 +617,35 @@ const hasMossImageSkipLayers = (metadata: unknown, model: GenerateModelConfig | 
 
 /** On a stamped generation record a missing list or switch means none or the default; canvas saves record neither. */
 const isGenerationRecord = (metadata: unknown): boolean => getString(metadata, 'generation_mode') !== null;
+
+/**
+ * A record whose writer named every standalone component its loaders received, so one it leaves out went unused: a
+ * graph run's record (a generation record, or a Refine upscale, which writes no `generation_mode` but always
+ * `creativity`) that also carries `rand_device`. webv2's Generate and Upscale graphs always write it, as do the
+ * legacy frontend's SD-1 and SDXL builders; a Model only upscale made since the copy drops it keeps none, since
+ * the copy cannot tell whether its source was a workflow run (older ones still carry their source's, so for them the
+ * record vouches for a run it may not describe). Other writers name the model but not every component: a Canvas
+ * save records only the panel's model and VAE, a denoise node that a workflow wires straight to its decoder writes
+ * `generation_mode` and `model` but none of the loader's components, and the legacy SD 3 and Z-Image builders left
+ * some out. None of them writes `rand_device`. A workflow opened from a Generate graph
+ * keeps that graph's metadata node, `rand_device` included, while the user picks components on its loader, so a record
+ * of a run that embeds a workflow is no evidence either (`mayBeWorkflowRun`).
+ */
+const recordsLoaderSelections = (metadata: unknown): boolean =>
+  (isGenerationRecord(metadata) || getNumber(metadata, 'creativity') !== null) &&
+  isRecord(metadata) &&
+  'rand_device' in metadata;
+
+/**
+ * Whether recall reads this record differently for a workflow run (`mayBeWorkflowRun`): the clearing of picks needs a
+ * recalled main to judge, and the decode settings are ones a workflow's metadata node writes as defaults. The read
+ * that tells is made only where it can change the result.
+ */
+export const dependsOnWorkflowRun = (metadata: unknown, supportedModels: GenerateModelConfig[]): boolean =>
+  isRecord(metadata) &&
+  ('vae_precision' in metadata ||
+    'color_compensation' in metadata ||
+    (recordsLoaderSelections(metadata) && getSupportedMetadataModel(metadata, supportedModels) !== null));
 
 const getBoundedNumber = (metadata: unknown, key: string, min: number, max: number): number | null => {
   const value = getNumber(metadata, key);
@@ -884,64 +986,92 @@ const getMetadataFlux3PromptUpsampler = (
   return getString(metadata, 'generation_mode')?.startsWith('flux3_') ? { flux3PromptUpsamplerEnabled: false } : {};
 };
 
-type RecalledComponentSetting = keyof Pick<
-  GenerateWidgetValues,
-  | 'animaInpaintAdapterModel'
-  | 'clipEmbedModel'
-  | 'clipGEmbedModel'
-  | 'clipLEmbedModel'
-  | 'componentSourceModel'
-  | 'flux3PromptUpsamplerModel'
-  | 'gemma2EncoderModel'
-  | 'ideogram4UnconditionalModel'
-  | 'mistralEncoderModel'
-  | 'pidDecoderModel'
-  | 'qwen3EncoderModel'
-  | 'qwen3VLEncoderModel'
-  | 'qwen3VLVisionTowerModel'
-  | 'qwen35EncoderModel'
-  | 'qwenVLEncoderModel'
-  | 't5EncoderModel'
-  | 'wanLowNoiseModel'
-  | 'wanT5EncoderModel'
->;
+type RecalledComponentSetting = DefaultComponentSlot['setting'];
+type SourceSuppliableSlot = ReturnType<typeof getSourceSuppliableSlots>[number];
 
 interface RecalledComponent {
   metadataKey: string;
   setting: RecalledComponentSetting;
-  isMainModel?: true;
+  holds: DefaultComponentSlot['holds'];
 }
 
-/** Remix silently drops a key missing here. The first recorded key wins. */
-const RECALLED_COMPONENTS: readonly RecalledComponent[] = [
-  { isMainModel: true, metadataKey: 'qwen3_source', setting: 'componentSourceModel' },
-  { isMainModel: true, metadataKey: 'qwen_image_component_source', setting: 'componentSourceModel' },
-  { isMainModel: true, metadataKey: 'wan_component_source', setting: 'componentSourceModel' },
-  { isMainModel: true, metadataKey: 'ideogram4_unconditional_model', setting: 'ideogram4UnconditionalModel' },
-  { isMainModel: true, metadataKey: 'wan_transformer_low_noise', setting: 'wanLowNoiseModel' },
-  { metadataKey: 'anima_inpaint_adapter', setting: 'animaInpaintAdapterModel' },
-  { metadataKey: 'clip_embed_model', setting: 'clipEmbedModel' },
-  { metadataKey: 'clip_g_model', setting: 'clipGEmbedModel' },
-  { metadataKey: 'clip_l_model', setting: 'clipLEmbedModel' },
-  { metadataKey: 'flux3_prompt_upsampler', setting: 'flux3PromptUpsamplerModel' },
-  { metadataKey: 'gemma2_encoder', setting: 'gemma2EncoderModel' },
-  { metadataKey: 'mistral_encoder', setting: 'mistralEncoderModel' },
-  { metadataKey: 'pid_decoder', setting: 'pidDecoderModel' },
-  { metadataKey: 'qwen3_encoder', setting: 'qwen3EncoderModel' },
-  { metadataKey: 'qwen3_vl_encoder', setting: 'qwen3VLEncoderModel' },
-  { metadataKey: 'qwen3_vl_vision_tower', setting: 'qwen3VLVisionTowerModel' },
-  { metadataKey: 'qwen3_5_encoder', setting: 'qwen35EncoderModel' },
-  { metadataKey: 'qwen_image_qwen_vl_encoder', setting: 'qwenVLEncoderModel' },
-  { metadataKey: 't5_encoder', setting: 't5EncoderModel' },
-  { metadataKey: 'wan_t5_encoder_model', setting: 'wanT5EncoderModel' },
+/** Remix silently drops a metadata key missing here. In slot table order: each is judged beside the ones before it. */
+const RECALLED_COMPONENTS: readonly RecalledComponent[] = DEFAULT_COMPONENT_SLOTS.flatMap(
+  ({ holds, recallKeys, persistenceKey, setting }) =>
+    (recallKeys ?? [persistenceKey]).map((metadataKey) => ({ holds, metadataKey, setting }))
+);
+
+/**
+ * Settings no model supplies while empty that graph-run records name whenever the base's loader used them: a record
+ * naming the model but not them used none, so a panel pick would change the rerun. FLUX.2 is left to the model
+ * transition, which drops a stored source wherever its graph would read none; dev records before 7.0 never named
+ * `mistral_source`, so its absence proves nothing there. The Vision Tower is sent only beside a GGUF encoder that
+ * takes one, so a record without it ran without.
+ */
+const SETTINGS_RECORDED_WHEN_LOADED: Partial<Record<string, readonly RecalledComponentSetting[]>> = {
+  'krea-2': ['qwen3VLVisionTowerModel'],
+  'qwen-image': ['componentSourceModel'],
+  'qwen-image-2-1': ['qwen3VLVisionTowerModel'],
+  wan: ['componentSourceModel', 'wanLowNoiseModel'],
+  'z-image': ['componentSourceModel'],
+};
+
+/**
+ * webv2 releases that passed a component to their loader without recording it, so its absence from their records
+ * proves nothing. The server stamps `app_version`; a record whose version is missing or unreadable (empty or
+ * non-numeric) may come from any writer, so it proves nothing either.
+ */
+const UNRECORDING_WRITERS: readonly {
+  base: string;
+  /** The first version that recorded the settings. */
+  recordedFrom: string;
+  settings: readonly RecalledComponentSetting[];
+}[] = [
+  // webv2 passed standalone T5 and CLIP encoders to the SD 3 loader before it recorded them in 7.0.0-beta.2.
+  { base: 'sd-3', recordedFrom: '7.0.0-beta.2', settings: ['clipGEmbedModel', 'clipLEmbedModel', 't5EncoderModel'] },
 ];
+
+const PRE_RELEASE_RANK: Record<string, number> = { a: 0, alpha: 0, b: 1, beta: 1, rc: 2 };
+
+/** Orders `major.minor.patch` with an optional `a`/`alpha`/`b`/`beta`/`rc` number; a final release sorts last. */
+const parseAppVersion = (version: string | null): number[] | null => {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:[.-]?(alpha|beta|rc|a|b)[.-]?(\d+))?/.exec(version ?? '');
+
+  if (!match) {
+    return null;
+  }
+
+  const [, major, minor, patch, stage, number] = match;
+
+  return [+major!, +minor!, +patch!, stage ? PRE_RELEASE_RANK[stage]! : 3, +(number ?? 0)];
+};
+
+const isWriterBefore = (metadata: unknown, version: string): boolean => {
+  const written = parseAppVersion(getString(metadata, 'app_version'));
+  const first = parseAppVersion(version)!;
+
+  if (!written) {
+    return true;
+  }
+
+  const differing = written.findIndex((part, index) => part !== first[index]);
+
+  return differing >= 0 && written[differing]! < first[differing]!;
+};
+
+/** Whether a record's writer may have used `setting` of a `base` model without recording it. */
+const mayHaveOmittedSetting = (metadata: unknown, base: string, setting: RecalledComponentSetting): boolean =>
+  UNRECORDING_WRITERS.some(
+    (writer) =>
+      writer.base === base && writer.settings.includes(setting) && isWriterBefore(metadata, writer.recordedFrom)
+  );
 
 const getRecalledComponent = (
   metadata: unknown,
   component: RecalledComponent,
   models: readonly ComponentModelConfig[]
 ): ComponentModelConfig | null | undefined =>
-  component.isMainModel
+  component.holds === 'main'
     ? getMetadataMainModel(metadata, component.metadataKey, models)
     : getMetadataComponent(metadata, component.metadataKey, models);
 
@@ -1386,7 +1516,12 @@ export const getSupportedClipSkip = (metadata: unknown, model: GenerateModelConf
 
 /** Require served policy before persisting model defaults; prompts and seed are intrinsic. */
 export const isImageRecallKindAvailable = (kind: ImageRecallKind): boolean =>
-  kind === 'prompts' || kind === 'seed' || kind === 'dimensions' || hasArchitectureCapabilities();
+  kind === 'prompts' ||
+  kind === 'positivePrompt' ||
+  kind === 'negativePrompt' ||
+  kind === 'seed' ||
+  kind === 'dimensions' ||
+  hasArchitectureCapabilities();
 
 export const getImageRecallCapabilities = ({
   currentValues,
@@ -1412,6 +1547,7 @@ export const getImageRecallCapabilities = ({
   const hasPrompts = hasPrompt(metadata);
   const hasSize = hasMetadataSize(metadata, currentValues.model);
   const hasSettings = hasGenerationSettings(metadata, clipSkipModel);
+  const hasVaeSettings = Object.keys(getMetadataVaeSettings(metadata, clipSkipModel)).length > 0;
   const hasComponents = hasComponentModels(metadata, models);
   const referenceRecord = readMetadataReferenceImages(metadata);
   const recordedReferenceImages = referenceRecord.images;
@@ -1434,6 +1570,7 @@ export const getImageRecallCapabilities = ({
   const hasAnyMetadata =
     hasModel ||
     hasVae ||
+    hasVaeSettings ||
     hasPrompts ||
     hasSeed ||
     hasSize ||
@@ -1453,6 +1590,7 @@ export const getImageRecallCapabilities = ({
   const hasNonSeedMetadata =
     hasModel ||
     hasVae ||
+    hasVaeSettings ||
     hasPrompts ||
     hasSize ||
     hasSettings ||
@@ -1485,6 +1623,7 @@ export const buildImageRecallSettings = ({
   image,
   isCanvasFrame = false,
   kind,
+  mayBeWorkflowRun,
   metadata,
   referenceAssets,
   supportedModels,
@@ -1497,6 +1636,11 @@ export const buildImageRecallSettings = ({
   isCanvasFrame?: boolean;
   kind: ImageRecallKind;
   metadata: unknown;
+  /**
+   * The image embeds the workflow it ran from, or that could not be read. A workflow's loader takes components its
+   * metadata node never names, so an absent key then says nothing about what the run used and the panel keeps its picks.
+   */
+  mayBeWorkflowRun: boolean;
   referenceAssets?: ReadonlyMap<string, Pick<GalleryImage, 'width' | 'height'>>;
   supportedModels: GenerateModelConfig[];
   models: ComponentModelConfig[];
@@ -1511,14 +1655,23 @@ export const buildImageRecallSettings = ({
   let values: GenerateWidgetValues = cloneGenerateWidgetValues(currentValues);
   let restoredProviderSize = false;
   let referenceRecall: ReturnType<typeof readMetadataReferenceImages> | null = null;
+  const appliedComponents: RecalledComponentSetting[] = [];
+  let cleared: ImageRecallResult['cleared'] = [];
 
   if (kind === 'all' || kind === 'remix') {
     const model = getSupportedMetadataModel(metadata, supportedModels);
 
     if (model) {
       const valuesWithModelDefaults = getSettingsWithModelDefaults(values, model);
-      const vae = getRecallDefaultVae(resolveModelDefaultVae(model, valuesWithModelDefaults, vaeModels));
-      values = { ...valuesWithModelDefaults, model, ...(vae === undefined ? {} : { vae }) };
+      // The recorded components below override these, and the default VAE is chosen after them. A generation record
+      // names what ran, so it takes no saved default over a component it left out.
+      values = {
+        ...valuesWithModelDefaults,
+        model,
+        ...(isGenerationRecord(metadata)
+          ? {}
+          : getModelDefaultComponents(model, valuesWithModelDefaults, models, { replace: true })),
+      };
       fields.push('model');
     }
 
@@ -1526,15 +1679,94 @@ export const buildImageRecallSettings = ({
     const recordedSettings = Object.keys(componentPatch) as RecalledComponentSetting[];
     const effectiveModel = values.model;
     // Skip components that do not fit, judged beside those already restored (a Vision Tower depends on a GGUF encoder).
-    const fittingSettings: RecalledComponentSetting[] = [];
+    const fittingSettings = appliedComponents;
 
     for (const setting of recordedSettings) {
       const component = componentPatch[setting];
+
+      // A Diffusers main records itself as its own source, which the builders fall back to without a pick. Clearing
+      // the slot reproduces that, where a source left in the panel would supply the components instead.
+      if (setting === 'componentSourceModel' && component?.key === effectiveModel.key) {
+        values = { ...values, componentSourceModel: null };
+        fittingSettings.push(setting);
+        continue;
+      }
 
       if (!component || isComponentCompatibleWithModel(effectiveModel, values, setting, component)) {
         values = { ...values, [setting]: component };
         fittingSettings.push(setting);
       }
+    }
+
+    // A slot the record names stays with the record, resolved or not: an uninstalled component is not one the source
+    // supplied, so the panel's own pick stays.
+    const recordsComponent = (setting: RecalledComponentSetting): boolean =>
+      RECALLED_COMPONENTS.some(
+        (component) => component.setting === setting && isRecord(metadata) && component.metadataKey in metadata
+      );
+    // A record that names every loader selection left out the slots its main or its source filled. Standalone picks
+    // left in the panel would take those slots over, so clear them to let the same supplier fill them again. Only a
+    // recalled main establishes who that was: a record that names none says nothing about the panel's model, and one
+    // whose writer may have left components out (a Canvas save, a workflow's denoise node) says nothing about them, so
+    // the panel keeps its picks. The encoders judged are the ones that survive recall: a recorded one that is gone
+    // leaves the panel's, and with it the question whether the source still supplies the VAE.
+    const judgedModel = model && !mayBeWorkflowRun && recordsLoaderSelections(metadata) ? model : undefined;
+    const { componentSourceModel } = componentPatch;
+    const recordedSource = !recordsComponent('componentSourceModel')
+      ? null
+      : !fittingSettings.includes('componentSourceModel')
+        ? ('unresolved' as const)
+        : isMainModelConfig(componentSourceModel)
+          ? componentSourceModel
+          : null;
+    // The model selection below drops a pick the model does not accept, so only an accepted one counts here.
+    const survivingEncoder = (setting: 'mistralEncoderModel' | 'qwen3EncoderModel') => {
+      const encoder = values[setting];
+
+      return encoder && isComponentCompatibleWithModel(effectiveModel, values, setting, encoder) ? encoder : null;
+    };
+    const survivingEncoders = {
+      mistralEncoderModel: survivingEncoder('mistralEncoderModel'),
+      qwen3EncoderModel: survivingEncoder('qwen3EncoderModel'),
+    };
+    const suppliedByRecord = judgedModel
+      ? getComponentSlotsSuppliedByRecord(judgedModel, recordedSource, survivingEncoders)
+      : [];
+    const isProvenUnused = (setting: RecalledComponentSetting): boolean =>
+      !recordsComponent(setting) && !(judgedModel && mayHaveOmittedSetting(metadata, judgedModel.base, setting));
+    const isRecordedButUnrestored = (slot: SourceSuppliableSlot): boolean =>
+      slot === 'vae'
+        ? getRecordedVaeKey(metadata, effectiveModel) !== null &&
+          getMetadataVae(metadata, effectiveModel, vaeModels) === undefined
+        : recordsComponent(slot) && !fittingSettings.includes(slot);
+    const hangsOnUnrestored = (setting: RecalledComponentSetting): boolean => {
+      // A component source stands in for the encoders and the VAE it could supply: while the record names one of them
+      // and recall did not restore it, the source in the panel is all that supplies it.
+      if (setting === 'componentSourceModel') {
+        return getSourceSuppliableSlots(effectiveModel.base).some(isRecordedButUnrestored);
+      }
+
+      const parent = getComponentSlot(setting).dependsOn;
+
+      return parent !== undefined && recordsComponent(parent) && !fittingSettings.includes(parent);
+    };
+    const clearedSettings = [
+      ...suppliedByRecord.filter(
+        (key): key is RecalledComponentSetting & typeof key =>
+          key !== 'vae' && isProvenUnused(key as RecalledComponentSetting)
+      ),
+      ...((judgedModel && SETTINGS_RECORDED_WHEN_LOADED[judgedModel.base]) ?? []).filter(isProvenUnused),
+    ].filter((setting) => !hangsOnUnrestored(setting));
+
+    for (const setting of clearedSettings) {
+      values = { ...values, [setting]: null };
+    }
+
+    if (model) {
+      // Judged beside the recorded components: a component source bundles the VAE the default VAE then falls back to,
+      // and an image that cleared that source has none.
+      const defaultVae = getRecallDefaultVae(resolveModelDefaultVae(model, values, vaeModels));
+      values = { ...values, ...(defaultVae === undefined ? {} : { vae: defaultVae }) };
     }
 
     const rebalancePatch = getMetadataKrea2Rebalance(metadata, values.model);
@@ -1586,6 +1818,12 @@ export const buildImageRecallSettings = ({
     if (vae !== undefined) {
       values = { ...values, vae };
       fields.push('vae');
+    } else if (suppliedByRecord.includes('vae') && getRecordedVaeKey(metadata, values.model) === null && values.vae) {
+      values = { ...values, vae: null };
+
+      if (currentValues.vae) {
+        fields.push('vae');
+      }
     }
 
     if (model || fittingSettings.length > 0) {
@@ -1593,9 +1831,29 @@ export const buildImageRecallSettings = ({
       values = { ...values, ...settings };
     }
 
-    // Judged after the transition, which can complete or undo a recorded pick.
+    // After the transition, which resets what the model's panel does not show. Older records carry none.
+    // A workflow's metadata node writes defaults for these (the editor's switch, a migrated workflow's first option)
+    // whatever its decode did, so a run that may be a workflow says nothing about them.
+    const vaeSettings = mayBeWorkflowRun ? {} : getMetadataVaeSettings(metadata, values.model);
+
+    if (Object.keys(vaeSettings).length > 0) {
+      values = { ...values, ...vaeSettings };
+      fields.push('vaeSettings');
+    }
+
+    // After the transition, which can refill a slot: only a pick still gone counts as cleared.
+    const vaeCleared = suppliedByRecord.includes('vae') && getRecordedVaeKey(metadata, values.model) === null;
+
+    cleared = [...recordedSettings, ...clearedSettings, ...(vaeCleared ? (['vae'] as const) : [])].filter(
+      (slot) => currentValues[slot] && !values[slot]
+    );
+
+    // Judged after the transition, which can complete or undo a recorded pick. The adapter switch is a component
+    // change too: a record can turn it off without touching the pick.
     if (
-      recordedSettings.some((setting) => values[setting]?.key !== currentValues[setting]?.key) ||
+      [...recordedSettings, ...clearedSettings].some(
+        (setting) => values[setting]?.key !== currentValues[setting]?.key
+      ) ||
       values.animaInpaintAdapterEnabled !== currentValues.animaInpaintAdapterEnabled ||
       values.flux3PromptUpsamplerEnabled !== currentValues.flux3PromptUpsamplerEnabled
     ) {
@@ -1640,11 +1898,18 @@ export const buildImageRecallSettings = ({
     }
   }
 
-  if (kind === 'all' || kind === 'remix' || kind === 'prompts') {
-    const promptPatch = getPromptPatch(metadata);
+  if (
+    kind === 'all' ||
+    kind === 'remix' ||
+    kind === 'prompts' ||
+    kind === 'positivePrompt' ||
+    kind === 'negativePrompt'
+  ) {
+    const promptPatch = getPromptPatch(metadata, kind === 'all' || kind === 'remix' ? 'prompts' : kind);
 
     if (Object.keys(promptPatch).length > 0) {
-      values = { ...values, ...promptPatch };
+      // Flatten the kept side before clearing a template shared by both prompts.
+      values = { ...values, ...(values.promptTemplate ? getEffectivePrompts(values) : {}), ...promptPatch };
       fields.push('prompts');
     }
   }
@@ -1656,6 +1921,8 @@ export const buildImageRecallSettings = ({
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
     }
+  } else if (kind === 'remix') {
+    values = withRemixSeedMode(values);
   }
 
   if (kind === 'dimensions') {
@@ -1754,7 +2021,7 @@ export const buildImageRecallSettings = ({
     skipped.length > 0 ||
     ((kind === 'all' || kind === 'remix') &&
       (hasCanvasRecall(metadata) || referenceRecall?.partial || (referenceRecall?.names.length ?? 0) > 0))
-    ? { fields, skipped, values }
+    ? { appliedComponents, cleared, fields, skipped, values }
     : null;
 };
 

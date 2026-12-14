@@ -2,7 +2,7 @@ import type { ModelConfig } from '@features/models/core/types';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
-import { type ModelsUiAdapter, ModelsUiProvider, NO_SCHEDULER_POLICY } from '@features/models/ui/ModelsUiContext';
+import { type ModelsUiAdapter, ModelsUiProvider, NO_DEFAULTS_RULES } from '@features/models/ui/ModelsUiContext';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { system } from '@theme/system';
 import { act } from 'react';
@@ -19,6 +19,11 @@ vi.mock('./DefaultSettingsSection', () => ({ DefaultSettingsSection: section('de
 vi.mock('./RelatedModelsSection', () => ({ RelatedModelsSection: section('related-models') }));
 vi.mock('./TriggerPhrasesEditor', () => ({ MemoizedTriggerPhrasesEditor: section('trigger-phrases') }));
 vi.mock('./WorkingMemorySection', () => ({ WorkingMemorySection: section('working-memory') }));
+const { updateModel } = vi.hoisted(() => ({ updateModel: vi.fn() }));
+vi.mock('@features/models/data/api', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  updateModel,
+}));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { resolvedLanguage: 'en' }, t: (key: string) => key }),
 }));
@@ -27,6 +32,7 @@ vi.mock('react-i18next', () => ({
 
 const MAIN = {
   base: 'sdxl',
+  description: null,
   file_size: 1024,
   format: 'checkpoint',
   hash: 'hash-main',
@@ -35,6 +41,7 @@ const MAIN = {
   path: '/models/main.safetensors',
   source: '/models/main.safetensors',
   source_type: 'path',
+  source_url: null,
   trigger_phrases: [],
   type: 'main',
   variant: 'normal',
@@ -70,7 +77,7 @@ const MANAGER: ModelsUiAdapter = {
   installInPlace: true,
   isProjectActive: () => false,
   managerProjectId: null,
-  schedulerPolicy: NO_SCHEDULER_POLICY,
+  defaultsRules: NO_DEFAULTS_RULES,
   setInstallInPlace: () => undefined,
 };
 
@@ -87,6 +94,8 @@ describe('ModelDetail', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
+    updateModel.mockReset();
     await act(() => root.unmount());
     host.remove();
     setModelsSnapshotForTests({ models: [], status: 'idle' });
@@ -103,6 +112,51 @@ describe('ModelDetail', () => {
         </ChakraProvider>
       )
     );
+
+  it('shows preserved source links once alongside the original download source', async () => {
+    const source = 'https://example.com/model';
+    setModelsSnapshotForTests({
+      models: [{ ...MAIN, source_url: source, source_urls: [source, 'https://example.org/model'] }],
+      status: 'loaded',
+    });
+    await renderDetail(MAIN.key);
+
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]')];
+    expect(links.map((link) => link.href)).toEqual([source, 'https://example.org/model']);
+    expect(links.map((link) => link.closest('dd')?.previousElementSibling?.textContent)).toEqual([
+      'models.sourceUrl',
+      'models.modelPage',
+    ]);
+    expect(host.textContent).toContain(MAIN.source);
+  });
+
+  it('does not repeat the Hugging Face page the source already links to', async () => {
+    const page = 'https://huggingface.co/org/repo';
+    setModelsSnapshotForTests({
+      models: [{ ...MAIN, source: 'org/repo::model.safetensors', source_type: 'hf_repo_id', source_urls: [page] }],
+      status: 'loaded',
+    });
+    await renderDetail(MAIN.key);
+
+    expect([...host.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]')].map((link) => link.href)).toEqual([
+      page,
+    ]);
+  });
+
+  it('shows unsafe source links as text instead of anchors', async () => {
+    setModelsSnapshotForTests({
+      models: [
+        { ...MAIN, source_url: 'javascript:alert(1)', source_urls: ['javascript:alert(2)', 'httpx://example.com'] },
+      ],
+      status: 'loaded',
+    });
+    await renderDetail(MAIN.key);
+
+    expect(host.querySelector('a[target="_blank"]')).toBeNull();
+    expect(host.textContent).toContain('javascript:alert(1)');
+    expect(host.textContent).toContain('javascript:alert(2)');
+    expect(host.textContent).toContain('httpx://example.com');
+  });
 
   it('lists the roles a model also serves, and no row without any', async () => {
     const withRoles = config('llm', 'text_llm', {
@@ -164,5 +218,56 @@ describe('ModelDetail', () => {
 
     await renderDetail(CONTROL_LORA.key);
     expect(hasTriggerPhrases()).toBe(false);
+  });
+
+  it('applies a settings file picked from the actions menu after the menu has closed', async () => {
+    let finishUpdate: () => void = () => undefined;
+    updateModel.mockImplementation(
+      (_key: string, changes: object) =>
+        new Promise((resolve) => {
+          finishUpdate = () => resolve({ ...MAIN, ...changes });
+        })
+    );
+    // The browser opens no real chooser in tests; record which input the menu item asks to open instead.
+    const openPicker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
+    await renderDetail(MAIN.key);
+    const trigger = () => host.querySelector<HTMLButtonElement>('[data-model-actions-trigger]');
+    const findImportItem = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (item) => item.textContent === 'models.importSettings'
+      );
+
+    await act(async () => {
+      trigger()?.click();
+      await vi.waitFor(() => expect(findImportItem()).toBeDefined());
+    });
+    // Choosing the item closes the menu before the user has picked a file.
+    await act(async () => {
+      findImportItem()?.click();
+      await vi.waitFor(() => expect(findImportItem()).toBeUndefined());
+    });
+
+    const input = openPicker.mock.contexts.at(-1) as HTMLInputElement | undefined;
+    expect(input?.isConnected).toBe(true);
+
+    const transfer = new DataTransfer();
+    transfer.items.add(
+      new File([JSON.stringify({ description: 'Imported', source_url: 'https://example.com/m' })], 's.json')
+    );
+    await act(async () => {
+      input!.files = transfer.files;
+      input!.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => expect(updateModel).toHaveBeenCalled());
+    });
+
+    expect(updateModel).toHaveBeenCalledWith(
+      MAIN.key,
+      { description: 'Imported', source_url: 'https://example.com/m' },
+      expect.any(AbortSignal)
+    );
+    // A second import while this one runs would be dropped silently, so the menu stays closed until it settles.
+    expect(trigger()?.disabled).toBe(true);
+    finishUpdate();
+    await vi.waitFor(() => expect(trigger()?.disabled).toBe(false));
   });
 });

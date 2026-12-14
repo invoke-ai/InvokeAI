@@ -45,6 +45,7 @@ import type {
   LayerQuickSwitchState,
   LayerThumbnailStatus,
   MarqueeToolOptions,
+  ScrollInput,
   ShapeToolOptions,
   TextEditSession,
   TextToolOptions,
@@ -171,7 +172,6 @@ export type PsdExportStatus = 'idle' | 'preparing' | 'serializing' | 'downloadin
 
 export interface CanvasInteractionState {
   vectorEditSession: VectorEditSession | null;
-  vectorToolsStatus: 'idle' | 'loading' | 'ready' | 'failed';
   psdExportStatus: PsdExportStatus;
   activeTool: ToolId;
   bboxGrid: number;
@@ -204,6 +204,7 @@ export interface CanvasInteractionState {
   /** Advances after the engine reacted to the document change. */
   documentEpoch: number;
   ruleOfThirds: boolean;
+  scrollInput: ScrollInput;
   shapeOptions: ShapeToolOptions;
   showBbox: boolean;
   showGrid: boolean;
@@ -212,6 +213,8 @@ export interface CanvasInteractionState {
   stagingHidesOverlays: boolean;
   textEditSession: TextEditSession | null;
   textOptions: TextToolOptions;
+  /** Engine-set on trackpad proof; callers restore it. */
+  trackpadDetected: boolean;
   transformOptions: TransformOptions;
   transformSession: TransformSession | null;
   /** Waits for fresh pixels to persist; clears on tool switch, selection change, Escape, removal or failure. */
@@ -237,11 +240,13 @@ export type CanvasWritableInteractionKey = Extract<
   | 'layerQuickSwitch'
   | 'marqueeOptions'
   | 'ruleOfThirds'
+  | 'scrollInput'
   | 'shapeOptions'
   | 'showBbox'
   | 'showGrid'
   | 'snapToGrid'
   | 'textOptions'
+  | 'trackpadDetected'
   | 'transformOptions'
 >;
 
@@ -388,12 +393,18 @@ export interface CanvasNoTargetRefusal {
   readonly status: 'cutout-no-target' | 'erase-no-target' | 'selection-erase-no-target';
 }
 
+/** A raster-stack edit where a shown staged candidate covers it, so the user could not see what it changed. */
+export interface CanvasStagedResultRefusal {
+  readonly status: 'staged-result';
+}
+
 /** Edits the user started with no caller to report a refusal to (a stroke, a shape). */
 export type CanvasEditRefusal =
   | SubsetOf<CanvasTransactionOutcome, 'busy' | 'gesture-active' | 'not-ready' | 'over-budget'>
   | AdjustmentRefusal
   | CanvasLayerEditRefusal
-  | CanvasNoTargetRefusal;
+  | CanvasNoTargetRefusal
+  | CanvasStagedResultRefusal;
 
 export type LayerThumbnailRequestResult =
   | 'ready'
@@ -460,7 +471,11 @@ export interface CanvasSelectionCapability {
   invertSelection(): void;
   /** Null if empty. The widget owns system clipboard writes. */
   exportSelectionBlob(): Promise<Blob | null>;
-  pasteImage(pixels: ImageData, center?: Vec2): NewRasterLayerResult;
+  /**
+   * Settles pending paint uploads first, so placement sees the bounds a content composite export would. A
+   * `staged-result` refusal was already reported through `tools.onEditRefused`.
+   */
+  pasteImage(pixels: ImageData): Promise<PasteImageResult>;
   liftSelectionToLayer(): NewRasterLayerResult;
   replaceSelectionFromImage(
     guard: LayerExportGuard,
@@ -472,6 +487,9 @@ export interface CanvasSelectionCapability {
 }
 
 export type { NewRasterLayerResult };
+
+/** `stale`: the engine or its document moved on while uploads settled. */
+export type PasteImageResult = NewRasterLayerResult | CanvasStagedResultRefusal | { readonly status: 'stale' };
 
 export type ReplaceSelectionFromImageResult =
   | { status: 'selected' }
@@ -488,6 +506,11 @@ export type StructuralCommitResult =
     }
   | { status: SubsetOf<CanvasTransactionOutcome, 'stale'>; expectedRevision: number; actualRevision: number }
   | { status: 'postcondition-failed'; recovered: 'reverted' | 'reverted-unmirrored' | 'unreverted' };
+
+export type FlipLayerResult =
+  | StructuralCommitResult
+  | { status: 'previewed' }
+  | { status: 'locked' | 'missing' | 'empty' };
 
 export type CanvasFontReplacementResult =
   | (CanvasFontReplacementSummary & { status: 'committed' | 'unchanged' })
@@ -655,9 +678,7 @@ export type BeginTransformResult =
   | SubsetOf<CanvasTransactionOutcome, 'busy'>;
 
 export interface CanvasVectorEditCapability {
-  /** Loads vector support before exposing its synchronous editing commands. */
-  prepare(): Promise<boolean>;
-  createLayer(input: { id: string; name?: string }): Promise<CanvasVectorLayerContract | null>;
+  createLayer(input: { id: string; name?: string }): CanvasVectorLayerContract | null;
   transformPath(): void;
   extractPath(): void;
   targetContextMenu(screenPoint: Vec2): boolean;
@@ -728,6 +749,8 @@ export interface CanvasEngineLayerCapability extends CanvasLayerCapability {
   mergeVisibleRasterLayers(): Promise<MergeVisibleResult>;
   /** `dispatch-rejected` also covers a selection with nothing eligible to move. */
   nudgeSelectedLayer(dx: number, dy: number): StructuralCommitResult;
+  /** Mirrors about the content centre; a live float or transform session on the layer flips as a preview instead. */
+  flipLayer(layerId: string, direction: 'horizontal' | 'vertical', label: string): FlipLayerResult;
   openTextCreate(docPoint: Vec2): void;
   openTextEdit(layerId: string): void;
   rasterizeLayer(layerId: string): Promise<RasterizeLayerResult>;
@@ -790,7 +813,10 @@ export type BooleanRasterOperation = 'intersect' | 'cutout' | 'cutaway' | 'exclu
 export interface StagedPreviewPlacement extends Rect {
   opacity: number;
 }
-/** Lands at document coordinates pinned at submission; `hidden` keeps the screen as if the candidate showed. */
+/**
+ * A finished candidate (`imageName`) or a progress frame of a result still generating (`dataUrl`). Lands at document
+ * coordinates pinned at submission; `hidden` keeps the screen as if the candidate showed.
+ */
 export type StagedPreviewInput =
   | { imageName: string; placement: StagedPreviewPlacement; hidden?: boolean }
   | { dataUrl: string; placement: StagedPreviewPlacement };
@@ -811,6 +837,7 @@ export type {
   LayerQuickSwitchState,
   LayerThumbnailStatus,
   MarqueeToolOptions,
+  ScrollInput,
   ShapeToolKind,
   ShapeToolOptions,
   ShapeToolTarget,
@@ -833,7 +860,18 @@ export {
   TEXT_FONT_FAMILIES,
   TEXT_FONT_WEIGHTS,
 } from './engineStores';
-export type { LayerTransform } from './transform/transformMath';
+export {
+  layerPointToDocument,
+  localHandlePoint,
+  moveLocalPointTo,
+  retransformAbout,
+  scaleAxis,
+  scaleForLength,
+  transformedSize,
+  type LayerTransform,
+  type TransformAnchor,
+} from './transform/transformMath';
+export { hittableLayerRect } from './tools/moveHitTest';
 export { CanvasImageMissingError, type ImageResolver } from './render/rasterizers';
 export type { Rect, SelectionOp, ToolId, Vec2 } from './types';
 export { adjustmentsKey, buildCurveLut, isIdentityAdjustments } from './render/adjustments';
