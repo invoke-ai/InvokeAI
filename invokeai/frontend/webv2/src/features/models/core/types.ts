@@ -303,7 +303,7 @@ export interface ModelInstallJob {
 export interface FoundModel {
   path: string;
   is_installed: boolean;
-  /** Set when the installed record names another path to the same file, such as a symlinked folder. */
+  /** The installed model at this path, which its record may name by another path, such as through a symlink. */
   installed_model_key?: string | null;
 }
 

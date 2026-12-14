@@ -80,7 +80,7 @@ class ModelSearch:
         self.on_search_completed = on_search_completed
         self.should_stop = should_stop
         self.models_found: set[Path] = set()
-        self._visited_dirs: set[Path] = set()
+        self._visited_dirs: set[str] = set()
 
     def search_started(self) -> None:
         self.models_found = set()
@@ -104,6 +104,7 @@ class ModelSearch:
         self.stats = SearchStats()  # zero out
         self.search_started()  # This will initialize _models_found to empty
         self._walk_directory(self._directory)
+        self._visited_dirs = set()  # one entry per directory walked; only the walk needs it
         self.search_completed()
         return self.models_found
 
@@ -115,24 +116,25 @@ class ModelSearch:
         so a model behind a link is reported once, and symlink cycles end. Breadth-first order makes that one visit
         the shallowest: a directory first reached past `max_depth` would otherwise hide a shorter path to it.
         """
-        pending = deque([root])
+        pending: deque[tuple[Path, str, int]] = deque([(root, str(root), 0)])
         while pending:
-            pending.extend(self._scan_directory(pending.popleft(), max_depth))
+            pending.extend(self._scan_directory(*pending.popleft(), max_depth))
 
-    def _scan_directory(self, absolute_path: Path, max_depth: int) -> list[Path]:
-        """Report the models in one directory and return the subdirectories still to walk."""
+    def _scan_directory(
+        self, absolute_path: Path, real_path: str, depth: int, max_depth: int
+    ) -> list[tuple[Path, str, int]]:
+        """Report the models in one directory and return the subdirectories still to walk.
+
+        `real_path` is the directory with links resolved. Only a subdirectory that is itself a link needs resolving;
+        any other one is its parent's real path plus its name, which spares a `realpath` call per directory.
+        """
         if self.should_stop is not None and self.should_stop():
             raise ModelSearchCancelled(f"model search of {self._directory} was cancelled")
-        if (
-            len(absolute_path.parts) - len(self._directory.parts) > max_depth
-            or not absolute_path.exists()
-            or absolute_path.parent in self.models_found
-        ):
+        if depth > max_depth or not absolute_path.exists() or absolute_path.parent in self.models_found:
             return []
-        resolved_path = absolute_path.resolve()
-        if resolved_path in self._visited_dirs:
+        if real_path in self._visited_dirs:
             return []
-        self._visited_dirs.add(resolved_path)
+        self._visited_dirs.add(real_path)
         entries = os.scandir(absolute_path.as_posix())
         entries = [entry for entry in entries if not entry.name.startswith(".")]
         dirs = [entry for entry in entries if entry.is_dir()]
@@ -165,4 +167,11 @@ class ModelSearch:
                 except Exception as e:
                     self.logger.warning(str(e))
 
-        return [absolute_path / d.name for d in dirs]
+        return [
+            (
+                absolute_path / d.name,
+                os.path.realpath(d.path) if d.is_symlink() or d.is_junction() else os.path.join(real_path, d.name),
+                depth + 1,
+            )
+            for d in dirs
+        ]

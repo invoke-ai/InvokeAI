@@ -555,10 +555,12 @@ async def scan_for_models(
             # If the search path includes the main models directory, we need to exclude core models from the list.
             # TODO(MM2): Core models should be handled by the model manager so we can determine if they are installed
             # without needing to crawl the filesystem.
-            core_models_path = _resolved_path(pathlib.Path(models_path, "core"))
-
-            # Compare resolved paths: the walker reports each file under whichever name it reached first, which can be
-            # a link into or out of `core`, or a different name than the one the model was installed under.
+            models_root = _resolved_path(pathlib.Path(models_path))
+            core_root = _resolved_path(pathlib.Path(models_path, "core"))
+            # The walker reports each file under whichever name it reached first, so a file's path can run through a
+            # link into or out of `core`, or differ from the one its model was installed under. Decide by where the
+            # file lives: a link from `core` into the library hides nothing. A file reached through `core` that lives
+            # outside the models folder is in a core folder moved elsewhere by a link, and stays a core model.
             installed_keys = {
                 _resolved_path(models_path / m.path): m.key
                 for m in ApiDependencies.invoker.services.model_manager.store.search_by_attr()
@@ -566,7 +568,9 @@ async def scan_for_models(
             results: list[FoundModel] = []
             for found_path in found_model_paths:
                 resolved = _resolved_path(found_path)
-                if resolved.is_relative_to(core_models_path):
+                if resolved.is_relative_to(core_root) or (
+                    found_path.is_relative_to(models_root / "core") and not resolved.is_relative_to(models_root)
+                ):
                     continue
                 key = installed_keys.get(resolved)
                 results.append(FoundModel(path=str(found_path), is_installed=key is not None, installed_model_key=key))

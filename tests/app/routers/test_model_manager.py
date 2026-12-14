@@ -1681,22 +1681,31 @@ def _record(key: str, path: Path | str) -> TI_File_SD1_Config:
     )
 
 
+@pytest.mark.parametrize("alias_first", [True, False])
 def test_scan_folder_reports_a_model_installed_under_its_real_path_once_through_an_alias(
-    client: TestClient, scan_folder_routes: Any, tmp_path: Path
+    client: TestClient, scan_folder_routes: Any, tmp_path: Path, monkeypatch: Any, alias_first: bool
 ) -> None:
     """A Stability Matrix layout: one folder and a link to it. The model is offered once, as the installed model."""
+    # The row takes the name the walk lists first, which is up to the filesystem; check both.
+    real_scandir = os.scandir
+    monkeypatch.setattr(
+        os, "scandir", lambda path: sorted(real_scandir(path), key=lambda entry: entry.name, reverse=alias_first)
+    )
     real_dir = tmp_path / "Models" / "DiffusionModels"
     real_dir.mkdir(parents=True)
     model_file = real_dir / "model.safetensors"
     model_file.write_text("")
     (tmp_path / "Models" / "diffusion_models").symlink_to(real_dir, target_is_directory=True)
-    scan_folder_routes.add_model(_record("in-place", model_file))
+    # Recorded under a third name the scan never reports, so only resolving both sides can match it.
+    (tmp_path / "elsewhere").symlink_to(real_dir, target_is_directory=True)
+    scan_folder_routes.add_model(_record("in-place", tmp_path / "elsewhere" / "model.safetensors"))
 
     response = client.get("/api/v2/models/scan_folder", params={"scan_path": str(tmp_path / "Models")})
 
     assert response.status_code == 200
     [row] = response.json()
-    assert Path(row["path"]).resolve() == model_file.resolve()
+    assert Path(row["path"]).name == "model.safetensors"
+    assert Path(row["path"]).parent.name == ("diffusion_models" if alias_first else "DiffusionModels")
     assert row["is_installed"] is True
     assert row["installed_model_key"] == "in-place"
 
@@ -1717,6 +1726,26 @@ def test_scan_folder_keeps_a_model_reached_through_a_link_inside_core(
 
     assert response.status_code == 200
     assert [Path(row["path"]).resolve() for row in response.json()] == [(public_dir / "model.ckpt").resolve()]
+
+
+def test_scan_folder_hides_a_core_folder_moved_elsewhere_by_a_link(
+    client: TestClient, scan_folder_routes: Any, mm2_app_config: Any, tmp_path: Path
+) -> None:
+    models_path = mm2_app_config.models_path
+    moved = tmp_path / "external" / "upscaling"
+    (moved / "realesrgan").mkdir(parents=True)
+    (moved / "realesrgan" / "RealESRGAN_x4plus.pth").write_text("")
+    (models_path / "core").mkdir(exist_ok=True)
+    (models_path / "core" / "upscaling").symlink_to(moved, target_is_directory=True)
+    (models_path / "sdxl").mkdir()
+    (models_path / "sdxl" / "user.safetensors").write_text("")
+
+    response = client.get("/api/v2/models/scan_folder", params={"scan_path": str(models_path)})
+
+    assert response.status_code == 200
+    assert [Path(row["path"]).resolve() for row in response.json()] == [
+        (models_path / "sdxl" / "user.safetensors").resolve()
+    ]
 
 
 def test_scan_folder_survives_an_installed_record_whose_path_now_loops(

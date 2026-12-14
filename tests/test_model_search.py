@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -191,10 +192,31 @@ def test_model_search_skips_a_symlinked_directory(model_search: tuple[ModelSearc
     search, tmp_path = model_search
 
     model_dir = tmp_path / "models" / "sd"
+    (model_dir / "v1").mkdir(parents=True)
+    model_file = model_dir / "model.safetensors"
+    model_file.write_text("")
+    nested_file = model_dir / "v1" / "nested.safetensors"
+    nested_file.write_text("")
+    (tmp_path / "models" / "sd_link").symlink_to(model_dir, target_is_directory=True)
+
+    found = search.search(tmp_path / "models")
+
+    assert len(found) == 2
+    assert {path.resolve() for path in found} == {model_file.resolve(), nested_file.resolve()}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
+def test_model_search_skips_a_junctioned_directory(model_search: tuple[ModelSearch, Path]):
+    """Stability Matrix links folders with junctions on Windows, and a junction is not a symlink to `os.DirEntry`."""
+    import _winapi
+
+    search, tmp_path = model_search
+
+    model_dir = tmp_path / "models" / "sd"
     model_dir.mkdir(parents=True)
     model_file = model_dir / "model.safetensors"
     model_file.write_text("")
-    (tmp_path / "models" / "sd_link").symlink_to(model_dir, target_is_directory=True)
+    _winapi.CreateJunction(str(model_dir), str(tmp_path / "models" / "sd_junction"))
 
     found = search.search(tmp_path / "models")
 
@@ -238,14 +260,19 @@ def test_model_search_survives_a_symlink_cycle(model_search: tuple[ModelSearch, 
     assert next(iter(found)).name == "model.ckpt"
 
 
+@pytest.mark.parametrize("deep_branch_first", [True, False])
 def test_model_search_walks_the_shortest_path_to_a_linked_directory(
-    model_search: tuple[ModelSearch, Path], monkeypatch: pytest.MonkeyPatch
+    model_search: tuple[ModelSearch, Path], monkeypatch: pytest.MonkeyPatch, deep_branch_first: bool
 ):
     """A directory first reached past the depth limit must not hide a shorter path to it."""
     search, tmp_path = model_search
-    # Directory order is up to the filesystem; list the deep branch first, the order that used to hide `child`.
+    # Directory order is up to the filesystem, and either order hides `child` from some depth-first walk.
     real_scandir = os.scandir
-    monkeypatch.setattr(os, "scandir", lambda path: sorted(real_scandir(path), key=lambda entry: entry.name))
+    monkeypatch.setattr(
+        os,
+        "scandir",
+        lambda path: sorted(real_scandir(path), key=lambda entry: entry.name, reverse=not deep_branch_first),
+    )
 
     child = tmp_path / "child"
     (child / "inner").mkdir(parents=True)
