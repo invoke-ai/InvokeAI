@@ -2462,8 +2462,12 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     model,
     type: 'sensenova_model_loader',
   });
+  const referenceImages = getEnabledReferenceImages(settings.referenceImages, 'sensenova_reference_image').flatMap(
+    ({ config }) => (config.image ? [toImageField(config.image)] : [])
+  );
   const posCond = addNode(graph, {
     id: 'pos_cond',
+    ...(referenceImages.length > 0 ? { reference_images: referenceImages } : {}),
     type: 'sensenova_prompt',
   });
   const denoise = addNode(graph, {
@@ -2471,6 +2475,7 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     height: size.height,
     id: 'denoise_latents',
     steps: settings.steps,
+    img_cfg_scale: settings.sensenovaImageCfgScale,
     timestep_shift: settings.sensenovaTimestepShift,
     type: 'sensenova_denoise',
     width: size.width,
@@ -2491,8 +2496,10 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     scheduler: undefined,
     seamless_x: undefined,
     seamless_y: undefined,
+    sensenova_img_cfg_scale: denoise.img_cfg_scale,
     sensenova_timestep_shift: denoise.timestep_shift,
   });
+  addReferenceImageMetadata(graph, settings);
 
   // Queue prompt batching requires a negative-prompt input even when the model does not use it.
   addNode(graph, { id: 'negative_prompt', type: 'string' });

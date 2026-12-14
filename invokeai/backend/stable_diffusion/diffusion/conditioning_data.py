@@ -345,14 +345,25 @@ class MossImageConditioningInfo:
 
 @dataclass
 class SenseNovaConditioningInfo:
-    """Tokenized prompt prefixes for the unified SenseNova model."""
+    """Tokenized prompt prefixes and optional reference features for SenseNova."""
 
     positive_input_ids: torch.Tensor
     unconditional_input_ids: torch.Tensor
+    image_input_ids: torch.Tensor | None = None
+    reference_embeds: torch.Tensor | None = None
+    reference_grid_hw: torch.Tensor | None = None
+    image_context_token_id: int | None = None
+    image_start_token_id: int | None = None
 
     def to(self, device: torch.device | None = None, dtype: torch.dtype | None = None):
         self.positive_input_ids = self.positive_input_ids.to(device=device)
         self.unconditional_input_ids = self.unconditional_input_ids.to(device=device)
+        if self.image_input_ids is not None:
+            self.image_input_ids = self.image_input_ids.to(device=device)
+        if self.reference_embeds is not None:
+            self.reference_embeds = self.reference_embeds.to(device=device, dtype=dtype)
+        if self.reference_grid_hw is not None:
+            self.reference_grid_hw = self.reference_grid_hw.to(device=device)
         return self
 
 

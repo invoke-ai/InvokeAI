@@ -1,0 +1,191 @@
+"""SenseNova denoising reserves memory for the active conditioning branches."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, sentinel
+
+import pytest
+import torch
+from pydantic import ValidationError
+
+from invokeai.app.invocations.fields import MetadataField
+from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.sensenova import sensenova
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
+from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
+    ConditioningFieldData,
+    SenseNovaConditioningInfo,
+)
+
+
+@pytest.fixture
+def denoise_context(monkeypatch):
+    identifier = ModelIdentifierField(
+        key="sensenova",
+        hash="test-hash",
+        name="SenseNova",
+        base=BaseModelType.SenseNova,
+        type=ModelType.Main,
+    )
+    context = MagicMock()
+    context.models.get_config.return_value = identifier
+    context.util.is_canceled.return_value = False
+    context.tensors.save.return_value = "saved-pixels"
+    model = MagicMock(spec=NEOChatModel)
+    model.patch_size = 16
+    model.config = SimpleNamespace(vision_config=SimpleNamespace(max_position_embeddings_vision=256))
+    handle = context.models.load.return_value
+    handle.model = model
+    handle.compute_device = torch.device("cpu")
+    handle.model_on_device.return_value.__enter__.return_value = (None, model)
+    pixels = torch.zeros((1, 3, 64, 96))
+    sampler = MagicMock(return_value=pixels)
+    monkeypatch.setattr(sensenova, "denoise", sampler)
+    conditioning = SenseNovaConditioningInfo(
+        torch.ones((1, 300), dtype=torch.long), torch.ones((1, 9), dtype=torch.long)
+    )
+    context.conditioning.load.return_value = ConditioningFieldData(conditionings=[conditioning])
+    invocation = sensenova.SenseNovaDenoiseInvocation(
+        id="denoise",
+        model=identifier,
+        conditioning=sensenova.SenseNovaConditioningField(
+            conditioning_name="saved-conditioning", model=identifier, prompt="Edit the reference"
+        ),
+        width=96,
+        height=64,
+        steps=2,
+        seed=42,
+    )
+    return invocation, context, model, handle, conditioning, sampler, pixels
+
+
+@pytest.mark.parametrize(
+    ("editing", "cfg", "img_cfg", "image_tokens", "unconditional_tokens"),
+    [
+        (False, 1.0, 1.0, 0, 0),
+        (False, 4.0, 2.0, 0, 9),
+        (True, 1.0, 1.0, 0, 0),
+        (True, 4.0, 1.0, 270, 0),
+        (True, 4.0, 4.0, 0, 9),
+        (True, 4.0, 2.0, 270, 9),
+        (True, 1.0, 2.0, 270, 9),
+    ],
+)
+def test_denoise_reserves_active_prefixes(
+    denoise_context, monkeypatch, editing, cfg, img_cfg, image_tokens, unconditional_tokens
+):
+    invocation, context, model, handle, conditioning, sampler, pixels = denoise_context
+    invocation.cfg_scale = cfg
+    invocation.img_cfg_scale = img_cfg
+    if editing:
+        conditioning.image_input_ids = torch.ones((1, 270), dtype=torch.long)
+        conditioning.reference_embeds = torch.zeros((256, 64), dtype=torch.bfloat16)
+        conditioning.reference_grid_hw = torch.tensor([[32, 32]])
+        conditioning.image_context_token_id = 13
+        conditioning.image_start_token_id = 11
+    reference_tokens = 256 if editing else 0
+    supports = MagicMock(return_value=False)
+    estimate = MagicMock(return_value=123456)
+    monkeypatch.setattr(sensenova, "supports_calibrated_working_memory", supports)
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", estimate)
+
+    result = invocation.invoke(context)
+
+    assert result.metadata.root["generation_mode"] == ("sensenova_img2img" if editing else "sensenova_txt2img")
+    assert result.metadata.root["sensenova_img_cfg_scale"] == img_cfg
+    assert result.metadata.root["sensenova_timestep_shift"] == invocation.timestep_shift
+
+    common = {
+        "width": 96,
+        "height": 64,
+        "positive_tokens": 300,
+        "unconditional_tokens": unconditional_tokens,
+        "device": torch.device("cpu"),
+        "reference_tokens": reference_tokens,
+    }
+    supports.assert_called_once_with(model, **common)
+    estimate.assert_called_once_with(model, **common, image_conditioned_tokens=image_tokens)
+    handle.model_on_device.assert_called_once_with(working_mem_bytes=123456, working_memory=None)
+    sampler.assert_called_once()
+    assert sampler.call_args.args == (model, conditioning)
+    assert sampler.call_args.kwargs["cfg_scale"] == cfg
+    assert sampler.call_args.kwargs["img_cfg_scale"] == img_cfg
+    assert sampler.call_args.kwargs["seed"] == 42
+    handle.model_on_device.return_value.__exit__.assert_called_once()
+    torch.testing.assert_close(context.tensors.save.call_args.kwargs["tensor"], pixels)
+
+
+def test_editing_metadata_preserves_graph_mode_and_records_executed_guidance(denoise_context, monkeypatch):
+    invocation, context, _, _, conditioning, _, _ = denoise_context
+    invocation.img_cfg_scale = 2.0
+    conditioning.image_input_ids = torch.ones((1, 270), dtype=torch.long)
+    conditioning.reference_embeds = torch.zeros((256, 64), dtype=torch.bfloat16)
+    conditioning.reference_grid_hw = torch.tensor([[32, 32]])
+    conditioning.image_context_token_id = 13
+    conditioning.image_start_token_id = 11
+    original = {"generation_mode": "sensenova_txt2img", "sensenova_img_cfg_scale": 1.0}
+    invocation.metadata = MetadataField.model_validate(original)
+    monkeypatch.setattr(sensenova, "supports_calibrated_working_memory", MagicMock(return_value=False))
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", MagicMock(return_value=123456))
+
+    result = invocation.invoke(context)
+
+    assert result.metadata.root["generation_mode"] == "sensenova_txt2img"
+    assert result.metadata.root["sensenova_img_cfg_scale"] == 2.0
+    assert invocation.metadata.root == original
+
+
+def test_text_only_denoise_retains_calibrated_reservation(denoise_context, monkeypatch):
+    invocation, context, model, handle, _, sampler, _ = denoise_context
+    assert invocation.img_cfg_scale == 1.0
+    monkeypatch.setattr(sensenova, "supports_calibrated_working_memory", MagicMock(return_value=True))
+    calibrated = MagicMock(return_value=sentinel.calibrated)
+    fallback = MagicMock()
+    monkeypatch.setattr(sensenova, "estimate_sensenova_working_memory", calibrated)
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", fallback)
+
+    invocation.invoke(context)
+
+    calibrated.assert_called_once_with(
+        model, width=96, height=64, positive_tokens=300, unconditional_tokens=9, device=torch.device("cpu")
+    )
+    fallback.assert_not_called()
+    handle.model_on_device.assert_called_once_with(working_mem_bytes=None, working_memory=sentinel.calibrated)
+    assert sampler.call_args.kwargs["img_cfg_scale"] == 1.0
+
+
+def test_denoise_rejects_editing_without_reference_features(denoise_context):
+    invocation, context, _, handle, conditioning, sampler, _ = denoise_context
+    conditioning.image_input_ids = torch.ones((1, 270), dtype=torch.long)
+    with pytest.raises(ValueError, match="requires reference features"):
+        invocation.invoke(context)
+    handle.model_on_device.assert_not_called()
+    sampler.assert_not_called()
+    context.tensors.save.assert_not_called()
+
+
+def test_denoise_cancellation_releases_device_lock(denoise_context, monkeypatch):
+    invocation, context, _, handle, _, sampler, _ = denoise_context
+    monkeypatch.setattr(sensenova, "supports_calibrated_working_memory", MagicMock(return_value=False))
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", MagicMock(return_value=123456))
+
+    def cancel(*args, **kwargs):
+        context.util.is_canceled.return_value = True
+        kwargs["check_cancel"]()
+
+    sampler.side_effect = cancel
+    with pytest.raises(CanceledException):
+        invocation.invoke(context)
+    sampler.assert_called_once()
+    handle.model_on_device.return_value.__exit__.assert_called_once()
+    context.tensors.save.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [0.9, float("inf"), float("nan")])
+def test_denoise_rejects_invalid_image_guidance(denoise_context, value):
+    invocation, *_ = denoise_context
+    with pytest.raises(ValidationError, match="img_cfg_scale"):
+        sensenova.SenseNovaDenoiseInvocation(
+            id="denoise", model=invocation.model, conditioning=invocation.conditioning, img_cfg_scale=value
+        )

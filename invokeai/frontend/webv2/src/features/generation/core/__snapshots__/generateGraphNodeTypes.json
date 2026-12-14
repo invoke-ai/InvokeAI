@@ -937,6 +937,9 @@
         "seamless_y": [
           false
         ],
+        "sensenova_img_cfg_scale": [
+          1
+        ],
         "sensenova_timestep_shift": [
           3
         ],
@@ -2831,6 +2834,9 @@
         "height": [
           1024
         ],
+        "img_cfg_scale": [
+          1
+        ],
         "is_intermediate": [
           true
         ],
@@ -2875,6 +2881,7 @@
         "is_intermediate": [
           true
         ],
+        "reference_images": [],
         "use_cache": [
           true
         ]

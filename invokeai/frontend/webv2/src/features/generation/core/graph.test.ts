@@ -1427,14 +1427,48 @@ describe('ERNIE-Image loader components', () => {
 });
 
 describe('SenseNova graphs', () => {
-  it('records the timestep shift without unsupported sampling parameters', () => {
-    const model: MainModelConfig = {
-      base: 'sensenova',
-      format: 'diffusers',
-      key: 'sensenova',
-      name: 'SenseNova',
-      type: 'main',
+  const model: MainModelConfig = {
+    base: 'sensenova',
+    format: 'diffusers',
+    key: 'sensenova',
+    name: 'SenseNova',
+    type: 'main',
+  };
+
+  it('passes enabled references in list order using crops and records their original assets', () => {
+    const cropped = {
+      crop: {
+        box: { height: 256, width: 320, x: 40, y: 50 },
+        image: { height: 256, image_name: 'crop.png', width: 320 },
+        ratio: null,
+      },
+      original: { image: { height: 768, image_name: 'original.png', width: 512 } },
     };
+    const referenceImages: GenerateReferenceImage[] = [
+      { config: { image: cropped, type: 'sensenova_reference_image' }, id: 'first', isEnabled: true },
+      { config: { image: refImage, type: 'sensenova_reference_image' }, id: 'off', isEnabled: false },
+      { config: { image: refImage, type: 'sensenova_reference_image' }, id: 'last', isEnabled: true },
+    ];
+    const graph = compile(model, { referenceImages });
+
+    expect(getNodeByType(graph, 'sensenova_prompt')?.reference_images).toEqual([
+      { image_name: 'crop.png' },
+      { image_name: 'reference.png' },
+    ]);
+    expect(getNodeByType(graph, 'core_metadata')?.ref_images).toEqual([referenceImages[0], referenceImages[2]]);
+    const plain = compile(model, { referenceImages: [referenceImages[1]!] });
+
+    expect(getNodeByType(plain, 'sensenova_prompt')).not.toHaveProperty('reference_images');
+    expect(getNodeByType(plain, 'core_metadata')?.ref_images).toEqual([]);
+  });
+
+  it('rejects invalid Image CFG before compiling a SenseNova graph', () => {
+    expect(() => compile(model, { sensenovaImageCfgScale: NaN })).toThrow(
+      'SenseNova Image CFG must be a finite number of at least 1.'
+    );
+  });
+
+  it('records the timestep shift without unsupported sampling parameters', () => {
     const graph = compile(model, { clipSkip: 2, negativePrompt: 'unused negative prompt' });
     const metadata = getNodeByType(graph, 'core_metadata');
 
@@ -1448,15 +1482,18 @@ describe('SenseNova graphs', () => {
 
     expect(record).toMatchObject({
       generation_mode: 'sensenova_txt2img',
+      sensenova_img_cfg_scale: 1,
       sensenova_timestep_shift: 3,
     });
 
-    const tunedGraph = compile(model, { sensenovaTimestepShift: 4.5 });
+    const tunedGraph = compile(model, { sensenovaImageCfgScale: 2.5, sensenovaTimestepShift: 4.5 });
 
     expect(getNodeByType(tunedGraph, 'sensenova_denoise')).toMatchObject({
+      img_cfg_scale: 2.5,
       timestep_shift: 4.5,
     });
     expect(getNodeByType(tunedGraph, 'core_metadata')).toMatchObject({
+      sensenova_img_cfg_scale: 2.5,
       sensenova_timestep_shift: 4.5,
     });
     expect(record).not.toHaveProperty('clip_skip');

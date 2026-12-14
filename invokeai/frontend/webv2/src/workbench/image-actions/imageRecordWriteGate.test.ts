@@ -405,6 +405,7 @@ const VARIATIONS = {
   qwenImageEncoderQuantization: ({ settings }) =>
     others(settings.qwenImageEncoderQuantization, ['none', 'int8', 'nf4']),
   qwenImageShift: ({ settings }) => nullableNumber(2, 4)(settings.qwenImageShift),
+  sensenovaImageCfgScale: ({ settings }) => stepped(0.5, 1, 10)(settings.sensenovaImageCfgScale),
   sensenovaTimestepShift: ({ settings }) => stepped(0.5, 0.1, 10)(settings.sensenovaTimestepShift),
   wanGuidanceScaleLowNoise: ({ settings }) => nullableNumber(2, 4)(settings.wanGuidanceScaleLowNoise),
   zImageSeedVarianceEnabled: ({ settings }) => flip(settings.zImageSeedVarianceEnabled),

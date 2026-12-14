@@ -1333,7 +1333,7 @@
       "scheduler_set": null,
       "scheduler_applies_to_graph": false,
       "control_kinds": [],
-      "max_reference_images": 0,
+      "max_reference_images": 4,
       "reference_images_require_variant": null,
       "reference_images_require_vision_tower": false,
       "supports_regional_guidance": false,

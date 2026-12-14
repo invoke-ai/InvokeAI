@@ -92,7 +92,18 @@ def test_reference_images_and_the_conditions_on_them() -> None:
     supported = {
         b.value for b in generative_bases() if (f := get(b, FeaturesFacet)) is not None and f.supports_reference_images
     }
-    assert supported == {"flux", "flux2", "flux3", "sd-1", "sdxl", "qwen-image", "krea-2", "anima", "qwen-image-2-1"}
+    assert supported == {
+        "flux",
+        "flux2",
+        "flux3",
+        "sd-1",
+        "sdxl",
+        "qwen-image",
+        "krea-2",
+        "anima",
+        "qwen-image-2-1",
+        "sensenova",
+    }
 
     needs_tower = {
         b.value
@@ -111,6 +122,9 @@ def test_reference_images_and_the_conditions_on_them() -> None:
     # Up to four images, attended together by `anima_denoise` (experimental: the adapter was trained on one).
     anima = get(BaseModelType.Anima, FeaturesFacet)
     assert anima is not None and anima.max_reference_images == 4
+
+    sensenova = get(BaseModelType.SenseNova, FeaturesFacet)
+    assert sensenova is not None and sensenova.max_reference_images == 4
 
 
 def test_regional_guidance_and_its_negative_subset() -> None:

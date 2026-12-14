@@ -15,6 +15,7 @@ import {
   clampDimension,
   clampPidSteps,
   DEFAULT_COMPONENT_SLOTS,
+  DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
   DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
   type DefaultComponentSlot,
   cloneGenerateWidgetValues,
@@ -720,7 +721,16 @@ const getFamilyTuning = (
       DEFAULT_SENSENOVA_TIMESTEP_SHIFT
     );
 
-    return shift === undefined ? {} : { sensenovaTimestepShift: shift };
+    const imageCfg = recordedOrDefault(
+      'sensenova_img_cfg_scale',
+      getBoundedNumber(metadata, 'sensenova_img_cfg_scale', 1, Number.MAX_VALUE) ?? undefined,
+      DEFAULT_SENSENOVA_IMAGE_CFG_SCALE
+    );
+
+    return {
+      ...(imageCfg === undefined ? {} : { sensenovaImageCfgScale: imageCfg }),
+      ...(shift === undefined ? {} : { sensenovaTimestepShift: shift }),
+    };
   }
 
   if (model.base === 'qwen-image') {

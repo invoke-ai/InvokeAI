@@ -466,3 +466,80 @@ def test_factory_refuses_sensenova_without_weights(tokenizer_checkpoint):
         and "Install the native SenseNova BF16 checkpoint" in str(error)
         for error in result.invalid_matches
     )
+
+
+def test_vision_encoder_loader_loads_only_tower(tiny_checkpoint, tokenizer_checkpoint, monkeypatch):
+    import logging
+    from unittest.mock import Mock
+
+    from invokeai.app.services.config.config_default import get_config
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+    from invokeai.backend.model_manager.configs.main import Main_Diffusers_SenseNova_Config
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+    from invokeai.backend.model_manager.load.model_loaders.sensenova import SenseNovaModelLoader
+    from invokeai.backend.model_manager.taxonomy import SubModelType
+    from invokeai.backend.quantization import fp8_scaled
+    from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
+
+    directory, weights = tiny_checkpoint
+    expected = {name: tensor for name, tensor in weights.items() if name.startswith("vision_model.")}
+    config = ModelConfigFactory.from_model_on_disk(tokenizer_checkpoint).config
+    assert isinstance(config, Main_Diffusers_SenseNova_Config)
+
+    loader = SenseNovaModelLoader(
+        app_config=get_config(),
+        logger=logging.getLogger(__name__),
+        ram_cache=Mock(spec=ModelCache),
+    )
+
+    original_load = fp8_scaled.load_safetensors_checkpoint
+    loaded_keys = set()
+
+    def record_load(*args, **kwargs):
+        tensors = original_load(*args, **kwargs)
+        loaded_keys.update(tensors)
+        return tensors
+
+    monkeypatch.setattr(fp8_scaled, "load_safetensors_checkpoint", record_load)
+
+    assert loader.get_size_fs(config, directory, SubModelType.VisionEncoder) == sum(
+        tensor.numel() * tensor.element_size() for tensor in expected.values()
+    )
+    tower = loader._load_model(config, SubModelType.VisionEncoder)
+
+    assert isinstance(tower, NEOVisionModel)
+    assert not tower.training
+    assert loaded_keys == expected.keys()
+    actual = tower.state_dict()
+    assert actual.keys() == {name.removeprefix("vision_model.") for name in expected}
+    for name, tensor in actual.items():
+        assert tensor.device.type == "cpu"
+        assert tensor.dtype == torch.bfloat16
+        assert torch.equal(tensor, expected[f"vision_model.{name}"]), name
+
+
+@pytest.mark.parametrize(
+    ("missing", "message"),
+    [(True, "vision tower index does not match"), (False, "has shape")],
+)
+def test_vision_encoder_rejects_invalid_tensor(tiny_checkpoint, missing, message):
+    from invokeai.backend.sensenova.checkpoint import load_sensenova_vision_encoder
+
+    directory, _ = tiny_checkpoint
+    index_path = directory / "model.safetensors.index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    name = next(name for name in index["weight_map"] if name.startswith("vision_model."))
+    shard = directory / index["weight_map"][name]
+    weights = load_file(shard)
+
+    if missing:
+        del weights[name]
+        del index["weight_map"][name]
+        index_path.write_text(json.dumps(index), encoding="utf-8")
+    else:
+        weights[name] = torch.zeros((1,), dtype=torch.bfloat16)
+
+    save_file(weights, shard)
+
+    with pytest.raises(ValueError, match=message):
+        load_sensenova_vision_encoder(directory)

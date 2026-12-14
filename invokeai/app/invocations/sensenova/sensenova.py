@@ -1,4 +1,4 @@
-"""Native SenseNova text-to-image workflow invocations."""
+"""Native SenseNova image generation and editing workflow invocations."""
 
 import torch
 from PIL import Image
@@ -13,6 +13,7 @@ from invokeai.app.invocations.baseinvocation import (
 )
 from invokeai.app.invocations.fields import (
     FieldDescriptions,
+    ImageField,
     Input,
     InputField,
     LatentsField,
@@ -30,15 +31,20 @@ from invokeai.app.services.session_processor.session_processor_common import Can
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
+from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
+from invokeai.backend.sensenova.editing_conditioning import encode_reference_patches, tokenize_edit_prompt
+from invokeai.backend.sensenova.reference_images import MAX_REFERENCE_IMAGES, preprocess_reference_image
 from invokeai.backend.sensenova.sampling import (
     MAX_TIMESTEP_SHIFT,
     MIN_TIMESTEP_SHIFT,
     denoise,
+    guidance_branches,
     tokenize_prompt,
     validate_image_size,
     validate_vision_image_size,
 )
 from invokeai.backend.sensenova.working_memory import (
+    estimate_reference_working_memory_bytes,
     estimate_sensenova_working_memory,
     estimate_working_memory_bytes,
     supports_calibrated_working_memory,
@@ -106,11 +112,11 @@ class SenseNovaConditioningOutput(BaseInvocationOutput):
     title="Prompt - SenseNova",
     tags=["prompt", "conditioning", "sensenova"],
     category="conditioning",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class SenseNovaPromptInvocation(BaseInvocation):
-    """Tokenize the positive and empty unconditional prompt prefixes."""
+    """Prepare text-only or reference-conditioned SenseNova prompt prefixes."""
 
     model: ModelIdentifierField = InputField(
         description="SenseNova main model.",
@@ -119,7 +125,13 @@ class SenseNovaPromptInvocation(BaseInvocation):
 
     prompt: str = InputField(
         default="",
-        description="Positive image generation prompt.",
+        description="Positive image generation or editing prompt.",
+    )
+
+    reference_images: list[ImageField] | None = InputField(
+        default=None,
+        max_length=MAX_REFERENCE_IMAGES,
+        description="Ordered reference images for instruction-based editing.",
     )
 
     def invoke(self, context: InvocationContext) -> SenseNovaConditioningOutput:
@@ -130,11 +142,48 @@ class SenseNovaPromptInvocation(BaseInvocation):
 
         identifier = ModelIdentifierField.from_config(config)
 
+        features: list[torch.Tensor] = []
+        grids: list[torch.Tensor] = []
+        if self.reference_images:
+            for reference in self.reference_images:
+                if context.util.is_canceled():
+                    raise CanceledException
+
+                handle = context.models.load(identifier, SubModelType.VisionEncoder)
+                tower = handle.model
+                if not isinstance(tower, NEOVisionModel):
+                    raise ValueError("Expected a SenseNova understanding vision tower.")
+
+                max_side = tower.config.patch_size * tower.config.max_position_embeddings_vision
+                pixels, grid = preprocess_reference_image(
+                    context.images.get_pil(reference.image_name),
+                    reference_count=len(self.reference_images),
+                    max_side=max_side,
+                )
+                working_mem_bytes = estimate_reference_working_memory_bytes(tower, patch_count=pixels.shape[0])
+                if context.util.is_canceled():
+                    raise CanceledException
+                with handle.model_on_device(working_mem_bytes=working_mem_bytes) as (_, tower):
+                    features.append(encode_reference_patches(tower, pixels, grid, device=handle.compute_device))
+                grids.append(grid)
+                del pixels, tower, handle
+
+            if context.util.is_canceled():
+                raise CanceledException
+
         tokenizer_handle = context.models.load(identifier, SubModelType.Tokenizer)
 
         with tokenizer_handle.model_in_ram() as tokenizer:
             template = tokenizer.init_kwargs["sensenova_template"]
-            conditioning = tokenize_prompt(tokenizer, self.prompt, template)
+            if features:
+                conditioning = tokenize_edit_prompt(
+                    tokenizer, self.prompt, template, torch.cat(features), torch.cat(grids)
+                )
+            else:
+                conditioning = tokenize_prompt(tokenizer, self.prompt, template)
+
+        if self.reference_images and context.util.is_canceled():
+            raise CanceledException
 
         name = context.conditioning.save(ConditioningFieldData(conditionings=[conditioning]))
 
@@ -152,7 +201,7 @@ class SenseNovaPromptInvocation(BaseInvocation):
     title="Denoise - SenseNova",
     tags=["image", "denoise", "sensenova"],
     category="image",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -193,6 +242,13 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
         ge=1.0,
         allow_inf_nan=False,
         description=FieldDescriptions.cfg_scale,
+    )
+
+    img_cfg_scale: float = InputField(
+        default=1.0,
+        ge=1.0,
+        allow_inf_nan=False,
+        description="Image guidance scale for reference-conditioned generation.",
     )
 
     seed: int = InputField(
@@ -259,7 +315,16 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
 
         device = handle.compute_device
         positive_tokens = conditioning.positive_input_ids.shape[1]
-        unconditional_tokens = conditioning.unconditional_input_ids.shape[1] if self.cfg_scale > 1 else 0
+        needs_image, needs_unconditional = guidance_branches(conditioning, self.cfg_scale, self.img_cfg_scale)
+        unconditional_tokens = conditioning.unconditional_input_ids.shape[1] if needs_unconditional else 0
+        image_input_ids = conditioning.image_input_ids
+        image_conditioned_tokens = image_input_ids.shape[1] if needs_image and image_input_ids is not None else 0
+        reference_tokens = 0
+        if image_input_ids is not None:
+            reference_embeds = conditioning.reference_embeds
+            if reference_embeds is None or reference_embeds.ndim != 2 or reference_embeds.shape[0] == 0:
+                raise ValueError("SenseNova editing requires reference features.")
+            reference_tokens = reference_embeds.shape[0]
 
         working_memory = None
         working_mem_bytes = None
@@ -271,6 +336,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
             positive_tokens=positive_tokens,
             unconditional_tokens=unconditional_tokens,
             device=device,
+            reference_tokens=reference_tokens,
         ):
             working_memory = estimate_sensenova_working_memory(
                 model,
@@ -288,6 +354,8 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 positive_tokens=positive_tokens,
                 unconditional_tokens=unconditional_tokens,
                 device=device,
+                image_conditioned_tokens=image_conditioned_tokens,
+                reference_tokens=reference_tokens,
             )
 
         with handle.model_on_device(
@@ -304,6 +372,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 seed=self.seed,
                 device=handle.compute_device,
                 timestep_shift=self.timestep_shift,
+                img_cfg_scale=self.img_cfg_scale,
                 step_callback=on_step,
                 check_cancel=check_cancel,
             ).cpu()
@@ -315,7 +384,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
         metadata = build_denoise_metadata(
             self.metadata,
             {
-                "generation_mode": "sensenova_txt2img",
+                "generation_mode": "sensenova_img2img" if image_input_ids is not None else "sensenova_txt2img",
                 "model": identifier,
                 "positive_prompt": self.conditioning.prompt,
                 "width": self.width,
@@ -324,6 +393,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 "cfg_scale": self.cfg_scale,
                 "seed": self.seed,
                 "sensenova_timestep_shift": self.timestep_shift,
+                "sensenova_img_cfg_scale": self.img_cfg_scale,
             },
         )
 

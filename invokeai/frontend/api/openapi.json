@@ -32568,6 +32568,7 @@
                   "moss_image_inpaint",
                   "moss_image_outpaint",
                   "sensenova_txt2img",
+                  "sensenova_img2img",
                   "wan_txt2img",
                   "wan_img2img",
                   "wan_inpaint",
@@ -93478,6 +93479,7 @@
               "qwen_image_qwen_vl_encoder",
               "qwen_image_shift",
               "qwen_image_vae",
+              "sensenova_img_cfg_scale",
               "sensenova_timestep_shift",
               "wan_component_source",
               "wan_guidance_scale_low_noise",
@@ -94011,6 +94013,7 @@
               "ltx2_noise_scale",
               "ltx2_stg_scale",
               "qwen_image_shift",
+              "sensenova_img_cfg_scale",
               "sensenova_timestep_shift",
               "wan_guidance_scale_low_noise",
               "z_image_seed_variance_strength",
@@ -94161,6 +94164,7 @@
               "ltx2_noise_scale",
               "ltx2_stg_scale",
               "qwen_image_shift",
+              "sensenova_img_cfg_scale",
               "sensenova_timestep_shift",
               "wan_guidance_scale_low_noise",
               "z_image_seed_variance_strength",
@@ -118040,6 +118044,17 @@
             "title": "Cfg Scale",
             "type": "number"
           },
+          "img_cfg_scale": {
+            "default": 1.0,
+            "description": "Image guidance scale for reference-conditioned generation.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 1.0,
+            "orig_default": 1.0,
+            "orig_required": false,
+            "title": "Img Cfg Scale",
+            "type": "number"
+          },
           "seed": {
             "default": 0,
             "description": "Random seed.",
@@ -118076,7 +118091,7 @@
         "tags": ["image", "denoise", "sensenova"],
         "title": "Denoise - SenseNova",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -118164,7 +118179,7 @@
         "category": "conditioning",
         "class": "invocation",
         "classification": "prototype",
-        "description": "Tokenize the positive and empty unconditional prompt prefixes.",
+        "description": "Prepare text-only or reference-conditioned SenseNova prompt prefixes.",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -118208,13 +118223,34 @@
           },
           "prompt": {
             "default": "",
-            "description": "Positive image generation prompt.",
+            "description": "Positive image generation or editing prompt.",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
             "orig_required": false,
             "title": "Prompt",
             "type": "string"
+          },
+          "reference_images": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ImageField"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Ordered reference images for instruction-based editing.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Reference Images"
           },
           "type": {
             "const": "sensenova_prompt",
@@ -118228,7 +118264,7 @@
         "tags": ["prompt", "conditioning", "sensenova"],
         "title": "Prompt - SenseNova",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/SenseNovaConditioningOutput"
         }

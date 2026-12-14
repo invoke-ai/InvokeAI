@@ -21,6 +21,7 @@ import {
   DEFAULT_FLUX_DYPE_EXPONENT,
   DEFAULT_FLUX_DYPE_SCALE,
   DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
+  DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
   DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
   DEFAULT_TIMESTEP_SHIFT,
   FLUX_DYPE_PRESETS,
@@ -122,6 +123,7 @@ const selectRenderSettings = pickGenerateSettings([
   'scheduler',
   'seed',
   'seedMode',
+  'sensenovaImageCfgScale',
   'sensenovaTimestepShift',
   'steps',
   'wanGuidanceScaleLowNoise',
@@ -745,6 +747,27 @@ export const GenerateRenderSection = ({
           {/* The scrubber shows the message; this adds its one-step fix. */}
           <GenerateIssueNotes field="cfgScale" fixesOnly section="render" />
         </>
+      ) : null}
+      {familyBase === 'sensenova' ? (
+        <GenerateFieldContextMenu
+          fieldLabel={t('widgets.generate.sensenovaImageCfg')}
+          copyValue={() => String(settings.sensenovaImageCfgScale)}
+          isAtDefault={settings.sensenovaImageCfgScale === DEFAULT_SENSENOVA_IMAGE_CFG_SCALE}
+          resetLabel={t('widgets.generate.resetToDefault')}
+          onReset={() => onCommit({ sensenovaImageCfgScale: DEFAULT_SENSENOVA_IMAGE_CFG_SCALE })}
+        >
+          <ScrubberField
+            defaultValue={DEFAULT_SENSENOVA_IMAGE_CFG_SCALE}
+            helpText={t('widgets.generate.sensenovaImageCfgHelp')}
+            inputMax={getGuidanceInputMax(null)}
+            label={t('widgets.generate.sensenovaImageCfg')}
+            max={10}
+            min={1}
+            step={0.1}
+            value={settings.sensenovaImageCfgScale}
+            onChange={(sensenovaImageCfgScale) => onCommit({ sensenovaImageCfgScale })}
+          />
+        </GenerateFieldContextMenu>
       ) : null}
       {strengthField}
       {familyBase === 'sensenova' ? (

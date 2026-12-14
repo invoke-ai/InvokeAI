@@ -122,6 +122,7 @@ import {
   DEFAULT_KREA2_STYLE_STRENGTH,
   DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
   DEFAULT_REFERENCE_IMAGE_LIMIT,
+  DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
   DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
   DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
   DEFAULT_ZIMAGE_SEED_VARIANCE_STRENGTH,
@@ -638,6 +639,7 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     zImageSeedVarianceStrength: DEFAULT_ZIMAGE_SEED_VARIANCE_STRENGTH,
     zImageSeedVarianceRandomizePercent: DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
     qwenImageShift: null,
+    sensenovaImageCfgScale: DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
     sensenovaTimestepShift: DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
     qwenImageEncoderQuantization: 'none',
     mossImageUncondSkipLayers: [...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS],
@@ -2321,6 +2323,10 @@ const getFamilyDefaultReferenceImageConfig = (
     return { image, type: 'qwen_image_2_1_reference_image' };
   }
 
+  if (modelBase === 'sensenova') {
+    return { image, type: 'sensenova_reference_image' };
+  }
+
   const adapterModel = findDefaultIpAdapter(models, modelBase);
 
   return {
@@ -2351,6 +2357,8 @@ const getReferenceImageConfigSupported = (
     case 'qwen_image_2_1_reference_image':
       // The encoder decides whether they run (see `isReferenceImageSupported`); the type fits the base alone.
       return model.type !== 'external_image_generator' && model.base === 'qwen-image-2-1';
+    case 'sensenova_reference_image':
+      return model.type !== 'external_image_generator' && model.base === 'sensenova';
     case 'flux_kontext_reference_image':
       return (
         isFluxMainModel(model) &&
@@ -3470,6 +3478,17 @@ const getModelFamilyValidationIssues = (model: MainModelConfig, settings: Genera
         `Krea-2 rebalance weights must be ${KREA2_REBALANCE_WEIGHT_COUNT} comma-separated numbers.`,
         { field: 'krea2RebalanceWeights', section: 'render' }
       )
+    );
+  }
+
+  if (
+    model.base === 'sensenova' &&
+    (!Number.isFinite(settings.sensenovaImageCfgScale) || settings.sensenovaImageCfgScale < 1)
+  ) {
+    issues.push(
+      createUntranslatedGenerationIssue('SenseNova Image CFG must be a finite number of at least 1.', {
+        section: 'render',
+      })
     );
   }
 
