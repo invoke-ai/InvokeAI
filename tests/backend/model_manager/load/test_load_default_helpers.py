@@ -247,7 +247,10 @@ class TestGetSizeFs:
     def test_qwen_vl_single_file_admits_cold_vendored_tokenizer_parse_then_skips_warm_parse(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_format: ModelFormat
     ) -> None:
-        from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+        """Cold admission reserves the vendored tokenizer folder's own bytes plus the family
+        allowance; the checkpoint itself never sizes the tokenizer, and a warm cache skips the parse.
+        The fixture counts the shipped tokenizer.json.gz and tokenizer_config.json, not the weight
+        file. The expected bytes are independent of the production sizing helper."""
         from invokeai.backend.qwen2_5_vl import qwen2_5_vl_assets
 
         checkpoint = tmp_path / "qwen_vl.safetensors"
@@ -259,16 +262,19 @@ class TestGetSizeFs:
             format=model_format,
         )
         loader = self._qwen_loader(model_format)
-        cold_parse_bytes = calc_tokenizer_size_by_fs(
-            qwen2_5_vl_assets._TOKENIZER_DIR, runtime_overhead_bytes=130 * 2**20
-        )
+
+        tokenizer_dir = tmp_path / "tokenizer_assets"
+        tokenizer_dir.mkdir()
+        (tokenizer_dir / "tokenizer.json.gz").write_bytes(b"\0" * 1000)
+        (tokenizer_dir / "tokenizer_config.json").write_bytes(b"\0" * 2000)
+        (tokenizer_dir / "model.safetensors").write_bytes(b"\0" * 4096)
+        monkeypatch.setattr(qwen2_5_vl_assets, "_TOKENIZER_DIR", tokenizer_dir)
         monkeypatch.setattr(
             qwen2_5_vl_assets.load_bundled_qwen2_5_vl_tokenizer, "cache_info", lambda: SimpleNamespace(currsize=0)
         )
 
-        assert cold_parse_bytes > 100 * 2**20
         assert loader.get_size_fs(config, checkpoint, SubModelType.Tokenizer) == 0
-        assert loader._get_host_bytes_needed(config, checkpoint, SubModelType.Tokenizer) == cold_parse_bytes
+        assert loader._get_host_bytes_needed(config, checkpoint, SubModelType.Tokenizer) == 3000 + 130 * 2**20
 
         monkeypatch.setattr(
             qwen2_5_vl_assets.load_bundled_qwen2_5_vl_tokenizer, "cache_info", lambda: SimpleNamespace(currsize=1)
@@ -521,6 +527,133 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
             loader._load_model.assert_called_once()  # type: ignore[attr-defined]
         # Integrated CUDA samples live headroom for the admission decision either way.
         assert host_available.called
+    finally:
+        if claim is not None:
+            claim.release()
+        cache.shutdown()
+
+
+def _byte_level_cold_loader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headroom_bytes: int
+) -> tuple[MagicMock, MagicMock, SimpleNamespace]:
+    """A ModelLoader on an integrated-CUDA cache whose host headroom is pinned to `headroom_bytes`,
+    sizing a 2 MiB model so admission is decided by exact bytes, not a ratio."""
+    from invokeai.backend.model_manager.load.load_default import ModelLoader
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache._execution_device = torch.device("cuda:0")
+    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: headroom_bytes)
+    loader = ModelLoader.__new__(ModelLoader)
+    loader._torch_dtype = torch.float32
+    loader._torch_device = torch.device("cuda:0")
+    loader._ram_cache = cache
+    loader._app_config = SimpleNamespace(log_memory_usage=False)
+    loader._logger = MagicMock()
+    loader.config_check = None
+    loader._get_model_path = lambda _config: tmp_path  # type: ignore[method-assign]
+    loader.get_size_fs = lambda *_args: 2 * 1024**2  # type: ignore[method-assign]
+    loader._report_inert_fp8_request = lambda *_args: None  # type: ignore[method-assign]
+    loader._load_model = MagicMock(return_value=torch.nn.Linear(1, 1))  # type: ignore[attr-defined]
+    config = SimpleNamespace(
+        base="base",
+        type="type",
+        name="Byte model",
+        key="model",
+        path=str(tmp_path),
+        repo_variant=None,
+        submodels=None,
+        cpu_only=True,
+    )
+    return loader, cache, config  # type: ignore[return-value]
+
+
+@pytest.mark.parametrize(("headroom_bytes", "admitted"), [(2 * 1024**2, True), (2 * 1024**2 - 1, False)])
+def test_integrated_cold_load_admits_exact_fit_and_refuses_a_one_byte_shortfall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headroom_bytes: int, admitted: bool
+) -> None:
+    """Host admission is byte-exact: exactly the model's size is admitted, one byte less is refused
+    before the model is constructed. The refusal is exactly torch.OutOfMemoryError naming the model,
+    caused by the admission MemoryError — the contract every loader's reservation relies on."""
+    loader, cache, config = _byte_level_cold_loader(tmp_path, monkeypatch, headroom_bytes)
+    claim = None
+    try:
+        if admitted:
+            record, claim = loader._load_and_cache(config, None)
+            assert record.cached_model.model is not None
+            loader._load_model.assert_called_once()  # type: ignore[attr-defined]
+        else:
+            with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory") as exc_info:
+                loader._load_and_cache(config, None)
+            refusal = exc_info.value
+            assert type(refusal) is torch.OutOfMemoryError
+            assert str(refusal).count("Byte model") == 1
+            assert str(refusal).startswith("Loading model 'Byte model' failed:")
+            # Refusal precedes construction, so nothing was read or built.
+            loader._load_model.assert_not_called()  # type: ignore[attr-defined]
+            # The refusal is caused by the admission MemoryError, not a bare re-raise.
+            assert isinstance(refusal.__cause__, MemoryError)
+    finally:
+        if claim is not None:
+            claim.release()
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("stage", ["construction", "cache_wrapper"])
+@pytest.mark.parametrize("error_type", [MemoryError, torch.OutOfMemoryError])
+def test_integrated_cold_load_translates_post_admission_allocation_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str, error_type: type[Exception]
+) -> None:
+    """Both construction and cache wrapping can fail after a successful host admission."""
+    loader, cache, config = _byte_level_cold_loader(tmp_path, monkeypatch, 2 * 1024**2)
+    error = error_type("allocation failed")
+    if stage == "construction":
+        loader._load_model.side_effect = error
+    else:
+        monkeypatch.setattr(model_cache_module, "apply_custom_layers_to_model", MagicMock(side_effect=error))
+
+    try:
+        with pytest.raises(torch.OutOfMemoryError, match="allocation failed") as exc_info:
+            loader._load_and_cache(config, SubModelType.TextEncoder)
+        if error_type is MemoryError:
+            assert type(exc_info.value) is torch.OutOfMemoryError
+            assert str(exc_info.value) == f"Loading model 'Byte model (text_encoder)' failed: {error}"
+            assert exc_info.value.__cause__ is error
+        else:
+            assert exc_info.value is error
+        loader._load_model.assert_called_once()
+        with pytest.raises(IndexError):
+            cache.get(loader._get_cache_key(config, SubModelType.TextEncoder))
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cold_load_cache_hit_does_not_admit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A warm cache entry is returned without a second admission: neither make_room nor construction
+    runs, so a cache hit never re-sizes or re-reads the model."""
+    loader, cache, config = _byte_level_cold_loader(tmp_path, monkeypatch, 2 * 1024**2)
+    cache_key = loader._get_cache_key(config, None)
+    cache.put(cache_key, torch.nn.Linear(1, 1))
+    make_room = MagicMock(side_effect=AssertionError("cache hit must not admit"))
+    loader._ram_cache.make_room = make_room  # type: ignore[method-assign]
+    claim = None
+    try:
+        record, claim = loader._load_and_cache(config, None)
+        assert record.cached_model.model is not None
+        make_room.assert_not_called()
+        loader._load_model.assert_not_called()  # type: ignore[attr-defined]
     finally:
         if claim is not None:
             claim.release()

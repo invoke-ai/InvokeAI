@@ -8,7 +8,6 @@ from typing import Callable, Iterable, Iterator, Optional, Type
 
 from picklescan.scanner import scan_file_path
 from safetensors.torch import load_file as safetensors_load_file
-from torch import OutOfMemoryError
 from torch import load as torch_load
 
 from invokeai.app.services.config import InvokeAIAppConfig
@@ -33,7 +32,7 @@ from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
 from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.ram import require_ram_headroom
+from invokeai.backend.util.ram import model_load_oom_boundary, reserve_host_room
 
 
 @dataclass
@@ -438,7 +437,7 @@ class ModelLoadService(ModelLoadServiceBase):
         # process-global, non-thread-safe monkey-patches as the main loader, so it takes the write
         # lock to exclude concurrent VRAM moves. Re-check the cache after acquiring the lock in case
         # a worker sharing this cache built it while we waited.
-        with MODEL_LOAD_LOCK.write_lock():
+        with model_load_oom_boundary(model_path.name), MODEL_LOAD_LOCK.write_lock():
             try:
                 cache_record, first_use_claim = ram_cache.get_with_first_use_claim(key=cache_key)
                 return LoadedModelWithoutConfig(
@@ -453,20 +452,10 @@ class ModelLoadService(ModelLoadServiceBase):
             # would evict idle models that the smaller built model never needed room for (and
             # would still evict when construction then fails), so cap eviction stays in put(),
             # sized by the model that was actually built.
-            try:
-                if ram_cache.host_admission_applies():
-                    path_bytes = (estimate_host_bytes or _estimate_path_size)(model_path)
-                    require_ram_headroom(
-                        ram_cache.make_room(0, host_bytes_needed=path_bytes),
-                        path_bytes,
-                    )
-                raw_model = loader(model_path)
-            except OutOfMemoryError as e:
-                if type(e) is OutOfMemoryError:
-                    raise
-                raise OutOfMemoryError(f"Loading model '{model_path.name}' failed: {e}") from e
-            except MemoryError as e:
-                raise OutOfMemoryError(f"Loading model '{model_path.name}' failed: {e}") from e
+            if ram_cache.host_admission_applies():
+                path_bytes = (estimate_host_bytes or _estimate_path_size)(model_path)
+                reserve_host_room(ram_cache.make_room, 0, path_bytes)
+            raw_model = loader(model_path)
             # The admission claim shields the record until this retrieval's own claim takes over
             # (see ModelCache.put), so nothing can evict the model still held in raw_model here.
             admission_claim = ram_cache.put(key=cache_key, model=raw_model, claim_admission=True)

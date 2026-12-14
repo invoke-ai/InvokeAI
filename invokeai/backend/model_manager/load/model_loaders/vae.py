@@ -37,7 +37,7 @@ from invokeai.backend.quantization.sdnq.loaders import (
     sdnq_sd_loader,
 )
 from invokeai.backend.sd3.vae import get_sd3_vae_diffusers_config
-from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import reserve_host_room, state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
 
 
@@ -360,9 +360,7 @@ class VAELoader(GenericDiffusersLoader):
         if is_comfy_vae_layout(sd):
             sd = convert_comfy_vae_to_diffusers(sd)
         reserved_bytes, additional_bytes = state_dict_cast_bytes(sd, dtype, in_place=False)
-        require_ram_headroom(
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-        )
+        reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
         sd = {k: v.to(dtype) if v.is_floating_point() else v for k, v in sd.items()}
 
         with accelerate.init_empty_weights():
@@ -445,9 +443,7 @@ class VAELoader(GenericDiffusersLoader):
         new_sd_size, additional_bytes = state_dict_cast_bytes(
             sd, dtype, in_place=True, source_tensors_mapped=Path(config.path).suffix == ".safetensors"
         )
-        require_ram_headroom(
-            self._ram_cache.make_room(new_sd_size, host_bytes_needed=additional_bytes), additional_bytes
-        )
+        reserve_host_room(self._ram_cache.make_room, new_sd_size, additional_bytes)
         for k in list(sd.keys()):
             if sd[k].is_floating_point():
                 sd[k] = sd[k].to(dtype)
@@ -517,9 +513,7 @@ class VAELoader(GenericDiffusersLoader):
         reserved_bytes, additional_bytes = state_dict_cast_bytes(
             sd, dtype, in_place=True, source_tensors_mapped=Path(path).suffix == ".safetensors"
         )
-        require_ram_headroom(
-            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
-        )
+        reserve_host_room(self._ram_cache.make_room, reserved_bytes, additional_bytes)
         for k in list(sd.keys()):
             if sd[k].is_floating_point():
                 sd[k] = sd[k].to(dtype)
@@ -576,9 +570,7 @@ class VAELoader(GenericDiffusersLoader):
         new_sd_size, additional_bytes = state_dict_cast_bytes(
             sd, dtype, in_place=True, source_tensors_mapped=Path(config.path).suffix == ".safetensors"
         )
-        require_ram_headroom(
-            self._ram_cache.make_room(new_sd_size, host_bytes_needed=additional_bytes), additional_bytes
-        )
+        reserve_host_room(self._ram_cache.make_room, new_sd_size, additional_bytes)
         for k in list(sd.keys()):
             if sd[k].is_floating_point():
                 sd[k] = sd[k].to(dtype)
