@@ -150,6 +150,7 @@ const exportProjectDocument = async (
   options: Required<Pick<ProjectFileOptions, 'owner'>> & ProjectFileOptions
 ): Promise<ProjectExportOutcome> => {
   const { executeInvkExport, planInvkExport } = await import('./invk/exportProject');
+  const { toInvkBoards } = await import('./invk/board');
   const { onProgress, owner } = options;
 
   assertAccountScopeCurrent(owner);
@@ -161,12 +162,7 @@ const exportProjectDocument = async (
 
   const plan = planInvkExport({
     appVersion: APP_VERSION,
-    boards: snapshot.boards.map((board) => ({
-      archived: board.archived,
-      isInbox: board.is_inbox,
-      items: board.items,
-      name: board.name,
-    })),
+    boards: toInvkBoards(snapshot.boards),
     content: archived.content,
     createdAt: new Date().toISOString(),
     documentSchemaVersion: archived.documentSchemaVersion,

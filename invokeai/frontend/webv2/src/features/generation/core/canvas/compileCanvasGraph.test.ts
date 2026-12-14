@@ -329,6 +329,23 @@ describe('compileCanvasGraph', () => {
     });
   });
 
+  it.each([
+    ['txt2img', 1, 'heun', false],
+    ['img2img', 1, 'heun', false],
+    ['img2img', 0.99999, 'heun', false],
+    ['img2img', 0.6, 'euler', false],
+    ['inpaint', 1, 'euler', true],
+    ['outpaint', 1, 'euler', true],
+  ] as const)('records the effective FLUX.2 scheduler for %s at strength %s', (mode, strength, scheduler, masked) => {
+    const { backendGraph } = compile(flux2Model, mode, { settings: { scheduler: 'heun' }, strength });
+
+    expect(getEdge(backendGraph, 'denoise_latents', 'denoise_mask')?.source.node_id).toBe(
+      masked ? 'create_gradient_mask' : undefined
+    );
+    expect(getNodeByType(backendGraph, 'core_metadata')?.scheduler).toBe(scheduler);
+    expect(backendGraph.nodes.denoise_latents?.scheduler).toBe(scheduler);
+  });
+
   describe('external image generators', () => {
     const editModel: GenerateModelConfig = {
       ...externalModel,
@@ -551,7 +568,12 @@ describe('compileCanvasGraph — inpaint per base', () => {
       expect(gradient?.mask).toEqual({ image_name: 'canvas-mask.png' });
       expect(getEdge(backendGraph, 'denoise_latents', 'denoise_mask')?.source.node_id).toBe('create_gradient_mask');
 
-      expect(gradient?.fp32).toBe(encodeType === 'i2l');
+      // fp32 only on the SD gradient mask (mirrors the SD i2l).
+      if (encodeType === 'i2l') {
+        expect(gradient?.fp32).toBe(true);
+      } else {
+        expect(gradient).not.toHaveProperty('fp32');
+      }
 
       expect(backendGraph.nodes.canvas_l2i?.type).toBe(outputType);
       expect(backendGraph.nodes.canvas_l2i?.is_intermediate).toBe(true);

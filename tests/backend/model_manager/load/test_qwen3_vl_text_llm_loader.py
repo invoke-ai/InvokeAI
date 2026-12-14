@@ -401,7 +401,9 @@ def test_a_file_stored_relative_to_the_models_folder_loads_through_the_cache_pat
     loader = run.loader
     loader._app_config = SimpleNamespace(models_path=root, log_memory_usage=False)
     loaded: list[object] = []
-    loader._ram_cache = MagicMock(shared_cpu_weights=None, make_room=lambda needed: run.reserved.append(needed))
+    loader._ram_cache = MagicMock(
+        shared_cpu_weights=None, make_room=lambda needed, **_kwargs: run.reserved.append(needed)
+    )
     loader._ram_cache.get_with_first_use_claim.side_effect = [IndexError, IndexError, ("record", None)]
     loader._ram_cache.put.side_effect = lambda key, model, **_: loaded.append(model)
 

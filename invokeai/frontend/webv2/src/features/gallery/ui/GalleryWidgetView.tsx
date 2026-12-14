@@ -48,6 +48,7 @@ import {
 } from './GalleryWidgetContext';
 import { useGalleryActions } from './useGalleryActions';
 import { useGalleryData, type GalleryData, type GalleryListingState } from './useGalleryData';
+import { useGallerySelectAll, type GallerySelectAll } from './useGallerySelectAll';
 import { useGalleryStarredStrip } from './useGalleryStarredStrip';
 
 export const shouldPublishGalleryTotal = ({
@@ -100,6 +101,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
     projectName,
     projects,
     ItemActionsProvider,
+    notifications,
   } = useGalleryUi();
   const galleryView = getGalleryView(galleryValues);
   const searchTerm = getGallerySearchTerm(galleryValues);
@@ -129,11 +131,10 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
 
   const { loadMore, selectedBoardId, total } = data;
   // No strip under a ranked result (no starred filter applies), under the starred-only listing (it would repeat the
-  // grid), or in a window anchored mid-board (the banner promises a slice, not the top of the board).
-  const starredStrip = useGalleryStarredStrip({
-    enabled: semanticQuery === null && !starredOnly && getGalleryAnchoredWindowPage(galleryValues) === 0,
-    filter: data.filter,
-  });
+  // grid), or in a window anchored mid-board (the banner promises a slice, not the top of the board). Select all reads
+  // the same answer, so it never selects starred items the view leaves out.
+  const showsStarredStrip = semanticQuery === null && !starredOnly && getGalleryAnchoredWindowPage(galleryValues) === 0;
+  const starredStrip = useGalleryStarredStrip({ enabled: showsStarredStrip, filter: data.filter });
   const gallery = useMemo(
     () => getGalleryStateView(galleryValues, data.boards, data.items, starredStrip.items),
     [data.boards, data.items, galleryValues, starredStrip.items]
@@ -192,11 +193,21 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   const getItemActionContext = useCallback(() => itemActionContextRef.current, []);
   const getCurrentGalleryLocation = useCallback(() => galleryLocationRef.current, []);
 
-  const actions = useGalleryActions({
+  const galleryActions = useGalleryActions({
     boards: data.boards,
     getCurrentGalleryLocation,
     loadMore,
     selectedBoardId,
+  });
+  const { actions, selectAll } = useGallerySelectAll({
+    actions: galleryActions,
+    filter: data.filter,
+    getSelectionPage: getItemSelectionPage,
+    loadedItems,
+    notifications,
+    primaryItemKey: gallery.primarySelectedItemKey,
+    projectId,
+    showsStarredStrip,
   });
 
   // Publish fetched totals for footer pagination. React only to this instance's total; reacting to shared totals can
@@ -261,6 +272,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
         projects={projects}
         region={region}
         runtime={runtime}
+        selectAll={selectAll}
         pinRevealIndex={data.pinRevealIndex}
         setVisibleRange={data.setVisibleRange}
         sparseListing={data.sparseListing}
@@ -311,6 +323,7 @@ const GalleryWidgetContent = ({
   projects,
   region,
   runtime,
+  selectAll,
   setVisibleRange,
   sparseListing,
   starredStrip,
@@ -328,6 +341,7 @@ const GalleryWidgetContent = ({
   projects: readonly GalleryProjectRef[];
   region: GalleryWidgetProps['region'];
   runtime: GalleryWidgetRuntime;
+  selectAll: GallerySelectAll;
   setVisibleRange: ((range: { endIndexExclusive: number; startIndex: number }) => void) | undefined;
   sparseListing: GalleryData['sparseListing'];
   starredStrip: GalleryStarredStrip;
@@ -358,6 +372,7 @@ const GalleryWidgetContent = ({
       projectNames,
       region,
       runtime,
+      selectAll,
       setVisibleRange,
       sparseListing,
       starredStrip,
@@ -377,6 +392,7 @@ const GalleryWidgetContent = ({
       projectNames,
       region,
       runtime,
+      selectAll,
       setVisibleRange,
       sparseListing,
       starredStrip,

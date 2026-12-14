@@ -1,0 +1,117 @@
+---
+title: Guía multiusuario
+description: Inicia sesión en un servidor InvokeAI compartido, comparte tableros y workflows y trabaja junto a otros usuarios.
+lastUpdated: 2026-11-20
+sidebar:
+  order: 3
+---
+
+import { LinkCard, Badge } from '@astrojs/starlight/components';
+
+En el modo multiusuario, varias personas comparten un mismo servidor InvokeAI. Cada persona inicia sesión con su propia cuenta y tiene sus propios proyectos, tableros, workflows y ajustes. Esta guía es para todas las personas que usan un servidor así.
+
+<LinkCard title="¿Vas a configurar un servidor?" href="/configuration/multi-user-mode/admin-guide/" description="La guía del administrador explica cómo crear el primer administrador y cómo añadir, editar o eliminar usuarios." />
+
+## Iniciar sesión
+
+Tu administrador te da una dirección de correo electrónico y una contraseña. Abre la dirección del servidor en tu navegador e introdúcelas en **Welcome to Invoke**. Selecciona **Keep me signed in for a week** en un equipo que solo uses tú.
+
+Tu sesión permanece iniciada durante 24 horas después de tu último cambio, o una semana con **Keep me signed in for a week**. Cada cambio que haces la renueva, y cinco minutos antes de que termine una sesión inactiva, Invoke muestra **Your session ends soon** con la hora. Volver a iniciar sesión con la misma cuenta te devuelve a la página en la que estabas, con tus proyectos abiertos; iniciar sesión como otra persona empieza en Home. Puedes iniciar sesión desde varios navegadores y dispositivos a la vez.
+
+### Tu cuenta
+
+Abre el menú de la cuenta: tu nombre en la parte inferior de la barra lateral del Launchpad (solo tus iniciales cuando la barra lateral es estrecha). Desde dentro de un proyecto, ve primero al Launchpad: abre el menú de la aplicación (el logotipo de Invoke arriba a la izquierda) y elige **Launchpad**. El menú tiene:
+
+- **Account settings**: cambia tu nombre visible, que otros usuarios ven en lugar de tu correo electrónico, y tu contraseña. Cambiar la contraseña requiere la actual y cierra la sesión en tus otros navegadores y dispositivos. Tu correo electrónico no se puede cambiar.
+- **Manage users**: solo se muestra a los administradores, que también ven una insignia **Admin** bajo su nombre.
+- **Sign out**.
+
+Tus preferencias, como el tema y los atajos de teclado, se guardan en tu cuenta y te acompañan a otros navegadores.
+
+## Qué puedes hacer
+
+| | Usuario | Administrador |
+| --- | --- | --- |
+| Crear proyectos, tableros y workflows; generar con todos los modelos instalados | ✓ | ✓ |
+| Abrir tableros que otros comparten contigo | ✓ | ✓ |
+| Ver tus propios elementos de la cola completos y cancelarlos | ✓ | ✓ |
+| Ver los elementos de la cola de otros usuarios | Solo estado, GPU y tiempos | Completos |
+| Cancelar los trabajos de otros usuarios, pausar la cola | — | ✓ |
+| Abrir los tableros y los workflows de Library de todos los usuarios | — | ✓ |
+| Instalar y editar modelos y nodos personalizados (**Models** y **Nodes** del Launchpad) | — | ✓ |
+| Gestionar usuarios y ajustes del servidor | — | ✓ |
+
+Para convertirte en administrador, pide a un administrador que te asigne el rol.
+
+## Trabajar con tu contenido en el modo multiusuario
+
+### Tableros de imágenes
+
+Tus tableros son tuyos, en la Library o en un proyecto. Otros usuarios solo pueden abrir uno si les das acceso, y lo que pueden hacer depende de su rol:
+
+| Rol | Se muestra como | Puede |
+| --- | --- | --- |
+| **Viewer** | Can view | Explorar el tablero, abrir y descargar sus imágenes y videos, copiarlos a sus propios tableros y usarlos en sus propias generaciones. |
+| **Contributor** | Can add | Todo lo que puede un viewer, y añadir sus propias imágenes y videos. Solo puede quitar, marcar con estrella o eliminar lo que añadió. |
+| **Editor** | Can edit | Todo lo que puede un contributor, y quitar o marcar con estrella los elementos de cualquiera, cambiar el nombre del tablero, establecer su portada y archivarlo. Todavía no hay nada en la interfaz que conceda este rol. |
+| **Owner** | | Todo, incluido cambiar quién tiene acceso, mover el tablero entre la Library y un proyecto, y eliminarlo. |
+
+El **acceso general** de un tablero establece el rol que recibe cualquier otro usuario. Cámbialo desde el menú del tablero (**⋮** en el tablero, o haz clic derecho en él): **Access** y después una de estas opciones:
+
+- <Badge text="Restricted" variant="note" /> El valor predeterminado. Solo tú y los administradores pueden abrir el tablero.
+- <Badge text="Everyone can view" variant="tip" /> Todo usuario con sesión iniciada es un viewer.
+- <Badge text="Everyone can contribute" variant="caution" /> Todo usuario con sesión iniciada es un contributor.
+
+El cambio se aplica de inmediato. Todavía no puedes asignar un rol a una sola persona. Si una base de datos actualizada desde la v6 tenía tableros compartidos con personas concretas, cada una de esas personas pasó a ser viewer y ve el tablero en **Shared with me**, aunque su acceso general sea **Restricted**. Estos roles por persona todavía no se pueden enumerar ni quitar en la interfaz.
+
+Los tableros que otros abren para ti aparecen en la galería en **Shared with me**, con su propietario y tu rol, por ejemplo **Ana · Can view**. Buscar en la lista de tableros también los encuentra por el nombre del propietario.
+
+<details>
+<summary>Casos especiales</summary>
+
+- **Tableros de solo lectura.** No puedes añadir medios a un tablero que solo puedes ver: no se ofrece al mover medios, soltar medios sobre él no hace nada, y las subidas a él se rechazan. Su menú indica a quién pedir acceso. Si los nuevos resultados fueran a ir a él (es el tablero nombrado en **Saving to**, o el tablero seleccionado mientras **Follow the selected board** está activado), van en su lugar al **Inbox** de tu proyecto, marcados como **Auto**.
+- **Cambios de acceso mientras trabajas.** La lista de tableros se pone al día en su siguiente actualización: un tablero que ya no puedes abrir desaparece de ella, y los nuevos resultados dejan de ir a él. Hasta entonces, los cambios que hagas desde su menú, los traslados y las subidas se rechazan con un aviso. Un tablero al que pierdes el acceso y más tarde lo recuperas vuelve tal como estaba.
+- **Eliminar.** Solo la persona que añadió una imagen o un video, o un administrador, puede eliminarlo de forma permanente. Cuando un owner o un editor quita de un tablero un elemento de otra persona, este vuelve al tablero **Uncategorized** de esa persona. Eliminar un tablero con sus medios solo elimina tus propios medios, incluso para un administrador; los elementos de otras personas vuelven a sus tableros Uncategorized. Solo cuando un administrador elimina el tablero de otro usuario se elimina todo lo que contiene.
+- **Proyectos.** El **Inbox** de un proyecto permanece restringido, y su acceso sigue al del proyecto. Los demás tableros de un proyecto pueden tener cualquier acceso general, y lo conservan cuando se mueven entre la Library y un proyecto.
+- **Los administradores** pueden abrir y gestionar los tableros de todos los usuarios, y cambiar el acceso general de cualquier tablero. Encuentran los tableros que no se han compartido con ellos en **Other users' boards**, después de **Shared with me**.
+
+</details>
+
+### Workflows
+
+Los workflows de la Library tienen una visibilidad:
+
+| Visibilidad | Quién puede verlo | Quién puede cambiarlo |
+| --- | --- | --- |
+| **Private** (predeterminada para los workflows nuevos) | Tú y los administradores | Tú |
+| **Public** | Todos los usuarios con sesión iniciada en este servidor, en **Shared with me**. No se publica en internet | Tú; los demás pueden abrirlo, duplicarlo o descargarlo |
+| Guardado en modo de un solo usuario, o antes de que los workflows tuvieran propietario | Todos los usuarios con sesión iniciada, en **Shared with me** | A nadie se le ofrecen controles para cambiar el nombre, eliminar o cambiar la visibilidad; cualquiera puede abrirlo, duplicarlo o descargarlo |
+
+- Para cambiar la visibilidad, selecciona el workflow en **My library** y usa **Visibility** en su panel de detalles.
+- **Save to library…** tiene una opción **Public workflow** para la nueva copia en la Library. No hace público el workflow propio del proyecto.
+- Cambiar la visibilidad no publica las ediciones del proyecto sin guardar. **Update library template** las escribe en la copia de la Library y conserva su visibilidad. Solo el propietario de la plantilla o un administrador pueden actualizarla; cualquier otra persona puede usar **Save as new** para crear la suya.
+- Los workflows públicos que se pueden llamar desde otros workflows también aparecen en el selector del nodo **Call Saved Workflow**.
+
+### La cola de generación
+
+Los trabajos de todos comparten una misma cola. De forma predeterminada, los usuarios se turnan: cada usuario recibe un trabajo antes de que nadie reciba un segundo, así que un lote grande de otra persona no retrasa el tuyo. Tu administrador puede cambiar esto; consulta [La cola compartida](/configuration/multi-user-mode/admin-guide/#the-shared-queue).
+
+Ves tus propios trabajos completos y puedes cancelarlos. De los trabajos de otros usuarios solo se muestran su estado, la GPU y los tiempos: ni prompts, ni imágenes, ni quién los puso en cola.
+
+### Cambiar entre el modo de un solo usuario y el modo multiusuario
+
+El primer administrador recibe el trabajo hecho en el modo de un solo usuario; antes de volver a ese modo, un administrador lo devuelve con `invoke-usermod --email <their email> --return-to-single-user`. Aparte de eso, cambiar de modo no cambia a quién pertenece cada cosa, pero sí quién puede verla. La guía del administrador explica [qué ocurre con los datos existentes](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data).
+
+## Solución de problemas
+
+| Síntoma | Solución |
+| --- | --- |
+| "Incorrect email or password" | Comprueba la dirección de correo electrónico y el Bloq Mayús. Si olvidaste tu contraseña, pide a un administrador que la restablezca; la pantalla de inicio de sesión lo indica bajo el formulario. |
+| "User account is disabled" | Un administrador desactivó tu cuenta. Pide a uno que la reactive. |
+| "Your session expired. Sign in again to pick up where you left off." | Estuviste inactivo durante 24 horas (una semana con **Keep me signed in for a week**), se cambió tu contraseña, o tu cuenta se desactivó o se eliminó. Vuelve a iniciar sesión; una cuenta desactivada muestra "User account is disabled". |
+| No aparecen **Models**, **Nodes** ni **Users** en el Launchpad | Son para administradores. Aun así, puedes generar con todos los modelos instalados; pide a un administrador que instale o cambie uno. Un enlace a una de estas páginas abre **Projects**, con un aviso de que necesita un permiso que no tienes. Mientras no haya modelos instalados, **Home** te indica que se lo pidas a un administrador, y los mosaicos **Start something** señalan que para generar se necesita un modelo. |
+| Falta un tablero | Abre **Filter & sort boards** en la galería y activa **Archived boards** u **Other projects' boards**. Comprueba que has iniciado sesión con la cuenta correcta. |
+| Ha desaparecido un tablero compartido | Su propietario cambió su acceso o lo eliminó. |
+| Tu trabajo espera en la cola | Se están ejecutando trabajos de otros usuarios, o un administrador pausó la cola. Tu turno llega por rotación. |
+
+Para usar la API desde scripts, consulta la [guía de la API multiusuario](/configuration/multi-user-mode/api-guide/). Para otros problemas, pregunta a tu administrador, a la comunidad de [Discord](https://discord.gg/ZmtBAhwWhy) o [abre una incidencia](https://github.com/invoke-ai/InvokeAI/issues).

@@ -173,8 +173,8 @@ export interface UpscaleArchitecture {
   /** SD denoises in overlapping tiles, hence its required tile ControlNet; the others run whole. */
   readonly multiDiffusion: boolean;
   /**
-   * Schedulers that start where Creativity puts the pass; null where all do. LCM on FLUX.1/Z-Image/Anima and
-   * Anima's Heun build their own schedules past the blend. `test_upscale_index_clipped_starts.py` checks these.
+   * Schedulers that start where Creativity puts the pass; null where all do. Explicit even where they match every
+   * backend scheduler, so a new one stays out until `test_upscale_index_clipped_starts.py` passes it.
    */
   readonly schedulers: readonly string[] | null;
   /**
@@ -220,8 +220,9 @@ export const UPSCALE_ARCHITECTURES = {
         : { slots: [T5_ENCODER_SLOT, CLIP_EMBED_SLOT], vae: true },
     label: 'FLUX.1',
     multiDiffusion: false,
-    // `flux/denoise.py` uses `z_image_denoise`'s schedulers, so this follows the backend contract's Z-Image list.
-    schedulers: ['euler', 'heun'],
+    // `flux/denoise.py` hands Heun and LCM to the same diffusers schedulers as `z_image_denoise`, so
+    // this list follows the one the backend contract checks for Z-Image.
+    schedulers: ['euler', 'heun', 'lcm'],
     takesModelGuidance: false,
     takesModelSteps: false,
     tileControlNet: null,
@@ -246,7 +247,7 @@ export const UPSCALE_ARCHITECTURES = {
       isBundledMainForBase('z-image')(model) ? NO_COMPONENTS : { slots: [Z_IMAGE_QWEN3_SLOT], vae: true },
     label: 'Z-Image',
     multiDiffusion: false,
-    schedulers: ['euler', 'heun'],
+    schedulers: ['euler', 'heun', 'lcm'],
     takesModelGuidance: true,
     takesModelSteps: false,
     tileControlNet: { kind: 'z_image_control', matchesName: nameIncludes('tile'), required: false },
@@ -259,7 +260,7 @@ export const UPSCALE_ARCHITECTURES = {
     }),
     label: 'Anima',
     multiDiffusion: false,
-    schedulers: ['euler', 'dpmpp_2m', 'dpmpp_2m_sde', 'er_sde'],
+    schedulers: ['euler', 'heun', 'dpmpp_2m', 'dpmpp_2m_sde', 'er_sde', 'lcm'],
     takesModelGuidance: true,
     takesModelSteps: false,
     tileControlNet: null,
@@ -735,6 +736,38 @@ export const syncUpscaleWidgetValuesWithModels = (
   return { ...values, ...components, cfgScale, loras, model, steps, tileControlnetModel, upscaleModel, vae };
 };
 
+/** Upscale's effective values for every reader: stored values healed, then fitted to the installed models once known. */
+export const resolveUpscaleWidgetValues = (
+  storedValues: unknown,
+  models: readonly ModelConfig[] | undefined
+): UpscaleWidgetValues => {
+  const values = normalizeUpscaleWidgetValues(storedValues) ?? createDefaultUpscaleWidgetValues();
+
+  return models ? syncUpscaleWidgetValuesWithModels(values, models) : values;
+};
+
+/**
+ * The stored fields the installed models change, compared by content since catalog refreshes return new objects. Null
+ * until the served table loads: a picked model takes its served CFG and steps, and stored fallbacks would stick.
+ */
+export const getUpscaleModelSyncPatch = (
+  storedValues: unknown,
+  models: readonly ModelConfig[]
+): Partial<UpscaleWidgetValues> | null => {
+  if (!hasArchitectureCapabilities()) {
+    return null;
+  }
+
+  const stored = resolveUpscaleWidgetValues(storedValues, undefined);
+  const patch = Object.fromEntries(
+    Object.entries(syncUpscaleWidgetValuesWithModels(stored, models)).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(stored[key as keyof UpscaleWidgetValues])
+    )
+  );
+
+  return Object.keys(patch).length > 0 ? patch : null;
+};
+
 export const selectUpscaleMainModel = (
   values: UpscaleWidgetValues,
   model: MainModelConfig,
@@ -993,6 +1026,12 @@ export const getUpscaleValidationIssues = (
 
 export const getUpscaleValidationReasons = (values: UpscaleWidgetValues, models?: readonly ModelConfig[]): string[] =>
   getUpscaleValidationIssues(values, models).map((issue) => issue.message);
+
+/** Invoke's reasons for stored values, judged as resolved; without a model list, as stored, the way Generate is. */
+export const getUpscaleReadinessReasons = (
+  storedValues: unknown,
+  models: readonly ModelConfig[] | undefined
+): string[] => getUpscaleValidationReasons(resolveUpscaleWidgetValues(storedValues, models), models);
 
 /** The upscaler's recorded native scale, or null for a record installed before the probe recorded it. */
 export const getSpandrelNativeScale = (model: SpandrelModelConfig | null | undefined): number | null =>

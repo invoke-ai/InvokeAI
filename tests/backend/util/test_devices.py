@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from invokeai.app.services.config import get_config
+from invokeai.backend.util import devices as devices_module
 from invokeai.backend.util.devices import (
     EmptyCacheOutcome,
     TorchDevice,
@@ -18,6 +19,7 @@ from invokeai.backend.util.devices import (
     choose_torch_device,
     device_has_dedicated_vram,
     device_is_integrated,
+    device_is_integrated_cuda,
     torch_dtype,
 )
 
@@ -57,6 +59,308 @@ def test_device_memory_budget_classification(device_name, integrated, expected, 
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=1))
     monkeypatch.setattr(torch.version, "hip", "7.15.26333")
     assert device_has_dedicated_vram(device) is expected
+
+
+@pytest.mark.parametrize(("integrated", "expected"), [(True, False), (False, True), (None, True)])
+def test_cuda_memory_budget_classification(integrated, expected, monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=integrated))
+    assert device_has_dedicated_vram(torch.device("cuda:0")) is expected
+
+
+def test_integrated_cuda_memory_available_uses_host_headroom(monkeypatch):
+    device = torch.device("cuda:0")
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr("invokeai.backend.util.devices.sys.platform", "linux")
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=1))
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda *_: pytest.fail("CUDA free used")))
+    monkeypatch.setattr("invokeai.backend.util.devices._host_memory_available", lambda: 100)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 7)
+    assert TorchDevice.memory_available_to_process(device) == 107
+
+
+def test_integrated_cuda_memory_available_uses_cuda_allocation_budget_on_windows(monkeypatch):
+    device = torch.device("cuda:0")
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr("invokeai.backend.util.devices.sys.platform", "win32")
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=1))
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda *_: (30, 40)))
+    monkeypatch.setattr("invokeai.backend.util.devices._host_memory_available", lambda: pytest.fail("host RAM used"))
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 10)
+    assert TorchDevice.memory_available_to_process(device) == 40
+
+
+def test_integrated_cuda_memory_available_is_limited_by_windows_commit(monkeypatch):
+    device = torch.device("cuda:0")
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr("invokeai.backend.util.devices.sys.platform", "win32")
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=1))
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda *_: (30, 40)))
+    monkeypatch.setattr("invokeai.backend.util.devices._windows_commit_available", lambda: 5)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 10)
+
+    # CUDA reports 40 bytes available including the 10 already allocated, but only 5 bytes of
+    # system commit remain. Existing allocations are reusable, so the process can add 5 bytes.
+    assert TorchDevice.memory_available_to_process(device) == 15
+
+
+def test_host_memory_available_is_limited_by_windows_commit(monkeypatch):
+    monkeypatch.setattr(devices_module.sys, "platform", "win32")
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=100))
+    monkeypatch.setattr(devices_module, "_windows_commit_available", lambda: 40)
+
+    assert devices_module._host_memory_available() == 40
+
+
+def test_windows_commit_query_reuses_ctypes_types(monkeypatch):
+    monkeypatch.setattr(devices_module.sys, "platform", "win32")
+    argtypes = []
+
+    class GetPerformanceInfo:
+        def __init__(self):
+            self.argtypes = None
+            self._calls = 0
+
+        def __call__(self, pointer, _size):
+            argtypes.append(self.argtypes[0])
+            self._calls += 1
+            if self._calls == 2:
+                return 0
+            info = pointer._obj
+            info.commit_total = 2
+            info.commit_limit = 5
+            info.page_size = 4096
+            return 1
+
+    class Api:
+        def __init__(self):
+            self.GetPerformanceInfo = GetPerformanceInfo()
+
+    api = Api()
+    monkeypatch.setattr(devices_module.ctypes, "WinDLL", lambda *_args, **_kwargs: api, raising=False)
+    assert devices_module._windows_commit_available() == 3 * 4096
+    assert devices_module._windows_commit_available() is None
+    assert devices_module._windows_commit_available() == 3 * 4096
+    assert argtypes[0] is argtypes[1] is argtypes[2]
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [SimpleNamespace(is_integrated=0), SimpleNamespace()],
+    ids=["discrete", "unknown"],
+)
+def test_nonintegrated_or_unknown_cuda_memory_available_uses_cuda_budget_on_windows(monkeypatch, properties):
+    device = torch.device("cuda:0")
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr("invokeai.backend.util.devices.sys.platform", "win32")
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: properties)
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda *_: (30, 40)))
+    monkeypatch.setattr("invokeai.backend.util.devices._host_memory_available", lambda: pytest.fail("host RAM used"))
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 10)
+    assert TorchDevice.memory_available_to_process(device) == 40
+
+
+def test_host_memory_available_clamps_nested_cgroup_limit(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "600",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "200",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 400
+
+
+def test_host_memory_available_credits_reclaim_before_clamping_over_limit_usage(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "100",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "130",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "inactive_file 40\nfile_dirty 0\nfile_writeback 0\n",
+        "/sys/fs/cgroup/user.slice/memory.max": "200",
+        "/sys/fs/cgroup/user.slice/memory.current": "120",
+        "/sys/fs/cgroup/user.slice/memory.stat": "inactive_file 0\nfile_dirty 0\nfile_writeback 0\n",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 10
+
+
+@pytest.mark.parametrize(
+    ("child_current", "expected"),
+    [(550, 100), (100, 145)],
+    ids=["child-binds", "parent-binds"],
+)
+def test_host_memory_available_credits_inactive_file_at_each_finite_ancestor(monkeypatch, child_current, expected):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "600",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": str(child_current),
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": f"anon {child_current - 50}\ninactive_file 50\nfile_dirty 0\nfile_writeback 0\n",
+        "/sys/fs/cgroup/user.slice/memory.max": "700",
+        "/sys/fs/cgroup/user.slice/memory.current": "680",
+        "/sys/fs/cgroup/user.slice/memory.stat": "file 300\ninactive_file 200\nfile_dirty 50\nfile_writeback 25\n",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == expected
+
+
+def test_host_memory_available_does_not_credit_dirty_or_writeback_file_pages(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "600",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "500",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "inactive_file 50\nfile_dirty 30\nfile_writeback 20\n",
+        "/sys/fs/cgroup/user.slice/memory.max": "700",
+        "/sys/fs/cgroup/user.slice/memory.current": "680",
+        "/sys/fs/cgroup/user.slice/memory.stat": "inactive_file 200\nfile_dirty 50\nfile_writeback 25\n",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=500))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 100
+
+
+def test_host_memory_available_withholds_reclaim_credit_when_dirty_counters_are_missing(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "100",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "90",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "inactive_file 40\nfile_dirty 0\n",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 10
+
+
+def test_host_memory_available_ignores_malformed_memory_stat(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "600",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "200",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "inactive_file nope\n",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 400
+
+
+def test_host_memory_available_ignores_malformed_cgroup_limit(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "not-a-limit",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 1000
+
+
+def test_host_memory_available_ignores_unlimited_cgroup_and_swap(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "max",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "200",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 1000
+
+
+def test_host_memory_available_clamps_to_finite_ancestor_when_leaf_is_unlimited(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "max",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "200",
+        "/sys/fs/cgroup/user.slice/memory.max": "700",
+        "/sys/fs/cgroup/user.slice/memory.current": "300",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 400
+
+
+@pytest.mark.parametrize("error", [OSError("missing"), ValueError("malformed")])
+def test_host_memory_available_falls_back_when_cgroup_is_unreadable(monkeypatch, error):
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(_path):
+        raise error
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 1000
 
 
 # ===== per-thread session device (multi-GPU worker pinning) ================
@@ -677,18 +981,32 @@ def test_xpu_mem_get_info_estimates_when_native_and_sysman_both_fail(native_erro
     [(None, 10), (13, 7), (16, 10), (5, 0)],
     ids=["no-budget", "budget-is-tighter", "torch-is-tighter", "over-budget"],
 )
-def test_cuda_mem_get_info_is_capped_by_the_windows_video_memory_budget(budget_gib, expected_free_gib):
+def test_cuda_mem_get_info_is_capped_by_the_windows_video_memory_budget(budget_gib, expected_free_gib, monkeypatch):
     """On Windows ROCm, torch's free figure ignores other processes and the point where Windows starts paging. The
     headroom is the budget minus this process's live allocations (16 - 10 = 6 GiB here)."""
     gib = 1024**3
     device = torch.device("cuda", 0)
     budget = None if budget_gib is None else budget_gib * gib
+    monkeypatch.setattr(torch.version, "hip", "7.14.0")
     with (
         patch.object(torch.cuda, "mem_get_info", return_value=(10 * gib, 16 * gib)),
         patch("invokeai.backend.util.devices.video_memory_budget", return_value=budget) as mock_budget,
     ):
         assert TorchDevice.cuda_mem_get_info(device) == (expected_free_gib * gib, 16 * gib)
     mock_budget.assert_called_once_with(device)
+
+
+def test_native_cuda_mem_get_info_does_not_apply_wddm_resident_budget(monkeypatch):
+    device = torch.device("cuda", 0)
+    monkeypatch.setattr(torch.version, "hip", None)
+    with (
+        patch.object(torch.cuda, "mem_get_info", return_value=(10, 16)),
+        patch(
+            "invokeai.backend.util.devices.video_memory_budget",
+            side_effect=AssertionError("WDDM resident budget is not CUDA allocation budget"),
+        ),
+    ):
+        assert TorchDevice.cuda_mem_get_info(device) == (10, 16)
 
 
 def test_get_generation_devices_auto_expands_to_all_xpu():
@@ -816,6 +1134,55 @@ def test_empty_cache_skips_while_peer_device_busy(monkeypatch):
         GENERATION_DEVICE_POOL.reset()
 
 
+@pytest.mark.parametrize(
+    ("session_device", "lent_off_queue", "expected"),
+    [("cuda:0", False, True), ("cuda:0", True, False), ("cuda:1", False, False), (None, False, False)],
+    ids=["session-on-the-device", "off-queue-borrow-of-the-device", "session-elsewhere", "no-session"],
+)
+def test_only_a_session_on_the_device_runs_a_session_there(monkeypatch, session_device, lent_off_queue, expected):
+    """A thread defers `empty_cache` for every busy device but its own session device, so a forced call from a session
+    on `cuda:0` stalls only its peers. A thread pinned elsewhere, or not at all, may be deferring for `cuda:0`, and an
+    off-queue borrow of `cuda:0` (image embedding, Expand Prompt) is background work."""
+    from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
+
+    monkeypatch.setattr(GENERATION_DEVICE_POOL, "_lent_off_queue", {"cuda:0"} if lent_off_queue else set())
+    try:
+        if session_device is not None:
+            TorchDevice.set_session_device(session_device)
+        assert TorchDevice.runs_session_on(torch.device("cuda:0")) is expected
+    finally:
+        TorchDevice.clear_session_device()
+
+
+@pytest.mark.parametrize("pending", [True, False], ids=["pending-before", "nothing-pending"])
+def test_a_forced_release_that_fails_leaves_the_pending_request_as_it_was(refusing_backend, pending):
+    """The forced call cleared the deferred request before it ran; when it raises, a step-boundary flush must still
+    run a request that was pending, and must not start one that was not. An ordinary call that fails was that run:
+    re-arming it would repeat the refusal at every step."""
+    if pending:
+        TorchDevice._empty_cache_deferred.set()
+    with pytest.raises(torch.OutOfMemoryError):
+        TorchDevice.empty_cache(force=True)
+    assert TorchDevice._empty_cache_deferred.is_set() is pending
+
+    assert TorchDevice.empty_cache() is EmptyCacheOutcome.REFUSED
+    assert not TorchDevice._empty_cache_deferred.is_set()
+
+
+def test_the_release_epoch_moves_only_for_a_release_that_returned_the_pool(refusing_backend, monkeypatch):
+    """A caller owed a deferred release reads the epoch before asking: it is settled once the epoch differs. A release
+    the backend refused, ordinary or forced, returned nothing and must not settle it."""
+    epoch = TorchDevice.release_epoch()
+    assert TorchDevice.empty_cache() is EmptyCacheOutcome.REFUSED
+    with pytest.raises(torch.OutOfMemoryError):
+        TorchDevice.empty_cache(force=True)
+    assert TorchDevice.release_epoch() == epoch
+
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    assert TorchDevice.empty_cache() is EmptyCacheOutcome.RAN
+    assert TorchDevice.release_epoch() == epoch + 1
+
+
 def test_install_peer_aware_empty_cache_wraps_torch_entry_point(monkeypatch):
     """Third-party callers (diffusers' internal empty_device_cache) invoke
     torch.cuda.empty_cache directly; the installed wrapper must apply the same
@@ -934,8 +1301,10 @@ def test_peer_aware_wrapper_defers_and_a_direct_run_clears_the_request(monkeypat
             finally:
                 GENERATION_DEVICE_POOL.release_session(torch.device("cuda:1"))
             # Quiet again: a direct call runs and clears the request, so a later flush is a no-op.
+            epoch = TorchDevice.release_epoch()
             torch_mod.cuda.empty_cache()
             assert calls == ["cuda"]
+            assert TorchDevice.release_epoch() == epoch + 1
             assert not TorchDevice._empty_cache_deferred.is_set(), "a real run left the request pending"
             TorchDevice.flush_deferred_empty_cache()
             assert calls == ["cuda"]
@@ -1067,6 +1436,40 @@ def test_auto_keeps_cuda_devices_whose_properties_do_not_say():
 
 def test_device_is_integrated_is_unknown_when_the_properties_cannot_be_read():
     with patch("invokeai.backend.util.devices.torch.cuda.get_device_properties", side_effect=RuntimeError("no GPU")):
+        assert device_is_integrated(torch.device("cuda", 0)) is None
+
+
+@pytest.mark.parametrize(
+    ("device_name", "integrated", "hip", "expected"),
+    [
+        ("cuda:0", True, None, True),
+        ("cuda:0", False, None, False),
+        ("cuda:0", None, None, False),
+        ("cuda:0", True, "7.15", False),
+        ("cpu", True, None, False),
+        ("mps", True, None, False),
+    ],
+    ids=["integrated-cuda", "dedicated-cuda", "unknown-cuda", "rocm", "cpu", "mps"],
+)
+def test_device_is_integrated_cuda(device_name, integrated, hip, expected, monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=integrated))
+    assert device_is_integrated_cuda(torch.device(device_name)) is expected
+
+
+@pytest.mark.parametrize(
+    ("property_value", "expected"),
+    [(1, True), (0, False)],
+    ids=["truthy-driver-attribute", "false-driver-attribute"],
+)
+def test_device_is_integrated_normalizes_cuda_driver_attribute(property_value, expected):
+    properties = SimpleNamespace(is_integrated=property_value)
+    with patch("invokeai.backend.util.devices.torch.cuda.get_device_properties", return_value=properties):
+        assert device_is_integrated(torch.device("cuda", 0)) is expected
+
+
+def test_device_is_integrated_is_unknown_when_property_is_missing():
+    with patch("invokeai.backend.util.devices.torch.cuda.get_device_properties", return_value=SimpleNamespace()):
         assert device_is_integrated(torch.device("cuda", 0)) is None
 
 
