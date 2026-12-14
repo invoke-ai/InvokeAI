@@ -7,7 +7,8 @@ import {
   compileGenerateRecordCase,
   generateRecordCases,
 } from '@workbench/image-actions/imageRecordCases.testing';
-import { recordOf } from '@workbench/image-actions/recallContract.testing';
+import { isRuntimeValue, recordOf } from '@workbench/image-actions/recallContract.testing';
+import { videoRecordCases } from '@workbench/image-actions/videoRecordCases.testing';
 import i18n from 'i18next';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -145,6 +146,24 @@ describe('parsePreviewMetadata', () => {
     });
     expect(entries.find((entry) => entry.key === 'frames')?.label).toBe('Frames');
     expect(entries.find((entry) => entry.key === 'fps')?.label).toBe('FPS');
+  });
+
+  it('shows named MiniMax H3 references with their options and skips nameless entries', () => {
+    expect(
+      parsePreviewMetadata(
+        {
+          minimax_h3_references: [
+            { detail: 'max', image_name: 'guidance.png', kind: 'image' },
+            { conditioning: 'video', end_frame: 24, kind: 'video', start_frame: 0, video_name: 'motion.mp4' },
+            { conditioning: 'audio', end_frame: 24, kind: 'video', start_frame: 0 },
+          ],
+        },
+        video
+      )
+    ).toEqual([
+      { key: 'minimax_h3_references-0', label: 'References', value: 'guidance.png · max' },
+      { key: 'minimax_h3_references-1', label: 'References', value: 'motion.mp4 · video · Frames 0–24' },
+    ]);
   });
 
   it('returns no entries for null metadata', () => {
@@ -390,6 +409,55 @@ describe('image record keys', () => {
     expect([...failures]).toEqual([]);
     // A hidden entry for a key no case writes is stale.
     expect(Object.keys(NOT_ROWS).filter((key) => !shownKeys.has(key))).toEqual([]);
+  });
+});
+
+const BASE_PASS = "informational: half a two-stage run's canvas, which the size and two-stage rows state";
+/** Keys of a video record the panel shows under another row, or not as one, with the reason. */
+const VIDEO_NOT_ROWS: Readonly<Record<string, string>> = {
+  height: 'shown with width as the size row',
+  ltx2_base_height: BASE_PASS,
+  ltx2_base_width: BASE_PASS,
+  width: 'shown with height as the size row',
+};
+const VIDEO_ROW_OF: Readonly<Record<string, string>> = {
+  cfg_scale: 'cfgScale',
+  negative_prompt: 'negativePrompt',
+  num_frames: 'frames',
+  positive_prompt: 'positivePrompt',
+};
+const VIDEO_LISTS = new Set(['loras', 'minimax_h3_references']);
+
+describe('video record keys', () => {
+  it('shows a row for every key the tuned video record cases write, or names why it does not', () => {
+    const failures = new Set<string>();
+    const shownKeys = new Set<string>();
+
+    for (const { label, record } of videoRecordCases()) {
+      const rows = new Set(parsePreviewMetadata(record, video).map((entry) => entry.key));
+
+      for (const [key, value] of Object.entries(record)) {
+        // A stored record holds what the run produced here; the compiled one only names its source.
+        if (isRuntimeValue(value)) {
+          continue;
+        }
+
+        shownKeys.add(key);
+
+        const isShown = VIDEO_LISTS.has(key)
+          ? Array.isArray(value) && (value.length === 0 || [...rows].some((row) => row.startsWith(`${key}-`)))
+          : rows.has(VIDEO_ROW_OF[key] ?? key);
+
+        if (!isShown && !VIDEO_NOT_ROWS[key]) {
+          failures.add(
+            `\`${key}\` written by \`${label}\` has no row in the preview panel and is not listed as hidden`
+          );
+        }
+      }
+    }
+
+    expect([...failures]).toEqual([]);
+    expect(Object.keys(VIDEO_NOT_ROWS).filter((key) => !shownKeys.has(key))).toEqual([]);
   });
 });
 
