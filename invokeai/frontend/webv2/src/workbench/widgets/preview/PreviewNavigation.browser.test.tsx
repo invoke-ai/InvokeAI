@@ -12,6 +12,7 @@ import type { WidgetContributionSource, WidgetViewProps } from '@workbench/widge
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, useSensor, useSensors, type DndContextProps } from '@dnd-kit/core';
 import { requestGalleryItemReveal } from '@features/gallery/contracts';
+import { noteGallerySelectionIntent } from '@features/gallery/core/selection';
 import { createQueueCoordinator, type QueueCoordinatorBackendPort } from '@features/queue/runtime/coordinator';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
@@ -1339,12 +1340,51 @@ describe('preview keyboard navigation boundary', () => {
     await expect.poll(() => headerPosition).toEqual({ boardItemCount: 4, isLoadingBoard: false, selectedIndex: 1 });
     await expectStep('ArrowRight', 'last');
     await expectStep('ArrowLeft', 'first');
+    act(() => noteGallerySelectionIntent());
+    await expectStep('ArrowRight', 'first');
 
     setGalleryValues({ selectedImage: top, selectedImageName: top.name });
     await rerender();
     await setStarred(top, false);
     await expect.poll(() => headerPosition?.selectedIndex).toBe(1);
     await expectStep('ArrowRight', 'middle');
+  });
+
+  it('enters a paginated listing at its page after the shown newest item is unstarred to its top', async () => {
+    const top = { ...createImageItem('starred-top', '2026-07-23T00:00:00.000Z'), starred: true };
+    const shown = { ...createImageItem('shown', '2026-07-30T00:00:00.000Z'), starred: true };
+    const previousPageItem = createImageItem('previous-page', '2026-07-22T00:00:00.000Z');
+    const pageStart = createImageItem('page-start', '2026-07-21T00:00:00.000Z');
+
+    mocks.galleryStripItems = [top, shown];
+    mocks.galleryItemPages = [
+      { items: [previousPageItem], total: 61 },
+      { items: [pageStart], total: 61 },
+    ];
+    setGalleryValues({
+      galleryPage: 1,
+      recentImages: [],
+      selectedImage: shown,
+      selectedImageName: shown.name,
+      selectedImageQuery: { ...deepQuery, page: 1, paginationMode: 'paginated' },
+    });
+    await render();
+    await expect.poll(() => headerPosition?.selectedIndex).toBe(1);
+
+    mocks.galleryStripItems = [top];
+    await act(async () => {
+      publishGalleryValues({ selectedImage: { ...shown, starred: false } });
+      await Promise.resolve();
+    });
+    await act(() => queryClient!.invalidateQueries());
+    await pressArrow('ArrowRight');
+
+    expect(mocks.commands.gallery.selectItem).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'page-start' }),
+      undefined,
+      1,
+      true
+    );
   });
 
   it('handles one arrow press as exactly one selection and claims the key', async () => {

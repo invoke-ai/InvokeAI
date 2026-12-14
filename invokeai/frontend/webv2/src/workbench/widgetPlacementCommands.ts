@@ -238,37 +238,58 @@ export const revealPlacedWidget = ({
 };
 
 /**
- * Bring a widget type into view without moving focus or switching `keepFrontRegion`'s tab: reveal it where the layout
- * has it, else open it in another region. `'shown'` when it was already in view, null when it cannot be shown.
+ * Bring a widget type into view without moving focus or switching `keepFrontRegion`'s tab: raise its window, reveal it
+ * where the layout docks it, or open it when the layout has none. `'shown'` when it was already in view; null when it
+ * stays out of sight, the layout untouched.
  */
 export const revealWidgetBeside = ({
   getWidgetsForRegion,
   keepFrontRegion,
+  keepFrontWindow,
   project,
   typeId,
   widgets,
 }: {
   getWidgetsForRegion: (region: WidgetRegion) => RegisteredWidget[];
   keepFrontRegion?: WidgetRegion;
+  /** A window the key was pressed in; the target's window is not raised over it. */
+  keepFrontWindow?: WidgetInstanceId;
   project: Pick<Project, 'floatingWidgets' | 'id' | 'layout' | 'widgetInstances' | 'widgetRegions'>;
   typeId: WidgetTypeId;
   widgets: WorkbenchWidgetCommands;
 }): 'revealed' | 'shown' | null => {
   const isTarget = (instanceId: string) => project.widgetInstances[instanceId]?.typeId === typeId;
-  const isShown =
-    Object.entries(project.floatingWidgets ?? {}).some(
-      ([instanceId, window]) => isTarget(instanceId) && window.mode !== 'shaded'
-    ) ||
+  const windows = Object.entries(project.floatingWidgets ?? {});
+  const targetWindow = windows.find(([instanceId]) => isTarget(instanceId));
+
+  if (targetWindow && targetWindow[1].mode !== 'shaded') {
+    // A no-op when it is already frontmost.
+    if (keepFrontWindow === undefined) {
+      widgets.raiseFloating(targetWindow[0]);
+    }
+    return 'shown';
+  }
+
+  // A maximized window covers the dock, so a docked tab cannot be brought into view under it.
+  if (!targetWindow && windows.some(([, state]) => state.mode === 'maximized')) {
+    return null;
+  }
+
+  if (
     WIDGET_REGIONS.some(
       (region) => isTarget(project.widgetRegions[region].activeInstanceId) && isRegionShown(project, region)
-    );
-
-  if (isShown) {
+    )
+  ) {
     return 'shown';
   }
 
   if (revealPlacedWidget({ keepFrontRegion, project, typeId, widgets })) {
     return 'revealed';
+  }
+
+  // Docked only behind `keepFrontRegion`'s tab: opening it elsewhere would place the same instance in a second region.
+  if (WIDGET_REGIONS.some((region) => project.widgetRegions[region].instanceIds.some(isTarget))) {
+    return null;
   }
 
   const opened = openWidgetPlacement({

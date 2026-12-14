@@ -21,8 +21,10 @@ import {
   gallerySemanticReferenceKey,
   getGalleryItemView,
   getGalleryNavigationStep,
+  getGallerySelectionIntent,
   getGallerySessionNavigationKey,
   resolveGalleryNavigationPlace,
+  subscribeGallerySelectionIntents,
   toGalleryItemKey,
   toGalleryItemRef,
 } from '@features/gallery/contracts';
@@ -40,7 +42,7 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { parseDateTokens } from '@platform/search/dateTokens';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 /** Query merging, cursor, boundary fetches and prefetch over shared absolute pages. */
 
@@ -168,6 +170,7 @@ const isSameOrder = (a: NavigationSections, b: NavigationSections): boolean =>
 
 interface PreviewNavigationPlace extends GalleryNavigationPlace {
   listingKey: string;
+  selectionIntent: number;
 }
 
 /** A step's destination: a saved item, a running session, a page not loaded yet (`more`), or nothing (null). */
@@ -461,8 +464,13 @@ export const usePreviewNavigation = ({
     },
     [boardPageResults, selectedPage]
   );
+  const [selectionPlace, setSelectionPlace] = useState<PreviewNavigationPlace | null>(null);
+  // An explicit pick, even of the shown item, is a new selection: it no longer holds a place it left.
   const selectPreviewItem = useCallback(
-    (item: GalleryItem) => stampSelection(item, boardPageResults),
+    (item: GalleryItem) => {
+      setSelectionPlace(null);
+      stampSelection(item, boardPageResults);
+    },
     [boardPageResults, stampSelection]
   );
 
@@ -605,7 +613,7 @@ export const usePreviewNavigation = ({
   // arrows step from the place it left, as the grid's do. The order is kept current while the item stays in its section,
   // so pages loaded after the selection count.
   const placeListingKey = `${navigationQueryKey}:${hasStrip}`;
-  const [selectionPlace, setSelectionPlace] = useState<PreviewNavigationPlace | null>(null);
+  const selectionIntent = useSyncExternalStore(subscribeGallerySelectionIntents, getGallerySelectionIntent);
   const isPlaceStale = (place: PreviewNavigationPlace, key: GalleryItemKey): boolean => {
     // By content: inputs that leave the order unchanged still rebuild the sections.
     if (isSameOrder(place.order, navigationSections)) {
@@ -617,16 +625,22 @@ export const usePreviewNavigation = ({
     return recordedSection === -1 || recordedSection === findItemSection(navigationSections, key);
   };
 
-  // Selecting the item again after clearing is a new selection, so it starts from where the item is now.
+  // Selecting the item again, after clearing or from Gallery, is a new selection: it starts from where the item is now.
   if (selectedItemKey === null && selectionPlace !== null) {
     setSelectionPlace(null);
   } else if (
     selectedItemKey !== null &&
     (selectionPlace?.key !== selectedItemKey ||
       selectionPlace.listingKey !== placeListingKey ||
+      selectionPlace.selectionIntent !== selectionIntent ||
       isPlaceStale(selectionPlace, selectedItemKey))
   ) {
-    setSelectionPlace({ key: selectedItemKey, listingKey: placeListingKey, order: navigationSections });
+    setSelectionPlace({
+      key: selectedItemKey,
+      listingKey: placeListingKey,
+      order: navigationSections,
+      selectionIntent,
+    });
   }
 
   const vacatedCursor = useMemo(() => {
@@ -750,7 +764,9 @@ export const usePreviewNavigation = ({
   // the board's top, or the page's in paginated mode. A window anchored lower would otherwise land mid-board. Returns
   // the pages to step within, 'unloaded' while the start page is not loaded, or null for an ordinary step.
   const listingStartOffset = isPaginatedWindow ? selectedPageOffset : 0;
-  const firstListingItem = listingItems[0];
+  // In the view `getStep` steps through, which leaves out the shown item while it holds a vacated place.
+  const firstListingItem =
+    vacatedCursor === null ? listingItems[0] : listingItems.find((item) => toGalleryItemKey(item) !== selectedItemKey);
   const getListingStartPages = useCallback(
     (entry: GalleryNavigationEntry | null): typeof boardPageResults | 'unloaded' | null => {
       // A cursor standing before the entry that took its place steps onto that entry, not into the listing.

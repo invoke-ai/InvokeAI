@@ -140,6 +140,7 @@ export const toggleItemDetails = ({
   const preview = revealWidgetBeside({
     getWidgetsForRegion,
     keepFrontRegion: focusTarget?.kind === 'region' ? focusTarget.region : undefined,
+    keepFrontWindow: focusTarget?.kind === 'floating' ? focusTarget.instanceId : undefined,
     project,
     typeId: 'preview',
     widgets,

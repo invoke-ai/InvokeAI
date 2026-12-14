@@ -1,9 +1,11 @@
-import type { WidgetRegion } from '@workbench/layoutContracts';
+import type { Project, WorkbenchState } from '@workbench/projectContracts';
 
+import { WIDGET_REGIONS, type WidgetRegion } from '@workbench/layoutContracts';
 import { getLayoutPresetCommandTitleOverrides } from '@workbench/layoutPresetSnapshots';
 import { getWidgetsForRegion } from '@workbench/widgetRegistry';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
+import { workbenchReducer } from '@workbench/workbenchState.testing';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
 import { describe, expect, it } from 'vitest';
 
@@ -53,26 +55,83 @@ describe('first-party hotkey commands', () => {
     expect(new Set(FIRST_PARTY_IMAGE_RECALL_COMMAND_IDS).size).toBe(FIRST_PARTY_IMAGE_RECALL_COMMAND_IDS.length);
   });
 
-  it('toggles Preview details, and shows Preview with them beside a Gallery covering its only tab', () => {
-    const store = createWorkbenchStore();
+  const pressDetailsKey = (state?: WorkbenchState) => {
+    const store = createWorkbenchStore(state);
     const { widgets } = store.commands;
     const project = () => store.getSnapshot().activeProject;
-    const isDetailsOpen = () => getProjectWidgetValues(project(), 'preview').metadataOpen;
-    const press = (region: WidgetRegion) =>
-      toggleItemDetails({ focusTarget: { kind: 'region', region }, getWidgetsForRegion, project: project(), widgets });
 
-    // Compose: Gallery in the right rail, Preview fronting the center, with the center Gallery behind it.
-    press('right');
-    expect(isDetailsOpen()).toBe(true);
+    return {
+      isDetailsOpen: () => getProjectWidgetValues(project(), 'preview').metadataOpen === true,
+      press: (region: WidgetRegion) =>
+        toggleItemDetails({
+          focusTarget: { kind: 'region', region },
+          getWidgetsForRegion,
+          project: project(),
+          widgets,
+        }),
+      project,
+      widgets,
+    };
+  };
 
-    widgets.select({ projectId: project().id, region: 'center', widgetId: 'gallery:center' });
-    press('center');
+  it('toggles Preview details where Preview shows, and reveals a tab it docks behind with them open', () => {
+    const compose = pressDetailsKey();
 
-    expect(project().widgetRegions.center.activeInstanceId).toBe('gallery:center');
-    expect(project().widgetRegions.right.activeInstanceId).toBe('preview');
-    expect(isDetailsOpen()).toBe(true);
+    compose.press('right');
+    expect(compose.isDetailsOpen()).toBe(true);
+    compose.press('right');
+    expect(compose.isDetailsOpen()).toBe(false);
 
-    press('center');
-    expect(isDetailsOpen()).toBe(false);
+    // Edit docks Preview behind Layers in the right rail; the Gallery is in the bottom panel.
+    const edit = pressDetailsKey(
+      workbenchReducer(createInitialWorkbenchState(), { presetId: 'edit', type: 'applyPreset' })
+    );
+    const regionsBefore = edit.project().widgetRegions;
+    edit.press('bottom');
+
+    expect(edit.project().widgetRegions.right.activeInstanceId).toBe('preview');
+    expect(edit.project().widgetRegions.center).toEqual(regionsBefore.center);
+    expect(edit.isDetailsOpen()).toBe(true);
+  });
+
+  it('leaves a Preview docked only behind the pressed Gallery where it is', () => {
+    const regionsHolding = (project: Project, instanceId: string) =>
+      WIDGET_REGIONS.filter((region) => project.widgetRegions[region].instanceIds.includes(instanceId));
+    const expectUnchanged = (key: ReturnType<typeof pressDetailsKey>, region: WidgetRegion) => {
+      const before = key.project().widgetRegions;
+      key.press(region);
+      expect(key.project().widgetRegions).toEqual(before);
+      expect(key.isDetailsOpen()).toBe(false);
+    };
+
+    // Compose's center Gallery in front of Preview.
+    const center = pressDetailsKey();
+    center.widgets.select({ projectId: center.project().id, region: 'center', widgetId: 'gallery:center' });
+    expectUnchanged(center, 'center');
+    expect(regionsHolding(center.project(), 'preview')).toEqual(['center']);
+
+    // Gallery and Preview tabbed in the right rail.
+    const rail = pressDetailsKey();
+    rail.widgets.move({ fromRegion: 'center', instanceId: 'preview', toIndex: 3, toRegion: 'right' });
+    rail.widgets.select({ projectId: rail.project().id, region: 'right', widgetId: 'gallery' });
+    expectUnchanged(rail, 'right');
+    expect(regionsHolding(rail.project(), 'preview')).toEqual(['right']);
+  });
+
+  it('keeps a floating Gallery the key was pressed in above a floating Preview', () => {
+    const key = pressDetailsKey();
+    key.widgets.float('preview', 'center');
+    key.widgets.float('gallery', 'right');
+    const stackOrder = (instanceId: string) => key.project().floatingWidgets?.[instanceId]?.stackOrder ?? -1;
+
+    toggleItemDetails({
+      focusTarget: { instanceId: 'gallery', kind: 'floating' },
+      getWidgetsForRegion,
+      project: key.project(),
+      widgets: key.widgets,
+    });
+
+    expect(stackOrder('gallery')).toBeGreaterThan(stackOrder('preview'));
+    expect(key.isDetailsOpen()).toBe(true);
   });
 });
