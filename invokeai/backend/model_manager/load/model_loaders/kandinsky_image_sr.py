@@ -185,9 +185,14 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         scaled = len(fp8_layers)
         keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
         skip_patterns = _model_declared_skip_patterns(model)
+
+        def reserve(cache_bytes: int, /, *, host_bytes_needed: int) -> Any:
+            # The tables are out of `sd` by now. They stay resident at float32, so the cache counts them, but they
+            # are already read and take no new host room, as with the INT8 build's `extra_reserved_bytes`.
+            return self._ram_cache.make_room(cache_bytes + float32_bytes, host_bytes_needed=host_bytes_needed)
+
         reserve_for_load(
-            # The tables are out of `sd` by now; they stay resident at float32.
-            lambda needed: self._ram_cache.make_room(needed + float32_bytes),
+            reserve,
             sd,
             torch.bfloat16,
             keep_fp8=keep_fp8,
