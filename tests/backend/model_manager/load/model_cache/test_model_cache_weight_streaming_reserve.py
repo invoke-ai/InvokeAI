@@ -13,6 +13,8 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache.cached_model import cached_model_with_partial_load
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -21,6 +23,8 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast impor
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
+from invokeai.backend.util import devices
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 
 MB = 2**20
 RESERVE = 5 * MB
@@ -106,6 +110,185 @@ def _record(cache: ModelCache):
     # On the CPU nothing is on the "cuda" compute device: the model needs all of its bytes.
     assert record.cached_model.cur_vram_bytes() == 0
     return record
+
+
+@pytest.fixture
+def integrated_lock(cache, fake_streaming, monkeypatch):
+    """Four 8 MiB CPU layers. The cache cap leaves no room for resident weights but permits streaming."""
+    cache._execution_device = torch.device("cuda:0")
+    monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 0)
+    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+    record = _record(cache)
+    cache._execution_device_working_mem_gb = 9 / 1024
+    cache._reserve_vram_gb = 2 / 1024
+    cache._max_vram_cache_size_gb = 19 / 1024
+    monkeypatch.setattr(weight_streaming, "STREAM_BUDGET_BYTES", RESERVE)
+    loaded = LoadedModelWithoutConfig(record, cache)
+    yield loaded
+    record.cached_model.release_pinned_weights()
+
+
+@pytest.mark.parametrize("limit", ["linux", "windows-device", "windows-commit", "windows-cpu"])
+@pytest.mark.parametrize("shortfall,expected", [(0, 2), (1, 1)])
+def test_integrated_pins_use_only_physical_room_above_both_reserves(
+    integrated_lock, fake_streaming, monkeypatch, limit, shortfall, expected
+):
+    registry, runtime = fake_streaming
+    # Working 12 + configured 2 + flight 5 + 2 pending + 16 for two new registrations.
+    room = 37 * MB - shortfall
+    windows = limit.startswith("windows")
+    host = 18 * MB - shortfall if limit == "windows-cpu" else 128 * MB if windows else room
+    patch_integrated_cuda(
+        monkeypatch,
+        platform="win32" if windows else "linux",
+        host_available=host,
+        cuda_free_bytes=room if limit == "windows-device" else 128 * MB,
+    )
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: room if limit == "windows-commit" else 128 * MB)
+    monkeypatch.setattr(weight_streaming, "sys", devices.sys)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: host)
+    registry._host_reserved_bytes = 2 * MB
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert len(runtime.registered) == expected
+        assert registry.wants_anything_on(torch.device("cuda:0"))
+        assert registry._host_reserved_bytes == 2 * MB
+
+
+def test_an_unfunded_streaming_lock_cannot_reactivate_retained_pins(integrated_lock, fake_streaming, monkeypatch):
+    registry, runtime = fake_streaming
+    room = 128 * MB
+    patch_integrated_cuda(monkeypatch, host_available=lambda: room)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: room)
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert registry.wants_anything_on(integrated_lock.compute_device)
+    # Nothing is required on device. The working and configured reserves fit, but the flight reserve is a byte short.
+    room = 19 * MB - 1
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert not registry.wants_anything_on(integrated_lock.compute_device)
+        assert integrated_lock.hold_resident_bytes(12 * MB) == 0
+        assert not registry.wants_anything_on(integrated_lock.compute_device)
+    room += 1
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert registry.wants_anything_on(integrated_lock.compute_device)
+        assert len(runtime.registered) == LAYERS
+
+
+def test_a_tighter_hold_with_no_resident_weights_stops_active_streaming(integrated_lock, fake_streaming, monkeypatch):
+    registry, runtime = fake_streaming
+    patch_integrated_cuda(monkeypatch, host_available=128 * MB)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
+    device = integrated_lock.compute_device
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert integrated_lock.resident_weight_bytes == 0
+        assert registry.wants_anything_on(device)
+        assert integrated_lock.hold_resident_bytes(MB) == 0
+        assert not registry.wants_anything_on(device)
+        # A no-op hold is not an invitation to register or reactivate weights.
+        assert integrated_lock.hold_resident_bytes(8 * MB) == 0
+        assert not registry.wants_anything_on(device)
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert registry.wants_anything_on(device)
+        assert len(runtime.registered) == LAYERS
+
+
+@pytest.mark.parametrize("shortfall", [0, 1])
+def test_a_hold_must_fit_streaming_alongside_unmovable_required_weights(cache, fake_streaming, monkeypatch, shortfall):
+    registry, _ = fake_streaming
+    patch_integrated_cuda(monkeypatch, host_available=128 * MB)
+    monkeypatch.setattr(cached_model_with_partial_load, "device_is_integrated_cuda", lambda device: True)
+    monkeypatch.setattr(weight_streaming, "STREAM_BUDGET_BYTES", RESERVE)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
+    # The 15 MiB cap fits a 2 MiB mandatory weight, one 8 MiB optional layer, and 5 MiB of copies.
+    model = _model()
+    model.register_parameter("required", torch.nn.Parameter(torch.ones(2 * MB // 4)))
+    cache.put("m", model, execution_device=torch.device("meta"))
+    loaded = LoadedModelWithoutConfig(cache.get("m"), cache)
+    cache._max_vram_cache_size_gb = 15 / 1024
+    monkeypatch.setattr(cache, "_get_vram_in_use", lambda: loaded.resident_weight_bytes)
+    monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+    with loaded.model_on_device():
+        assert loaded.resident_weight_bytes == 10 * MB
+        assert registry.wants_anything_on(loaded.compute_device)
+        assert loaded.hold_resident_bytes(7 * MB - shortfall) == 8 * MB
+        assert loaded.resident_weight_bytes == 2 * MB and model.required.is_meta
+        assert registry.wants_anything_on(loaded.compute_device) == (shortfall == 0)
+
+
+def test_integrated_pin_rechecks_device_room_after_fault_in(integrated_lock, fake_streaming, monkeypatch):
+    registry, runtime = fake_streaming
+    patch_integrated_cuda(monkeypatch, platform="win32", host_available=128 * MB)
+    monkeypatch.setattr(weight_streaming, "sys", devices.sys)
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: 128 * MB)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
+    faults = []
+    monkeypatch.setattr(weight_streaming, "_fault_in", lambda storage: faults.append(storage.nbytes()))
+    monkeypatch.setattr(devices.TorchDevice, "cuda_mem_get_info", lambda device: (27 * MB - bool(faults), 128 * MB))
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert len(faults) == 1
+        assert not runtime.registered
+        assert registry._host_reserved_bytes == 0
+
+
+def test_overlapping_locks_keep_the_larger_reserve_until_last_unlock(integrated_lock, fake_streaming, monkeypatch):
+    _, runtime = fake_streaming
+    room = 27 * MB - 1
+    patch_integrated_cuda(monkeypatch, host_available=room)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: room)
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        with integrated_lock.model_on_device(working_mem_bytes=1):
+            assert not runtime.registered
+    # A fresh lock keeps the configured 9 MiB floor. One layer now fits but two do not.
+    with integrated_lock.model_on_device(working_mem_bytes=1):
+        assert len(runtime.registered) == 1
+
+
+@pytest.mark.parametrize("room_mb,trim_mb", [(27, 24), (19, 16)])
+def test_trim_of_a_fully_resident_lock_keeps_its_working_reserve(
+    cache, integrated_lock, fake_streaming, monkeypatch, room_mb, trim_mb
+):
+    _, runtime = fake_streaming
+    patch_integrated_cuda(monkeypatch, host_available=128 * MB)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
+    cache._max_vram_cache_size_gb = None
+
+    def load_all(record, budget, max_bytes, *, working_mem_bytes):
+        # Stand in for the CUDA destination only. The trim restores the real CPU shadow.
+        cached = record.cached_model
+        assert budget >= cached.total_bytes()
+        cached.model.to("meta")
+        cached._cur_vram_bytes = cached.total_bytes()
+        return cached.total_bytes(), False
+
+    monkeypatch.setattr(cache, "_move_model_to_vram", load_all)
+    with integrated_lock.model_on_device(working_mem_bytes=12 * MB):
+        assert not runtime.registered
+        # At 27 MiB the plan fits but a pin does not. At 19 MiB even the plan is one byte short.
+        room = room_mb * MB - 1
+        patch_integrated_cuda(monkeypatch, host_available=room)
+        monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: room)
+        assert integrated_lock.hold_resident_bytes(20 * MB) == trim_mb * MB
+        assert not runtime.registered
+
+
+def test_a_lock_without_a_streaming_plan_does_not_reactivate_previous_pins(fake_streaming, monkeypatch):
+    registry, runtime = fake_streaming
+    patch_integrated_cuda(monkeypatch, host_available=128 * MB)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 128 * MB)
+    cached = CachedModelWithPartialLoad(_model(), compute_device=torch.device("cuda:0"), keep_ram_copy=True)
+    try:
+        cached.begin_streaming_lock()
+        cached.weight_streaming_reserve_bytes()
+        cached.pin_streamed_weights()
+        cached.end_streaming_lock()
+        cached.mark_streamed_weights_idle()
+        registry.drain_deferred()
+        cached.begin_streaming_lock()
+        cached.pin_streamed_weights()
+        cached.end_streaming_lock()
+        assert len(runtime.registered) == LAYERS
+        assert not registry.wants_anything_on(torch.device("cuda:0"))
+    finally:
+        cached.release_pinned_weights()
 
 
 def test_a_model_that_does_not_fit_loads_the_reserve_less(cache: ModelCache, reserve: int):

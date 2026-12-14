@@ -1,10 +1,18 @@
 import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { describe, expect, it, vi } from 'vitest';
 
+import type * as Connectors from './connectors';
 import type { FieldInputTemplate, InvocationTemplate, InvocationTemplatesSnapshot, ProjectGraphState } from './types';
 
-import { compileProjectGraph, getProjectGraphReadiness, isSeedInputField, planWorkflowSubmission } from './buildGraph';
+import {
+  compileProjectGraph,
+  getProjectGraphReadiness,
+  isSeedInputField,
+  planWorkflowSubmission,
+  type ProjectGraphReadinessOptions,
+} from './buildGraph';
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX } from './callSavedWorkflow';
+import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import {
   buildConnectorNode,
   buildInvocationNode,
@@ -12,7 +20,14 @@ import {
   createProjectGraph,
   projectGraphReducer,
 } from './document';
+import { isNamedAutoBoard } from './fields';
 import { formatWorkflowReadinessReason } from './readinessIssues';
+
+vi.mock('./connectors', async (importOriginal) => {
+  const actual = await importOriginal<typeof Connectors>();
+
+  return { ...actual, getResolvedWorkflowEdgesIndexed: vi.fn(actual.getResolvedWorkflowEdgesIndexed) };
+});
 
 const input = (name: string, overrides: Partial<FieldInputTemplate> = {}): FieldInputTemplate => ({
   default: undefined,
@@ -95,8 +110,12 @@ const buildDocument = (): { doc: ProjectGraphState; sinkId: string; sourceId: st
 };
 
 /** Readiness with each reason in its English wording, so expectations read as the user would. */
-const readinessInEnglish = (...args: Parameters<typeof getProjectGraphReadiness>) => {
-  const readiness = getProjectGraphReadiness(...args);
+const readinessInEnglish = (
+  document: ProjectGraphState,
+  templatesSnapshot: InvocationTemplatesSnapshot,
+  options: Partial<ProjectGraphReadinessOptions> = {}
+) => {
+  const readiness = getProjectGraphReadiness(document, templatesSnapshot, { hasAutoBoard: false, ...options });
 
   return { ...readiness, reasons: readiness.reasons.map(formatWorkflowReadinessReason) };
 };
@@ -111,7 +130,7 @@ describe('getProjectGraphReadiness', () => {
     expect(readinessInEnglish(empty, loadedSnapshot).reasons[0]).toMatch(/no nodes/);
   });
 
-  it('treats resolved connector output edges as connected required inputs', () => {
+  it('treats resolved connector output edges as connected required inputs, resolving the document once', () => {
     const sourceNode = buildInvocationNode(templates.source, { x: 0, y: 0 });
     const sinkNode = buildInvocationNode(templates.sink, { x: 10, y: 0 });
     const connector = buildConnectorNode({ x: 5, y: 0 });
@@ -142,8 +161,54 @@ describe('getProjectGraphReadiness', () => {
       },
       type: 'addEdge',
     });
+    vi.mocked(getResolvedWorkflowEdgesIndexed).mockClear();
 
     expect(readinessInEnglish(doc, loadedSnapshot)).toEqual({ batch: null, canInvoke: true, reasons: [] });
+    planWorkflowSubmission(doc, templates, { batchCount: 1 });
+    // Readiness, field judgement, loop validation and compilation share the snapshot's one resolution.
+    expect(getResolvedWorkflowEdgesIndexed).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets Invoke run a required board exactly when the compiled graph supplies one', () => {
+    const boarded = template('boarded', {
+      board: input('board', { required: true, type: { batch: false, cardinality: 'SINGLE', name: 'BoardField' } }),
+    });
+    const built = { ...buildInvocationNode(boarded, { x: 0, y: 0 }), id: 'boarded' };
+    const withValue = (value: unknown) => ({ board: { label: '', name: 'board', value } });
+    const snapshot: InvocationTemplatesSnapshot = { error: null, status: 'loaded', templates: { boarded } };
+    const inputsByCase = {
+      absent: {},
+      auto: withValue('auto'),
+      chosen: withValue({ board_id: 'chosen' }),
+      cleared: withValue(null),
+      none: withValue('none'),
+      unset: withValue(undefined),
+    };
+    const boardsFor = (autoBoardId: string) =>
+      Object.fromEntries(
+        Object.entries(inputsByCase).map(([name, inputs]) => {
+          const node = { ...built, data: { ...built.data, inputs } };
+          const document = { ...createProjectGraph('required-board'), nodes: [node] };
+          const { canInvoke } = getProjectGraphReadiness(document, snapshot, {
+            hasAutoBoard: isNamedAutoBoard(autoBoardId),
+          });
+          const { backendGraph } = compileProjectGraph(document, { boarded }, { autoBoardId });
+          const board = backendGraph.nodes[node.id]?.board;
+
+          expect(canInvoke, `${name} with ${autoBoardId}`).toBe(board !== undefined);
+
+          return [name, (board as { board_id: string } | undefined)?.board_id];
+        })
+      );
+
+    expect(boardsFor('none')).toEqual({ chosen: 'chosen' });
+    expect(boardsFor('team')).toEqual({
+      absent: 'team',
+      auto: 'team',
+      chosen: 'chosen',
+      cleared: 'team',
+      unset: 'team',
+    });
   });
 
   it('reports missing required inputs and unknown node types', () => {
@@ -494,7 +559,7 @@ describe('planWorkflowSubmission', () => {
     return { doc, ids };
   };
 
-  it('records one start per stepping seed and where each field goes after the batch', () => {
+  it('starts each stepping seed at its authored value and leaves fixed seeds as authored', () => {
     const { doc, ids } = buildSeeded([
       { seed: 42, seedMode: 'increment' },
       { seed: 100, seedMode: 'decrement' },
@@ -506,17 +571,13 @@ describe('planWorkflowSubmission', () => {
       { fieldName: 'seed', nodeId: ids[0], seed: 42, seedStep: 1 },
       { fieldName: 'seed', nodeId: ids[1], seed: 100, seedStep: -1 },
     ]);
-    expect(plan.seedAdvances).toEqual([
-      { fieldName: 'seed', fromSeed: 42, nodeId: ids[0], seedMode: 'increment', toSeed: 45 },
-      { fieldName: 'seed', fromSeed: 100, nodeId: ids[1], seedMode: 'decrement', toSeed: 97 },
-    ]);
     // Every node carries its first run's seed as a constant; the fixed one stays as authored.
     expect(plan.graph.backendGraph.nodes[ids[0] as string]?.seed).toBe(42);
     expect(plan.graph.backendGraph.nodes[ids[2] as string]?.seed).toBe(5);
     expect(plan.graph.nodes.find((node) => node.id === ids[1])?.inputs.seed).toBe(100);
   });
 
-  it('draws a random start into the graph and never advances the entered seed', () => {
+  it('draws a random start into the graph and keeps the entered seed', () => {
     const { doc, ids } = buildSeeded([
       { seed: 42, seedMode: 'random' },
       { seed: 42, seedMode: 'random' },
@@ -532,7 +593,6 @@ describe('planWorkflowSubmission', () => {
         { fieldName: 'seed', nodeId: ids[0], seed: start, seedStep: 1 },
         { fieldName: 'seed', nodeId: ids[1], seed: start, seedStep: 1 },
       ]);
-      expect(plan.seedAdvances).toEqual([]);
       expect(plan.graph.backendGraph.nodes[ids[0] as string]?.seed).toBe(start);
       // The document keeps the entered seed in reserve.
       expect(doc.nodes[0]).toMatchObject({ data: { inputs: { seed: { value: 42 } } } });
@@ -728,11 +788,6 @@ describe('batch nodes', () => {
       batchSize: 2,
       seeds: [{ fieldName: 'seed', nodeId: noiseId, seed: 0, seedStep: 1 }],
     });
-    // Three runs of two sessions: the next authored seed sits past all six.
-    expect(plan?.seedAdvances).toEqual([
-      { fieldName: 'seed', fromSeed: 0, nodeId: noiseId, seedMode: 'increment', toSeed: 6 },
-    ]);
-
     expect(planWorkflowSubmission(build([]).doc, batchTemplates, { batchCount: 1 })).toBeNull();
     expect(planWorkflowSubmission(doc, batchTemplates, { batchCount: 6_000 })).toBeNull();
   });
