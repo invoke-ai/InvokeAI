@@ -157,6 +157,7 @@ const contextBase = {
     commands: { register: () => () => undefined },
     hotkeys: { register: () => () => undefined },
   },
+  selectAll: { pending: false, run: vi.fn(), syncCommitted: vi.fn() },
 };
 
 const adapter = {

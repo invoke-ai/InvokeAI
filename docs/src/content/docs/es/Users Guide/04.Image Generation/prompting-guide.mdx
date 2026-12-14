@@ -1,0 +1,333 @@
+---
+title: Guía de prompts
+description: Escribe prompts que funcionen y ve más allá con plantillas de prompts, prompts dinámicos y wildcards.
+lastUpdated: 2026-10-28
+sidebar:
+  order: 2
+---
+import { Image } from 'astro:assets';
+import templatesPopover from '../assets/prompt-templates-popover.webp';
+import templateMerged from '../assets/prompt-template-merged.webp';
+
+import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+
+El prompt es tu forma principal de decirle a un modelo qué crear. Esta guía empieza por cómo escribir buenos prompts, que es todo lo que necesitan la mayoría de las imágenes. Después trata las herramientas que ahorran escritura y añaden variedad: plantillas de prompts, prompts dinámicos y wildcards. [Sintaxis avanzada de prompts](/users-guide/image-generation/advanced-prompt-syntax/) explica la sintaxis para un control preciso.
+
+Para las herramientas que escriben o reescriben un prompt por ti, **Expand prompt** e **Image to prompt**, y para insertar frases activadoras, consulta [Herramientas de prompts](/users-guide/image-generation/prompt-tools/).
+
+## Escribir un prompt
+
+Los prompts funcionan mejor cuando describes la imagen con claridad y luego refinas solo las partes que importan. La mayoría de los buenos prompts cubren algunos de estos aspectos:
+
+<CardGrid>
+  <Card title="Sujeto" icon="seti:image">
+    Empieza por lo principal que quieres ver: un personaje, un objeto, una escena o una acción.
+  </Card>
+  <Card title="Estilo o técnica" icon="pencil">
+    Añade el lenguaje visual: fotografía, acuarela, pintura al óleo, render 3D, ilustración de anime, etc.
+  </Card>
+  <Card title="Iluminación y composición" icon="setting">
+    Describe el ángulo de cámara, el encuadre, la iluminación, el entorno, la paleta de colores o el ambiente que darán forma a la imagen.
+  </Card>
+  <Card title="Detalle y acabado" icon="star">
+    Añade algunos detalles de gran valor, como la textura de la tela, una profundidad de campo reducida, una textura de piel natural o pinceladas pictóricas.
+  </Card>
+</CardGrid>
+
+Un patrón sencillo que funciona bien es:
+
+`subject, style or medium, lighting or composition, a few important details`
+
+No todos los prompts necesitan todas las categorías. Empieza con algo sencillo y añade detalle solo cuando el modelo necesite más orientación.
+
+### Prompts positivos y negativos
+
+El **prompt positivo** describe lo que quieres que cree el modelo. Pon la idea más importante al principio y usa palabras concretas.
+
+El **prompt negativo** enumera lo que no quieres. Úsalo para eliminar problemas recurrentes o rasgos no deseados, y mantenlo corto y específico en lugar de pegar una lista enorme en cada generación. Los buenos prompts negativos nombran fallos concretos: `blurry`, `distorted hands`, `low detail`, `extra limbs`.
+
+No todos los modelos usan un prompt negativo. Consulta [Prompt negativo](/users-guide/image-generation/generate-panel/#negative-prompt) en la guía del panel Generate para saber cuáles lo usan.
+
+:::tip[Los prompts negativos son potentes]
+  Un término negativo también puede suprimir conceptos cercanos. Si niegas algo amplio como `green` o `moss`, también puedes debilitar la hierba, el follaje u otras ideas relacionadas.
+:::
+
+### Un flujo de trabajo práctico
+
+<Steps>
+  1. **Empieza por la imagen esencial.** Escribe la versión más clara de la imagen que quieres antes de añadir extras de estilo.
+
+  2. **Añade estilo y composición.** Cuando el sujeto esté bien, añade detalles de técnica, objetivo, iluminación, ambiente, fondo o encuadre.
+
+  3. **Prueba con una semilla fija.** Cuando estés aprendiendo qué hace un cambio en el prompt, establece el modo de semilla en **Fixed** para poder comparar los resultados directamente.
+
+  4. **Cambia una cosa cada vez.** Si añades cinco términos nuevos a la vez, no sabrás cuál ha ayudado.
+
+  5. **Ve más allá solo cuando haga falta.** Si el resultado se acerca pero un elemento es demasiado débil o demasiado fuerte, usa la [ponderación de atención](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting). Si quieres muchas variaciones, usa [prompts dinámicos](#dynamic-prompts).
+</Steps>
+
+Esta es la misma idea refinada por etapas:
+
+```text
+portrait of a woman
+
+portrait of a woman, studio photograph, soft key light
+
+portrait of a woman, studio photograph, soft key light, 85mm lens, shallow depth of field, natural skin texture
+```
+
+### Escribe para el modelo que usas
+
+El mismo prompt puede comportarse de forma muy distinta según el modelo.
+
+- Los modelos más nuevos con codificadores de texto basados en grandes modelos de lenguaje, como FLUX, Qwen Image, Z-Image y Krea-2, entienden frases completas y descripciones largas y detalladas. Describe la escena como lo harías a una persona, incluido cómo se relacionan las cosas entre sí y cualquier texto que deba aparecer en la imagen.
+- Los modelos más antiguos, como SD 1.5 y SDXL, usan codificadores de texto CLIP entrenados con descripciones cortas y responden mejor a frases cortas separadas por comas.
+- Los modelos orientados a la fotografía responden bien al lenguaje de cámara, objetivo, iluminación y textura. Los modelos de ilustración suelen responder mejor al lenguaje de técnica, dirección artística y formas.
+- Los modelos y conceptos especializados pueden esperar [frases activadoras](/users-guide/image-generation/prompt-tools/#prompt-triggers) concretas indicadas en su ficha de modelo.
+- Si un prompt funciona de maravilla en un modelo y mal en otro, eso no siempre significa que el prompt sea malo. Puede que el modelo simplemente hable un lenguaje visual diferente.
+
+### Errores comunes
+
+- Meter demasiadas ideas sin relación en un solo prompt.
+- Usar largas listas genéricas de palabras de calidad antes de saber si el prompt base funciona.
+- Tratar el prompt negativo como un cubo de basura para cada mal resultado.
+- Esperar el mismo comportamiento en distintos modelos, schedulers y workflows.
+- Cambiar el prompt, el modelo, la semilla y los ajustes a la vez mientras buscas el problema.
+
+### Ejemplos de prompts
+
+**Retrato fotográfico**
+
+```text
+editorial portrait of a woman in a charcoal coat, studio photograph, soft key light, subtle rim light, 85mm lens, shallow depth of field, natural skin texture
+```
+
+Negativo: `blurry, low detail, waxy skin, extra fingers`
+
+**Arte conceptual de entorno**
+
+```text
+ancient stone temple built into a cliffside, fantasy concept art, misty sunrise, towering scale, moss-covered stairs, cinematic atmosphere
+```
+
+Negativo: `flat lighting, low contrast, muddy details`
+
+**Render de estilo producto**
+
+```text
+sleek ceramic teapot on a matte stone surface, product photography, clean studio lighting, soft shadow, high detail, minimal background
+```
+
+Negativo: `cluttered background, distortion, duplicate objects`
+
+**Ilustración estilizada**
+
+```text
+fox courier crossing a rainy city street, storybook illustration, bold shapes, glowing shop signs, reflective pavement, warm and cool color contrast
+```
+
+Negativo: `photorealistic, dull colors, low detail`
+
+## Plantillas de prompts
+
+Una plantilla de prompt es un fragmento de texto de prompt reutilizable, como un estilo fotográfico o artístico, que envuelve lo que escribas. Aplica **Photography (General)** una vez y cada prompt que escribas se enviará como una fotografía sin que tengas que volver a escribir las palabras del estilo. Las plantillas están disponibles en el panel **Generate** y en **Detail guidance** del panel [**Upscale**](/users-guide/image-generation/upscale/), que comparten el prompt del proyecto y su plantilla: una plantilla aplicada en uno se aplica también en el otro.
+
+### Aplicar una plantilla
+
+Haz clic en **Templates** en la barra de herramientas del prompt positivo. El popover enumera las plantillas disponibles para ti en tres grupos:
+
+* **Your templates**: las plantillas que has creado. Solo estas se pueden editar o eliminar.
+* **Shared templates**: las plantillas que otros usuarios han compartido (solo en instalaciones multiusuario).
+* **Built-in templates**: las plantillas que se incluyen con InvokeAI.
+
+<Image src={templatesPopover} alt="El popover Prompt templates con las plantillas Photography integradas, cada una con una imagen de vista previa y su texto de prompt." width={420} />
+
+Cada fila muestra la imagen de vista previa de la plantilla, su nombre y su texto de prompt. Escribe en **Search templates** para filtrar por nombre o texto de prompt, y haz clic en una plantilla para aplicarla.
+
+Mientras hay una plantilla aplicada, el botón **Templates** muestra su nombre; pasa el puntero por encima para ver el nombre completo. La parte superior del popover muestra entonces el nombre de la plantilla aplicada y reúne sus acciones: **Preview**, **Merge into prompt** y **Stop using**.
+
+Aplicar una plantilla nunca cambia el texto del cuadro del prompt. La plantilla se combina con tu prompt cuando pulsas **Invoke**, así que puedes cambiar de plantilla, o quitarla, sin perder lo que has escrito.
+
+### Cómo se combinan la plantilla y tu prompt
+
+El texto de una plantilla suele contener el marcador `{prompt}`, que indica dónde va tu propio prompt. Con la plantilla
+
+```text
+{prompt}. photography. f/2.8 macro photo, bokeh, photorealism
+```
+
+el prompt `a red fox in the snow` se envía como
+
+```text
+a red fox in the snow. photography. f/2.8 macro photo, bokeh, photorealism
+```
+
+* Solo se reemplaza el primer `{prompt}`. Las demás copias se quedan en el texto tal como están escritas.
+* Una plantilla sin `{prompt}` se añade al final de tu prompt, después de un espacio.
+* Las plantillas también pueden llevar texto negativo. Se combina con tu prompt negativo según las mismas reglas, en los modelos que usan un prompt negativo.
+* Un prompt positivo que es JSON, como un [diseño de MOSS-Image](/users-guide/models/local-models/moss-image/#json-layouts), se envía tal como está escrito: el texto positivo de la plantilla no se añade a su alrededor. Su texto negativo sí se combina con tu prompt negativo.
+
+Mientras hay una plantilla aplicada, **Preview** en el popover **Templates** muestra el prompt exactamente como se enviará, con las palabras de la plantilla diferenciadas de las tuyas. Los cuadros del prompt son de solo lectura en esta vista, y el botón **Templates** muestra un ojo. Arrastra sobre el texto para seleccionarlo y copiarlo. Haz clic en el texto, o en **Back to editing** en el popover, para volver a editar.
+
+<Image src={templateMerged} alt="La vista del prompt combinado: el prompt &quot;a red fox in the snow&quot; seguido de las palabras de la plantilla Photography (General), con el prompt negativo de la plantilla debajo." width={480} />
+
+### Fusionar una plantilla en tu prompt
+
+Para cambiar las palabras de una plantilla en un prompt concreto, o para usar varias plantillas a la vez, abre **Templates** y haz clic en **Merge into prompt**. Escribe el texto combinado en tu prompt, y en tu prompt negativo si la plantilla tiene texto negativo, y luego deja de usar la plantilla. Las palabras ya son tuyas para editarlas, y puedes aplicar otra plantilla encima. **Undo** en la notificación recupera tu prompt y la plantilla.
+
+### Plantillas integradas
+
+InvokeAI incluye 18 plantillas que cubren estilos comunes:
+
+* **Photography**: General, Studio Lighting, Landscape, Portrait y Black and White
+* **Concept Art**: Fantasy, Sci-Fi, Character y Painterly
+* **Architectural Visualization**, **Environment Art**, **Interior Design (Visualization)**, **Product Rendering** y **Vehicles**
+* **Sketch**, **Line Art**, **Anime** e **Illustration**
+
+Las plantillas integradas se pueden aplicar, pero no editar. Para adaptar una, crea tu propia plantilla a partir de su texto.
+
+### Crear y editar plantillas
+
+Haz clic en **New template** en la parte superior del popover. El editor tiene cuatro campos:
+
+* **Name**: hasta 128 caracteres. Las plantillas que creas se guardan en tu cuenta.
+* **Prompt**: el texto positivo de la plantilla. El botón **`{prompt}`** junto al campo inserta el marcador.
+* **Negative**: texto negativo opcional, que también puede contener `{prompt}`.
+* **Preview image**: una miniatura opcional para la lista. Elige una imagen de la galería, sube un archivo o arrastra uno.
+
+Haz clic en **Save** para guardar la plantilla. Para cambiar o eliminar más adelante una de tus plantillas, usa los botones de lápiz y papelera de su fila. La eliminación de una plantilla no se puede deshacer. Si eliminas, o alguien elimina, una plantilla que estás usando, esta sigue dando forma a tu prompt hasta que dejes de usarla. El botón **Templates** atenúa su nombre y el popover indica que se eliminó.
+
+Para reutilizar el prompt de una imagen que te guste, haz clic derecho en ella en la galería o en Preview y elige **Use as Prompt Template**. Se abre el editor New template con los prompts positivo y negativo de la imagen ya rellenados. Reemplaza la parte que describe el sujeto por `{prompt}`, ponle nombre a la plantilla y guárdala.
+
+### Importar y exportar plantillas
+
+Los botones **Import** y **Export** del popover importan y exportan plantillas como archivos. En una instalación multiusuario solo están disponibles para los administradores.
+
+* **Import** lee un archivo `.csv` o `.json`. Un archivo CSV necesita las columnas `name`, `prompt` y `negative_prompt`; un archivo JSON es una lista de objetos con las mismas claves. Cada plantilla necesita un nombre. Las plantillas importadas pasan a ser tus propias plantillas.
+* **Export** descarga todas las plantillas creadas por usuarios como `prompt_templates.csv`, con las mismas tres columnas. Las plantillas integradas no se incluyen.
+
+Las imágenes de vista previa no forman parte de ninguno de los dos archivos.
+
+En una instalación multiusuario, las plantillas que creas son privadas de tu cuenta. Las plantillas que otros usuarios han compartido aparecen en **Shared templates**, donde puedes aplicarlas pero no cambiarlas.
+
+### Plantillas y metadatos de imagen
+
+Los metadatos de una imagen registran el prompt que realmente se usó, con la plantilla ya combinada en él. No registran qué plantilla se aplicó. Cuando recuperas los prompts de una imagen, obtienes ese texto combinado, y se quita cualquier plantilla que tengas aplicada en ese momento para que el estilo no se aplique dos veces.
+
+## Prompts dinámicos
+
+Los prompts dinámicos convierten un solo prompt en muchas variaciones. Escribe las partes que quieres variar como una lista de alternativas, y una sola pulsación de **Invoke** genera una imagen por cada variación. Son útiles para hacer lluvias de ideas, explorar estilos y sujetos, y probar un modelo sin reescribir a mano el mismo prompt.
+
+Los prompts dinámicos funcionan en el panel **Generate**, en el Canvas, en el modo Refine del panel [**Upscale**](/users-guide/image-generation/upscale/), que comparte el prompt y los ajustes de prompts dinámicos de Generate, y en el [panel **Video**](/users-guide/video-generation/introduction/#prompt). Solo se expande el prompt positivo; el prompt negativo se usa tal como está escrito en cada variación.
+
+En el panel **Video**, cada variación pone en cola un video completo, por lo que **Max prompts** empieza ahí en 10 en lugar de 100. Los proyectos guardados antes de que Video admitiera prompts dinámicos se abren con ellos desactivados, para que sus prompts sigan ejecutándose tal como se escribieron; activa **Use dynamic prompts** para expandirlos.
+
+### Sintaxis básica
+
+Pon las alternativas entre llaves y sepáralas con `|`:
+
+```text
+a {red|green|blue} balloon
+```
+
+Esto se expande en tres prompts: `a red balloon`, `a green balloon` y `a blue balloon`. Varios grupos en un mismo prompt se multiplican:
+
+```text
+a {red|green} {balloon|kite}
+```
+
+da `a red balloon`, `a red kite`, `a green balloon` y `a green kite`. Los grupos también se pueden anidar: `a {cat|{small|large} dog}` da `a cat`, `a small dog` y `a large dog`. Hay más sintaxis descrita en [Sintaxis avanzada de prompts dinámicos](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax).
+
+### Previsualizar y generar
+
+Haz clic en **Dynamic** en la barra de herramientas del prompt para abrir el popover Dynamic prompts. Cuando el prompt contiene sintaxis dinámica, el botón muestra en cuántos prompts se expande. **Use dynamic prompts**, en la parte superior del popover, desactiva la expansión para el proyecto, de modo que el prompt se usa exactamente tal como se escribió; **Dynamic** pasa entonces a mostrar **Off**.
+
+La pestaña **Preview** enumera los prompts expandidos, numerados y resaltados, y muestra el total como *prompts × iterations → generations*. La información emergente del botón Invoke muestra el mismo recuento. Solo se enumeran los primeros 200 prompts; el resto se resume como *and N more*.
+
+Haz clic en un prompt de la lista para reemplazar tu prompt por esa única variación, por ejemplo para refinarla por separado. Si hay una plantilla aplicada, se integra en el prompt elegido y se quita la propia plantilla, ya que sus palabras forman ahora parte de tu prompt.
+
+Si el prompt no se puede expandir, por ejemplo porque una llave no está cerrada o un wildcard no tiene valores, la pestaña Preview y una nota bajo el prompt muestran el error, e Invoke queda bloqueado hasta que lo corrijas o desactives los prompts dinámicos. Si no se pudo contactar con el servidor, la nota ofrece **Retry**.
+
+<Steps>
+
+1. **Escribe el prompt** con las partes que quieres variar entre llaves.
+
+2. **Abre Dynamic** y revisa la lista de Preview. Asegúrate de que las combinaciones tienen sentido antes de generar un lote grande.
+
+3. **Establece el modo y el número de prompts** (consulta más abajo).
+
+4. **Pulsa Invoke.** Cada prompt expandido se genera una vez por iteración, así que 6 prompts con **Iterations** en 2 dan 12 imágenes.
+
+</Steps>
+
+### Todas las combinaciones o una muestra aleatoria
+
+El menú **Mode** de la pestaña Preview establece cómo se eligen los prompts:
+
+<CardGrid>
+  <Card title="Todas las combinaciones" icon="list-format">
+    Enumera todas las combinaciones en orden, hasta **Max prompts**. Es la opción predeterminada y la mejor cuando quieres comparar todas las opciones.
+  </Card>
+  <Card title="Muestra aleatoria" icon="random">
+    Extrae al azar **Number of prompts** variaciones, respetando los pesos que haya. El mismo prompt puede salir más de una vez. Haz clic en **Shuffle the sample** para extraer una nueva muestra.
+  </Card>
+</CardGrid>
+
+El número de prompts se puede establecer de 1 a 10,000 y es 100 de forma predeterminada. Las combinaciones crecen rápidamente, así que este límite evita que un prompt de aspecto inocente ponga en cola miles de imágenes: `a {red|green|blue} balloon in {morning mist|golden hour|rain}` ya tiene nueve combinaciones.
+
+:::tip[Empieza poco a poco]
+  Previsualiza primero unas pocas variaciones. Cuando parezcan útiles, sube el límite o el número de iteraciones para obtener un lote más grande.
+:::
+
+### Semillas
+
+De forma predeterminada, todas las variaciones de una misma iteración comparten la misma semilla. Como entre las imágenes solo cambia el prompt, así es fácil ver qué hace cada opción.
+
+Activa **New seed for every generation** para dar a cada imagen su propia semilla y obtener la máxima variedad. Cuando el **Seed mode** del panel es **Fixed**, todas las imágenes usan la misma semilla y este interruptor no está disponible.
+
+### Prompts dinámicos y otras funciones
+
+* **Plantillas de prompts.** La expansión se ejecuta sobre tu prompt después de aplicar la [plantilla](#prompt-templates), así que una plantilla también puede contener sintaxis dinámica.
+* **Prompts JSON.** Un prompt que es un objeto o un array JSON, también dentro de un bloque de código Markdown como ```` ```json ````, se envía tal como está escrito para todos los modelos. La sintaxis dinámica y los [wildcards](#wildcards) que contenga no se expanden, y el indicador **Dynamic** permanece desactivado.
+* **Metadatos de imagen.** Cada imagen registra el prompt expandido que la produjo y su propia semilla. El prompt dinámico original y los ajustes de prompts dinámicos no se registran.
+* **Workflows.** El editor de workflows tiene un nodo **Dynamic Prompt** y generadores de lotes para la expansión aleatoria y combinatoria.
+
+## Wildcards
+
+Un wildcard es una lista de valores con nombre que puedes usar en cualquier prompt. Escribe el nombre entre dobles guiones bajos y se comportará como un grupo de [prompt dinámico](#dynamic-prompts) con todos sus valores:
+
+```text
+a __colors__ balloon
+```
+
+Con un wildcard `colors` que contiene `red`, `green` y `blue`, esto equivale a `a {red|green|blue} balloon`. Los wildcards ahorran volver a escribir listas largas y las mantienen coherentes entre prompts.
+
+Los valores pueden contener sintaxis dinámica, incluidos otros wildcards. Los nombres se pueden anidar con `/`, como `animals/dogs`, y `__animals/*__` combina todos los wildcards de `animals`.
+
+### Gestionar wildcards
+
+Los wildcards se gestionan en la pestaña **Wildcards** del popover **Dynamic**.
+
+* **New wildcard** abre el editor. Dale al wildcard un **Name** (letras, números, guiones bajos y guiones, hasta 128 caracteres) y sus **Values**, uno por línea. Las líneas en blanco se ignoran y `#` inicia un comentario.
+* Haz clic en un wildcard para insertarlo en la posición del cursor (**Insert into the prompt**). También puedes escribir `__` en el prompt o usar el menú **+** de [activadores de prompt](/users-guide/image-generation/prompt-tools/#prompt-triggers).
+* Usa los botones de lápiz y papelera de un wildcard para editarlo o eliminarlo.
+* **Search wildcards** busca wildcards por nombre o valor.
+* Para eliminar varios wildcards a la vez, marca la casilla junto a cada uno, o usa **Select all** encima de la lista para seleccionar todos los wildcards que muestra la búsqueda (las selecciones de búsquedas anteriores se conservan). Luego elige **Delete** y confirma una sola vez. El botón **×** borra la selección.
+
+Los wildcards pertenecen a tu cuenta. En una instalación multiusuario, cada usuario tiene su propio conjunto.
+
+### Importar y exportar wildcards
+
+**Import** lee wildcards de archivos que ya tienes, como colecciones descargadas para otras herramientas:
+
+* **From files…** importa uno o varios archivos. Un archivo `.txt` (o un archivo sin extensión) se convierte en un wildcard con el nombre del archivo, con un valor por línea.
+* **From a folder…** importa todos los archivos de wildcards de una carpeta. Las subcarpetas pasan a formar parte del nombre, así que `animals/dogs.txt` se convierte en `animals/dogs`.
+* Un archivo `.yaml`, `.yml` o `.json` puede contener muchos wildcards. Las claves anidadas forman el nombre, unidas con `/`, y cada lista se convierte en los valores de un wildcard.
+
+Si algunos wildcards ya existen en tu biblioteca o no se pueden importar, el cuadro de diálogo **Import wildcards** los enumera. Para cada nombre existente puedes elegir **Skip**, **Replace** o **Keep both**, que importa el nuevo con un nombre numerado.
+
+**Export** descarga todos tus wildcards como `wildcards.yaml` (**As YAML**) o `wildcards.json` (**As JSON**), con el mismo formato anidado.
+
+## Sintaxis avanzada
+
+Para un control más preciso, [Sintaxis avanzada de prompts](/users-guide/image-generation/advanced-prompt-syntax/) trata la [ponderación de atención](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting) (hacer que partes de un prompt cuenten más o menos, y mezclar prompts, en SD 1.5, SD 2.x y SDXL) y la [sintaxis avanzada de prompts dinámicos](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) para elegir varias opciones, ponderar opciones, variables y comentarios.

@@ -726,7 +726,7 @@ export const TextFontSettings = ({ engine }: ToolFormProps) => {
     <>
       <PropertyControlRow label={t('widgets.properties.rows.family')}>
         <Select
-          aria-label={t('widgets.canvas.toolOptions.textFont')}
+          aria-label={t('widgets.properties.rows.family')}
           collection={familyCollection}
           gridColumn="2 / -1"
           groupBy={groupBy}

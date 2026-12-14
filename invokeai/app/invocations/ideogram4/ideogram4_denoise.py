@@ -36,7 +36,7 @@ from invokeai.backend.quantization.dequantizing_linear import peak_dequant_trans
 from invokeai.backend.quantization.fp8_rowwise import Fp8Linear
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import Ideogram4ConditioningInfo
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.fp8 import FP8_STORAGE_DTYPES, get_model_compute_dtype
 
 # Named sampler presets bundle step count, guidance schedule (with polish tail), and the
@@ -106,12 +106,21 @@ def _effective_guidance_schedule(
     return (polish_gw,) * polish_count + (main_gw,) * main_count
 
 
+def _explicit_mu(mu: float | None) -> float | None:
+    """The mu override the user set, or None when the node uses the sampler preset's.
+
+    Negative mu is valid, so only exactly 0 reads as unset: the workflow editor sends 0 for an optional float field the
+    user left alone. Both the schedule and the recorded metadata read the mu through here.
+    """
+    return mu if mu is not None and mu != 0.0 else None
+
+
 @invocation(
     "ideogram4_denoise",
     title="Denoise - Ideogram 4",
     tags=["image", "ideogram4"],
     category="latents",
-    version="1.3.0",
+    version="1.3.1",
     classification=Classification.Prototype,
 )
 class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -157,7 +166,8 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         default=None,
         ge=-4.0,
         le=4.0,
-        description="Override the logit-normal schedule mean (resolution-adjusted internally). Empty = use the preset.",
+        description="Override the logit-normal schedule mean (resolution-adjusted internally). "
+        "Empty or 0 = use the preset (0 cannot be set as an override).",
     )
 
     def _build_metadata(self) -> MetadataField:
@@ -182,7 +192,7 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             updates["ideogram4_steps"] = self.steps
         if self.guidance_scale is not None:
             updates["ideogram4_guidance_scale"] = self.guidance_scale
-        if self.mu is not None:
+        if _explicit_mu(self.mu) is not None:
             updates["ideogram4_mu"] = self.mu
         if getattr(self, "unconditional_transformer", None) is not None:
             updates["ideogram4_unconditional_model"] = self.unconditional_transformer.transformer
@@ -194,7 +204,11 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             else None,
         )
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        metadata = build_denoise_metadata(getattr(self, "metadata", None), updates)
+        if _explicit_mu(self.mu) is None:
+            # The node runs the preset's mu, so a mu recorded by an upstream node does not describe this image.
+            metadata.root.pop("ideogram4_mu", None)
+        return metadata
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
@@ -203,7 +217,9 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
 
         # Apply optional advanced overrides on top of the preset.
         num_steps = self.steps if self.steps is not None else preset.num_steps
-        mu = self.mu if self.mu is not None else preset.mu
+        mu = _explicit_mu(self.mu)
+        if mu is None:
+            mu = preset.mu
         guidance_schedule = _effective_guidance_schedule(
             preset.guidance_schedule, preset.num_steps, num_steps, self.guidance_scale
         )
@@ -330,7 +346,7 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
 
         Taking the maximum up front costs reading `LoadedModel.model` -- documented as returning the
         model unlocked, and it is already constructed by then -- and loading the second branch into
-        RAM before the first is locked. Under the default `keep_ram_copy_of_weights` that is not a
+        RAM before the first is locked. When `keep_ram_copy_of_weights` is enabled, that is not a
         new peak, since both branches hold their RAM copies through the loop anyway; with RAM copies
         off it is one cold load's worth, which the cache absorbs the same way it absorbs any
         overshoot. Neither branch can be evicted meanwhile: `LoadedModel` takes a first-use hold the
@@ -410,16 +426,19 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             return primary.conditional, primary.unconditional
 
         # Told to the cache *before* the lock, so the branch settles near its target instead of
-        # loading whole and being pushed back. It lands near rather than on it: the cache budgets
-        # from `free + reclaimable-allocator-bytes - working_mem` and spends that on the weights the
-        # model is still *missing*, neither of which this arithmetic models. Measured on the
-        # reference card the lock overshoots by a steady 0.23 GiB, cold and warm alike, which the
-        # correction after the validation below takes off again.
+        # loading whole and being pushed back. On integrated CUDA, the cache translates the total
+        # residency target into a reservation using the same budget as the lock. On a dedicated
+        # card, the estimate from driver-free memory can differ from the allocator's budget.
+        # The correction after validation trims any overshoot.
         target = self._second_branch_residency_target(context, conditional_info, unconditional_info, reservation)
         second_reservation = reservation
         if target is not None:
-            free_bytes, _total = torch.cuda.mem_get_info(unconditional_info.compute_device)
-            second_reservation = max(reservation, free_bytes - target)
+            device = unconditional_info.compute_device
+            if device_is_integrated_cuda(device):
+                second_reservation = max(reservation, unconditional_info.working_mem_for_residency(target))
+            else:
+                free_bytes, _total = torch.cuda.mem_get_info(device)
+                second_reservation = max(reservation, free_bytes - target)
 
         unconditional_cached, unconditional = stack.enter_context(
             unconditional_info.model_on_device(working_mem_bytes=second_reservation)
@@ -533,9 +552,11 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         it all. Same purpose as Wan's expert swapper, which bounds its transformer's residency
         through the reservation for the same reason.
 
-        The target is derived, not chosen: whatever is left once the system's share, the reservation
-        the cache will really apply, and the *other* branch are subtracted from the device. That
-        keeps the cost proportional to how badly the pair overflows, and it makes
+        The target is derived, not chosen: on a discrete CUDA/ROCm device, whatever is left once
+        the system's share, the reservation the cache will really apply, and the *other* branch
+        are subtracted from the device. Integrated NVIDIA CUDA uses current allocation headroom
+        plus the bytes already resident in the second branch, then subtracts the system share and
+        reservation. That keeps the cost proportional to how badly the pair overflows, and it makes
         `device_working_mem_gb` the knob for it -- raising the reserve lowers the target one for one,
         with no second setting to discover. Measured on the reference card at 1024x1024, 8 steps:
 
@@ -569,13 +590,22 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         # how much VRAM the cache may take, which is this policy by another route.
         if context.config.get().max_cache_vram_gb is not None:
             return None
-        _free, total = torch.cuda.mem_get_info(device)
         # The cache raises any reservation below its configured floor (`_get_vram_available`), so
         # the node's own estimate is not what will be held free. Asking with the smaller number
         # would clear the gate at low resolutions while the cache reserved more and the pair still
         # took everything.
         effective_reservation = max(reservation, int(context.config.get().device_working_mem_gb * 2**30))
-        room = total - IDEOGRAM4_LEAVE_FREE_FOR_THE_SYSTEM_BYTES - effective_reservation - first_branch.weight_bytes
+        if device_is_integrated_cuda(device):
+            free_headroom = TorchDevice.integrated_cuda_memory_free(device)
+            room = (
+                second_branch.resident_weight_bytes
+                + free_headroom
+                - IDEOGRAM4_LEAVE_FREE_FOR_THE_SYSTEM_BYTES
+                - effective_reservation
+            )
+        else:
+            _free, total = torch.cuda.mem_get_info(device)
+            room = total - IDEOGRAM4_LEAVE_FREE_FOR_THE_SYSTEM_BYTES - effective_reservation - first_branch.weight_bytes
         if room >= second_branch.weight_bytes:
             return None
         return max(room, IDEOGRAM4_MIN_RESIDENT_SECOND_BRANCH_BYTES)

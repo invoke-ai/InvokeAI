@@ -1,0 +1,144 @@
+---
+title: Intermedios
+description: Recupera espacio en disco eliminando las imágenes y los videos temporales que deja la generación, por proyecto y por cuenta.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 7
+---
+
+import { Steps } from '@astrojs/starlight/components';
+import Callout from '@components/annotated/Callout.astro';
+import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
+
+La generación deja atrás imágenes y videos temporales: composiciones del lienzo, vistas previas de filtros, candidatos en preparación y otros archivos que nunca llegaron a la galería. Estos **intermedios** ocupan espacio en disco. **Settings › Intermediates** muestra cuánto espacio podría recuperar cada proyecto y elimina solo lo que ya nada necesita.
+
+Ábrelo desde Settings, o desde:
+
+- el menú de acciones de un proyecto: **Delete intermediates…** abre la sección filtrada por ese proyecto. Quita la etiqueta del proyecto (**Show all projects**) para ver los demás;
+- **Data & workspace** en Settings: **Manage intermediates…**;
+- la página Users (administradores): el botón del pincel en la fila de una cuenta abre la sección en esa cuenta.
+
+## La sección Intermediates
+
+<IntermediatesSettingsSketch label="Boceto de Settings, sección Intermediates: un encabezado con un botón Refresh, un campo de búsqueda y un filtro de cuenta, una barra de selección total con un botón Delete, y una fila por proyecto con los recuentos Used y Unused. Las anotaciones numeradas marcan los controles descritos a continuación.">
+  <Callout x={91.25} y={15.25} labelSide="left" label="Refresh">Vuelve a cargar los recuentos y detecta una eliminación que está en curso pero no se muestra, por ejemplo una iniciada en otra pestaña.</Callout>
+  <Callout x={68.75} y={20} labelSide="left" label="Búsqueda">Filtra las filas por nombre de proyecto. Los administradores también pueden buscar nombres y correos electrónicos de cuentas.</Callout>
+  <Callout x={82.8} y={19} labelSide="top" label="Filtro de cuenta">Solo para administradores. La sección empieza en tu propia cuenta; quita el filtro (**Show everyone**) para ver todas las cuentas, y **My account** vuelve a la tuya.</Callout>
+  <Callout x={39.4} y={33.25} labelSide="right" label="Select all">Selecciona todas las filas que coinciden con los filtros de búsqueda, cuenta y proyecto, incluidas las de otras páginas; desmarca una fila para excluirla. El texto de al lado estima lo que recupera una eliminación.</Callout>
+  <Callout x={96.56} y={33.25} labelSide="top" label="Delete">Abre la confirmación para las filas seleccionadas. Espera mientras haya una eliminación en curso.</Callout>
+  <Callout x={60} y={44} labelSide="right" label="Fila de proyecto">Una fila por proyecto, con su portada, su nombre y el tamaño recuperable; cuando se muestran todas las cuentas, el propietario aparece primero. Los archivos cuyo tamaño aún se está midiendo se cuentan aparte, nunca como vacíos.</Callout>
+  <Callout x={77.5} y={42.5} labelSide="left" label="Used">Intermedios que una eliminación normal conserva: referenciados por un documento guardado, usados por trabajos en cola o en ejecución, retenidos por un editor abierto o creados recientemente.</Callout>
+  <Callout x={87.2} y={42.5} labelSide="bottom" label="Unused">Intermedios que ya nada necesita: lo que elimina una eliminación normal.</Callout>
+  <Callout x={60.3} y={82.5} labelSide="right" label="Unassigned">Intermedios sin un proyecto conocido, marcados como **No project**. Los restos de proyectos eliminados aparecen aquí.</Callout>
+</IntermediatesSettingsSketch>
+
+Las filas se ordenan por tamaño recuperable, 50 por página. Los tamaños se miden en segundo plano, por ejemplo tras una actualización; mientras eso ocurre, aparece un indicador de carga junto a **Delete** y las cifras crecen a medida que termina la medición.
+
+## Limpiar
+
+<Steps>
+
+1. Abre **Settings › Intermediates**.
+
+2. Marca los proyectos que quieras limpiar, o **Select all**.
+
+3. Pulsa **Delete**. La confirmación ejecuta una comprobación nueva en el servidor y muestra cuántas imágenes y videos eliminará, cuánto espacio libera aproximadamente y cuántos elementos en uso conserva y por qué.
+
+4. Pulsa **Delete** en la confirmación. La eliminación se ejecuta en el servidor, así que puedes salir de la sección; su progreso aparece encima de la lista y se retoma cuando vuelves o recargas.
+
+5. Lee el resultado: **Deleted**, **Kept** (elementos que pasaron a ser necesarios después de la comprobación), **Failed** y **Reclaimed**. Los archivos cuyos registros ya no existen pero cuyos bytes aún no se han podido borrar aparecen como **Awaiting removal from disk**; se borran en el siguiente inicio del servidor y no se cuentan como recuperados.
+
+6. Si la eliminación se detuvo antes de tiempo o algunos elementos fallaron, pulsa **Delete again**. Abre la confirmación para la misma selección y el mismo modo, con una comprobación nueva, así que recoge exactamente lo que queda.
+
+</Steps>
+
+## Lo que una eliminación normal siempre conserva
+
+| Se conserva | Por qué |
+| --- | --- |
+| Los medios que produjo o usa un trabajo pendiente, en espera o en ejecución | Incluidas las imágenes y los videos en caché que un trabajo reutiliza de un trabajo anterior, y los resultados de los pasos terminados de un workflow que sigue en ejecución, hasta que termina todo el workflow. |
+| Todo lo creado en los últimos 30 minutos | Una subida que el navegador está a punto de referenciar o poner en cola no debe desaparecer antes. Los medios en caché siguen protegidos durante 30 minutos después de que termine el trabajo que los reutilizó. |
+| Los medios que todavía usa un editor abierto | Ediciones sin guardar e historial de deshacer en una pestaña abierta. La pestaña los retiene mientras está abierta; consulta [Límites y casos especiales](#limits-and-edge-cases). |
+| Los archivos multimedia a los que hace referencia un documento guardado | Los proyectos y sus espacios de trabajo, los workflows de la biblioteca (candidatos en preparación del lienzo, imágenes de referencia recortadas), el lienzo guardado y las imágenes de referencia del editor heredado, y los proyectos recuperados apartados para su reparación cuando se introdujeron los tableros de proyecto. Solo una eliminación forzada los borra. |
+| Todo lo que ya no es un intermedio | Se guardó en la galería mientras tanto. |
+
+La confirmación lo resume, por ejemplo "12 in-use items will be kept. 9 items referenced by saved documents and 3 items created recently."
+
+:::danger[La eliminación forzada rompe los documentos guardados]
+En la confirmación, **Also delete items that saved documents still reference (advanced)** convierte la eliminación en una eliminación forzada. También borra los intermedios a los que todavía hacen referencia los proyectos guardados, los workflows, el estado del editor heredado y los proyectos recuperados: esos documentos muestran imágenes que faltan, y es posible que deshacer ya no las restaure. No se puede deshacer.
+
+- La confirmación enumera los documentos que perderán referencias (los 200 primeros y un recuento del resto). Para confirmar, marca la casilla de aceptación y escribe `DELETE`.
+- Sigue conservando el trabajo en cola, en ejecución, retenido por el navegador y reciente.
+- La eliminación forzada de un usuario normal conserva todos los archivos a los que hace referencia un documento de otra cuenta, como un workflow compartido.
+:::
+
+## Permisos
+
+| Acción | Usuario normal | Administrador |
+| --- | --- | --- |
+| Eliminar los intermedios de un proyecto | Proyectos propios | Cualquier proyecto |
+| Eliminar los intermedios de una cuenta | Cuenta propia | Cualquier cuenta |
+| Eliminar los intermedios de todos | No | Sí |
+| Eliminar de forma forzada intermedios referenciados | Archivos de tu propiedad a los que solo hacen referencia tus propios documentos | Cualquier ámbito autorizado |
+
+## Límites y casos especiales
+
+<details>
+<summary>Límites</summary>
+
+| Límite | Valor |
+| --- | --- |
+| Elementos creados recientemente, siempre conservados | 30 minutos |
+| La comprobación de una confirmación sigue siendo válida durante | 10 minutos; después, vuelve a comprobar |
+| Confirmaciones abiertas a la vez, por cuenta | 4; abrir otra hace que caduque la más antigua |
+| Filas en una eliminación | Hasta 1000 filas marcadas, o **Select all** con hasta 1000 filas excluidas |
+| Filas con las que puede coincidir **Select all** | 10 000; acota la búsqueda |
+| Documentos que puede romper una eliminación forzada | 10 000; acota la selección |
+| Un editor abierto renueva su retención | Cada 5 minutos, y cuando su pestaña vuelve al primer plano tras perderse una renovación |
+| Una retención después de que su pestaña se bloquee | Caduca 15 minutos después de su última renovación |
+| Editores abiertos (pestañas) que retienen medios, por cuenta | 8; a partir de ahí, el que se renovó hace más tiempo deja de proteger sus medios hasta su siguiente renovación |
+| Medios que retiene un editor | 50 000 imágenes y 50 000 videos |
+| Eliminaciones en curso | 1 por cuenta, 8 en el servidor |
+| Eliminaciones terminadas que recuerda el servidor | Las 5 últimas de cada cuenta, hasta que se reinicia |
+
+</details>
+
+<details>
+<summary>Qué fija la comprobación y qué vuelve a comprobar cada lote</summary>
+
+La comprobación de la confirmación fija el momento con respecto al que se juzga qué es "reciente": los archivos creados después nunca se incluyen. Después, cada lote vuelve a comprobar sus elementos en el momento de la eliminación, así que se conserva un intermedio que mientras tanto se guardó en la galería, se referenció o fue recogido por un trabajo. Los elementos que dejaron de usarse después de la comprobación también se eliminan, así que el recuento de eliminados puede superar la estimación.
+
+Al confirmar una eliminación forzada, aceptas que se vean afectados solo los documentos enumerados. Un documento guardado después de la comprobación conserva sus medios; un documento de la lista puede perder más referencias si pasa a hacer referencia a más elementos mientras se ejecuta la eliminación.
+
+</details>
+
+<details>
+<summary>Editores abiertos y borradores solo en el navegador</summary>
+
+Un editor abierto retiene los medios que usan su contenido sin guardar y su historial de deshacer. Los archivos dejan de estar protegidos cuando ya no aparecen en los proyectos actuales ni en el historial de deshacer. La protección termina por completo al cerrar la pestaña o la sesión. Por tanto, un borrador sin guardar que solo existe en una pestaña cerrada no está protegido: vuelve a abrirlo antes de eliminar intermedios antiguos.
+
+</details>
+
+<details>
+<summary>Cuando una eliminación se detiene</summary>
+
+- Una eliminación en curso se detiene en el siguiente lote si el servidor se apaga, si empieza el [mantenimiento del almacenamiento de imágenes](/users-guide/gallery/image-storage-maintenance/) o si se desactiva la cuenta que la confirmó. La limpieza se rechaza mientras ese mantenimiento está activo.
+- Un administrador que pierde los derechos de administrador durante una eliminación de intermedios de otras cuentas se detiene en el siguiente lote. Durante una eliminación forzada de los suyos, deja de romper documentos de otras cuentas.
+- Las eliminaciones en curso viven en la memoria del servidor. Después de un reinicio, la sección indica que el servidor ya no conoce la eliminación o, tras recargar, deja de mostrarla. Actualiza la lista y vuelve a eliminar si queda algo.
+- Cada cuenta ejecuta una eliminación a la vez, y el servidor ocho. Si se alcanza un límite, espera a que termine una eliminación antes de confirmar otra.
+
+</details>
+
+<details>
+<summary>Endpoint heredado</summary>
+
+La ruta anterior `DELETE /api/v1/images/intermediates` sigue disponible para los administradores. Aplica las mismas reglas que una eliminación normal en todas las cuentas, así que conserva las imágenes referenciadas, activas y recientes, y devuelve el número de imágenes que eliminó. No toca los videos. `GET /api/v1/images/intermediates` cuenta las imágenes que eliminaría esa ruta, así que el botón heredado se queda en cero después de ejecutarse; para un usuario normal solo cuenta las suyas.
+
+</details>
+
+<details>
+<summary>Limitaciones conocidas</summary>
+
+- Las subidas del Canvas hechas antes de que el servidor aceptara el proyecto al que pertenecen se almacenan sin proyecto y nunca se vuelven a asociar con él. Las referencias guardadas y las retenciones de los editores siguen protegiéndolas, pero aparecen en **Unassigned**.
+
+</details>

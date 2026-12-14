@@ -5,6 +5,8 @@ import type { DynamicPromptsConfig } from './dynamicPrompts';
 import type {
   AspectRatioId,
   ComponentModelConfig,
+  ComponentSlotModels,
+  ComponentSlotSettings,
   DynamicPromptsSettings,
   GenerateLora,
   GenerateModelConfig,
@@ -25,6 +27,7 @@ import type {
 } from './types';
 
 import { sanitizeBatchCount } from './batch';
+import { COMPONENT_SLOTS } from './componentSlots';
 import {
   DEFAULT_KREA2_REBALANCE_MULTIPLIER,
   DEFAULT_KREA2_REBALANCE_WEIGHTS,
@@ -277,6 +280,14 @@ const getModelIdentifierOrNull = (value: unknown): ComponentModelConfig | null =
 
 const getMainModelOrNull = (value: unknown): MainModelConfig | null => (isMainModelConfig(value) ? value : null);
 
+const isComponentSlotValue: {
+  [Kind in keyof ComponentSlotModels]: (value: unknown) => value is ComponentSlotModels[Kind];
+} = {
+  component: isModelIdentifierConfig,
+  main: isMainModelConfig,
+  vae: isVaeModelConfig,
+};
+
 /** Only a refiner-family model may persist in the slot; anything else stored there is dropped. */
 const getRefinerModelOrNull = (value: unknown): MainModelConfig | null =>
   isMainModelConfig(value) && isRefinerModel(value) ? value : null;
@@ -321,7 +332,7 @@ export const DEFAULT_FLUX_DYPE_SCALE = 2;
 export const MAX_FLUX_DYPE_SCALE = 8;
 export const DEFAULT_FLUX_DYPE_EXPONENT = 2;
 export const MAX_FLUX_DYPE_EXPONENT = 1000;
-/** Lightning's value. Nodes accept 0, but Qwen-Image takes its log and fails, and Z-Image's schedule collapses. */
+/** Lightning's value. The nodes read 0 (Qwen-Image also a negative value) as unset and run the automatic schedule. */
 export const DEFAULT_TIMESTEP_SHIFT = 3;
 export const MIN_TIMESTEP_SHIFT = 0.1;
 export const MAX_TIMESTEP_SHIFT = 10;
@@ -743,34 +754,29 @@ const syncModelIdentifierWithModels = <T extends ComponentModelConfig | null>(
     : value;
 };
 
+const cloneComponentSlots = (values: ComponentSlotSettings): ComponentSlotSettings => {
+  const slots: Record<string, unknown> = {};
+
+  for (const { setting } of COMPONENT_SLOTS) {
+    const value = values[setting];
+    slots[setting] = value ? { ...value } : null;
+  }
+
+  return slots as ComponentSlotSettings;
+};
+
 export const cloneGenerateWidgetValues = (
   values: GenerateWidgetValues
 ): GenerateWidgetValues & Record<string, unknown> => ({
   ...values,
-  clipEmbedModel: values.clipEmbedModel ? { ...values.clipEmbedModel } : null,
-  clipGEmbedModel: values.clipGEmbedModel ? { ...values.clipGEmbedModel } : null,
-  clipLEmbedModel: values.clipLEmbedModel ? { ...values.clipLEmbedModel } : null,
-  componentSourceModel: values.componentSourceModel ? { ...values.componentSourceModel } : null,
+  ...cloneComponentSlots(values),
   loras: values.loras.map((lora) => ({ ...lora, model: { ...lora.model } })),
   model: { ...values.model },
-  mistralEncoderModel: values.mistralEncoderModel ? { ...values.mistralEncoderModel } : null,
   promptTemplate: values.promptTemplate ? { ...values.promptTemplate } : null,
-  qwen3EncoderModel: values.qwen3EncoderModel ? { ...values.qwen3EncoderModel } : null,
-  qwenVLEncoderModel: values.qwenVLEncoderModel ? { ...values.qwenVLEncoderModel } : null,
-  qwen3VLEncoderModel: values.qwen3VLEncoderModel ? { ...values.qwen3VLEncoderModel } : null,
-  qwen3VLVisionTowerModel: values.qwen3VLVisionTowerModel ? { ...values.qwen3VLVisionTowerModel } : null,
-  qwen35EncoderModel: values.qwen35EncoderModel ? { ...values.qwen35EncoderModel } : null,
-  animaInpaintAdapterModel: values.animaInpaintAdapterModel ? { ...values.animaInpaintAdapterModel } : null,
-  flux3PromptUpsamplerModel: values.flux3PromptUpsamplerModel ? { ...values.flux3PromptUpsamplerModel } : null,
-  wanT5EncoderModel: values.wanT5EncoderModel ? { ...values.wanT5EncoderModel } : null,
-  wanLowNoiseModel: values.wanLowNoiseModel ? { ...values.wanLowNoiseModel } : null,
-  ideogram4UnconditionalModel: values.ideogram4UnconditionalModel ? { ...values.ideogram4UnconditionalModel } : null,
   refinerModel: values.refinerModel ? { ...values.refinerModel } : null,
   ideogram4ColorPalette: [...values.ideogram4ColorPalette],
   mossImageUncondSkipLayers: [...values.mossImageUncondSkipLayers],
   referenceImages: cloneReferenceImages(values.referenceImages),
-  t5EncoderModel: values.t5EncoderModel ? { ...values.t5EncoderModel } : null,
-  vae: values.vae ? { ...values.vae } : null,
 });
 
 const syncReferenceImageConfigWithModels = (
@@ -853,49 +859,34 @@ export const syncGenerateWidgetValuesWithModels = (
     isGenerateModelConfig(currentModel) && !areModelSnapshotsEqual(currentModel, values.model)
       ? currentModel
       : values.model;
-  const vae = syncModelIdentifierWithModels(values.vae, modelsByKey);
-  const componentSourceModel = syncModelIdentifierWithModels(values.componentSourceModel, modelsByKey);
+  const slots: Record<string, unknown> = {};
+  let didSyncSlot = false;
+
+  // A catalog record of another kind (a main reclassified, a VAE re-registered) keeps the stored pick.
+  for (const { holds, setting } of COMPONENT_SLOTS) {
+    const stored = values[setting];
+    const current = syncModelIdentifierWithModels(stored, modelsByKey);
+    const synced = isComponentSlotValue[holds](current) ? current : stored;
+
+    slots[setting] = synced;
+    didSyncSlot ||= synced !== stored;
+  }
+
   const refinerModel = syncModelIdentifierWithModels(values.refinerModel, modelsByKey);
   const nextValues: GenerateWidgetValues = {
     ...values,
-    clipEmbedModel: syncModelIdentifierWithModels(values.clipEmbedModel, modelsByKey),
-    clipGEmbedModel: syncModelIdentifierWithModels(values.clipGEmbedModel, modelsByKey),
-    clipLEmbedModel: syncModelIdentifierWithModels(values.clipLEmbedModel, modelsByKey),
-    componentSourceModel: isMainModelConfig(componentSourceModel) ? componentSourceModel : values.componentSourceModel,
+    ...(slots as ComponentSlotSettings),
     loras: syncGenerateLorasWithModels(values.loras, models),
     model,
     modelKey: model.key,
-    mistralEncoderModel: syncModelIdentifierWithModels(values.mistralEncoderModel, modelsByKey),
-    qwen3EncoderModel: syncModelIdentifierWithModels(values.qwen3EncoderModel, modelsByKey),
-    qwenVLEncoderModel: syncModelIdentifierWithModels(values.qwenVLEncoderModel, modelsByKey),
-    qwen3VLEncoderModel: syncModelIdentifierWithModels(values.qwen3VLEncoderModel, modelsByKey),
-    qwen3VLVisionTowerModel: syncModelIdentifierWithModels(values.qwen3VLVisionTowerModel, modelsByKey),
-    qwen35EncoderModel: syncModelIdentifierWithModels(values.qwen35EncoderModel, modelsByKey),
-    animaInpaintAdapterModel: syncModelIdentifierWithModels(values.animaInpaintAdapterModel, modelsByKey),
-    flux3PromptUpsamplerModel: syncModelIdentifierWithModels(values.flux3PromptUpsamplerModel, modelsByKey),
     referenceImages: syncReferenceImagesWithModels(values.referenceImages, models),
     refinerModel: isMainModelConfig(refinerModel) ? refinerModel : values.refinerModel,
-    t5EncoderModel: syncModelIdentifierWithModels(values.t5EncoderModel, modelsByKey),
-    vae: isVaeModelConfig(vae) ? vae : values.vae,
   };
 
-  return nextValues.model === values.model &&
+  return !didSyncSlot &&
+    nextValues.model === values.model &&
     nextValues.loras === values.loras &&
-    nextValues.vae === values.vae &&
-    nextValues.t5EncoderModel === values.t5EncoderModel &&
-    nextValues.clipEmbedModel === values.clipEmbedModel &&
-    nextValues.clipLEmbedModel === values.clipLEmbedModel &&
-    nextValues.clipGEmbedModel === values.clipGEmbedModel &&
-    nextValues.mistralEncoderModel === values.mistralEncoderModel &&
-    nextValues.qwen3EncoderModel === values.qwen3EncoderModel &&
-    nextValues.qwenVLEncoderModel === values.qwenVLEncoderModel &&
-    nextValues.qwen3VLEncoderModel === values.qwen3VLEncoderModel &&
-    nextValues.qwen3VLVisionTowerModel === values.qwen3VLVisionTowerModel &&
-    nextValues.qwen35EncoderModel === values.qwen35EncoderModel &&
-    nextValues.animaInpaintAdapterModel === values.animaInpaintAdapterModel &&
-    nextValues.flux3PromptUpsamplerModel === values.flux3PromptUpsamplerModel &&
     nextValues.referenceImages === values.referenceImages &&
-    nextValues.componentSourceModel === values.componentSourceModel &&
     nextValues.refinerModel === values.refinerModel &&
     nextValues.modelKey === values.modelKey
     ? values
@@ -981,6 +972,16 @@ export const GENERATE_UI_STATE_KEYS = {
   promptTemplateViewMode: true,
 } satisfies Partial<Record<keyof GenerateSettings, true>>;
 
+const normalizeComponentSlots = (values: Record<string, unknown>): ComponentSlotSettings => {
+  const slots: Record<string, unknown> = {};
+
+  for (const { holds, setting } of COMPONENT_SLOTS) {
+    slots[setting] = isComponentSlotValue[holds](values[setting]) ? values[setting] : null;
+  }
+
+  return slots as ComponentSlotSettings;
+};
+
 export const normalizeGenerateSettings = (values: unknown): GenerateSettings | null => {
   if (!isRecord(values)) {
     return null;
@@ -1055,6 +1056,7 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
       ? null
       : getClampedNumber(values, 'hiDiffusionT2Ratio', 0, MAX_HIDIFFUSION_RATIO, 0),
     ...normalizeDynamicPromptsSettings(values),
+    ...normalizeComponentSlots(values),
     height,
     loras: Array.isArray(values.loras) ? values.loras.flatMap((entry) => normalizeGenerateLora(entry) ?? []) : [],
     modelKey: values.modelKey as string,
@@ -1088,21 +1090,8 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
     // Values saved before seed modes carry the random toggle instead.
     seedMode: isSeedMode(values.seedMode) ? values.seedMode : values.shouldRandomizeSeed ? 'random' : 'fixed',
     steps: values.steps as number,
-    vae: isVaeModelConfig(values.vae) ? values.vae : null,
     vaePrecision: isVaePrecision(values.vaePrecision) ? values.vaePrecision : 'fp32',
-    t5EncoderModel: getModelIdentifierOrNull(values.t5EncoderModel),
-    clipEmbedModel: getModelIdentifierOrNull(values.clipEmbedModel),
-    clipLEmbedModel: getModelIdentifierOrNull(values.clipLEmbedModel),
-    clipGEmbedModel: getModelIdentifierOrNull(values.clipGEmbedModel),
-    mistralEncoderModel: getModelIdentifierOrNull(values.mistralEncoderModel),
-    qwen3EncoderModel: getModelIdentifierOrNull(values.qwen3EncoderModel),
-    qwenVLEncoderModel: getModelIdentifierOrNull(values.qwenVLEncoderModel),
-    qwen3VLEncoderModel: getModelIdentifierOrNull(values.qwen3VLEncoderModel),
-    qwen3VLVisionTowerModel: getModelIdentifierOrNull(values.qwen3VLVisionTowerModel),
-    qwen35EncoderModel: getModelIdentifierOrNull(values.qwen35EncoderModel),
-    animaInpaintAdapterModel: getModelIdentifierOrNull(values.animaInpaintAdapterModel),
     flux3PromptUpsamplerEnabled: values.flux3PromptUpsamplerEnabled === true,
-    flux3PromptUpsamplerModel: getModelIdentifierOrNull(values.flux3PromptUpsamplerModel),
     // Projects saved before the toggle existed wired the adapter whenever one was selected.
     animaInpaintAdapterEnabled: values.animaInpaintAdapterEnabled !== false,
     animaInpaintAdapterWeight: clampAnimaInpaintAdapterWeight(
@@ -1110,10 +1099,6 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
         ? (values.animaInpaintAdapterWeight as number)
         : DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT
     ),
-    wanT5EncoderModel: getModelIdentifierOrNull(values.wanT5EncoderModel),
-    wanLowNoiseModel: getMainModelOrNull(values.wanLowNoiseModel),
-    ideogram4UnconditionalModel: getMainModelOrNull(values.ideogram4UnconditionalModel),
-    componentSourceModel: getMainModelOrNull(values.componentSourceModel),
     wanGuidanceScaleLowNoise: getOptionalNumber(values.wanGuidanceScaleLowNoise),
     ideogram4SamplerPreset: isIdeogram4SamplerPreset(values.ideogram4SamplerPreset)
       ? values.ideogram4SamplerPreset
@@ -1177,8 +1162,6 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
       ...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
     ],
     pidMode: isPidMode(values.pidMode) ? values.pidMode : 'off',
-    pidDecoderModel: getModelIdentifierOrNull(values.pidDecoderModel),
-    gemma2EncoderModel: getModelIdentifierOrNull(values.gemma2EncoderModel),
     pidSteps: clampPidSteps(hasFiniteNumber(values, 'pidSteps') ? (values.pidSteps as number) : DEFAULT_PID_STEPS),
     externalImageSize:
       typeof values.externalImageSize === 'string' && values.externalImageSize !== '' ? values.externalImageSize : null,

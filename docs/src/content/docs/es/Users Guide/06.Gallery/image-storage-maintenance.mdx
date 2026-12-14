@@ -1,0 +1,60 @@
+---
+title: Mantenimiento del almacenamiento de imágenes
+description: Mueve las imágenes existentes a la estructura de carpetas actual y limpia los registros de la galería y los archivos de imagen que ya no coinciden.
+lastUpdated: 2026-10-26
+---
+
+InvokeAI puede mover las imágenes existentes a la estructura de carpetas seleccionada por [`image_subfolder_strategy`](/configuration/invokeai-yaml/#image-subfolder-strategy). Esto es útil después de cambiar la estrategia de subcarpetas de imágenes de `flat` a `date`, `type` o `hash`, o al reorganizar una biblioteca de imágenes antigua.
+
+Esta operación cambia dónde se guardan en el disco los archivos de imagen y las miniaturas. No cambia los nombres de las imágenes, los tableros, los metadatos de generación ni los registros de la galería.
+
+## Acceso
+
+Abre **Settings → Server → Image storage**. La lista **Folder layout for new images** cambia `image_subfolder_strategy` de inmediato para las imágenes que se guarden a partir de ese momento. Debajo, **Move existing images** muestra cuántas imágenes están guardadas fuera de la estructura actual, el estado del último trabajo de traslado y los botones **Start Move** y **Recover**; cada uno pide confirmación antes de empezar.
+
+- **Start Move** está disponible cuando hay imágenes guardadas fuera de la estructura actual y ningún trabajo interrumpido está esperando recuperación. Aun así, el servidor lo rechaza mientras haya algún elemento de la cola pendiente o en curso.
+- **Recover** solo está disponible cuando un traslado se interrumpió y todavía hay que terminarlo.
+- Ambos botones no están disponibles mientras se ejecuta un trabajo o se guarda un cambio de estructura. La línea de estado o una nota bajo los botones indica por qué un botón no está disponible.
+
+Mientras se ejecuta un trabajo y el ajuste Image storage está abierto, el estado se actualiza cada pocos segundos y la estructura de carpetas no se puede cambiar. Cerrar Settings detiene la actualización; vuelve a abrirlo para ver el estado actual.
+
+Los administradores pueden iniciar traslados de imágenes, forzar la recuperación e inspeccionar el estado actual del traslado. Si el modo multiusuario está desactivado, el único usuario local tiene el mismo acceso. Los usuarios no administradores en el modo multiusuario no ven la sección Server y no pueden ejecutar traslados de imágenes ni inspeccionar su estado.
+
+## Modo de mantenimiento
+
+Los traslados de imágenes se ejecutan como una operación de mantenimiento. Antes de que empiece un traslado, InvokeAI comprueba que no haya trabajo activo en la cola. Mientras el traslado está en curso, o un traslado interrumpido está esperando recuperación, InvokeAI impide que las lecturas, subidas y eliminaciones de imágenes, los trabajos de generación y las modificaciones de la galería compitan con el traslado en el sistema de archivos.
+
+La interfaz muestra el estado del traslado o de la recuperación hasta que el trabajo se completa o requiere atención manual. Las imágenes y miniaturas de la galería pueden no estar disponibles mientras el mantenimiento está activo; una galería abierta sigue comprobándolo periódicamente mientras su pestaña está visible y las vuelve a cargar por sí sola poco después de que termine el mantenimiento, así que no necesitas recargar la página.
+
+## Recuperación tras fallos
+
+El proceso de traslado se puede recuperar tras un fallo. InvokeAI registra cada trabajo de traslado en su base de datos antes de mover archivos, mueve en el disco las imágenes a tamaño completo y las miniaturas, y actualiza `images.image_subfolder` solo después de que el traslado en el sistema de archivos tenga éxito.
+
+Si InvokeAI se detiene durante un traslado, la recuperación reanuda los trabajos incompletos. Si la recuperación encuentra un estado ambiguo del sistema de archivos, como que existan tanto el archivo de imagen a tamaño completo antiguo como el nuevo, o que no exista ninguno, detiene ese elemento para su reparación manual en lugar de actualizar la base de datos a ciegas. Los demás elementos del mismo trabajo se siguen finalizando, y el bloqueo de mantenimiento se libera cuando el trabajo se registra como fallido.
+
+La recuperación finaliza los trabajos que ya estaban registrados antes de la detención. Las imágenes que aún no se habían planificado en un trabajo de traslado no las mueve la propia recuperación. El ajuste Image storage indica cuántas imágenes faltan por mover; vuelve a ejecutar **Start Move** para continuar. Mientras un trabajo está interrumpido, **Start Move** sigue sin estar disponible y el estado te pide que ejecutes primero **Recover**.
+
+Los archivos de imágenes intermedias que faltan se consideran ya limpiados y no detienen el traslado. Los archivos de imágenes no intermedias que faltan, las imágenes ilegibles y las imágenes truncadas se registran como elementos fallidos. Cuando el archivo a tamaño completo sigue en su ruta original, la recuperación lo deja ahí para que se pueda reparar o eliminar de forma segura. Si un traslado anterior en el sistema de archivos ya colocó el archivo a tamaño completo en su destino, la recuperación conserva ese destino y concilia la base de datos antes de registrar el elemento como fallido. Después de que la recuperación libere el bloqueo, haz una copia de seguridad del archivo fallido y sustitúyelo por una imagen válida o elimina su registro de imagen de la galería; después vuelve a ejecutar **Start Move** si todavía quedan imágenes por mover. No elimines una fila activa del registro de operaciones ni edites `images.image_subfolder` mientras el mantenimiento está activo.
+
+Con la estrategia `date`, las imágenes existentes se mueven según la marca de tiempo de creación original de la imagen guardada en la base de datos, no según el momento en que se ejecuta el trabajo de mantenimiento.
+
+Los directorios de origen vacíos que dejan los traslados correctos se eliminan cuando es seguro hacerlo.
+
+## Mantenimiento de la galería
+
+El mantenimiento de la galería repara las discrepancias entre los registros de la galería y los archivos de imagen del disco, por ejemplo después de eliminar archivos a mano, o cuando un [usuario eliminado](/configuration/multi-user-mode/admin-guide/#deleting-a-user) ha dejado imágenes atrás. Los administradores lo abren en **Settings → Data & workspace → Gallery maintenance**.
+
+| Acción | Qué hace |
+| --- | --- |
+| **Remove records for missing images** | Elimina los registros de la galería cuyo archivo de imagen falta, junto con sus entradas de búsqueda de imágenes (índice semántico). Las miniaturas que quedan van al archivo. |
+| **Archive untracked files** | Mueve al archivo los archivos de imagen que no tienen registro en la galería y las miniaturas sin imagen. |
+| **Regenerate missing thumbnails** | Crea las miniaturas que faltan. Las imágenes originales no cambian. |
+
+Cada acción primero analiza y muestra lo que cambiaría; no cambia nada hasta que confirmas, y el diálogo espera hasta que la acción termina. Si la galería ha cambiado desde el análisis, InvokeAI te pide que vuelvas a analizar. Las acciones abarcan las imágenes de todas las cuentas, incluidas las imágenes de tableros archivados y las intermedias. No abarcan los videos.
+
+Antes de que una acción cambie nada, hace una copia de seguridad de la base de datos, y las dos acciones de archivado crean una carpeta de archivo. El resultado muestra ambas rutas:
+
+- **Copia de seguridad de la base de datos:** `databases/backup/backup-<timestamp>-gallery-maintenance-<id>.db`. Con una [base de datos MySQL o MariaDB](/configuration/external-database/) no se hace ninguna copia; haz antes una copia de seguridad con las herramientas del servidor.
+- **Archivo** (solo **Remove records for missing images** y **Archive untracked files**): una carpeta nueva por ejecución, `outputs/images-archive/gallery-maintenance/<action>-<id>/`.
+
+Conserva ambas hasta que estés seguro de que no necesitarás los registros eliminados ni los archivos archivados. El mantenimiento no vuelve a importar a la galería los archivos archivados.
