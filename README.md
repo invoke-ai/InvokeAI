@@ -121,11 +121,11 @@ Invoke's open-source development is funded by its sponsors. If Invoke is valuabl
 
 ### In-Kind Support Providers
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-light.webp" alt="CI powered by Blacksmith" width="275"></picture>   [Blacksmith](https://www.blacksmith.sh/) runs Invoke's continuous integration on its virtual machines.
-
-<a href="https://nvidia.com/en-us/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/sponsorship-readme/.github/readme/nvidia-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/sponsorship-readme/.github/readme/nvidia-light.webp" alt="NVIDIA Logo" width="87" align="middle"></picture></a> NVIDIA has provided the development team with hardware for development and testing.
-
-<a href="https://github.com/ossign"><img src="https://avatars.githubusercontent.com/u/202771000?s=200&v=4" alt="OSSign Logo" width=64 align="middle"/> OSSign code signs our Windows binaries</a>
+<table>
+<tr><td align="right"><a href="https://www.blacksmith.sh/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/blacksmith-light.webp" alt="Blacksmith Logo" width="275"></picture></a></td><td><a href="https://www.blacksmith.sh/">Blacksmith</a> runs Invoke's continuous integration on its virtual machines.</td></tr>
+<tr><td align="right"><a href="https://nvidia.com/en-us/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/invoke-ai/InvokeAI/sponsorship-readme/.github/readme/nvidia-dark.webp"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/sponsorship-readme/.github/readme/nvidia-light.webp" alt="NVIDIA Logo" width="87"></picture></a></td><td><a href="https://nvidia.com/en-us/">NVIDIA</a> has provided the development team with hardware for development and testing.</td></tr>
+<tr><td align="right"><a href="https://github.com/ossign"><img src="https://avatars.githubusercontent.com/u/202771000?s=200&v=4" alt="OSSign Logo" width="64"></a></td><td><a href="https://github.com/ossign">OSSign</a> code signs our Windows binaries.</td></tr>
+</table>
 
 ### Studio Tier ($250/mo)
 
