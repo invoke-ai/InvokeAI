@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 829052,
+        "brotliBytes": 831385,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 828465,
+        "gzipBytes": 830600,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2149981,
+        "initialRawBytes": 2155725,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 118808,
+        "ownedRawBytes": 118805,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1313717,
+        "brotliBytes": 1318759,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1306635,
+        "gzipBytes": 1311714,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3639126,
+        "initialRawBytes": 3653504,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 183143,
+        "ownedRawBytes": 183565,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -594,6 +594,7 @@
           "source:src/features/generation/core/graph.ts",
           "source:src/features/generation/core/graphBuilder.ts",
           "source:src/features/generation/core/krea2Conditioning.ts",
+          "source:src/features/generation/core/minimaxH3ImageCanvas.ts",
           "source:src/features/generation/core/pid.ts",
           "source:src/features/generation/core/pidGraph.ts",
           "source:src/features/generation/core/projectPromptDraft.ts",
