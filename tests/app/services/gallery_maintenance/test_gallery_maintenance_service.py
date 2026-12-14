@@ -127,6 +127,111 @@ def _embedding_bytes(invoker_services, kind: str, name: str, model_id: str = "mo
     return embeddings.tobytes()
 
 
+def _location_derived_file_ids(monkeypatch: pytest.MonkeyPatch, prefix: str = ".gallery-archive-") -> None:
+    """Report a different st_ino for paths inside a quarantine directory, as FAT/exFAT do after a move."""
+    real_lstat = Path.lstat
+
+    def lstat(self: Path):
+        result = real_lstat(self)
+        if not self.parent.name.startswith(prefix):
+            return result
+        return SimpleNamespace(
+            st_dev=result.st_dev,
+            st_ino=result.st_ino + 1_000_000,
+            st_mode=result.st_mode,
+            st_size=result.st_size,
+            st_mtime_ns=result.st_mtime_ns,
+            st_ctime_ns=result.st_ctime_ns,
+        )
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+
+
+def test_remove_missing_archives_files_when_move_changes_the_file_id(maintenance, monkeypatch) -> None:
+    service, _db, records, files = maintenance
+    _save_image_record(records, "missing.png", "recoverable")
+    thumbnail = files.get_path("missing.png", thumbnail=True, image_subfolder="recoverable")
+    thumbnail.parent.mkdir(parents=True)
+    thumbnail.write_bytes(b"recoverable thumbnail")
+    preview = service.preview(GalleryMaintenanceOperation.REMOVE_MISSING)
+    _location_derived_file_ids(monkeypatch)
+
+    result = service.execute(GalleryMaintenanceOperation.REMOVE_MISSING, preview.fingerprint)
+
+    assert result.records_removed == 1
+    assert result.thumbnails_archived == 1
+    assert result.failed_count == 0
+    assert result.errors == []
+    assert not thumbnail.exists()
+    assert not list(thumbnail.parent.glob(".gallery-archive-*"))
+    assert (Path(result.archive_path) / "thumbnails" / "recoverable" / "missing.webp").read_bytes() == (
+        b"recoverable thumbnail"
+    )
+    with pytest.raises(ImageRecordNotFoundException):
+        records.get("missing.png")
+
+
+def test_archive_file_restores_source_when_bytes_differ_after_file_id_change(
+    maintenance, tmp_path: Path, monkeypatch
+) -> None:
+    service, _db, _records, _files = maintenance
+    source_dir = tmp_path / "gallery"
+    source_dir.mkdir()
+    source = source_dir / "source.png"
+    destination = tmp_path / "archive" / "source.png"
+    original_bytes = b"confirmed source bytes"
+    replacement_bytes = b"different source bytes"
+    assert len(original_bytes) == len(replacement_bytes)
+    source.write_bytes(original_bytes)
+    expected = service._signature(source.lstat())
+    _location_derived_file_ids(monkeypatch)
+    real_replace = Path.replace
+
+    def replace_then_swap_quarantined_bytes(self: Path, target: Path):
+        result = real_replace(self, target)
+        if self == source:
+            Path(target).write_bytes(replacement_bytes)
+            os.utime(target, ns=(expected[4], expected[4]))
+        return result
+
+    monkeypatch.setattr(Path, "replace", replace_then_swap_quarantined_bytes)
+
+    with pytest.raises(OSError, match="changed"):
+        service._archive_file(source, destination, expected)
+
+    assert source.read_bytes() == replacement_bytes
+    assert list(source_dir.iterdir()) == [source]
+
+
+def test_archive_file_restores_source_when_mtime_differs_after_file_id_change(
+    maintenance, tmp_path: Path, monkeypatch
+) -> None:
+    service, _db, _records, _files = maintenance
+    source_dir = tmp_path / "gallery"
+    source_dir.mkdir()
+    source = source_dir / "source.png"
+    destination = tmp_path / "archive" / "source.png"
+    source_bytes = b"confirmed source bytes"
+    source.write_bytes(source_bytes)
+    expected = service._signature(source.lstat())
+    _location_derived_file_ids(monkeypatch)
+    real_replace = Path.replace
+
+    def replace_then_touch_quarantined_file(self: Path, target: Path):
+        result = real_replace(self, target)
+        if self == source:
+            os.utime(target, ns=(expected[4] + 2_000_000_000, expected[4] + 2_000_000_000))
+        return result
+
+    monkeypatch.setattr(Path, "replace", replace_then_touch_quarantined_file)
+
+    with pytest.raises(OSError, match="changed"):
+        service._archive_file(source, destination, expected)
+
+    assert source.read_bytes() == source_bytes
+    assert list(source_dir.iterdir()) == [source]
+
+
 def test_remove_missing_archives_thumbnail_and_cascades_all_image_relations(maintenance) -> None:
     service, db, records, files = maintenance
     invoker = service._invoker
@@ -693,6 +798,122 @@ def test_regeneration_removes_thumbnail_if_source_changes_during_generation(main
     assert result.thumbnails_regenerated == 0
     assert result.failed_count == 1
     assert result.status == "failed"
+
+
+def test_regeneration_rollback_removes_thumbnail_when_move_changes_the_file_id(maintenance, monkeypatch) -> None:
+    service, _db, records, files = maintenance
+    _save_image_record(records, "changing.png", "nested")
+    original_path = files.get_path("changing.png", image_subfolder="nested")
+    _write_png(files, "changing.png", "nested")
+    thumbnail = files.get_path("changing.png", thumbnail=True, image_subfolder="nested")
+    preview = service.preview(GalleryMaintenanceOperation.REGENERATE_THUMBNAILS)
+    generate = files.generate_thumbnail_if_missing
+
+    def generate_then_change_source(image_name: str, image_subfolder: str = "") -> bool:
+        created = generate(image_name, image_subfolder=image_subfolder)
+        original_path.write_bytes(b"changed while thumbnail was generated")
+        return created
+
+    monkeypatch.setattr(files, "generate_thumbnail_if_missing", generate_then_change_source)
+    _location_derived_file_ids(monkeypatch, ".thumbnail-rollback-")
+
+    result = service.execute(GalleryMaintenanceOperation.REGENERATE_THUMBNAILS, preview.fingerprint)
+
+    assert not thumbnail.exists()
+    assert not list(thumbnail.parent.glob(".thumbnail-rollback-*"))
+    assert result.thumbnails_regenerated == 0
+    assert result.failed_count == 1
+
+
+def test_thumbnail_rollback_keeps_thumbnail_when_bytes_differ_after_file_id_change(
+    maintenance, tmp_path: Path, monkeypatch
+) -> None:
+    service, _db, _records, _files = maintenance
+    thumbnail_dir = tmp_path / "thumbnails"
+    thumbnail_dir.mkdir()
+    thumbnail = thumbnail_dir / "image.webp"
+    generated_bytes = b"generated thumbnail"
+    replacement_bytes = b"replaced thumbnail!"
+    assert len(generated_bytes) == len(replacement_bytes)
+    thumbnail.write_bytes(generated_bytes)
+    expected = service._signature(thumbnail.lstat())
+    _location_derived_file_ids(monkeypatch, ".thumbnail-rollback-")
+    real_replace = Path.replace
+
+    def replace_then_swap_quarantined_bytes(self: Path, target: Path):
+        result = real_replace(self, target)
+        if self == thumbnail:
+            Path(target).write_bytes(replacement_bytes)
+            os.utime(target, ns=(expected[4], expected[4]))
+        return result
+
+    monkeypatch.setattr(Path, "replace", replace_then_swap_quarantined_bytes)
+
+    service._remove_generated_thumbnail(thumbnail, expected)
+
+    assert thumbnail.read_bytes() == replacement_bytes
+    assert list(thumbnail_dir.iterdir()) == [thumbnail]
+
+
+def test_thumbnail_rollback_preserves_same_size_replacement_made_after_signature_check(
+    maintenance, tmp_path: Path, monkeypatch
+) -> None:
+    service, _db, _records, _files = maintenance
+    thumbnail_dir = tmp_path / "thumbnails"
+    thumbnail_dir.mkdir()
+    thumbnail = thumbnail_dir / "image.webp"
+    replacement = tmp_path / "replacement.webp"
+    generated_bytes = b"generated thumbnail"
+    replacement_bytes = b"replaced thumbnail!"
+    thumbnail.write_bytes(generated_bytes)
+    replacement.write_bytes(replacement_bytes)
+    expected = service._signature(thumbnail.lstat())
+    os.utime(replacement, ns=(expected[4], expected[4]))
+    path_signature = service._path_signature
+    replaced = False
+
+    def replace_after_signature(path: Path):
+        nonlocal replaced
+        signature = path_signature(path)
+        if path == thumbnail and not replaced:
+            replaced = True
+            thumbnail.unlink()
+            replacement.replace(thumbnail)
+        return signature
+
+    monkeypatch.setattr(GalleryMaintenanceService, "_path_signature", staticmethod(replace_after_signature))
+
+    service._remove_generated_thumbnail(thumbnail, expected)
+
+    assert replaced
+    assert thumbnail.read_bytes() == replacement_bytes
+    assert list(thumbnail_dir.iterdir()) == [thumbnail]
+
+
+def test_thumbnail_rollback_keeps_thumbnail_modified_in_place_after_move(
+    maintenance, tmp_path: Path, monkeypatch
+) -> None:
+    service, _db, _records, _files = maintenance
+    thumbnail_dir = tmp_path / "thumbnails"
+    thumbnail_dir.mkdir()
+    thumbnail = thumbnail_dir / "image.webp"
+    thumbnail.write_bytes(b"generated thumbnail")
+    expected = service._signature(thumbnail.lstat())
+    real_replace = Path.replace
+
+    def replace_then_append(self: Path, target: Path):
+        result = real_replace(self, target)
+        if self == thumbnail:
+            with open(target, "ab") as file:
+                file.write(b" and more")
+        return result
+
+    monkeypatch.setattr(Path, "replace", replace_then_append)
+
+    service._remove_generated_thumbnail(thumbnail, expected)
+
+    assert thumbnail.read_bytes() == b"generated thumbnail and more"
+    assert list(thumbnail_dir.iterdir()) == [thumbnail]
 
 
 def test_regeneration_removes_thumbnail_if_size_persistence_fails(maintenance, monkeypatch) -> None:

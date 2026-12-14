@@ -331,7 +331,7 @@ describe('planGenerateSubmission', () => {
       negativePrompt: 'blurry, lowres',
       positivePrompt: layout,
       seed: 10,
-      seedStep: plan.seedPlan.step,
+      seedStep: 1,
     });
   });
 
@@ -352,8 +352,6 @@ describe('planGenerateSubmission', () => {
       seedBehaviour: 'per-image',
       seedStep: 1,
     });
-    // Two prompts per image across two runs consume four seeds.
-    expect(expanded.seedPlan.nextSeed).toBe(14);
     expect(plain.submission).toEqual({
       batchCount: 2,
       negativePrompt: 'blurry',
@@ -361,11 +359,10 @@ describe('planGenerateSubmission', () => {
       seed: 10,
       seedStep: 1,
     });
-    expect(plain.seedPlan.nextSeed).toBe(12);
   });
 
   it('sends a prompt with dynamic syntax as typed when dynamic prompts are off', () => {
-    const { seedPlan, submission } = planGenerateSubmission(
+    const { submission } = planGenerateSubmission(
       source({
         dynamicPromptsEnabled: false,
         dynamicPromptsSeedBehaviour: 'per-image',
@@ -381,12 +378,11 @@ describe('planGenerateSubmission', () => {
       seed: 10,
       seedStep: 1,
     });
-    expect(seedPlan.nextSeed).toBe(12);
   });
 
   it('holds a fixed seed', () => {
-    const { seedPlan, submission } = planGenerateSubmission(source({ seedMode: 'fixed' }));
+    const { submission } = planGenerateSubmission(source({ seedMode: 'fixed' }));
 
-    expect([submission.seed, submission.seedStep, seedPlan.nextSeed]).toEqual([10, 0, null]);
+    expect([submission.seed, submission.seedStep]).toEqual([10, 0]);
   });
 });

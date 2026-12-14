@@ -635,13 +635,14 @@ describe('GenerateSettingsForm render isolation', () => {
   });
 
   it('commits a pending edit to its own project when drafts are flushed ahead of a project change', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
 
     expect(patches).toEqual([]);
 
     await settle(flushGenerateDrafts);
     await renderAdapter(buildAdapter('project-2'));
-    await settle(noop, 400);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toEqual([{ patch: { steps: 31 }, projectId: 'project-1' }]);
     expect(storedValues('project-2').getSnapshot().steps).toBe(50);
@@ -656,12 +657,13 @@ describe('GenerateSettingsForm render isolation', () => {
     await renderAdapter(buildAdapter());
     const weight = () => host!.querySelector('[role="group"][aria-label="Ink Wash"] [role="slider"]');
 
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await settle(() => weight()?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' })));
     expect(weight()?.getAttribute('aria-valuenow')).toBe('0.8');
     expect(patches).toEqual([]);
 
     await renderAdapter(buildAdapter('project-2'));
-    await settle(noop, 400);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toEqual([]);
     expect(storedValues('project-2').getSnapshot().loras).toEqual([{ isEnabled: true, model, weight: 1.25 }]);
@@ -669,7 +671,6 @@ describe('GenerateSettingsForm render isolation', () => {
   });
 
   it('flushes a pending edit to its own project on unmount, not on ordinary re-renders', async () => {
-    // Holds the debounce, so only a flush can persist the edit, however long the re-renders take on a busy runner.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
     await renderAdapter(buildAdapter());
@@ -684,6 +685,7 @@ describe('GenerateSettingsForm render isolation', () => {
   });
 
   it('settles a pending edit through its own account, never the next one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
     projectValues.set('next-account-project', createExternalStoreCore<Record<string, unknown>>(INITIAL_VALUES));
     const nextAccountPatches: Array<Record<string, unknown>> = [];
@@ -699,7 +701,8 @@ describe('GenerateSettingsForm render isolation', () => {
 
     accountLifecycle.invalidate();
     await renderAdapter(nextAccountAdapter, 'account-2');
-    await settle(ensureArchitectureCapabilitiesLoaded, 400);
+    await settle(ensureArchitectureCapabilitiesLoaded);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toEqual([{ patch: { steps: 31 }, projectId: 'project-1' }]);
     expect(nextAccountPatches).toEqual([]);
@@ -710,6 +713,7 @@ describe('GenerateSettingsForm render isolation', () => {
   it('switches models from the draft, carrying a pending edit in one commit', async () => {
     stableGroups.models.catalog = [MODEL, OTHER_SDXL];
     await renderAdapter(buildAdapter());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
 
     await settle(() => host!.querySelector<HTMLElement>('[data-model-pick="sdxl-2"]')?.click());
@@ -718,7 +722,7 @@ describe('GenerateSettingsForm render isolation', () => {
     expect(patches).toHaveLength(1);
     expect(patches[0]).toMatchObject({ patch: { modelKey: 'sdxl-2', steps: 31 }, projectId: 'project-1' });
 
-    await settle(noop, 400);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toHaveLength(1);
     expect(storedValues().getSnapshot()).toMatchObject({ modelKey: 'sdxl-2', steps: 31 });
@@ -729,6 +733,7 @@ describe('GenerateSettingsForm render isolation', () => {
     stableGroups.models.catalog = [MODEL, FLUX, ink, SDXL_VAE];
     storedValues().patchSnapshot({ loras: [{ isEnabled: true, model: ink, weight: 0.75 }], vae: SDXL_VAE });
     await renderAdapter(buildAdapter());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await stepSteps();
     // 1032 sits on SDXL's 8 px grid but not FLUX's 16 px one; only the draft holds it.
     await pressRight(sliderNamed('widgets.generate.width'));
@@ -754,7 +759,7 @@ describe('GenerateSettingsForm render isolation', () => {
       expect(frame.text).toContain(removed);
     }
 
-    await settle(noop, 400);
+    await act(() => vi.advanceTimersByTimeAsync(400));
 
     expect(patches).toHaveLength(1);
     expect(patches[0]?.patch).toMatchObject({ modelKey: 'flux', steps: 31, vae: null });
