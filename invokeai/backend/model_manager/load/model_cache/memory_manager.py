@@ -1476,6 +1476,12 @@ class MemoryManager:
                 remaining_device_bytes = 0
                 pool_ceiling_is_sound: bool | None = None
 
+                def can_offload(entry: CacheRecord) -> bool:
+                    return entry is not protected and not entry.is_locked and not entry.in_first_use_window
+
+                def can_drop(entry: CacheRecord) -> bool:
+                    return can_offload(entry) and not entry.live_handles
+
                 def account_release(epoch: int, freed: int) -> None:
                     """Account one offload's release of the bytes it freed: a ran trim clears the
                     request's pending credit, a deferred one is credited to the request for the rest
@@ -1505,7 +1511,7 @@ class MemoryManager:
                         vram_bytes_shortfall = shortfall()
                         if vram_bytes_shortfall <= 0:
                             return True
-                        if cache_entry is protected or cache_entry.is_locked or cache_entry.in_first_use_window:
+                        if not can_offload(cache_entry):
                             # TODO(ryand): In the future, we may want to partially unload locked models, but this requires
                             # careful handling of model patches (e.g. LoRA).
                             continue
@@ -1553,25 +1559,16 @@ class MemoryManager:
                         vram_bytes_shortfall = shortfall()
                         if vram_bytes_shortfall <= 0:
                             return True
-                        if cache_entry is protected or cache_entry.is_locked or cache_entry.in_first_use_window:
-                            # TODO(ryand): In the future, we may want to partially unload locked models, but this requires
-                            # careful handling of model patches (e.g. LoRA).
-                            continue
-                        assert host_room is not None and device_room is not None
                         # Detaching a live handle frees nothing and makes the next lookup rebuild a
                         # model the handle still owns. Explicit invalidation can still detach it.
-                        if cache_entry.live_handles:
+                        if not can_drop(cache_entry):
                             continue
+                        assert host_room is not None and device_room is not None
                         entry_pool_bytes, cache_entry_bytes_freed = self._integrated_eviction_bytes(cache_entry)
                         if all_or_nothing:
                             if pool_ceiling_is_sound is None:
                                 eligible_keys = [
-                                    entry.key
-                                    for entry in cache._cached_models.values()
-                                    if entry is not protected
-                                    and not entry.is_locked
-                                    and not entry.in_first_use_window
-                                    and not entry.live_handles
+                                    entry.key for entry in cache._cached_models.values() if can_drop(entry)
                                 ]
                                 pool_ceiling_is_sound = all(
                                     self._has_sound_host_eviction_ceiling(cache._cached_models[eligible_key])
