@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 
 import { Box, chakra, Flex, HStack, Icon, Text } from '@chakra-ui/react';
 import { contentEnd } from '@features/sequence/core/document';
+import { lastFrame } from '@features/sequence/core/monitor';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { formatTimecode } from '@features/sequence/core/timelineScale';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -82,7 +83,7 @@ export const SequenceMonitor = ({ player }: { player: MonitorPlayer }) => {
   const nextFrame = useCallback(() => step(1), [step]);
   const goToStart = useCallback(() => store.setPlayhead(0), [store]);
   const goToEnd = useCallback(() => {
-    store.setPlayhead(contentEnd(store.getSnapshot().document));
+    store.setPlayhead(lastFrame(store.getSnapshot().document));
   }, [store]);
 
   return (

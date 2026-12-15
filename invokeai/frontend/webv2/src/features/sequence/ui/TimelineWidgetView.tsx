@@ -5,7 +5,7 @@ import { Box, Flex } from '@chakra-ui/react';
 import { type DragEndEvent, useDndMonitor } from '@dnd-kit/core';
 import { type GalleryItem, galleryItems, type GalleryItemRef } from '@features/gallery';
 import { galleryImageUrls, isGalleryItemDragData, isSingleGalleryImageDragData } from '@features/gallery/utility';
-import { clipEnd, contentEnd } from '@features/sequence/core/document';
+import { clipEnd } from '@features/sequence/core/document';
 import {
   type PlacedVideo,
   placeVideos,
@@ -15,6 +15,7 @@ import {
   setKeyframe,
   splitClip,
 } from '@features/sequence/core/edits';
+import { lastFrame } from '@features/sequence/core/monitor';
 import {
   createTimelineProjectSync,
   type MeasureMedia,
@@ -286,7 +287,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       } else if (id === 'timeline.goToStart') {
         store.setPlayhead(0);
       } else if (id === 'timeline.goToEnd') {
-        store.setPlayhead(contentEnd(document));
+        store.setPlayhead(lastFrame(document));
       } else if (id === 'timeline.rangeTool') {
         store.setTool(store.getSnapshot().tool === 'range' ? 'select' : 'range');
       } else if (id === 'timeline.split' && selected && selected.start < playhead && playhead < clipEnd(selected)) {

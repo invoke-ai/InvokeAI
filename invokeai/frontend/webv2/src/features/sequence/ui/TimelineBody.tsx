@@ -4,6 +4,7 @@ import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import { Box, Flex, Text } from '@chakra-ui/react';
 import { useGalleryItemDroppable } from '@features/gallery/utility';
 import { contentEnd, isBlending } from '@features/sequence/core/document';
+import { lastFrame } from '@features/sequence/core/monitor';
 import { type FrameRate, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { clampPps, formatTimecode, pxToTicks, rulerSteps, ticksToPx } from '@features/sequence/core/timelineScale';
@@ -91,18 +92,23 @@ export const TimelineBody = () => {
       };
       const reportViewport = () =>
         store.setViewport(element.scrollLeft, Math.max(0, element.clientWidth - TRACK_HEADER_WIDTH));
-      // A playhead moved out of view (playback, Home, End) pages the lanes to it, as in other editors.
+      // A playhead leaving the view (playback, Home, End) pages the lanes to it, as in other editors. One already out
+      // of view, because the user scrolled or panned away, is left there until it comes back into view.
       let playhead = store.getSnapshot().playhead;
       const followPlayhead = () => {
         const state = store.getSnapshot();
         if (state.playhead === playhead) {
           return;
         }
-        playhead = state.playhead;
-        const x = ticksToPx(playhead, state.pps);
         const width = element.clientWidth - TRACK_HEADER_WIDTH;
-        if (width > 0 && (x < element.scrollLeft || x > element.scrollLeft + width)) {
-          element.scrollLeft = Math.max(0, x - PLAYHEAD_PAGE_MARGIN_PX);
+        const inView = (ticks: number) => {
+          const x = ticksToPx(ticks, state.pps);
+          return x >= element.scrollLeft && x <= element.scrollLeft + width;
+        };
+        const wasInView = inView(playhead);
+        playhead = state.playhead;
+        if (width > 0 && wasInView && !inView(playhead) && !pan.current) {
+          element.scrollLeft = Math.max(0, ticksToPx(playhead, state.pps) - PLAYHEAD_PAGE_MARGIN_PX);
         }
       };
       const unsubscribe = store.subscribe(followPlayhead);
@@ -231,7 +237,7 @@ const Ruler = () => {
       const next = {
         ArrowLeft: state.playhead - step,
         ArrowRight: state.playhead + step,
-        End: end,
+        End: lastFrame(state.document),
         Home: 0,
       }[event.key];
       if (next !== undefined && !event.altKey && !event.metaKey && !event.ctrlKey) {
@@ -239,7 +245,7 @@ const Ruler = () => {
         store.setPlayhead(next);
       }
     },
-    [end, store]
+    [store]
   );
 
   return (

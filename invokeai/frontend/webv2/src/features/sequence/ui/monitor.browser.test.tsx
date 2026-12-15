@@ -1,7 +1,7 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
-import { FORMAT_24, makeClip, makeDocument, SECOND } from '@features/sequence/core/sequence.testing';
+import { FORMAT_24, FRAME_24, makeClip, makeDocument, SECOND } from '@features/sequence/core/sequence.testing';
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -144,6 +144,18 @@ describe('sequence monitor', () => {
     await act(() => store.setPlayhead(1.25 * SECOND));
     expect(shown()).toBeNull();
     expect(host.querySelector<HTMLImageElement>('[data-monitor-image]')!.style.visibility).toBe('hidden');
+  });
+
+  it('stops on the last frame with its picture up, and plays from there again from the start', async () => {
+    const last = 2.5 * SECOND - FRAME_24;
+    await act(() => store.setPlayhead(2.4 * SECOND));
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(button('Play')).not.toBeNull(), { timeout: 3000 });
+    expect(playhead()).toBe(last);
+    await vi.waitFor(() => expect(shown()?.src).toMatch(/#two\.mp4$/));
+
+    await act(() => button('Play').click());
+    expect(playhead()).toBeLessThan(SECOND);
   });
 
   it('follows seeks made while playing', async () => {

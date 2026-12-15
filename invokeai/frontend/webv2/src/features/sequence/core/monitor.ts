@@ -1,6 +1,6 @@
 import type { Clip, Region, SequenceDocument } from './document';
 
-import { clipEnd } from './document';
+import { clipEnd, contentEnd } from './document';
 import { acceptedSegments, segmentBounds, segmentPlayTicks } from './regions';
 import { frameTicks } from './timelineGesture';
 
@@ -107,10 +107,15 @@ export const monitorFrame = (doc: SequenceDocument, t: number, media: MediaTicks
   };
 };
 
-const frameKey = ({ picture, sound }: MonitorFrame) => `${picture?.key}|${sound?.key}`;
+const pictureKey = (doc: SequenceDocument, t: number, media: MediaTicks) =>
+  monitorFrame(doc, t, media).picture?.key ?? null;
 
-/** The first tick after `t` where the picture or sound source changes; null when nothing changes after it. */
-export const nextMonitorChange = (doc: SequenceDocument, t: number, media: MediaTicks = {}): number | null => {
+/**
+ * The first tick after `t` where the picture changes, for preloading; sound edges do not count. A gap shorter than a
+ * frame is looked through to the picture after it: clip lengths are rounded media durations, so a cut can leave one.
+ * Null when the picture never changes after `t`.
+ */
+export const nextPictureChange = (doc: SequenceDocument, t: number, media: MediaTicks = {}): number | null => {
   const frame = frameTicks(doc);
   const edges = new Set<number>();
   for (const track of doc.tracks) {
@@ -130,11 +135,25 @@ export const nextMonitorChange = (doc: SequenceDocument, t: number, media: Media
       edges.add(take.start + segmentPlayTicks(take, media[take.videoName], frame))
     );
   }
-  const current = frameKey(monitorFrame(doc, t, media));
-  return (
-    [...edges]
-      .filter((edge) => edge > t)
-      .sort((a, b) => a - b)
-      .find((edge) => frameKey(monitorFrame(doc, edge, media)) !== current) ?? null
-  );
+  const later = [...edges].filter((edge) => edge > t).sort((a, b) => a - b);
+  const current = pictureKey(doc, t, media);
+  for (const [index, edge] of later.entries()) {
+    const key = pictureKey(doc, edge, media);
+    const after = later[index + 1];
+    const slipGap =
+      key === null && after !== undefined && after - edge < frame && pictureKey(doc, after, media) !== null;
+    if (key !== current && !slipGap) {
+      return edge;
+    }
+  }
+  return null;
+};
+
+/**
+ * Where playback stops and End goes: the start of the last frame before the content ends, so the picture stays up.
+ * Content can end off the frame grid (clip lengths are rounded media durations), so it is floored from `end - 1`.
+ */
+export const lastFrame = (doc: SequenceDocument): number => {
+  const frame = frameTicks(doc);
+  return Math.max(0, Math.floor((contentEnd(doc) - 1) / frame) * frame);
 };

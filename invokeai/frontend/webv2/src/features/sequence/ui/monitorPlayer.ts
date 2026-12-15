@@ -1,7 +1,7 @@
 import type { TimelineStore } from '@features/sequence/core/timelineStore';
 
 import { contentEnd } from '@features/sequence/core/document';
-import { type MonitorSource, monitorFrame, nextMonitorChange } from '@features/sequence/core/monitor';
+import { lastFrame, type MonitorSource, monitorFrame, nextPictureChange } from '@features/sequence/core/monitor';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
@@ -33,6 +33,8 @@ interface Slot {
   /** The seek generation it failed in, null while it plays; a later user seek retries it once. */
   failedIn: number | null;
   key: string | null;
+  /** Its time at the last animation frame, to tell a stalled element from a playing one. */
+  lastTime: number;
   name: string | null;
   offset: number;
   /** A seek asked for while one runs; the latest wins. */
@@ -41,6 +43,8 @@ interface Slot {
   playRequested: boolean;
   /** The frame its last assignment seeks to is decoded, so it can be shown without a held or stale frame. */
   ready: boolean;
+  /** Seconds its latest seek asked for; a `seeked` that lands elsewhere is an older seek's. */
+  target: number;
 }
 
 /** The next source loads this long before its cut. */
@@ -49,6 +53,8 @@ const PRELOAD_TICKS = 2 * TICKS_PER_SECOND;
 const LEAD_FRAMES = 2;
 /** The clock waits this long for a source that is not ready at its cut, then plays on over black. */
 const MAX_WAIT_MS = 1000;
+/** A seek lands within this of its target (seconds). */
+const SEEK_TOLERANCE = 0.02;
 
 const toTicks = (seconds: number) => seconds * TICKS_PER_SECOND;
 
@@ -120,11 +126,13 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         el,
         failedIn: null,
         key: null,
+        lastTime: -1,
         name: null,
         offset: 0,
         pending: null,
         playRequested: false,
         ready: false,
+        target: 0,
       };
       el.muted = el !== sound;
       el.addEventListener(
@@ -141,9 +149,9 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         'seeked',
         () => {
           if (held.pending !== null) {
-            el.currentTime = held.pending;
+            el.currentTime = held.target = held.pending;
             held.pending = null;
-          } else if (held.awaiting) {
+          } else if (held.awaiting && !el.seeking && Math.abs(el.currentTime - held.target) < SEEK_TOLERANCE) {
             markReady(held);
           }
         },
@@ -164,16 +172,25 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     const slots = [slot(pictures[0]), slot(pictures[1])] as const;
     const audio = slot(sound);
     const failed = (held: Slot) => held.failedIn !== null;
+    /** The still wanted, and the one the element holds once decoded; the old one stays up until then. */
     let imageName: string | null = null;
+    let imageLoaded: string | null = null;
     let imageFailed = false;
-    image.addEventListener(
-      'error',
-      () => {
-        imageFailed = imageName !== null;
-        refresh();
-      },
-      { signal }
-    );
+    const decoded = new Map<string, Promise<boolean>>();
+    const decode = (name: string) => {
+      if (!decoded.has(name)) {
+        const loader = new Image();
+        loader.src = media.imageUrl(name);
+        decoded.set(
+          name,
+          loader.decode().then(
+            () => true,
+            () => false
+          )
+        );
+      }
+      return decoded.get(name)!;
+    };
     let frameRequest = 0;
     let anchor = { now: 0, t: 0 };
     let driven = -1;
@@ -187,10 +204,11 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       held.playRequested = false;
     };
     const seek = (held: Slot, ticks: number) => {
+      const seconds = ticks / TICKS_PER_SECOND;
       if (held.el.seeking) {
-        held.pending = ticks / TICKS_PER_SECOND;
+        held.pending = seconds;
       } else {
-        held.el.currentTime = ticks / TICKS_PER_SECOND;
+        held.el.currentTime = held.target = seconds;
       }
     };
     /**
@@ -237,9 +255,23 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       if (imageName !== name) {
         imageName = name;
         imageFailed = false;
-        image.src = media.imageUrl(name);
+        void decode(name).then((ok) => {
+          if (imageName !== name) {
+            return;
+          }
+          imageFailed = !ok;
+          if (ok) {
+            image.src = media.imageUrl(name);
+            imageLoaded = name;
+          }
+          refresh();
+        });
       }
-      show('image');
+      if (imageLoaded === name) {
+        show('image');
+      } else if (imageFailed) {
+        show(null);
+      }
     };
     const notify = (shown: Slot | 'image' | null, heard: Slot | null) => {
       const picture = shown === 'image' ? (imageFailed ? imageName : null) : shown && failed(shown) ? shown.name : null;
@@ -261,6 +293,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
               candidate !== null && candidate !== 'image' && candidate.name === picture.videoName
           ) ?? slots.find((candidate) => candidate !== visible)!;
         const same = held.key === picture.key;
+        const wasReady = held.ready;
         if (!assign(held, picture, playhead)) {
           show(null);
         } else if (failed(held)) {
@@ -269,8 +302,9 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         } else {
           shown = held;
           stillSlot = held;
-          // The same source holds its frame through the seek; another shows black until its frame is decoded.
-          if (visible !== held) {
+          // The same source holds its decoded frame through the seek, and one still loading keeps the old picture
+          // up; another source shows black until its frame is decoded.
+          if (visible !== held && (!same || wasReady)) {
             show(same ? held : null);
           }
         }
@@ -292,7 +326,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         upcoming.from <= t &&
         (upcoming.at === null || t < upcoming.at);
       if (!fresh) {
-        upcoming = { at: nextMonitorChange(document, t, mediaTicks), doc: document, from: t, media: mediaTicks };
+        upcoming = { at: nextPictureChange(document, t, mediaTicks), doc: document, from: t, media: mediaTicks };
       }
       return upcoming!.at;
     };
@@ -350,6 +384,9 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
           start(idle);
         }
       }
+      if (coming?.kind === 'image') {
+        void decode(coming.imageName);
+      }
       for (const held of slots) {
         if (held !== target && (comingKey === null || held.key !== comingKey)) {
           halt(held);
@@ -383,13 +420,22 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     const tick = (now: number) => {
       frameRequest = requestAnimationFrame(tick);
       const { document, mediaTicks } = store.getSnapshot();
-      let t = anchor.t + toTicks((now - anchor.now) / 1000);
-      // During a clip its element is the clock; in a gap, on a still or while it stalls, the frame clock is.
+      const frame = frameTicks(document);
+      // An animation frame can be stamped before the anchor's performance.now().
+      let t = anchor.t + toTicks(Math.max(0, now - anchor.now) / 1000);
+      // During a clip its element is the clock: while it plays on, and not behind the clock. In a gap, on a still, or
+      // while it stalls or lags, the frame clock is, and a lagging element is sought to it.
       const shown = visible === 'image' ? null : visible;
       if (!wait && shown?.key && !failed(shown) && !shown.el.paused && !shown.el.seeking && shown.el.readyState >= 2) {
         const fromElement = toTicks(shown.el.currentTime) - shown.offset;
+        const advanced = shown.el.currentTime !== shown.lastTime;
+        shown.lastTime = shown.el.currentTime;
         if (monitorFrame(document, fromElement, mediaTicks).picture?.key === shown.key) {
-          t = fromElement;
+          if (fromElement < t - LEAD_FRAMES * frame) {
+            seek(shown, t + shown.offset);
+          } else if (advanced) {
+            t = fromElement;
+          }
         }
       }
       if (wait) {
@@ -398,12 +444,13 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         } else {
           gaveUp = wait.key;
         }
+      } else {
+        // Playback never steps back; only a user seek moves the anchor back.
+        t = Math.max(t, anchor.t);
       }
       anchor = { now, t };
-      const end = contentEnd(document);
-      if (t >= end) {
-        // The last frame, not the end, so the picture stays up.
-        drive(Math.max(0, end - frameTicks(document)));
+      if (t >= contentEnd(document)) {
+        drive(lastFrame(document));
         pause();
         return;
       }
@@ -412,17 +459,23 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       if (!due) {
         wait = null;
       } else if (wait?.key !== due) {
-        wait = { at: t, key: due, since: now };
+        // The wait counts from when the clock first held, whatever the due source becomes meanwhile.
+        if (!wait && visible && visible !== 'image' && visible.key !== null) {
+          // The outgoing picture holds its last frame, not one past its out-point.
+          halt(visible);
+          seek(visible, t - frame + visible.offset);
+        }
+        wait = { at: wait?.at ?? t, key: due, since: wait?.since ?? now };
       }
     };
 
     const play = () => {
       const { document, playhead } = store.getSnapshot();
-      const end = contentEnd(document);
-      if (ui.getSnapshot().playing || end === 0) {
+      const stop = lastFrame(document);
+      if (ui.getSnapshot().playing || contentEnd(document) === 0) {
         return;
       }
-      const t = playhead >= end - frameTicks(document) ? 0 : playhead;
+      const t = playhead >= stop ? 0 : playhead;
       // This click lets sound start, so a refused sound element is asked again.
       ui.patchSnapshot({ playing: true, soundBlocked: false });
       wait = null;
@@ -469,6 +522,16 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         [...slots, audio].forEach((held) => (held.key = null));
       }
     });
+    // A hidden tab stops animation frames, which would freeze the clock under playing media.
+    image.ownerDocument.addEventListener(
+      'visibilitychange',
+      () => {
+        if (image.ownerDocument.visibilityState === 'hidden') {
+          pause();
+        }
+      },
+      { signal }
+    );
     refresh = () => (ui.getSnapshot().playing ? undefined : still());
     controls = { pause, play };
     show(null);

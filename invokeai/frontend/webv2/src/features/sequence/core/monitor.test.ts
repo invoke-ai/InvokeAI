@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Track } from './document';
 
-import { monitorFrame, nextMonitorChange } from './monitor';
+import { lastFrame, monitorFrame, nextPictureChange } from './monitor';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const track = (id: string, kind: Track['kind'], flags: Partial<Track> = {}): Track => ({
@@ -103,9 +103,31 @@ describe('monitorFrame', () => {
     // A 12-frame overlap from 36 frames hands over at frame 42.
     expect(picture(doc, 41 * FRAME_24)).toEqual(['out.mp4', 41 * FRAME_24]);
     expect(picture(doc, 42 * FRAME_24)).toEqual(['in.mp4', 6 * FRAME_24]);
-    expect(nextMonitorChange(doc, 0)).toBe(42 * FRAME_24);
-    expect(nextMonitorChange(doc, 42 * FRAME_24)).toBe(3.5 * SECOND);
-    expect(nextMonitorChange(doc, 3.5 * SECOND)).toBeNull();
+    expect(nextPictureChange(doc, 0)).toBe(42 * FRAME_24);
+    expect(nextPictureChange(doc, 42 * FRAME_24)).toBe(3.5 * SECOND);
+    expect(nextPictureChange(doc, 3.5 * SECOND)).toBeNull();
+  });
+
+  it('preloads to the next picture, past sound edges and a gap shorter than a frame', () => {
+    const doc = makeDocument({
+      clips: [
+        makeClip('a'),
+        // 48 ticks after A: a rounded media length, not a gap worth showing.
+        makeClip('b', { start: 2 * SECOND + 48 }),
+        makeClip('s', { source: { in: 0, out: 1.9 * SECOND, stream: 'audio', videoName: 's.mp4' } }, 'audio'),
+      ],
+      format: FORMAT_24,
+      tracks: TRACKS,
+    });
+    expect(nextPictureChange(doc, 0)).toBe(2 * SECOND + 48);
+  });
+
+  it('stops on the start of the last frame, also when the content ends off the frame grid', () => {
+    const onGrid = makeDocument({ clips: [makeClip('a')], format: FORMAT_24, tracks: TRACKS });
+    expect(lastFrame(onGrid)).toBe(2 * SECOND - FRAME_24);
+    const offGrid = makeDocument({ clips: [makeClip('a', { start: 48 })], format: FORMAT_24, tracks: TRACKS });
+    expect(lastFrame(offGrid)).toBe(2 * SECOND);
+    expect(lastFrame(makeDocument())).toBe(0);
   });
 
   it('plays the outgoing clip first when a dissolve as long as it starts both clips together', () => {
