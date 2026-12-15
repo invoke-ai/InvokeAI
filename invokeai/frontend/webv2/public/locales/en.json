@@ -7313,6 +7313,8 @@
         "invalid": "That edit does not fit the sequence",
         "invalidDescription": "Clips on one track cannot overlap, and a trim must keep part of the clip.",
         "transitionDescription": "That changes where a transition's clips overlap. Remove the transition first.",
+        "takeSoundDescription": "The accepted take's sound would overlap another clip on {{track}}. Move that clip first.",
+        "longestRenderDescription": "A sequence renders up to 4 hours, so a region cannot end later than that.",
         "slideBackDescription": "Something now sits where the clips would slide back to. Move it first.",
         "unknownFps": "{{name}} has no known frame rate",
         "unknownFpsDescription": "The first clip sets the sequence frame rate. Add a video whose frame rate is known first.",

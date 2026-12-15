@@ -2,7 +2,7 @@ import type { SequenceDocument } from './document';
 import type { TimelineStore } from './timelineStore';
 
 import { candidateArrivals } from './candidates';
-import { parseSequenceDocument } from './document';
+import { parseSequenceDocument, withCandidates } from './document';
 import { acceptedSegments } from './regions';
 import { createEmptySequence } from './timelineStore';
 
@@ -51,10 +51,12 @@ export const createTimelineProjectSync = (store: TimelineStore, port: SequencePr
     }
     const parsed = parseSequenceDocument(value);
     const arrivals = parsed.ok && shown ? candidateArrivals(shown, parsed.document) : null;
-    if (arrivals) {
+    if (arrivals && shown) {
       // Run results only: the open timeline keeps its document, selection and undo history.
+      const pendingEdit = store.getSnapshot().document !== shown;
       store.absorbCandidates(arrivals);
-      synced = store.getSnapshot().document;
+      // With an edit made while stopped, `synced` is the stored value as it now is, so `push` still writes the edit.
+      synced = pendingEdit ? withCandidates(shown, arrivals) : store.getSnapshot().document;
       return;
     }
     if (!parsed.ok) {

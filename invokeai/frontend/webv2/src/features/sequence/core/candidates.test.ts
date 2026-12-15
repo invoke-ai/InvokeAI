@@ -90,6 +90,35 @@ describe('addSegmentCandidates', () => {
   });
 });
 
+describe('candidates arriving while the timeline is hidden', () => {
+  it('still writes an edit made meanwhile', () => {
+    let value: unknown = withRegion();
+    let writes = 0;
+    const listeners = new Set<() => void>();
+    const port: SequenceProjectPort = {
+      canSave: () => true,
+      read: () => value,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      write: (document) => {
+        writes += 1;
+        value = document;
+      },
+    };
+    const store = createTimelineStore();
+    const sync = createTimelineProjectSync(store, port, () => Promise.resolve(null));
+    store.edit((doc) => addClip(doc, makeClip('c'), { fps: 24, height: 720, width: 1280 }));
+    value = addSegmentCandidates(value, TARGET, 'q1', videos('a.mp4'), seedAt);
+    sync.start();
+
+    expect(writes).toBe(1);
+    expect((value as SequenceDocument).clips.map((clip) => clip.id)).toEqual(['c']);
+    expect(candidatesOf(value)).toHaveLength(1);
+  });
+});
+
 describe('candidateArrivals', () => {
   it('sees only the new candidates when the stored value lists keys in another order', () => {
     const current = makeDocument({

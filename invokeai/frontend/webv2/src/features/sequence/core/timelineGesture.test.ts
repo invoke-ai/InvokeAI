@@ -32,8 +32,30 @@ const offsetPair = makeDocument({
 });
 
 describe('trimRange', () => {
-  it('stops an in-edge at the first source frame of either linked clip', () => {
-    expect(trimRange(offsetPair, offsetPair.clips[0]!, 'in', {}).min).toBe(0);
+  it('stops an in-edge at the first source frame of either linked clip lined up there', () => {
+    // The sound starts where the picture does, from half a second into its source.
+    const aligned = makeDocument({
+      clips: [
+        makeClip('v', {
+          linkId: 'L',
+          source: { in: SECOND, out: 3 * SECOND, stream: 'video', videoName: 'v.mp4' },
+          start: 2 * SECOND,
+        }),
+        makeClip(
+          'a',
+          {
+            linkId: 'L',
+            source: { in: SECOND / 2, out: 2.5 * SECOND, stream: 'audio', videoName: 'v.mp4' },
+            start: 2 * SECOND,
+          },
+          'audio'
+        ),
+      ],
+      format: FORMAT_24,
+    });
+    expect(trimRange(aligned, aligned.clips[0]!, 'in', {}).min).toBe(-SECOND / 2);
+    // An L-cut's sound starts earlier, so it stays put and only the picture's own source limits the trim.
+    expect(trimRange(offsetPair, offsetPair.clips[0]!, 'in', {}).min).toBe(-SECOND);
   });
 
   it('stops an in-edge at timeline 0 and at the clip before it', () => {

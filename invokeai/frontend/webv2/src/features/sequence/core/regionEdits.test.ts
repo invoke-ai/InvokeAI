@@ -19,6 +19,7 @@ import {
   setKeyframe,
   setRegionEdge,
   setRegionPrompt,
+  TAKE_SOUND_BLOCKED,
   trimClip,
   updateTrack,
 } from './edits';
@@ -373,5 +374,85 @@ describe('a region carries its accepted sound', () => {
     const trackId = soundOf(doc, 't1.mp4')[0]!.trackId;
     const locked = expectDocument(updateTrack(doc, trackId, { locked: true }));
     expect(moveRegion(locked, 'r', 3 * SECOND)).toMatchObject({ error: { code: 'locked', trackId } });
+  });
+});
+
+describe('take sound and blend-side sound after later edits', () => {
+  const video = (id: string, start: number, length: number, linkId: string) =>
+    makeClip(id, { linkId, source: { in: 0, out: length, stream: 'video', videoName: `${id}.mp4` }, start });
+  const sound = (id: string, start: number, length: number, linkId: string) =>
+    makeClip(id, { linkId, source: { in: 0, out: length, stream: 'audio', videoName: `${id}.mp4` }, start }, 'audio');
+
+  it('trims a blend-side piece at its cut without trimming the sound under the region', () => {
+    const doc = makeDocument({
+      clips: [
+        video('A', 0, 2 * SECOND, 'la'),
+        sound('aA', 0, 2 * SECOND, 'la'),
+        video('B', 1.5 * SECOND, 3 * SECOND, 'lb'),
+        sound('aB', 1.5 * SECOND, 3 * SECOND, 'lb'),
+      ],
+      format: FORMAT_24,
+      transitions: [
+        { duration: SECOND / 2, fromClipId: 'A', id: 't', regionId: null, toClipId: 'B', type: 'dissolve' },
+      ],
+    });
+    const cut = expectDocument(regenerateSpan(doc, 'B', 3 * SECOND, 4 * SECOND, { after: 'b.png', before: 'a.png' }));
+    // The piece before the cut is B itself, linked to aB across the dissolve.
+    const trimmed = expectDocument(trimClip(cut, 'B', 'out', SECOND));
+    expect(trimmed.clips.find((clip) => clip.id === 'aB')!.source).toEqual(
+      cut.clips.find((clip) => clip.id === 'aB')!.source
+    );
+    expect(trimmed.clips.find((clip) => clip.id === 'B')!.source.out).toBe(SECOND);
+  });
+
+  /** A 2 s region at 1 s with take t1 accepted and its sound at 1 s; the user's own unlinked t1 sound sits at 6 s. */
+  const withOwnCopy = () => {
+    const region = makeRegion('r', { start: SECOND });
+    const offered = makeDocument({
+      format: FORMAT_24,
+      regions: [{ ...region, segments: [{ ...region.segments[0]!, candidates: [take('t1'), take('t2')] }] }],
+    });
+    const accepted = expectDocument(acceptCandidate(offered, 'r', region.segments[0]!.id, 't1', 2 * SECOND));
+    const own = {
+      ...sound('own', 6 * SECOND, SECOND, 'x'),
+      linkId: null,
+      source: { in: 0, out: SECOND, stream: 'audio' as const, videoName: 't1.mp4' },
+    };
+    return { ...accepted, clips: [...accepted.clips, own] };
+  };
+
+  it('leaves the user’s own copy of a take’s sound alone', () => {
+    const doc = withOwnCopy();
+    const segmentId = regionOf(doc).segments[0]!.id;
+    const own = (d: SequenceDocument) => d.clips.find((clip) => clip.id === 'own');
+    expect(own(expectDocument(acceptCandidate(doc, 'r', segmentId, 't2', 2 * SECOND)))).toEqual(own(doc));
+    expect(own(expectDocument(moveRegion(doc, 'r', 3 * SECOND)))).toEqual(own(doc));
+  });
+
+  it('says in words when the take’s sound would land on another clip', () => {
+    const doc = withOwnCopy();
+    const trackId = doc.clips.find((clip) => clip.id === 'own')!.trackId;
+    const result = moveRegion(doc, 'r', 5.5 * SECOND);
+    expect(result).toMatchObject({ error: { code: 'invalid' } });
+    expect(!result.ok && result.error.code === 'invalid' && result.error.issues[0]).toBe(
+      `${TAKE_SOUND_BLOCKED}: ${trackId}`
+    );
+  });
+
+  it('shortens the take’s sound with its region, and never lengthens it', () => {
+    const doc = withOwnCopy();
+    const length = (d: SequenceDocument) => {
+      const clip = d.clips.find((candidate) => candidate.source.videoName === 't1.mp4' && candidate.start === SECOND)!;
+      return clip.source.out - clip.source.in;
+    };
+    const shorter = expectDocument(resizeRegion(doc, 'r', SECOND));
+    expect(length(shorter)).toBe(SECOND);
+    expect(length(expectDocument(resizeRegion(shorter, 'r', 3 * SECOND)))).toBe(SECOND);
+  });
+
+  it('refuses a region end past the longest render', () => {
+    const doc = makeDocument({ format: FORMAT_24, regions: [makeRegion('r')] });
+    expect(setRegionEdge(doc, 'r', 'end', 5 * 3600 * SECOND)).toMatchObject({ error: { code: 'invalid' } });
+    expect(setRegionEdge(doc, 'r', 'end', 3 * SECOND).ok).toBe(true);
   });
 });

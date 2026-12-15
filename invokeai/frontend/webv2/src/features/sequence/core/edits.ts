@@ -14,8 +14,9 @@ import type { FrameRate } from './ticks';
 
 import { clipEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
 import { acceptedSegments, fitRegionToModel, type ModelFrameGrid, segmentBounds, segmentPlayTicks } from './regions';
+import { MAX_RENDER_TICKS } from './render';
 import { nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
-import { frameTicks } from './timelineGesture';
+import { frameTicks, trimsWith } from './timelineGesture';
 
 export type EditError =
   | { code: 'not-found'; id: string }
@@ -262,14 +263,16 @@ export const moveClip = (doc: SequenceDocument, clipId: string, start: number, t
   return commit(doc, { ...doc, clips });
 };
 
-/** Sets a clip's source in or out point; trimming `in` keeps the clip's timeline end fixed. The partner trims alike. */
+/** Sets a clip's source in or out point; trimming `in` keeps the clip's timeline end fixed. A partner lined up at that edge trims alike. */
 export const trimClip = (doc: SequenceDocument, clipId: string, edge: 'in' | 'out', sourceTime: number): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
   if (!clip) {
     return notFound(clipId);
   }
   const delta = snap(doc, sourceTime) - clip.source[edge];
-  const partnerId = partnerOf(doc, clip)?.id;
+  // A partner whose edge sits elsewhere (an L-cut's sound, a cut piece's whole sound) keeps it.
+  const partner = partnerOf(doc, clip);
+  const partnerId = trimsWith(clip, partner, edge) ? partner.id : undefined;
   const clips = doc.clips.map((other) =>
     other.id === clipId || other.id === partnerId
       ? {
@@ -943,6 +946,12 @@ export const regenerateSpan = (
   });
 };
 
+/** Starts the issue when a region would end past the longest render. */
+export const PAST_LONGEST_RENDER = 'past the longest render';
+
+/** Starts the issue when a region edit would put its take's sound over another clip; the track id follows. */
+export const TAKE_SOUND_BLOCKED = 'take sound blocked';
+
 const editRegion = (
   doc: SequenceDocument,
   regionId: string,
@@ -954,21 +963,32 @@ const editRegion = (
     return notFound(regionId);
   }
   const updated = withSegments(change(region));
-  // An accepted take's sound plays with its picture, so it moves as far as the take does.
-  const shifts = new Map(
-    acceptedSegments(updated).flatMap((after) => {
-      const before = acceptedSegments(region).find(
-        (earlier) => earlier.segmentId === after.segmentId && earlier.videoName === after.videoName
-      );
-      return before && before.start !== after.start ? [[after.videoName, after.start - before.start] as const] : [];
-    })
+  // An accepted take's sound plays with its picture: it moves as far as the take does, and stops where it stops.
+  const before = acceptedSegments(region);
+  const kept = new Map<string, Clip>();
+  for (const after of acceptedSegments(updated)) {
+    const earlier = before.find((other) => other.segmentId === after.segmentId && other.videoName === after.videoName);
+    const sound = earlier && doc.clips.find((clip) => isTakeSound(clip, earlier.videoName, earlier.start));
+    if (!sound) {
+      continue;
+    }
+    const length = Math.min(sound.source.out - sound.source.in, after.span);
+    if (sound.start !== after.start || length !== sound.source.out - sound.source.in) {
+      kept.set(sound.id, {
+        ...sound,
+        fadeOut: sound.fadeOut === undefined ? undefined : Math.min(sound.fadeOut, length),
+        source: { ...sound.source, out: sound.source.in + length },
+        start: after.start,
+      });
+    }
+  }
+  const blocked = [...kept.values()].find((sound) =>
+    overlapsOnTrack(doc, sound.trackId, sound.start, clipEnd(sound), new Set(kept.keys()))
   );
-  const clips = doc.clips.map((clip) => {
-    const shift = shifts.get(clip.source.videoName);
-    return shift !== undefined && isAcceptedSound(clip, clip.source.videoName)
-      ? { ...clip, start: clip.start + shift }
-      : clip;
-  });
+  if (blocked) {
+    return invalid(`${TAKE_SOUND_BLOCKED}: ${blocked.trackId}`);
+  }
+  const clips = doc.clips.map((clip) => kept.get(clip.id) ?? clip);
   return commit(
     doc,
     extra({ ...doc, clips, regions: doc.regions.map((other) => (other.id === regionId ? updated : other)) })
@@ -995,33 +1015,41 @@ export const resizeRegion = (doc: SequenceDocument, regionId: string, duration: 
  * Moves one edge of a region to `at`, short of its neighbours on the track and at least a frame from the other edge.
  * Keyframes stay at its start and end.
  */
-export const setRegionEdge = (doc: SequenceDocument, regionId: string, edge: 'start' | 'end', at: number): EditResult =>
-  editRegion(doc, regionId, (region) => {
-    const frame = frameTicks(doc);
-    const end = region.start + region.duration;
-    const others = [
-      ...doc.clips
-        .filter((clip) => clip.trackId === region.trackId)
-        .map((clip) => ({ end: clipEnd(clip), start: clip.start })),
-      ...doc.regions
-        .filter((other) => other.trackId === region.trackId && other.id !== regionId)
-        .map((other) => ({ end: other.start + other.duration, start: other.start })),
-    ];
-    const floor = Math.max(0, ...others.filter((other) => other.end <= region.start).map((other) => other.end));
-    const ceiling = Math.min(Infinity, ...others.filter((other) => other.start >= end).map((other) => other.start));
-    const from = edge === 'start' ? Math.min(end - frame, Math.max(floor, snap(doc, at))) : region.start;
-    const to = edge === 'end' ? Math.max(region.start + frame, Math.min(ceiling, snap(doc, at))) : end;
-    const shift = region.start - from;
-    return {
-      ...region,
-      duration: to - from,
-      keyframes: region.keyframes.map((keyframe) => ({
-        ...keyframe,
-        at: keyframe.at === 0 ? 0 : keyframe.at === region.duration ? to - from : keyframe.at + shift,
-      })),
-      start: from,
-    };
-  });
+export const setRegionEdge = (
+  doc: SequenceDocument,
+  regionId: string,
+  edge: 'start' | 'end',
+  at: number
+): EditResult =>
+  // A region ending past the longest render could never be rendered.
+  edge === 'end' && snap(doc, at) > MAX_RENDER_TICKS
+    ? invalid(`${PAST_LONGEST_RENDER}: ${at}`)
+    : editRegion(doc, regionId, (region) => {
+        const frame = frameTicks(doc);
+        const end = region.start + region.duration;
+        const others = [
+          ...doc.clips
+            .filter((clip) => clip.trackId === region.trackId)
+            .map((clip) => ({ end: clipEnd(clip), start: clip.start })),
+          ...doc.regions
+            .filter((other) => other.trackId === region.trackId && other.id !== regionId)
+            .map((other) => ({ end: other.start + other.duration, start: other.start })),
+        ];
+        const floor = Math.max(0, ...others.filter((other) => other.end <= region.start).map((other) => other.end));
+        const ceiling = Math.min(Infinity, ...others.filter((other) => other.start >= end).map((other) => other.start));
+        const from = edge === 'start' ? Math.min(end - frame, Math.max(floor, snap(doc, at))) : region.start;
+        const to = edge === 'end' ? Math.max(region.start + frame, Math.min(ceiling, snap(doc, at))) : end;
+        const shift = region.start - from;
+        return {
+          ...region,
+          duration: to - from,
+          keyframes: region.keyframes.map((keyframe) => ({
+            ...keyframe,
+            at: keyframe.at === 0 ? 0 : keyframe.at === region.duration ? to - from : keyframe.at + shift,
+          })),
+          start: from,
+        };
+      });
 
 /** Shortens a region's segments to the model's longest run (see `fitRegionToModel`). */
 export const fitRegion = (doc: SequenceDocument, regionId: string, grid: ModelFrameGrid): EditResult =>
@@ -1068,9 +1096,12 @@ export const removeRegion = (doc: SequenceDocument, regionId: string): EditResul
   });
 };
 
-/** The audio clip an accepted candidate added: its take's sound, unlinked; a take's video name is its own. */
-const isAcceptedSound = (clip: Clip, videoName: string | null | undefined) =>
-  clip.source.stream === 'audio' && clip.linkId === null && clip.source.videoName === videoName;
+/**
+ * The audio clip an accepted take added: its sound, unlinked, where the take starts (region edits keep it there). A
+ * copy of that sound the user placed or moved elsewhere is theirs.
+ */
+const isTakeSound = (clip: Clip, videoName: string | null | undefined, start: number) =>
+  clip.source.stream === 'audio' && clip.linkId === null && clip.source.videoName === videoName && clip.start === start;
 
 const segmentStart = (region: Region, segmentId: string): number => {
   const index = region.segments.findIndex((segment) => segment.id === segmentId);
@@ -1102,7 +1133,7 @@ export const acceptCandidate = (
   const previous = acceptedName(segment);
   let next: SequenceDocument = {
     ...doc,
-    clips: doc.clips.filter((clip) => !isAcceptedSound(clip, previous)),
+    clips: doc.clips.filter((clip) => !isTakeSound(clip, previous, start)),
     regions: doc.regions.map((other) =>
       other.id === regionId
         ? {
@@ -1158,6 +1189,7 @@ export const discardCandidates = (
   const dropped = new Set(candidateIds);
   const unaccepts = segment.acceptedCandidateId !== null && dropped.has(segment.acceptedCandidateId);
   const previous = acceptedName(segment);
+  const start = segmentStart(region, segmentId);
   return editRegion(
     doc,
     regionId,
@@ -1173,7 +1205,7 @@ export const discardCandidates = (
           : s
       ),
     }),
-    (next) => (unaccepts ? { ...next, clips: next.clips.filter((clip) => !isAcceptedSound(clip, previous)) } : next)
+    (next) => (unaccepts ? { ...next, clips: next.clips.filter((clip) => !isTakeSound(clip, previous, start)) } : next)
   );
 };
 

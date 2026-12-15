@@ -572,14 +572,15 @@ def test_accepted_region_shorter_than_its_video_ends_the_render(sources: dict[st
     assert [clip["id"] for clip in saved["clips"]] == ["A"] and saved["regions"][0]["id"] == "R"
 
 
-def test_accepted_region_video_goes_through_the_access_check(tmp_path: Path) -> None:
+@pytest.mark.parametrize("hidden", [False, True])
+def test_accepted_region_video_goes_through_the_access_check(tmp_path: Path, hidden: bool) -> None:
     class Refusing(_Videos):
         def get_path(self, name: str) -> Path:
             if name == "theirs":
                 raise PermissionError(name)
             return super().get_path(name)
 
-    doc = {**_doc([]), "regions": [_accepted_region(0, T, "theirs")]}
+    doc = {**_doc([], v1_off=hidden), "regions": [_accepted_region(0, T, "theirs")]}
     context = _context({}, tmp_path / "out.mp4")
     context.videos = Refusing(context.videos.paths, context.videos.keep)
     with pytest.raises(PermissionError):
@@ -597,3 +598,28 @@ def test_accepted_region_on_a_hidden_track_ends_where_its_video_does(sources: di
     context = _context(sources, tmp_path / "out.mp4")
     SequenceRenderInvocation(id="r", sequence=json.dumps(doc)).invoke(context)
     assert context.videos.saved[0]["duration"] == 2.0
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("take", ["missing", "junk"])
+def test_unreadable_take_on_a_hidden_track_keeps_its_whole_segment(
+    sources: dict[str, Path], tmp_path: Path, take: str
+) -> None:
+    junk = tmp_path / "junk.mp4"
+    junk.write_bytes(b"not a video")
+    doc = {
+        **_doc([_clip("A", "v1", 0, "a", "video", 0, T)]),
+        "regions": [{**_accepted_region(0, 3 * T, take), "trackId": "v2"}],
+    }
+    doc["tracks"] = [*doc["tracks"], {"id": "v2", "kind": "video", "name": "V2", **_TRACK, "off": True}]
+    context = _context({**sources, "junk": junk}, tmp_path / "out.mp4")
+    SequenceRenderInvocation(id="r", sequence=json.dumps(doc)).invoke(context)
+    assert context.videos.saved[0]["duration"] == 3.0
+
+
+@pytest.mark.ffmpeg
+def test_metadata_records_the_range_cut_at_the_sequence_end(sources: dict[str, Path], tmp_path: Path) -> None:
+    doc = _doc([_clip("A", "v1", 0, "a", "video", 0, T)])
+    context = _context(sources, tmp_path / "out.mp4")
+    SequenceRenderInvocation(id="r", sequence=json.dumps(doc), range_start=T // 2, range_end=2 * T).invoke(context)
+    assert context.videos.saved[0]["metadata"].root["sequence_render"]["range"] == [T // 2, T]

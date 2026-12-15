@@ -2,7 +2,7 @@ import type { SequenceDocument } from '@features/sequence/core/document';
 import type { EditError, EditResult } from '@features/sequence/core/edits';
 import type { TimelineState, TimelineStore } from '@features/sequence/core/timelineStore';
 
-import { SLIDE_BACK_BLOCKED } from '@features/sequence/core/edits';
+import { PAST_LONGEST_RENDER, SLIDE_BACK_BLOCKED, TAKE_SOUND_BLOCKED } from '@features/sequence/core/edits';
 import { type EqualityFn, shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { toaster } from '@platform/ui/toaster';
 import { createContext, use, useCallback } from 'react';
@@ -54,6 +54,19 @@ export const useTimelineEdit = () => {
         const track = store.getSnapshot().document.tracks.find((candidate) => candidate.id === error.trackId);
         toaster.create({ title: t('widgets.timeline.notices.locked', { track: track?.name ?? '' }), type: 'warning' });
       } else if (error?.code === 'invalid') {
+        const takeSound = error.issues.find((issue) => issue.startsWith(TAKE_SOUND_BLOCKED));
+        const trackOf = (issue: string) =>
+          store.getSnapshot().document.tracks.find((track) => issue.endsWith(`: ${track.id}`))?.name ?? '';
+        if (takeSound || error.issues.some((issue) => issue.startsWith(PAST_LONGEST_RENDER))) {
+          toaster.create({
+            description: takeSound
+              ? t('widgets.timeline.notices.takeSoundDescription', { track: trackOf(takeSound) })
+              : t('widgets.timeline.notices.longestRenderDescription'),
+            title: t('widgets.timeline.notices.invalid'),
+            type: 'warning',
+          });
+          return error;
+        }
         const reason = error.issues.some((issue) => issue.startsWith(SLIDE_BACK_BLOCKED))
           ? 'slideBackDescription'
           : error.issues.some((issue) => issue.startsWith('transition '))

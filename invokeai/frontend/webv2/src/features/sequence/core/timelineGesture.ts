@@ -14,6 +14,10 @@ export type ClipEdge = ClipPreview['edge'];
 export const partnerOf = (clips: readonly Clip[], clip: Clip): Clip | undefined =>
   clip.linkId === null ? undefined : clips.find((other) => other.linkId === clip.linkId && other.id !== clip.id);
 
+/** Whether a linked partner follows a trim of `edge`: only where it lines up with the clip on the timeline. */
+export const trimsWith = (clip: Clip, partner: Clip | undefined, edge: 'in' | 'out'): partner is Clip =>
+  !!partner && (edge === 'in' ? partner.start === clip.start : clipEnd(partner) === clipEnd(clip));
+
 export const frameTicks = (doc: SequenceDocument): number =>
   doc.format ? (TICKS_PER_SECOND * doc.format.fps.den) / doc.format.fps.num : 1;
 
@@ -57,7 +61,7 @@ const neighbours = (doc: SequenceDocument, clip: Clip, moving: ReadonlySet<strin
 };
 
 /**
- * How far an edge of a clip and its linked partner may trim, in ticks: never before timeline 0, the start of the
+ * How far an edge of a clip and its linked partner (when it follows, see `trimsWith`) may trim, in ticks: never before timeline 0, the start of the
  * source, a neighbouring clip or (for `out`) the end of known source media, and never shorter than one frame.
  */
 export const trimRange = (
@@ -67,7 +71,7 @@ export const trimRange = (
   mediaTicks: Readonly<Record<string, number>>
 ): { min: number; max: number } => {
   const partner = partnerOf(doc.clips, clip);
-  const group = partner ? [clip, partner] : [clip];
+  const group = trimsWith(clip, partner, edge) ? [clip, partner] : [clip];
   const moving = new Set(group.map((member) => member.id));
   const frame = frameTicks(doc);
   let min = Number.NEGATIVE_INFINITY;
