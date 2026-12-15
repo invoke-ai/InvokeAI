@@ -3005,21 +3005,28 @@ export const createDurableSyncedWorkbenchPersistence = (
         const draftIds = selectAutoOpenDraftProjectIds(draftCandidates, alwaysOpenProjectIds);
         const loadRetargets = new Map<string, string>();
         const previousEditorSessionId = sessionBlob?.editorSessionId;
-        const retargetChecks = await Promise.all(
-          sessionProjectIds.map((projectId) =>
-            !previousEditorSessionId || projectId === options?.openProjectId
-              ? null
-              : store.get(projectId, sessionBlob?.draftEditorSessionIds?.[projectId] ?? previousEditorSessionId)
-          )
+        const retargetTargetIds = await mapConcurrent(
+          sessionProjectIds,
+          PROJECT_LOAD_CONCURRENCY,
+          async (projectId) => {
+            if (!previousEditorSessionId || projectId === options?.openProjectId) {
+              return null;
+            }
+            const result = await store.get(
+              projectId,
+              sessionBlob?.draftEditorSessionIds?.[projectId] ?? previousEditorSessionId
+            );
+            return result.kind === 'retargeted' ? result.projectId : null;
+          }
         );
         for (const [index, projectId] of sessionProjectIds.entries()) {
-          const result = retargetChecks[index];
-          if (result?.kind !== 'retargeted') {
+          const targetProjectId = retargetTargetIds[index];
+          if (!targetProjectId) {
             continue;
           }
-          const target = summaryById.get(result.projectId);
+          const target = summaryById.get(targetProjectId);
           if (target) {
-            loadRetargets.set(projectId, result.projectId);
+            loadRetargets.set(projectId, targetProjectId);
             retargetedProjects.set(projectId, {
               boardId: target.board_id,
               name: target.name,
