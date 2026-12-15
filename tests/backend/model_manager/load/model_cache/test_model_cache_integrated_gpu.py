@@ -42,6 +42,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast impor
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.util import devices as devices_module
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 from tests.backend.model_manager.conftest import patch_integrated_cuda
@@ -3226,16 +3227,20 @@ def test_windows_integrated_external_load_drops_cpu_weights_only_for_remaining_c
         ("private", MB, 8 * MB, False),
         ("device-short", MB, MB, False),
         ("ineffective", MB, 8 * MB, True),
+        ("late-handle", MB, 8 * MB, True),
+        ("linux", MB, 8 * MB, False),
+        ("locked", MB, 8 * MB, False),
     ],
-    ids=["mapped", "private", "device-short", "ineffective"],
+    ids=["mapped", "private", "device-short", "ineffective", "late-handle", "linux", "locked"],
 )
 def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commit(
     mock_logger: MagicMock, tmp_path, scenario: str, host_room: int, device_room: int, drop: bool
 ):
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
     _ignore_device_counters(cache)
+    handle: LoadedModelWithoutConfig | None = None
     try:
-        with _patch_integrated_cuda(platform="win32"):
+        with _patch_integrated_cuda(platform="linux" if scenario == "linux" else "win32"):
             model = torch.nn.Linear(512, 512, bias=False)
             if scenario != "private":
                 path = tmp_path / "mapped.bin"
@@ -3245,13 +3250,28 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
             entry = _entry(cache, "mapped")
             entry.awaiting_first_use = False
             assert entry.cached_model.get_cpu_state_dict() is None
+            if scenario == "locked":
+                entry.lock()
             del model, entry
 
-            if scenario == "ineffective":
+            if scenario == "late-handle":
+                cache.put("lora", ModelPatchRaw({}))
+                entry = _entry(cache, "lora")
+                entry.awaiting_first_use = False
+                handle = LoadedModelWithoutConfig(entry, cache)
+                handle._end_first_use_window()
+
+            if scenario in ("ineffective", "locked"):
                 private = torch.nn.Linear(512, 768, bias=False)
                 cache.put("private", private)
                 _entry(cache, "private").awaiting_first_use = False
                 del private
+
+            def is_mapped(_start, _nbytes):
+                nonlocal handle
+                if scenario == "late-handle":
+                    handle = None
+                return scenario != "private"
 
             def limits(*_args, **_kwargs):
                 if "mapped" not in cache._cached_models and scenario != "ineffective":
@@ -3262,17 +3282,20 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
                 patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
                 patch.object(CachedModelWithPartialLoad, "cur_vram_bytes", return_value=MB),
                 patch.object(cache.memory_manager, "_inactive_cuda_split_bytes", return_value=0),
-                patch(
-                    "invokeai.backend.util._windows_weight_transfer.is_mapped",
-                    return_value=scenario != "private",
-                ),
+                patch("invokeai.backend.util._windows_weight_transfer.is_mapped", side_effect=is_mapped),
             ):
                 available = cache.make_room_in_vram(4 * MB)
-            assert available == (8 * MB if scenario == "mapped" else min(host_room, device_room))
+            assert available == (8 * MB if scenario in ("mapped", "late-handle") else min(host_room, device_room))
 
             assert ("mapped" not in cache._cached_models) is drop
             if scenario == "ineffective":
                 assert set(cache._cached_models) == {"private"}
+            if scenario == "late-handle":
+                assert set(cache._cached_models) == {"lora"}
+                assert handle is None
+            if scenario == "locked":
+                assert set(cache._cached_models) == {"mapped", "private"}
+                cache._cached_models["mapped"].unlock()
     finally:
         cache.shutdown()
 

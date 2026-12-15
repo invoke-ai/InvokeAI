@@ -509,7 +509,8 @@ def test_quantized_device_wrapper_still_checks_its_cpu_side_payload_for_mapping(
         cache.shutdown()
 
 
-def test_int8_parameter_cpu_scb_mapping_prevents_impossible_request_refusal(monkeypatch: pytest.MonkeyPatch, tmp_path):
+@pytest.mark.parametrize("sidecar", ["CB", "SCB", "none"])
+def test_int8_cpu_sidecars_control_mapped_file_eviction(monkeypatch: pytest.MonkeyPatch, tmp_path, sidecar: str):
     pytest.importorskip("bitsandbytes")
     from invokeai.backend.quantization.bnb_llm_int8 import InvokeLinear8bitLt
 
@@ -517,14 +518,19 @@ def test_int8_parameter_cpu_scb_mapping_prevents_impossible_request_refusal(monk
     try:
         cache.memory_manager.local_ram_cache_size_bytes = 64 * GB
         layer = InvokeLinear8bitLt(8, 4, bias=False, has_fp16_weights=False)
-        scale_path = tmp_path / "scb.bin"
-        scale_path.write_bytes(b"\0" * 16)
-        layer.load_state_dict(
-            {
-                "weight": torch.ones((4, 8), dtype=torch.int8, device="meta"),
-                "SCB": torch.from_file(str(scale_path), shared=False, size=4),
-            }
-        )
+        state_dict = {"weight": torch.ones((4, 8), dtype=torch.int8, device="meta")}
+        if sidecar == "SCB":
+            sidecar_path = tmp_path / f"{sidecar.lower()}.bin"
+            sidecar_path.write_bytes(b"\0" * 16)
+            state_dict["SCB"] = torch.from_file(str(sidecar_path), shared=False, size=4)
+        layer.load_state_dict(state_dict)
+        if sidecar == "CB":
+            sidecar_path = tmp_path / "cb.bin"
+            sidecar_path.write_bytes(b"\0" * 32)
+            layer.weight.CB = torch.from_file(str(sidecar_path), shared=False, size=32, dtype=torch.int8).view(4, 8)
+        elif sidecar == "none":
+            layer.weight.CB = None
+            layer.weight.SCB = None
         module = torch.nn.Sequential(layer)
         patch_integrated_cuda(monkeypatch, cache=cache, platform="win32")
         cache.put("quantized", module, execution_device=CUDA0)
@@ -541,9 +547,9 @@ def test_int8_parameter_cpu_scb_mapping_prevents_impossible_request_refusal(monk
 
         result = cache.make_room(0, host_bytes_needed=GB)
 
-        assert result.ram_headroom_satisfied
-        assert result.models_cleared == 1
-        assert "quantized" not in cache._cached_models
+        assert result.ram_headroom_satisfied is (sidecar != "none")
+        assert result.models_cleared == (1 if sidecar != "none" else 0)
+        assert ("quantized" not in cache._cached_models) is (sidecar != "none")
     finally:
         cache.shutdown()
 

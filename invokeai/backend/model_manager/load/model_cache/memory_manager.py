@@ -1317,8 +1317,9 @@ class MemoryManager:
         failures propagate. Locked models and the record a full-residency check protects are never offloaded.
 
         `all_or_nothing`: the caller can use the room only if the whole request is met (a model that loads in full,
-        an out-of-cache load). Idle entries are then dropped only if dropping them can meet it:
-        emptying the cache for a request that is refused anyway costs every later load a read from disk.
+        an out-of-cache load). The eviction ceiling keeps idle entries when they cannot meet the request; on Windows,
+        a possible mapped view can make the host ceiling inconclusive, so placement may drop idle entries before a
+        later measured refusal.
 
         On integrated CUDA an offload can evict, because RAM and the device are one pool: an idle entry without a
         RAM copy can be dropped to return its pages. Entries with a RAM copy unload redundant device weights first.
@@ -1474,7 +1475,8 @@ class MemoryManager:
                 deferred_cpu: list[str] = []
                 remaining_pool_bytes: int | None = None
                 remaining_device_bytes = 0
-                pool_ceiling_is_sound: bool | None = None
+                pool_ceiling_is_sound = False
+                eligible_keys: set[str] | None = None
                 mapped_file_keys: set[str] | None = None
 
                 def can_offload(entry: CacheRecord) -> bool:
@@ -1552,8 +1554,8 @@ class MemoryManager:
                     all-or-nothing ceiling shows every eligible drop still cannot cover the request."""
                     nonlocal vram_bytes_freed, models_cleared, integrated_bytes_freed
                     nonlocal remaining_pool_bytes, remaining_device_bytes, pool_ceiling_is_sound
-                    nonlocal mapped_file_keys
-                    for key in stage_keys:
+                    nonlocal eligible_keys, mapped_file_keys
+                    for stage_index, key in enumerate(stage_keys):
                         cache_entry = cache._cached_models.get(key)
                         if cache_entry is None:
                             continue
@@ -1563,15 +1565,18 @@ class MemoryManager:
                             return True
                         # Detaching a live handle frees nothing and makes the next lookup rebuild a
                         # model the handle still owns. Explicit invalidation can still detach it.
-                        if not can_drop(cache_entry):
+                        if not can_drop(cache_entry) or (eligible_keys is not None and key not in eligible_keys):
                             continue
                         assert host_room is not None and device_room is not None
                         entry_pool_bytes, cache_entry_bytes_freed = self._integrated_eviction_bytes(cache_entry)
                         if all_or_nothing:
-                            if pool_ceiling_is_sound is None:
-                                eligible_keys = [
-                                    entry.key for entry in cache._cached_models.values() if can_drop(entry)
-                                ]
+                            if eligible_keys is None:
+                                eligible_keys = {
+                                    candidate_key
+                                    for candidate_key in stage_keys[stage_index:]
+                                    if candidate_key in cache._cached_models
+                                    and can_drop(cache._cached_models[candidate_key])
+                                }
                                 pool_ceiling_is_sound = all(
                                     self._has_sound_host_eviction_ceiling(cache._cached_models[eligible_key])
                                     for eligible_key in eligible_keys
@@ -1592,9 +1597,10 @@ class MemoryManager:
                                     and host_room + remaining_pool_bytes < vram_bytes_required
                                 ):
                                     mapped_file_keys = {
-                                        entry.key
-                                        for entry in cache._cached_models.values()
-                                        if can_drop(entry) and self._may_retain_file_mapping(entry)
+                                        key
+                                        for key in eligible_keys
+                                        if key in cache._cached_models
+                                        and self._may_retain_file_mapping(cache._cached_models[key])
                                     }
                                 # A mapped view defeats only the host-byte estimate; device room remains bounded.
                                 if not mapped_file_keys:
