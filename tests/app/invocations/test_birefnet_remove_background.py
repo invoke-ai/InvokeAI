@@ -41,10 +41,12 @@ class _Context:
         resolution: int = 1024,
         canceled: list[bool] | None = None,
         config: object | None = None,
+        failing_save: ImageCategory | None = None,
     ) -> None:
         self.model = _FakeBiRefNet()
         self.saved: list[tuple[Image.Image, ImageCategory]] = []
         self.working_memory = None
+        self.failing_save = failing_save
         cancels = iter(canceled or [])
         outer = self
 
@@ -53,6 +55,9 @@ class _Context:
                 return source.convert(mode) if mode else source
 
             def save(self, image: Image.Image, image_category: ImageCategory = ImageCategory.GENERAL):
+                if image_category == outer.failing_save:
+                    outer.failing_save = None  # a transient failure: the retry's save works
+                    raise OSError("disk full")
                 outer.saved.append((image, image_category))
                 return SimpleNamespace(image_name=f"saved{len(outer.saved)}", width=image.width, height=image.height)
 
@@ -96,7 +101,7 @@ def test_an_odd_sized_image_comes_back_at_exactly_its_size_with_a_soft_alpha_and
 
     output = _node().invoke(context)  # type: ignore[arg-type]
 
-    cutout, mask = context.saved[0][0], context.saved[1][0]
+    mask, cutout = context.saved[0][0], context.saved[1][0]
     assert (output.width, output.height) == (517, 333) and cutout.size == (517, 333) and mask.size == (517, 333)
     assert np.array_equal(np.asarray(cutout)[..., :3], np.asarray(source)[..., :3])
     alpha = np.asarray(cutout)[..., 3]
@@ -109,10 +114,10 @@ def test_the_mask_is_the_output_alpha_and_is_saved_as_a_mask() -> None:
 
     output = _node().invoke(context)  # type: ignore[arg-type]
 
-    (cutout, cutout_category), (mask, mask_category) = context.saved
+    (mask, mask_category), (cutout, cutout_category) = context.saved
     assert (cutout_category, mask_category) == (ImageCategory.GENERAL, ImageCategory.MASK)
     assert mask.mode == "L" and np.array_equal(np.asarray(mask), np.asarray(cutout)[..., 3])
-    assert (output.image.image_name, output.mask.image_name) == ("saved1", "saved2")
+    assert (output.image.image_name, output.mask.image_name) == ("saved2", "saved1")
 
 
 def test_a_partly_transparent_source_keeps_its_transparency_as_a_product() -> None:
@@ -120,7 +125,7 @@ def test_a_partly_transparent_source_keeps_its_transparency_as_a_product() -> No
 
     _node().invoke(context)  # type: ignore[arg-type]
 
-    alpha = np.asarray(context.saved[0][0])[..., 3]
+    alpha = np.asarray(context.saved[1][0])[..., 3]
     assert alpha.max() <= 100 and alpha[:, -1].min() >= 98
 
 
@@ -131,7 +136,8 @@ def test_every_input_mode_is_read_as_rgba(mode: str) -> None:
 
     _node().invoke(context)  # type: ignore[arg-type]
 
-    assert context.saved[0][0].mode == "RGBA" and context.saved[0][0].size == (48, 32)
+    cutout = context.saved[1][0]
+    assert cutout.mode == "RGBA" and cutout.size == (48, 32)
 
 
 def test_the_nodes_resolution_beats_the_models() -> None:
@@ -183,6 +189,19 @@ def test_a_model_that_is_not_a_birefnet_is_refused_by_name() -> None:
 
     with pytest.raises(ValueError, match="'Some VAE' is a vae model, not a BiRefNet"):
         _node().invoke(_Context(_rgba((10, 10)), config=config))  # type: ignore[arg-type]
+
+
+def test_a_failed_mask_save_leaves_no_cutout_and_the_retry_saves_exactly_one() -> None:
+    context = _Context(_rgba((32, 32)), resolution=256, failing_save=ImageCategory.MASK)
+
+    with pytest.raises(OSError):
+        _node().invoke(context)  # type: ignore[arg-type]
+    assert [category for _, category in context.saved] == []
+
+    output = _node().invoke(context)  # type: ignore[arg-type]
+
+    assert [category for _, category in context.saved].count(ImageCategory.GENERAL) == 1
+    assert output.image.image_name == "saved2" and output.mask.image_name == "saved1"
 
 
 @pytest.mark.parametrize("canceled", [[True], [False, True]], ids=["before the forward", "after the forward"])

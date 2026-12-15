@@ -86,8 +86,10 @@ class BiRefNetRemoveBackgroundInvocation(BaseInvocation, WithMetadata, WithBoard
 
         matte = matte_from_probabilities(probabilities, source.width, source.height)
         cutout, mask = apply_matte(source, matte)
-        image_dto = context.images.save(image=cutout)
+        # The mask goes first: it is not shown in the gallery's image view, so a failure saving the cutout leaves
+        # nothing a retry would duplicate there (at worst an unreferenced mask). The other order leaves a cutout.
         mask_dto = context.images.save(image=mask, image_category=ImageCategory.MASK)
+        image_dto = context.images.save(image=cutout)
         return BiRefNetOutput(
             image=ImageField(image_name=image_dto.image_name),
             width=image_dto.width,
