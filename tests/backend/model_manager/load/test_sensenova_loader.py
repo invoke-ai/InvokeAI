@@ -543,3 +543,134 @@ def test_vision_encoder_rejects_invalid_tensor(tiny_checkpoint, missing, message
 
     with pytest.raises(ValueError, match=message):
         load_sensenova_vision_encoder(directory)
+
+
+def test_language_head_loads_only_projection(tiny_checkpoint, monkeypatch):
+    from invokeai.backend.quantization import fp8_scaled
+    from invokeai.backend.sensenova.checkpoint import load_sensenova_language_head
+
+    directory, weights = tiny_checkpoint
+    key = "language_model.lm_head.weight"
+
+    original_load = fp8_scaled.load_safetensors_checkpoint
+    loaded_keys = set()
+
+    def record_load(*args, **kwargs):
+        tensors = original_load(*args, **kwargs)
+        loaded_keys.update(tensors)
+        return tensors
+
+    monkeypatch.setattr(fp8_scaled, "load_safetensors_checkpoint", record_load)
+
+    head = load_sensenova_language_head(directory)
+
+    assert isinstance(head, torch.nn.Linear)
+    assert not head.training
+    assert head.bias is None
+    assert head.weight.device.type == "cpu"
+    assert head.weight.dtype == torch.bfloat16
+    assert loaded_keys == {key}
+    assert torch.equal(head.weight, weights[key])
+    assert set(head.state_dict()) == {"weight"}
+
+    # Use float32 for portable CPU numerical validation.
+    hidden = torch.linspace(-1, 2, head.in_features).reshape(1, 1, -1)
+    expected = torch.nn.functional.linear(hidden, weights[key].float())
+
+    with torch.no_grad():
+        actual = head.float()(hidden)
+
+    torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize(
+    ("missing", "message"),
+    [(True, "language head index does not match"), (False, "has shape")],
+)
+def test_language_head_rejects_invalid_tensor(tiny_checkpoint, missing, message):
+    from invokeai.backend.sensenova.checkpoint import load_sensenova_language_head
+
+    directory, _ = tiny_checkpoint
+    key = "language_model.lm_head.weight"
+    index_path = directory / "model.safetensors.index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    shard = directory / index["weight_map"][key]
+    weights = load_file(shard)
+
+    if missing:
+        del weights[key]
+        del index["weight_map"][key]
+        index_path.write_text(json.dumps(index), encoding="utf-8")
+    else:
+        weights[key] = torch.zeros((1, 1), dtype=torch.bfloat16)
+
+    save_file(weights, shard)
+
+    with pytest.raises(ValueError, match=message):
+        load_sensenova_language_head(directory)
+
+
+def test_language_head_rejects_tied_embeddings(tiny_checkpoint):
+    from invokeai.backend.sensenova.checkpoint import load_sensenova_language_head
+
+    directory, _ = tiny_checkpoint
+    config_path = directory / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["llm_config"]["tie_word_embeddings"] = True
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="requires untied word embeddings"):
+        load_sensenova_language_head(directory)
+
+
+def test_language_head_is_cached_independently(tiny_checkpoint, tokenizer_checkpoint):
+    import logging
+
+    from invokeai.app.services.config.config_default import get_config
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+    from invokeai.backend.model_manager.load.model_loaders.sensenova import SenseNovaModelLoader
+    from invokeai.backend.model_manager.taxonomy import SubModelType
+
+    directory, weights = tiny_checkpoint
+    key = "language_model.lm_head.weight"
+    expected = weights[key]
+
+    config = ModelConfigFactory.from_model_on_disk(tokenizer_checkpoint).config
+    config = config.model_copy(update={"path": str(directory)})
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=False,
+        max_ram_cache_size_gb=1,
+        execution_device="cpu",
+        shared_cpu_weights=None,
+    )
+
+    loader = SenseNovaModelLoader(
+        app_config=get_config(),
+        logger=logging.getLogger(__name__),
+        ram_cache=cache,
+    )
+
+    assert (
+        loader.get_size_fs(config, directory, SubModelType.LanguageModelHead)
+        == expected.numel() * expected.element_size()
+    )
+
+    with loader.load_model(config).model_in_ram() as model:
+        assert model.language_model.lm_head is None
+
+        with loader.load_model(config, SubModelType.LanguageModelHead).model_in_ram() as head:
+            assert torch.equal(head.weight, expected)
+            assert model.language_model.lm_head is None
+
+            with loader.load_model(config, SubModelType.LanguageModelHead).model_in_ram() as cached_head:
+                assert cached_head is head
+
+    with loader.load_model(config).model_in_ram() as cached_model:
+        assert cached_model is model
+        assert cached_model.language_model.lm_head is None
+
+    assert cache.locks_held() == 0

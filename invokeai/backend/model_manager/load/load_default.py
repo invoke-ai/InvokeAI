@@ -66,6 +66,7 @@ _FP8_EXCLUDED_SUBMODEL_TYPES: frozenset[SubModelType] = frozenset(
         SubModelType.TextEncoder2,
         SubModelType.TextEncoder3,
         SubModelType.VisionEncoder,
+        SubModelType.LanguageModelHead,
         SubModelType.Tokenizer,
         SubModelType.Tokenizer2,
         SubModelType.Tokenizer3,

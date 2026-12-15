@@ -121531,6 +121531,7 @@
           "tokenizer_3",
           "processor",
           "vision_encoder",
+          "language_model_head",
           "pe",
           "pe_tokenizer",
           "vae",

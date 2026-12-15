@@ -12,11 +12,14 @@ from invokeai.backend.model_manager.model_on_disk import (
 )
 
 if TYPE_CHECKING:
+    from torch import nn
+
     from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
     from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
 
 
 _VISION_ENCODER_PREFIX = "vision_model."
+_LANGUAGE_HEAD_KEY = "language_model.lm_head.weight"
 
 
 def checkpoint_shards(directory: Path) -> dict[Path, set[str]]:
@@ -182,6 +185,71 @@ def load_sensenova_vision_encoder(directory: Path) -> "NEOVisionModel":
     del state_dict
     reject_incomplete_load(tower, what="SenseNova vision tower")
     return tower.eval()
+
+
+def _inspect_sensenova_language_head(directory: Path) -> tuple[Path, int, int]:
+    from invokeai.backend.sensenova._vendor.configuration_neo_chat import NEOChatConfig
+
+    declared, shards, shapes = inspect_sensenova_checkpoint(directory)
+    config = NEOChatConfig.from_dict(declared).llm_config
+
+    if config.tie_word_embeddings:
+        raise ValueError("SenseNova language head requires untied word embeddings.")
+
+    expected_shape = [config.vocab_size, config.hidden_size]
+
+    head_keys = {name for name in shapes if name.startswith("language_model.lm_head.")}
+
+    if head_keys != {_LANGUAGE_HEAD_KEY}:
+        raise ValueError("SenseNova language head index does not match the model.")
+
+    if shapes[_LANGUAGE_HEAD_KEY] != expected_shape:
+        raise ValueError(f"SenseNova language head has shape {shapes[_LANGUAGE_HEAD_KEY]}, expected {expected_shape}.")
+
+    shard = next(path for path, keys in shards.items() if _LANGUAGE_HEAD_KEY in keys)
+
+    return shard, config.hidden_size, config.vocab_size
+
+
+def get_sensenova_language_head_size(directory: Path) -> int:
+    """Size the independently cached BF16 output projection."""
+    _, hidden_size, vocab_size = _inspect_sensenova_language_head(directory)
+    return 2 * hidden_size * vocab_size
+
+
+def load_sensenova_language_head(directory: Path) -> "nn.Linear":
+    """Load the untied language output projection independently of the main model."""
+    import torch
+    from torch import nn
+
+    from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
+    from invokeai.backend.util.state_dict_loading import reject_incomplete_load
+
+    shard, hidden_size, vocab_size = _inspect_sensenova_language_head(directory)
+
+    head = nn.Linear(
+        hidden_size,
+        vocab_size,
+        bias=False,
+        device="meta",
+        dtype=torch.bfloat16,
+    )
+
+    tensors = load_safetensors_checkpoint(
+        shard,
+        select=lambda names: {key: name for key, name in names.items() if key == _LANGUAGE_HEAD_KEY},
+        owned=True,
+    )
+
+    head.load_state_dict(
+        {"weight": tensors[_LANGUAGE_HEAD_KEY]},
+        strict=True,
+        assign=True,
+    )
+
+    reject_incomplete_load(head, what="SenseNova language head")
+
+    return head.eval()
 
 
 def load_sensenova_checkpoint(directory: Path) -> "NEOChatModel":

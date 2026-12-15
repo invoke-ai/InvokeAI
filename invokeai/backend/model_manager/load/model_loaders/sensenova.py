@@ -24,7 +24,7 @@ from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, Mod
     fp8_storage=Unimplemented("SenseNova FP8 Storage has not been validated."),
 )
 class SenseNovaModelLoader(ModelLoader):
-    """Load the unified model, tokenizer and understanding vision tower."""
+    """Load the unified model, tokenizer, vision tower and language head."""
 
     _fixed_dtype = torch.bfloat16
 
@@ -44,6 +44,11 @@ class SenseNovaModelLoader(ModelLoader):
 
             return get_sensenova_vision_encoder_size(model_path)
 
+        if submodel_type is SubModelType.LanguageModelHead:
+            from invokeai.backend.sensenova.checkpoint import get_sensenova_language_head_size
+
+            return get_sensenova_language_head_size(model_path)
+
         return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
@@ -62,6 +67,11 @@ class SenseNovaModelLoader(ModelLoader):
                 from invokeai.backend.sensenova.checkpoint import load_sensenova_vision_encoder
 
                 return load_sensenova_vision_encoder(path)
+
+            case SubModelType.LanguageModelHead:
+                from invokeai.backend.sensenova.checkpoint import load_sensenova_language_head
+
+                return load_sensenova_language_head(path)
 
             case SubModelType.Tokenizer:
                 from transformers import AutoTokenizer
