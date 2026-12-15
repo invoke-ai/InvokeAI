@@ -1,6 +1,8 @@
 """The vendored BiRefNet network and the checkpoint reader that builds it."""
 
 import json
+import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,8 @@ from torchvision.ops import deform_conv2d
 from invokeai.backend.birefnet import checkpoint
 from invokeai.backend.birefnet.checkpoint import (
     BACKBONES,
+    MalformedCheckpointError,
+    UnsupportedBackboneError,
     backbone_from_state_dict,
     build_birefnet,
     normalize_keys,
@@ -56,6 +60,54 @@ def test_wrapper_prefixes_are_stripped_from_every_name() -> None:
 
     assert list(normalize_keys(wrapped)) == list(plain)
     assert backbone_from_state_dict(normalize_keys(wrapped)).name == "swin_v1_t"
+
+
+@pytest.mark.parametrize("stage", ["4", "7000000", "9" * 5000], ids=["next", "sparse", "five thousand digits"])
+def test_a_block_of_a_stage_a_swin_backbone_does_not_have_is_refused_without_work_in_proportion_to_its_id(
+    stage: str,
+) -> None:
+    state_dict = {**meta_state_dict(BACKBONES["swin_v1_t"]), f"bb.layers.{stage}.blocks.0.norm1.weight": torch.empty(1)}
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(UnsupportedBackboneError, match="stage"):
+            backbone_from_state_dict(state_dict)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    # One entry per stage up to the id would be tens of megabytes for the sparse one.
+    assert peak < 1_000_000
+
+
+def test_a_huge_block_number_counts_as_one_block_and_is_not_converted() -> None:
+    state_dict = {
+        **meta_state_dict(BACKBONES["swin_v1_t"]),
+        f"bb.layers.0.blocks.{'9' * 5000}.norm1.weight": torch.empty(1),
+    }
+
+    with pytest.raises(UnsupportedBackboneError, match="stage depths \\[3, 2, 6, 2\\]"):
+        backbone_from_state_dict(state_dict)
+
+
+@pytest.mark.parametrize("shape", [(), (96,), (96, 3, 4)], ids=["scalar", "flat", "three dimensions"])
+def test_a_patch_embedding_that_is_not_a_convolution_kernel_is_refused_by_name(shape: tuple[int, ...]) -> None:
+    state_dict = {**meta_state_dict(BACKBONES["swin_v1_t"]), "bb.patch_embed.proj.weight": torch.empty(shape)}
+
+    with pytest.raises(MalformedCheckpointError, match="patch_embed"):
+        backbone_from_state_dict(state_dict)
+
+
+def test_a_name_of_many_wrapper_prefixes_is_stripped_without_copying_it_once_per_prefix() -> None:
+    name = "module." * 150_000 + "decoder.x"
+
+    started = time.perf_counter()
+    stripped = normalize_keys({name: torch.empty(1)})
+    elapsed = time.perf_counter() - started
+
+    assert list(stripped) == ["decoder.x"]
+    # Slicing per prefix copies about 50 GB here, which takes many seconds.
+    assert elapsed < 1.0
 
 
 def test_two_names_that_become_one_are_refused() -> None:

@@ -40,11 +40,17 @@ ANCHOR_KEYS = frozenset(
 # The floating-point dtypes a checkpoint may store its weights in; the loader casts them to the compute dtype.
 STORAGE_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 
+# The ids stay strings: they come from tensor names that may be anything, and nothing here is sized by one.
 _BLOCK_KEY = re.compile(r"^bb\.layers\.(\d+)\.blocks\.(\d+)\.")
+_STAGES = ("0", "1", "2", "3")
 
 
 class UnsupportedBackboneError(ValueError):
     """A BiRefNet checkpoint whose backbone is not one of `BACKBONES`."""
+
+
+class MalformedCheckpointError(ValueError):
+    """A BiRefNet checkpoint with a tensor whose shape no BiRefNet has."""
 
 
 @dataclass(frozen=True)
@@ -89,9 +95,12 @@ def normalize_keys(state_dict: Mapping[str, T]) -> dict[str, T]:
     """
     normalized: dict[str, T] = {}
     for key, value in state_dict.items():
-        stripped = str(key)
-        while stripped.startswith(_WRAPPER_PREFIXES):
-            stripped = next(stripped[len(p) :] for p in _WRAPPER_PREFIXES if stripped.startswith(p))
+        # An offset, not repeated slicing: a name of many prefixes would copy the rest of it for each one.
+        text = str(key)
+        start = 0
+        while prefix := next((p for p in _WRAPPER_PREFIXES if text.startswith(p, start)), None):
+            start += len(prefix)
+        stripped = text[start:]
         if stripped in normalized:
             raise ValueError(f"the names '{key}' and '{stripped}' are the same tensor")
         normalized[stripped] = value
@@ -107,15 +116,26 @@ def backbone_from_state_dict(normalized: Mapping[str, torch.Tensor]) -> Backbone
     """The supported backbone a whole BiRefNet's tensors describe.
 
     Raises:
-        UnsupportedBackboneError: The width and depth of the Swin stages match none of `BACKBONES`.
+        MalformedCheckpointError: The patch embedding is not a convolution kernel.
+        UnsupportedBackboneError: The width and depth of the Swin stages match none of `BACKBONES`, or a block
+            belongs to a stage a Swin backbone does not have.
     """
     patch_embed = normalized["bb.patch_embed.proj.weight"]
+    if patch_embed.ndim != 4:
+        raise MalformedCheckpointError(
+            f"'bb.patch_embed.proj.weight' is {tuple(patch_embed.shape)}, a Swin patch embedding has four dimensions"
+        )
     embed_dim = int(patch_embed.shape[0])
-    blocks_per_layer: dict[int, set[int]] = {}
+    blocks_per_stage: dict[str, set[str]] = {stage: set() for stage in _STAGES}
     for key in normalized:
         if match := _BLOCK_KEY.match(key):
-            blocks_per_layer.setdefault(int(match.group(1)), set()).add(int(match.group(2)))
-    depths = tuple(len(blocks_per_layer.get(layer, ())) for layer in range(max(blocks_per_layer, default=-1) + 1))
+            stage, block = match.groups()
+            if stage not in blocks_per_stage:
+                raise UnsupportedBackboneError(
+                    f"its backbone has a stage '{stage[:20]}' where a Swin backbone has stages 0 to 3"
+                )
+            blocks_per_stage[stage].add(block)
+    depths = tuple(len(blocks_per_stage[stage]) for stage in _STAGES)
     for spec in BACKBONES.values():
         if spec.embed_dim == embed_dim and spec.depths == depths:
             return spec

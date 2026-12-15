@@ -20,9 +20,11 @@ from typing import Any, Literal, Self
 
 import torch
 from pydantic import BaseModel, Field
+from safetensors import SafetensorError
 
 from invokeai.backend.birefnet.checkpoint import (
     BackboneSpec,
+    MalformedCheckpointError,
     UnsupportedBackboneError,
     backbone_from_state_dict,
     has_birefnet_layout,
@@ -136,8 +138,14 @@ class BiRefNet_Checkpoint_Config(Checkpoint_Config_Base, BiRefNet_Config_Base, C
 
 def _state_dict(mod: ModelOnDisk, path: Path, *, claimed: bool) -> dict[str, torch.Tensor]:
     """The weights' tensors by name, without the prefixes of a wrapped module. Two names that become one cannot be a
-    BiRefNet: a refusal where the config has claimed the file, no match where it has not."""
-    state_dict = mod.load_state_dict(path)
+    BiRefNet: a refusal where the config has claimed the file, no match where it has not. A file that cannot be read
+    is refused where the config has claimed it; otherwise nothing says it is a BiRefNet, and the error stands."""
+    try:
+        state_dict = mod.load_state_dict(path)
+    except (SafetensorError, OSError) as e:
+        if claimed:
+            raise InvalidMatchError(f"{path.name} is damaged or incomplete and cannot be read: {e}") from None
+        raise
     try:
         return normalize_keys(state_dict)
     except ValueError as e:
@@ -152,6 +160,8 @@ def _raise_unless_loadable(path: Path, state_dict: dict[str, torch.Tensor]) -> B
         spec = backbone_from_state_dict(state_dict)
     except UnsupportedBackboneError as e:
         raise InvalidMatchError(f"{path.name} is a BiRefNet, but {e}") from None
+    except MalformedCheckpointError as e:
+        raise InvalidMatchError(f"{path.name} is not a complete BiRefNet: {e}") from None
     if problem := state_dict_problem(spec, state_dict):
         raise InvalidMatchError(f"{path.name} is not a complete {spec.name} BiRefNet: {problem}")
     return spec

@@ -67,6 +67,11 @@ def _identify(path: Path, **overrides: object):
     )
 
 
+def _identify_installing_unknown(mod: ModelOnDisk):
+    """As the installer does by default: a model nothing claims comes back as an unknown model."""
+    return ModelConfigFactory.from_model_on_disk(mod, dict(OVERRIDES), allow_unknown=True)
+
+
 @pytest.mark.parametrize(
     ("path", "expected"),
     [(path, metadata["expected_config_attrs"]) for path, metadata in _stripped_fixtures() if _is_birefnet(metadata)],
@@ -258,9 +263,24 @@ def _float_counter(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tenso
     return {**state_dict, key: torch.empty((), dtype=torch.float32, device="meta")}
 
 
+def _sparse_stage(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    return {**state_dict, "bb.layers.7000000.blocks.0.norm1.weight": torch.empty(1, device="meta")}
+
+
+def _scalar_patch_embedding(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    return {**state_dict, "bb.patch_embed.proj.weight": torch.empty((), dtype=torch.float16, device="meta")}
+
+
+def _flat_patch_embedding(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    return {**state_dict, "bb.patch_embed.proj.weight": torch.empty(96, dtype=torch.float16, device="meta")}
+
+
 @pytest.mark.parametrize(
     ("damage", "message"),
     [
+        (_sparse_stage, "stage"),
+        (_scalar_patch_embedding, "patch_embed"),
+        (_flat_patch_embedding, "patch_embed"),
         (_drop, "missing"),
         (_extra, "unexpected"),
         (_reshaped, "decoder.conv_out1.0.weight"),
@@ -268,7 +288,17 @@ def _float_counter(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tenso
         (_float8_weight, "float8"),
         (_float_counter, "num_batches_tracked"),
     ],
-    ids=["missing tensor", "extra tensor", "wrong shape", "integer weight", "float8 weight", "float counter"],
+    ids=[
+        "sparse stage",
+        "scalar patch embedding",
+        "flat patch embedding",
+        "missing tensor",
+        "extra tensor",
+        "wrong shape",
+        "integer weight",
+        "float8 weight",
+        "float counter",
+    ],
 )
 @pytest.mark.parametrize("layout", ["file", "folder"])
 def test_a_damaged_birefnet_is_refused_with_the_reason(tmp_path: Path, damage, message: str, layout: str) -> None:
@@ -281,6 +311,43 @@ def test_a_damaged_birefnet_is_refused_with_the_reason(tmp_path: Path, damage, m
     # Refused for good: nothing else registers it, not even as unknown.
     result = _identify(path)
     assert result.config is None and len(result.invalid_matches) == 1
+
+
+def test_a_folder_whose_weights_cannot_be_read_is_refused_and_not_installed_as_unknown(
+    tmp_path: Path,
+    tiny_backbone,  # noqa: F811
+) -> None:
+    folder = tmp_path / "birefnet"
+    write_folder_config(folder)
+    write_real(folder / "model.safetensors", tiny_backbone, torch.float16)
+    weights = folder / "model.safetensors"
+    weights.write_bytes(weights.read_bytes()[:100])  # cut inside the header
+
+    with pytest.raises(InvalidMatchError, match="damaged or incomplete"):
+        BiRefNet_Diffusers_Config.from_model_on_disk(ModelOnDisk(folder), dict(OVERRIDES))
+    result = _identify_installing_unknown(ModelOnDisk(folder))
+    assert result.config is None and len(result.invalid_matches) == 1
+
+
+@pytest.mark.parametrize("damage", [_scalar_patch_embedding, _flat_patch_embedding], ids=["scalar", "flat"])
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_a_birefnet_with_a_patch_embedding_of_the_wrong_rank_is_not_installed_as_unknown(
+    tmp_path: Path, damage, layout: str
+) -> None:
+    state_dict = damage(meta_state_dict(BACKBONES["swin_v1_t"]))
+    path = _single_file(tmp_path, state_dict) if layout == "file" else _folder(tmp_path, state_dict)
+
+    result = _identify_installing_unknown(StrippedModelOnDisk(path))
+
+    assert result.config is None and len(result.invalid_matches) == 1
+
+
+def test_a_file_that_is_not_a_birefnet_is_still_installed_as_unknown_whatever_its_shapes(tmp_path: Path) -> None:
+    path = _single_file(tmp_path, {"bb.patch_embed.proj.weight": torch.empty((), device="meta")})
+
+    result = _identify_installing_unknown(StrippedModelOnDisk(path))
+
+    assert result.config is not None and result.config.type == ModelType.Unknown
 
 
 @pytest.mark.parametrize("layout", ["file", "folder"])
