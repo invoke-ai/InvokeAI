@@ -1316,10 +1316,11 @@ class MemoryManager:
         entries have been attempted. Host-memory admission refusal may leave an entry resident; unexpected transfer
         failures propagate. Locked models and the record a full-residency check protects are never offloaded.
 
-        `all_or_nothing`: the caller can use the room only if the whole request is met (a model that loads in full,
-        an out-of-cache load). The eviction ceiling keeps idle entries when they cannot meet the request; on Windows,
-        a possible mapped view can make the host ceiling inconclusive, so placement may drop idle entries before a
-        later measured refusal.
+        With `all_or_nothing`, the caller needs room for a full model or an out-of-cache load. On integrated CUDA,
+        the eviction ceiling preserves idle entries when it shows the request cannot fit. An eligible entry without
+        a reliable size disables the host ceiling on any platform. On Windows a possible mapped view can also make
+        that ceiling inconclusive. The device ceiling still applies. The manager may drop idle entries and measure
+        again before the caller refuses the request.
 
         On integrated CUDA an offload can evict, because RAM and the device are one pool: an idle entry without a
         RAM copy can be dropped to return its pages. Entries with a RAM copy unload redundant device weights first.
@@ -1565,6 +1566,8 @@ class MemoryManager:
                             return True
                         # Detaching a live handle frees nothing and makes the next lookup rebuild a
                         # model the handle still owns. Explicit invalidation can still detach it.
+                        # If a handle dies after the snapshot, dropping its newly idle entry would
+                        # subtract bytes the eviction ceiling never counted.
                         if not can_drop(cache_entry) or (eligible_keys is not None and key not in eligible_keys):
                             continue
                         assert host_room is not None and device_room is not None

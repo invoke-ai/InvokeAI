@@ -3221,17 +3221,66 @@ def test_windows_integrated_external_load_drops_cpu_weights_only_for_remaining_c
 
 
 @pytest.mark.parametrize(
+    ("held", "requested", "available", "survivors"),
+    [
+        ("small", 6 * MB, 0, {"small", "middle", "large"}),
+        ("middle", 4 * MB, 4 * MB, {"middle"}),
+    ],
+    ids=["released-before-snapshot", "released-after-snapshot"],
+)
+def test_integrated_cuda_external_load_keeps_entries_outside_the_eviction_snapshot(
+    mock_logger: MagicMock, held: str, requested: int, available: int, survivors: set[str]
+):
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda():
+            for size_mib, key in enumerate(("small", "middle", "large"), start=1):
+                cache.put(key, torch.nn.Linear(512, size_mib * 512, bias=False, dtype=torch.float32))
+                _entry(cache, key).awaiting_first_use = False
+            handle: LoadedModelWithoutConfig | None = LoadedModelWithoutConfig(_entry(cache, held), cache)
+            handle._end_first_use_window()
+            samples = 0
+
+            def limits(*_args, **_kwargs):
+                nonlocal handle, samples
+                samples += 1
+                # At the second entry, the walk has either passed the held small entry or dropped
+                # it while the middle entry was held. Only the latter has taken a snapshot.
+                if samples == 2:
+                    handle = None
+                # Dropping the middle entry would release no host memory.
+                host_room = 0 if "small" in cache._cached_models else MB
+                if "large" not in cache._cached_models:
+                    host_room += 3 * MB
+                return host_room, 8 * MB
+
+            with (
+                patch.object(cache.memory_manager, "_uses_cuda_async_pool", return_value=False),
+                patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
+            ):
+                assert cache.make_room_in_vram(requested) == available
+            assert set(cache._cached_models) == survivors
+            assert not _entry(cache, held).live_handles
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize(
     ("scenario", "host_room", "device_room", "drop"),
     [
         ("mapped", MB, 8 * MB, True),
         ("private", MB, 8 * MB, False),
         ("device-short", MB, MB, False),
         ("ineffective", MB, 8 * MB, True),
+        # Both entries initially cover the shortfall. Only after the first drop fails to help
+        # does the manager need to check the remaining entry for a mapping.
+        ("late-scan", 2 * MB, 8 * MB, True),
         ("late-handle", MB, 8 * MB, True),
         ("linux", MB, 8 * MB, False),
         ("locked", MB, 8 * MB, False),
     ],
-    ids=["mapped", "private", "device-short", "ineffective", "late-handle", "linux", "locked"],
+    ids=["mapped", "private", "device-short", "ineffective", "late-scan", "late-handle", "linux", "locked"],
 )
 def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commit(
     mock_logger: MagicMock, tmp_path, scenario: str, host_room: int, device_room: int, drop: bool
@@ -3242,10 +3291,12 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
     try:
         with _patch_integrated_cuda(platform="linux" if scenario == "linux" else "win32"):
             model = torch.nn.Linear(512, 512, bias=False)
+            mapped_start = None
             if scenario != "private":
                 path = tmp_path / "mapped.bin"
                 path.write_bytes(b"\0" * (4 * MB))
                 model.weight = torch.nn.Parameter(torch.from_file(str(path), shared=False, size=512 * 512))
+                mapped_start = model.weight.untyped_storage().data_ptr()
             cache.put("mapped", model)
             entry = _entry(cache, "mapped")
             entry.awaiting_first_use = False
@@ -3261,26 +3312,28 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
                 handle = LoadedModelWithoutConfig(entry, cache)
                 handle._end_first_use_window()
 
-            if scenario in ("ineffective", "locked"):
-                private = torch.nn.Linear(512, 768, bias=False)
+            ineffective = scenario in ("ineffective", "late-scan")
+            if ineffective or scenario == "locked":
+                # Take the snapshot before reaching the locked mapping so its lock must exclude it.
+                private = torch.nn.Linear(512, 256 if scenario == "locked" else 768, bias=False)
                 cache.put("private", private)
                 _entry(cache, "private").awaiting_first_use = False
                 del private
 
-            def is_mapped(_start, _nbytes):
+            def is_mapped(start, _nbytes):
                 nonlocal handle
                 if scenario == "late-handle":
                     handle = None
-                return scenario != "private"
+                return start == mapped_start
 
             def limits(*_args, **_kwargs):
-                if "mapped" not in cache._cached_models and scenario != "ineffective":
+                if "mapped" not in cache._cached_models and not ineffective:
                     return 8 * MB, 8 * MB
                 return host_room, device_room
 
             with (
                 patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
-                patch.object(CachedModelWithPartialLoad, "cur_vram_bytes", return_value=MB),
+                patch.object(CachedModelWithPartialLoad, "cur_vram_bytes", return_value=MB // 2),
                 patch.object(cache.memory_manager, "_inactive_cuda_split_bytes", return_value=0),
                 patch("invokeai.backend.util._windows_weight_transfer.is_mapped", side_effect=is_mapped),
             ):
@@ -3288,11 +3341,12 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
             assert available == (8 * MB if scenario in ("mapped", "late-handle") else min(host_room, device_room))
 
             assert ("mapped" not in cache._cached_models) is drop
-            if scenario == "ineffective":
+            if ineffective:
                 assert set(cache._cached_models) == {"private"}
             if scenario == "late-handle":
                 assert set(cache._cached_models) == {"lora"}
                 assert handle is None
+                assert not _entry(cache, "lora").live_handles
             if scenario == "locked":
                 assert set(cache._cached_models) == {"mapped", "private"}
                 cache._cached_models["mapped"].unlock()
