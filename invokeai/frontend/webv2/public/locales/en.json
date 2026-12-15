@@ -7277,6 +7277,7 @@
       },
       "tracks": "Tracks",
       "trackMenu": "Track menu for {{name}}",
+      "trackGrip": "Track menu for {{name}}; drag to reorder",
       "moveUp": "Move up",
       "moveDown": "Move down",
       "deleteTrack": "Delete track",

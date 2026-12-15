@@ -593,6 +593,38 @@ describe('timeline', () => {
     await vi.waitFor(() => expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1']));
   });
 
+  it('deletes an empty track from the trash button on its header, and one undo brings it back', async () => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    await render();
+    const trash = () => [...host!.querySelectorAll<HTMLButtonElement>('button[aria-label="Delete track"]')];
+
+    expect(trash()[0]!.getAttribute('aria-disabled')).toBe('true');
+    await userEvent.click(trash()[2]!);
+    expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1']);
+    await run('timeline.undo');
+    expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1', 'V2']);
+  });
+
+  it('moves a track dragged by its grip as one edit, and still opens the menu on a click', async () => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    await render();
+    const past = store.getSnapshot().past.length;
+    const grip = center(button('Track menu for V2'));
+    const top = host!.querySelector('[role="listitem"]')!.getBoundingClientRect().top;
+
+    await dragBy(grip, 0, top + 4 - grip.y);
+    expect(doc().tracks.map((track) => track.name)).toEqual(['V2', 'V1', 'A1']);
+    expect(store.getSnapshot().past).toHaveLength(past + 1);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    await run('timeline.undo');
+    expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1', 'V2']);
+
+    await userEvent.click(button('Track menu for A1'));
+    await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull());
+  });
+
   it('offers no transition between clips too short for one frame of it', async () => {
     const frame = { ...FOX, audio: 'none' as const, durationSeconds: 1 / 24 };
     store.edit((document) => placeVideo(document, frame, { start: 0, trackId: document.tracks[0]!.id }));
@@ -679,12 +711,13 @@ describe('timeline', () => {
     withFox();
     store.edit((document) => addTrack(document, 'video'));
     await render();
-    const target = lane(1).getBoundingClientRect();
+    // Past the audio lane between them.
+    const target = lane(2).getBoundingClientRect();
     const from = center(videoClip());
 
     await dragBy(from, 40, target.top + target.height / 2 - from.y);
 
-    expect(clipsOf('video')[0]).toMatchObject({ start: SECOND, trackId: doc().tracks[1]!.id });
+    expect(clipsOf('video')[0]).toMatchObject({ start: SECOND, trackId: doc().tracks[2]!.id });
     expect(store.getSnapshot().preview).toBeNull();
   });
 
@@ -756,8 +789,9 @@ describe('timeline', () => {
     await userEvent.keyboard('{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}');
     expect(clipsOf('video')[0]!.source.out).toBe(4 * SECOND - frame);
 
+    // Down to the next video track, past the audio track between them.
     await userEvent.keyboard('{Alt>}{ArrowDown}{/Alt}');
-    expect(clipsOf('video')[0]!.trackId).toBe(doc().tracks[1]!.id);
+    expect(clipsOf('video')[0]!.trackId).toBe(doc().tracks[2]!.id);
     expect(document.activeElement).toBe(videoClip());
 
     host!.querySelector<HTMLElement>('[aria-label="Playhead"]')!.focus();

@@ -81,7 +81,18 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
   const sliderValue = useMemo(() => [Math.round(ppsToSlider(pps) * SLIDER_MAX)], [pps]);
   const sliderLabel = useMemo(() => [t('widgets.timeline.zoom')], [t]);
 
-  const addVideoTrack = useCallback(() => edit((doc) => addTrack(doc, 'video')), [edit]);
+  // Below the selected item's track, else at the end; a new audio track goes at the end.
+  const addVideoTrack = useCallback(
+    () =>
+      edit((doc) => {
+        const { selectedId } = store.getSnapshot();
+        const itemId = doc.transitions.find((transition) => transition.id === selectedId)?.fromClipId ?? selectedId;
+        const trackId = [...doc.clips, ...doc.regions].find((item) => item.id === itemId)?.trackId;
+        const index = doc.tracks.findIndex((track) => track.id === trackId);
+        return addTrack(doc, 'video', undefined, index < 0 ? undefined : index + 1);
+      }),
+    [edit, store]
+  );
   const addAudioTrack = useCallback(() => edit((doc) => addTrack(doc, 'audio')), [edit]);
   const selectTool = useCallback(() => store.setTool('select'), [store]);
   const splitTool = useCallback(() => store.setTool('split'), [store]);

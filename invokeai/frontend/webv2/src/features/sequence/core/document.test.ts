@@ -26,8 +26,10 @@ const valid = makeDocument({
 });
 
 describe('parseSequenceDocument', () => {
-  it('accepts a consistent document', () => {
+  it('accepts a consistent document, its video and audio tracks in any order', () => {
     expect(parseSequenceDocument(valid)).toEqual({ document: valid, ok: true });
+    const audioFirst = { ...valid, tracks: [...valid.tracks].reverse() };
+    expect(parseSequenceDocument(audioFirst)).toEqual({ document: audioFirst, ok: true });
   });
 
   it('rejects a zero-length region', () => {
@@ -66,7 +68,6 @@ describe('parseSequenceDocument', () => {
       { ...valid, clips: [...valid.clips, makeClip('x', { ...later, trackId: 'v1' }, 'audio')] },
     ],
     [/region r needs a video track/, { ...valid, regions: [{ ...region, trackId: 'a1' }] }],
-    [/video track v1 follows an audio track/, { ...valid, tracks: [...valid.tracks].reverse() }],
     [
       /clip x source in must precede out/,
       {

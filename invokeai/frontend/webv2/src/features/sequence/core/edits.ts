@@ -731,12 +731,34 @@ const nextTrackName = (doc: SequenceDocument, kind: TrackKind): string => {
   return `${prefix}${number}`;
 };
 
-/** Adds a track below the others of its kind, so video tracks stay above audio ones. */
-export const addTrack = (doc: SequenceDocument, kind: TrackKind, trackId = createItemId('track')): EditResult => {
+/** Adds a track at `at` in the track order, the end by default. */
+export const addTrack = (
+  doc: SequenceDocument,
+  kind: TrackKind,
+  trackId = createItemId('track'),
+  at = doc.tracks.length
+): EditResult => {
   const track: Track = { id: trackId, kind, locked: false, name: nextTrackName(doc, kind), off: false, solo: false };
-  const firstAudio = doc.tracks.findIndex((other) => other.kind === 'audio');
-  const at = kind === 'audio' || firstAudio < 0 ? doc.tracks.length : firstAudio;
   return commit(doc, { ...doc, tracks: [...doc.tracks.slice(0, at), track, ...doc.tracks.slice(at)] });
+};
+
+/**
+ * Where sound placed with a picture on `pictureTrackId` goes, so the pair stays together: the first audio track with
+ * room among those directly below the picture's track, or (`trackId` undefined) a new one at `at`, after them.
+ */
+const soundTrack = (
+  doc: SequenceDocument,
+  pictureTrackId: string,
+  start: number,
+  length: number
+): { at: number; trackId?: string } => {
+  let at = doc.tracks.findIndex((track) => track.id === pictureTrackId) + 1;
+  for (let track = doc.tracks[at]; track?.kind === 'audio'; track = doc.tracks[++at]) {
+    if (!track.locked && !overlapsOnTrack(doc, track.id, start, start + length, new Set())) {
+      return { at, trackId: track.id };
+    }
+  }
+  return { at };
 };
 
 /** `off` hides a video track or mutes an audio one; flags change even on a locked track. */
@@ -802,7 +824,6 @@ export const setRegionHideName = (doc: SequenceDocument, regionId: string, hideN
   return commit(doc, { ...doc, regions });
 };
 
-/** Swaps a track with its neighbour of the same kind. */
 /** Removes an empty, unlocked track; the timeline keeps at least one track of each kind for drops to land on. */
 export const removeTrack = (doc: SequenceDocument, trackId: string): EditResult => {
   const track = doc.tracks.find((candidate) => candidate.id === trackId);
@@ -833,20 +854,17 @@ export const removeTrackBlocker = (doc: SequenceDocument, track: Track): 'locked
   return doc.tracks.some((other) => other.kind === track.kind && other.id !== track.id) ? null : 'last';
 };
 
-export const moveTrack = (doc: SequenceDocument, trackId: string, direction: -1 | 1): EditResult => {
-  const index = doc.tracks.findIndex((track) => track.id === trackId);
-  if (index < 0) {
+/** Moves a track to `index` in the track order; video and audio tracks may be in any order. */
+export const moveTrack = (doc: SequenceDocument, trackId: string, index: number): EditResult => {
+  const track = doc.tracks.find((candidate) => candidate.id === trackId);
+  if (!track) {
     return notFound(trackId);
   }
-  const neighbour = doc.tracks[index + direction];
-  if (neighbour?.kind !== doc.tracks[index]!.kind) {
-    return invalid(
-      `track ${trackId} has no ${direction < 0 ? 'previous' : 'next'} ${neighbour ? 'same-kind ' : ''}track`
-    );
+  if (!Number.isInteger(index) || index < 0 || index >= doc.tracks.length) {
+    return invalid(`track index ${index} is out of range`);
   }
-  const tracks = [...doc.tracks];
-  tracks[index + direction] = tracks[index]!;
-  tracks[index] = neighbour;
+  const tracks = doc.tracks.filter((other) => other.id !== trackId);
+  tracks.splice(index, 0, track);
   return commit(doc, { ...doc, tracks });
 };
 
@@ -864,7 +882,8 @@ const STREAMS_PLACED: Record<PlacedVideo['audio'], readonly TrackKind[]> = {
 
 /**
  * Places a video at `start`: its picture on `trackId` (a new track when null or of the other kind), and its sound,
- * if it has any, linked, on the first audio track with room or a new one. One document change, so one undo step.
+ * if it has any, linked, on `trackId` when that is an audio track, else beside the picture (`soundTrack`). One document
+ * change, so one undo step.
  */
 export const placeVideo = (
   doc: SequenceDocument,
@@ -876,22 +895,26 @@ export const placeVideo = (
   const target = doc.tracks.find((track) => track.id === trackId);
   let result: EditResult = { blockedRegionIds: [], document: doc, ok: true };
   const clipIds: string[] = [];
+  const placedOn: string[] = [];
   for (const [index, stream] of streams.entries()) {
     const current: SequenceDocument = result.document;
     const free = current.tracks.find(
       (track) =>
         track.kind === stream && !track.locked && !overlapsOnTrack(current, track.id, start, start + length, new Set())
     );
-    let placeOn = target?.kind === stream ? target.id : index > 0 || target ? free?.id : undefined;
+    // A linked sound goes with its picture unless the drop chose an audio track.
+    const sound = index > 0 && target?.kind !== stream ? soundTrack(current, placedOn[0]!, start, length) : null;
+    let placeOn = sound ? sound.trackId : target?.kind === stream ? target.id : target ? free?.id : undefined;
     if (placeOn === undefined) {
       placeOn = createItemId('track');
-      result = addTrack(current, stream, placeOn);
+      result = addTrack(current, stream, placeOn, sound?.at);
       if (!result.ok) {
         return result;
       }
     }
     const clipId = createItemId('clip');
     clipIds.push(clipId);
+    placedOn.push(placeOn);
     const clip: Clip = {
       id: clipId,
       linkId: null,
@@ -1313,7 +1336,7 @@ const acceptedName = (segment: Region['segments'][number]) =>
 
 /**
  * Accepts a candidate for a segment. `soundTicks` (the video's length, when the gallery says it has sound) adds its
- * sound as an unlinked clip on the first free audio track (a new one if none), replacing the sound the segment's
+ * sound as an unlinked clip beside the region's track (`soundTrack`), replacing the sound the segment's
  * previous accept added.
  */
 export const acceptCandidate = (
@@ -1352,13 +1375,11 @@ export const acceptCandidate = (
     placed && soundTicks !== null && !region.keepsSound ? segmentPlayTicks(placed, soundTicks, frameTicks(doc)) : 0;
   if (placed && length > 0) {
     const current = next;
-    let trackId = current.tracks.find(
-      (track) =>
-        track.kind === 'audio' && !track.locked && !overlapsOnTrack(current, track.id, start, start + length, new Set())
-    )?.id;
+    const beside = soundTrack(current, region.trackId, start, length);
+    let trackId = beside.trackId;
     if (trackId === undefined) {
       trackId = createItemId('track');
-      const added = addTrack(current, 'audio', trackId);
+      const added = addTrack(current, 'audio', trackId, beside.at);
       if (!added.ok) {
         return added;
       }

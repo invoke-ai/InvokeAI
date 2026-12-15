@@ -163,12 +163,9 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     spans.set(trackId, [...(spans.get(trackId) ?? []), { end, id, start }]);
 
   claim(doc.id);
-  doc.tracks.forEach((track, index) => {
+  for (const track of doc.tracks) {
     claim(track.id);
-    if (track.kind === 'video' && doc.tracks[index - 1]?.kind === 'audio') {
-      issues.push(`video track ${track.id} follows an audio track`);
-    }
-  });
+  }
 
   const linkGroups = new Map<string, Clip[]>();
   for (const clip of doc.clips) {

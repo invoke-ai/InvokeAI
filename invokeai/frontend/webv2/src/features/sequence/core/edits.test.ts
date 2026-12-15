@@ -421,20 +421,25 @@ describe('third review', () => {
 });
 
 describe('tracks', () => {
-  it('add below their kind, keeping video above audio, and move only among their kind', () => {
-    const doc = expectDocument(addTrack(makeDocument(), 'video', 'v2'));
-    expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1']);
-    expect(expectDocument(moveTrack(doc, 'v2', -1)).tracks.map((track) => track.id)).toEqual(['v2', 'v1', 'a1']);
-    expect(moveTrack(doc, 'v2', 1)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+  it('add where asked, the end by default, and move to any place among tracks of either kind', () => {
+    const doc = expectDocument(addTrack(expectDocument(addTrack(makeDocument(), 'video', 'v2')), 'audio', 'a2', 1));
+    const ids = (result: ReturnType<typeof moveTrack>) => expectDocument(result).tracks.map((track) => track.id);
+
+    expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'A2', 'A1', 'V2']);
+    expect(ids(moveTrack(doc, 'v2', 0))).toEqual(['v2', 'v1', 'a2', 'a1']);
+    expect(ids(moveTrack(doc, 'v1', 3))).toEqual(['a2', 'a1', 'v2', 'v1']);
+    expect(ids(moveTrack(doc, 'a1', 1))).toEqual(['v1', 'a1', 'a2', 'v2']);
+    expect(moveTrack(doc, 'v2', 4)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    expect(moveTrack(doc, 'gone', 0)).toMatchObject({ error: { code: 'not-found' }, ok: false });
   });
 
   it('are removed only when empty, unlocked and not the last of their kind', () => {
     const doc = expectDocument(addTrack(expectDocument(addTrack(linkedPair, 'video', 'v2')), 'audio', 'a2'));
 
     expect(expectDocument(removeTrack(doc, 'v2')).tracks.map((track) => track.id)).toEqual(['v1', 'a1', 'a2']);
-    expect(expectDocument(removeTrack(doc, 'a2')).tracks.map((track) => track.id)).toEqual(['v1', 'v2', 'a1']);
+    expect(expectDocument(removeTrack(doc, 'a2')).tracks.map((track) => track.id)).toEqual(['v1', 'a1', 'v2']);
     expect(removeTrack(doc, 'v1')).toMatchObject({ error: { code: 'invalid' }, ok: false });
-    expect(doc.tracks.map((track) => removeTrackBlocker(doc, track))).toEqual(['notEmpty', null, 'notEmpty', null]);
+    expect(doc.tracks.map((track) => removeTrackBlocker(doc, track))).toEqual(['notEmpty', 'notEmpty', null, null]);
     expect(removeTrack(expectDocument(updateTrack(doc, 'v2', { locked: true })), 'v2')).toMatchObject({
       error: { code: 'locked', trackId: 'v2' },
       ok: false,
@@ -469,11 +474,36 @@ describe('placeVideo', () => {
     expect(audio!.linkId).toBe(video!.linkId);
   });
 
-  it('makes new tracks for a drop below the tracks and for sound with no room', () => {
+  it('makes new tracks at the end for a drop below the tracks, the sound right below the picture', () => {
     const doc = expectDocument(placeVideo(linkedPair, VIDEO, { start: 0, trackId: null }));
 
-    expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1', 'A2']);
-    expect(doc.clips.slice(2).map((clip) => clip.trackId)).toEqual([doc.tracks[1]!.id, doc.tracks[3]!.id]);
+    expect(doc.tracks.map((track) => track.name)).toEqual(['V1', 'A1', 'V2', 'A2']);
+    expect(doc.clips.slice(2).map((clip) => clip.trackId)).toEqual([doc.tracks[2]!.id, doc.tracks[3]!.id]);
+  });
+
+  it('puts the sound on the free audio track among those right below the picture, else a new one after them', () => {
+    const tracks = makeDocument().tracks;
+    const [v1, a1] = tracks;
+    const interleaved = makeDocument({
+      clips: [makeClip('busy', { start: 0, trackId: 'a2' }, 'audio')],
+      format: FORMAT_24,
+      tracks: [
+        v1!,
+        a1!,
+        { ...v1!, id: 'v2', name: 'V2' },
+        { ...a1!, id: 'a2', name: 'A2' },
+        { ...a1!, id: 'a3', name: 'A3' },
+      ],
+    });
+    const soundTrackOf = (doc: SequenceDocument) =>
+      doc.clips.find((clip) => clip.source.stream === 'audio' && clip.id !== 'busy')!.trackId;
+
+    // a2 is busy where the video lands, so the sound skips it for a3, not the free a1 above the picture.
+    expect(soundTrackOf(expectDocument(placeVideo(interleaved, VIDEO, { start: 0, trackId: 'v2' })))).toBe('a3');
+    const noAudioBelow = makeDocument({ tracks: [v1!, { ...v1!, id: 'v2', name: 'V2' }, a1!] });
+    const placed = expectDocument(placeVideo(noAudioBelow, VIDEO, { start: 0, trackId: 'v1' }));
+    expect(placed.tracks.map((track) => track.name)).toEqual(['V1', 'A2', 'V2', 'A1']);
+    expect(soundTrackOf(placed)).toBe(placed.tracks[1]!.id);
   });
 
   it('lays several videos end to end on one new track for a drop below the tracks', () => {
@@ -483,7 +513,7 @@ describe('placeVideo', () => {
     const pictures = doc.clips.filter((clip) => clip.source.stream === 'video');
 
     expect(pictures.map((clip) => clip.start)).toEqual([SECOND, 3 * SECOND, 6 * SECOND]);
-    expect(new Set(pictures.map((clip) => clip.trackId))).toEqual(new Set([doc.tracks[1]!.id]));
+    expect(new Set(pictures.map((clip) => clip.trackId))).toEqual(new Set([doc.tracks[2]!.id]));
   });
 
   it('lands a drop onto a clip right after it, on the same tracks, so the two abut', () => {
