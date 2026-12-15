@@ -1,4 +1,5 @@
 from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -11,7 +12,12 @@ from invokeai.app.services.model_records import UnknownModelException
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import CacheClearResult
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+    apply_custom_layers_to_model,
+)
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.patches.layers.lora_layer import LoRALayer
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.textual_inversion import TextualInversionModelRaw
 
 
@@ -180,6 +186,55 @@ def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finis
         assert cache.locks_held() == 0
     finally:
         cache.shutdown()
+
+
+@torch.no_grad()
+def test_sdxl_conditioning_applies_lora_and_clip_skip_then_restores_encoder():
+    tokenizer = CLIPTokenizer(
+        vocab={"<|startoftext|>": 0, "<|endoftext|>": 1, "a</w>": 2}, merges=[], model_max_length=3
+    )
+    config = CLIPTextConfig(
+        vocab_size=len(tokenizer),
+        hidden_size=8,
+        intermediate_size=16,
+        num_hidden_layers=3,
+        num_attention_heads=2,
+        bos_token_id=0,
+        eos_token_id=1,
+        pad_token_id=1,
+    )
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        encoder = CLIPTextModel(config).eval()
+    reference = deepcopy(encoder)
+    apply_custom_layers_to_model(encoder)
+    ids = tokenizer("a", return_tensors="pt").input_ids
+    original = encoder(ids).last_hidden_state
+
+    # This rank-one update changes only the first input column of the first MLP.
+    layer = LoRALayer(up=torch.ones(16, 1), mid=None, down=torch.eye(1, 8), alpha=None, bias=None)
+    patch = ModelPatchRaw({"lora_te1_text_model_encoder_layers_0_mlp_fc1": layer})
+    clip = SimpleNamespace(
+        text_encoder="encoder",
+        tokenizer="tokenizer",
+        loras=[SimpleNamespace(lora="lora", weight=0.5)],
+        skipped_layers=1,
+    )
+    context = MagicMock()
+    context.config.get.return_value.log_tokenization = False
+    context.models.load.side_effect = {
+        "encoder": FakeLoadedModel(encoder, config=SimpleNamespace(base=BaseModelType.StableDiffusionXL)),
+        "tokenizer": FakeLoadedModel(tokenizer),
+        "lora": SimpleNamespace(model=patch, model_in_ram=nullcontext),
+    }.__getitem__
+
+    cond, _ = SDXLPromptInvocationBase().run_clip_compel(context, clip, "a", False, "lora_te1_", False)
+
+    reference.encoder.layers[0].mlp.fc1.weight[:, 0] += 0.5
+    # SDXL takes the penultimate hidden state after skipping the last layer.
+    expected = reference(ids, output_hidden_states=True).hidden_states[-3]
+    torch.testing.assert_close(cond, expected)
+    torch.testing.assert_close(encoder(ids).last_hidden_state, original)
 
 
 def test_sdxl_run_clip_compel_uses_compute_device_for_partially_loaded_model(monkeypatch):

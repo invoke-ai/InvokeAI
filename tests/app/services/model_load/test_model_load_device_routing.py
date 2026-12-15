@@ -1,5 +1,6 @@
 """Tests that ModelLoadService routes to the per-device cache for the calling thread (multi-GPU)."""
 
+import logging
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -218,9 +219,8 @@ def _integrated_path_load(monkeypatch: pytest.MonkeyPatch, headroom_bytes: int):
         execution_device="cpu",
         storage_device="cpu",
         shared_cpu_weights=None,
-        logger=MagicMock(),
+        logger=logging.getLogger(__name__),
     )
-    cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
     cache.memory_manager._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
     monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
@@ -230,7 +230,7 @@ def _integrated_path_load(monkeypatch: pytest.MonkeyPatch, headroom_bytes: int):
 
 @pytest.mark.parametrize("nested", [False, True])
 def test_raw_checkpoint_charges_host_storage_once_without_requesting_device_space(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, nested: bool
 ) -> None:
     path = tmp_path / "weights.pt"
     weight = torch.ones(16, 16)
@@ -249,8 +249,9 @@ def test_raw_checkpoint_charges_host_storage_once_without_requesting_device_spac
         assert loaded.weight_bytes == (16 * 16 + 16) * 4
         assert loaded.compute_device == torch.device("cpu")
         assert loaded.prepare_full_residency(0)
-        with loaded:
+        with caplog.at_level(logging.DEBUG, logger=__name__), loaded:
             assert loaded.resident_weight_bytes == 0
+        assert "(cpu_only)" not in caplog.text
         del loaded
         assert cache.clear_unlocked().bytes_freed == (16 * 16 + 16) * 4
     finally:

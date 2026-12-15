@@ -16,6 +16,7 @@ import logging
 import os
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import accelerate
 import gguf
@@ -248,6 +249,20 @@ def test_norm_adjustment_checks_host_peak_before_first_norm(
     headroom += 1
     model = load_gemma2_model_from_gguf(Path("unused.gguf"), dtype, ram_cache=ram_cache)
     torch.testing.assert_close(model.norm.weight, tiny_gguf["output_norm.weight"].quantized_data.to(dtype) - 1.0)
+
+
+def test_norm_reservation_includes_checkpoint_and_materialized_embedding_once(
+    tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ACCELERATE_INIT_INCLUDE_BUFFERS", "0")
+    with patch.object(ram_cache, "make_room", wraps=ram_cache.make_room) as make_room:
+        model = load_gemma2_model_from_gguf(Path("unused.gguf"), torch.float32, ram_cache=ram_cache)
+
+    # Projections and original norms alias the checkpoint. Only the decoded embedding and buffers add storage.
+    source = sum(weight.quantized_data.nbytes for weight in tiny_gguf.values())
+    held = source + _VOCAB * _HIDDEN * torch.float32.itemsize + sum(buf.nbytes for buf in model.buffers())
+    peak = (4 * _LAYERS + 1) * _HIDDEN * torch.float32.itemsize
+    make_room.assert_any_call(held + peak, host_bytes_needed=peak)
 
 
 class TestNativeGgufLoad:

@@ -11,6 +11,7 @@ import torch
 
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.util.devices import EmptyCacheOutcome
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 
 MB = 2**20
 MODULE = "invokeai.backend.model_manager.load.model_cache.memory_manager"
@@ -39,6 +40,7 @@ def moved(cache: ModelCache):
     keys: list[str] = []
 
     def move(cache_entry, vram_bytes_to_free, keep_required_weights_in_vram=None):
+        assert vram_bytes_to_free is None, "explicit offloads must request the whole model"
         keys.append(cache_entry.key)
         return cache_entry.cached_model.total_bytes()
 
@@ -112,6 +114,53 @@ def test_offload_model_from_vram_still_moves_one_model_with_its_submodels(cache:
     cache.offload_model_from_vram("flux")
 
     assert sorted(keys) == ["flux", "flux:vae"]
+
+
+def test_explicit_offload_returns_foreign_only_weights_without_local_credit(
+    cache: ModelCache, monkeypatch: pytest.MonkeyPatch
+):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    patch_integrated_cuda(monkeypatch, cache=cache, host_available=8 * 1024**3)
+    monkeypatch.setattr(cache.memory_manager, "_enable_partial_loading", True)
+    model = torch.nn.Module()
+    model.register_buffer("weight", torch.ones(4))
+    cache.put("m", model)
+    with FakeTensorMode():
+        model.weight = torch.empty(4, device="cuda:1")
+
+    assert cache.offload_model_from_vram("m") == 0
+    assert model.weight.device.type == "cpu"
+
+
+def test_switch_checks_host_room_for_all_gpus_before_offloading_any_weight(
+    cache: ModelCache, monkeypatch: pytest.MonkeyPatch
+):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    available = 8 * 1024**3
+    patch_integrated_cuda(monkeypatch, cache=cache, host_available=lambda: available)
+    monkeypatch.setattr(cache.memory_manager, "_enable_partial_loading", True)
+    monkeypatch.setattr(cache.memory_manager, "_keep_ram_copy_of_weights", False)
+    model = torch.nn.Module()
+    model.register_buffer("local", torch.ones(4))
+    model.register_buffer("foreign", torch.ones(8))
+    cache.put("m", model)
+    entry = cache._cached_models["m"]
+    entry.awaiting_first_use = False
+    with FakeTensorMode():
+        model.local = torch.empty(4, device="cuda:0")
+        model.foreign = torch.empty(8, device="cuda:1")
+
+        available = 47
+        cache.release_for_switch(entry)
+        assert model.local.device == torch.device("cuda:0")
+        assert model.foreign.device == torch.device("cuda:1")
+        assert cache._cached_models["m"] is entry
+
+        available = 48
+        cache.release_for_switch(entry)
+        assert model.local.device.type == model.foreign.device.type == "cpu"
 
 
 def test_integrated_cuda_without_ram_copy_skips_single_model_offload(cache: ModelCache):
@@ -200,19 +249,9 @@ def test_a_calibration_offload_moves_every_other_unlocked_entry_out_whole(cache:
     _put(cache, "sdxl:vae", 1)
     _put(cache, "controlnet", 1)
     cache._cached_models["controlnet"].lock()
-    requested: dict[str, int] = {}
-    real_move = cache.memory_manager._move_model_to_ram
 
-    def record(cache_entry, vram_bytes_to_free, keep_required_weights_in_vram=None):
-        requested[cache_entry.key] = vram_bytes_to_free
-        return real_move(cache_entry, vram_bytes_to_free, keep_required_weights_in_vram)
-
-    with patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=record):
-        freed = cache.offload_unlocked_models_from_vram(keep_cache_keys=("sdxl:vae",))
+    freed = cache.offload_unlocked_models_from_vram(keep_cache_keys=("sdxl:vae",))
 
     assert sorted(keys) == ["sdxl:text_encoder_2", "sdxl:unet"]
-    assert requested == {
-        key: cache._cached_models[key].cached_model.total_bytes() for key in ("sdxl:unet", "sdxl:text_encoder_2")
-    }
     assert freed == 10 * MB and len(cache._cached_models) == 4
     empty_cache.assert_called_once()
