@@ -92,8 +92,9 @@ export const TimelineBody = () => {
       };
       const reportViewport = () =>
         store.setViewport(element.scrollLeft, Math.max(0, element.clientWidth - TRACK_HEADER_WIDTH));
-      // A playhead leaving the view (playback, Home, End) pages the lanes to it, as in other editors. One already out
-      // of view, because the user scrolled or panned away, is left there until it comes back into view.
+      // A playhead that jumps out of view (Home, End, Go to end) is scrolled to. One that runs out of view while
+      // playing pages the lanes along, as in other editors, unless it was already out of view because the user
+      // scrolled or panned away; it is followed again once it comes back into view.
       let playhead = store.getSnapshot().playhead;
       const followPlayhead = () => {
         const state = store.getSnapshot();
@@ -106,8 +107,9 @@ export const TimelineBody = () => {
           return x >= element.scrollLeft && x <= element.scrollLeft + width;
         };
         const wasInView = inView(playhead);
+        const jumped = Math.abs(ticksToPx(state.playhead - playhead, state.pps)) > width / 2;
         playhead = state.playhead;
-        if (width > 0 && wasInView && !inView(playhead) && !pan.current) {
+        if (width > 0 && (wasInView || jumped) && !inView(playhead) && !pan.current) {
           element.scrollLeft = Math.max(0, ticksToPx(playhead, state.pps) - PLAYHEAD_PAGE_MARGIN_PX);
         }
       };

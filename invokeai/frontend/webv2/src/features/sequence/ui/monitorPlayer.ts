@@ -29,6 +29,8 @@ export interface MonitorState {
 interface Slot {
   /** Waiting for the frame its last assignment seeks to. */
   awaiting: boolean;
+  /** The key it was last sought forward for, lagging the clock: once per key, as a seek's own delay can exceed it. */
+  corrected: string | null;
   el: HTMLMediaElement;
   /** The seek generation it failed in, null while it plays; a later user seek retries it once. */
   failedIn: number | null;
@@ -123,6 +125,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     const slot = (el: HTMLMediaElement): Slot => {
       const held: Slot = {
         awaiting: false,
+        corrected: null,
         el,
         failedIn: null,
         key: null,
@@ -175,19 +178,20 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     /** The still wanted, and the one the element holds once decoded; the old one stays up until then. */
     let imageName: string | null = null;
     let imageLoaded: string | null = null;
-    let imageFailed = false;
+    /** The seek generation the wanted still failed in; a later user seek retries it once. */
+    let imageFailedIn: number | null = null;
     const decoded = new Map<string, Promise<boolean>>();
     const decode = (name: string) => {
       if (!decoded.has(name)) {
         const loader = new Image();
         loader.src = media.imageUrl(name);
-        decoded.set(
-          name,
-          loader.decode().then(
-            () => true,
-            () => false
-          )
+        const done = loader.decode().then(
+          () => true,
+          () => false
         );
+        decoded.set(name, done);
+        // A failure is not kept: the next ask (preloading, or a seek's retry) tries again.
+        void done.then((ok) => ok || decoded.delete(name));
       }
       return decoded.get(name)!;
     };
@@ -235,6 +239,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       held.offset = source.at - t;
       held.pending = null;
       held.ready = false;
+      held.corrected = null;
       held.awaiting = true;
       seek(held, seekTo);
       return true;
@@ -252,14 +257,14 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       });
     };
     const showImage = (name: string) => {
-      if (imageName !== name) {
+      if (imageName !== name || (imageFailedIn !== null && imageFailedIn !== seekGeneration)) {
         imageName = name;
-        imageFailed = false;
+        imageFailedIn = null;
         void decode(name).then((ok) => {
           if (imageName !== name) {
             return;
           }
-          imageFailed = !ok;
+          imageFailedIn = ok ? null : seekGeneration;
           if (ok) {
             image.src = media.imageUrl(name);
             imageLoaded = name;
@@ -269,12 +274,13 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       }
       if (imageLoaded === name) {
         show('image');
-      } else if (imageFailed) {
+      } else if (imageFailedIn !== null) {
         show(null);
       }
     };
     const notify = (shown: Slot | 'image' | null, heard: Slot | null) => {
-      const picture = shown === 'image' ? (imageFailed ? imageName : null) : shown && failed(shown) ? shown.name : null;
+      const picture =
+        shown === 'image' ? (imageFailedIn !== null ? imageName : null) : shown && failed(shown) ? shown.name : null;
       ui.patchSnapshot({ notice: picture ?? (heard && failed(heard) ? heard.name : null) });
     };
 
@@ -342,7 +348,10 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       let target: Slot | null = null;
       let due: string | null = null;
       if (picture?.kind === 'video') {
-        let held = slots.find((candidate) => candidate.key === picture.key);
+        // A slot already holding the source, the decoded one first.
+        let held =
+          slots.find((candidate) => candidate.key === picture.key && candidate.ready) ??
+          slots.find((candidate) => candidate.key === picture.key);
         if (!held) {
           const idle = slots.find((candidate) => candidate !== visible)!;
           held = assign(idle, picture, t) ? idle : undefined;
@@ -372,7 +381,10 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       const coming =
         next !== null && next - t < PRELOAD_TICKS ? monitorFrame(document, next, mediaTicks).picture : null;
       let comingKey: string | null = null;
-      const idle = slots.find((candidate) => candidate !== target && candidate !== visible);
+      // The slot already loading the next source keeps it, even where a gap left nothing on show.
+      const idle =
+        slots.find((candidate) => candidate !== target && coming !== null && candidate.key === coming.key) ??
+        slots.find((candidate) => candidate !== target && candidate !== visible);
       if (coming?.kind === 'video' && next !== null && idle && target?.key !== coming.key) {
         comingKey = coming.key;
         // Read from a little before the cut, so the frame on the cut is the cut's own; never before its in-point.
@@ -423,17 +435,19 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       const frame = frameTicks(document);
       // An animation frame can be stamped before the anchor's performance.now().
       let t = anchor.t + toTicks(Math.max(0, now - anchor.now) / 1000);
-      // During a clip its element is the clock: while it plays on, and not behind the clock. In a gap, on a still, or
-      // while it stalls or lags, the frame clock is, and a lagging element is sought to it.
+      // During a clip its element is the clock while it plays on. In a gap, on a still, or while it stalls, the frame
+      // clock is; an element lagging it is sought to it once.
       const shown = visible === 'image' ? null : visible;
       if (!wait && shown?.key && !failed(shown) && !shown.el.paused && !shown.el.seeking && shown.el.readyState >= 2) {
         const fromElement = toTicks(shown.el.currentTime) - shown.offset;
         const advanced = shown.el.currentTime !== shown.lastTime;
         shown.lastTime = shown.el.currentTime;
         if (monitorFrame(document, fromElement, mediaTicks).picture?.key === shown.key) {
-          if (fromElement < t - LEAD_FRAMES * frame) {
+          if (fromElement < t - LEAD_FRAMES * frame && shown.corrected !== shown.key) {
+            shown.corrected = shown.key;
             seek(shown, t + shown.offset);
           } else if (advanced) {
+            // Still lagging after its one correction, it drives; the clock holds (never steps back) until it catches up.
             t = fromElement;
           }
         }
@@ -449,9 +463,11 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         t = Math.max(t, anchor.t);
       }
       anchor = { now, t };
-      if (t >= contentEnd(document)) {
-        drive(lastFrame(document));
-        pause();
+      const end = contentEnd(document);
+      if (t >= end) {
+        // On the last frame, or where the playhead already is within it: it never steps back.
+        drive(Math.min(Math.max(driven, lastFrame(document)), end));
+        pause(false);
         return;
       }
       drive(t);
@@ -485,17 +501,19 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       present(t);
       frameRequest = requestAnimationFrame(tick);
     };
-    const pause = () => {
+    const pause = (onGrid = true) => {
       if (!ui.getSnapshot().playing) {
         return;
       }
       cancelAnimationFrame(frameRequest);
       ui.patchSnapshot({ playing: false });
       wait = null;
-      // Stops on the frame it shows, so frame steps and edits start from the sequence's grid.
-      const { document, playhead } = store.getSnapshot();
-      const frame = frameTicks(document);
-      store.setPlayhead(Math.floor(playhead / frame) * frame);
+      if (onGrid) {
+        // Stops on the frame it shows, so frame steps and edits start from the sequence's grid.
+        const { document, playhead } = store.getSnapshot();
+        const frame = frameTicks(document);
+        store.setPlayhead(Math.floor(playhead / frame) * frame);
+      }
       still();
     };
 

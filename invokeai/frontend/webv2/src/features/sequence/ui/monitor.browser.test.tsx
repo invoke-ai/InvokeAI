@@ -151,7 +151,9 @@ describe('sequence monitor', () => {
     await act(() => store.setPlayhead(2.4 * SECOND));
     await act(() => button('Play').click());
     await vi.waitFor(() => expect(button('Play')).not.toBeNull(), { timeout: 3000 });
-    expect(playhead()).toBe(last);
+    // On the last frame: its start, or where the playhead already was within it.
+    expect(playhead()).toBeGreaterThanOrEqual(last);
+    expect(playhead()).toBeLessThan(2.5 * SECOND);
     await vi.waitFor(() => expect(shown()?.src).toMatch(/#two\.mp4$/));
 
     await act(() => button('Play').click());

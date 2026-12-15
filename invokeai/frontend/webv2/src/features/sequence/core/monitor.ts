@@ -139,9 +139,10 @@ export const nextPictureChange = (doc: SequenceDocument, t: number, media: Media
   const current = pictureKey(doc, t, media);
   for (const [index, edge] of later.entries()) {
     const key = pictureKey(doc, edge, media);
-    const after = later[index + 1];
+    // Other edges (a sound's end, another track) can fall inside such a gap too.
     const slipGap =
-      key === null && after !== undefined && after - edge < frame && pictureKey(doc, after, media) !== null;
+      key === null &&
+      later.slice(index + 1).some((after) => after - edge < frame && pictureKey(doc, after, media) !== null);
     if (key !== current && !slipGap) {
       return edge;
     }

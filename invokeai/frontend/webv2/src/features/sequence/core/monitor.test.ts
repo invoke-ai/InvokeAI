@@ -120,6 +120,15 @@ describe('monitorFrame', () => {
       tracks: TRACKS,
     });
     expect(nextPictureChange(doc, 0)).toBe(2 * SECOND + 48);
+    // A sound ending inside that gap is one more edge there, not a reason to stop in it.
+    const soundInGap = {
+      ...doc,
+      clips: [
+        ...doc.clips.slice(0, 2),
+        makeClip('s', { source: { in: 0, out: 2 * SECOND + 20, stream: 'audio', videoName: 's.mp4' } }, 'audio'),
+      ],
+    };
+    expect(nextPictureChange(soundInGap, 0)).toBe(2 * SECOND + 48);
   });
 
   it('stops on the start of the last frame, also when the content ends off the frame grid', () => {
