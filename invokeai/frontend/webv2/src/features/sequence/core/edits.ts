@@ -16,7 +16,7 @@ import { clipEnd, isBlending, parseSequenceDocument, segmentCount } from './docu
 import { acceptedSegments, fitRegionToModel, type ModelFrameGrid, segmentBounds, segmentPlayTicks } from './regions';
 import { MAX_RENDER_TICKS } from './render';
 import { nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
-import { frameTicks, trimsWith } from './timelineGesture';
+import { frameTicks, insidePartner, trimsWith } from './timelineGesture';
 
 export type EditError =
   | { code: 'not-found'; id: string }
@@ -329,18 +329,17 @@ export const trimClip = (doc: SequenceDocument, clipId: string, edge: 'in' | 'ou
   // A partner whose edge sits elsewhere (an L-cut's sound, a cut piece's whole sound) keeps it.
   const partner = partnerOf(doc, clip);
   const partnerId = trimsWith(clip, partner, edge) ? partner.id : undefined;
-  // A partner inside the clip's span (a take's sound, cut to its model's frames) is cut where the clip's edge passes
-  // its own; one reaching past the clip (an L-cut's sound) keeps its edge.
+  // A picture's sound inside it (a take's, cut to its model's frames) is cut where the picture's edge passes its own;
+  // one reaching past the picture (an L-cut's sound) keeps its edge, and trimming a sound never cuts its picture.
   const start = edge === 'in' ? clip.start + delta : clip.start;
   const end = edge === 'out' ? clipEnd(clip) + delta : clipEnd(clip);
-  const cutsPartner =
-    partner &&
-    partnerId === undefined &&
-    partner.start < end &&
-    clipEnd(partner) > start &&
-    (edge === 'in'
-      ? partner.start >= clip.start && partner.start < start
-      : clipEnd(partner) <= clipEnd(clip) && clipEnd(partner) > end);
+  const inside = insidePartner(clip, partner, edge);
+  const frame = frameTicks(doc);
+  // As the drag stops (`trimRange`): the sound keeps a frame, whatever the size of the trim.
+  if (inside && (edge === 'in' ? start > clipEnd(inside) - frame : end < inside.start + frame)) {
+    return invalid(`trimming ${clipId} would leave its sound ${inside.id} under a frame`);
+  }
+  const cutsPartner = inside !== undefined && (edge === 'in' ? inside.start < start : clipEnd(inside) > end);
   const clips = doc.clips.map((other) => {
     if (other.id === clipId || other.id === partnerId) {
       return {
@@ -349,7 +348,7 @@ export const trimClip = (doc: SequenceDocument, clipId: string, edge: 'in' | 'ou
         start: edge === 'in' ? other.start + delta : other.start,
       };
     }
-    if (cutsPartner && other.id === partner.id) {
+    if (cutsPartner && other.id === inside.id) {
       return edge === 'in'
         ? { ...other, source: { ...other.source, in: other.source.in + start - other.start }, start }
         : { ...other, source: { ...other.source, out: other.source.out - (clipEnd(other) - end) } };
@@ -1511,12 +1510,24 @@ export const addSoundtrack = (doc: SequenceDocument, clipId: string): EditResult
 const soundtrackSound = (doc: SequenceDocument, clip: Clip & { soundtrack: Region['segments'][number] }) => {
   const taken = acceptedName(clip.soundtrack);
   const partner = partnerOf(doc, clip);
+  const sourceIn = clip.soundtrack.candidates.find(
+    (candidate) => candidate.id === clip.soundtrack.acceptedCandidateId
+  )?.sourceIn;
+  // The timeline time of the take's first frame: the clip's time for the source time the run began at.
+  const anchor = clip.start - clip.source.in + (sourceIn ?? clip.source.in);
   return taken === undefined
     ? undefined
     : partner?.source.videoName === taken
       ? partner
       : doc.clips.find(
-          (other) => other.source.stream === 'audio' && other.linkId === null && other.source.videoName === taken
+          (other) =>
+            other.source.stream === 'audio' &&
+            other.linkId === null &&
+            other.source.videoName === taken &&
+            // Where the take put it, as trims keep it: its start in the take lines up with the run's in point.
+            other.start - other.source.in === anchor &&
+            other.start < clipEnd(clip) &&
+            clipEnd(other) > clip.start
         );
 };
 

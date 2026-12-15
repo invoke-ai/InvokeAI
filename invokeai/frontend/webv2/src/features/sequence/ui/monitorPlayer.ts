@@ -181,7 +181,12 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     /** The seek generation the wanted still failed in; a later user seek retries it once. */
     let imageFailedIn: number | null = null;
     const decoded = new Map<string, Promise<boolean>>();
+    /** Stills whose decode failed, by seek generation: asked again (preloading each frame) only after a user seek. */
+    const undecodable = new Map<string, number>();
     const decode = (name: string) => {
+      if (undecodable.get(name) === seekGeneration) {
+        return Promise.resolve(false);
+      }
       if (!decoded.has(name)) {
         const loader = new Image();
         loader.src = media.imageUrl(name);
@@ -190,8 +195,12 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
           () => false
         );
         decoded.set(name, done);
-        // A failure is not kept: the next ask (preloading, or a seek's retry) tries again.
-        void done.then((ok) => ok || decoded.delete(name));
+        void done.then((ok) => {
+          if (!ok) {
+            decoded.delete(name);
+            undecodable.set(name, seekGeneration);
+          }
+        });
       }
       return decoded.get(name)!;
     };
@@ -485,6 +494,8 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       }
     };
 
+    /** A seek or a new play may leave a slot lagging again, with the same key: it gets its one correction again. */
+    const rearmCorrection = () => slots.forEach((held) => (held.corrected = null));
     const play = () => {
       const { document, playhead } = store.getSnapshot();
       const stop = lastFrame(document);
@@ -494,6 +505,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       const t = playhead >= stop ? 0 : playhead;
       // This click lets sound start, so a refused sound element is asked again.
       ui.patchSnapshot({ playing: true, soundBlocked: false });
+      rearmCorrection();
       wait = null;
       gaveUp = null;
       drive(t);
@@ -527,6 +539,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       const userSeek = moved && (!playing || state.playhead !== driven);
       if (userSeek) {
         seekGeneration += 1;
+        rearmCorrection();
       }
       if (!playing) {
         if (changed) {

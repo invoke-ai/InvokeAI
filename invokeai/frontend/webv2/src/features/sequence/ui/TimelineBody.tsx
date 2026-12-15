@@ -36,6 +36,8 @@ const TAIL_TICKS = 30 * TICKS_PER_SECOND;
 /** Zoom factor per wheel pixel: one 100 px notch scales by about 1.2. */
 const ZOOM_PER_WHEEL_PX = 0.002;
 const WHEEL_LINE_PX = 16;
+/** A playhead move longer than this is a seek (Home, End), not playback; scrolled to even from out of view. */
+const JUMP_TICKS = TICKS_PER_SECOND;
 /** Room left of the playhead when the lanes page to it. */
 const PLAYHEAD_PAGE_MARGIN_PX = 24;
 
@@ -92,7 +94,7 @@ export const TimelineBody = () => {
       };
       const reportViewport = () =>
         store.setViewport(element.scrollLeft, Math.max(0, element.clientWidth - TRACK_HEADER_WIDTH));
-      // A playhead that jumps out of view (Home, End, Go to end) is scrolled to. One that runs out of view while
+      // A playhead that jumps out of view (Home, End, Go to end) is scrolled to, whatever the zoom. One that runs out of view while
       // playing pages the lanes along, as in other editors, unless it was already out of view because the user
       // scrolled or panned away; it is followed again once it comes back into view.
       let playhead = store.getSnapshot().playhead;
@@ -107,7 +109,8 @@ export const TimelineBody = () => {
           return x >= element.scrollLeft && x <= element.scrollLeft + width;
         };
         const wasInView = inView(playhead);
-        const jumped = Math.abs(ticksToPx(state.playhead - playhead, state.pps)) > width / 2;
+        // Playback moves far less than this per frame (and a pause snaps back under a frame): a longer move is a seek.
+        const jumped = Math.abs(state.playhead - playhead) > JUMP_TICKS;
         playhead = state.playhead;
         if (width > 0 && (wasInView || jumped) && !inView(playhead) && !pan.current) {
           element.scrollLeft = Math.max(0, ticksToPx(playhead, state.pps) - PLAYHEAD_PAGE_MARGIN_PX);

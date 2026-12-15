@@ -96,6 +96,16 @@ describe('linked clips', () => {
     expect(clipById(out, 'a')).toMatchObject({ source: { in: 0, out: 0.75 * SECOND }, start: SECOND / 4 });
     expect(clipById(into, 'a')).toMatchObject({ source: { in: SECOND / 4, out: 1.5 * SECOND }, start: SECOND / 2 });
     expect(clipById(short, 'a')).toEqual(clipById(inside, 'a'));
+    // Past the sound's far edge the trim is refused, as the drag stops a frame short, not the sound left whole.
+    expect(trimClip(inside, 'v', 'out', SECOND / 8)).toMatchObject({ ok: false });
+    expect(trimClip(inside, 'v', 'in', 1.9 * SECOND)).toMatchObject({ ok: false });
+    // Trimming the sound never cuts its picture.
+    expect(clipById(expectDocument(trimClip(inside, 'a', 'in', SECOND)), 'v')).toEqual(clipById(inside, 'v'));
+    // On a locked track the cut sound refuses the trim, as an aligned partner there does.
+    const lockedSound = expectDocument(updateTrack(inside, 'a1', { locked: true }));
+    expect(trimClip(lockedSound, 'v', 'out', SECOND)).toMatchObject({ error: { code: 'locked', trackId: 'a1' } });
+    const lockedAligned = expectDocument(updateTrack(linkedPair, 'a1', { locked: true }));
+    expect(trimClip(lockedAligned, 'v', 'out', SECOND)).toMatchObject({ error: { code: 'locked', trackId: 'a1' } });
     // An L-cut: the sound runs on 1 s past the picture, and keeps doing so.
     const lCut = makeDocument({
       clips: [
@@ -558,6 +568,36 @@ describe('soundtracks', () => {
 
     expect(sounds(expectDocument(acceptCandidate(unlinked, 'v', segmentId, 't2', 2 * SECOND)))).toEqual(['t2.mp4']);
     expect(sounds(expectDocument(discardCandidates(unlinked, 'v', segmentId, ['t'])))).toEqual([]);
+  });
+
+  it('after Unlink, leaves alone a copy of the take placed elsewhere and the piece of its sound split off', () => {
+    const { doc, segmentId } = offered();
+    const accepted = expectDocument(acceptCandidate(doc, 'v', segmentId, 't', 2 * SECOND));
+    // The same take placed again at 3 s on its own track.
+    const copy = makeClip(
+      'copy',
+      { source: { in: 0, out: 2 * SECOND, stream: 'audio', videoName: 't.mp4' }, start: 3 * SECOND, trackId: 'a1' },
+      'audio'
+    );
+    // First in the document, so a match by name alone would take it.
+    const withCopy = { ...accepted, clips: [copy, ...accepted.clips] };
+    const unlinked = expectDocument(unlinkClip(withCopy, 'v'));
+    expect(expectDocument(discardCandidates(unlinked, 'v', segmentId, ['t'])).clips.map((clip) => clip.id)).toContain(
+      'copy'
+    );
+
+    // Split at 1 s, then the right sound unlinked from the right picture: discarding the left's take spares it.
+    const split = expectDocument(splitClip(accepted, 'v', SECOND));
+    const rightSound = split.clips.find((clip) => clip.source.stream === 'audio' && clip.start === SECOND)!;
+    const rightUnlinked = expectDocument(unlinkClip(expectDocument(unlinkClip(split, 'v')), rightSound.id));
+    // The right piece first, so a match by name alone would take it.
+    const ordered = {
+      ...rightUnlinked,
+      clips: [...rightUnlinked.clips].sort((a, b) => Number(b.id === rightSound.id) - Number(a.id === rightSound.id)),
+    };
+    const discarded = expectDocument(discardCandidates(ordered, 'v', segmentId, ['t']));
+    expect(discarded.clips.map((clip) => clip.id)).toContain(rightSound.id);
+    expect(discarded.clips.filter((clip) => clip.source.videoName === 't.mp4')).toHaveLength(1);
   });
 
   it('goes out of date when the clip shows more than the take was made for, not less', () => {
