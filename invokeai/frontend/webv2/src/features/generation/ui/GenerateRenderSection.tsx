@@ -636,8 +636,6 @@ export const GenerateRenderSection = ({
   const uiPolicy = getGenerationUiPolicy(selectedModel);
   const familyBase = selectedModel && selectedModel.type !== 'external_image_generator' ? selectedModel.base : null;
   const isIdeogram4 = familyBase === 'ideogram-4';
-  // MiniMax-H3-Image runs a fixed six-step schedule with guidance distilled in, so it has no steps or guidance to set.
-  const hasFixedSampling = familyBase === 'minimax-h3-image';
   const sampling = isIdeogram4
     ? getEffectiveIdeogram4Sampling(settings)
     : { guidanceScale: settings.cfgScale, steps: settings.steps };
@@ -669,14 +667,15 @@ export const GenerateRenderSection = ({
           })
     : null;
 
-  // The model-governed values this section shows, as the header's reset-all restores them.
-  const modelDefaultsPatch: Partial<GenerateSettings> | null = modelDefaults
-    ? {
-        cfgScale: modelDefaults.cfgScale,
-        steps: modelDefaults.steps,
-        ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
-      }
-    : null;
+  // The model-governed values this section shows, as the header's reset-all restores them; null when it shows none.
+  const modelDefaultsPatch: Partial<GenerateSettings> | null =
+    modelDefaults && !uiPolicy.samplingFixed
+      ? {
+          cfgScale: modelDefaults.cfgScale,
+          steps: modelDefaults.steps,
+          ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
+        }
+      : null;
   const isAtModelDefaults =
     modelDefaultsPatch !== null &&
     Object.entries(modelDefaultsPatch).every(([key, value]) => settings[key as keyof typeof settings] === value);
@@ -699,7 +698,7 @@ export const GenerateRenderSection = ({
 
   const renderFields = (strengthField: ReactNode) => (
     <>
-      {!isIdeogram4 && !hasFixedSampling ? (
+      {!isIdeogram4 && !uiPolicy.samplingFixed ? (
         <>
           <GenerateFieldContextMenu
             fieldLabel={t('widgets.generate.steps')}
@@ -807,7 +806,7 @@ export const GenerateRenderSection = ({
       sectionId="render"
       status={seedStatus}
       summary={
-        hasFixedSampling
+        uiPolicy.samplingFixed
           ? [canvas?.summary, seedSummary]
           : [sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]
       }

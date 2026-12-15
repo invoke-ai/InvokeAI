@@ -419,8 +419,8 @@ const isPolicyPinned = (model: GenerateModelConfig, setting: Setting): boolean =
   (setting === 'cfgScale' && model.base === 'flux3' && model.variant === 'flux3_klein') ||
   // A family without a scheduler choice records its fixed one.
   (setting === 'scheduler' && !getGenerationUiPolicy(model).schedulerVisible) ||
-  // MiniMax-H3-Image's schedule is six steps, so its record always carries the default.
-  (setting === 'steps' && model.base === 'minimax-h3-image');
+  // MiniMax-H3-Image's schedule is six steps and takes no CFG: its record carries the default steps and no CFG.
+  ((setting === 'steps' || setting === 'cfgScale') && getGenerationUiPolicy(model).samplingFixed);
 
 const BASELINE_MODEL: MainModelConfig = { base: 'sdxl', key: 'baseline-sdxl', name: 'Baseline SDXL', type: 'main' };
 const SD1_BASELINE_MODEL: MainModelConfig = {

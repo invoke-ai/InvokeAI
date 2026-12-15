@@ -36540,8 +36540,10 @@ export type components = {
          *     ``modular_model_index.json`` names the components, and the diffusers-format ones live in ``transformer_diffusers/``
          *     and ``vae_diffusers/`` (the repo's own ``transformer/`` and ``vae/`` are legacy copies and are never used).
          *
-         *     Once the modular index names this pipeline the folder is this model: a partial download (no transformer or VAE
-         *     config in those subfolders) is refused with `InvalidMatchError` instead of registering as an unknown model.
+         *     Once the modular index names this pipeline the folder is this model: a partial download (a missing transformer or
+         *     VAE config, VAE weights, tokenizer or processor, or some of a component's shards) is refused with
+         *     `InvalidMatchError` instead of registering as an unknown model. No transformer or text encoder weights at all is a
+         *     slim install, not a partial one.
          */
         Main_Diffusers_MiniMaxH3Image_Config: {
             /**

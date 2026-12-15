@@ -1328,11 +1328,15 @@ describe('MiniMax-H3-Image graphs', () => {
     expect(graph.nodes.negative_prompt && getEdge(graph, 'negative_prompt', 'value')).toBeFalsy();
   });
 
-  it('records six steps, the mode and no scheduler', () => {
-    const metadata = getNodeByType(compile(diffusers, { scheduler: 'dpmpp_2m', steps: 40 }), 'core_metadata');
+  it('records six steps and the mode, and no scheduler or CFG left over from another model', () => {
+    const metadata = getNodeByType(
+      compile(diffusers, { cfgScale: 7, scheduler: 'dpmpp_2m', steps: 40 }),
+      'core_metadata'
+    );
 
     expect(metadata).toMatchObject({ generation_mode: 'minimax_h3_image_txt2img', steps: 6 });
     expect(metadata?.scheduler).toBeUndefined();
+    expect(metadata?.cfg_scale).toBeUndefined();
   });
 
   it('denoises a request below the minimum area on a larger canvas and resizes it back', () => {

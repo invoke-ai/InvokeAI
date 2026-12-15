@@ -52,6 +52,19 @@ describe('reconcileCanvasDims (pure)', () => {
     });
   });
 
+  it('keeps the frame’s shape when a model switch brings a finer grid and a smaller maximum', () => {
+    expect(
+      reconcileCanvasDims({
+        aspect: { aspectRatioId: 'Free', aspectRatioIsLocked: true, aspectRatioValue: 2 },
+        bbox: bbox(6272, 3136),
+        dims: { height: 2048, width: 4096 },
+        grid: 8,
+        max: 4096,
+        prev: snapshot(6272, 3136, 6272, 3136, 32),
+      })
+    ).toEqual({ height: 2048, kind: 'patch-dims', width: 4096 });
+  });
+
   it('keeps the person’s lock as it is for a frame of its ratio, and carries it to a frame of another', () => {
     const locked = { aspectRatioId: '4:3', aspectRatioIsLocked: true, aspectRatioValue: 4 / 3 } as const;
     expect(
@@ -121,7 +134,7 @@ describe('reconcileCanvasDims (pure)', () => {
     expect(reconcileCanvasDims(input)).toEqual({ bbox: expected, kind: 'set-bbox' });
   });
 
-  it('clamps an oversized bbox to the shared processing maximum without changing its footprint', () => {
+  it('fits the shape of an oversized bbox into the processing maximum without changing its footprint', () => {
     const result = reconcileCanvasDims({
       bbox: bbox(5000, 6000),
       dims: { height: 512, width: 512 },
@@ -136,7 +149,7 @@ describe('reconcileCanvasDims (pure)', () => {
       aspectRatioValue: 5 / 6,
       height: 4096,
       kind: 'patch-dims',
-      width: 4096,
+      width: 3408,
     });
   });
 

@@ -217,6 +217,7 @@ const menuItem = (label: string) =>
     item.textContent?.startsWith(label)
   ) ?? null;
 // Summary separators are CSS-drawn, so join the items as the section's copy action does.
+const changedDot = () => host?.querySelector('[data-section-changed]') ?? null;
 const summaryText = () =>
   [...(host?.querySelectorAll('[data-section-summary] > *') ?? [])].map((item) => item.textContent?.trim()).join(' · ');
 
@@ -331,6 +332,14 @@ describe('GenerateRenderSection guidance field', () => {
     expect(slidersNamed('Steps')).toEqual([]);
     expect(slidersNamed('CFG')).toEqual([]);
     expect(summaryText()).not.toContain('CFG');
+  });
+
+  it('does not mark MiniMax-H3-Image as changed for hidden steps and CFG left over from another model', async () => {
+    await render(sd1Model, { cfgScale: 99, steps: 99 });
+    expect(changedDot()).not.toBeNull();
+
+    await render(miniMaxH3ImageModel, { cfgScale: 7, steps: 30 });
+    expect(changedDot()).toBeNull();
   });
 
   it('summarizes Ideogram 4 sampling and offers only the preset overrides', async () => {

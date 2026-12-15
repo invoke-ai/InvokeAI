@@ -1802,6 +1802,18 @@ describe('the architecture maximum dimension', () => {
     expect(sizeReasons(model, 6304, 3072)).toEqual(['Width must be between 64 and 6272.']);
   });
 
+  it.each([
+    { from: { height: 3136, width: 6272 }, to: { height: 2048, width: 4096 } },
+    { from: { height: 6272, width: 4192 }, to: { height: 4096, width: 2736 } },
+    // Within the new maximum, each side only snaps to the grid.
+    { from: { height: 3136, width: 4096 }, to: { height: 3136, width: 4096 } },
+  ])('scales $from.width x $from.height down as a whole for a model with a smaller maximum', ({ from, to }) => {
+    const model = createModel('sdxl');
+    const current = createSettings(createModel('minimax-h3-image'), from);
+
+    expect(getGenerateModelSelectionResult({ currentValues: current, model, models: [] }).settings).toMatchObject(to);
+  });
+
   it('caps external providers at the default', () => {
     expect(getGenerationDimensions(externalModel).max).toBe(4096);
   });

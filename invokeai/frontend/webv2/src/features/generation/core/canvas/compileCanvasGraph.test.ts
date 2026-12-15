@@ -338,6 +338,14 @@ describe('compileCanvasGraph', () => {
       expect(encodeVaeSource).toBe('model_loader');
     });
 
+    it.each([0.01, 0.08, 0.1])('leaves MiniMax-H3-Image its last step at strength %s', (strength) => {
+      const { backendGraph } = compile(miniMaxH3ImageModel, 'img2img', { strength });
+      const start = Number(getNodeByType(backendGraph, 'minimax_h3_image_denoise')?.denoising_start);
+
+      // The node runs the steps from round(start * 6) up to 6 and refuses an empty range.
+      expect(Math.round(start * 6)).toBe(5);
+    });
+
     it('reflects strength in denoising_start', () => {
       const { backendGraph } = compile(sd1Model, 'img2img', { strength: 0.25 });
 

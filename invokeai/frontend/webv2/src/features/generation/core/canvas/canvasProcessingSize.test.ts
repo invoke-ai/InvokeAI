@@ -127,6 +127,15 @@ describe('resolveCanvasProcessingSize', () => {
     expect(size.height).not.toBe(720);
   });
 
+  it('processes a frame past the maximum at its own shape', () => {
+    const sdxl = { base: 'sdxl', type: 'main' } as GenerateModelConfig;
+    const bbox = { height: 3136, width: 6272 };
+
+    for (const scaling of [undefined, { height: null, method: 'auto' as const, width: null }]) {
+      expect(resolveCanvasProcessingSize(sdxl, 'off', bbox, scaling)).toEqual({ height: 2048, width: 4096 });
+    }
+  });
+
   it('grows a MiniMax-H3-Image frame below its minimum area, whatever the scaling method', () => {
     const h3Image = { base: 'minimax-h3-image', type: 'main' } as GenerateModelConfig;
     const bbox = { height: 1024, width: 768 };

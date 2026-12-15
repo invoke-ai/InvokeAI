@@ -4,6 +4,7 @@ export {
   calculateNewSize,
   clampAnimaInpaintAdapterWeight,
   clampDimension,
+  fitDimensions,
   cloneGenerateWidgetValues,
   DEFAULT_LORA_WEIGHT_CONFIG,
   DEFAULT_NEGATIVE_PROMPT_HEIGHT_PX,

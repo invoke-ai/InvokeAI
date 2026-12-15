@@ -63,8 +63,11 @@ const canvasDenoisingStart = (model: GenerateModelConfig, strength: number): num
   if (isFluxFillModel(model)) {
     return 0;
   }
-  const usesOptimizedCurve = getDenoisingStartClipping(model)?.kind === 'sigma';
-  return 1 - strength ** (usesOptimizedCurve ? 0.2 : 1);
+  const clipping = getDenoisingStartClipping(model);
+  if (clipping?.kind === 'sigma') {
+    return 1 - strength ** 0.2;
+  }
+  return Math.min(1 - strength, clipping?.maxStart ?? 1);
 };
 
 /** Re-derives the base denoise range from the strength; the refiner hand-over rule stays with its owner. */

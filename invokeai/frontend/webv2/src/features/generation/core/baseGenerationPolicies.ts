@@ -112,6 +112,7 @@ import {
 } from './sdxlRefiner';
 import {
   clampDimension,
+  fitDimensions,
   DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT,
   DEFAULT_HIDIFFUSION_T1_RATIO,
   DEFAULT_HIDIFFUSION_T2_RATIO,
@@ -499,6 +500,8 @@ export const getGenerationUiPolicy = (model: GenerateModelConfig | undefined) =>
     guidanceMin: config.guidance.min,
     guidanceMax: config.guidance.max,
     schedulerVisible: config.schedulerAppliesToGraph,
+    // MiniMax-H3-Image runs a fixed six-step schedule with guidance distilled in: no steps or guidance to set.
+    samplingFixed: model?.type === 'main' && model.base === 'minimax-h3-image',
     clipSkipMax: config.ui.clipSkipMax ?? null,
     cfgRescaleVisible: config.ui.cfgRescale,
     colorCompensationVisible: config.ui.colorCompensation,
@@ -2747,8 +2750,7 @@ const getSettingsWithCompatibleModelSelections = (
   const change = (subject: GenerateModelSwitchSubject, kind: GenerateModelSwitchChangeKind, count?: number) =>
     changes.push(count === undefined ? { kind, subject } : { count, kind, subject });
   const dimensions = getGenerationDimensions(model);
-  const width = clampDimension(nextSettings.width, dimensions.grid, dimensions.max);
-  const height = clampDimension(nextSettings.height, dimensions.grid, dimensions.max);
+  const { height, width } = fitDimensions(nextSettings, dimensions.grid, dimensions.max);
 
   if (width !== nextSettings.width || height !== nextSettings.height) {
     nextSettings.width = width;
@@ -3830,6 +3832,8 @@ export interface StepClipping {
   sigmas: (model: Pick<MainModelConfig, 'variant'>, size: { width: number; height: number }, steps: number) => number[];
   /** `int(start * steps)`, or Python's half-to-even `int(round(start * steps))`. */
   rounding: 'floor' | 'round';
+  /** The latest start that still leaves a step to run, where the node refuses an empty range. */
+  maxStart?: number;
 }
 
 export type DenoisingStartClipping = SigmaClipping | StepClipping;
@@ -3906,6 +3910,8 @@ const DENOISING_START_CLIPPING: Partial<Record<string, DenoisingStartClipping>> 
     rounding: 'round',
     // The node's fixed six-step schedule (`minimax_h3_image/constants.py`), whatever the size or step count.
     sigmas: () => MINIMAX_H3_IMAGE_SIGMAS,
+    // A later start rounds to the end of the schedule, where the node has no step to run and refuses.
+    maxStart: 1 - 1 / MINIMAX_H3_IMAGE_SIGMAS.length,
   },
   'moss-image': SIGMA_CLIPPING,
   'qwen-image': { kind: 'step', rounding: 'round', sigmas: (_model, size, steps) => qwenImageSigmas(size, steps) },

@@ -594,6 +594,44 @@ def _built_cases() -> list[Case]:
             {"ss_base_model_version": "minimax_h3"},
             file_name="h3_image_lora.safetensors",
         ),
+        # "Image to video" is a mode of the video model.
+        *(
+            Case(f"h3-image-to-video-name={name}", _h3_turbo(), h3, file_name=f"{name}.safetensors")
+            for name in (
+                "minimax_h3_image_to_video_lora",
+                "MiniMax-H3-Image-to-Video-Turbo",
+                "h3 image 2 video",
+                "minimax_h3_image2video",
+                "h3_image_to_vid",
+                "h3_image_to_videos_v2",
+                "h3_image_to_video2",
+                "h3_image_and_text_to_video",
+            )
+        ),
+        Case("h3-image-to-video-header", _h3_turbo(), h3, {"ss_base_model_version": "minimax_h3_image_to_video"}),
+        # A header naming the video model in this way also beats a file name that says image.
+        Case(
+            "h3-image-to-video-header-beats-the-name",
+            _h3_turbo(),
+            h3,
+            {"ss_base_model_version": "minimax_h3_image_to_video"},
+            file_name="h3_image_lora.safetensors",
+        ),
+        Case("h3-image-to-image-name", _h3_turbo(), h3_image, file_name="h3_image_to_image.safetensors"),
+        Case("h3-image-name-joined", _h3_turbo(), h3_image, file_name="MiniMaxH3Image_style.safetensors"),
+        # The modules the file holds beat what its header says.
+        Case(
+            "h3-image-heads-beat-a-video-header",
+            _h3_turbo() | _pair("final_layer.video_out", 6 * 96, 5376, rank=16),
+            h3_image,
+            {"ss_base_model_version": "minimax_h3"},
+        ),
+        Case(
+            "h3-audio-keys-beat-an-image-header",
+            _h3_turbo() | _pair("audio_patch_proj", 5376, 64, rank=16),
+            h3,
+            {"ss_base_model_version": "minimax_h3_image"},
+        ),
         Case("h3-image-name-with-separator-variants", _h3_turbo(), h3_image, file_name="h3.image.v2.safetensors"),
         Case("h3-name-inside-a-longer-word", _h3_turbo(), h3, file_name="h3imagery.safetensors"),
         Case("h3-name-without-image", _h3_turbo(), h3, file_name="minimax_h3_turbo.safetensors"),

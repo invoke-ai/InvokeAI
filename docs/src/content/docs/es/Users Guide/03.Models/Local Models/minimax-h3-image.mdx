@@ -67,7 +67,7 @@ Añade hasta 16 imágenes de referencia en la pestaña Generar para editar o com
 ## Canvas
 
 Imagen a imagen, inpainting y outpainting funcionan. Los 6 pasos son fijos, así que la **Fuerza** del Lienzo se asigna a
-ellos: el desruido empieza en el paso `round((1 − fuerza) × 6)`, así que se ejecutan los últimos `round(fuerza × 6)` pasos y la fuerza cambia el resultado en escalones gruesos. Todos los
+ellos: el desruido empieza en el paso `round((1 − fuerza) × 6)`, así que se ejecutan los últimos `round(fuerza × 6)` pasos (siempre al menos uno) y la fuerza cambia el resultado en escalones gruesos. Todos los
 puntos de entrada produjeron imágenes limpias en las pruebas. Las fuerzas bajas son retoques ligeros.
 
 ## LoRAs
@@ -75,8 +75,8 @@ puntos de entrada produjeron imágenes limpias en las pruebas. Las fuerzas bajas
 Las LoRAs de MiniMax-H3-Image usan el diseño H3 nativo (ComfyUI). Las LoRAs de H3-Image y las de video de H3 comparten diseño, así que InvokeAI las
 distingue:
 
-1. por los metadatos del archivo (`ss_base_model_version` o la forma de la capa de salida), o
-2. por el nombre del archivo o de la carpeta, si contiene "h3 image", "h3-image" o "h3_image".
+1. por el propio archivo: primero sus capas (la forma de la capa de salida, capas de audio) y después sus metadatos (`ss_base_model_version`), o
+2. por el nombre del archivo o de la carpeta, si contiene "h3 image", "h3-image" o "h3_image". "H3 image to video" indica el modelo de video.
 
 Una LoRA que no dice nada se asume para el video de MiniMax H3. Si InvokeAI eligió la base equivocada, cámbiala en el Gestor de modelos.
 

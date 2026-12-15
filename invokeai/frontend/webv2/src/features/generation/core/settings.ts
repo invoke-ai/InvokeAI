@@ -181,6 +181,20 @@ export const DEFAULT_LORA_WEIGHT_CONFIG = {
 export const clampDimension = (value: number, grid: number, max: number): number =>
   Math.min(max, Math.max(MIN_DIMENSION, Math.round(value / grid) * grid));
 
+/** A size on the grid; one past the maximum is scaled down as a whole, so it keeps its shape. */
+export const fitDimensions = (
+  size: { width: number; height: number },
+  grid: number,
+  max: number
+): { width: number; height: number } => {
+  const scale = Math.min(1, max / Math.max(size.width, size.height));
+
+  return {
+    height: clampDimension(size.height * scale, grid, max),
+    width: clampDimension(size.width * scale, grid, max),
+  };
+};
+
 /** Fits the ratio into about this area on the grid; past 64:1 the long side caps and the short side holds. */
 export const calculateNewSize = (
   ratio: number,

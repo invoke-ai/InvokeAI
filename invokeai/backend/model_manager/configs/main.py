@@ -2133,6 +2133,25 @@ def _folder_has_weight_files(folder: Path) -> bool:
     return any(any(folder.glob(pattern)) for pattern in _WEIGHT_FILE_PATTERNS)
 
 
+def _missing_weight_shards(folder: Path) -> list[str]:
+    """The shards a component's folder lacks, by its ``*.safetensors.index.json`` and by the ``-00001-of-00012`` in the
+    names of the shards it has. An unreadable index raises `InvalidMatchError`."""
+    missing: set[str] = set()
+    for shard in folder.glob("*.safetensors"):
+        if match := re.fullmatch(r"(.+)-\d{5}-of-(\d{5})\.safetensors", shard.name):
+            stem, count = match.groups()
+            names = (f"{stem}-{i:05d}-of-{count}.safetensors" for i in range(1, int(count) + 1))
+            missing.update(name for name in names if not (folder / name).is_file())
+    for index_path in folder.glob("*.safetensors.index.json"):
+        try:
+            weight_map = get_config_dict_or_raise(index_path).get("weight_map")
+        except NotAMatchError as e:
+            raise InvalidMatchError(f"the shard index '{folder.name}/{index_path.name}' cannot be read ({e}).") from e
+        if isinstance(weight_map, dict):
+            missing.update(str(shard) for shard in weight_map.values() if not (folder / str(shard)).is_file())
+    return sorted(missing)
+
+
 class Main_Diffusers_MiniMaxH3Image_Config(Diffusers_Config_Base, Main_Config_Base, Config_Base):
     """Model config for the MiniMax-H3-Image repo (``MiniMaxAI/MiniMax-H3-Image``) in its Modular Diffusers layout.
 
@@ -2140,8 +2159,10 @@ class Main_Diffusers_MiniMaxH3Image_Config(Diffusers_Config_Base, Main_Config_Ba
     ``modular_model_index.json`` names the components, and the diffusers-format ones live in ``transformer_diffusers/``
     and ``vae_diffusers/`` (the repo's own ``transformer/`` and ``vae/`` are legacy copies and are never used).
 
-    Once the modular index names this pipeline the folder is this model: a partial download (no transformer or VAE
-    config in those subfolders) is refused with `InvalidMatchError` instead of registering as an unknown model.
+    Once the modular index names this pipeline the folder is this model: a partial download (a missing transformer or
+    VAE config, VAE weights, tokenizer or processor, or some of a component's shards) is refused with
+    `InvalidMatchError` instead of registering as an unknown model. No transformer or text encoder weights at all is a
+    slim install, not a partial one.
     """
 
     base: Literal[BaseModelType.MiniMaxH3Image] = Field(BaseModelType.MiniMaxH3Image)
@@ -2182,6 +2203,7 @@ class Main_Diffusers_MiniMaxH3Image_Config(Diffusers_Config_Base, Main_Config_Ba
                     f"'{folder.relative_to(mod.path).as_posix()}/config.json' ({e}). The repo's "
                     "'transformer_diffusers' and 'vae_diffusers' folders are needed; download them and try again."
                 ) from e
+        cls._raise_for_missing_files(mod, submodels)
 
         repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant_or_raise(mod)
 
@@ -2191,6 +2213,29 @@ class Main_Diffusers_MiniMaxH3Image_Config(Diffusers_Config_Base, Main_Config_Ba
             components_only = not _folder_has_weight_files(transformer_folder)
 
         return cls(**override_fields, submodels=submodels, repo_variant=repo_variant, components_only=components_only)
+
+    @classmethod
+    def _raise_for_missing_files(cls, mod: ModelOnDisk, submodels: dict[SubModelType, SubmodelDefinition]) -> None:
+        """Refuse a folder that would identify and then fail at load for want of files."""
+        vae_folder = submodels[SubModelType.VAE].path_or_prefix
+        if not _folder_has_weight_files(mod.path / vae_folder):
+            raise InvalidMatchError(f"this MiniMax-H3-Image folder has no VAE weights in '{vae_folder}'.")
+        for submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            definition = submodels.get(submodel_type)
+            folder = mod.path / definition.path_or_prefix if definition is not None else None
+            if folder is None or not folder.is_dir() or not any(folder.iterdir()):
+                raise InvalidMatchError(
+                    f"this MiniMax-H3-Image folder has no '{submodel_type.value}' files; download that subfolder and "
+                    "try again."
+                )
+        for definition in submodels.values():
+            folder = mod.path / definition.path_or_prefix
+            # An index without any weights is a slim install's leftover.
+            if _folder_has_weight_files(folder) and (missing := _missing_weight_shards(folder)):
+                raise InvalidMatchError(
+                    f"this MiniMax-H3-Image folder is missing {len(missing)} weight file(s) in "
+                    f"'{definition.path_or_prefix}' (e.g. {missing[0]}); the download is incomplete."
+                )
 
     @classmethod
     def _get_submodels_or_raise(cls, mod: ModelOnDisk) -> dict[SubModelType, SubmodelDefinition]:

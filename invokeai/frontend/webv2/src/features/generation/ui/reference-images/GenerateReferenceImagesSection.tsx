@@ -29,7 +29,7 @@ import {
   getReferenceImagePromptTags,
 } from '@features/generation/core/referenceImage';
 import {
-  clampDimension,
+  fitDimensions,
   deriveAspectRatioId,
   moveReferenceImage,
   normalizeGenerateWidgetValues,
@@ -293,8 +293,7 @@ export const GenerateReferenceImagesContent = ({
 
       const { grid, max } = getGenerationDimensions(selectedModel);
       const effectiveImage = getEffectiveReferenceImage(image);
-      const width = clampDimension(effectiveImage.width, grid, max);
-      const height = clampDimension(effectiveImage.height, grid, max);
+      const { height, width } = fitDimensions(effectiveImage, grid, max);
 
       onCommitImmediate({
         aspectRatioId: deriveAspectRatioId(width, height),

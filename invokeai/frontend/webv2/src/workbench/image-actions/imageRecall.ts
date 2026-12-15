@@ -13,6 +13,7 @@ import type { TFunction } from 'i18next';
 import {
   clampAnimaInpaintAdapterWeight,
   clampDimension,
+  fitDimensions,
   clampPidSteps,
   DEFAULT_COMPONENT_SLOTS,
   type DefaultComponentSlot,
@@ -253,16 +254,10 @@ export const getSeed = (metadata: unknown): number | null => {
   return seed !== null && seed >= 0 && seed <= SEED_MAX ? seed : null;
 };
 
-const getDimension = (metadata: unknown, key: 'height' | 'width', grid: number, max: number): number | null => {
+const getDimension = (metadata: unknown, key: 'height' | 'width'): number | null => {
   const dimension = getNumber(metadata, key);
 
-  return dimension !== null && dimension >= 64 ? clampDimension(dimension, grid, max) : null;
-};
-
-const getImageDimension = (image: GalleryImage, key: 'height' | 'width', grid: number, max: number): number | null => {
-  const dimension = image[key];
-
-  return Number.isFinite(dimension) && dimension >= 64 ? clampDimension(dimension, grid, max) : null;
+  return dimension !== null && dimension >= 64 ? dimension : null;
 };
 
 export const getSteps = (metadata: unknown): number | null => {
@@ -380,10 +375,9 @@ const getImageSize = (
   }
 
   const max = getDimensionMax(model.base, model.variant);
-  const width = getImageDimension(image, 'width', grid, max);
-  const height = getImageDimension(image, 'height', grid, max);
+  const isUsable = [image.width, image.height].every((side) => Number.isFinite(side) && side >= 64);
 
-  return width !== null && height !== null ? { height, width } : null;
+  return isUsable ? fitDimensions(image, grid, max) : null;
 };
 
 export const getMetadataSize = (
@@ -397,12 +391,16 @@ export const getMetadataSize = (
   }
 
   const max = getDimensionMax(model.base, model.variant);
-  const width = getDimension(metadata, 'width', grid, max);
-  const height = getDimension(metadata, 'height', grid, max);
+  const width = getDimension(metadata, 'width');
+  const height = getDimension(metadata, 'height');
+
+  if (width !== null && height !== null) {
+    return fitDimensions({ height, width }, grid, max);
+  }
 
   return {
-    ...(width !== null ? { width } : {}),
-    ...(height !== null ? { height } : {}),
+    ...(width !== null ? { width: clampDimension(width, grid, max) } : {}),
+    ...(height !== null ? { height: clampDimension(height, grid, max) } : {}),
   };
 };
 

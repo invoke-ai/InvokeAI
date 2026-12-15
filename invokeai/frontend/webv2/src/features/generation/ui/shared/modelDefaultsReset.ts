@@ -68,6 +68,9 @@ const isShown = (setting: DescribedSetting, model: GenerateModelConfig): boolean
   const policy = getGenerationUiPolicy(model);
 
   switch (setting) {
+    case 'steps':
+    case 'cfgScale':
+      return !policy.samplingFixed;
     case 'scheduler':
       return policy.schedulerVisible;
     case 'cfgRescaleMultiplier':

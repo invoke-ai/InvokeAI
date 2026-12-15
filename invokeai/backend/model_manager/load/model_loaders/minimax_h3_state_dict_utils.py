@@ -210,24 +210,34 @@ def decode_pdd_head_bank(
     return out
 
 
-def _dequantized_head_bank(state_dict: Mapping[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
-    """The head bank's weight and bias; an int8 weight is decoded with its scale (and un-rotated) first."""
-    weight = state_dict[_IMAGE_HEAD_BANK + "weight"]
-    if weight.dtype == torch.int8:
-        scale = state_dict.get(_IMAGE_HEAD_BANK + "weight_scale")
-        marker_blob = state_dict.get(_IMAGE_HEAD_BANK + "comfy_quant")
-        if scale is None or marker_blob is None:
-            raise ValueError("The int8 PDD head bank has no weight_scale / comfy_quant marker beside it.")
-        marker = parse_comfy_quant_marker(marker_blob)
-        layout = marker_layout(marker)
-        weight = dequantize_convrot_weight(
-            weight, scale, layout.convrot, torch.float32, layout.group_size, packed_int4=layout.packed_int4
-        )
-    return weight, state_dict[_IMAGE_HEAD_BANK + "bias"]
+def _pop_dense_weight(state_dict: dict[str, torch.Tensor], layer: str) -> torch.Tensor:
+    """Take ``layer``'s weight and its quantization side channels out of ``state_dict``, an int8 weight decoded to
+    float32."""
+    weight = state_dict.pop(f"{layer}.weight")
+    scale = state_dict.pop(f"{layer}.weight_scale", None)
+    marker_blob = state_dict.pop(f"{layer}{_COMFY_QUANT_SUFFIX}", None)
+    if weight.dtype != torch.int8:
+        if scale is not None:
+            raise ValueError(f"'{layer}' has a weight_scale, but its weight is {weight.dtype}, not int8.")
+        return weight
+    if scale is None or marker_blob is None:
+        raise ValueError(f"The int8 layer '{layer}' has no weight_scale / comfy_quant marker beside it.")
+    layout = marker_layout(parse_comfy_quant_marker(marker_blob))
+    return dequantize_convrot_weight(
+        weight, scale, layout.convrot, torch.float32, layout.group_size, packed_int4=layout.packed_int4
+    )
+
+
+def _is_image_fp32_layer(layer: str) -> bool:
+    """Whether a file's layer is one the pruned transformer runs float32 (``_keep_in_fp32_modules``): the patch
+    projection and every AdaLN projection. Their forwards cast the input to the weight's dtype, which would truncate
+    it to int8 for a layer kept packed."""
+    return layer == "video_patch_proj" or layer.endswith("adaln_proj.linear")
 
 
 def _convert_image_layout(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-    """The shared layout pass for an image checkpoint, with the head bank decoded; markers stay as blobs."""
+    """The shared layout pass for an image checkpoint, with the head bank and the int8 float32 islands decoded; the
+    other layers' markers stay as blobs."""
     audio = [key for key in state_dict if "audio" in key]
     if audio:
         raise ValueError(
@@ -237,9 +247,14 @@ def _convert_image_layout(state_dict: Mapping[str, torch.Tensor]) -> dict[str, t
     if _IMAGE_HEAD_BANK + "weight" not in state_dict or "video_patch_proj.weight" not in state_dict:
         raise ValueError("Not a MiniMax-H3-Image checkpoint: no final_layer.video_out head bank or video_patch_proj.")
     patch_dim = state_dict["video_patch_proj.weight"].shape[1]
-    weight, bias = _dequantized_head_bank(state_dict)
-    layout = _convert_layout({k: v for k, v in state_dict.items() if not k.startswith(_IMAGE_HEAD_BANK)})
-    layout.update(decode_pdd_head_bank(weight, bias, patch_dim=patch_dim))
+    state_dict = dict(state_dict)
+    weight = _pop_dense_weight(state_dict, _IMAGE_HEAD_BANK[:-1])
+    heads = decode_pdd_head_bank(weight, state_dict.pop(_IMAGE_HEAD_BANK + "bias"), patch_dim=patch_dim)
+    for layer in [key[: -len(".weight")] for key in state_dict if key.endswith(".weight")]:
+        if _is_image_fp32_layer(layer):
+            state_dict[f"{layer}.weight"] = _pop_dense_weight(state_dict, layer)
+    layout = _convert_layout(state_dict)
+    layout.update(heads)
     return layout
 
 
@@ -270,9 +285,9 @@ def _image_layer_targets(path: str) -> list[str]:
 def minimax_h3_image_key_conversion() -> KeyConversion:
     """The image checkpoint's conversion for ``SingleFileCheckpoint.recover(..., convert=...)``.
 
-    ``state_dict`` is the layout pass with the head bank decoded and every ``comfy_quant`` / ``weight_scale`` left
-    beside its (split) weight, so ``recover`` reads the int8 markers from the converted dict. ``layers`` re-keys
-    header entries the same way. The family does not decode nvfp4, so ``payloads`` is None.
+    ``state_dict`` is the layout pass with the head bank and the int8 float32 islands decoded and every other
+    ``comfy_quant`` / ``weight_scale`` left beside its (split) weight, so ``recover`` reads the int8 markers from the
+    converted dict. ``layers`` re-keys header entries the same way. The family does not decode nvfp4, so ``payloads`` is None.
     """
     return KeyConversion(
         state_dict=_convert_image_layout,

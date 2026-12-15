@@ -2063,6 +2063,7 @@ const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
   }
   // The denoise records its own mode, steps and LoRAs on top of this record, so the metadata passes through it.
   addMetadata(graph, denoise, settings, model, 'minimax_h3_image_txt2img', projectSettings, {
+    cfg_scale: undefined,
     scheduler: undefined,
     steps: MINIMAX_H3_IMAGE_STEPS,
   });

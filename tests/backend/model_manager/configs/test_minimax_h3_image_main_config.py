@@ -5,6 +5,7 @@ registering an unknown model (or one that installs, pulls in its dependencies an
 """
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -204,7 +205,12 @@ def _component(subfolder: str, class_name: str) -> list[Any]:
 
 
 def _folder(
-    tmp_path: Path, *, text_encoder_weights: bool = True, transformer_weights: bool = True, vae_config: bool = True
+    tmp_path: Path,
+    *,
+    text_encoder_weights: bool = True,
+    transformer_weights: bool = True,
+    vae_config: bool = True,
+    vae_weights: bool = True,
 ) -> Path:
     root = tmp_path / "MiniMax-H3-Image"
     _write_json(
@@ -227,6 +233,9 @@ def _folder(
     _write_json(root / "text_encoder" / "config.json", {"model_type": "qwen3_vl"})
     for subfolder in ("tokenizer", "processor", "scheduler"):
         _write_json(root / subfolder / "config.json", {})
+    if vae_weights:
+        (root / "vae_diffusers").mkdir(exist_ok=True)
+        save_file({"w": torch.zeros(1)}, str(root / "vae_diffusers" / "diffusion_pytorch_model.safetensors"))
     if transformer_weights:
         save_file({"w": torch.zeros(1)}, str(root / "transformer_diffusers" / "diffusion_pytorch_model.safetensors"))
     if text_encoder_weights:
@@ -264,6 +273,52 @@ def test_a_folder_without_transformer_weights_is_components_only(tmp_path: Path)
 def test_a_partial_folder_is_refused_naming_the_missing_subfolder(tmp_path: Path) -> None:
     with pytest.raises(InvalidMatchError, match=r"vae_diffusers/config\.json.*are needed"):
         _probe_folder(_folder(tmp_path, vae_config=False))
+
+
+def test_a_folder_without_vae_weights_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(InvalidMatchError, match="no VAE weights in 'vae_diffusers'"):
+        _probe_folder(_folder(tmp_path, vae_weights=False))
+
+
+@pytest.mark.parametrize("subfolder", ["tokenizer", "processor"])
+def test_a_folder_without_tokenizer_or_processor_is_refused(tmp_path: Path, subfolder: str) -> None:
+    root = _folder(tmp_path)
+    shutil.rmtree(root / subfolder)
+    with pytest.raises(InvalidMatchError, match=f"no '{subfolder}' files"):
+        _probe_folder(root)
+
+
+@pytest.mark.parametrize("subfolder", ["transformer_diffusers", "text_encoder"])
+def test_a_folder_with_only_some_shards_is_refused(tmp_path: Path, subfolder: str) -> None:
+    root = _folder(tmp_path)
+    present = next((root / subfolder).glob("*.safetensors")).name
+    _write_json(
+        root / subfolder / "weights.safetensors.index.json",
+        {"weight_map": {"a": present, "b": "model-00002-of-00002.safetensors"}},
+    )
+    with pytest.raises(InvalidMatchError, match=rf"missing 1 weight file\(s\) in '{subfolder}'.*00002-of-00002"):
+        _probe_folder(root)
+
+
+def test_shards_without_their_index_are_refused_when_some_are_missing(tmp_path: Path) -> None:
+    root = _folder(tmp_path, transformer_weights=False)
+    save_file({"w": torch.zeros(1)}, str(root / "transformer_diffusers" / "model-00001-of-00003.safetensors"))
+    with pytest.raises(InvalidMatchError, match="missing 2 weight file"):
+        _probe_folder(root)
+
+
+def test_a_truncated_shard_index_is_refused(tmp_path: Path) -> None:
+    root = _folder(tmp_path)
+    (root / "transformer_diffusers" / "weights.safetensors.index.json").write_text('{"weight_map": {')
+    with pytest.raises(InvalidMatchError, match="cannot be read"):
+        _probe_folder(root)
+
+
+def test_a_shard_index_without_any_shards_is_a_slim_install(tmp_path: Path) -> None:
+    root = _folder(tmp_path, transformer_weights=False, text_encoder_weights=False)
+    for subfolder in ("transformer_diffusers", "text_encoder"):
+        _write_json(root / subfolder / "weights.safetensors.index.json", {"weight_map": {"a": "a.safetensors"}})
+    assert _probe_folder(root).components_only is True
 
 
 def test_the_video_and_image_folders_exclude_each_other(tmp_path: Path) -> None:

@@ -102,7 +102,7 @@ def _remote_layout(model: MiniMaxH3ImagePrunedTransformer2DModel) -> dict[str, t
 
 def _loader() -> MiniMaxH3ImageCheckpointModel:
     loader = object.__new__(MiniMaxH3ImageCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = SimpleNamespace(memory_manager=SimpleNamespace(admit_construction=MagicMock()))
     loader._logger = MagicMock()
     return loader
 
@@ -163,6 +163,50 @@ def test_an_int8_layer_stays_int8_resident(tmp_path: Path) -> None:
     assert loaded.transformer_blocks[0].norm1.weight.dtype != torch.int8
 
 
+@pytest.mark.parametrize(
+    "layer",
+    ["blocks.0.adaln_proj.linear", "final_layer.adaln_proj.linear", "video_patch_proj", "final_layer.video_out"],
+)
+def test_an_int8_float32_island_is_decoded(tmp_path: Path, layer: str) -> None:
+    """These layers' forwards cast their input to the weight's dtype, so one kept packed would run in int8. The same
+    file with that layer stored dense, at the values its codes stand for, must give the same output on every step."""
+    layout = {key: tensor.contiguous() for key, tensor in _remote_layout(_tiny_model()).items()}
+    weight = layout[f"{layer}.weight"].float()
+    scale = weight.abs().amax(dim=1, keepdim=True) / 127
+    codes = (weight / scale).round().to(torch.int8)
+    packed = layout | {
+        f"{layer}.weight": codes,
+        f"{layer}.weight_scale": scale,
+        f"{layer}.comfy_quant": comfy_quant_marker({"format": "int8_tensorwise"}),
+    }
+    dense = layout | {f"{layer}.weight": codes.float() * scale}
+
+    def load(name: str, tensors: dict[str, torch.Tensor]) -> MiniMaxH3ImagePrunedTransformer2DModel:
+        path = tmp_path / f"{name}.safetensors"
+        save_file(tensors, str(path))
+        return _loader()._load_transformer_from_singlefile(
+            Main_Checkpoint_MiniMaxH3Image_Config.model_construct(path=str(path))
+        )
+
+    loaded, reference = load("packed", packed), load("dense", dense)
+    assert not any(isinstance(module, Int8ConvrotLinear) for module in loaded.modules())
+    inputs = {
+        "hidden_states": torch.randn(1, 4, PATCH_DIM, generator=torch.Generator().manual_seed(1)),
+        "encoder_hidden_states": torch.randn(1, 2, TINY["text_dim"], generator=torch.Generator().manual_seed(2)),
+        "timestep": torch.tensor([0.3]),
+        "timestep_indices": torch.zeros(6, dtype=torch.long),
+        "token_tags": torch.tensor([1, 1, 0, 0, 0, 0]),
+        "position_ids": torch.arange(18, dtype=torch.float32).reshape(6, 3),
+        "image_indices": torch.arange(2, 6),
+        "text_indices": torch.arange(2),
+    }
+    with torch.no_grad():
+        for step in range(2):
+            expected = reference(**inputs, pdd_step_index=step).sample
+            assert expected.abs().max() > 0
+            torch.testing.assert_close(loaded(**inputs, pdd_step_index=step).sample, expected, rtol=1e-5, atol=1e-5)
+
+
 def test_a_declared_foreign_format_is_refused_before_the_tensor_read(tmp_path: Path) -> None:
     path = tmp_path / "minimax_h3_image.safetensors"
     save_file(
@@ -210,6 +254,18 @@ def test_the_diffusers_loader_reads_the_recorded_subfolders(tmp_path: Path) -> N
     assert isinstance(model, MiniMaxH3ImageTransformer2DModel)
     # Sized from the folder it loads from, not from a `transformer/` that does not exist.
     assert loader.get_size_fs(_diffusers_config(tmp_path), tmp_path, SubModelType.Transformer) > 0
+
+
+def test_the_tokenizer_is_sized_from_its_recorded_subfolder(tmp_path: Path) -> None:
+    (tmp_path / "tok").mkdir()
+    (tmp_path / "tok" / "tokenizer.json").write_bytes(b"x" * 100)
+    loader = object.__new__(MiniMaxH3ImageDiffusersModel)
+
+    size, host = loader._get_load_size_estimates(
+        _diffusers_config(tmp_path), tmp_path, SubModelType.Tokenizer, include_host=True
+    )
+    assert size >= 100
+    assert isinstance(host, int) and host > size
 
 
 def test_a_components_only_folder_names_what_to_select_instead(tmp_path: Path) -> None:

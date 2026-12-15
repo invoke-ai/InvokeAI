@@ -10,6 +10,7 @@ import type { WorkbenchState } from '@workbench/projectContracts';
 import {
   clampDimension,
   deriveAspectRatioId,
+  fitDimensions,
   getDimensionMax,
   getGenerationDimensions,
 } from '@features/generation/settings';
@@ -115,8 +116,7 @@ export const reconcileCanvasDims = ({
   const bboxChanged = !prev || gridChanged || prev.bboxWidth !== bbox.width || prev.bboxHeight !== bbox.height;
 
   if (bboxChanged) {
-    const width = clampDimension(bbox.width, grid, max);
-    const height = clampDimension(bbox.height, grid, max);
+    const { height, width } = fitDimensions(bbox, grid, max);
 
     return { ...aspectForFrame(aspect, bbox.width, bbox.height), height, kind: 'patch-dims', width };
   }

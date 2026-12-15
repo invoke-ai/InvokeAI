@@ -10,7 +10,7 @@ import type { GenerateModelConfig, PidMode } from '@features/generation/core/typ
 import { getGenerationDimensions } from '@features/generation/core/baseGenerationPolicies';
 import { resolveExternalCanvasRequestSize } from '@features/generation/core/externalProvider';
 import { getMiniMaxH3ImageCanvasSize } from '@features/generation/core/minimaxH3ImageCanvas';
-import { clampDimension } from '@features/generation/core/settings';
+import { fitDimensions } from '@features/generation/core/settings';
 
 import type { CanvasScalingSettings } from './types';
 
@@ -92,15 +92,12 @@ export const resolveCanvasProcessingSize = (
     switch (scaling?.method) {
       case 'auto': {
         const grown = isSdxlTrainingSize(model.base, bbox) ? bbox : growToOptimalArea(bbox, optimal, grid, max);
-        return { height: clampDimension(grown.height, grid, max), width: clampDimension(grown.width, grid, max) };
+        return fitDimensions(grown, grid, max);
       }
       case 'manual':
-        return {
-          height: clampDimension(scaling.height ?? bbox.height, grid, max),
-          width: clampDimension(scaling.width ?? bbox.width, grid, max),
-        };
+        return fitDimensions({ height: scaling.height ?? bbox.height, width: scaling.width ?? bbox.width }, grid, max);
       default:
-        return { height: clampDimension(bbox.height, grid, max), width: clampDimension(bbox.width, grid, max) };
+        return fitDimensions(bbox, grid, max);
     }
   })();
 

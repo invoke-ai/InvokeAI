@@ -67,7 +67,7 @@ Fügen Sie im Tab Generieren bis zu 16 Referenzbilder hinzu, um Bilder zu bearbe
 ## Canvas
 
 Bild-zu-Bild, Inpainting und Outpainting funktionieren. Die 6 Schritte sind fest, deshalb wird die **Stärke** der Leinwand auf sie
-abgebildet: Das Entrauschen beginnt bei Schritt `round((1 − Stärke) × 6)`, es laufen also die letzten `round(Stärke × 6)` Schritte, die Stärke verändert das Ergebnis also in groben Stufen. Jeder
+abgebildet: Das Entrauschen beginnt bei Schritt `round((1 − Stärke) × 6)`, es laufen also die letzten `round(Stärke × 6)` Schritte (immer mindestens einer), die Stärke verändert das Ergebnis also in groben Stufen. Jeder
 Einstiegspunkt lieferte im Test saubere Bilder. Niedrige Stärken sind leichte Retuschen.
 
 ## LoRAs
@@ -75,8 +75,8 @@ Einstiegspunkt lieferte im Test saubere Bilder. Niedrige Stärken sind leichte R
 MiniMax-H3-Image-LoRAs nutzen das native (ComfyUI-)H3-Layout. H3-Image- und H3-Video-LoRAs teilen sich ein Layout, deshalb unterscheidet InvokeAI
 sie:
 
-1. anhand der Metadaten der Datei (`ss_base_model_version` oder die Form der Ausgabeschicht) oder
-2. anhand des Datei- oder Ordnernamens, wenn er "h3 image", "h3-image" oder "h3_image" enthält.
+1. anhand der Datei selbst: zuerst ihre Schichten (die Form der Ausgabeschicht, Audioschichten), dann ihre Metadaten (`ss_base_model_version`), oder
+2. anhand des Datei- oder Ordnernamens, wenn er "h3 image", "h3-image" oder "h3_image" enthält. "H3 image to video" steht für das Videomodell.
 
 Eine LoRA, die nichts verrät, gilt als LoRA für MiniMax-H3-Video. Hat InvokeAI die falsche Basis gewählt, ändern Sie sie im Modell-Manager.
 

@@ -67,7 +67,7 @@ Add up to 16 reference images in the Generate tab to edit or combine images. In 
 ## Canvas
 
 Image-to-image, inpainting and outpainting all work. The 6 steps are fixed, so the Canvas **Strength** maps onto
-them: the denoising starts at step `round((1 − strength) × 6)`, so it runs the last `round(strength × 6)` steps, and strength changes the result in coarse steps. Every
+them: the denoising starts at step `round((1 − strength) × 6)`, so it runs the last `round(strength × 6)` steps (always at least one), and strength changes the result in coarse steps. Every
 entry point produced clean images in testing. Low strengths are light retouches.
 
 ## LoRAs
@@ -75,8 +75,8 @@ entry point produced clean images in testing. Low strengths are light retouches.
 MiniMax-H3-Image LoRAs use the native (ComfyUI) H3 layout. H3-Image and H3 video LoRAs share one layout, so InvokeAI tells
 them apart:
 
-1. by the file's metadata (`ss_base_model_version`, or the output layer's shape), or
-2. by the file's or folder's name, when it contains "h3 image", "h3-image" or "h3_image".
+1. by the file itself: first its layers (the output layer's shape, audio layers), then its metadata (`ss_base_model_version`), or
+2. by the file's or folder's name, when it contains "h3 image", "h3-image" or "h3_image". "H3 image to video" means the video model.
 
 A LoRA that says nothing is assumed to be for MiniMax H3 video. If InvokeAI picked the wrong base, change it in the Model Manager.
 

@@ -86682,7 +86682,7 @@
           "components_only"
         ],
         "title": "Main_Diffusers_MiniMaxH3Image_Config",
-        "description": "Model config for the MiniMax-H3-Image repo (``MiniMaxAI/MiniMax-H3-Image``) in its Modular Diffusers layout.\n\nThe repo's ``model_index.json`` names legacy remote-code classes and cannot be loaded by diffusers; the\n``modular_model_index.json`` names the components, and the diffusers-format ones live in ``transformer_diffusers/``\nand ``vae_diffusers/`` (the repo's own ``transformer/`` and ``vae/`` are legacy copies and are never used).\n\nOnce the modular index names this pipeline the folder is this model: a partial download (no transformer or VAE\nconfig in those subfolders) is refused with `InvalidMatchError` instead of registering as an unknown model."
+        "description": "Model config for the MiniMax-H3-Image repo (``MiniMaxAI/MiniMax-H3-Image``) in its Modular Diffusers layout.\n\nThe repo's ``model_index.json`` names legacy remote-code classes and cannot be loaded by diffusers; the\n``modular_model_index.json`` names the components, and the diffusers-format ones live in ``transformer_diffusers/``\nand ``vae_diffusers/`` (the repo's own ``transformer/`` and ``vae/`` are legacy copies and are never used).\n\nOnce the modular index names this pipeline the folder is this model: a partial download (a missing transformer or\nVAE config, VAE weights, tokenizer or processor, or some of a component's shards) is refused with\n`InvalidMatchError` instead of registering as an unknown model. No transformer or text encoder weights at all is a\nslim install, not a partial one."
       },
       "Main_Diffusers_MiniMaxH3_Config": {
         "properties": {

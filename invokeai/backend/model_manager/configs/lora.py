@@ -1,4 +1,3 @@
-import re
 from abc import ABC
 from pathlib import Path
 from typing import (
@@ -50,7 +49,10 @@ from invokeai.backend.patches.lora_conversions.lora_families import (
     lora_family_for,
     recognize_lora,
 )
-from invokeai.backend.patches.lora_conversions.minimax_h3_lora_constants import minimax_h3_lora_target
+from invokeai.backend.patches.lora_conversions.minimax_h3_lora_constants import (
+    minimax_h3_lora_target,
+    names_minimax_h3_image,
+)
 from invokeai.backend.patches.lora_conversions.sd3_lora_constants import sd3_lora_variant
 from invokeai.backend.patches.lora_conversions.wan_lora_constants import detect_wan_lora_variant
 
@@ -438,15 +440,12 @@ class LoRA_LyCORIS_MiniMaxH3Image_Config(LoRA_LyCORIS_Config_Base, Config_Base):
         return cls(**override_fields)
 
 
-_H3_IMAGE_NAME_RE = re.compile(r"(?<![a-z0-9])h3[\s_\-.]?image(?![a-z0-9])")
-
-
 def _minimax_h3_lora_base(
     mod: ModelOnDisk, override_fields: dict[str, Any], recognition: LoRARecognition
 ) -> BaseModelType:
     """The H3 base a native-layout LoRA is for. Both H3 configs ask, so exactly one claims each file.
 
-    An explicit base wins; then what the file itself says (header, output-head shape, audio keys); only for a file that
+    An explicit base wins; then what the file itself says (output-head shape, audio keys, header); only for a file that
     says nothing, its file name, folder or install source. Without any signal it is video, the base every H3 LoRA
     registered before H3-Image was.
     """
@@ -454,7 +453,7 @@ def _minimax_h3_lora_base(
         return BaseModelType(explicit)
     target = minimax_h3_lora_target(recognition.probe)
     if target is None:
-        named_image = any(_H3_IMAGE_NAME_RE.search(c.lower()) for c in name_components(mod, override_fields))
+        named_image = any(names_minimax_h3_image(c) for c in name_components(mod, override_fields))
         target = "image" if named_image else "video"
     return BaseModelType.MiniMaxH3Image if target == "image" else BaseModelType.MiniMaxH3
 
