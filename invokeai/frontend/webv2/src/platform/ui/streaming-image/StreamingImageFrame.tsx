@@ -40,7 +40,11 @@ export const StreamingImageFrame = ({
 
   return (
     <Box overflow="hidden" position="relative" {...boxProps}>
-      {source ? <img alt={source.alt} draggable={false} src={source.src} style={imageStyle} /> : children}
+      {source ? (
+        <img alt={source.alt} decoding="async" draggable={false} src={source.src} style={imageStyle} />
+      ) : (
+        children
+      )}
       {renderedBadge}
     </Box>
   );

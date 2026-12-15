@@ -356,18 +356,21 @@ const FieldDescriptionAction = ({
 
 const BuilderElementBase = ({
   element,
-  hoveredNodeId,
   invalidElementIds,
   projectGraph,
   selectedNodeIds,
 }: {
   element: WorkflowFormElement;
-  hoveredNodeId: string | null;
   invalidElementIds: Set<string>;
   projectGraph: ProjectGraphState;
   selectedNodeIds: Set<string>;
 }) => {
   const { t } = useTranslation();
+  // Each field card watches its own node, so hovering a node in the editor renders only its cards.
+  const fieldNodeId = element.type === 'node-field' ? element.data.fieldIdentifier.nodeId : null;
+  const isHovered = workflowSelectionStore.useSelector(
+    (snapshot) => fieldNodeId !== null && snapshot.hoveredNodeId === fieldNodeId
+  );
   const { widgets } = useWorkflowHostCommands();
   const { editGraph } = useProjectGraphCommands();
   const title = t(getFormElementTitleKey(element));
@@ -403,7 +406,6 @@ const BuilderElementBase = ({
               <BuilderElement
                 key={child.id}
                 element={child}
-                hoveredNodeId={hoveredNodeId}
                 invalidElementIds={invalidElementIds}
                 projectGraph={projectGraph}
                 selectedNodeIds={selectedNodeIds}
@@ -462,7 +464,7 @@ const BuilderElementBase = ({
               </Tooltip>
             </>
           }
-          isHovered={element.data.fieldIdentifier.nodeId === hoveredNodeId}
+          isHovered={isHovered}
           isInvalid={invalidElementIds.has(element.id)}
           isSelected={selectedNodeIds.has(element.data.fieldIdentifier.nodeId)}
           title={title}
@@ -593,7 +595,6 @@ export const FormBuilderTab = ({ projectGraph }: { projectGraph: ProjectGraphSta
   const { t } = useTranslation();
   const templatesStatus = useInvocationTemplatesSelector((snapshot) => snapshot.status);
   const templates = useInvocationTemplatesSelector((snapshot) => snapshot.templates);
-  const hoveredNodeId = workflowSelectionStore.useSelector((snapshot) => snapshot.hoveredNodeId);
   const selectedNodeIds = workflowSelectionStore.useSelector((snapshot) => snapshot.selectedNodeIds);
   const hasAutoBoard = useWorkflowProjectSelector((project) => isNamedAutoBoard(project.autoBoardId));
   const { editGraph } = useProjectGraphCommands();
@@ -719,7 +720,6 @@ export const FormBuilderTab = ({ projectGraph }: { projectGraph: ProjectGraphSta
               <BuilderElement
                 key={element.id}
                 element={element}
-                hoveredNodeId={hoveredNodeId}
                 invalidElementIds={invalidElementIds}
                 projectGraph={projectGraph}
                 selectedNodeIds={selectedNodeIdSet}
