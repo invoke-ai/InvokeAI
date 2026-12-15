@@ -142,7 +142,12 @@ def test_interleaved_memory_accounts_for_feedback(estimate):
 
     activation_bytes = (positive_limit + 1024) * 512 * 1024
 
-    attention_bytes = (32 * 17 + 8) * 1025 * positive_limit
+    attention_bytes = (
+        32 * 17 * 512 * positive_limit
+        + 8 * 1025 * positive_limit
+        + 2 * 32 * positive_limit * 128 * 2
+        + 2 * 1025 * 32 * 128 * 2
+    )
 
     feedback_bytes = 4 * 3 * 1024**2 * 2 + 2 * 4096 * 1024 * 2 + 2 * 1024 * 4096 * 2
 
@@ -190,7 +195,7 @@ def test_interleaved_memory_prices_generation_attention(estimate, monkeypatch):
         scores,
     )
 
-    language_attention = (32 * 17 + 8) * 1025 * 2563
+    language_attention = 32 * 17 * 512 * 2563 + 8 * 1025 * 2563 + 2 * 32 * 2563 * 128 * 2 + 2 * 1025 * 32 * 128 * 2
 
     assert estimate() - baseline == generation_attention - language_attention
 
@@ -209,3 +214,49 @@ def test_interleaved_memory_rejects_context_overflow(estimate, memory_model):
 def test_interleaved_memory_rejects_invalid_dimensions(estimate, width, height):
     with pytest.raises(ValueError, match="Invalid SenseNova"):
         estimate(width=width, height=height)
+
+
+def test_interleaved_memory_bounds_4mp_feedback(estimate):
+    width, height = 1664, 2496
+    image_tokens = 4056
+
+    positive_limit = 5595
+    image_limit = 4091
+
+    kv_bytes = 172032 * (positive_limit + image_limit + 2 * image_tokens)
+
+    migration_bytes = 2 * positive_limit * 8 * 128 * 2
+
+    activation_bytes = (positive_limit + image_tokens) * 512 * 1024
+
+    attention_bytes = (
+        32 * 17 * 512 * positive_limit
+        + 8 * (image_tokens + 1) * positive_limit
+        + 2 * 32 * positive_limit * 128 * 2
+        + 2 * (image_tokens + 1) * 32 * 128 * 2
+    )
+
+    vision_patches = (width // 16) * (height // 16)
+
+    feedback_bytes = 4 * 3 * width * height * 2 + 2 * vision_patches * 1024 * 2 + 2 * image_tokens * 4096 * 2
+
+    expected = 2**30 + kv_bytes + migration_bytes + activation_bytes + attention_bytes + feedback_bytes
+
+    actual = estimate(width=width, height=height)
+
+    assert actual == expected
+    assert actual < 12 * 2**30
+
+
+def test_interleaved_memory_does_not_chunk_initial_prompt(estimate):
+    prompt_tokens = 4096
+
+    actual = estimate(
+        positive_tokens=prompt_tokens,
+        image_conditioned_tokens=0,
+        max_images=1,
+        max_new_tokens=0,
+    )
+
+    # Initial prompt attention is still calculated in full.
+    assert actual >= 32 * 17 * prompt_tokens**2

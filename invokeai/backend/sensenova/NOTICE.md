@@ -32,6 +32,11 @@ sampler and independently loaded model components.
 
 ## Local vendor modifications
 
+- `modeling_qwen3.py`: adds optional query-chunked eager attention
+  for generated-image feedback, bounding temporary attention workspace
+  while retaining the complete key/value context and attention mask.
+  Existing callers retain the original attention path.
+
 - Trailing whitespace is normalized in selected vendored Python files without changing their executable content.
 
 - `modeling_qwen3.py`: defaults to SDPA instead of automatic

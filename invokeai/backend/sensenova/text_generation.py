@@ -129,6 +129,9 @@ def generate_text_until(
     return TextGenerationResult(token_ids, cache, next_position, "token_limit")
 
 
+IMAGE_FEEDBACK_QUERY_CHUNK_SIZE = 512
+
+
 @torch.no_grad()
 def append_image_feedback(
     backbone: Qwen3Model,
@@ -141,6 +144,7 @@ def append_image_feedback(
     next_position: int,
     cache: Cache,
     device: torch.device,
+    query_chunk_size: int = IMAGE_FEEDBACK_QUERY_CHUNK_SIZE,
 ) -> tuple[torch.Tensor | None, Cache, int]:
     """Append understanding features and the native image-end token.
 
@@ -213,6 +217,7 @@ def append_image_feedback(
             attention_mask={"full_attention": mask},
             past_key_values=cache,
             use_cache=True,
+            sensenova_feedback_query_chunk_size=query_chunk_size,
         )
     finally:
         backbone.current_index = previous_index

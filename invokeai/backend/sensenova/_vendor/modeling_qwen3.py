@@ -270,6 +270,66 @@ def repeat_kv(hidden_states: torch.Tensor, n_rep: int) -> torch.Tensor:
     return hidden_states.reshape(batch, num_key_value_heads * n_rep, slen, head_dim)
 
 
+def chunked_eager_attention_forward(
+    module: nn.Module,
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attention_mask: Optional[torch.Tensor],
+    scaling: float,
+    dropout: float = 0.0,
+    *,
+    query_chunk_size: int,
+    **kwargs,
+) -> tuple[torch.Tensor, None]:
+    """Bound eager attention workspace during generated-image feedback."""
+    if query_chunk_size < 1:
+        raise ValueError("Attention query chunk size must be positive.")
+
+    if module.training or torch.is_grad_enabled() or dropout != 0:
+        raise ValueError("Chunked feedback attention requires inference mode.")
+
+    query_length = query.shape[2]
+
+    if attention_mask is not None and attention_mask.shape[-2] not in (1, query_length):
+        raise ValueError("Attention mask does not match the query sequence.")
+
+    if query_length <= query_chunk_size:
+        output, _ = eager_attention_forward(
+            module, query, key, value, attention_mask,
+            scaling=scaling, dropout=dropout, **kwargs,
+        )
+        return output, None
+
+    output = query.new_empty(
+        (query.shape[0], query_length, query.shape[1], value.shape[-1])
+    )
+
+    for start in range(0, query_length, query_chunk_size):
+        end = min(start + query_chunk_size, query_length)
+
+        mask = attention_mask
+        if mask is not None and mask.shape[-2] != 1:
+            mask = mask[..., start:end, :]
+
+        chunk, weights = eager_attention_forward(
+            module,
+            query[:, :, start:end, :],
+            key,
+            value,
+            mask,
+            scaling=scaling,
+            dropout=dropout,
+            **kwargs,
+        )
+
+        output[:, start:end].copy_(chunk)
+
+        del chunk, weights
+
+    return output, None
+
+
 def eager_attention_forward(
     module: nn.Module,
     query: torch.Tensor,
@@ -280,6 +340,20 @@ def eager_attention_forward(
     dropout: float = 0.0,
     **kwargs: Unpack[TransformersKwargs],
 ):
+    chunk_size = kwargs.pop("sensenova_feedback_query_chunk_size", None)
+    if chunk_size is not None:
+        return chunked_eager_attention_forward(
+            module,
+            query,
+            key,
+            value,
+            attention_mask,
+            scaling=scaling,
+            dropout=dropout,
+            query_chunk_size=chunk_size,
+            **kwargs,
+        )
+
     key_states = repeat_kv(key, module.num_key_value_groups)
     value_states = repeat_kv(value, module.num_key_value_groups)
 

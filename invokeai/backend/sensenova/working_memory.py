@@ -192,25 +192,51 @@ def estimate_interleaved_working_memory_bytes(
     # Reuse the existing uncalibrated SenseNova activation allowance.
     activation_bytes = attended_tokens * 512 * 1024
 
+    from invokeai.backend.sensenova.text_generation import (
+        IMAGE_FEEDBACK_QUERY_CHUNK_SIZE,
+    )
+
     initial_prefix = max(positive_tokens, image_conditioned_tokens)
 
-    # Language inference includes the initial square prefix, single
-    # token decoding and rectangular image-feedback attention.
-    language_score_elements = max(
-        initial_prefix**2,
-        longest_prefix,
+    def eager_attention_bytes(
+        query_tokens: int,
+        key_tokens: int,
+        chunk_size: int | None = None,
+    ) -> int:
+        # Only the generated-image feedback path chunks its queries.
+        active_queries = min(query_tokens, chunk_size) if chunk_size is not None else query_tokens
+
+        score_bytes = config.num_attention_heads * SDPA_MATH_BYTES_PER_SCORE_ELEMENT * active_queries * key_tokens
+
+        # Retain the full explicit mask and construction allowance.
+        mask_bytes = 8 * query_tokens * key_tokens
+
+        # Eager grouped-query attention expands both K and V
+        # to the full number of attention heads.
+        expanded_kv_bytes = 2 * config.num_attention_heads * key_tokens * config.head_dim * 2
+
+        # BF16 attention output and temporary contiguous storage.
+        # Chunking still requires the complete output buffer.
+        output_bytes = 2 * query_tokens * config.num_attention_heads * config.head_dim * 2
+
+        return score_bytes + mask_bytes + expanded_kv_bytes + output_bytes
+
+    # Initial prompt processing and autoregressive decoding remain
+    # unchunked. Generated-image feedback uses bounded query chunks.
+    language_attention_bytes = max(
+        eager_attention_bytes(initial_prefix, initial_prefix),
+        eager_attention_bytes(1, longest_prefix),
     )
 
     if max_images > 1:
-        language_score_elements = max(
-            language_score_elements,
-            (image_tokens + 1) * longest_prefix,
+        language_attention_bytes = max(
+            language_attention_bytes,
+            eager_attention_bytes(
+                image_tokens + 1,
+                longest_prefix,
+                IMAGE_FEEDBACK_QUERY_CHUNK_SIZE,
+            ),
         )
-
-    # Price materialized attention scores and explicit mask storage.
-    language_attention_bytes = (
-        config.num_attention_heads * SDPA_MATH_BYTES_PER_SCORE_ELEMENT + 8
-    ) * language_score_elements
 
     # Native image denoising takes the Flash/SDPA path when no
     # explicit attention mask is supplied. The language backbone's

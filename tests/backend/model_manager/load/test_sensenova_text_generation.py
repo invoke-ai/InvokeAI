@@ -303,9 +303,24 @@ def test_generate_text_until_rejects_negative_budget(language_model):
         )
 
 
+@pytest.mark.parametrize("query_chunk_size", [2, 512])
 @torch.no_grad()
-def test_image_feedback_matches_native(language_model):
+def test_image_feedback_matches_native(language_model, query_chunk_size, monkeypatch):
+    from invokeai.backend.sensenova._vendor import modeling_qwen3
     from invokeai.backend.sensenova.text_generation import append_image_feedback
+
+    chunk_calls = []
+    original_attention = modeling_qwen3.chunked_eager_attention_forward
+
+    def record_chunked_attention(*args, **kwargs):
+        chunk_calls.append(kwargs["query_chunk_size"])
+        return original_attention(*args, **kwargs)
+
+    monkeypatch.setattr(
+        modeling_qwen3,
+        "chunked_eager_attention_forward",
+        record_chunked_attention,
+    )
 
     backbone = language_model.model
     head = language_model.lm_head
@@ -373,8 +388,10 @@ def test_image_feedback_matches_native(language_model):
         next_position=8,
         cache=cache,
         device=torch.device("cpu"),
+        query_chunk_size=query_chunk_size,
     )
 
+    assert chunk_calls == [query_chunk_size] * len(backbone.layers)
     torch.testing.assert_close(actual, expected.logits)
 
     assert cache.get_seq_length() == 10
@@ -498,3 +515,58 @@ def test_image_feedback_without_language_projection(language_model):
     assert logits is None
     assert cache.get_seq_length() == 7
     assert position == 4
+
+
+@pytest.mark.parametrize("chunk_size", [2, 4, 16])
+@pytest.mark.parametrize("broadcast_mask", [False, True])
+@torch.no_grad()
+def test_chunked_feedback_attention_matches_eager(chunk_size, broadcast_mask):
+    from types import SimpleNamespace
+
+    from invokeai.backend.sensenova._vendor.modeling_qwen3 import (
+        chunked_eager_attention_forward,
+        eager_attention_forward,
+    )
+
+    module = SimpleNamespace(
+        num_key_value_groups=2,
+        training=False,
+    )
+
+    generator = torch.Generator().manual_seed(42)
+
+    query = torch.randn((1, 4, 7, 16), generator=generator)
+    key = torch.randn((1, 2, 10, 16), generator=generator)
+    value = torch.randn((1, 2, 10, 16), generator=generator)
+
+    mask = torch.zeros((1, 1, 1 if broadcast_mask else 7, 10))
+
+    if broadcast_mask:
+        mask[..., -1] = float("-inf")
+    else:
+        mask[:, :, :-1, -1] = float("-inf")
+
+    expected, _ = eager_attention_forward(
+        module,
+        query,
+        key,
+        value,
+        mask,
+        scaling=16**-0.5,
+    )
+
+    actual, weights = chunked_eager_attention_forward(
+        module,
+        query,
+        key,
+        value,
+        mask,
+        scaling=16**-0.5,
+        query_chunk_size=chunk_size,
+    )
+
+    torch.testing.assert_close(actual, expected)
+
+    assert actual.shape == expected.shape
+    assert actual.dtype == expected.dtype
+    assert weights is None
