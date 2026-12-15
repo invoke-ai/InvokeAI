@@ -110,7 +110,7 @@ def estimate(memory_model, monkeypatch):
         lambda **kwargs: 0,
     )
 
-    def calculate(**overrides):
+    def calculate(*, phase_plan=False, **overrides):
         kwargs = {
             "width": 1024,
             "height": 1024,
@@ -123,10 +123,12 @@ def estimate(memory_model, monkeypatch):
 
         kwargs.update(overrides)
 
-        return working_memory.estimate_interleaved_working_memory_bytes(
-            memory_model,
-            **kwargs,
+        estimator = (
+            working_memory.estimate_interleaved_memory_plan
+            if phase_plan
+            else working_memory.estimate_interleaved_working_memory_bytes
         )
+        return estimator(memory_model, **kwargs)
 
     return calculate
 
@@ -260,3 +262,76 @@ def test_interleaved_memory_does_not_chunk_initial_prompt(estimate):
 
     # Initial prompt attention is still calculated in full.
     assert actual >= 32 * 17 * prompt_tokens**2
+
+
+@pytest.mark.parametrize("max_images", [1, 2, 3])
+@pytest.mark.parametrize("guidance", [0, 32])
+def test_interleaved_phase_plan_preserves_combined_reservation(estimate, max_images, guidance):
+    kwargs = {"max_images": max_images, "image_conditioned_tokens": guidance}
+    plan = estimate(phase_plan=True, **kwargs)
+
+    assert plan.combined_bytes == estimate(**kwargs)
+    phases = [plan.prefill_bytes, plan.denoise_bytes, plan.decode_bytes]
+    if max_images > 1:
+        assert plan.feedback_bytes is not None
+        phases.append(plan.feedback_bytes)
+    else:
+        assert plan.feedback_bytes is None
+
+    assert all(4 * 2**30 <= phase <= plan.combined_bytes for phase in phases)
+
+
+def test_interleaved_phase_plan_4mp_decode_uses_single_query(estimate):
+    plan = estimate(
+        phase_plan=True,
+        width=1664,
+        height=2496,
+        positive_tokens=556,
+        image_conditioned_tokens=8,
+    )
+
+    assert plan.feedback_bytes is not None
+    assert plan.decode_bytes == 4 * 2**30
+    assert plan.decode_bytes < plan.feedback_bytes < plan.combined_bytes
+    assert plan.decode_bytes < plan.denoise_bytes < plan.combined_bytes
+
+
+def test_interleaved_phase_plan_prices_large_decode_cache(estimate):
+    # A long retained conversation must not be capped at the minimum reserve.
+    kwargs = {"phase_plan": True, "max_new_tokens": 32768}
+    plan = estimate(**kwargs)
+    positive_limit = 512 + 32768 + 2 + 1025
+    image_limit = 32 + 2 + 1025
+    retained = 172032 * (positive_limit + image_limit)
+    migration = 2 * positive_limit * 8 * 128 * 2
+    attention = 32 * 17 * positive_limit + 8 * positive_limit + 2 * 32 * positive_limit * 128 * 2 + 2 * 32 * 128 * 2
+    feedback = 4 * 3 * 1024**2 * 2 + 2 * 4096 * 1024 * 2 + 2 * 1024 * 4096 * 2
+
+    assert plan.decode_bytes == 2**30 + retained + migration + 512 * 1024 + attention + feedback
+
+
+def test_interleaved_phase_plan_isolates_denoise_attention(estimate, monkeypatch):
+    from invokeai.backend.sensenova import working_memory
+
+    kwargs = {"phase_plan": True, "width": 1664, "height": 2496}
+    baseline = estimate(**kwargs)
+    extra = 10 * 2**30
+    monkeypatch.setattr(working_memory, "sdpa_score_matrix_bytes", lambda **kwargs: extra)
+    plan = estimate(**kwargs)
+
+    assert plan.denoise_bytes == baseline.denoise_bytes + extra
+    assert plan.prefill_bytes == baseline.prefill_bytes
+    assert plan.feedback_bytes == baseline.feedback_bytes
+    assert plan.decode_bytes == baseline.decode_bytes
+
+
+def test_interleaved_phase_plan_does_not_chunk_prompt_attention(estimate):
+    plan = estimate(
+        phase_plan=True,
+        positive_tokens=4096,
+        image_conditioned_tokens=0,
+        max_images=1,
+        max_new_tokens=0,
+    )
+
+    assert plan.prefill_bytes >= 32 * 17 * 4096**2

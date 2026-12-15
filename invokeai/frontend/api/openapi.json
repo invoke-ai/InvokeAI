@@ -121532,6 +121532,8 @@
           "processor",
           "vision_encoder",
           "language_model_head",
+          "sensenova_understanding",
+          "sensenova_generation",
           "pe",
           "pe_tokenizer",
           "vae",

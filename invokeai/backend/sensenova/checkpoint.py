@@ -3,7 +3,7 @@
 import json
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from invokeai.app.util.path_safety import is_plain_filename
 from invokeai.backend.model_manager.model_on_disk import (
@@ -252,8 +252,64 @@ def load_sensenova_language_head(directory: Path) -> "nn.Linear":
     return head.eval()
 
 
-def load_sensenova_checkpoint(directory: Path) -> "NEOChatModel":
-    """Load native BF16 weights on CPU for InvokeAI's model cache."""
+SenseNovaExpert = Literal["understanding", "generation"]
+
+
+def _expert_keys(keys: set[str], expert: SenseNovaExpert) -> set[str]:
+    """Partition main-model weights by their native forward path."""
+    if expert not in ("understanding", "generation"):
+        raise ValueError(f"Unknown SenseNova expert: {expert!r}.")
+
+    understanding = {key for key in keys if key.startswith("language_model.model.") and "_mot_gen" not in key}
+    generation = {
+        key
+        for key in keys
+        if key.startswith("fm_modules.") or (key.startswith("language_model.model.") and "_mot_gen" in key)
+    }
+    if not understanding or not generation or understanding | generation != keys:
+        raise ValueError("Unsupported SenseNova expert weight layout.")
+
+    return understanding if expert == "understanding" else generation
+
+
+def get_sensenova_expert_size(directory: Path, expert: SenseNovaExpert) -> int:
+    """Size only the BF16 tensors admitted for the selected expert."""
+    _, _, shapes = inspect_sensenova_checkpoint(directory)
+    main_keys = {key for key in shapes if not key.startswith((_VISION_ENCODER_PREFIX, "language_model.lm_head."))}
+    return sum(2 * math.prod(shapes[key]) for key in _expert_keys(main_keys, expert))
+
+
+def _retain_expert(model: "NEOChatModel", expert: SenseNovaExpert) -> None:
+    """Remove unused modules before loading any checkpoint tensors.
+
+    Both paths retain their own rotary buffers and native forward code.
+    An expert instance must only be used for its corresponding path.
+    """
+    backbone = model.language_model.model
+    decoder_modules = ("mlp", "input_layernorm", "post_attention_layernorm")
+    attention_modules = ("q_proj", "k_proj", "v_proj", "o_proj", "q_norm", "q_norm_hw", "k_norm", "k_norm_hw")
+
+    if expert == "understanding":
+        model.fm_modules = None
+        backbone.norm_mot_gen = None
+        suffix = "_mot_gen"
+    else:
+        backbone.embed_tokens = None
+        backbone.norm = None
+        suffix = ""
+
+    for layer in backbone.layers:
+        for name in decoder_modules:
+            setattr(layer, name + suffix, None)
+        for name in attention_modules:
+            setattr(layer.self_attn, name + suffix, None)
+
+
+def load_sensenova_checkpoint(directory: Path, *, expert: SenseNovaExpert | None = None) -> "NEOChatModel":
+    """Load native BF16 weights, optionally restricted to one MoT expert.
+
+    The default remains the unified model used by existing invocations.
+    """
     import torch
     from accelerate import init_empty_weights
 
@@ -289,13 +345,25 @@ def load_sensenova_checkpoint(directory: Path) -> "NEOChatModel":
     model.language_model.lm_head = None
 
     required_keys = set(model.state_dict())
+    if expert is not None:
+        if config.llm_config.tie_word_embeddings:
+            raise ValueError("SenseNova experts require untied word embeddings.")
+        required_keys = _expert_keys(required_keys, expert)
+        _retain_expert(model, expert)
+        if set(model.state_dict()) != required_keys:
+            raise ValueError("SenseNova expert module layout does not match its checkpoint keys.")
+
     state_dict: dict[str, torch.Tensor] = {}
 
-    for shard in shards:
+    for shard, keys in shards.items():
+        wanted = keys & required_keys
+        if not wanted:
+            continue
         state_dict.update(
             load_safetensors_checkpoint(
                 shard,
-                select=lambda names: {key: name for key, name in names.items() if key in required_keys},
+                select=lambda names, wanted=wanted: {key: name for key, name in names.items() if key in wanted},
+                owned=expert is not None,
             )
         )
 

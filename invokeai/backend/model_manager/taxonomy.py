@@ -141,6 +141,8 @@ class SubModelType(str, Enum):
     # while they encode, so the language model is cached once. Krea-2 and Qwen-Image-2.1.
     VisionEncoder = "vision_encoder"
     LanguageModelHead = "language_model_head"
+    SenseNovaUnderstanding = "sensenova_understanding"
+    SenseNovaGeneration = "sensenova_generation"
     PromptEnhancer = "pe"
     PromptEnhancerTokenizer = "pe_tokenizer"
     VAE = "vae"

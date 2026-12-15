@@ -13,9 +13,9 @@ from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
 from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
 from invokeai.backend.sensenova.checkpoint import (
     get_sensenova_language_head_size,
-    get_sensenova_vision_encoder_size,
 )
 from invokeai.backend.sensenova.interleaved_sampling import (
+    InterleavedPhase,
     generate_self_corrected_image,
     tokenize_interleaved_prefixes,
 )
@@ -24,7 +24,7 @@ from invokeai.backend.sensenova.sampling import (
     validate_vision_image_size,
 )
 from invokeai.backend.sensenova.working_memory import (
-    estimate_interleaved_working_memory_bytes,
+    estimate_interleaved_memory_plan,
 )
 
 
@@ -59,8 +59,6 @@ def run_self_correction(
     # Inspect checkpoint sizes without materializing auxiliary weights.
     head_bytes = get_sensenova_language_head_size(model_path)
 
-    vision_bytes = get_sensenova_vision_encoder_size(model_path) if max_images > 1 else 0
-
     cancel()
 
     tokenizer_handle = context.models.load(identifier, SubModelType.Tokenizer)
@@ -68,59 +66,94 @@ def run_self_correction(
     with tokenizer_handle.model_in_ram() as tokenizer:
         cancel()
 
-        main_handle = context.models.load(identifier)
-        model = main_handle.model
+        # Plan with the understanding component pinned, then release the
+        # planning handle before acquiring any device residency.
+        planning_handle = context.models.load(identifier, SubModelType.SenseNovaUnderstanding)
+        device = planning_handle.compute_device
+        with planning_handle.model_in_ram() as model:
+            if not isinstance(model, NEOChatModel):
+                raise ValueError("Expected a SenseNova NEO-unify model.")
 
-        if not isinstance(model, NEOChatModel):
-            raise ValueError("Expected a SenseNova NEO-unify model.")
+            validate_image_size(
+                width,
+                height,
+                model.patch_size * int(1 / model.downsample_ratio),
+            )
+            validate_vision_image_size(model, width, height)
 
-        device = main_handle.compute_device
+            positive_ids, image_ids = tokenize_interleaved_prefixes(
+                model,
+                tokenizer,
+                prompt,
+                cfg_scale=cfg_scale,
+            )
+            plan = estimate_interleaved_memory_plan(
+                model,
+                width=width,
+                height=height,
+                positive_tokens=positive_ids.shape[1],
+                image_conditioned_tokens=(image_ids.shape[1] if image_ids is not None else 0),
+                max_images=max_images,
+                max_new_tokens=max_new_tokens,
+                device=device,
+            )
+        del planning_handle, model, positive_ids, image_ids
 
-        validate_image_size(
-            width,
-            height,
-            model.patch_size * int(1 / model.downsample_ratio),
-        )
+        active_phase: InterleavedPhase | None = None
 
-        validate_vision_image_size(model, width, height)
+        def phase_workspace(phase: InterleavedPhase) -> int:
+            if phase == "prefill":
+                return plan.prefill_bytes
+            if phase == "decode":
+                return plan.decode_bytes
+            if phase == "denoise":
+                return plan.denoise_bytes
+            if plan.feedback_bytes is None:
+                raise RuntimeError("SenseNova feedback is not enabled for this request.")
+            return plan.feedback_bytes
 
-        positive_ids, image_ids = tokenize_interleaved_prefixes(
-            model,
-            tokenizer,
-            prompt,
-            cfg_scale=cfg_scale,
-        )
+        @contextmanager
+        def expert_context(phase: InterleavedPhase, live_bytes: int) -> Iterator[NEOChatModel]:
+            nonlocal active_phase
+            cancel()
+            if active_phase is not None:
+                raise RuntimeError("SenseNova expert scopes must not overlap.")
 
-        workspace = estimate_interleaved_working_memory_bytes(
-            model,
-            width=width,
-            height=height,
-            positive_tokens=positive_ids.shape[1],
-            image_conditioned_tokens=(image_ids.shape[1] if image_ids is not None else 0),
-            max_images=max_images,
-            max_new_tokens=max_new_tokens,
-            device=device,
-        )
+            is_generation = phase == "denoise"
+            kind = SubModelType.SenseNovaGeneration if is_generation else SubModelType.SenseNovaUnderstanding
+            reservation = max(0, phase_workspace(phase) - live_bytes)
+            if not is_generation:
+                # The language head is separately admitted during the phase.
+                reservation += head_bytes
 
-        del positive_ids, image_ids
+            handle = context.models.load(identifier, kind)
+            if handle.compute_device != device:
+                raise ValueError("SenseNova experts must use the same compute device.")
 
-        # Only one auxiliary component is locked at a time.
-        initial_reservation = workspace + max(head_bytes, vision_bytes)
-
-        def remaining_workspace(live_bytes: int) -> int:
-            return max(0, workspace - live_bytes)
+            with handle.model_on_device(working_mem_bytes=reservation) as (_, expert):
+                if not isinstance(expert, NEOChatModel):
+                    raise ValueError("Expected a SenseNova NEO-unify expert.")
+                active_phase = phase
+                try:
+                    cancel()
+                    yield expert
+                finally:
+                    active_phase = None
 
         @contextmanager
         def language_context(live_bytes: int) -> Iterator[nn.Module]:
             cancel()
 
+            if active_phase is None or active_phase == "denoise":
+                raise RuntimeError("SenseNova language head requires an understanding phase.")
+            reservation = max(0, phase_workspace(active_phase) - live_bytes)
             handle = context.models.load(identifier, SubModelType.LanguageModelHead)
 
             if handle.compute_device != device:
                 raise ValueError("SenseNova language head must use the main model device.")
 
             with handle.model_on_device(
-                working_mem_bytes=remaining_workspace(live_bytes),
+                working_mem_bytes=reservation,
             ) as (_, head):
                 if not isinstance(head, nn.Module):
                     raise ValueError("Expected a SenseNova language output head.")
@@ -138,7 +171,10 @@ def run_self_correction(
 
             # Conversation caches occupy the main model's device,
             # not a separate CPU-only vision encoder's device.
-            reservation = remaining_workspace(live_bytes) if handle.compute_device == device else workspace
+            workspace = phase_workspace("feedback")
+            if active_phase is not None:
+                raise RuntimeError("SenseNova vision encoding must not overlap expert scopes.")
+            reservation = max(0, workspace - live_bytes) if handle.compute_device == device else workspace
 
             with handle.model_on_device(
                 working_mem_bytes=reservation,
@@ -151,29 +187,25 @@ def run_self_correction(
 
         cancel()
 
-        with main_handle.model_on_device(
-            working_mem_bytes=initial_reservation,
-        ) as (_, model):
-            cancel()
-
-            pixels = generate_self_corrected_image(
-                model,
-                language_context,
-                vision_context,
-                tokenizer,
-                prompt,
-                width=width,
-                height=height,
-                steps=steps,
-                cfg_scale=cfg_scale,
-                seed=seed,
-                device=device,
-                timestep_shift=timestep_shift,
-                max_images=max_images,
-                max_new_tokens=max_new_tokens,
-                step_callback=step_callback,
-                check_cancel=check_cancel,
-            ).cpu()
+        pixels = generate_self_corrected_image(
+            None,
+            language_context,
+            vision_context,
+            tokenizer,
+            prompt,
+            width=width,
+            height=height,
+            steps=steps,
+            cfg_scale=cfg_scale,
+            seed=seed,
+            device=device,
+            timestep_shift=timestep_shift,
+            max_images=max_images,
+            max_new_tokens=max_new_tokens,
+            step_callback=step_callback,
+            check_cancel=check_cancel,
+            expert_context=expert_context,
+        ).cpu()
 
         cancel()
 

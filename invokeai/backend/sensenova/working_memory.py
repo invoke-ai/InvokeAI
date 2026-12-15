@@ -1,6 +1,7 @@
 """Working-memory reservations for native SenseNova inference."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 import torch
@@ -136,7 +137,18 @@ def interleaved_prefix_limits(
     return positive, image_conditioned
 
 
-def estimate_interleaved_working_memory_bytes(
+@dataclass(frozen=True)
+class InterleavedMemoryPlan:
+    """Inclusive, uncalibrated workspace budgets in bytes, excluding model weights."""
+
+    combined_bytes: int
+    prefill_bytes: int
+    denoise_bytes: int
+    feedback_bytes: int | None
+    decode_bytes: int
+
+
+def estimate_interleaved_memory_plan(
     model: "NEOChatModel",
     *,
     width: int,
@@ -146,12 +158,12 @@ def estimate_interleaved_working_memory_bytes(
     max_images: int,
     max_new_tokens: int,
     device: torch.device,
-) -> int:
-    """Estimate uncalibrated BF16 interleaved inference workspace.
+) -> InterleavedMemoryPlan:
+    """Plan uncalibrated BF16 workspace for each interleaved phase.
 
-    Model weights are accounted for separately by the model cache.
-    Reserve the maximum retained conversation and temporary denoising
-    storage, including generated-image feedback and cache migration.
+    Each estimate includes retained conversation tensors, not model weights.
+    Callers acquiring residency must account for already-live allocations
+    separately. The combined estimate preserves the existing reservation.
     """
     merge_size = int(1 / model.downsample_ratio)
     patch_size = model.patch_size
@@ -223,20 +235,14 @@ def estimate_interleaved_working_memory_bytes(
 
     # Initial prompt processing and autoregressive decoding remain
     # unchunked. Generated-image feedback uses bounded query chunks.
-    language_attention_bytes = max(
-        eager_attention_bytes(initial_prefix, initial_prefix),
-        eager_attention_bytes(1, longest_prefix),
+    prefill_attention_bytes = eager_attention_bytes(initial_prefix, initial_prefix)
+    decode_attention_bytes = eager_attention_bytes(1, longest_prefix)
+    feedback_attention_bytes = (
+        eager_attention_bytes(image_tokens + 1, longest_prefix, IMAGE_FEEDBACK_QUERY_CHUNK_SIZE)
+        if max_images > 1
+        else 0
     )
-
-    if max_images > 1:
-        language_attention_bytes = max(
-            language_attention_bytes,
-            eager_attention_bytes(
-                image_tokens + 1,
-                longest_prefix,
-                IMAGE_FEEDBACK_QUERY_CHUNK_SIZE,
-            ),
-        )
+    language_attention_bytes = max(prefill_attention_bytes, decode_attention_bytes, feedback_attention_bytes)
 
     # Native image denoising takes the Flash/SDPA path when no
     # explicit attention mask is supplied. The language backbone's
@@ -268,10 +274,90 @@ def estimate_interleaved_working_memory_bytes(
             4 * rgb_bytes + 2 * vision_patches * vision.hidden_size * 2 + 2 * image_tokens * config.hidden_size * 2
         )
 
-    return max(
+    combined_bytes = max(
         4 * 2**30,
         2**30 + kv_bytes + migration_bytes + activation_bytes + attention_bytes + feedback_bytes,
     )
+
+    # These are inclusive workspace estimates, not additional allocation
+    # requests. Keep the existing floor and per-query activation allowance.
+    # Single-token decoding expands historical K/V for eager attention, but
+    # does not run the MLP or other tokenwise operations over that history.
+    def phase_bytes(
+        *,
+        cache_tokens: int,
+        query_tokens: int,
+        attention_workspace_bytes: int,
+        migration_tokens: int = longest_prefix,
+        extra_bytes: int = 0,
+    ) -> int:
+        migration = 2 * migration_tokens * config.num_key_value_heads * config.head_dim * 2
+        return max(
+            4 * 2**30,
+            2**30
+            + bytes_per_token * cache_tokens
+            + migration
+            + query_tokens * 512 * 1024
+            + attention_workspace_bytes
+            + extra_bytes,
+        )
+
+    retained_tokens = positive_limit + image_limit
+    return InterleavedMemoryPlan(
+        combined_bytes=combined_bytes,
+        prefill_bytes=phase_bytes(
+            cache_tokens=positive_tokens + image_conditioned_tokens,
+            query_tokens=initial_prefix,
+            migration_tokens=initial_prefix,
+            attention_workspace_bytes=prefill_attention_bytes,
+        ),
+        denoise_bytes=phase_bytes(
+            cache_tokens=retained_tokens + branches * image_tokens,
+            query_tokens=attended_tokens,
+            attention_workspace_bytes=generation_attention_bytes,
+            extra_bytes=feedback_bytes,
+        ),
+        feedback_bytes=(
+            phase_bytes(
+                cache_tokens=retained_tokens,
+                query_tokens=image_tokens + 1,
+                attention_workspace_bytes=feedback_attention_bytes,
+                extra_bytes=feedback_bytes,
+            )
+            if max_images > 1
+            else None
+        ),
+        decode_bytes=phase_bytes(
+            cache_tokens=retained_tokens,
+            query_tokens=1,
+            attention_workspace_bytes=decode_attention_bytes,
+            extra_bytes=feedback_bytes,
+        ),
+    )
+
+
+def estimate_interleaved_working_memory_bytes(
+    model: "NEOChatModel",
+    *,
+    width: int,
+    height: int,
+    positive_tokens: int,
+    image_conditioned_tokens: int,
+    max_images: int,
+    max_new_tokens: int,
+    device: torch.device,
+) -> int:
+    """Reserve the existing conservative combined interleaved workspace."""
+    return estimate_interleaved_memory_plan(
+        model,
+        width=width,
+        height=height,
+        positive_tokens=positive_tokens,
+        image_conditioned_tokens=image_conditioned_tokens,
+        max_images=max_images,
+        max_new_tokens=max_new_tokens,
+        device=device,
+    ).combined_bytes
 
 
 def _tokens(features: Mapping[str, FeatureValue]) -> int:

@@ -49,6 +49,12 @@ class SenseNovaModelLoader(ModelLoader):
 
             return get_sensenova_language_head_size(model_path)
 
+        if submodel_type in (SubModelType.SenseNovaUnderstanding, SubModelType.SenseNovaGeneration):
+            from invokeai.backend.sensenova.checkpoint import get_sensenova_expert_size
+
+            expert = "understanding" if submodel_type is SubModelType.SenseNovaUnderstanding else "generation"
+            return get_sensenova_expert_size(model_path, expert)
+
         return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
@@ -62,6 +68,12 @@ class SenseNovaModelLoader(ModelLoader):
                 from invokeai.backend.sensenova.checkpoint import load_sensenova_checkpoint
 
                 return load_sensenova_checkpoint(path)
+
+            case SubModelType.SenseNovaUnderstanding | SubModelType.SenseNovaGeneration:
+                from invokeai.backend.sensenova.checkpoint import load_sensenova_checkpoint
+
+                expert = "understanding" if submodel_type is SubModelType.SenseNovaUnderstanding else "generation"
+                return load_sensenova_checkpoint(path, expert=expert)
 
             case SubModelType.VisionEncoder:
                 from invokeai.backend.sensenova.checkpoint import load_sensenova_vision_encoder
