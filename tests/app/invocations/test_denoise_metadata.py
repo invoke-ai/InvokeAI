@@ -768,6 +768,10 @@ def test_ernie_ideogram4_krea2_qwen_denoise_build_metadata() -> None:
     for unset_shift in (0.0, -1.0):
         unset_md = qwen_node.model_copy(update={"shift": unset_shift})._build_metadata().root
         assert unset_md["qwen_image_shift"] == "auto"
+    assert qwen_md["qwen_image_cfg_normalize"] is False
+    assert (
+        qwen_node.model_copy(update={"cfg_normalize": True})._build_metadata().root["qwen_image_cfg_normalize"] is True
+    )
 
     qwen21_node = QwenImage21DenoiseInvocation.model_construct(
         transformer=TransformerField(transformer=tf_id, loras=[LoRAField(lora=lora_1, weight=0.9)]),
