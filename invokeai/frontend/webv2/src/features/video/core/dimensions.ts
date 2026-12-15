@@ -258,7 +258,8 @@ export const snapLtx2FramesDown = (numFrames: number): number =>
 /** A prediction; the graph wires the node's own count. In the `audio` role `fps` sets how many frames are covered. */
 export const ltx2FramesForClip = (conditioning: VideoConditioningClip, fps: number): number => {
   if (conditioning.role === 'video') {
-    return snapLtx2FramesDown(conditioning.clip.numFrames);
+    const { trim } = conditioning;
+    return snapLtx2FramesDown(trim ? trim.endFrame - trim.startFrame + 1 : conditioning.clip.numFrames);
   }
 
   const seconds = conditioning.clip.fps > 0 ? conditioning.clip.numFrames / conditioning.clip.fps : 0;

@@ -39,6 +39,7 @@ import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { MenuActionItem, MenuContent, MenuHeadingGroup, useContextMenu } from '@platform/ui/Menu';
 import { useQuery } from '@tanstack/react-query';
 import {
+  AudioLinesIcon,
   BlendIcon,
   EyeIcon,
   EyeOffIcon,
@@ -54,6 +55,7 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useExtendClip, useGenerateAfterClip, useGenerateTransition } from './regionActions';
+import { useSoundtrackGenerate } from './regionGeneration';
 import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 import { TIMELINE_ITEM_ATTRIBUTE } from './timelineDnd';
@@ -655,6 +657,9 @@ const ClipMenu = ({
   const extender = useExtendClip();
   const extendPlan = useTimeline((state) => extender.plan(state.document, clip));
   const extend = useCallback(() => void extender.run(clip), [clip, extender]);
+  const soundtrack = useSoundtrackGenerate();
+  const soundtrackBlocker = useTimeline((state) => soundtrack.blocker(state.document, clip));
+  const generateSoundtrack = useCallback(() => void soundtrack.run(clip.id), [clip.id, soundtrack]);
   const unlink = useCallback(() => edit((doc) => unlinkClip(doc, clip.id)), [clip.id, edit]);
   const toggleName = useCallback(
     () => edit((doc) => setClipAppearance(doc, clip.id, { hideName: !clip.hideName })),
@@ -718,6 +723,15 @@ const ClipMenu = ({
                 unavailableReason={'reason' in extendPlan ? extendPlan.reason : undefined}
                 value="extend"
                 onSelect={extend}
+              />
+            ) : null}
+            {clip.source.stream === 'video' ? (
+              <MenuActionItem
+                icon={AudioLinesIcon}
+                label={t('widgets.timeline.clipMenu.generateSoundtrack')}
+                unavailableReason={soundtrackBlocker ?? undefined}
+                value="generateSoundtrack"
+                onSelect={generateSoundtrack}
               />
             ) : null}
             {clip.source.stream === 'video' ? (

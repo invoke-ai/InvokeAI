@@ -2,9 +2,10 @@ import type { ModelFrameGrid } from '@features/sequence/core/regions';
 
 import { withCandidates } from '@features/sequence/core/document';
 import { makeClip, makeDocument, makeRegion, SECOND } from '@features/sequence/core/sequence.testing';
+import { createDefaultVideoWidgetValues, resolveVideoMode } from '@features/video';
 import { describe, expect, it } from 'vitest';
 
-import { extendRun, extendSource, runOnce, sameRegionTakes } from './regionGeneration';
+import { extendRun, extendSource, runOnce, sameRegionTakes, soundtrackValues } from './regionGeneration';
 
 /** Accepted counts nearest a request, as the families' rules: Wan 4n + 1 up to 81, LTX-2 8n + 1 up to 257, H3 17n + 90. */
 const gridOf = (fps: number, min: number, step: number, max: number): ModelFrameGrid => ({
@@ -123,5 +124,35 @@ describe('extendSource', () => {
 
   it('reaches back before the clip for the frames the join blends', () => {
     expect(extendSource(clip(2.9, 3), media, 17)).toMatchObject({ endFrame: 89, startFrame: 73 });
+  });
+});
+
+describe('soundtrackValues', () => {
+  it('conditions on the frames the clip shows in the video role, leaving out the panel’s own media', () => {
+    const model = {
+      base: 'ltx-2',
+      format: 'checkpoint',
+      key: 'ltx2',
+      name: 'LTX-2',
+      type: 'main',
+      variant: 'ltx2_dev',
+    };
+    const panel = { ...createDefaultVideoWidgetValues([model as never]), model: model as never };
+    const clip = makeClip('c', {
+      source: { in: SECOND, out: 3 * SECOND, stream: 'video', videoName: 'fox.mp4' },
+    });
+    const values = soundtrackValues(
+      { ...panel, firstFrameImage: { height: 1, image_name: 'a.png', width: 1 }, positivePrompt: 'rain' },
+      clip,
+      { durationSeconds: 10, fps: 30, height: 720, name: 'fox.mp4', width: 1280 }
+    );
+
+    expect(values.conditioningClip).toMatchObject({
+      clip: { video_name: 'fox.mp4' },
+      role: 'video',
+      trim: { endFrame: 89, startFrame: 30 },
+    });
+    expect(values).toMatchObject({ firstFrameImage: null, positivePrompt: 'rain', references: [], sourceVideo: null });
+    expect(resolveVideoMode(values)).toBe('video-to-audio');
   });
 });

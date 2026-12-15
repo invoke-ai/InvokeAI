@@ -864,6 +864,20 @@ const buildLtx2VideoGraph = (settings: VideoSettings, model: MainModelConfig): B
         width: stages.base.width,
       });
 
+      const { trim } = conditioningClip;
+      if (trim) {
+        const range = addNode(graph, {
+          end_frame: toTailAwareIndex(trim.endFrame, conditioningClip.clip.numFrames),
+          id: 'conditioning_range',
+          is_intermediate: true,
+          start_frame: toTailAwareIndex(trim.startFrame, conditioningClip.clip.numFrames),
+          type: 'extract_video_range',
+          use_cache: false,
+          video,
+        });
+        addEdge(graph, range, 'video', videoConditioning, 'video');
+      }
+
       addEdge(graph, modelLoader, 'vae', videoConditioning, 'vae');
       addEdge(graph, videoConditioning, 'video_conditioning', denoise, 'full_video_conditioning');
       addEdge(graph, videoConditioning, 'num_frames', denoise, 'num_frames');

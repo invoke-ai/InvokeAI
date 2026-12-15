@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest';
 import type { SequenceDocument } from './document';
 import type { EditResult } from './edits';
 
-import { parseSequenceDocument } from './document';
+import { parseSequenceDocument, withCandidates } from './document';
 import {
+  acceptCandidate,
   addClip,
   addRegion,
+  addSoundtrack,
   addTrack,
   addTransition,
+  discardCandidates,
   linkClips,
   moveClip,
   moveTrack,
@@ -457,6 +460,70 @@ describe('tracks', () => {
       off: true,
     });
     expect(moveClip(locked, 'v', SECOND)).toMatchObject({ error: { code: 'locked', trackId: 'v1' }, ok: false });
+  });
+});
+
+describe('soundtracks', () => {
+  /** linkedPair with `v` trimmed to start `trimmedIn` into its video, and a soundtrack take made for it then. */
+  const offered = (trimmedIn = 0) => {
+    const trimmed = trimmedIn ? expectDocument(trimClip(linkedPair, 'v', 'in', trimmedIn)) : linkedPair;
+    const withSegment = expectDocument(addSoundtrack(trimmed, 'v'));
+    const segmentId = clipById(withSegment, 'v').soundtrack!.id;
+    const take = { id: 't', queueItemId: 'q', seed: 1, sourceIn: trimmedIn, sourceOut: 2 * SECOND, videoName: 't.mp4' };
+    return { doc: withCandidates(withSegment, new Map([[segmentId, [take]]])), segmentId };
+  };
+  const takeSound = (doc: SequenceDocument) => doc.clips.find((clip) => clip.source.videoName === 't.mp4');
+
+  it('accepts a take in place of the clip’s linked sound, lined up with the frames the clip shows now', () => {
+    const { doc, segmentId } = offered();
+    const accepted = expectDocument(acceptCandidate(doc, 'v', segmentId, 't', 2 * SECOND));
+
+    expect(accepted.clips.map((clip) => clip.id)).not.toContain('a');
+    expect(takeSound(accepted)).toMatchObject({
+      linkId: 'L',
+      source: { in: 0, out: 2 * SECOND },
+      start: 0,
+      trackId: 'a1',
+    });
+    expect(clipById(accepted, 'v').soundtrack!.acceptedCandidateId).toBe('t');
+
+    // Trimmed in by half a second after the run: the take's sound starts that far in.
+    const trimmed = expectDocument(trimClip(doc, 'v', 'in', SECOND / 2));
+    const later = expectDocument(acceptCandidate(trimmed, 'v', segmentId, 't', 2 * SECOND));
+    const v = clipById(later, 'v');
+    expect(takeSound(later)).toMatchObject({ source: { in: SECOND / 2, out: 2 * SECOND }, start: v.start });
+  });
+
+  it('removes the accepted take’s sound and unlinks the clip when that take is discarded', () => {
+    const { doc, segmentId } = offered();
+    const accepted = expectDocument(acceptCandidate(doc, 'v', segmentId, 't', 2 * SECOND));
+    const discarded = expectDocument(discardCandidates(accepted, 'v', segmentId, ['t']));
+
+    expect(takeSound(discarded)).toBeUndefined();
+    expect(clipById(discarded, 'v')).toMatchObject({
+      linkId: null,
+      soundtrack: { acceptedCandidateId: null, candidates: [] },
+    });
+  });
+
+  it('goes out of date when the clip shows more than the take was made for, not less', () => {
+    const { doc, segmentId } = offered(SECOND / 2);
+    const accepted = expectDocument(acceptCandidate(doc, 'v', segmentId, 't', 2 * SECOND));
+    const outOfDate = (next: SequenceDocument) => clipById(next, 'v').soundtrack!.outOfDate;
+
+    expect(outOfDate(accepted)).toBe(false);
+    expect(outOfDate(expectDocument(trimClip(accepted, 'v', 'in', SECOND)))).toBe(false);
+    // Unlinked first: the take's sound starts at its own start, so a linked in point cannot move earlier.
+    const unlinked = expectDocument(unlinkClip(accepted, 'v'));
+    expect(outOfDate(expectDocument(trimClip(unlinked, 'v', 'in', SECOND / 4)))).toBe(true);
+  });
+
+  it('stays with the left piece of a split clip', () => {
+    const { doc } = offered();
+    const split = expectDocument(splitClip(doc, 'v', SECOND));
+    const pictures = split.clips.filter((clip) => clip.source.stream === 'video');
+
+    expect(pictures.map((clip) => clip.soundtrack !== undefined)).toEqual([true, false]);
   });
 });
 

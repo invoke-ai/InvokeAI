@@ -7314,7 +7314,9 @@
         "generateAfter": "Generate after this clip",
         "generateAfterNoRoom": "Make room after this clip on its track first",
         "extend": "Extend",
-        "extendNoModel": "The Video panel model cannot extend a video"
+        "extendNoModel": "The Video panel model cannot extend a video",
+        "generateSoundtrack": "Generate soundtrack",
+        "soundtrackNoModel": "The Video panel model can't generate a soundtrack"
       },
       "transitionLabel": "{{type}} from {{from}} to {{to}}, {{start}} to {{end}}",
       "transitionTypes": {
@@ -7367,6 +7369,7 @@
         "generateSegments": "Generate {{segments}} segments × {{count}} candidates",
         "keyframeMissing": "A keyframe image is no longer in the gallery",
         "cannotGenerate": "This region cannot generate yet",
+        "panelMediaIgnored": "Runs here leave out the Video panel's conditioning clip and references",
         "grabFailed": "A frame of the clip could not be read",
         "takeMissing": "That take could not be read from the gallery, so it was not accepted.",
         "changedDuringGrab": "The timeline changed while frames were being read, so nothing was made. Try again.",

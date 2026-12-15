@@ -7,7 +7,7 @@ import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, KeyboardSensor, MouseSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
 import { getGalleryItemDragData } from '@features/gallery/utility';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
-import { addSegmentCandidates } from '@features/sequence';
+import { addSegmentCandidates, type SegmentTarget } from '@features/sequence';
 import {
   acceptCandidate,
   addClip,
@@ -1778,6 +1778,72 @@ const offerAndAccept = (regionId: string, videoName = 'take.mp4') => {
   }));
   store.edit((current) => acceptCandidate(current, regionId, segmentId, `candidate-${videoName}`, null));
 };
+
+describe('soundtracks', () => {
+  const LTX2 = {
+    ...WAN,
+    base: 'ltx-2',
+    format: 'checkpoint',
+    key: 'ltx2-dev',
+    name: 'LTX-2',
+    variant: 'ltx2_dev',
+  } as ModelConfig;
+
+  it('says why a model without video-to-audio cannot make one', async () => {
+    generation = stubGenerationPort({ videoValues: createDefaultVideoWidgetValues([WAN]) });
+    withFox();
+    await render();
+
+    await rightClick(videoClip());
+    const item = await anyMenuItem('Generate soundtrack');
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    expect(item.textContent).toContain("can't generate a soundtrack");
+  });
+
+  it('queues a run for the clip, stages its takes, and accepts one in place of the clip’s linked sound', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([LTX2]) });
+    withFox();
+    const fox = clipsOf('video')[0]!;
+    const before = clipsOf('audio')[0]!;
+    await render();
+
+    await rightClick(videoClip());
+    await userEvent.click(await anyMenuItem('Generate soundtrack'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const [request] = submit.mock.calls[0]![0] as { target: SegmentTarget; values: { conditioningClip: unknown } }[];
+    const segmentId = doc().clips.find((clip) => clip.id === fox.id)!.soundtrack!.id;
+    expect(request!.target).toEqual({
+      regionId: fox.id,
+      segmentId,
+      sequenceId: doc().id,
+      sourceIn: 0,
+      sourceOut: 4 * SECOND,
+    });
+    expect(request!.values.conditioningClip).toMatchObject({ role: 'video', trim: { startFrame: 0 } });
+    expect(store.getSnapshot().selectedId).toBe(fox.id);
+
+    await act(() =>
+      store.edit((current) => ({
+        blockedRegionIds: [],
+        document: addSegmentCandidates(
+          current,
+          request!.target,
+          'q',
+          [{ index: 0, videoName: 'take.mp4' }],
+          () => 1
+        ) as ReturnType<typeof doc>,
+        ok: true,
+      }))
+    );
+    await userEvent.click(await anyButton('Accept'));
+
+    await vi.waitFor(() => expect(clipsOf('audio').map((clip) => clip.source.videoName)).toEqual(['take.mp4']));
+    expect(clipsOf('audio')[0]).toMatchObject({ linkId: fox.linkId, start: 0, trackId: before.trackId });
+    await run('timeline.undo');
+    expect(clipsOf('audio')).toEqual([before]);
+  });
+});
 
 describe('linked keyframes', () => {
   /** fox.mp4 at 0-4 s, and a 2 s region at 5 s keyed from its last frame, with an accepted take. */

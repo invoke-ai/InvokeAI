@@ -1,4 +1,4 @@
-import type { Region } from '@features/sequence/core/document';
+import type { Clip, Region } from '@features/sequence/core/document';
 
 import { Badge, HStack, Icon, Image, Spinner, Text } from '@chakra-ui/react';
 import { galleryItems } from '@features/gallery';
@@ -11,20 +11,80 @@ import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, SparklesIc
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useOneAtATime, useRegionGenerate } from './regionGeneration';
+import { panelMediaIgnored, useOneAtATime, useRegionGenerate, useSoundtrackGenerate } from './regionGeneration';
 import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
-/** The selected region's Generate and, per segment, its candidates to step through, accept or discard. */
+/**
+ * The selected region's Generate and, per segment, its candidates to step through, accept or discard; for a selected
+ * video clip with a soundtrack, the same for its soundtrack.
+ */
 export const RegionStaging = () => {
   const region = useTimeline(
     (state) => state.document.regions.find((candidate) => candidate.id === state.selectedId),
     Object.is
   );
-  return region ? <RegionStagingBar region={region} /> : null;
+  const soundtracked = useTimeline(
+    (state) => state.document.clips.find((candidate) => candidate.id === state.selectedId && candidate.soundtrack),
+    Object.is
+  );
+  if (region) {
+    return <RegionStagingBar region={region} />;
+  }
+  return soundtracked?.soundtrack ? (
+    <SoundtrackStagingBar clip={soundtracked} segment={soundtracked.soundtrack} />
+  ) : null;
 };
 
-type Candidate = Region['segments'][number]['candidates'][number];
+type Segment = Region['segments'][number];
+type Candidate = Segment['candidates'][number];
+
+/** Said in a staging bar while the Video panel holds media its runs from the timeline leave out. */
+const PanelMediaNote = () => {
+  const { t } = useTranslation();
+  const port = useSequenceGeneration();
+  return panelMediaIgnored(port.videoValues) ? (
+    <Text color="fg.muted" flex="none" fontSize="sm">
+      {t('widgets.timeline.region.panelMediaIgnored')}
+    </Text>
+  ) : null;
+};
+
+const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment }) => {
+  const { t } = useTranslation();
+  const port = useSequenceGeneration();
+  const soundtrack = useSoundtrackGenerate();
+  const doc = useTimeline((state) => state.document, Object.is);
+  const unavailableReason = soundtrack.blocker(doc, clip) ?? undefined;
+  const run = useCallback(() => void soundtrack.run(clip.id), [clip.id, soundtrack]);
+  const regenerate = useCallback(() => soundtrack.run(clip.id), [clip.id, soundtrack]);
+
+  return (
+    <HStack
+      aria-label={t('widgets.timeline.region.staging', { name: clip.source.videoName })}
+      borderTopWidth="1px"
+      borderColor="border.subtle"
+      flex="none"
+      gap="4"
+      overflowX="auto"
+      px="2"
+      py="1"
+      role="group"
+    >
+      <Button colorPalette="brand" size="xs" unavailableReason={unavailableReason} variant="solid" onClick={run}>
+        <SparklesIcon />
+        {t('widgets.timeline.region.generate', { count: port.videoValues?.batchCount ?? 1 })}
+      </Button>
+      <SegmentStaging
+        label={t('widgets.timeline.clipMenu.generateSoundtrack')}
+        regenerate={unavailableReason === undefined ? regenerate : null}
+        regionId={clip.id}
+        segment={segment}
+      />
+      <PanelMediaNote />
+    </HStack>
+  );
+};
 
 const RegionStagingBar = ({ region }: { region: Region }) => {
   const { t } = useTranslation();
@@ -65,6 +125,7 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
           segment={segment}
         />
       ))}
+      <PanelMediaNote />
     </HStack>
   );
 };

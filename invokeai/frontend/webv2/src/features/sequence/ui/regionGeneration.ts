@@ -5,10 +5,11 @@ import type { VideoSourceClip, VideoWidgetValues } from '@features/video';
 import type { TFunction } from 'i18next';
 
 import { galleryImages, galleryItems } from '@features/gallery';
-import { fitRegion } from '@features/sequence/core/edits';
+import { addSoundtrack, fitRegion } from '@features/sequence/core/edits';
 import { regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
 import { type FrameRate, snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import {
+  createVideoConditioningClip,
   createVideoSourceClip,
   getEffectiveVideoModel,
   getVideoDimensions,
@@ -17,6 +18,7 @@ import {
   MINIMAX_H3_FPS,
   snapVideoNumFrames,
 } from '@features/video';
+import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { toaster } from '@platform/ui/toaster';
 import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -173,6 +175,32 @@ const segmentValues = (
     references: [],
     sourceVideo: extension?.source ?? null,
   }));
+};
+
+/** Whether the Video panel holds media (a conditioning clip, references) that runs from the timeline leave out. */
+export const panelMediaIgnored = (values: VideoWidgetValues | null) =>
+  values !== null && (values.conditioningClip !== null || values.references.length > 0);
+
+/**
+ * The Video panel values for a clip's soundtrack: the panel's prompt and model, conditioned on the frames the clip
+ * shows (the video role, which keeps the picture and generates sound); the panel's other conditioning is dropped.
+ */
+export const soundtrackValues = (values: VideoValues, clip: Clip, media: GalleryVideo): VideoWidgetValues => {
+  const shown = extendSource(clip, createVideoSourceClip(media), 1);
+  return {
+    ...values,
+    autoDuration: false,
+    conditioningClip: {
+      ...createVideoConditioningClip(media),
+      role: 'video',
+      trim: { endFrame: shown.endFrame, startFrame: shown.startFrame },
+    },
+    dynamicPromptsEnabled: false,
+    firstFrameImage: null,
+    lastFrameImage: null,
+    references: [],
+    sourceVideo: null,
+  };
 };
 
 const withModel = (port: SequenceGenerationPort) => {
@@ -429,4 +457,87 @@ export const useGenerateNewRegion = () => {
     },
     [port, start, store, t]
   );
+};
+
+/**
+ * Generate soundtrack on a video clip: why it cannot (null when it can), and the action, which gives the clip a
+ * soundtrack segment and queues the panel's batch for it; its takes then stage as a region's do.
+ */
+export const useSoundtrackGenerate = () => {
+  const { t } = useTranslation();
+  const port = useSequenceGeneration();
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const blocker = useCallback(
+    (doc: SequenceDocument, clip: Clip): string | null => {
+      const track = doc.tracks.find((candidate) => candidate.id === clip.trackId);
+      if (track?.locked) {
+        return t('widgets.timeline.notices.locked', { track: track.name });
+      }
+      const values = withModel(port);
+      if (!values) {
+        return t('widgets.timeline.region.needsModel');
+      }
+      if (!isVideoModeSupported(getEffectiveVideoModel(values.model, values), 'video-to-audio')) {
+        return t('widgets.timeline.clipMenu.soundtrackNoModel');
+      }
+      // The model's own refusal, such as a clip too short or too long for one run.
+      return port.validate(soundtrackValues(values, clip, stubMedia(doc, clip)))[0] ?? null;
+    },
+    [port, t]
+  );
+  // shortcut: runs for a clip deleted meanwhile are not cancelled; their results find no segment and are dropped.
+  const run = useCallback(
+    (clipId: string) =>
+      runOnce(store, `soundtrack:${clipId}`, async () => {
+        const owner = captureAccountScope();
+        const clip = store.getSnapshot().document.clips.find((candidate) => candidate.id === clipId);
+        if (!clip || blocker(store.getSnapshot().document, clip)) {
+          return;
+        }
+        const media = await galleryItems.resolve({ kind: 'video', name: clip.source.videoName }).catch(() => null);
+        if (!isAccountScopeCurrent(owner)) {
+          return;
+        }
+        if (media?.kind !== 'video') {
+          toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
+          return;
+        }
+        const values = withModel(port);
+        const now = store.getSnapshot().document.clips.find((candidate) => candidate.id === clipId);
+        const asRun = (shown: Clip | undefined) => shown && JSON.stringify({ ...shown, soundtrack: undefined });
+        if (!values || asRun(now) !== asRun(clip)) {
+          toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
+          return;
+        }
+        const segment = soundtrackValues(values, clip, media);
+        const refusal = port.validate(segment)[0];
+        if (refusal) {
+          toaster.create({ description: refusal, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
+          return;
+        }
+        if (edit((doc) => addSoundtrack(doc, clipId))) {
+          return;
+        }
+        store.select(clipId);
+        const { document } = store.getSnapshot();
+        const segmentId = document.clips.find((candidate) => candidate.id === clipId)?.soundtrack?.id;
+        if (segmentId) {
+          port.submit([
+            {
+              target: {
+                regionId: clipId,
+                segmentId,
+                sequenceId: document.id,
+                sourceIn: clip.source.in,
+                sourceOut: clip.source.out,
+              },
+              values: segment,
+            },
+          ]);
+        }
+      }),
+    [blocker, edit, port, store, t]
+  );
+  return { blocker, run };
 };

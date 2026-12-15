@@ -680,6 +680,21 @@ describe('compileVideoGraph — LTX-2', () => {
     expect(hasEdge(backendGraph, conditioning.id, 'audio_conditioning', output.id, 'source_audio')).toBe(true);
   });
 
+  it('conditions a soundtrack on the trimmed part of a clip only', () => {
+    const model = ltx2Model('ltx2_dev');
+    const trim = { endFrame: 40, startFrame: 8 };
+    const { backendGraph } = compileVideoGraph(
+      ltx2SettingsFor(model, { conditioningClip: { clip: LTX2_CLIP, fpsKnown: true, role: 'video', trim } }),
+      model
+    );
+    const range = nodeOfType(backendGraph, 'extract_video_range');
+
+    expect(range).toMatchObject({ end_frame: 40, start_frame: 8, video: { video_name: LTX2_CLIP.video_name } });
+    expect(hasEdge(backendGraph, range.id, 'video', 'video_conditioning', 'video')).toBe(true);
+    // 33 trimmed frames, already on the 8n + 1 grid.
+    expect(backendGraph.nodes.denoise_latents).toMatchObject({ num_frames: 33 });
+  });
+
   it('records the conditioning clip and the frames that ran, for recall', () => {
     const model = ltx2Model('ltx2_dev');
     const { backendGraph } = compileVideoGraph(

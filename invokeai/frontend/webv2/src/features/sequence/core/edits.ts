@@ -232,6 +232,19 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
     }
   }
 
+  // A soundtrack was made for the part of the video its clip showed; showing more of it than that makes it stale.
+  clips = clips.map((clip) => {
+    const soundtrack = clip.soundtrack;
+    const take = soundtrack?.candidates.find((candidate) => candidate.id === soundtrack.acceptedCandidateId);
+    const outgrown =
+      take?.sourceIn !== undefined &&
+      take.sourceOut !== undefined &&
+      (clip.source.in < take.sourceIn || clip.source.out > take.sourceOut);
+    return soundtrack && outgrown && !soundtrack.outOfDate
+      ? { ...clip, soundtrack: { ...soundtrack, outOfDate: true } }
+      : clip;
+  });
+
   const document = { ...next, clips, regions };
   const parsed = parseSequenceDocument(document);
   return parsed.ok
@@ -365,6 +378,8 @@ export const splitClip = (doc: SequenceDocument, clipId: string, at: number): Ed
         fadeOut: clampFade(other.fadeOut, other.source.out - cut),
         id: rightIds.get(other.id)!,
         linkId: rightLinkId,
+        // The soundtrack's takes and their sound stay with the left piece.
+        soundtrack: undefined,
         source: { ...other.source, in: cut },
         start: time,
       },
@@ -1138,6 +1153,7 @@ export const regenerateSpan = (
     fadeOut: clip.fadeOut === undefined ? undefined : Math.min(clip.fadeOut, clip.source.out - cutOut),
     id: rightId,
     linkId: linkSide === 'right' ? clip.linkId : null,
+    soundtrack: undefined,
     source: { ...clip.source, in: cutOut },
     start: to,
   };
@@ -1365,9 +1381,9 @@ const acceptedName = (segment: Region['segments'][number]) =>
   segment.candidates.find((candidate) => candidate.id === segment.acceptedCandidateId)?.videoName;
 
 /**
- * Accepts a candidate for a segment. `soundTicks` (the video's length, when the gallery says it has sound) adds its
- * sound as an unlinked clip beside the region's track (`soundTrack`), replacing the sound the segment's
- * previous accept added.
+ * Accepts a candidate for a segment; with `regionId` naming a clip, its soundtrack's (`acceptSoundtrack`). For a
+ * region, `soundTicks` (the video's length, when the gallery says it has sound) adds its sound as an unlinked clip
+ * beside the region's track (`soundTrack`), replacing the sound the segment's previous accept added.
  */
 export const acceptCandidate = (
   doc: SequenceDocument,
@@ -1376,6 +1392,10 @@ export const acceptCandidate = (
   candidateId: string,
   soundTicks: number | null
 ): EditResult => {
+  const clip = soundtrackClip(doc, regionId, segmentId);
+  if (clip) {
+    return acceptSoundtrack(doc, clip, candidateId, soundTicks);
+  }
   const region = doc.regions.find((candidate) => candidate.id === regionId);
   const segment = region?.segments.find((candidate) => candidate.id === segmentId);
   const chosen = segment?.candidates.find((candidate) => candidate.id === candidateId);
@@ -1404,36 +1424,163 @@ export const acceptCandidate = (
   const length =
     placed && soundTicks !== null && !region.keepsSound ? segmentPlayTicks(placed, soundTicks, frameTicks(doc)) : 0;
   if (placed && length > 0) {
-    const current = next;
-    const beside = soundTrack(current, region.trackId, start, length);
-    let trackId = beside.trackId;
-    if (trackId === undefined) {
-      trackId = createItemId('track');
-      const added = addTrack(current, 'audio', trackId, beside.at);
-      if (!added.ok) {
-        return added;
-      }
-      next = added.document;
+    const room = withSoundTrack(next, region.trackId, start, length);
+    if (!room.ok) {
+      return room;
     }
     const sound: Clip = {
       id: createItemId('clip'),
       linkId: null,
       source: { in: placed.in, out: placed.in + length, stream: 'audio', videoName: placed.videoName },
       start,
-      trackId,
+      trackId: room.trackId,
     };
-    next = { ...next, clips: [...next.clips, sound] };
+    next = { ...room.document, clips: [...room.document.clips, sound] };
   }
   return commit(doc, next);
 };
 
-/** Drops candidates from a segment; dropping the accepted one un-accepts it and removes the sound it added. */
+/** `doc` with an audio track beside `pictureTrackId` that has room (`soundTrack`), added when none has. */
+const withSoundTrack = (
+  doc: SequenceDocument,
+  pictureTrackId: string,
+  start: number,
+  length: number
+): { ok: true; document: SequenceDocument; trackId: string } | { ok: false; error: EditError } => {
+  const beside = soundTrack(doc, pictureTrackId, start, length);
+  if (beside.trackId !== undefined) {
+    return { document: doc, ok: true, trackId: beside.trackId };
+  }
+  const trackId = createItemId('track');
+  const added = addTrack(doc, 'audio', trackId, beside.at);
+  return added.ok ? { document: added.document, ok: true, trackId } : added;
+};
+
+/** Gives a video clip a soundtrack segment for runs to fill; a clip that has one keeps it. */
+export const addSoundtrack = (doc: SequenceDocument, clipId: string): EditResult => {
+  const clip = doc.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) {
+    return notFound(clipId);
+  }
+  if (clip.source.stream !== 'video') {
+    return invalid(`clip ${clipId} has no picture to make a soundtrack for`);
+  }
+  return commit(doc, {
+    ...doc,
+    clips: doc.clips.map((other) =>
+      other.id === clipId ? { ...other, soundtrack: clip.soundtrack ?? newSegment() } : other
+    ),
+  });
+};
+
+/**
+ * Accepts a soundtrack take: its sound replaces the clip's linked sound (Undo brings that back), lined up with the
+ * frames the clip shows, which a trim since the run may have moved.
+ */
+const acceptSoundtrack = (
+  doc: SequenceDocument,
+  clip: Clip & { soundtrack: Region['segments'][number] },
+  candidateId: string,
+  soundTicks: number | null
+): EditResult => {
+  const chosen = clip.soundtrack.candidates.find((candidate) => candidate.id === candidateId);
+  if (!chosen?.videoName) {
+    return notFound(candidateId);
+  }
+  const frame = frameTicks(doc);
+  // Where the clip's in point now falls in the take, which starts at the in point the run saw.
+  const offset = clip.source.in - (chosen.sourceIn ?? clip.source.in);
+  const soundIn = Math.max(0, offset);
+  const start = clip.start + Math.max(0, -offset);
+  // shortcut: the take is cut down to LTX-2's 8n + 1 frames, so its sound can end up to 7 frames before the clip
+  // does, and trimming the clip out later does not stretch it; generate again for a longer clip.
+  const length =
+    soundTicks === null ? 0 : Math.floor(Math.min(soundTicks - soundIn, clipEnd(clip) - start) / frame) * frame;
+  if (length <= 0) {
+    return invalid(`${TAKE_TOO_SHORT}: ${clip.id}`);
+  }
+  const partner = partnerOf(doc, clip);
+  const linkId = clip.linkId ?? createItemId('link');
+  const cleared: SequenceDocument = {
+    ...doc,
+    clips: doc.clips.flatMap((other) => {
+      if (other.id === partner?.id) {
+        return [];
+      }
+      return other.id === clip.id
+        ? [{ ...other, linkId, soundtrack: { ...clip.soundtrack, acceptedCandidateId: candidateId, outOfDate: false } }]
+        : [other];
+    }),
+  };
+  const room = withSoundTrack(cleared, clip.trackId, start, length);
+  if (!room.ok) {
+    return room;
+  }
+  const sound: Clip = {
+    id: createItemId('clip'),
+    linkId,
+    source: { in: soundIn, out: soundIn + length, stream: 'audio', videoName: chosen.videoName },
+    start,
+    trackId: room.trackId,
+  };
+  return commit(doc, { ...room.document, clips: [...room.document.clips, sound] });
+};
+
+/** Drops soundtrack takes; dropping the accepted one removes its sound and unlinks the clip. */
+const discardSoundtrack = (
+  doc: SequenceDocument,
+  clip: Clip & { soundtrack: Region['segments'][number] },
+  candidateIds: readonly string[]
+): EditResult => {
+  const dropped = new Set(candidateIds);
+  const soundtrack = clip.soundtrack;
+  const unaccepts = soundtrack.acceptedCandidateId !== null && dropped.has(soundtrack.acceptedCandidateId);
+  const taken = acceptedName(soundtrack);
+  const partner = partnerOf(doc, clip);
+  const removes = unaccepts && partner?.source.videoName === taken;
+  return commit(doc, {
+    ...doc,
+    clips: doc.clips.flatMap((other) => {
+      if (removes && other.id === partner?.id) {
+        return [];
+      }
+      return other.id === clip.id
+        ? [
+            {
+              ...other,
+              linkId: removes ? null : other.linkId,
+              soundtrack: {
+                ...soundtrack,
+                acceptedCandidateId: unaccepts ? null : soundtrack.acceptedCandidateId,
+                candidates: soundtrack.candidates.filter((candidate) => !dropped.has(candidate.id)),
+              },
+            },
+          ]
+        : [other];
+    }),
+  });
+};
+
+/** The clip whose soundtrack segment `segmentId` is, when `clipId` names one. */
+const soundtrackClip = (doc: SequenceDocument, clipId: string, segmentId: string) => {
+  const clip = doc.clips.find((candidate) => candidate.id === clipId);
+  return clip?.soundtrack?.id === segmentId ? (clip as Clip & { soundtrack: Region['segments'][number] }) : undefined;
+};
+
+/**
+ * Drops candidates from a segment (a soundtrack's when `regionId` names a clip); dropping the accepted one un-accepts
+ * it and removes the sound it added.
+ */
 export const discardCandidates = (
   doc: SequenceDocument,
   regionId: string,
   segmentId: string,
   candidateIds: readonly string[]
 ): EditResult => {
+  const clip = soundtrackClip(doc, regionId, segmentId);
+  if (clip) {
+    return discardSoundtrack(doc, clip, candidateIds);
+  }
   const region = doc.regions.find((candidate) => candidate.id === regionId);
   const segment = region?.segments.find((candidate) => candidate.id === segmentId);
   if (!region || !segment) {
