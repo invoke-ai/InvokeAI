@@ -1,0 +1,39 @@
+---
+title: OpenRouter
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke supports image generation through [OpenRouter](https://openrouter.ai)'s unified Image API across models from OpenAI, Google, Black Forest Labs, ByteDance, and others.
+
+## Getting an API Key
+
+<Steps>
+1. Open the [OpenRouter API Keys](https://openrouter.ai/settings/keys) page and sign in.
+2. Create a new API key.
+3. Ensure your OpenRouter account has available credits — image requests are billed per generation.
+</Steps>
+
+## Configuration
+
+Add your key to `api_keys.yaml` in your Invoke root directory (or configure it in **External Providers** in the Model Manager):
+
+```yaml
+external_openrouter_api_key: "sk-or-..."
+
+# Optional — override the API base URL if using a compatible proxy
+external_openrouter_base_url: "https://openrouter.ai"
+```
+
+Restart Invoke after editing `api_keys.yaml`, or save the key through the UI to automatically install OpenRouter starter models.
+
+## Available Starter Models
+
+| Model | Modes | Reference Images | Notes |
+| --- | --- | --- | --- |
+| **OpenRouter GPT Image 2.5** | txt2img, img2img | up to 16 | `openai/gpt-image-2.5-sunburst`, batch up to 4. |
+| **OpenRouter FLUX.3 Image** | txt2img, img2img | up to 10 | `black-forest-labs/flux-3-image`, 1K/2K/4K resolution presets. |
+| **OpenRouter Gemini 3 Pro Image** | txt2img, img2img | up to 14 | `google/gemini-3-pro-image`, 1K/2K/4K resolution presets. |
+| **OpenRouter Seedream 5.0 Pro** | txt2img, img2img | up to 14 | `bytedance-seed/seedream-5-0-pro`, supports seed control and 1K/2K presets. |
+
+Custom models hosted on OpenRouter can also be installed via `external://openrouter/<author>/<model-id>`.

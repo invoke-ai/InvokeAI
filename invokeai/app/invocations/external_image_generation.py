@@ -377,3 +377,26 @@ class AtlasCloudImageGenerationInvocation(BaseExternalImageGenerationInvocation)
     )
     mask_image: ImageField | None = InputField(default=None, description="Mask image for inpaint", ui_hidden=True)
     reference_images: list[ImageField] = InputField(default=[], description="Reference images", ui_hidden=True)
+
+
+@invocation(
+    "openrouter_image_generation",
+    title="OpenRouter Image Generation",
+    tags=["external", "generation", "openrouter"],
+    category="image",
+    version="1.0.0",
+)
+class OpenRouterImageGenerationInvocation(BaseExternalImageGenerationInvocation):
+    """Generate images through OpenRouter's unified Image API."""
+
+    provider_id = "openrouter"
+
+    model: ModelIdentifierField = InputField(
+        description=FieldDescriptions.main_model,
+        ui_model_base=[BaseModelType.External],
+        ui_model_type=[ModelType.ExternalImageGenerator],
+        ui_model_format=[ModelFormat.ExternalApi],
+        ui_model_provider_id=["openrouter"],
+    )
+
+    mask_image: ImageField | None = InputField(default=None, description="Mask image for inpaint", ui_hidden=True)
