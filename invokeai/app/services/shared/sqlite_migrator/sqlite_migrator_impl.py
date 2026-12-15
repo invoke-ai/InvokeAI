@@ -34,7 +34,7 @@ from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import 
 MIGRATION_LOCK_TIMEOUT_SECONDS = 600
 # How to go back to an older version after an update, and how to restore a backup. Named in the warning before an
 # existing database is updated and in the error for a database a newer version updated.
-UPGRADE_DOCS_URL = "https://v7.invoke.ai/start-here/upgrading/"
+UPGRADE_DOCS_URL = "https://invoke.ai/start-here/upgrading/"
 
 
 class Migrator:

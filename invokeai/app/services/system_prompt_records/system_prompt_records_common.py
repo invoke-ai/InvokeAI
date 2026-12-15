@@ -24,6 +24,10 @@ that later switched to multiuser it owns ordinary user-created prompts too. Visi
 decided by `is_public` alone -- the seeded defaults are seeded with `is_public=TRUE`.
 """
 
+BUNDLED_SYSTEM_PROMPT_ID_PREFIX = "0f8f5b2e-1c9e-4f2a-9a4e-1f1f1f1f"
+"""Every seeded default prompt's id starts with it; no generated (uuid4) id does. Unlike the owner, it tells the
+seeded prompts from those made in single-user mode, which are public too."""
+
 
 class SystemPromptNotFoundError(Exception):
     """Raised when a system prompt is not found"""

@@ -86,6 +86,7 @@ vi.mock('./RunLayerWorkflowDialog', async (importOriginal) => {
   const binding = (name: string) => ({ fieldName: name, label: name, nodeId: 'processor' });
   const choices = [
     active,
+    { ...active, document: { ...document, id: 'draft-copy' } },
     {
       canRunWorkflow: true,
       document: { ...document, id: 'retouch', name: 'Retouch' },
@@ -245,16 +246,23 @@ it('opens on the active draft and only runs another workflow once its bindings a
   const dialog = page.getByRole('dialog', { name: 'Run workflow from layer' });
   const workflow = dialog.getByRole('combobox', { name: 'Project workflow' });
   const run = dialog.getByRole('button', { name: 'Run', exact: true });
-  await expect.element(workflow).toHaveTextContent('Draft');
+  await expect.element(workflow).toHaveTextContent('Draft (open now)');
+  await expect.element(dialog.getByText(/Choose another workflow under Project workflow/)).toBeVisible();
   await expect.element(run).toBeDisabled();
   const choose = async (label: string, option: string) => {
     await act(() => dialog.getByRole('combobox', { name: label }).click());
     await act(() => page.getByRole('option', { name: option, exact: true }).click());
   };
 
+  await choose('Project workflow', 'Draft (2)');
+  await expect.element(workflow).toHaveTextContent('Draft (2)');
   await choose('Project workflow', 'Retouch');
-  await expect.element(dialog.getByText('Portrait', { exact: true })).toBeVisible();
-  await expect.element(dialog.getByText('Result', { exact: true })).toBeVisible();
+  const input = dialog.getByRole('combobox', { name: 'Workflow image input' });
+  const output = dialog.getByRole('combobox', { name: 'Workflow image output' });
+  await expect.element(input).toHaveTextContent('Portrait');
+  await expect.element(input).toBeDisabled();
+  await expect.element(output).toHaveTextContent('Result');
+  await expect.element(output).toBeDisabled();
   await expect.element(run).toBeEnabled();
 
   await choose('Project workflow', 'Composite');

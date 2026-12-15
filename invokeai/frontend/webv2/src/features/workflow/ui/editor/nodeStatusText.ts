@@ -2,7 +2,7 @@ import type { FieldInputTemplate, WorkflowInvocationNode } from '@features/workf
 import type { WorkflowNodeExecutionState as NodeExecutionState } from '@features/workflow/ui/contracts';
 import type { TFunction } from 'i18next';
 
-import { isModelFieldType, type WorkflowFieldIssue } from '@features/workflow/utility';
+import { isModelFieldType, type WorkflowFieldIssue, type WorkflowFieldIssueCode } from '@features/workflow/utility';
 
 /** A node's status wording, shared by its header (labels) and its status panel, which loads on first open. */
 
@@ -30,13 +30,22 @@ export const getNodeExecutionError = (
 const getProgressPercent = (execution: NodeExecutionState): number | null =>
   execution.progress === null ? null : Math.round(execution.progress * 100);
 
+const FIELD_ISSUE_REASON_KEYS = {
+  outsideFormLimits: 'nodes.fieldIssue.outsideFormLimits',
+  savedWorkflowUnavailable: 'nodes.fieldIssue.savedWorkflowUnavailable',
+} as const satisfies Record<WorkflowFieldIssueCode, string>;
+
+/** Every surface words an issue's reason through this, so node status and form errors cannot drift. */
+export const getFieldIssueReason = (t: TFunction, issue: WorkflowFieldIssue): string =>
+  issue.code === undefined ? issue.reason : t(FIELD_ISSUE_REASON_KEYS[issue.code]);
+
 /** What a field needs, in words: a model to pick, a value, a connection, or what its value breaks. */
 export const getFieldIssueMessage = (t: TFunction, { issue, label, template }: InvocationNodeFieldIssue): string =>
   issue.kind === 'missingValue'
     ? t(isModelFieldType(template.type) ? 'nodes.status.pickModel' : 'nodes.status.fieldRequired', { field: label })
     : issue.kind === 'missingConnection'
       ? t('nodes.status.needsConnection', { field: label })
-      : t('nodes.status.fieldInvalid', { field: label, reason: issue.reason });
+      : t('nodes.status.fieldInvalid', { field: label, reason: getFieldIssueReason(t, issue) });
 
 export const getExecutionStatusText = (t: TFunction, execution: NodeExecutionState): string => {
   if (execution.status === 'running') {

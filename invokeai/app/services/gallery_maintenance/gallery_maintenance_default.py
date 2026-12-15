@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import stat
 import tempfile
@@ -848,6 +847,7 @@ class GalleryMaintenanceService:
         quarantine_directory: Path | None = None
         quarantined_source: Path | None = None
         source_quarantined = False
+        archived_digest = hashlib.sha256()
         try:
             temporary_fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with open(source, "rb") as source_file, os.fdopen(temporary_fd, "wb") as destination_file:
@@ -858,7 +858,9 @@ class GalleryMaintenanceService:
                 # the full path signature (including ctime) is checked before source removal.
                 if GalleryMaintenanceService._signature(before)[:5] != expected[:5]:
                     raise OSError("Source changed after preview validation")
-                shutil.copyfileobj(source_file, destination_file, length=1024 * 1024)
+                while chunk := source_file.read(1024 * 1024):
+                    archived_digest.update(chunk)
+                    destination_file.write(chunk)
                 destination_file.flush()
                 os.fsync(destination_file.fileno())
                 after = os.fstat(source_file.fileno())
@@ -878,9 +880,11 @@ class GalleryMaintenanceService:
             GalleryMaintenanceService.__fsync_directory(source.parent)
             moved_stat = quarantined_source.lstat()
             moved_signature = GalleryMaintenanceService._signature(moved_stat)
-            # Rename may update ctime, so compare identity, type, size, and mtime. The full
-            # preview signature was checked immediately before the atomic same-directory move.
-            if moved_signature[:5] != expected[:5]:
+            # The full preview signature was checked immediately before the atomic move into the
+            # quarantine subdirectory; the move may update ctime, so only the stable fields are compared.
+            if not GalleryMaintenanceService._moved_file_unchanged(
+                quarantined_source, moved_signature, expected, archived_digest.digest()
+            ):
                 raise OSError("Source changed before archive completion")
             quarantined_source.unlink()
             source_quarantined = False
@@ -910,9 +914,33 @@ class GalleryMaintenanceService:
                 except OSError:
                     pass
 
+    @staticmethod
+    def _moved_file_unchanged(
+        moved: Path, moved_signature: _StatSignature, expected: _StatSignature, digest: bytes
+    ) -> bool:
+        """Whether a file moved into a quarantine subdirectory is still the file that was validated.
+
+        Device, mode, size, and mtime must match. The inode must match too, except that FAT/exFAT derive
+        the file ID from the file's location (containing directory and entry offset), so a move changes
+        it there. Then the moved bytes must hash to `digest`; an unchanged inode reads nothing.
+        """
+        if moved_signature[:1] + moved_signature[2:5] != expected[:1] + expected[2:5]:
+            return False
+        if moved_signature[1] == expected[1]:
+            return True
+        with open(moved, "rb") as file:
+            return hashlib.file_digest(file, "sha256").digest() == digest
+
     def _remove_generated_thumbnail(self, thumbnail: Path, expected: _StatSignature) -> None:
         if self._path_signature(thumbnail) != expected:
             return
+        # Hash the file this handle is bound to, before the move: a replacement that landed after the
+        # signature check has another identity and is left alone, and a read failure keeps the thumbnail.
+        with open(thumbnail, "rb") as file:
+            # fstat ctime can differ from the path signature on Windows, so only the stable fields compare.
+            if self._signature(os.fstat(file.fileno()))[:5] != expected[:5]:
+                return
+            expected_digest = hashlib.file_digest(file, "sha256").digest()
 
         quarantine_directory = Path(tempfile.mkdtemp(prefix=".thumbnail-rollback-", dir=thumbnail.parent))
         quarantined_thumbnail = quarantine_directory / thumbnail.name
@@ -924,7 +952,9 @@ class GalleryMaintenanceService:
             self.__fsync_directory(quarantine_directory)
             self.__fsync_directory(thumbnail.parent)
             moved_signature = self._path_signature(quarantined_thumbnail)
-            if moved_signature is None or moved_signature[:5] != expected[:5]:
+            if moved_signature is None or not self._moved_file_unchanged(
+                quarantined_thumbnail, moved_signature, expected, expected_digest
+            ):
                 self._restore_quarantined_thumbnail(quarantined_thumbnail, thumbnail)
                 thumbnail_quarantined = quarantined_thumbnail.exists()
                 return
