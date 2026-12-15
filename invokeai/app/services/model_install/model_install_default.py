@@ -373,7 +373,9 @@ def _unreadable_entry_error(entry: Path, found: _Classification) -> OSError:
 
 def _refusal_to_cache(downloaded: Path, found: _Classification) -> ValueError:
     """Why a finished download cannot be published."""
-    if found.state is _EntryState.IGNORED:
+    if _is_link(downloaded):
+        reason = "it is a symlink or junction, and the cache holds only what a download wrote itself"
+    elif found.state is _EntryState.IGNORED:
         reason = "it is a file a file manager adds to folders, which the cache never returns"
     elif found.state is _EntryState.LEGACY_PARTIAL:
         reason = (
@@ -1812,7 +1814,8 @@ class ModelInstallService(ModelInstallServiceBase):
         #
         # A source directory, `.staging` or `.locks` that is a symlink or junction is checked right before anything in
         # the cache is renamed or removed through it, and again under the lock before publishing (a link made in
-        # between is not guarded against). Hits write nothing, so a linked source directory holding a finished entry
+        # between is not guarded against). Under the lock, publishing first checks that the staging directory is still
+        # the one this call made, and refuses a download that is itself a link. Hits write nothing, so a linked source directory holding a finished entry
         # is served. A link to a repo directory or file is served only if what it leads to is finished; otherwise it
         # fails the call like any entry that cannot be read. The cleanup removes the staging directory (and its lock
         # file) only if it is still the one this call created, reached through a real `.staging`: a swapped one is
@@ -1861,6 +1864,13 @@ class ModelInstallService(ModelInstallServiceBase):
                     raise Exception(job.error)
                 assert job.download_path is not None
                 with self._holding_cache_file_lock(file_lock, model_path):
+                    # Before publishing touches anything (it also moves partials into `staging`): the directory
+                    # that was downloaded into must still be the one this call made.
+                    if created is None or not self._is_own_staging(staging, created):
+                        raise ValueError(
+                            f"The staging directory {staging} was replaced during the download; nothing was "
+                            "cached. Try again."
+                        )
                     entry = self._publish_cache_entry(staging / job.download_path.name, model_path, staging)
                 return entry
             finally:
@@ -1929,8 +1939,8 @@ class ModelInstallService(ModelInstallServiceBase):
     def _publish_cache_entry(self, downloaded: Path, model_path: Path, staging: Path) -> Path:
         """Rename a finished download into the cache directory unless a completed entry is there; return the entry.
 
-        The caller holds the cache directory's lock file, so nothing else changes the directory meanwhile. A rename
-        only: a copy fallback would show readers, who take no lock, a half-written entry that looks complete.
+        The caller holds the cache directory's lock file, so nothing else changes the directory meanwhile, and has
+        checked that `staging` is the directory it made. A rename only: a copy fallback would show readers, who take no lock, a half-written entry that looks complete.
 
         The directory is published into only when every entry in it is positively known: a complete one is returned
         as the result, unfinished ones (an older version's, whatever their age) are set aside into `staging`, which
@@ -1942,8 +1952,9 @@ class ModelInstallService(ModelInstallServiceBase):
         target's name); a leftover `.downloading` file only clutters, and lookup skips it, so one that cannot be moved
         (an older version still holds it open) is logged and left.
         """
+        # A download never produces a link; one here was put there, and renaming it would publish external data.
         found = _classify_cache_entry(downloaded)
-        if found.state is not _EntryState.COMPLETE:
+        if _is_link(downloaded) or found.state is not _EntryState.COMPLETE:
             raise _refusal_to_cache(downloaded, found) from found.error
         # The link check made before the download is stale by now: nothing may be renamed or removed through a link.
         self._reject_linked_cache_directories(model_path)

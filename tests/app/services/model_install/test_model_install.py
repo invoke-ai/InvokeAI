@@ -9029,6 +9029,107 @@ def test_a_staging_directory_swapped_for_a_link_never_deletes_what_the_link_lead
         pass
 
 
+def _before_publication(mm2_installer: ModelInstallService, monkeypatch: pytest.MonkeyPatch, action: Any) -> None:
+    """Run `action` once the download has finished, right before the publication lock is taken."""
+    real = mm2_installer._holding_cache_file_lock
+
+    def _hold(*args: Any, **kwargs: Any) -> Any:
+        action()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mm2_installer, "_holding_cache_file_lock", _hold)
+
+
+def _external_tree(tmp_path: Path) -> Path:
+    external = tmp_path / "external"
+    (external / "sub").mkdir(parents=True)
+    (external / "asset.bin").write_bytes(b"external")
+    (external / "sub" / "notes.txt").write_bytes(b"keep")
+    return external
+
+
+@pytest.mark.parametrize("replacement", ["symlink", "junction", "directory"])
+def test_a_staging_child_replaced_after_the_download_is_never_published(
+    mm2_installer: ModelInstallService,
+    mm2_session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    replacement: str,
+) -> None:
+    """Only `dl-<uuid>` is replaced (by a link, or by a real directory with an `asset.bin` of its own); `.staging`
+    stays what it was. Publishing must not rename that file into the cache and return its bytes."""
+    url = "https://example.test/asset.bin"
+    adapter = _NumberedPayloadAdapter([b"first", b"second"], ["asset.bin", "asset.bin"])
+    mm2_session.mount(url, adapter)
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    names = iter([f"dl-{'f' * 32}", f"dl-{'0' * 32}"])
+    monkeypatch.setattr(model_install_default, "_new_staging_name", lambda: next(names))
+    staging = _staging_root(cache_dir) / f"dl-{'f' * 32}"
+    external = _external_tree(tmp_path)
+
+    def _swap() -> None:
+        os.rename(staging, tmp_path / "aside")
+        if replacement == "directory":
+            shutil.copytree(external, staging)
+        else:
+            _make_dir_link(staging, external, replacement)
+
+    _before_publication(mm2_installer, monkeypatch, _swap)
+    before = _snapshot(external)
+
+    with pytest.raises(ValueError, match="replaced") as raised:
+        mm2_installer.download_and_cache_model(url)
+
+    assert _snapshot(external) == before
+    assert not cache_dir.exists() or list(cache_dir.iterdir()) == []
+    assert (tmp_path / "aside" / "asset.bin").read_bytes() == b"first"  # nothing was renamed out of the real one
+    # `raised` keeps the failed call's frames alive: a freed frame would let filelock's `__del__` release the lock.
+    assert raised.value is not None
+    with mm2_installer._cache_file_lock(cache_dir).acquire(timeout=0):
+        pass
+    with FileLock(staging.with_name(f"{staging.name}.lock")).acquire(timeout=0):
+        pass
+
+    monkeypatch.undo()
+    monkeypatch.setattr(model_install_default, "_new_staging_name", lambda: f"dl-{'1' * 32}")
+    entry = mm2_installer.download_and_cache_model(url)
+    assert entry.read_bytes() == b"second"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction", "file symlink"])
+def test_a_download_replaced_by_a_link_is_never_published(
+    mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The top-level download inside the staging directory is swapped for a link to finished external data: the lookup
+    would serve such a link, but publishing renames it, which would put a link to external data in the cache."""
+    url = "https://example.test/asset.bin"
+    mm2_session.mount(url, _NumberedPayloadAdapter([b"payload"], ["asset.bin"]))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    names = iter([f"dl-{'f' * 32}", f"dl-{'0' * 32}"])
+    monkeypatch.setattr(model_install_default, "_new_staging_name", lambda: next(names))
+    downloaded = _staging_root(cache_dir) / f"dl-{'f' * 32}" / "asset.bin"
+    external = _external_tree(tmp_path)
+
+    def _swap() -> None:
+        downloaded.unlink()
+        if kind == "file symlink":
+            try:
+                downloaded.symlink_to(external / "asset.bin")
+            except OSError:
+                pytest.skip("cannot create symlinks here")
+        else:
+            _make_dir_link(downloaded, external, kind)
+
+    _before_publication(mm2_installer, monkeypatch, _swap)
+    before = _snapshot(external)
+
+    with pytest.raises(ValueError, match="cannot be cached: it is a symlink or junction"):
+        mm2_installer.download_and_cache_model(url)
+
+    assert _snapshot(external) == before
+    assert not cache_dir.exists() or list(cache_dir.iterdir()) == []
+
+
 @pytest.mark.parametrize("kind", ["symlink", "junction"])
 def test_a_linked_repo_directory_is_served_only_when_what_it_leads_to_is_finished(
     mm2_installer: ModelInstallService, mm2_session, tmp_path: Path, kind: str
