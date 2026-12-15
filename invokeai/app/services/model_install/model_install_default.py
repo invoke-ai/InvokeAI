@@ -1815,9 +1815,9 @@ class ModelInstallService(ModelInstallServiceBase):
         # A source directory, `.staging` or `.locks` that is a symlink or junction is checked right before anything in
         # the cache is renamed or removed through it, and again under the lock before publishing (a link made in
         # between is not guarded against). Under the lock, publishing first checks that the staging directory is still
-        # the one this call made, and refuses a download that is itself a link. Hits write nothing, so a linked source directory holding a finished entry
-        # is served. A link to a repo directory or file is served only if what it leads to is finished; otherwise it
-        # fails the call like any entry that cannot be read. The cleanup removes the staging directory (and its lock
+        # the one this call made, and refuses a download that is itself a link. Hits write nothing, so a linked source
+        # directory holding a finished entry is served. A link to a repo directory or file is served only if what it
+        # leads to is finished; otherwise it fails the call like any entry that cannot be read. The cleanup removes the staging directory (and its lock
         # file) only if it is still the one this call created, reached through a real `.staging`: a swapped one is
         # left alone.
         #
@@ -1940,7 +1940,8 @@ class ModelInstallService(ModelInstallServiceBase):
         """Rename a finished download into the cache directory unless a completed entry is there; return the entry.
 
         The caller holds the cache directory's lock file, so nothing else changes the directory meanwhile, and has
-        checked that `staging` is the directory it made. A rename only: a copy fallback would show readers, who take no lock, a half-written entry that looks complete.
+        checked that `staging` is the directory it made. A rename only: a copy fallback would show readers, who take no
+        lock, a half-written entry that looks complete.
 
         The directory is published into only when every entry in it is positively known: a complete one is returned
         as the result, unfinished ones (an older version's, whatever their age) are set aside into `staging`, which
