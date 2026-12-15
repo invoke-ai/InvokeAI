@@ -64,6 +64,14 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
   Installation abgelehnt. Ideogram 4 lehnt die torchao-Exporte ab, die es erkennt; ein Export, der auch die Projektionen quantisiert hat, an denen Ideogram 4
   erkannt wird, wird gar nicht als Ideogram 4 installiert. Die anderen Low-Bit-Layouts von ComfyUI (`w4a8`, `w6a8`, SVDQuant)
   werden nicht unterstützt; Krea-2, Qwen-Image und Wan 2.2 lehnen sie bei der Installation ab.
+- **Speicherbedarf von int8.** int8-Gewichte bleiben im Speicher int8, außer in Normen, Embeddings und Schichten, die
+  ein Modell in höherer Genauigkeit benötigt. MiniMax H3 erweitert die Schichten, die es in höherer Genauigkeit
+  benötigt, beim Laden auf float32, was das Vierfache ihrer Größe in der Datei belegt. In jedem Build sind das die
+  Eingabeprojektionen und Ausgabeköpfe für Video und Audio; bei Pruned-Builds kommen die AdaLN-Projektionen und die
+  Ausgabenorm hinzu, bei vollständigen Builds der Timestep-Embedder. Eine Datei, deren `comfy_quant`-Marker eine
+  Schicht als int8 ausweist, deren Gewicht aber in einem anderen Typ gespeichert ist, wird beim Laden des Modells
+  abgelehnt, weil die übrig gebliebene int8-Skalierung das Gewicht verfälschen würde. Verwenden Sie einen anderen
+  Build des Modells.
 - **GGUF** umfasst die llama.cpp-Typen (Q4_0 bis Q8_0, die K-Quants, BF16). Die Dateien `Q8_CR` (int8) und
   `Q4_CR` (int4) von ComfyUI-GGUF werden nur für Krea-2 geladen; für jedes andere Modell mit GGUF-Unterstützung schlägt die Installation fehl, ebenso
   wie für `Q4_CR`-Dateien der eingestellten W4A16-Art von ComfyUI-GGUF.

@@ -127,15 +127,7 @@ def _load(path: Path, *, ram_cache: ModelCache | None = None, pruned: bool = Tru
     return loader._load_transformer_from_singlefile(config)
 
 
-@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
-def test_pruned_single_file_admits_fp32_casts_before_allocation(tmp_path, monkeypatch, fits: bool) -> None:
-    sd = _tiny_remote_code_state_dict()
-    table = sd["adaln_t_table"] = sd["adaln_t_table"].to(torch.float16)
-    head = sd["final_layer.video_out.weight"] = sd["final_layer.video_out.weight"].to(torch.bfloat16)
-    path = tmp_path / "minimax_h3_pruned.safetensors"
-    save_file(sd, str(path))
-    # Only these two need widening. Their mmap-backed sources cannot pay for the new fp32 tensors.
-    host_bytes_needed = (table.numel() + head.numel()) * torch.float32.itemsize
+def _cache_with_host_memory(monkeypatch: pytest.MonkeyPatch, available: int) -> ModelCache:
     cache = ModelCache(
         execution_device_working_mem_gb=0.0,
         enable_partial_loading=False,
@@ -146,7 +138,48 @@ def test_pruned_single_file_admits_fp32_casts_before_allocation(tmp_path, monkey
         shared_cpu_weights=None,
     )
     monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
-    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: host_bytes_needed - int(not fits))
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: available)
+    return cache
+
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_a_rotated_head_is_admitted_with_its_rotation_matrix(tmp_path, monkeypatch, fits: bool) -> None:
+    """Decoding the first rotated layer also builds the Hadamard matrix, which outweighs a small head."""
+    torch.manual_seed(0)
+    sd = _tiny_remote_code_state_dict()
+    codes, scale, decoded = quantize_convrot(sd["final_layer.audio_out.weight"], group_size=GROUP_SIZE)
+    sd["final_layer.audio_out.weight"], sd["final_layer.audio_out.weight_scale"] = codes, scale
+    sd["final_layer.audio_out.comfy_quant"] = comfy_quant_marker(
+        {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": GROUP_SIZE}
+    )
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+    monkeypatch.setattr(int8_convrot, "_HADAMARD_CACHE", {})
+    # The head's float32 codes and product, then the matrix: 4x4 float64 seed, two float64 copies, float32 result.
+    host_bytes_needed = 2 * codes.numel() * 4 + (4 * 4 * 8 + 2 * GROUP_SIZE**2 * 8 + GROUP_SIZE**2 * 4)
+    cache = _cache_with_host_memory(monkeypatch, host_bytes_needed - int(not fits))
+    try:
+        if fits:
+            model = _load(path, ram_cache=cache)
+            torch.testing.assert_close(model.audio_proj_out.weight.data, decoded)
+        else:
+            with pytest.raises(MemoryError, match="Insufficient host memory"):
+                _load(path, ram_cache=cache)
+        assert bool(int8_convrot._HADAMARD_CACHE) is fits
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_pruned_single_file_admits_fp32_casts_before_allocation(tmp_path, monkeypatch, fits: bool) -> None:
+    sd = _tiny_remote_code_state_dict()
+    table = sd["adaln_t_table"] = sd["adaln_t_table"].to(torch.float16)
+    head = sd["final_layer.video_out.weight"] = sd["final_layer.video_out.weight"].to(torch.bfloat16)
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+    # Only these two need widening. Their mmap-backed sources cannot pay for the new fp32 tensors.
+    host_bytes_needed = (table.numel() + head.numel()) * torch.float32.itemsize
+    cache = _cache_with_host_memory(monkeypatch, host_bytes_needed - int(not fits))
 
     make_room = MagicMock(wraps=cache.make_room)
     monkeypatch.setattr(cache, "make_room", make_room)
