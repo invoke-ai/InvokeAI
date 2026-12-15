@@ -20,11 +20,13 @@ from invokeai.backend.model_manager.configs.gemma2_encoder import (
     Gemma2Encoder_GGUF_Config,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
     GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
 )
+from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys
@@ -163,14 +165,14 @@ class Gemma2EncoderGGUFLoader(ModelLoader):
                 return AutoTokenizer.from_pretrained(gguf_path.parent, gguf_file=gguf_path.name, local_files_only=True)
             case SubModelType.TextEncoder:
                 compute_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
-                return load_gemma2_model_from_gguf(gguf_path, compute_dtype)
+                return load_gemma2_model_from_gguf(gguf_path, compute_dtype, ram_cache=self._ram_cache)
 
         raise ValueError(
             f"Unsupported submodel type for Gemma2 encoder: {submodel_type!r}. Expected Tokenizer or TextEncoder."
         )
 
 
-def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: "torch.dtype") -> AnyModel:
+def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: torch.dtype, *, ram_cache: ModelCache) -> AnyModel:
     """Build a Gemma2Model from a single-file llama.cpp GGUF, keeping the 2D projection weights quantized.
 
     The large 2D projection weights stay as InvokeAI ``GGMLTensor`` (dequantized on demand by the model
@@ -205,7 +207,7 @@ def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: "torch.dtype") -
             if not isinstance(param, GGMLTensor):
                 continue
             if isinstance(module, torch.nn.Embedding):
-                setattr(module, name, torch.nn.Parameter(param.get_dequantized_tensor(), requires_grad=False))
+                materialize_quantized_embedding(module, model=model, state_dict=sd, ram_cache=ram_cache)
             elif param.ndim == 1:
                 setattr(module, name, torch.nn.Parameter(param.get_dequantized_tensor() - 1.0, requires_grad=False))
 

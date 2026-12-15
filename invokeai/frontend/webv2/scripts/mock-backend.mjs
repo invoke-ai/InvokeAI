@@ -599,6 +599,12 @@ const externalCatalogStatus = (state) => {
         local_revision: file.local_revision,
         name: file.name,
         online_revision: found?.revision ?? null,
+        update_revision:
+          updateAvailable || status === 'new'
+            ? found?.status === status
+              ? found.revision
+              : (file.bundledRevision ?? null)
+            : null,
         update_source: updateAvailable
           ? found?.status === status
             ? 'online'

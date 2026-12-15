@@ -3253,8 +3253,9 @@ export type paths = {
         put?: never;
         /**
          * Restore External Models Catalog File
-         * @description Write the shipped version of an official file into the folder: brings back one the admin deleted, and
-         *     overwrites one the admin edited. The catalog and its providers are reloaded at once.
+         * @description Bring back an official file the admin deleted, or overwrite one the admin edited, from the newest source at hand
+         *     (the shipped file, or the online catalog's last checked one), the way an overwriting update does: never with an
+         *     older revision than the file was at. The catalog and its providers are reloaded at once.
          */
         post: operations["restore_external_models_catalog_file"];
         delete?: never;
@@ -14407,7 +14408,7 @@ export type components = {
             kind: ("official" | "official_modified" | "official_removed" | "user") | "online";
             /**
              * Status
-             * @description Where the file stands against the shipped files and the last online check. `current`: nothing newer. `update_available`: an untouched official file with a newer revision. `modified`: edited, nothing newer. `modified_update_available`: edited, a newer revision exists; applying it needs an explicit overwrite. `needs_newer_invoke`: the online file needs a newer Invoke (see `required_version`). `new`: an online file that is not in the folder; it can be added. `removed`: an official file the admin deleted; it can be restored. `removed_online`: an official file the online catalog no longer lists; it can be removed. `broken`: the file has load errors (see `errors`). `own`: the admin's own file, never updated.
+             * @description Where the file stands against the shipped files and the last online check. `current`: nothing newer. `update_available`: an untouched official file with a newer revision. `modified`: edited, nothing newer. `modified_update_available`: edited, a newer revision exists; applying it needs an explicit overwrite. `needs_newer_invoke`: the online file needs a newer Invoke (see `required_version`). `new`: an online file that is not in the folder; it can be added. `removed`: an official file that is not in the folder (the admin deleted it, or Invoke could not write it); it can be restored. `removed_online`: an official file the online catalog no longer lists; it can be removed. `broken`: the file has load errors (see `errors`). `own`: the admin's own file, never updated.
              * @enum {string}
              */
             status: "current" | "update_available" | "modified" | "modified_update_available" | "needs_newer_invoke" | "new" | "removed" | "removed_online" | "broken" | "own";
@@ -14421,6 +14422,11 @@ export type components = {
              * @description Where the available update comes from, when `update_available`: `bundled` is the file a newer Invoke ships (applying it needs no online check), `online` is the online catalog. When both have a newer revision, the higher one; the shipped file when they are equal. `online` also marks a `new` file. None otherwise.
              */
             update_source?: ("bundled" | "online") | null;
+            /**
+             * Update Revision
+             * @description The revision that applying `update_source` would install, None when there is no such action. It can be lower than `local_revision`: a file that came from another online catalog (a fork) is offered the newest revision of the configured catalog or of the shipped file, whatever it is.
+             */
+            update_revision?: number | null;
             /**
              * Local Revision
              * @description The `revision` of the file in the folder, if it has one

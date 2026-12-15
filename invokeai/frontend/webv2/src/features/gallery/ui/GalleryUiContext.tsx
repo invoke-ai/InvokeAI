@@ -136,14 +136,14 @@ export interface GalleryWidgetProps {
 
 /** Gallery cannot import Workbench. */
 export interface GalleryUiAdapter {
-  ItemActionsProvider: ComponentType<GalleryItemActionsOptions & { children: ReactNode }>;
+  /** The host supplies Generate's values itself, so Generate edits do not rebuild this adapter. */
+  ItemActionsProvider: ComponentType<Omit<GalleryItemActionsOptions, 'generateValues'> & { children: ReactNode }>;
   ImageContextMenu: ComponentType<GalleryItemContextMenuProps>;
   antialiasProgressImages: boolean;
   /** The server has more than one account. */
   boardSharing?: boolean;
   gallery: GalleryCommandsPort;
   galleryValues: ResolvedValues;
-  generateValues: Record<string, unknown>;
   /** The host narrows the server's check with its projects' own scans; rejects when the check cannot run. */
   getBoardMediaUsage(boardId: string, signal: AbortSignal): Promise<GalleryMediaUsageReport>;
   /** Null once the project is closed. */

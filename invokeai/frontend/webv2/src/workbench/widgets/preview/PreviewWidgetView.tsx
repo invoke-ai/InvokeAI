@@ -1,5 +1,6 @@
 import type { SystemStyleObject } from '@chakra-ui/react';
 import type { QueueActiveSession, QueueItem } from '@features/queue/contracts';
+import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 
 import { Box, Flex, HStack, Icon, Spinner, Stack, Text } from '@chakra-ui/react';
@@ -42,6 +43,7 @@ import {
 } from '@features/queue/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
+import { createStableSelector } from '@platform/state/selectors';
 import { Button, IconButton } from '@platform/ui/Button';
 import {
   imageUrlToStreamingSource,
@@ -178,6 +180,38 @@ const getBoardName = (
 
 const selectGenerateRecallValues = createGenerateFormValuesSelector();
 
+// Gallery-panel presentation only: Preview keeps its last values while just these change. Any other key, including
+// one added later, still reaches Preview.
+const GALLERY_PANEL_ONLY_KEYS: ReadonlySet<string> = new Set([
+  'boardPanelCollapsed',
+  'boardPanelHeightPx',
+  'boardPanelWidthPx',
+  'collapsedBoardSections',
+  'collapsedProjectGroupIds',
+  'expandedBoardSections',
+  'imageDensityPercent',
+  'progressSectionCollapsed',
+  'showImageDimensions',
+  'starredSectionCollapsed',
+  'thumbnailFit',
+]);
+
+const differsForPreview = (from: ResolvedValues, to: ResolvedValues): boolean => {
+  for (const key in from) {
+    if (!GALLERY_PANEL_ONLY_KEYS.has(key) && !Object.is(from[key], to[key])) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const arePreviewGalleryValuesEqual = (left: ResolvedValues, right: ResolvedValues): boolean =>
+  left === right || (!differsForPreview(left, right) && !differsForPreview(right, left));
+
+const createPreviewGalleryValuesSelector = () =>
+  createStableSelector((values: ResolvedValues) => values, arePreviewGalleryValuesEqual);
+
 /** Pinned to the floating window body's top edge, under the title bar's divider. */
 const FLOATING_RAIL_SX: SystemStyleObject = {
   display: 'flex',
@@ -197,7 +231,8 @@ const getFocusedElement = (): HTMLElement | null => {
 };
 
 export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
-  const galleryValues = useWidgetValuesSelector('gallery', (values) => values);
+  const selectPreviewGalleryValues = useMemo(() => createPreviewGalleryValuesSelector(), []);
+  const galleryValues = useWidgetValuesSelector('gallery', selectPreviewGalleryValues, Object.is);
   const queueItems = useActiveProjectSelector((project) => project.queue.items);
   const previewValues = useWidgetValuesSelector('preview', (values) => values);
   const generateValues = useWidgetValuesSelector('generate', selectGenerateRecallValues);

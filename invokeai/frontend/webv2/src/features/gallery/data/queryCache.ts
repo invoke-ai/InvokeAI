@@ -420,10 +420,53 @@ export const getGalleryProjectBoardsFromCaches = (client: QueryClient, projectId
 const isArchivedBoardsListing = (query: Query): boolean =>
   (query.queryKey.at(-1) as { includeArchived?: boolean } | undefined)?.includeArchived === true;
 
-const getCachedGalleryBoardListings = (client: QueryClient): Query[] =>
-  client
+const isGalleryBoardListingEvent = (query: Query): boolean => matchQuery({ queryKey: galleryKeys.boardsRoot() }, query);
+
+interface BoardListingsCache {
+  listings: Query[] | null;
+  owner: AccountScope | null;
+}
+
+// Created on first use: a module-scope `new WeakMap()` makes the module side-effectful to the bundler.
+let boardListingsCaches: WeakMap<QueryClient, BoardListingsCache> | undefined;
+
+/**
+ * Readiness and Auto board labels ask on every Workbench change, so the ordered listings are kept until a board-listing
+ * event. Every event goes through `getBoardListingsCache`'s listener or `subscribeGalleryBoardListings`, both of which
+ * drop the order before anyone hears the event.
+ */
+const getBoardListingsCache = (client: QueryClient): BoardListingsCache => {
+  boardListingsCaches ??= new WeakMap();
+
+  let cache = boardListingsCaches.get(client);
+
+  if (!cache) {
+    const created: BoardListingsCache = { listings: null, owner: null };
+
+    client.getQueryCache().subscribe(({ query }) => {
+      if (isGalleryBoardListingEvent(query)) {
+        created.listings = null;
+      }
+    });
+    boardListingsCaches.set(client, created);
+    cache = created;
+  }
+
+  return cache;
+};
+
+const getCachedGalleryBoardListings = (client: QueryClient): Query[] => {
+  const cache = getBoardListingsCache(client);
+  const owner = captureAccountScope();
+
+  if (cache.listings && cache.owner === owner) {
+    return cache.listings;
+  }
+
+  cache.owner = owner;
+  cache.listings = client
     .getQueryCache()
-    .findAll({ queryKey: galleryKeys.boardsForAccount(captureAccountScope()) })
+    .findAll({ queryKey: galleryKeys.boardsForAccount(owner) })
     // A listing whose refetch failed keeps deciding from its last data, rather than sending every result to the inbox.
     .filter((query) => isGalleryBoardsData(query.state.data))
     // Of two read in the same instant, the one not invalidated since wins.
@@ -432,6 +475,9 @@ const getCachedGalleryBoardListings = (client: QueryClient): Query[] =>
         right.state.dataUpdatedAt - left.state.dataUpdatedAt ||
         Number(left.state.isInvalidated) - Number(right.state.isInvalidated)
     );
+
+  return cache.listings;
+};
 
 /** Explains a `canAddToCachedGalleryBoard` refusal from the listing that decided, not a panel's older view. */
 export const getCachedGalleryBoard = (boardId: string, client: QueryClient = queryClient): GalleryBoard | undefined => {
@@ -480,10 +526,12 @@ export const subscribeGalleryBoardListings = (
   listener: () => void,
   client: QueryClient = queryClient
 ): (() => void) => {
-  const filters = { queryKey: galleryKeys.boardsRoot() };
+  const cache = getBoardListingsCache(client);
 
   return client.getQueryCache().subscribe(({ query }) => {
-    if (matchQuery(filters, query)) {
+    if (isGalleryBoardListingEvent(query)) {
+      // This listener may run before the cache's own: a reader it wakes must not get the old order.
+      cache.listings = null;
       listener();
     }
   });

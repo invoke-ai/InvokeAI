@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -16,6 +17,7 @@ from invokeai.app.services.external_generation.external_catalog_folder import (
 )
 
 LOGGER = logging.getLogger("test")
+CATALOG_URL = "https://catalog.test/"
 
 
 def _provider_file(
@@ -63,12 +65,16 @@ def _manifest(folder: Path) -> dict:
     return json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
 
 
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _kinds(bundled: Path, folder: Path) -> dict[str, str]:
     return {state.name: state.kind for state in catalog_file_states(bundled, folder, LOGGER)}
 
 
 def test_the_first_sync_copies_every_official_file_and_records_it(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert sorted(path.name for path in folder.glob("[a-z]*.json")) == ["alpha.json", "beta.json"]
     assert (folder / "alpha.json").read_bytes() == (bundled / "alpha.json").read_bytes()
@@ -77,21 +83,21 @@ def test_the_first_sync_copies_every_official_file_and_records_it(bundled: Path,
 
 
 def test_an_untouched_official_file_follows_a_newer_bundled_file(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert json.loads((folder / "alpha.json").read_text(encoding="utf-8"))["models"][1]["provider_model_id"] == "m2"
     assert _kinds(bundled, folder)["alpha.json"] == "official"
 
 
 def test_an_edited_official_file_is_kept_and_reports_the_update(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "alpha.json").write_text(_provider_file("alpha", description="mine"), encoding="utf-8")
     (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert "mine" in (folder / "alpha.json").read_text(encoding="utf-8")
     assert catalog_file_states(bundled, folder, LOGGER)[0] == CatalogFileState(
@@ -101,26 +107,34 @@ def test_an_edited_official_file_is_kept_and_reports_the_update(bundled: Path, f
         local_revision=1,
         recorded_revision=1,
         bundled_revision=2,
+        sha256=_sha(folder / "alpha.json"),
+        bundled_sha256=_sha(bundled / "alpha.json"),
     )
 
 
 def test_an_edited_official_file_without_a_newer_bundled_file_has_no_update(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "alpha.json").write_text(_provider_file("alpha", description="mine"), encoding="utf-8")
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert catalog_file_states(bundled, folder, LOGGER)[0] == CatalogFileState(
-        "alpha.json", "official_modified", local_revision=1, recorded_revision=1, bundled_revision=1
+        "alpha.json",
+        "official_modified",
+        local_revision=1,
+        recorded_revision=1,
+        bundled_revision=1,
+        sha256=_sha(folder / "alpha.json"),
+        bundled_sha256=_sha(bundled / "alpha.json"),
     )
 
 
 def test_an_official_file_the_admin_deleted_stays_deleted(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "alpha.json").unlink()
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert not (folder / "alpha.json").exists()
     assert _manifest(folder)["files"]["alpha.json"]["removed"] is True
@@ -128,13 +142,15 @@ def test_an_official_file_the_admin_deleted_stays_deleted(bundled: Path, folder:
 
 
 def test_restoring_brings_back_a_deleted_file_and_overwrites_an_edited_one(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "alpha.json").unlink()
     (folder / "beta.json").write_text(_provider_file("beta", description="mine"), encoding="utf-8")
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
-    restore_official_file(bundled, folder, "alpha.json", LOGGER)
-    restore_official_file(bundled, folder, "beta.json", LOGGER)
+    states = {s.name: s for s in catalog_file_states(bundled, folder, LOGGER)}
+
+    restore_official_file(bundled, folder, "alpha.json", LOGGER, expected_sha256=states["alpha.json"].sha256)
+    restore_official_file(bundled, folder, "beta.json", LOGGER, expected_sha256=states["beta.json"].sha256)
 
     assert (folder / "alpha.json").read_bytes() == (bundled / "alpha.json").read_bytes()
     assert (folder / "beta.json").read_bytes() == (bundled / "beta.json").read_bytes()
@@ -142,31 +158,31 @@ def test_restoring_brings_back_a_deleted_file_and_overwrites_an_edited_one(bundl
 
 
 def test_only_files_invoke_ships_can_be_restored(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "mine.json").write_text("{}", encoding="utf-8")
 
     with pytest.raises(KeyError):
-        restore_official_file(bundled, folder, "mine.json", LOGGER)
+        restore_official_file(bundled, folder, "mine.json", LOGGER, expected_sha256=None)
     with pytest.raises(KeyError):
-        restore_official_file(bundled, folder, "../escape.json", LOGGER)
+        restore_official_file(bundled, folder, "../escape.json", LOGGER, expected_sha256=None)
 
 
 def test_an_official_file_invoke_no_longer_ships_is_removed_when_untouched(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (bundled / "beta.json").unlink()
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert not (folder / "beta.json").exists()
     assert "beta.json" not in _manifest(folder)["files"]
 
 
 def test_an_edited_official_file_invoke_no_longer_ships_becomes_the_admins_own(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "beta.json").write_text(_provider_file("beta", description="mine"), encoding="utf-8")
     (bundled / "beta.json").unlink()
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert "mine" in (folder / "beta.json").read_text(encoding="utf-8")
     assert "beta.json" not in _manifest(folder)["files"]
@@ -174,12 +190,12 @@ def test_an_edited_official_file_invoke_no_longer_ships_becomes_the_admins_own(b
 
 
 def test_the_admins_own_files_are_never_touched(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     mine = folder / "alpha-meine.json"
     mine.write_text('{"schema_version": 1, "models": []}', encoding="utf-8")
 
     (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2")), encoding="utf-8")
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert mine.read_text(encoding="utf-8") == '{"schema_version": 1, "models": []}'
     assert _kinds(bundled, folder)["alpha-meine.json"] == "user"
@@ -189,11 +205,11 @@ def test_the_admins_own_files_are_never_touched(bundled: Path, folder: Path) -> 
 def test_a_corrupt_manifest_is_rebuilt_and_no_edit_is_ever_overwritten(
     bundled: Path, folder: Path, broken: str
 ) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "alpha.json").write_text(_provider_file("alpha", description="mine"), encoding="utf-8")
     (folder / MANIFEST_NAME).write_text(broken, encoding="utf-8")
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert "mine" in (folder / "alpha.json").read_text(encoding="utf-8")
     assert _kinds(bundled, folder) == {"alpha.json": "official_modified", "beta.json": "official"}
@@ -202,10 +218,10 @@ def test_a_corrupt_manifest_is_rebuilt_and_no_edit_is_ever_overwritten(
 
 
 def test_a_lost_manifest_counts_files_equal_to_the_bundled_ones_as_official(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / MANIFEST_NAME).unlink()
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert _kinds(bundled, folder) == {"alpha.json": "official", "beta.json": "official"}
 
@@ -216,7 +232,7 @@ def test_a_file_of_the_admin_with_the_name_of_a_newly_shipped_file_is_not_overwr
     folder.mkdir(parents=True)
     (folder / "alpha.json").write_text(_provider_file("alpha", description="mine"), encoding="utf-8")
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert "mine" in (folder / "alpha.json").read_text(encoding="utf-8")
     assert _kinds(bundled, folder)["alpha.json"] == "official_modified"
@@ -298,15 +314,15 @@ def test_an_edited_official_file_keeps_its_rank_so_the_admins_file_overrides_it_
 
 def test_a_file_equal_to_the_shipped_one_is_official_whatever_the_manifest_says(bundled: Path, folder: Path) -> None:
     """An interrupted sync wrote the new file but not the manifest; an edit can also equal the new version."""
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
     (folder / "alpha.json").write_bytes((bundled / "alpha.json").read_bytes())
     # The manifest still holds the hash of the old version.
     assert _kinds(bundled, folder)["alpha.json"] == "official"
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2", "m3"), revision=3), encoding="utf-8")
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert "m3" in (folder / "alpha.json").read_text(encoding="utf-8")
     assert _kinds(bundled, folder)["alpha.json"] == "official"
@@ -315,12 +331,12 @@ def test_a_file_equal_to_the_shipped_one_is_official_whatever_the_manifest_says(
 def test_a_removed_official_file_that_reappears_equal_to_the_shipped_one_is_official_again(
     bundled: Path, folder: Path
 ) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "alpha.json").unlink()
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "alpha.json").write_bytes((bundled / "alpha.json").read_bytes())
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert _manifest(folder)["files"]["alpha.json"]["removed"] is False
     assert _kinds(bundled, folder)["alpha.json"] == "official"
@@ -330,11 +346,14 @@ def test_one_file_that_cannot_be_synced_does_not_stop_the_others_or_the_manifest
     folder.mkdir(parents=True)
     (folder / "alpha.json").mkdir()  # a directory where a file belongs
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert (folder / "beta.json").read_bytes() == (bundled / "beta.json").read_bytes()
     assert "beta.json" in _manifest(folder)["files"]
-    assert _kinds(bundled, folder) == {"beta.json": "official"}
+    # The shipped file that could not be written is listed as removed, so it can be restored once the folder works.
+    states = {state.name: state for state in catalog_file_states(bundled, folder, LOGGER)}
+    assert {n: s.kind for n, s in states.items()} == {"alpha.json": "official_removed", "beta.json": "official"}
+    assert states["alpha.json"].untracked and not states["beta.json"].untracked
 
 
 def test_without_a_manifest_files_equal_to_the_shipped_ones_are_official_even_if_the_sync_failed(
@@ -405,11 +424,11 @@ def test_a_fresh_root_does_not_warn_about_a_manifest(
 def test_a_corrupt_manifest_is_a_warning_and_a_lost_one_beside_files_only_a_note(
     bundled: Path, folder: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / MANIFEST_NAME).write_text("not json", encoding="utf-8")
 
     with caplog.at_level(logging.INFO, logger="test"):
-        sync_official_catalog_files(bundled, folder, LOGGER)
+        sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert [r.levelno for r in caplog.records if "manifest" in r.getMessage()] == [logging.WARNING, logging.INFO]
 
@@ -506,25 +525,34 @@ def test_a_file_that_cannot_be_updated_is_reported_but_the_folder_copy_stays(
 def test_an_untouched_file_is_replaced_only_by_a_higher_bundled_revision(
     bundled: Path, folder: Path, bundled_revision: int, replaced: bool
 ) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     # Starts from revision 1; a lower one is what an older Invoke ships after the file was updated online.
     (bundled / "alpha.json").write_text(
         _provider_file("alpha", ("m1", "m2"), revision=bundled_revision), encoding="utf-8"
     )
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert ("m2" in (folder / "alpha.json").read_text(encoding="utf-8")) is replaced
     assert _manifest(folder)["files"]["alpha.json"]["revision"] == (bundled_revision if replaced else 1)
 
 
 def test_a_file_updated_online_is_not_downgraded_by_an_older_bundled_file(bundled: Path, folder: Path) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     update = _provider_file("alpha", ("m1", "m2"), revision=3).encode("utf-8")
-    install_official_file(folder, "alpha.json", update, revision=3, online_provider=None, logger=LOGGER)
+    install_official_file(
+        folder,
+        "alpha.json",
+        update,
+        expected_sha256=_sha(folder / "alpha.json"),
+        revision=3,
+        online_provider=None,
+        catalog_url=None,
+        logger=LOGGER,
+    )
     (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m3"), revision=2), encoding="utf-8")
 
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert (folder / "alpha.json").read_bytes() == update
     assert _kinds(bundled, folder)["alpha.json"] == "official"
@@ -533,12 +561,12 @@ def test_a_file_updated_online_is_not_downgraded_by_an_older_bundled_file(bundle
 def test_a_bundled_file_of_the_same_revision_but_other_content_does_not_replace_the_file(
     bundled: Path, folder: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     original = (folder / "alpha.json").read_bytes()
     (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2")), encoding="utf-8")
 
     with caplog.at_level(logging.DEBUG, logger="test"):
-        sync_official_catalog_files(bundled, folder, LOGGER)
+        sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
 
     assert (folder / "alpha.json").read_bytes() == original
     assert [r.levelno for r in caplog.records if "same revision" in r.getMessage()] == [logging.DEBUG]
@@ -547,7 +575,7 @@ def test_a_bundled_file_of_the_same_revision_but_other_content_does_not_replace_
 def test_a_manifest_from_before_revisions_takes_the_revision_of_an_untouched_file_and_zero_for_an_edited_one(
     bundled: Path, folder: Path
 ) -> None:
-    sync_official_catalog_files(bundled, folder, LOGGER)
+    sync_official_catalog_files(bundled, folder, LOGGER, online_url=CATALOG_URL)
     (folder / "beta.json").write_text(_provider_file("beta", description="mine", revision=5), encoding="utf-8")
     manifest = _manifest(folder)
     for entry in manifest["files"].values():
