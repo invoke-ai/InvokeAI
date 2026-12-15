@@ -2,12 +2,12 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 691123,
+        "brotliBytes": 691197,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 690826,
+        "gzipBytes": 690894,
         "imageRawBytes": 44398,
-        "initialRawBytes": 1951922,
+        "initialRawBytes": 1952146,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
         "ownedRawBytes": 118736,
@@ -367,12 +367,12 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1177710,
+        "brotliBytes": 1177605,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 1170425,
+        "gzipBytes": 1170551,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3447873,
+        "initialRawBytes": 3448097,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
         "ownedRawBytes": 184287,
