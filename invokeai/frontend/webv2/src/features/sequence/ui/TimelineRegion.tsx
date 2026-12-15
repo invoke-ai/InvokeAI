@@ -65,6 +65,7 @@ import { ResizeReadout } from './ResizeReadout';
 import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
 import { ClipFrame, FRAME_TILE_HEIGHT } from './TimelineClip';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+import { TIMELINE_ITEM_ATTRIBUTE } from './timelineDnd';
 
 const HANDLE_PX = 6;
 const KEYFRAME_THUMB = { height: 27, width: 48 };
@@ -218,7 +219,7 @@ export const TimelineRegion = ({
         return;
       }
       const step = event.key === 'ArrowLeft' ? -frame : event.key === 'ArrowRight' ? frame : 0;
-      if (event.key === 'Enter' || event.key === ' ') {
+      if (event.key === 'Enter') {
         store.select(region.id);
       } else if (step !== 0 && event.altKey && event.shiftKey) {
         // As for clips: Alt+Shift trims the end. A region's start is not trimmed; it moves.
@@ -285,6 +286,7 @@ export const TimelineRegion = ({
         position="absolute"
         px="2"
         role="button"
+        {...{ [TIMELINE_ITEM_ATTRIBUTE]: '' }}
         rounded="sm"
         style={style}
         tabIndex={0}

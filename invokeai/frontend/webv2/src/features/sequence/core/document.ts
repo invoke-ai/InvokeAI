@@ -129,6 +129,10 @@ const clipLength = (clip: Clip): number => clip.source.out - clip.source.in;
 
 export const clipEnd = (clip: Clip): number => clip.start + clipLength(clip);
 
+/** The end of the last clip or region: where the timeline's content, and its playback, ends. */
+export const contentEnd = (doc: SequenceDocument): number =>
+  Math.max(0, ...doc.clips.map(clipEnd), ...doc.regions.map((region) => region.start + region.duration));
+
 /** One segment per keyframe gap for a free region with 2+ keyframes; one otherwise. */
 export const segmentCount = (region: Region): number =>
   region.kind === 'free' && region.keyframes.length >= 2 ? region.keyframes.length - 1 : 1;

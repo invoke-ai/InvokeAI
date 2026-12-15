@@ -396,7 +396,10 @@ const ACTIVATABLE_CONTROL_SELECTOR = [
   '[role="tab"]',
 ].join(', ');
 
-/** A focused radio, slider, button, link, toggle or tab owns its unmodified navigation and activation keys. */
+/**
+ * A focused radio, slider, resize handle, button, link, toggle or tab owns its unmodified navigation and activation
+ * keys.
+ */
 export const isNativeControlKeyPress = (event: KeyboardEvent): boolean =>
   !event.ctrlKey &&
   !event.metaKey &&
@@ -404,7 +407,9 @@ export const isNativeControlKeyPress = (event: KeyboardEvent): boolean =>
   typeof Element !== 'undefined' &&
   event.target instanceof Element &&
   ((NATIVE_CONTROL_KEYS.has(event.key) &&
-    event.target.closest('input[type="radio"], input[type="range"], [role="radiogroup"], [role="slider"]') !== null) ||
+    event.target.closest(
+      'input[type="radio"], input[type="range"], [role="radiogroup"], [role="slider"], [role="separator"]'
+    ) !== null) ||
     (ACTIVATION_KEYS.has(event.key) && event.target.matches(ACTIVATABLE_CONTROL_SELECTOR)));
 
 export const isEditableHotkeyTarget = (target: EventTarget | null): boolean => {

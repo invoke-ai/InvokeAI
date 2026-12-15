@@ -209,7 +209,7 @@ const Harness = ({ children }: { children?: ReactNode }) => {
             <SequenceGenerationProvider value={generation}>
               <DraggedVideo />
               <DraggedImage />
-              <div style={{ display: 'flex', height: 360, width: 960 }}>
+              <div style={{ display: 'flex', height: 640, width: 960 }}>
                 {children ?? (
                   <TimelineStoreProvider value={store}>
                     <TimelineEditor runtime={runtime} />
@@ -497,11 +497,14 @@ describe('timeline', () => {
     );
     await render();
     const chooseFrom = async (element: Element, label: string) => {
+      // A menu still leaving can lie over the next one and take its click.
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
       await userEvent.click(element, { button: 'right' });
       const item = await vi.waitFor(() => {
-        const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-          (candidate) => candidate.textContent === label
-        );
+        // The open menu's item: the previous menu can still be leaving, with the same labels.
+        const found = [
+          ...document.querySelectorAll<HTMLElement>('[role="menu"][data-state="open"] [role="menuitem"]'),
+        ].find((candidate) => candidate.textContent === label);
         expect(found).toBeDefined();
         return found!;
       });

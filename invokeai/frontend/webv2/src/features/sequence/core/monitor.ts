@@ -1,0 +1,140 @@
+import type { Clip, Region, SequenceDocument } from './document';
+
+import { clipEnd } from './document';
+import { acceptedSegments, segmentBounds, segmentPlayTicks } from './regions';
+import { frameTicks } from './timelineGesture';
+
+/**
+ * What one source shows at a tick: `at` is its source time in ticks, `at - t` is constant while it plays, and `key`
+ * changes whenever that mapping does, so a player reloads or seeks on a key change only.
+ */
+export interface MonitorSource {
+  at: number;
+  /** Source ticks where its clip or take begins: a player starting it early cannot read before this. */
+  from: number;
+  key: string;
+  videoName: string;
+}
+export type MonitorPicture = ({ kind: 'video' } & MonitorSource) | { imageName: string; key: string; kind: 'image' };
+export interface MonitorFrame {
+  /** Null shows black. */
+  picture: MonitorPicture | null;
+  sound: MonitorSource | null;
+}
+
+type MediaTicks = Readonly<Record<string, number>>;
+
+const source = (itemId: string, videoName: string, sourceIn: number, start: number, t: number): MonitorSource => ({
+  at: sourceIn + t - start,
+  from: sourceIn,
+  key: `${itemId}:${videoName}:${sourceIn - start}`,
+  videoName,
+});
+
+/** Where the earlier of two overlapping clips on one track hands over to the later: the overlap's middle frame. */
+const handover = (earlier: Clip, later: Clip, frame: number) =>
+  later.start + Math.floor((clipEnd(earlier) - later.start) / 2 / frame) * frame;
+
+/** A transition's incoming clip, or its linked partner: on a shared start it sorts after the outgoing one. */
+const isIncoming = (doc: SequenceDocument, clip: Clip) =>
+  doc.transitions.some((transition) => {
+    const to = doc.clips.find((candidate) => candidate.id === transition.toClipId);
+    return to?.id === clip.id || (clip.linkId !== null && to?.linkId === clip.linkId);
+  });
+
+/** Clips in time order as the render takes them (sequence_render_graph.py `clips_on_track`). */
+const byTrackOrder = (doc: SequenceDocument) => (a: Clip, b: Clip) =>
+  a.start - b.start || Number(isIncoming(doc, a)) - Number(isIncoming(doc, b));
+
+/**
+ * The track's clip at `t`. Only a blending transition overlaps two clips on a track.
+ * shortcut: a dissolve, dip or wipe plays as a hard cut at its middle; composite both pictures to show the blend.
+ */
+const clipAt = (doc: SequenceDocument, trackId: string, t: number, frame: number): Clip | undefined => {
+  const [earlier, later] = doc.clips
+    .filter((clip) => clip.trackId === trackId && clip.start <= t && t < clipEnd(clip))
+    .sort(byTrackOrder(doc));
+  return later && t >= handover(earlier!, later, frame) ? later : earlier;
+};
+
+/**
+ * An accepted take plays as the render places it (from its candidate `in`, cut to its video's length); a segment
+ * without one shows its keyframe at or before `t`, a preview aid the render does not draw. Null falls through to the
+ * tracks below, as the render does for a region with nothing to play.
+ */
+const regionPicture = (region: Region, t: number, media: MediaTicks, frame: number): MonitorPicture | null => {
+  const take = acceptedSegments(region).find((segment) => segment.start <= t && t < segment.start + segment.span);
+  if (take) {
+    return t - take.start < segmentPlayTicks(take, media[take.videoName], frame)
+      ? { kind: 'video', ...source(take.segmentId, take.videoName, take.in, take.start, t) }
+      : null;
+  }
+  const keyframe = region.keyframes.filter((candidate) => region.start + candidate.at <= t).at(-1);
+  return keyframe
+    ? { imageName: keyframe.image.imageName, key: `${keyframe.id}:${keyframe.image.imageName}`, kind: 'image' }
+    : null;
+};
+
+/**
+ * The picture and sound at tick `t`: the topmost shown video track with something there (tracks in document order,
+ * as the render stacks them), and the topmost audible audio clip.
+ * shortcut: one audio clip sounds at a time; mix every audible clip (Web Audio) to match the render.
+ */
+export const monitorFrame = (doc: SequenceDocument, t: number, media: MediaTicks = {}): MonitorFrame => {
+  const frame = frameTicks(doc);
+  let picture: MonitorPicture | null = null;
+  for (const track of doc.tracks) {
+    if (picture || track.kind !== 'video' || track.off) {
+      continue;
+    }
+    const clip = clipAt(doc, track.id, t, frame);
+    picture = clip
+      ? { kind: 'video', ...source(clip.id, clip.source.videoName, clip.source.in, clip.start, t) }
+      : (doc.regions
+          .filter((region) => region.trackId === track.id && region.start <= t && t < region.start + region.duration)
+          .map((region) => regionPicture(region, t, media, frame))
+          .find(Boolean) ?? null);
+  }
+  const anySolo = doc.tracks.some((track) => track.kind === 'audio' && track.solo);
+  const sound =
+    doc.tracks
+      .filter((track) => track.kind === 'audio' && !track.off && (!anySolo || track.solo))
+      .map((track) => clipAt(doc, track.id, t, frame))
+      .find(Boolean) ?? null;
+  return {
+    picture,
+    sound: sound && source(sound.id, sound.source.videoName, sound.source.in, sound.start, t),
+  };
+};
+
+const frameKey = ({ picture, sound }: MonitorFrame) => `${picture?.key}|${sound?.key}`;
+
+/** The first tick after `t` where the picture or sound source changes; null when nothing changes after it. */
+export const nextMonitorChange = (doc: SequenceDocument, t: number, media: MediaTicks = {}): number | null => {
+  const frame = frameTicks(doc);
+  const edges = new Set<number>();
+  for (const track of doc.tracks) {
+    const clips = doc.clips.filter((clip) => clip.trackId === track.id).sort(byTrackOrder(doc));
+    clips.forEach((clip, index) => {
+      edges.add(clip.start).add(clipEnd(clip));
+      const next = clips[index + 1];
+      if (next && next.start < clipEnd(clip)) {
+        edges.add(handover(clip, next, frame));
+      }
+    });
+  }
+  for (const region of doc.regions) {
+    edges.add(region.start + region.duration);
+    segmentBounds(region).forEach((bound) => edges.add(region.start + bound));
+    acceptedSegments(region).forEach((take) =>
+      edges.add(take.start + segmentPlayTicks(take, media[take.videoName], frame))
+    );
+  }
+  const current = frameKey(monitorFrame(doc, t, media));
+  return (
+    [...edges]
+      .filter((edge) => edge > t)
+      .sort((a, b) => a - b)
+      .find((edge) => frameKey(monitorFrame(doc, edge, media)) !== current) ?? null
+  );
+};

@@ -1,11 +1,11 @@
 import type { SequenceDocument } from '@features/sequence/core/document';
 import type { KeyboardEvent } from 'react';
 
-import { Flex } from '@chakra-ui/react';
+import { Box, Flex } from '@chakra-ui/react';
 import { type DragEndEvent, useDndMonitor } from '@dnd-kit/core';
 import { type GalleryItem, galleryItems, type GalleryItemRef } from '@features/gallery';
-import { isGalleryItemDragData, isSingleGalleryImageDragData } from '@features/gallery/utility';
-import { clipEnd } from '@features/sequence/core/document';
+import { galleryImageUrls, isGalleryItemDragData, isSingleGalleryImageDragData } from '@features/gallery/utility';
+import { clipEnd, contentEnd } from '@features/sequence/core/document';
 import {
   type PlacedVideo,
   placeVideos,
@@ -25,13 +25,16 @@ import { pxToTicks } from '@features/sequence/core/timelineScale';
 import { createTimelineStore } from '@features/sequence/core/timelineStore';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { EmptyState } from '@platform/ui/EmptyState';
+import { ResizeHandle } from '@platform/ui/ResizeHandle';
 import { toaster } from '@platform/ui/toaster';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { createClipFrameGrabber } from './clipFrameGrabber';
+import { createMonitorPlayer } from './monitorPlayer';
 import { useRegionRemovingEdit } from './regionGeneration';
 import { RegionStaging } from './RegionStaging';
+import { SequenceMonitor } from './SequenceMonitor';
 import { useSequenceProject } from './SequenceProjectContext';
 import { TimelineBody } from './TimelineBody';
 import {
@@ -41,7 +44,12 @@ import {
   useTimelineEdit,
   useTimelineStore,
 } from './TimelineContext';
-import { isTimelineLaneDropData, isTimelineRegionDropData, TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
+import {
+  isTimelineLaneDropData,
+  isTimelineRegionDropData,
+  TIMELINE_ITEM_ATTRIBUTE,
+  TIMELINE_ORIGIN_ATTRIBUTE,
+} from './timelineDnd';
 import { TimelineToolbar } from './TimelineToolbar';
 
 /** The slice of the widget runtime the timeline registers its rebindable keys with. */
@@ -70,6 +78,17 @@ const TIMELINE_HOTKEYS = [
   },
   { defaultKeys: ['s'], id: 'timeline.split', titleKey: 'widgets.timeline.commands.split' },
   { defaultKeys: ['r'], id: 'timeline.rangeTool', titleKey: 'widgets.timeline.commands.rangeTool' },
+  // Held, Space plays or pauses once rather than flickering between them.
+  {
+    defaultKeys: ['space'],
+    id: 'timeline.playPause',
+    ignoreRepeat: true,
+    titleKey: 'widgets.timeline.commands.playPause',
+  },
+  { defaultKeys: ['k'], id: 'timeline.pause', titleKey: 'widgets.timeline.commands.pause' },
+  // A focused playhead keeps Home and End: they move it to the timeline's start and end.
+  { defaultKeys: ['home'], id: 'timeline.goToStart', titleKey: 'widgets.timeline.commands.goToStart' },
+  { defaultKeys: ['end'], id: 'timeline.goToEnd', titleKey: 'widgets.timeline.commands.goToEnd' },
 ] as const;
 
 type TimelineCommandId = (typeof TIMELINE_HOTKEYS)[number]['id'];
@@ -89,6 +108,11 @@ const measureVideo: MeasureMedia = (videoName) =>
     .resolve({ kind: 'video', name: videoName })
     .then((item) => (item.kind === 'video' ? Math.round(item.durationSeconds * TICKS_PER_SECOND) : null))
     .catch(() => null);
+
+/** The monitor's default share of the widget's height, in percent. */
+const MONITOR_DEFAULT_PCT = 45;
+const MONITOR_MIN_PCT = 20;
+const MONITOR_MAX_PCT = 75;
 
 const videoUrl = (videoName: string) =>
   galleryItems
@@ -147,6 +171,9 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
   const rootRef = useRef<HTMLDivElement>(null);
   const [frameGrabber] = useState(() => createClipFrameGrabber(videoUrl));
   useMountEffect(() => frameGrabber.reset);
+  const [player] = useState(() => createMonitorPlayer(store, { imageUrl: galleryImageUrls.full, videoUrl }));
+  const monitorRef = useRef<HTMLDivElement>(null);
+  const [monitorPct, setMonitorPct] = useState(MONITOR_DEFAULT_PCT);
 
   const place = useCallback(
     async (refs: readonly GalleryItemRef[], trackId: string | null, start: number) => {
@@ -252,23 +279,41 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       } else if (id === 'timeline.deleteClip' && transition && !edit((doc) => removeTransition(doc, transition.id))) {
         // The chip is gone; focus the playhead, which selects nothing, so a held Delete cannot reach a clip.
         rootRef.current?.querySelector<HTMLElement>(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`)?.focus();
+      } else if (id === 'timeline.playPause') {
+        player.toggle();
+      } else if (id === 'timeline.pause') {
+        player.pause();
+      } else if (id === 'timeline.goToStart') {
+        store.setPlayhead(0);
+      } else if (id === 'timeline.goToEnd') {
+        store.setPlayhead(contentEnd(document));
       } else if (id === 'timeline.rangeTool') {
         store.setTool(store.getSnapshot().tool === 'range' ? 'select' : 'range');
       } else if (id === 'timeline.split' && selected && selected.start < playhead && playhead < clipEnd(selected)) {
         edit((doc) => splitClip(doc, selected.id, playhead));
       }
     },
-    [edit, removingEdit, store]
+    [edit, player, removingEdit, store]
   );
 
-  const clearSpan = useCallback(
+  const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      const target = event.target as Element;
       // Escape in a portalled menu closes the menu, not the span.
-      if (event.key === 'Escape' && store.getSnapshot().span && event.currentTarget.contains(event.target as Node)) {
+      if (event.key === 'Escape' && store.getSnapshot().span && event.currentTarget.contains(target)) {
         store.setSpan(null);
       }
+      // A focused clip, region or transition is a button, so the hotkey runtime leaves Space to it; as in other
+      // editors, Space plays or pauses there too (Enter selects it).
+      const bare = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+      if (event.key === ' ' && bare && target.matches(`[${TIMELINE_ITEM_ATTRIBUTE}]`)) {
+        event.preventDefault();
+        if (!event.repeat) {
+          player.toggle();
+        }
+      }
     },
-    [store]
+    [player, store]
   );
 
   return (
@@ -282,10 +327,25 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       pt="var(--wb-center-chrome-inset, 0px)"
       role="region"
       w="full"
-      onKeyDown={clearSpan}
+      onKeyDown={handleKeyDown}
     >
       {/* Remounted per language so titles and the captured `edit`'s toasts follow it. */}
       <TimelineHotkeys key={i18n.language} run={runCommand} runtime={runtime} />
+      <Box ref={monitorRef} flex={`0 0 ${monitorPct}%`} minH="0">
+        <SequenceMonitor player={player} />
+      </Box>
+      <ResizeHandle
+        label={t('widgets.timeline.monitor.resize')}
+        max={MONITOR_MAX_PCT}
+        min={MONITOR_MIN_PCT}
+        orientation="horizontal"
+        pane="before"
+        paneRef={monitorRef}
+        sizeProperty="flexBasis"
+        unit="%"
+        value={monitorPct}
+        onCommit={setMonitorPct}
+      />
       <TimelineToolbar onAddVideo={addAtPlayhead} />
       <ClipFrameGrabberProvider value={frameGrabber}>
         <TimelineBody />

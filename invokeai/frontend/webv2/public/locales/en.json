@@ -7205,9 +7205,25 @@
         "redo": "Timeline: Redo",
         "deleteClip": "Timeline: Delete clip",
         "rangeTool": "Timeline: Range tool",
-        "split": "Timeline: Split clip at playhead"
+        "split": "Timeline: Split clip at playhead",
+        "playPause": "Timeline: Play/Pause",
+        "pause": "Timeline: Pause",
+        "goToStart": "Timeline: Go to start",
+        "goToEnd": "Timeline: Go to end"
       },
       "playhead": "Playhead",
+      "monitor": {
+        "label": "Monitor",
+        "play": "Play",
+        "pause": "Pause",
+        "previousFrame": "Previous frame",
+        "nextFrame": "Next frame",
+        "start": "Go to start",
+        "end": "Go to end",
+        "resize": "Resize monitor",
+        "cantPlay": "Can't play {{name}}",
+        "soundBlocked": "Click Play to allow sound"
+      },
       "addVideoTrack": "Video track",
       "addAudioTrack": "Audio track",
       "snap": "Snap",

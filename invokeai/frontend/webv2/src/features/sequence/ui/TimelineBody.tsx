@@ -1,17 +1,17 @@
-import type { BlendingType, SequenceDocument, Track, Transition } from '@features/sequence/core/document';
+import type { BlendingType, Track, Transition } from '@features/sequence/core/document';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import { Box, Flex, Text } from '@chakra-ui/react';
 import { useGalleryItemDroppable } from '@features/gallery/utility';
-import { clipEnd, isBlending } from '@features/sequence/core/document';
-import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
+import { contentEnd, isBlending } from '@features/sequence/core/document';
+import { type FrameRate, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { clampPps, formatTimecode, pxToTicks, rulerSteps, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
 import { SparklesIcon } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -35,6 +35,8 @@ const TAIL_TICKS = 30 * TICKS_PER_SECOND;
 /** Zoom factor per wheel pixel: one 100 px notch scales by about 1.2. */
 const ZOOM_PER_WHEEL_PX = 0.002;
 const WHEEL_LINE_PX = 16;
+/** Room left of the playhead when the lanes page to it. */
+const PLAYHEAD_PAGE_MARGIN_PX = 24;
 
 const RULER_LABEL_CSS = {
   '&:focus-visible': { outline: '2px solid {colors.accent.focusRing}', outlineOffset: '-2px' },
@@ -49,10 +51,6 @@ const RULER_LABEL_CSS = {
     whiteSpace: 'nowrap',
   },
 } as const;
-
-/** The end of the last clip or region: the timeline scrolls a tail past it. */
-const contentEnd = (doc: SequenceDocument) =>
-  Math.max(0, ...doc.clips.map(clipEnd), ...doc.regions.map((region) => region.start + region.duration));
 
 const tickGradient = (spacingPx: number, heightPx: number) =>
   `repeating-linear-gradient(to right, var(--chakra-colors-border-emphasized) 0 1px, transparent 1px ${spacingPx}px) left bottom / 100% ${heightPx}px no-repeat`;
@@ -93,11 +91,27 @@ export const TimelineBody = () => {
       };
       const reportViewport = () =>
         store.setViewport(element.scrollLeft, Math.max(0, element.clientWidth - TRACK_HEADER_WIDTH));
+      // A playhead moved out of view (playback, Home, End) pages the lanes to it, as in other editors.
+      let playhead = store.getSnapshot().playhead;
+      const followPlayhead = () => {
+        const state = store.getSnapshot();
+        if (state.playhead === playhead) {
+          return;
+        }
+        playhead = state.playhead;
+        const x = ticksToPx(playhead, state.pps);
+        const width = element.clientWidth - TRACK_HEADER_WIDTH;
+        if (width > 0 && (x < element.scrollLeft || x > element.scrollLeft + width)) {
+          element.scrollLeft = Math.max(0, x - PLAYHEAD_PAGE_MARGIN_PX);
+        }
+      };
+      const unsubscribe = store.subscribe(followPlayhead);
       const resizes = new ResizeObserver(reportViewport);
       resizes.observe(element);
       element.addEventListener('scroll', reportViewport, { passive: true });
       element.addEventListener('wheel', handleWheel, { passive: false });
       return () => {
+        unsubscribe();
         resizes.disconnect();
         element.removeEventListener('scroll', reportViewport);
         element.removeEventListener('wheel', handleWheel);
@@ -259,15 +273,21 @@ const Ruler = () => {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
       >
-        {Array.from({ length: labelCount }, (_, index) => (
-          <span key={index} style={{ left: ticksToPx(index * label, pps) }}>
-            {formatTimecode(index * label, fps)}
-          </span>
-        ))}
+        <RulerLabels count={labelCount} fps={fps} label={label} pps={pps} />
       </Box>
     </Flex>
   );
 };
+
+/** Memoized: the ruler re-renders with the playhead, every frame while playing, and its labels need not. */
+const RulerLabels = memo(
+  ({ count, fps, label, pps }: { count: number; fps: FrameRate | null; label: number; pps: number }) =>
+    Array.from({ length: count }, (_, index) => (
+      <span key={index} style={{ left: ticksToPx(index * label, pps) }}>
+        {formatTimecode(index * label, fps)}
+      </span>
+    ))
+);
 
 const Playhead = () => {
   const playhead = useTimeline((state) => state.playhead);

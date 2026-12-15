@@ -56,6 +56,7 @@ import { useTranslation } from 'react-i18next';
 import { useExtendClip, useGenerateAfterClip } from './regionActions';
 import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
+import { TIMELINE_ITEM_ATTRIBUTE } from './timelineDnd';
 
 const HANDLE_PX = 6;
 /** An expanded lane's height less the clip's insets. */
@@ -325,7 +326,7 @@ export const TimelineClip = ({
       const vertical = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
       if (event.key === 'Escape' && gesture.current) {
         endGesture();
-      } else if (event.key === 'Enter' || event.key === ' ') {
+      } else if (event.key === 'Enter') {
         store.select(clip.id);
       } else if (step !== 0 && event.altKey) {
         const edge = event.shiftKey ? 'out' : 'in';
@@ -388,6 +389,7 @@ export const TimelineClip = ({
         position="absolute"
         px="2"
         role="button"
+        {...{ [TIMELINE_ITEM_ATTRIBUTE]: '' }}
         rounded="sm"
         style={style}
         tabIndex={0}
