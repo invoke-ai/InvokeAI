@@ -1947,6 +1947,31 @@ describe('generated transitions', () => {
     expect(doc().transitions[0]).toMatchObject({ regionId: null, type: 'dip' });
   });
 
+  it('generates a transition straight from a clip’s Add transition, undone in one step', async () => {
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    const apart = doc();
+    await render();
+
+    await rightClick(videoClip());
+    const generate = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[role="menuitem"][data-value="transition:generate"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    await userEvent.click(generate);
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
+    expect(starts()).toEqual([0, 0, 5 * SECOND, 5 * SECOND]);
+    expect(doc().regions[0]).toMatchObject({ duration: SECOND, kind: 'bridge', start: 4 * SECOND });
+    expect(doc().transitions).toMatchObject([{ regionId: doc().regions[0]!.id, type: 'generate' }]);
+    expect(store.getSnapshot().selectedId).toBe(doc().regions[0]!.id);
+
+    await run('timeline.undo');
+    expect(doc()).toEqual(apart);
+  });
+
   it('says why a blend cannot open into a gap', async () => {
     dissolved();
     // Other sound right after the second clip's: it does not move, so that sound has nowhere to go.

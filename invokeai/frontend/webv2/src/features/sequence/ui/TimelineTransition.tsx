@@ -165,10 +165,10 @@ const TransitionMenu = ({
   const doc = useTimeline((state) => state.document, Object.is);
   // A dry run of the edit: only when the document changes, not on every timeline update while the menu is open.
   const generateBlocker = useMemo(
-    () => (transition.type === 'generate' ? null : blocker(doc, transition.id)),
+    () => (transition.type === 'generate' ? null : blocker(doc, { transitionId: transition.id })),
     [blocker, doc, transition.id, transition.type]
   );
-  const runGenerate = useCallback(() => void generate(transition.id), [generate, transition.id]);
+  const runGenerate = useCallback(() => void generate({ transitionId: transition.id }), [generate, transition.id]);
   const positioning = useMemo(
     () => ({
       getAnchorRect: () => ({ height: 1, width: 1, x: anchor.x, y: anchor.y }),

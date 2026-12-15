@@ -6,6 +6,7 @@ import type { EditResult } from './edits';
 import { addSegmentCandidates } from './document';
 import {
   acceptCandidate,
+  addGeneratedTransition,
   addRegion,
   addTransition,
   convertRegionToClips,
@@ -701,22 +702,17 @@ describe('a stale extension', () => {
 
 describe('generated transitions', () => {
   // v and w (2 s each) with linked sound, joined by a 1 s dissolve: w starts at 1 s.
-  const blended = () =>
-    expectDocument(
-      addTransition(
-        makeDocument({
-          clips: [
-            makeClip('v', { linkId: 'L1' }),
-            makeClip('a', { linkId: 'L1' }, 'audio'),
-            makeClip('w', { linkId: 'L2', start: 2 * SECOND }),
-            makeClip('b', { linkId: 'L2', start: 2 * SECOND }, 'audio'),
-          ],
-          format: FORMAT_24,
-        }),
-        'v',
-        'dissolve'
-      )
-    );
+  const joined = () =>
+    makeDocument({
+      clips: [
+        makeClip('v', { linkId: 'L1' }),
+        makeClip('a', { linkId: 'L1' }, 'audio'),
+        makeClip('w', { linkId: 'L2', start: 2 * SECOND }),
+        makeClip('b', { linkId: 'L2', start: 2 * SECOND }, 'audio'),
+      ],
+      format: FORMAT_24,
+    });
+  const blended = () => expectDocument(addTransition(joined(), 'v', 'dissolve'));
 
   it('opens a gap the length of the blend with a bridge between the frames either side, and blends again exactly', () => {
     const doc = blended();
@@ -757,6 +753,24 @@ describe('generated transitions', () => {
     expect(generateTransition(crowded, transition.id, images)).toMatchObject({ error: { code: 'invalid' }, ok: false });
     const locked = expectDocument(updateTrack(doc, 'v1', { locked: true }));
     expect(generateTransition(locked, transition.id, images)).toMatchObject({ error: { code: 'locked' } });
+  });
+
+  it('is added outright as a dissolve then Generate would leave it, and refused where either would be', () => {
+    const images = { after: 'w0.png', before: 'v1.png' };
+    const withoutIds = (result: EditResult) =>
+      JSON.parse(JSON.stringify(expectDocument(result)).replaceAll(/-[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/g, ''));
+    const doc = blended();
+
+    expect(withoutIds(addGeneratedTransition(joined(), 'v', images))).toEqual(
+      withoutIds(generateTransition(doc, doc.transitions[0]!.id, images))
+    );
+    expect(addGeneratedTransition(doc, 'v', images)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    // The dissolve fits, but the sound after b cannot move on for the gap.
+    const crowded = { ...joined(), clips: [...joined().clips, makeClip('x', { start: 4 * SECOND }, 'audio')] };
+    expect(expectDocument(addTransition(crowded, 'v', 'dissolve')).transitions).toHaveLength(1);
+    expect(addGeneratedTransition(crowded, 'v', images)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    const locked = expectDocument(updateTrack(joined(), 'v1', { locked: true }));
+    expect(addGeneratedTransition(locked, 'v', images)).toMatchObject({ error: { code: 'locked' } });
   });
 });
 

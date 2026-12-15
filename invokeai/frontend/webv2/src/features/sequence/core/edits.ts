@@ -631,6 +631,23 @@ export const generateTransition = (
   });
 };
 
+/** Adds a generated transition after a clip in one edit: `addTransition`'s default dissolve, then `generateTransition`. */
+export const addGeneratedTransition = (
+  doc: SequenceDocument,
+  fromClipId: string,
+  images: { before: string; after: string }
+): EditResult => {
+  const added = addTransition(doc, fromClipId, 'dissolve');
+  if (!added.ok) {
+    return added;
+  }
+  const transition = added.document.transitions.find((candidate) => candidate.fromClipId === fromClipId)!;
+  const generated = generateTransition(added.document, transition.id, images);
+  return generated.ok
+    ? { ...generated, blockedRegionIds: [...new Set([...added.blockedRegionIds, ...generated.blockedRegionIds])] }
+    : generated;
+};
+
 /** Links one video and one audio clip, dropping any link either had before. */
 export const linkClips = (doc: SequenceDocument, clipIdA: string, clipIdB: string): EditResult => {
   if (clipIdA === clipIdB) {
