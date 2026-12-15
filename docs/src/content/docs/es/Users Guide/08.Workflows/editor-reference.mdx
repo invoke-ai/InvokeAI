@@ -33,6 +33,14 @@ El grupo **Utility** del selector tiene tres nodos especiales:
 * **Current Image**: muestra la imagen que se está generando y el último resultado, para vigilar los workflows largos.
 * **Connector**: un pequeño punto para redirigir conexiones (consulta más abajo).
 
+#### Grupos visuales
+
+Selecciona dos o más nodos sin agrupar con **Box select**, elige **Group selected nodes** en la barra de herramientas del editor y asigna un nombre al grupo. Arrastra el título para mover todos los nodos del grupo a la vez. Cuando el título tiene el foco, las teclas de flecha desplazan el grupo de diez en diez unidades.
+
+El marco conserva su tamaño cuando mueves nodos individuales. El nodo permanece en su grupo mientras alguna parte de la tarjeta se solape con el marco. Suelta la tarjeta completamente fuera del marco para sacar el nodo del grupo, o completamente dentro de otro marco para cambiarlo de grupo. Un nodo libre se incorpora al primer marco que se creó de entre los que lo contienen por completo. Los grupos vacíos permanecen en el lienzo para que puedas volver a arrastrar nodos a su interior.
+
+Al arrastrar un marco, sus nodos se mueven con él incluso si cruza otro marco. Elige **Ungroup** junto al título para quitar el marco y dejar los nodos en su sitio. Puedes deshacer en un solo paso cada acción de agrupar, mover un grupo o desagrupar. El grupo se guarda en el workflow y en su exportación JSON. La ejecución sigue utilizando los mismos nodos y conexiones.
+
 #### Conectores
 
 Los conectores ordenan el cableado de un grafo grande. Transmiten un valor tal cual y se eliminan antes de que se ejecute el workflow, así que no pueden cambiar lo que hace. Para añadir uno, haz clic derecho en un espacio vacío del editor y elige **Add connector**, y después conéctalo en ambos sentidos. Puedes conectar primero la salida de un conector y su entrada más tarde; solo acepta un origen cuyo tipo coincida con lo que alimenta. Al eliminar un conector, su conexión de entrada se une directamente a todo lo que alimentaba.
