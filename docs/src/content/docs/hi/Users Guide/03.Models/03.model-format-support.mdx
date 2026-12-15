@@ -1,7 +1,7 @@
 ---
 title: Model फ़ॉर्मैट सपोर्ट
 description: InvokeAI हर model family, text encoder, VAE और adapter के लिए कौन-से फ़ाइल फ़ॉर्मैट और quantization लोड करता है।
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -237,6 +237,31 @@ starter models करते हैं, उसे किसी नाम की �
   built-in preview decoder इस्तेमाल करता है), `taehv1_5` और "super" TAEHV decoders। वे unknown models के रूप में इंस्टॉल होते हैं।
 - Diffusers `AutoencoderTiny` फ़ोल्डर (उदाहरण के लिए पूरी `madebyollin/taesdxl` repository) VAE के रूप में
   इंस्टॉल होता है और previews के लिए इस्तेमाल नहीं होता। इसकी जगह single file इंस्टॉल करें।
+
+## Upscalers
+
+| Upscaler | Diffusers | Single file (bf16) | fp8 scaled | int8 | GGUF | TorchAO FP8 |
+|---|---|---|---|---|---|---|
+| Kandinsky ImageSR 2.0 | ✓ | R | ✓ (x1 सीमित) | ✓ | ✓ | R |
+
+- Kandinsky ImageSR **Kandinsky ImageSR Upscale** workflow node में चलता है। Diffusers फ़ोल्डर अपना FLUX.1 VAE साथ लाता है;
+  GGUF, INT8 और FP8 builds में केवल transformer होता है और उन्हें node से जुड़ा FLUX.1 VAE चाहिए। `precision` चाहे जो हो,
+  transformer bf16 में चलता है, क्योंकि इसकी baked tables केवल उसी में चलती हैं।
+- Single files को उनमें embedded transformer config से पहचाना जाता है (`kandinsky-imagesr.transformer_config`; GGUF
+  `general.architecture` `kandinsky-imagesr` भी घोषित करता है; FP8 फ़ाइल `kandinsky_image_sr_config` embed करती है) और
+  उनमें ठीक वही transformer होना चाहिए जिसे वह बताती है। इस architecture का ऐसा GGUF जिसकी config गुम या अमान्य हो, या ऐसी
+  फ़ाइल जिसकी config या tensors मेल न खाएँ, अस्वीकार कर दी जाती है (**R**)। Embedded config के बिना safetensors फ़ाइल पहचानी
+  नहीं जाती।
+- **fp8 scaled** का मतलब `visualbruno/Kandinsky-ImageSR-2.0` की community FP8 फ़ाइल है: float8_e4m3fn weights, जिनमें हर
+  एक का अपना scale है, और हर timestep के लिए baked modulation। इसमें x2 और x4 हर creativity स्तर के लिए baked हैं, लेकिन x1
+  केवल creativity 5 से 8 के लिए; कोई दूसरा स्तर माँगने पर node यह बताता है। जहाँ device सपोर्ट करता है, वहाँ इसके weights
+  fp8 में रहते हैं, वरना bf16 में बदल दिए जाते हैं। उसी repository की bf16 फ़ाइल अपना modulation run time पर निकालती है और
+  अस्वीकार की जाती है (**R**), वैसे ही FP8 फ़ाइल के layout वाली हर वह फ़ाइल जो baked नहीं है या float8_e4m3fn नहीं है।
+- **int8** का मतलब प्रकाशित INT8 ConvRot build (`int8_tensorwise`) है; अन्य quantization markers, int4 सहित,
+  अस्वीकार किए जाते हैं (**R**)। **GGUF** में llama.cpp के types आते हैं; ComfyUI-GGUF के `Q8_CR` और `Q4_CR`
+  अस्वीकार किए जाते हैं (**R**)।
+- केवल baked releases लोड होते हैं: जिस transformer की config baked नहीं है (`baked_visual_modulation` false या
+  अनुपस्थित), वह अस्वीकार किया जाता है (**R**), और TorchAO-quantized भी, ऐसे संदेश के साथ जो quantization का नाम बताता है।
 
 ## LoRAs और adapters
 
