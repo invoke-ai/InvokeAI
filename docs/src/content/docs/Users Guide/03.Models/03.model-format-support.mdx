@@ -261,7 +261,8 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   Swin backbone.
 - **Storage:** float16, bfloat16 and float32 files all load. The weights run in float16 on a GPU (also when the
   configured precision is bfloat16, which measured unstable on ambiguous images), in float32 where float32 is
-  configured, and in float32 on the CPU and on Apple Silicon (MPS), where the model runs on the CPU.
+  configured, and in float32 on the CPU and on Apple Silicon (MPS), where the model runs on the CPU. Swin's
+  relative-position indices may be stored as any integer type, as long as their values are right.
 - **R:** a file that has the parts of a BiRefNet but misses or adds tensors, has tensors of another shape, or stores
   weights as integers or float8; a folder whose `.safetensors` file cannot be read (a damaged header), or that has
   not exactly one such file (for example only a `pytorch_model.bin`, or a second copy of the weights). A single file that does not have every part of a BiRefNet is

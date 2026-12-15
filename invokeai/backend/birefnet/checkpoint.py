@@ -191,16 +191,27 @@ def state_dict_problem(spec: BackboneSpec, normalized: Mapping[str, torch.Tensor
     return None
 
 
-def raise_for_corrupt_position_indices(spec: BackboneSpec, state_dict: Mapping[str, torch.Tensor]) -> None:
-    """Swin's relative-position indices are stored in the file and index a table: a corrupt one is an out-of-bounds
-    gather, which on CUDA is a device-side assert that poisons the context. They are a function of the window size, so
-    each is compared with the one the window computes.
+def checked_position_indices(spec: BackboneSpec, state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """`state_dict` with Swin's relative-position indices checked and as the network has them (int64).
+
+    The indices are stored in the file and index a table: a corrupt one is an out-of-bounds gather, which on CUDA is a
+    device-side assert that poisons the context. They are a function of the window size, so each is compared with the
+    one the window computes. A file may store the right values in a narrower integer type; an int16 index fails the
+    first forward and a uint8 one is read as a mask, so the checked indices replace them. The loader takes its weights
+    from this result.
 
     Raises:
-        ValueError: An index differs from the computed one.
+        ValueError: An index is not an integer tensor, or differs from the computed one.
     """
     window = spec.window_size
     expected = WindowAttention(dim=1, window_size=(window, window), num_heads=1).relative_position_index
+    checked = dict(state_dict)
     for name, tensor in state_dict.items():
-        if name.endswith(".attn.relative_position_index") and not torch.equal(tensor.cpu(), expected):
+        if not name.endswith(".attn.relative_position_index"):
+            continue
+        if tensor.is_floating_point() or tensor.is_complex():
+            raise ValueError(f"'{name}' is stored as {tensor.dtype}, not as integers")
+        if tensor.shape != expected.shape or not torch.equal(tensor.cpu().to(torch.int64), expected):
             raise ValueError(f"'{name}' is not the relative-position index of a {window}x{window} window")
+        checked[name] = expected.clone()
+    return checked
