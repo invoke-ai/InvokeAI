@@ -7348,6 +7348,8 @@
         "save": "Save",
         "removeStartKeyframe": "Remove start keyframe",
         "removeEndKeyframe": "Remove end keyframe",
+        "hideTitle": "Hide title",
+        "showTitle": "Show title",
         "removeKeyframe": "Remove",
         "keyframeLabel": "Keyframe at {{time}}",
         "convert": "Convert to clip",

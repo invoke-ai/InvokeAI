@@ -20,6 +20,7 @@ import {
   resizeRegion,
   setKeyframe,
   setRegionEdge,
+  setRegionHideName,
   setRegionPrompt,
   TAKE_SOUND_BLOCKED,
   TAKE_TOO_SHORT,
@@ -78,6 +79,15 @@ describe('region edits', () => {
 
     const removed = expectDocument(removeKeyframe(replaced, 'r', regionOf(replaced).keyframes[0]!.id));
     expect(regionOf(removed).keyframes.map((keyframe) => keyframe.image.imageName)).toEqual(['b.png']);
+  });
+
+  it('hides and shows the title, even on a locked track', () => {
+    const doc = makeDocument({ format: FORMAT_24, regions: [makeRegion('r')] });
+    const locked = expectDocument(updateTrack(doc, 'v1', { locked: true }));
+    const hidden = expectDocument(setRegionHideName(locked, 'r', true));
+
+    expect(regionOf(hidden).hideName).toBe(true);
+    expect(regionOf(expectDocument(setRegionHideName(hidden, 'r', false)))).not.toHaveProperty('hideName');
   });
 
   it('sets the prompt, moves, resizes keeping an end keyframe at the end, and refuses a locked track', () => {

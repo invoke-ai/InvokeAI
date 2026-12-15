@@ -73,6 +73,8 @@ const zSegment = z.object({
 const zRegion = z.object({
   attach: z.object({ clipId: zId, edge: z.literal('end') }).nullable(),
   duration: z.number().int().positive(),
+  // Draws without its title; like a clip's, optional without a schema version raise.
+  hideName: z.literal(true).optional(),
   id: zId,
   keyframes: z.array(zKeyframe),
   // A region cut into a clip's picture whose sound stays on the timeline; its takes bring no sound of their own. Optional

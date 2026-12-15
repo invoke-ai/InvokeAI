@@ -76,7 +76,7 @@ const markFirstLinkedKeyframe = (region: Region): Region => {
 };
 
 // Link bookkeeping and source flags may change under a lock; content may not.
-const lockedContent = (region: Region) =>
+const lockedContent = ({ hideName: _hideName, ...region }: Region) =>
   JSON.stringify({
     ...region,
     attach: null,
@@ -640,6 +640,21 @@ export const setClipAppearance = (
     return next;
   });
   return commit(doc, { ...doc, clips });
+};
+
+/** Shows or hides a region's title on the timeline, even on a locked track. */
+export const setRegionHideName = (doc: SequenceDocument, regionId: string, hideName: boolean): EditResult => {
+  if (!doc.regions.some((region) => region.id === regionId)) {
+    return notFound(regionId);
+  }
+  const regions = doc.regions.map((region) => {
+    if (region.id !== regionId) {
+      return region;
+    }
+    const { hideName: _hideName, ...shown } = region;
+    return hideName ? { ...shown, hideName: true as const } : shown;
+  });
+  return commit(doc, { ...doc, regions });
 };
 
 /** Swaps a track with its neighbour of the same kind. */

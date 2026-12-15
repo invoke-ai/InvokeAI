@@ -23,6 +23,7 @@ import {
   removeKeyframe,
   removeRegion,
   resizeRegion,
+  setRegionHideName,
   setRegionPrompt,
 } from '@features/sequence/core/edits';
 import { acceptedSegments, segmentBounds } from '@features/sequence/core/regions';
@@ -36,7 +37,7 @@ import { Dialog } from '@platform/ui/Dialog';
 import { Field } from '@platform/ui/Field';
 import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
 import { toaster } from '@platform/ui/toaster';
-import { FilmIcon, MessageSquareTextIcon, SparklesIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { EyeIcon, EyeOffIcon, FilmIcon, MessageSquareTextIcon, SparklesIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -279,12 +280,14 @@ export const TimelineRegion = ({
           />
         ))}
         <HStack gap="1" maxW="full" minW="0" position="relative" w="fit-content">
-          <HStack bg="bg.panel/80" color="fg" gap="1" minW="0" px="1" rounded="xs">
-            <Icon as={SparklesIcon} boxSize="3" color="purple.fg" flex="none" />
-            <Text fontSize={collapsed ? 'xs' : 'sm'} truncate>
-              {name}
-            </Text>
-          </HStack>
+          {region.hideName ? null : (
+            <HStack bg="bg.panel/80" color="fg" gap="1" minW="0" px="1" rounded="xs">
+              <Icon as={SparklesIcon} boxSize="3" color="purple.fg" flex="none" />
+              <Text fontSize={collapsed ? 'xs' : 'sm'} truncate>
+                {name}
+              </Text>
+            </HStack>
+          )}
           {region.segments.map((segment, index) => (
             <SegmentBadge
               key={segment.id}
@@ -350,6 +353,8 @@ const SegmentFill = ({
       position="absolute"
       style={style}
       top="0"
+      // While a run paints it, above the title and the keyframes beside the region, so the frame shows whole.
+      zIndex={image ? '1' : undefined}
     >
       {image ? (
         <Image alt="" data-segment-progress="" draggable={false} fit="cover" h="full" src={image.dataUrl} />
@@ -393,6 +398,8 @@ const SegmentBadge = ({
       id={id}
       maxW="12rem"
       minW="0"
+      // Above a live preview, which covers the title.
+      zIndex="2"
       title={label}
       variant="solid"
     >
@@ -499,6 +506,11 @@ const RegionMenu = ({
     [region.id, removingEdit]
   );
   const convert = useConvertRegion(region);
+  const edit = useTimelineEdit();
+  const toggleName = useCallback(
+    () => edit((doc) => setRegionHideName(doc, region.id, !region.hideName)),
+    [edit, region.hideName, region.id]
+  );
   const first = region.keyframes.find((keyframe) => keyframe.at === 0);
   const last = region.keyframes.find((keyframe) => keyframe.at === region.duration && keyframe.at > 0);
 
@@ -516,6 +528,12 @@ const RegionMenu = ({
         label={t('widgets.timeline.region.prompt')}
         value="prompt"
         onSelect={onEditPrompt}
+      />
+      <MenuActionItem
+        icon={region.hideName ? EyeIcon : EyeOffIcon}
+        label={t(region.hideName ? 'widgets.timeline.region.showTitle' : 'widgets.timeline.region.hideTitle')}
+        value="title"
+        onSelect={toggleName}
       />
       {first ? <RemoveKeyframeItem keyframeId={first.id} labelKey="removeStartKeyframe" regionId={region.id} /> : null}
       {last ? <RemoveKeyframeItem keyframeId={last.id} labelKey="removeEndKeyframe" regionId={region.id} /> : null}
