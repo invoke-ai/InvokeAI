@@ -23,6 +23,13 @@ same upstream revision. Reference conditioning in
 implementation. Both are integrated with InvokeAI's conditioning
 and generation lifecycle.
 
+Native interleaved inference in `interleaved_sampling.py`,
+language and image-cache continuation in `text_generation.py`,
+and generated-image feedback encoding in `editing_conditioning.py`
+are adapted from `NEOChatModel.interleave_gen` at the same
+upstream revision. These reuse InvokeAI's native flow-matching
+sampler and independently loaded model components.
+
 ## Local vendor modifications
 
 - Trailing whitespace is normalized in selected vendored Python files without changing their executable content.

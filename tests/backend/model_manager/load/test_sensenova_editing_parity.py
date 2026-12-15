@@ -27,7 +27,7 @@ from tests.backend.model_manager.load.state_dicts.sensenova_u16_keys import mode
 
 @pytest.fixture(scope="module")
 def editing_model():
-    special_tokens = ["<pad>", "<bos>", "<eos>", "<unk>", "<img>", "</img>", "<IMG_CONTEXT>"]
+    special_tokens = ["<pad>", "<bos>", "<eos>", "<unk>", "<img>", "</img>", "<IMG_CONTEXT>", "<|im_end|>"]
     vocab = {token: index for index, token in enumerate(special_tokens + sorted(ByteLevel.alphabet()))}
     backend = Tokenizer(BPE(vocab=vocab, merges=[], unk_token="<unk>"))
     backend.pre_tokenizer = ByteLevel(add_prefix_space=False, use_regex=False)
@@ -225,3 +225,348 @@ def test_editing_sampler_matches_native_equations(editing_model, reference_featu
     assert (model.img_context_token_id, model.img_start_token_id) == original_ids
     assert model.config.t_eps == original_eps
     assert model.vision_model is None
+
+
+@torch.no_grad()
+def test_shared_sampler_preserves_prefixes_and_rng(editing_model):
+    from invokeai.backend.sensenova.sampling import (
+        _prepare_denoise_cache,
+        _release_denoise_cache,
+        sample_image_from_prefixes,
+        shifted_timesteps,
+    )
+
+    model, _, _ = editing_model
+    device = torch.device("cpu")
+
+    width = height = 64
+    token_h = token_w = 2
+
+    ids = torch.tensor([[1, 7, 8]])
+    positions = torch.arange(ids.shape[1])
+    zeros = torch.zeros_like(positions)
+
+    cache, hidden = model._t2i_prefix_forward(
+        ids,
+        torch.stack((positions, zeros, zeros)),
+        {"full_attention": create_block_causal_mask(positions)},
+    )
+
+    dtype = hidden.dtype
+
+    original_prefixes = [(layer.keys.clone(), layer.values.clone()) for layer in cache.layers]
+
+    indexes = model._build_t2i_image_indexes(token_h, token_w, ids.shape[1], device=device)
+
+    generator = torch.Generator(device=device).manual_seed(42)
+    expected_generator = torch.Generator(device=device).manual_seed(42)
+
+    try:
+        _prepare_denoise_cache(cache, token_h * token_w)
+
+        images = []
+
+        for _ in range(2):
+            image = sample_image_from_prefixes(
+                model,
+                width=width,
+                height=height,
+                timesteps=shifted_timesteps(2, 3.0, device),
+                cfg_scale=1.0,
+                img_cfg_scale=1.0,
+                device=device,
+                dtype=dtype,
+                generator=generator,
+                positive_cache=cache,
+                positive_indexes=indexes,
+            )
+
+            images.append(image)
+
+            assert image.shape == (1, 3, height, width)
+            assert torch.isfinite(image).all()
+            assert cache.get_seq_length() == ids.shape[1]
+
+            for layer, (keys, values) in zip(cache.layers, original_prefixes, strict=True):
+                torch.testing.assert_close(layer.keys, keys, rtol=0, atol=0)
+                torch.testing.assert_close(layer.values, values, rtol=0, atol=0)
+
+            torch.randn(
+                (1, 3, height, width),
+                device=device,
+                dtype=dtype,
+                generator=expected_generator,
+            )
+
+            assert torch.equal(
+                generator.get_state(),
+                expected_generator.get_state(),
+            )
+
+        assert not torch.equal(images[0], images[1])
+
+    finally:
+        _release_denoise_cache(cache)
+
+
+@pytest.mark.parametrize(
+    ("height", "width"),
+    [(64, 64), (64, 96), (96, 64)],
+)
+@torch.no_grad()
+def test_generated_image_feedback_matches_native(editing_model, height, width):
+    from invokeai.backend.sensenova.editing_conditioning import encode_generated_image
+
+    model, tower, _ = editing_model
+
+    device = torch.device("cpu")
+    image = torch.linspace(-1.25, 1.25, 3 * height * width).reshape(1, 3, height, width)
+
+    original = image.clone()
+
+    # Independent reference calculation following upstream interleave_gen.
+    raw = image * 0.5 + 0.5
+    mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+    normalized = (raw - mean) / std
+
+    patch_size = 16
+
+    patches = torch.stack(
+        [
+            normalized[0, :, y : y + patch_size, x : x + patch_size].reshape(-1)
+            for y in range(0, height, patch_size)
+            for x in range(0, width, patch_size)
+        ]
+    )
+
+    expected_grid = torch.tensor([[height // 16, width // 16]])
+
+    expected = tower(
+        pixel_values=patches,
+        grid_hw=expected_grid,
+        output_hidden_states=False,
+        return_dict=True,
+    ).last_hidden_state
+
+    actual, grid = encode_generated_image(tower, image, device=device)
+
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+    torch.testing.assert_close(grid, expected_grid, rtol=0, atol=0)
+    torch.testing.assert_close(image, original, rtol=0, atol=0)
+
+    assert actual.shape == ((height // 32) * (width // 32), 64)
+    assert actual.device == device
+    assert actual.dtype == torch.float32
+    assert grid.dtype == torch.long
+    assert model.vision_model is None
+
+
+@pytest.mark.parametrize(
+    ("shape", "message"),
+    [
+        ((2, 3, 64, 64), "single RGB"),
+        ((1, 4, 64, 64), "single RGB"),
+        ((3, 64, 64), "single RGB"),
+        ((1, 3, 48, 64), "patch grid"),
+        ((1, 3, 0, 64), "patch grid"),
+        ((1, 3, 2080, 32), "position limit"),
+    ],
+)
+def test_generated_image_feedback_rejects_invalid_input(editing_model, shape, message):
+    from invokeai.backend.sensenova.editing_conditioning import encode_generated_image
+
+    _, tower, _ = editing_model
+
+    with pytest.raises(ValueError, match=message):
+        encode_generated_image(
+            tower,
+            torch.zeros(shape),
+            device=torch.device("cpu"),
+        )
+
+
+class _InterleavedScriptedHead(torch.nn.Module):
+    """Force deterministic transitions while retaining real model inference."""
+
+    def __init__(self, tokens, vocab_size):
+        super().__init__()
+        self.tokens = iter(tokens)
+        self.vocab_size = vocab_size
+        self.calls = 0
+
+    def forward(self, hidden):
+        self.calls += 1
+
+        logits = hidden.new_zeros((1, 1, self.vocab_size))
+        logits[0, 0, next(self.tokens)] = 1
+
+        return logits
+
+
+@pytest.mark.parametrize("cfg_scale", [1.0, 4.0])
+@pytest.mark.parametrize("revise", [False, True])
+@torch.no_grad()
+def test_self_correction_interleaves_images(editing_model, cfg_scale, revise, monkeypatch):
+    from invokeai.backend.sensenova import interleaved_sampling
+
+    model, tower, tokenizer = editing_model
+    backbone = model.language_model.model
+
+    start_id = tokenizer.convert_tokens_to_ids("<img>")
+    eos_id = tokenizer.convert_tokens_to_ids("<|im_end|>")
+
+    tokens = [start_id, 17, start_id] if revise else [start_id, eos_id]
+
+    head = _InterleavedScriptedHead(tokens, len(tokenizer))
+
+    original_index = backbone.current_index
+    original_eps = model.config.t_eps
+
+    released = []
+    original_release = interleaved_sampling._release_denoise_cache
+
+    def release(cache):
+        original_release(cache)
+
+        if cache is not None:
+            released.append(cache)
+
+    monkeypatch.setattr(interleaved_sampling, "_release_denoise_cache", release)
+
+    previews = []
+
+    actual = interleaved_sampling.generate_self_corrected_image(
+        model,
+        head,
+        tower,
+        tokenizer,
+        "A red flower.",
+        width=64,
+        height=64,
+        steps=2,
+        cfg_scale=cfg_scale,
+        seed=42,
+        device=torch.device("cpu"),
+        max_images=2,
+        max_new_tokens=8,
+        step_callback=lambda image, step, pixels: previews.append((image, step, pixels.clone())),
+    )
+
+    expected_steps = [(1, 1), (1, 2)]
+
+    if revise:
+        expected_steps.extend([(2, 1), (2, 2)])
+
+    assert [(image, step) for image, step, _ in previews] == expected_steps
+
+    torch.testing.assert_close(actual, previews[-1][2], rtol=0, atol=0)
+
+    assert actual.shape == (1, 3, 64, 64)
+    assert torch.isfinite(actual).all()
+
+    if revise:
+        assert not torch.equal(previews[1][2], actual)
+
+    assert head.calls == len(tokens)
+    assert len(released) == (2 if cfg_scale > 1 else 1)
+
+    for cache in released:
+        for layer in cache.layers:
+            assert layer.keys is None
+            assert layer.values is None
+            assert not hasattr(layer, "flash_k_cache")
+            assert not hasattr(layer, "flash_v_cache")
+
+    assert backbone.current_index == original_index
+    assert model.config.t_eps == original_eps
+    assert model.vision_model is None
+    assert model.language_model.lm_head is None
+
+
+@pytest.mark.parametrize("stop_reason", ["eos", "token_limit"])
+@torch.no_grad()
+def test_self_correction_reports_missing_image(editing_model, stop_reason):
+    from invokeai.backend.sensenova.interleaved_sampling import (
+        generate_self_corrected_image,
+    )
+
+    model, tower, tokenizer = editing_model
+
+    eos_id = tokenizer.convert_tokens_to_ids("<|im_end|>")
+    start_id = tokenizer.convert_tokens_to_ids("<img>")
+
+    tokens = [eos_id] if stop_reason == "eos" else [17, start_id]
+
+    head = _InterleavedScriptedHead(tokens, len(tokenizer))
+
+    with pytest.raises(RuntimeError, match="produced no image"):
+        generate_self_corrected_image(
+            model,
+            head,
+            tower,
+            tokenizer,
+            "A flower.",
+            width=64,
+            height=64,
+            steps=1,
+            cfg_scale=1.0,
+            seed=42,
+            device=torch.device("cpu"),
+            max_new_tokens=1,
+        )
+
+
+@torch.no_grad()
+def test_self_correction_releases_caches_on_cancellation(editing_model, monkeypatch):
+    from invokeai.backend.sensenova import interleaved_sampling
+
+    model, tower, tokenizer = editing_model
+
+    backbone = model.language_model.model
+    original_index = backbone.current_index
+
+    start_id = tokenizer.convert_tokens_to_ids("<img>")
+    head = _InterleavedScriptedHead([start_id], len(tokenizer))
+
+    prepared = []
+
+    original_prepare = interleaved_sampling._prepare_denoise_cache
+
+    def prepare(cache, *args, **kwargs):
+        prepared.append(cache)
+        return original_prepare(cache, *args, **kwargs)
+
+    monkeypatch.setattr(interleaved_sampling, "_prepare_denoise_cache", prepare)
+
+    def cancel(image, step, pixels):
+        raise RuntimeError("Cancelled")
+
+    with pytest.raises(RuntimeError, match="Cancelled"):
+        interleaved_sampling.generate_self_corrected_image(
+            model,
+            head,
+            tower,
+            tokenizer,
+            "A flower.",
+            width=64,
+            height=64,
+            steps=2,
+            cfg_scale=4.0,
+            seed=42,
+            device=torch.device("cpu"),
+            step_callback=cancel,
+        )
+
+    assert len(prepared) == 2
+
+    for cache in prepared:
+        for layer in cache.layers:
+            assert layer.keys is None
+            assert layer.values is None
+            assert not hasattr(layer, "flash_k_cache")
+            assert not hasattr(layer, "flash_v_cache")
+
+    assert backbone.current_index == original_index
+    assert model.vision_model is None
+    assert model.language_model.lm_head is None

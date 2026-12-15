@@ -1,0 +1,301 @@
+"""Native SenseNova interleaved text and image generation."""
+
+# Adapted from NEOChatModel.interleave_gen in OpenSenseNova/SenseNova-U1,
+# commit 79389c582e6afa887207f0a377762b31c305c5de (Apache-2.0).
+# See NOTICE.md and LICENSE.txt.
+
+import math
+from collections.abc import Callable
+
+import torch
+from torch import nn
+from transformers import PreTrainedTokenizerBase
+
+from invokeai.backend.sensenova._vendor.conversation import get_conv_template
+from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
+from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
+from invokeai.backend.sensenova._vendor.utils import SYSTEM_MESSAGE_FOR_GEN
+from invokeai.backend.sensenova.editing_conditioning import encode_generated_image
+from invokeai.backend.sensenova.sampling import (
+    _prepare_denoise_cache,
+    _release_denoise_cache,
+    compact_denoise_prefix,
+    sample_image_from_prefixes,
+    shifted_timesteps,
+    validate_image_size,
+    validate_vision_image_size,
+)
+from invokeai.backend.sensenova.text_generation import (
+    append_image_feedback,
+    forward_text_tokens,
+    generate_text_until,
+)
+
+
+@torch.no_grad()
+def generate_self_corrected_image(
+    model: NEOChatModel,
+    language_head: nn.Module,
+    vision_tower: NEOVisionModel,
+    tokenizer: PreTrainedTokenizerBase,
+    prompt: str,
+    *,
+    width: int,
+    height: int,
+    steps: int,
+    cfg_scale: float,
+    seed: int,
+    device: torch.device,
+    timestep_shift: float = 3.0,
+    max_images: int = 2,
+    max_new_tokens: int = 1024,
+    step_callback: Callable[[int, int, torch.Tensor], None] | None = None,
+    check_cancel: Callable[[], None] | None = None,
+) -> torch.Tensor:
+    """Generate and optionally revise an image using cache-locked components.
+
+    This initial implementation supports text-only prompts and native
+    text CFG. Explicit thinking and input references are not enabled.
+    """
+    if max_images < 1 or max_new_tokens < 1:
+        raise ValueError("SenseNova interleaved generation requires positive limits.")
+
+    if not math.isfinite(cfg_scale) or cfg_scale < 1:
+        raise ValueError("SenseNova CFG scale must be finite and at least 1.")
+
+    if any(marker in prompt for marker in ("<image>", "<img>", "</img>", "<IMG_CONTEXT>")):
+        raise ValueError("SenseNova self-correction currently requires a text-only prompt.")
+
+    merge_size = int(1 / model.downsample_ratio)
+    image_patch_size = model.patch_size * merge_size
+
+    validate_image_size(width, height, image_patch_size)
+    validate_vision_image_size(model, width, height)
+
+    if model.concat_time_token_num != 0:
+        raise ValueError("Unsupported SenseNova time-token configuration.")
+
+    timesteps = shifted_timesteps(steps, timestep_shift, device)
+
+    token_h = height // image_patch_size
+    token_w = width // image_patch_size
+    image_tokens = token_h * token_w
+
+    backbone = model.language_model.model
+
+    template = get_conv_template(model.template)
+    eos_id, start_id, end_id = tokenizer.convert_tokens_to_ids([template.sep.strip(), "<img>", "</img>"])
+
+    special_ids = (eos_id, start_id, end_id)
+
+    if len(set(special_ids)) != 3 or any(
+        token is None or token == tokenizer.unk_token_id or not 0 <= token < backbone.vocab_size
+        for token in special_ids
+    ):
+        raise ValueError("SenseNova tokenizer is missing distinct interleaved tokens.")
+
+    def cancel():
+        if check_cancel is not None:
+            check_cancel()
+
+    def tokenize(query):
+        return tokenizer(query, return_tensors="pt")["input_ids"].to(device=device)
+
+    positive_cache = None
+    image_cache = None
+    last_image = None
+
+    previous_index = backbone.current_index
+
+    generator = torch.Generator(device=device).manual_seed(seed)
+
+    generated_tokens = 0
+    image_count = 0
+
+    try:
+        cancel()
+
+        positive_ids = tokenize(
+            model._build_t2i_query(
+                prompt,
+                system_message=SYSTEM_MESSAGE_FOR_GEN,
+                append_text="<think>\n\n</think>\n\n",
+            )
+        )
+
+        logits, positive_cache = forward_text_tokens(
+            backbone,
+            language_head,
+            positive_ids,
+            next_position=0,
+        )
+
+        assert logits is not None
+
+        positive_position = positive_ids.shape[1]
+        image_position = 0
+
+        if cfg_scale > 1:
+            cancel()
+
+            image_ids = tokenize(model._build_t2i_query(""))
+
+            _, image_cache = forward_text_tokens(
+                backbone,
+                None,
+                image_ids,
+                next_position=0,
+            )
+
+            image_position = image_ids.shape[1]
+
+        while image_count < max_images:
+            cancel()
+
+            segment = generate_text_until(
+                backbone,
+                language_head,
+                logits,
+                cache=positive_cache,
+                next_position=positive_position,
+                eos_token_id=eos_id,
+                image_start_token_id=start_id,
+                max_new_tokens=max_new_tokens - generated_tokens,
+                cancel_callback=check_cancel,
+            )
+
+            generated_tokens += len(segment.token_ids)
+            positive_cache = segment.cache
+            positive_position = segment.next_position
+
+            if segment.stop_reason != "image_start":
+                break
+
+            cancel()
+
+            start = torch.tensor([[start_id]], dtype=torch.long, device=device)
+
+            _, positive_cache = forward_text_tokens(
+                backbone,
+                None,
+                start,
+                next_position=positive_position,
+                cache=positive_cache,
+            )
+
+            positive_position += 1
+
+            positive_indexes = model._build_t2i_image_indexes(token_h, token_w, positive_position, device=device)
+
+            image_indexes = None
+
+            if image_cache is not None:
+                cancel()
+
+                _, image_cache = forward_text_tokens(
+                    backbone,
+                    None,
+                    start,
+                    next_position=image_position,
+                    cache=image_cache,
+                )
+
+                image_position += 1
+
+                image_indexes = model._build_t2i_image_indexes(token_h, token_w, image_position, device=device)
+
+            _prepare_denoise_cache(positive_cache, image_tokens, check_cancel)
+
+            if image_cache is not None:
+                _prepare_denoise_cache(image_cache, image_tokens, check_cancel)
+
+            def on_step(step, pixels, image_number=image_count + 1):
+                if step_callback is not None:
+                    step_callback(image_number, step, pixels)
+
+            # Do not retain an earlier full-resolution image while
+            # producing its replacement.
+            last_image = None
+
+            last_image = sample_image_from_prefixes(
+                model,
+                width=width,
+                height=height,
+                timesteps=timesteps,
+                cfg_scale=cfg_scale,
+                img_cfg_scale=1.0,
+                device=device,
+                dtype=logits.dtype,
+                generator=generator,
+                positive_cache=positive_cache,
+                positive_indexes=positive_indexes,
+                image_cache=image_cache,
+                image_indexes=image_indexes,
+                step_callback=on_step,
+                check_cancel=check_cancel,
+            )
+
+            image_count += 1
+            cancel()
+
+            # The final permitted image needs no further feedback pass.
+            if image_count >= max_images:
+                break
+
+            compact_denoise_prefix(positive_cache, check_cancel)
+
+            if image_cache is not None:
+                compact_denoise_prefix(image_cache, check_cancel)
+
+            cancel()
+
+            features, grid_hw = encode_generated_image(
+                vision_tower,
+                last_image,
+                device=device,
+            )
+
+            cancel()
+
+            logits, positive_cache, positive_position = append_image_feedback(
+                backbone,
+                language_head,
+                features,
+                grid_hw,
+                merge_size=merge_size,
+                image_end_token_id=end_id,
+                next_position=positive_position,
+                cache=positive_cache,
+                device=device,
+            )
+
+            assert logits is not None
+
+            if image_cache is not None:
+                cancel()
+
+                _, image_cache, image_position = append_image_feedback(
+                    backbone,
+                    None,
+                    features,
+                    grid_hw,
+                    merge_size=merge_size,
+                    image_end_token_id=end_id,
+                    next_position=image_position,
+                    cache=image_cache,
+                    device=device,
+                )
+
+            del features, grid_hw
+
+        cancel()
+
+        if last_image is None:
+            raise RuntimeError("SenseNova interleaved generation produced no image.")
+
+        return last_image
+
+    finally:
+        backbone.current_index = previous_index
+        _release_denoise_cache(positive_cache)
+        _release_denoise_cache(image_cache)

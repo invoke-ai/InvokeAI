@@ -37,6 +37,72 @@ def encode_reference_patches(
     return embeds.cpu()
 
 
+@torch.no_grad()
+def encode_generated_image(
+    tower: NEOVisionModel,
+    image: torch.Tensor,
+    *,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Encode generated RGB pixels for native interleaved inference.
+
+    Adapted from NEOChatModel.interleave_gen at the pinned upstream
+    revision documented in NOTICE.md. Preserve the generated resolution
+    and normalize directly without an intermediate PIL conversion.
+    """
+    if image.ndim != 4 or image.shape[:2] != (1, 3):
+        raise ValueError("SenseNova feedback requires a single RGB image tensor.")
+
+    patch_size = tower.embeddings.patch_size
+    merge_size = tower.embeddings.downsample_factor
+    height, width = image.shape[-2:]
+    image_patch_size = patch_size * merge_size
+
+    if min(height, width) <= 0 or height % image_patch_size or width % image_patch_size:
+        raise ValueError("SenseNova feedback dimensions must match the vision patch grid.")
+
+    grid_h = height // patch_size
+    grid_w = width // patch_size
+
+    if max(grid_h, grid_w) > tower.config.max_position_embeddings_vision:
+        raise ValueError("SenseNova feedback exceeds the vision position limit.")
+
+    dtype = tower.embeddings.patch_embedding.weight.dtype
+    pixels = image.to(device=device, dtype=dtype)
+
+    raw = pixels * 0.5 + 0.5
+
+    mean = raw.new_tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
+    std = raw.new_tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+
+    normalized = (raw - mean) / std
+
+    patches = (
+        normalized[0]
+        .reshape(3, grid_h, patch_size, grid_w, patch_size)
+        .permute(1, 3, 0, 2, 4)
+        .reshape(grid_h * grid_w, 3 * patch_size**2)
+    )
+
+    grid_hw = torch.tensor(
+        [[grid_h, grid_w]],
+        dtype=torch.long,
+        device=device,
+    )
+
+    features = tower(
+        pixel_values=patches,
+        grid_hw=grid_hw,
+    ).last_hidden_state
+
+    expected_tokens = (grid_h // merge_size) * (grid_w // merge_size)
+
+    if features.ndim != 2 or features.shape[0] != expected_tokens:
+        raise ValueError("SenseNova feedback features do not match the vision patch grid.")
+
+    return features, grid_hw
+
+
 def tokenize_edit_prompt(
     tokenizer: PreTrainedTokenizerBase,
     prompt: str,

@@ -188,6 +188,29 @@ def _prepare_denoise_cache(
         layer.values = layer.flash_v_cache[:, :prefix_len].transpose(1, 2)
 
 
+def compact_denoise_prefix(
+    cache: Cache,
+    check_cancel: Callable[[], None] | None = None,
+) -> None:
+    """Discard temporary denoising storage while retaining conversation KV values.
+
+    The caller owns the cache and must discard it if compaction fails.
+    """
+    clear_flash_kv_cache(cache)
+
+    for layer in cache.layers:
+        if check_cancel is not None:
+            check_cancel()
+
+        if layer.keys is None or layer.values is None:
+            raise ValueError("SenseNova requires an initialized prefix cache.")
+
+        # A contiguous prefix may still be a view of a larger allocation.
+        # Clone explicitly so only the prefix storage remains owned.
+        layer.keys = layer.keys.clone(memory_format=torch.contiguous_format)
+        layer.values = layer.values.clone(memory_format=torch.contiguous_format)
+
+
 def _release_denoise_cache(cache: Cache | None) -> None:
     """Release both buffer ownership and prefix views."""
     if cache is None:
@@ -196,6 +219,167 @@ def _release_denoise_cache(cache: Cache | None) -> None:
     for layer in cache.layers:
         layer.keys = None
         layer.values = None
+
+
+@torch.no_grad()
+def sample_image_from_prefixes(
+    model: NEOChatModel,
+    *,
+    width: int,
+    height: int,
+    timesteps: torch.Tensor,
+    cfg_scale: float,
+    img_cfg_scale: float,
+    device: torch.device,
+    dtype: torch.dtype,
+    generator: torch.Generator,
+    positive_cache: Cache,
+    positive_indexes: torch.Tensor,
+    image_cache: Cache | None = None,
+    image_indexes: torch.Tensor | None = None,
+    unconditional_cache: Cache | None = None,
+    unconditional_indexes: torch.Tensor | None = None,
+    step_callback: Callable[[int, torch.Tensor], None] | None = None,
+    check_cancel: Callable[[], None] | None = None,
+) -> torch.Tensor:
+    """Sample one image using caller-owned, prepared denoising caches.
+
+    The caller owns cache preparation and cleanup. The supplied generator
+    is advanced without reseeding so interleaved inference can reuse it.
+    """
+    merge_size = int(1 / model.downsample_ratio)
+    patch_size = model.patch_size
+    image_patch_size = patch_size * merge_size
+    image_tokens = (height // image_patch_size) * (width // image_patch_size)
+
+    grid_h = height // patch_size
+    grid_w = width // patch_size
+    grid_hw = torch.tensor([[grid_h, grid_w]], device=device)
+
+    image_size = (width, height)
+    t_eps = 0.02
+
+    noise_scale = model.noise_scale
+
+    if model.noise_scale_mode in ("resolution", "dynamic", "dynamic_sqrt"):
+        base = float(model.noise_scale_base_image_seq_len)
+        scale = math.sqrt((grid_h * grid_w) / (merge_size**2) / base)
+        noise_scale = scale * float(model.noise_scale)
+
+        if model.noise_scale_mode == "dynamic_sqrt":
+            noise_scale = math.sqrt(noise_scale)
+
+    noise_scale = min(noise_scale, model.noise_scale_max_value)
+
+    image = noise_scale * torch.randn(
+        (1, 3, height, width),
+        device=device,
+        dtype=dtype,
+        generator=generator,
+    )
+
+    attention_mask = {"full_attention": None}
+
+    for step in range(timesteps.numel() - 1):
+        if check_cancel is not None:
+            check_cancel()
+
+        t = timesteps[step]
+        t_next = timesteps[step + 1]
+
+        z = model.patchify(image, image_patch_size)
+
+        image_input = model.patchify(image, patch_size, channel_first=True)
+
+        image_embeds = model.extract_feature(
+            image_input.view(grid_h * grid_w, -1),
+            gen_model=True,
+            grid_hw=grid_hw,
+        ).view(1, image_tokens, -1)
+
+        t_expanded = t.expand(image_tokens)
+
+        timestep_embeddings = model.fm_modules["timestep_embedder"](t_expanded).view(1, image_tokens, -1)
+
+        if model.add_noise_scale_embedding:
+            noise_scale_tensor = torch.full_like(
+                t_expanded,
+                noise_scale / model.noise_scale_max_value,
+            )
+            noise_embeddings = model.fm_modules["noise_scale_embedder"](noise_scale_tensor).view(1, image_tokens, -1)
+
+            timestep_embeddings += noise_embeddings
+
+        image_embeds = image_embeds + timestep_embeddings
+
+        positive = model._t2i_predict_v(
+            image_embeds,
+            positive_indexes,
+            attention_mask,
+            positive_cache,
+            t,
+            z,
+            image_tokens,
+            timestep_embeddings=timestep_embeddings,
+            image_size=image_size,
+            t_eps=t_eps,
+        )
+
+        if image_cache is not None:
+            image_conditioned = model._t2i_predict_v(
+                image_embeds,
+                image_indexes,
+                attention_mask,
+                image_cache,
+                t,
+                z,
+                image_tokens,
+                timestep_embeddings=timestep_embeddings,
+                image_size=image_size,
+                t_eps=t_eps,
+            )
+
+        if unconditional_cache is not None:
+            unconditional = model._t2i_predict_v(
+                image_embeds,
+                unconditional_indexes,
+                attention_mask,
+                unconditional_cache,
+                t,
+                z,
+                image_tokens,
+                timestep_embeddings=timestep_embeddings,
+                image_size=image_size,
+                t_eps=t_eps,
+            )
+
+            if image_cache is not None:
+                velocity = (
+                    unconditional
+                    + cfg_scale * (positive - image_conditioned)
+                    + img_cfg_scale * (image_conditioned - unconditional)
+                )
+            else:
+                velocity = unconditional + cfg_scale * (positive - unconditional)
+        elif image_cache is not None:
+            velocity = image_conditioned + cfg_scale * (positive - image_conditioned)
+        else:
+            velocity = positive
+
+        if image_cache is not None:
+            del image_conditioned
+
+        z = z + (t_next - t) * velocity
+
+        image = model.unpatchify(z, image_patch_size, height, width)
+
+        if step_callback is not None:
+            step_callback(step + 1, image)
+
+        if check_cancel is not None:
+            check_cancel()
+
+    return image
 
 
 @torch.no_grad()
@@ -239,11 +423,6 @@ def denoise(
     token_h = height // image_patch_size
     token_w = width // image_patch_size
     image_tokens = token_h * token_w
-    grid_h = height // patch_size
-    grid_w = width // patch_size
-
-    image_size = (width, height)
-    grid_hw = torch.tensor([[grid_h, grid_w]], device=device)
 
     def prepare_prefix(input_ids: torch.Tensor):
         input_ids = input_ids.to(device=device)
@@ -262,8 +441,6 @@ def denoise(
     positive_cache = None
     image_cache = None
     unconditional_cache = None
-
-    t_eps = 0.02
 
     try:
         if check_cancel is not None:
@@ -312,131 +489,25 @@ def denoise(
         if unconditional_cache is not None:
             _prepare_denoise_cache(unconditional_cache, image_tokens, check_cancel)
 
-        noise_scale = model.noise_scale
-
-        if model.noise_scale_mode in ("resolution", "dynamic", "dynamic_sqrt"):
-            base = float(model.noise_scale_base_image_seq_len)
-            scale = math.sqrt((grid_h * grid_w) / (merge_size**2) / base)
-            noise_scale = scale * float(model.noise_scale)
-
-            if model.noise_scale_mode == "dynamic_sqrt":
-                noise_scale = math.sqrt(noise_scale)
-
-        noise_scale = min(noise_scale, model.noise_scale_max_value)
-
-        generator = torch.Generator(device=device).manual_seed(seed)
-
-        image = noise_scale * torch.randn(
-            (1, 3, height, width),
+        return sample_image_from_prefixes(
+            model,
+            width=width,
+            height=height,
+            timesteps=timesteps,
+            cfg_scale=cfg_scale,
+            img_cfg_scale=img_cfg_scale,
             device=device,
             dtype=dtype,
-            generator=generator,
+            generator=torch.Generator(device=device).manual_seed(seed),
+            positive_cache=positive_cache,
+            positive_indexes=positive_indexes,
+            image_cache=image_cache,
+            image_indexes=image_indexes,
+            unconditional_cache=unconditional_cache,
+            unconditional_indexes=unconditional_indexes,
+            step_callback=step_callback,
+            check_cancel=check_cancel,
         )
-
-        attention_mask = {"full_attention": None}
-
-        for step in range(steps):
-            if check_cancel is not None:
-                check_cancel()
-
-            t = timesteps[step]
-            t_next = timesteps[step + 1]
-
-            z = model.patchify(image, image_patch_size)
-
-            image_input = model.patchify(image, patch_size, channel_first=True)
-
-            image_embeds = model.extract_feature(
-                image_input.view(grid_h * grid_w, -1),
-                gen_model=True,
-                grid_hw=grid_hw,
-            ).view(1, image_tokens, -1)
-
-            t_expanded = t.expand(image_tokens)
-
-            timestep_embeddings = model.fm_modules["timestep_embedder"](t_expanded).view(1, image_tokens, -1)
-
-            if model.add_noise_scale_embedding:
-                noise_scale_tensor = torch.full_like(
-                    t_expanded,
-                    noise_scale / model.noise_scale_max_value,
-                )
-                noise_embeddings = model.fm_modules["noise_scale_embedder"](noise_scale_tensor).view(
-                    1, image_tokens, -1
-                )
-
-                timestep_embeddings += noise_embeddings
-
-            image_embeds = image_embeds + timestep_embeddings
-
-            positive = model._t2i_predict_v(
-                image_embeds,
-                positive_indexes,
-                attention_mask,
-                positive_cache,
-                t,
-                z,
-                image_tokens,
-                timestep_embeddings=timestep_embeddings,
-                image_size=image_size,
-                t_eps=t_eps,
-            )
-
-            if image_cache is not None:
-                image_conditioned = model._t2i_predict_v(
-                    image_embeds,
-                    image_indexes,
-                    attention_mask,
-                    image_cache,
-                    t,
-                    z,
-                    image_tokens,
-                    timestep_embeddings=timestep_embeddings,
-                    image_size=image_size,
-                    t_eps=t_eps,
-                )
-
-            if unconditional_cache is not None:
-                unconditional = model._t2i_predict_v(
-                    image_embeds,
-                    unconditional_indexes,
-                    attention_mask,
-                    unconditional_cache,
-                    t,
-                    z,
-                    image_tokens,
-                    timestep_embeddings=timestep_embeddings,
-                    image_size=image_size,
-                    t_eps=t_eps,
-                )
-
-                if image_cache is not None:
-                    velocity = (
-                        unconditional
-                        + cfg_scale * (positive - image_conditioned)
-                        + img_cfg_scale * (image_conditioned - unconditional)
-                    )
-                else:
-                    velocity = unconditional + cfg_scale * (positive - unconditional)
-            elif image_cache is not None:
-                velocity = image_conditioned + cfg_scale * (positive - image_conditioned)
-            else:
-                velocity = positive
-
-            if image_cache is not None:
-                del image_conditioned
-
-            z = z + (t_next - t) * velocity
-
-            image = model.unpatchify(z, image_patch_size, height, width)
-
-            if step_callback is not None:
-                step_callback(step + 1, image)
-
-            if check_cancel is not None:
-                check_cancel()
-
-        return image
 
     finally:
         _release_denoise_cache(positive_cache)
