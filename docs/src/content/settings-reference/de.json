@@ -120,6 +120,7 @@
     "external_gemini_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Gemini.",
     "external_openai_base_url": "Abweichende Basis-URL für die Bildgenerierung mit OpenAI.",
     "external_seedream_api_key": "API-Schlüssel für die Bildgenerierung mit Seedream.",
-    "external_seedream_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Seedream."
+    "external_seedream_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Seedream.",
+    "external_providers": "Zugangsdaten externer Bildanbieter nach Anbieter-ID: `api_key` und optional eine abweichende `base_url`. Wird nach `api_keys.yaml` geschrieben, wenn ein Admin in der App einen Schlüssel setzt; die oben genannten Einstellungen `external_<anbieter>_api_key` und `external_<anbieter>_base_url` werden weiterhin gelesen."
   }
 }

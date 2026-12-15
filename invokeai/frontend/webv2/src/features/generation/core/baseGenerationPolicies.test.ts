@@ -1,3 +1,5 @@
+import type { ModelConfig } from '@features/models';
+
 import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
@@ -294,6 +296,28 @@ describe('architecture policy, read from the backend capability table', () => {
       expect(pickFallbackGenerateModel([unconditional])).toBeUndefined();
     });
 
+    it('never selects or falls back to a hosted model that is locked', () => {
+      const hosted = (key: string, overrides: Record<string, unknown> = {}) =>
+        ({
+          base: 'external',
+          capabilities: { modes: ['txt2img'] },
+          format: 'external_api',
+          key,
+          name: key,
+          provider_id: 'gemini',
+          provider_model_id: key,
+          type: 'external_image_generator',
+          ...overrides,
+        }) as unknown as ModelConfig;
+      const open = hosted('open');
+
+      expect(isGenerateModelSelectable(open)).toBe(true);
+      expect(isGenerateModelSelectable(hosted('gone', { definition_missing: true }))).toBe(false);
+      expect(isGenerateModelSelectable(hosted('new', { locked_version: '9.0.0' }))).toBe(false);
+      expect(pickFallbackGenerateModel([hosted('gone', { definition_missing: true }), open])).toBe(open);
+      expect(pickFallbackGenerateModel([hosted('gone', { definition_missing: true })])).toBeUndefined();
+    });
+
     it('starts a fresh project on a model that runs without a reference frame when one is present', () => {
       const i2v = createModel('wan', { key: 'i2v', variant: 'i2v_a14b' });
       const t2v = createModel('wan', { key: 't2v', variant: 't2v_a14b' });
@@ -565,22 +589,6 @@ describe('component policies', () => {
     );
   });
 
-  it('rejects external image generators without a registered invocation node', () => {
-    const model: GenerateModelConfig = {
-      base: 'external',
-      capabilities: { modes: ['txt2img'] },
-      format: 'external_api',
-      key: 'external-unknown',
-      name: 'Unknown External Provider',
-      provider_id: 'future-provider',
-      type: 'external_image_generator',
-    };
-
-    expect(getGenerationValidationReasons(model, createSettings(model))).toContain(
-      "No invocation node registered for external provider 'future-provider'."
-    );
-  });
-
   it('rejects dimensions above the provider maximum on either axis', () => {
     const model: GenerateModelConfig = {
       ...externalModel,
@@ -602,7 +610,12 @@ describe('component policies', () => {
       ...externalModel,
       provider_id: 'seedream',
       provider_model_id: 'seedream-4-5-251128',
-      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true, max_reference_images: 14 },
+      capabilities: {
+        modes: ['txt2img', 'img2img'],
+        supports_reference_images: true,
+        max_reference_images: 14,
+        max_total_images: 15,
+      },
     };
     const settings = createSettings(model, {
       referenceImages: Array.from({ length: 14 }, (_, i) => ({

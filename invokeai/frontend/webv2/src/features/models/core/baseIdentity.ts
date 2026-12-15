@@ -200,6 +200,13 @@ export const isConvertibleToDiffusers = (model: Pick<ModelConfig, 'base' | 'form
   model.type === 'main' &&
   Boolean(getModelBaseInfo(model.base).supportsDiffusersConversion);
 
+/** A hosted model that cannot generate: its definition is gone, or it needs a newer Invoke. */
+export const isLockedExternalModel = (model: object): boolean => {
+  const { definition_missing, locked_version } = model as Pick<ModelConfig, 'definition_missing' | 'locked_version'>;
+
+  return definition_missing === true || Boolean(locked_version);
+};
+
 /** FLUX.1 Fill edits an image under a mask: it needs fill conditioning, so it cannot text-to-image, upscale or take a Control LoRA. */
 export const isFluxFillModel = (model: { base: string; variant?: unknown }): boolean =>
   model.base === 'flux' && model.variant === 'dev_fill';

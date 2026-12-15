@@ -120,6 +120,7 @@
     "external_gemini_base_url": "Gemini से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
     "external_openai_base_url": "OpenAI से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
     "external_seedream_api_key": "Seedream से इमेज जनरेट करने की API कुंजी।",
-    "external_seedream_base_url": "Seedream से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।"
+    "external_seedream_base_url": "Seedream से इमेज जनरेट करने के लिए वैकल्पिक बेस URL।",
+    "external_providers": "प्रदाता ID के अनुसार बाहरी इमेज प्रदाताओं के क्रेडेंशियल: `api_key` और वैकल्पिक `base_url` ओवरराइड। जब कोई एडमिन ऐप में कुंजी सेट करता है तो यह `api_keys.yaml` में लिखा जाता है; ऊपर की `external_<provider>_api_key` और `external_<provider>_base_url` सेटिंग्स अब भी पढ़ी जाती हैं।"
   }
 }

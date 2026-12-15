@@ -1,8 +1,15 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
+import type { ExternalModelOption } from '@features/models';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
+import {
+  externalModelWithOptions,
+  GEMINI_IMAGE_OPTIONS,
+  GPT_IMAGE_OPTIONS,
+  SEEDREAM_OPTIONS,
+} from '@features/generation/core/externalOptions.testing';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -34,21 +41,7 @@ void i18n.use(initReactI18next).init({
           generate: {
             overridesCount_one: '{{count}} override',
             overridesCount_other: '{{count}} overrides',
-            providerOptions: {
-              geminiTemperature: 'Temperature',
-              geminiThinkingLevel: 'Thinking level',
-              geminiThinkingLevelOptions: { high: 'High', minimal: 'Minimal' },
-              openaiBackground: 'Background',
-              openaiBackgroundOptions: { auto: 'Auto', opaque: 'Opaque', transparent: 'Transparent' },
-              openaiInputFidelity: 'Input fidelity',
-              openaiInputFidelityOptions: { high: 'High', low: 'Low' },
-              openaiQuality: 'Quality',
-              openaiQualityOptions: { auto: 'Auto', high: 'High', low: 'Low', medium: 'Medium' },
-              providerDefault: 'Provider default',
-              seedreamOptimizePrompt: 'Optimize prompt',
-              seedreamWatermark: 'Watermark',
-              title: 'Provider options',
-            },
+            providerOptions: { providerDefault: 'Provider default', title: 'Provider options' },
           },
         },
       },
@@ -58,19 +51,9 @@ void i18n.use(initReactI18next).init({
 
 const external = (
   providerId: string,
-  capabilities: Record<string, unknown>,
-  providerModelId = providerId === 'openai' ? 'gpt-image-1' : `${providerId}-model`
-): GenerateModelConfig =>
-  ({
-    base: 'external',
-    capabilities,
-    format: 'external_api',
-    key: `${providerId}-model`,
-    name: providerId,
-    provider_id: providerId,
-    provider_model_id: providerModelId,
-    type: 'external_image_generator',
-  }) as GenerateModelConfig;
+  options: ExternalModelOption[],
+  capabilities: Record<string, unknown> = { modes: ['txt2img'] }
+): GenerateModelConfig => externalModelWithOptions(providerId, options, capabilities);
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -84,7 +67,7 @@ const settle = (action: () => void): Promise<void> =>
     });
   });
 
-const render = async (model: GenerateModelConfig, settings: Partial<GenerateSettings> = {}) => {
+const render = async (model: GenerateModelConfig, settings: Partial<GenerateSettings> = {}, isCanvasSource = false) => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -95,7 +78,12 @@ const render = async (model: GenerateModelConfig, settings: Partial<GenerateSett
     root?.render(
       <ChakraProvider value={system}>
         <I18nextProvider i18n={i18n}>
-          <GenerateProviderOptionsSection draft={draft} selectedModel={model} onCommit={onCommit} />
+          <GenerateProviderOptionsSection
+            draft={draft}
+            isCanvasSource={isCanvasSource}
+            selectedModel={model}
+            onCommit={onCommit}
+          />
         </I18nextProvider>
       </ChakraProvider>
     );
@@ -127,66 +115,60 @@ afterEach(async () => {
 });
 
 describe('GenerateProviderOptionsSection', () => {
-  it('offers OpenAI quality and background, adding input fidelity only for image inputs', async () => {
-    await render(external('openai', { modes: ['txt2img'] }));
+  it('renders the declared options, adding the ones that need image inputs only when there are any', async () => {
+    await render(external('openai', GPT_IMAGE_OPTIONS));
     expect(selectNames()).toEqual(['Quality', 'Background']);
 
     await settle(() => root?.unmount());
-    const onCommit = await render(external('openai', { modes: ['txt2img', 'img2img'] }));
+    const onCommit = await render(external('openai', GPT_IMAGE_OPTIONS), {}, true);
     expect(selectNames()).toEqual(['Quality', 'Background', 'Input fidelity']);
 
     await settle(() => selectTriggers()[1]?.click());
-    await settle(() => option('Transparent')?.click());
-    expect(onCommit).toHaveBeenCalledWith({ openaiBackground: 'transparent' });
+    await settle(() => option('transparent')?.click());
+    expect(onCommit).toHaveBeenCalledWith({ externalOptions: { background: 'transparent' } });
 
     await settle(() => selectTriggers()[2]?.click());
-    await settle(() => option('High')?.click());
-    expect(onCommit).toHaveBeenCalledWith({ openaiInputFidelity: 'high' });
+    await settle(() => option('high')?.click());
+    expect(onCommit).toHaveBeenLastCalledWith({
+      externalOptions: { background: 'transparent', input_fidelity: 'high' },
+    });
   });
 
-  it('lets Gemini temperature be overridden and thinking level return to the provider default', async () => {
-    const onCommit = await render(external('gemini', { modes: ['txt2img'] }), { geminiThinkingLevel: 'high' });
+  it('shows nothing for a model that declares no options', async () => {
+    await render(external('openai', []));
+    expect(host?.textContent).toBe('');
+  });
+
+  it('lets a nullable number be switched on at its midpoint and a nullable enum return to the provider default', async () => {
+    const onCommit = await render(external('gemini', GEMINI_IMAGE_OPTIONS), {
+      externalOptions: { thinking_level: 'high' },
+    });
 
     expect(selectNames()).toEqual(['Thinking level']);
     expect(host?.querySelector('[role="slider"]')).toBeNull();
 
     await settle(() => switches()[0]?.click());
-    expect(onCommit).toHaveBeenCalledWith({ geminiTemperature: 1 });
+    expect(onCommit).toHaveBeenCalledWith({ externalOptions: { temperature: 1, thinking_level: 'high' } });
     expect(host?.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe('1');
 
     await settle(() => selectTriggers()[0]?.click());
     await settle(() => option('Provider default')?.click());
-    expect(onCommit).toHaveBeenCalledWith({ geminiThinkingLevel: null });
+    expect(onCommit).toHaveBeenLastCalledWith({ externalOptions: { temperature: 1, thinking_level: null } });
   });
 
-  it('toggles the Seedream flags and counts them as overrides', async () => {
-    const onCommit = await render(external('seedream', { modes: ['txt2img'] }), { seedreamWatermark: true });
-
-    expect(host?.textContent).toContain('1 override');
-    const [watermark, optimizePrompt] = switches();
-
-    expect(watermark?.checked).toBe(true);
-    expect(optimizePrompt?.checked).toBe(false);
-
+  it('toggles boolean options, counts overrides, and resets them from the section menu', async () => {
+    const onCommit = await render(external('seedream', SEEDREAM_OPTIONS), { externalOptions: { watermark: true } });
     const labelOf = (input: HTMLInputElement | undefined) =>
       document.getElementById(input?.getAttribute('aria-labelledby') ?? '');
+    const [watermark, optimizePrompt] = switches();
+    const title = () => host!.querySelector<HTMLElement>('.generate-section > [data-part="trigger"]')!;
 
-    expect(labelOf(watermark)?.textContent).toBe('Watermark');
+    expect(host?.textContent).toContain('1 override');
+    expect(watermark?.checked).toBe(true);
     expect(labelOf(optimizePrompt)?.textContent).toBe('Optimize prompt');
 
     await act(() => userEvent.click(labelOf(optimizePrompt)!));
-    expect(onCommit).toHaveBeenCalledWith({ seedreamOptimizePrompt: true });
-    expect(onCommit).not.toHaveBeenCalledWith({ seedreamWatermark: false });
-  });
-
-  it('marks its title while an option is overridden, and resets them all to the provider defaults from its menu', async () => {
-    const onCommit = await render(external('openai', { modes: ['txt2img', 'img2img'] }), {
-      openaiInputFidelity: 'high',
-      openaiQuality: 'high',
-    });
-    const title = () => host!.querySelector<HTMLElement>('.generate-section > [data-part="trigger"]')!;
-
-    expect(title().querySelector('[data-section-changed]')).not.toBeNull();
+    expect(onCommit).toHaveBeenLastCalledWith({ externalOptions: { optimize_prompt: true, watermark: true } });
 
     await act(() => {
       title().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
@@ -195,12 +177,7 @@ describe('GenerateProviderOptionsSection', () => {
       userEvent.click(page.getByRole('menuitem', { name: 'widgets.generate.sectionMenu.resetProviderOptions' }))
     );
 
-    expect(onCommit).toHaveBeenLastCalledWith({
-      openaiBackground: 'auto',
-      openaiInputFidelity: null,
-      openaiQuality: 'auto',
-    });
-    expect(title().querySelector('[data-section-changed]')).toBeNull();
+    expect(onCommit).toHaveBeenLastCalledWith({ externalOptions: {} });
     expect(host?.textContent).not.toContain('override');
   });
 });
