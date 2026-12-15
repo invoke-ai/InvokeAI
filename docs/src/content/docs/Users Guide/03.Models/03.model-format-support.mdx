@@ -263,10 +263,12 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   configured precision is bfloat16, which measured unstable on ambiguous images), in float32 where float32 is
   configured, and in float32 on the CPU and on Apple Silicon (MPS), where the model runs on the CPU. Swin's
   relative-position indices may be stored as any integer type, as long as their values are right.
-- **R:** a file that has the parts of a BiRefNet but misses or adds tensors, has tensors of another shape, or stores
-  weights as integers or float8; a folder whose `.safetensors` file cannot be read (a damaged header), or that has
-  not exactly one such file (for example only a `pytorch_model.bin`, or a second copy of the weights). A single file that does not have every part of a BiRefNet is
-  not recognized and installs as an unknown model.
+- **R:** a file that has the parts of a BiRefNet but misses or adds tensors, has tensors of another shape, stores
+  weights as integers or float8, stores Swin's position indices as a type that cannot hold them, or carries quantized
+  weights or a stray `.scale` tensor; a `.safetensors` file that is incomplete (an interrupted download); a folder whose
+  `.safetensors` file cannot be read, or that has not exactly one such file (for example only a `pytorch_model.bin`,
+  or a second copy of the weights). A single file that does not have every part of a BiRefNet is not recognized and
+  installs as an unknown model.
 - **Resolution:** the weights do not say what size the model was trained at, so the record takes it from the name: 2048
   for a name that contains `BiRefNet` and `HR` or `2K` as a whole token (`BiRefNet_HR`, `BiRefNet_HR-matting`), 1024
   otherwise (`BiRefNet-HRSOD`, or a folder named `HR` that does not say BiRefNet, stay 1024). The node's **Resolution**

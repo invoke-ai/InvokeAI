@@ -2,10 +2,12 @@
 and by nothing else, and refused when it is a BiRefNet that cannot be loaded."""
 
 import json
+import struct
 from pathlib import Path
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
 from invokeai.backend.birefnet.checkpoint import BACKBONES
 from invokeai.backend.model_manager.configs.birefnet import BiRefNet_Checkpoint_Config, BiRefNet_Diffusers_Config
@@ -319,6 +321,181 @@ def test_a_folder_whose_weights_cannot_be_read_is_refused_and_not_installed_as_u
     assert result.config is None and len(result.invalid_matches) == 1
 
 
+def _real_bytes(path: Path, tiny_backbone) -> bytes:  # noqa: F811
+    write_real(path, tiny_backbone, torch.float16)
+    return path.read_bytes()
+
+
+def _with_header(raw: bytes, edit) -> bytes:
+    length = struct.unpack("<Q", raw[:8])[0]
+    header = json.loads(raw[8 : 8 + length])
+    edit(header)
+    encoded = json.dumps(header).encode()
+    return struct.pack("<Q", len(encoded)) + encoded + raw[8 + length :]
+
+
+def _payload_cut_in_half(raw: bytes) -> bytes:
+    length = struct.unpack("<Q", raw[:8])[0]
+    return raw[: 8 + length + (len(raw) - 8 - length) // 2]
+
+
+def _payload_gone(raw: bytes) -> bytes:
+    return raw[: 8 + struct.unpack("<Q", raw[:8])[0]]
+
+
+def _offsets_past_the_end(raw: bytes) -> bytes:
+    return _with_header(raw, lambda h: h["bb.patch_embed.proj.weight"].update(data_offsets=[10**15, 10**15 + 10]))
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [_payload_cut_in_half, _payload_gone, lambda raw: raw + b"trailing", _offsets_past_the_end],
+    ids=["payload cut in half", "payload gone", "trailing bytes", "offsets past the end"],
+)
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_a_birefnet_whose_payload_is_incomplete_is_refused_and_not_installed_as_unknown(
+    tmp_path: Path,
+    tiny_backbone,  # noqa: F811
+    damage,
+    layout: str,
+) -> None:
+    """An interrupted download keeps its header, which is all identification reads."""
+    raw = damage(_real_bytes(tmp_path / "reference.safetensors", tiny_backbone))
+    if layout == "file":
+        path = tmp_path / "birefnet.safetensors"
+    else:
+        path = tmp_path / "birefnet"
+        write_folder_config(path)
+    (path / "model.safetensors" if layout == "folder" else path).write_bytes(raw)
+
+    result = _identify_installing_unknown(ModelOnDisk(path))
+
+    assert result.config is None and len(result.invalid_matches) == 1
+    assert "incomplete" in str(result.invalid_matches[0])
+
+
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_a_stray_scale_tensor_next_to_a_float_weight_is_refused_and_not_installed_as_unknown(
+    tmp_path: Path,
+    tiny_backbone,  # noqa: F811
+    layout: str,
+) -> None:
+    """The generic reader folds the pair into one quantized tensor, so the exact-key check would not see the extra."""
+    reference = tmp_path / "reference.safetensors"
+    saved = write_real(reference, tiny_backbone, torch.float16)
+    saved["decoder.conv_out1.0.scale"] = torch.zeros(1)
+    if layout == "file":
+        path = tmp_path / "birefnet.safetensors"
+        save_file(saved, path)
+    else:
+        path = tmp_path / "birefnet"
+        write_folder_config(path)
+        save_file(saved, path / "model.safetensors")
+
+    result = _identify_installing_unknown(ModelOnDisk(path))
+
+    assert result.config is None and len(result.invalid_matches) == 1
+    assert "quantized" in str(result.invalid_matches[0])
+
+
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_a_tensor_named_state_dict_is_an_unexpected_tensor_and_not_a_checkpoint_wrapper(
+    tmp_path: Path,
+    tiny_backbone,  # noqa: F811
+    layout: str,
+) -> None:
+    saved = write_real(tmp_path / "reference.safetensors", tiny_backbone, torch.float16)
+    saved["state_dict"] = torch.zeros(1)
+    if layout == "file":
+        path = tmp_path / "birefnet.safetensors"
+        save_file(saved, path)
+    else:
+        path = tmp_path / "birefnet"
+        write_folder_config(path)
+        save_file(saved, path / "model.safetensors")
+
+    result = _identify_installing_unknown(ModelOnDisk(path))
+
+    assert result.config is None and "unexpected" in str(result.invalid_matches[0])
+
+
+_INDEX = "bb.layers.0.blocks.0.attn.relative_position_index"
+_COUNTER = "squeeze_module.0.bn_in.num_batches_tracked"
+
+
+def _retyped(name: str, dtype: torch.dtype):
+    def damage(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        return {**state_dict, name: torch.empty(state_dict[name].shape, dtype=dtype, device="meta")}
+
+    return damage
+
+
+@pytest.mark.parametrize(
+    ("backbone", "dtype"),
+    [
+        ("swin_v1_t", torch.bool),
+        ("swin_v1_t", torch.complex64),
+        ("swin_v1_t", torch.int8),  # the largest index of a 7x7 window is 168
+        ("swin_v1_l", torch.uint8),  # and of a 12x12 window 528
+        ("swin_v1_l", torch.bool),
+    ],
+)
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_position_indices_of_a_dtype_that_cannot_hold_the_window_are_refused(
+    tmp_path: Path, backbone: str, dtype: torch.dtype, layout: str
+) -> None:
+    state_dict = _retyped(_INDEX, dtype)(meta_state_dict(BACKBONES[backbone]))
+    path = _single_file(tmp_path, state_dict) if layout == "file" else _folder(tmp_path, state_dict)
+
+    result = _identify_installing_unknown(StrippedModelOnDisk(path))
+
+    assert result.config is None and "relative_position_index" in str(result.invalid_matches[0])
+
+
+@pytest.mark.parametrize(
+    ("backbone", "dtype"),
+    [("swin_v1_t", torch.uint8), ("swin_v1_t", torch.int16), ("swin_v1_l", torch.int16), ("swin_v1_l", torch.int32)],
+)
+def test_position_indices_of_a_dtype_that_holds_the_window_are_accepted(
+    tmp_path: Path, backbone: str, dtype: torch.dtype
+) -> None:
+    state_dict = _retyped(_INDEX, dtype)(meta_state_dict(BACKBONES[backbone]))
+
+    assert isinstance(_identify(_single_file(tmp_path, state_dict)).config, BiRefNet_Checkpoint_Config)
+
+
+@pytest.mark.parametrize("dtype", [torch.bool, torch.complex64])
+def test_batch_norm_counters_of_a_dtype_that_cannot_count_are_refused(tmp_path: Path, dtype: torch.dtype) -> None:
+    state_dict = _retyped(_COUNTER, dtype)(meta_state_dict(BACKBONES["swin_v1_t"]))
+
+    result = _identify_installing_unknown(StrippedModelOnDisk(_single_file(tmp_path, state_dict)))
+
+    assert result.config is None and "num_batches_tracked" in str(result.invalid_matches[0])
+
+
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_a_refusal_never_repeats_a_huge_name_or_shape(tmp_path: Path, layout: str) -> None:
+    state_dict = meta_state_dict(BACKBONES["swin_v1_t"])
+    state_dict["y" * 500_000] = torch.empty(1, device="meta")
+    state_dict["bb.patch_embed.proj.weight"] = torch.empty([1] * 5000, device="meta")
+    path = _single_file(tmp_path, state_dict) if layout == "file" else _folder(tmp_path, state_dict)
+
+    result = _identify_installing_unknown(StrippedModelOnDisk(path))
+
+    assert result.config is None and len(str(result.invalid_matches[0])) < 1000
+
+
+def test_a_long_name_twice_in_a_birefnet_is_not_repeated_in_the_refusal(tmp_path: Path) -> None:
+    state_dict = meta_state_dict(BACKBONES["swin_v1_t"])
+    state_dict["decoder." + "y" * 500_000] = torch.empty(1, device="meta")
+    state_dict["module.decoder." + "y" * 500_000] = torch.empty(1, device="meta")
+    path = _folder(tmp_path, state_dict)
+
+    result = _identify_installing_unknown(StrippedModelOnDisk(path))
+
+    assert result.config is None and len(str(result.invalid_matches[0])) < 1000
+
+
 @pytest.mark.parametrize("damage", [_scalar_patch_embedding, _flat_patch_embedding], ids=["scalar", "flat"])
 @pytest.mark.parametrize("layout", ["file", "folder"])
 def test_a_birefnet_with_a_patch_embedding_of_the_wrong_rank_is_not_installed_as_unknown(
@@ -386,16 +563,26 @@ def test_a_folder_named_for_a_resolution_that_does_not_name_birefnet_counts_for_
     assert _identify(path).config.resolution == 1024  # type: ignore[union-attr]
 
 
-def test_two_names_that_are_one_tensor_are_no_match_for_a_file_and_a_refusal_for_a_folder(tmp_path: Path) -> None:
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_two_names_that_are_one_tensor_in_a_birefnet_are_refused_and_not_installed_as_unknown(
+    tmp_path: Path, layout: str
+) -> None:
     state_dict = meta_state_dict(BACKBONES["swin_v1_t"])
     state_dict["module.decoder.conv_out1.0.weight"] = state_dict["decoder.conv_out1.0.weight"]
-    file = _single_file(tmp_path / "file", state_dict)
-    folder = _folder(tmp_path / "folder", state_dict)
+    path = _single_file(tmp_path, state_dict) if layout == "file" else _folder(tmp_path, state_dict)
 
-    with pytest.raises(NotAMatchError, match="same tensor"):
-        BiRefNet_Checkpoint_Config.from_model_on_disk(StrippedModelOnDisk(file), dict(OVERRIDES))
     with pytest.raises(InvalidMatchError, match="same tensor"):
-        BiRefNet_Diffusers_Config.from_model_on_disk(StrippedModelOnDisk(folder), dict(OVERRIDES))
+        BIREFNET_CONFIGS[layout == "file"].from_model_on_disk(StrippedModelOnDisk(path), dict(OVERRIDES))
+    result = _identify_installing_unknown(StrippedModelOnDisk(path))
+    assert result.config is None and len(result.invalid_matches) == 1
+
+
+def test_two_names_that_are_one_tensor_in_a_file_that_is_not_a_birefnet_are_no_match(tmp_path: Path) -> None:
+    path = _single_file(tmp_path, {"decoder.x": torch.empty(1, device="meta"), "module.decoder.x": torch.empty(1)})
+
+    with pytest.raises(NotAMatchError, match="every part of a BiRefNet|same tensor"):
+        BiRefNet_Checkpoint_Config.from_model_on_disk(StrippedModelOnDisk(path), dict(OVERRIDES))
+    assert _identify_installing_unknown(StrippedModelOnDisk(path)).config.type == ModelType.Unknown  # type: ignore[union-attr]
 
 
 @pytest.mark.parametrize(

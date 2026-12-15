@@ -151,7 +151,9 @@ def unwrap_state_dict(checkpoint: dict[Any, Any]) -> StateDict:
     Identification reads its state dicts through this (`ModelOnDisk.load_state_dict`). A loader that reads a pickle
     itself unwraps through it too, so it loads the weights identification accepted.
     """
-    return checkpoint.get("state_dict", checkpoint)
+    wrapped = checkpoint.get("state_dict")
+    # A tensor that happens to be named `state_dict` is a weight, not a wrapper.
+    return wrapped if isinstance(wrapped, Mapping) else checkpoint
 
 
 def diffusers_lora_weight_file(folder: Path) -> Path | None:
@@ -326,6 +328,22 @@ class ModelOnDisk:
 
         self._state_dict_cache[path] = state_dict
         return state_dict
+
+    def raise_if_safetensors_incomplete(self, path: Path) -> None:
+        """For a safetensors file: whether the payload is as long as its header says.
+
+        Identification reads headers only, so an interrupted download (header intact, payload cut) otherwise looks
+        whole. Opening the file checks every offset against its size without reading a tensor. Nothing else is
+        checked, and a file of another format passes.
+
+        Raises:
+            safetensors.SafetensorError: The payload is shorter or longer than the header declares, or an offset is
+                out of range.
+            OSError: The file could not be read.
+        """
+        if path.suffix.lower() == ".safetensors":
+            with safe_open(path, framework="pt", device="cpu"):
+                pass
 
     def resolve_weight_file(self, path: Optional[Path] = None) -> Path:
         if not path:
