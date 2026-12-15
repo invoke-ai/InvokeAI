@@ -145,7 +145,8 @@ const toImageField = (image: { image_name: string }) => ({ image_name: image.ima
 const TAIL_INDEX_SLOP = 3;
 
 const toTailAwareIndex = (frame: number, estimatedNumFrames: number): number => {
-  const tailOffset = estimatedNumFrames - 1 - frame;
+  // A frame past the estimated end (rounding of duration × fps) is the last frame, not `-0` (the first).
+  const tailOffset = Math.max(0, estimatedNumFrames - 1 - frame);
 
   return tailOffset <= TAIL_INDEX_SLOP ? -(tailOffset + 1) : frame;
 };

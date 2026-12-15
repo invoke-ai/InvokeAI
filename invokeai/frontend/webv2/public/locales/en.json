@@ -7369,7 +7369,7 @@
         "generateSegments": "Generate {{segments}} segments × {{count}} candidates",
         "keyframeMissing": "A keyframe image is no longer in the gallery",
         "cannotGenerate": "This region cannot generate yet",
-        "panelMediaIgnored": "Runs here leave out the Video panel's conditioning clip and references",
+        "panelMediaIgnored": "Runs here leave out the Video panel's first and last frames, video to extend, conditioning clip and references",
         "grabFailed": "A frame of the clip could not be read",
         "takeMissing": "That take could not be read from the gallery, so it was not accepted.",
         "changedDuringGrab": "The timeline changed while frames were being read, so nothing was made. Try again.",
@@ -7412,7 +7412,8 @@
         "regenerate": "Regenerate",
         "detach": "Detach from clip",
         "needsSource": "Attach this region to a clip to extend it",
-        "sourceMissing": "The clip's video could not be read from the gallery"
+        "sourceMissing": "The clip's video could not be read from the gallery",
+        "sourceFpsUnknown": "The gallery doesn't know this video's frame rate, so its frames can't be matched"
       }
     }
   },

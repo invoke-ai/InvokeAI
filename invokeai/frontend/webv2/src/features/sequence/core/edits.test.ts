@@ -71,6 +71,46 @@ describe('linked clips', () => {
     }
   });
 
+  it('cut a shorter partner where a shrinking edge passes it, and leave one reaching past the clip', () => {
+    // Sound 0.25 s-1.75 s inside a 0-2 s picture, as a take's sound cut to its model's frames.
+    const inside = makeDocument({
+      clips: [
+        makeClip('v', { linkId: 'L' }),
+        makeClip(
+          'a',
+          {
+            linkId: 'L',
+            source: { in: 0, out: 1.5 * SECOND, stream: 'audio', videoName: 'a.mp4' },
+            start: SECOND / 4,
+          },
+          'audio'
+        ),
+      ],
+      format: FORMAT_24,
+    });
+    const out = expectDocument(trimClip(inside, 'v', 'out', SECOND));
+    const into = expectDocument(trimClip(inside, 'v', 'in', SECOND / 2));
+    // Shrinking short of the sound's edge leaves it alone.
+    const short = expectDocument(trimClip(inside, 'v', 'out', 1.875 * SECOND));
+
+    expect(clipById(out, 'a')).toMatchObject({ source: { in: 0, out: 0.75 * SECOND }, start: SECOND / 4 });
+    expect(clipById(into, 'a')).toMatchObject({ source: { in: SECOND / 4, out: 1.5 * SECOND }, start: SECOND / 2 });
+    expect(clipById(short, 'a')).toEqual(clipById(inside, 'a'));
+    // An L-cut: the sound runs on 1 s past the picture, and keeps doing so.
+    const lCut = makeDocument({
+      clips: [
+        makeClip('v', { linkId: 'L' }),
+        makeClip(
+          'a',
+          { linkId: 'L', source: { in: 0, out: 3 * SECOND, stream: 'audio', videoName: 'a.mp4' } },
+          'audio'
+        ),
+      ],
+      format: FORMAT_24,
+    });
+    expect(clipById(expectDocument(trimClip(lCut, 'v', 'out', SECOND)), 'a')).toEqual(clipById(lCut, 'a'));
+  });
+
   it('split into two linked pairs', () => {
     const split = expectDocument(splitClip(linkedPair, 'v', SECOND));
     const rights = split.clips.filter((clip) => clip.start === SECOND);
@@ -506,6 +546,20 @@ describe('soundtracks', () => {
     });
   });
 
+  it('finds the accepted take’s sound after Unlink: accepting another replaces it, discarding it removes it', () => {
+    const { doc, segmentId } = offered();
+    const second = { id: 't2', queueItemId: 'q', seed: 2, sourceIn: 0, sourceOut: 2 * SECOND, videoName: 't2.mp4' };
+    const both = withCandidates(doc, new Map([[segmentId, [second]]]));
+    const unlinked = expectDocument(
+      unlinkClip(expectDocument(acceptCandidate(both, 'v', segmentId, 't', 2 * SECOND)), 'v')
+    );
+    const sounds = (next: SequenceDocument) =>
+      next.clips.filter((clip) => clip.source.stream === 'audio').map((clip) => clip.source.videoName);
+
+    expect(sounds(expectDocument(acceptCandidate(unlinked, 'v', segmentId, 't2', 2 * SECOND)))).toEqual(['t2.mp4']);
+    expect(sounds(expectDocument(discardCandidates(unlinked, 'v', segmentId, ['t'])))).toEqual([]);
+  });
+
   it('goes out of date when the clip shows more than the take was made for, not less', () => {
     const { doc, segmentId } = offered(SECOND / 2);
     const accepted = expectDocument(acceptCandidate(doc, 'v', segmentId, 't', 2 * SECOND));
@@ -583,6 +637,22 @@ describe('placeVideo', () => {
     expect(soundOn(below({ off: true }))).toBe('a2');
     expect(soundOn(below({}, { solo: true }))).toBe('a2');
     expect(soundOn(below({ solo: true }))).toBe('a1');
+    // A track elsewhere soloed: a new track would be as unheard as a1, so a1 takes the sound.
+    const soloElsewhere = makeDocument({
+      tracks: [v1!, a1!, { ...v1!, id: 'v2', name: 'V2' }, { ...a1!, id: 'a2', name: 'A2', solo: true }],
+    });
+    const placed = expectDocument(placeVideo(soloElsewhere, VIDEO, { start: 0, trackId: 'v1' }));
+    expect(placed.tracks).toHaveLength(4);
+    expect(placed.clips[1]!.trackId).toBe('a1');
+  });
+
+  it('passes over a hidden video track for a picture dropped on audio', () => {
+    const [v1, a1] = makeDocument().tracks;
+    const doc = makeDocument({ tracks: [{ ...v1!, off: true }, a1!] });
+    const placed = expectDocument(placeVideo(doc, VIDEO, { start: 0, trackId: 'a1' }));
+
+    expect(placed.tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1']);
+    expect(placed.clips[0]!.trackId).toBe(placed.tracks[1]!.id);
   });
 
   it('puts an audio upload dropped on a video track beside it, and a picture dropped on audio above that run', () => {

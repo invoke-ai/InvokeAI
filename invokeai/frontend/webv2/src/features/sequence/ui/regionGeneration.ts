@@ -110,7 +110,8 @@ export const extendRun = (
  */
 export const extendSource = (clip: Clip, media: VideoSourceClip, minFrames: number): VideoSourceClip => {
   const at = (ticks: number) => (ticks / TICKS_PER_SECOND) * media.fps;
-  const endFrame = Math.max(minFrames - 1, Math.ceil(at(clip.source.out) - 1e-6) - 1);
+  // The gallery's frame count rounds duration × fps, so the clip's out can land on a frame past the last.
+  const endFrame = Math.max(minFrames - 1, Math.min(media.numFrames - 1, Math.ceil(at(clip.source.out) - 1e-6) - 1));
   return {
     ...media,
     endFrame,
@@ -177,9 +178,14 @@ const segmentValues = (
   }));
 };
 
-/** Whether the Video panel holds media (a conditioning clip, references) that runs from the timeline leave out. */
+/** Whether the Video panel holds media that runs from the timeline leave out (`segmentValues`, `soundtrackValues`). */
 export const panelMediaIgnored = (values: VideoWidgetValues | null) =>
-  values !== null && (values.conditioningClip !== null || values.references.length > 0);
+  values !== null &&
+  (values.conditioningClip !== null ||
+    values.references.length > 0 ||
+    values.firstFrameImage !== null ||
+    values.lastFrameImage !== null ||
+    values.sourceVideo !== null);
 
 /**
  * The Video panel values for a clip's soundtrack: the panel's prompt and model, conditioned on the frames the clip
@@ -207,6 +213,27 @@ const withModel = (port: SequenceGenerationPort) => {
   const values = port.videoValues;
   return values?.model ? (values as VideoWidgetValues & { model: VideoModel }) : null;
 };
+
+/**
+ * `command`, with the region it makes (found by `regionIdOf`) fitted to the Video panel model in the same edit: the run
+ * started on it then fits nothing, so the region and its fit are one undo step.
+ */
+export const withRegionFit =
+  (
+    port: SequenceGenerationPort,
+    command: (document: SequenceDocument) => EditResult,
+    regionIdOf: (document: SequenceDocument) => string | undefined
+  ) =>
+  (document: SequenceDocument): EditResult => {
+    const made = command(document);
+    const values = withModel(port);
+    const regionId = made.ok ? regionIdOf(made.document) : undefined;
+    if (!made.ok || !values || regionId === undefined) {
+      return made;
+    }
+    const fitted = fitRegion(made.document, regionId, modelGrid(values));
+    return fitted.ok ? { ...fitted, blockedRegionIds: [...made.blockedRegionIds, ...fitted.blockedRegionIds] } : made;
+  };
 
 /** Why a region cannot generate now; null when it can. Keyframe sizes stand in as the sequence's until submit. */
 const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Region): string | null => {
@@ -344,6 +371,11 @@ const useRegionRun = () => {
           clip && (await galleryItems.resolve({ kind: 'video', name: clip.source.videoName }).catch(() => null));
         if (clip && media?.kind !== 'video') {
           toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
+          return;
+        }
+        // Its frames are matched by the rate; a guessed one would join the wrong frames.
+        if (clip && media?.kind === 'video' && !media.fps) {
+          toaster.create({ title: t('widgets.timeline.region.sourceFpsUnknown'), type: 'error' });
           return;
         }
         const extension = clip && media?.kind === 'video' ? extensionOf(values, clip, media) : null;
@@ -491,8 +523,10 @@ export const useSoundtrackGenerate = () => {
     (clipId: string) =>
       runOnce(store, `soundtrack:${clipId}`, async () => {
         const owner = captureAccountScope();
+        // The panel as it was at the click, as a region's Generate takes it.
+        const values = withModel(port);
         const clip = store.getSnapshot().document.clips.find((candidate) => candidate.id === clipId);
-        if (!clip || blocker(store.getSnapshot().document, clip)) {
+        if (!values || !clip || blocker(store.getSnapshot().document, clip)) {
           return;
         }
         const media = await galleryItems.resolve({ kind: 'video', name: clip.source.videoName }).catch(() => null);
@@ -503,10 +537,14 @@ export const useSoundtrackGenerate = () => {
           toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
           return;
         }
-        const values = withModel(port);
+        // The trim is in frames of the clip's media; a guessed rate would condition on other frames.
+        if (!media.fps) {
+          toaster.create({ title: t('widgets.timeline.region.sourceFpsUnknown'), type: 'error' });
+          return;
+        }
         const now = store.getSnapshot().document.clips.find((candidate) => candidate.id === clipId);
         const asRun = (shown: Clip | undefined) => shown && JSON.stringify({ ...shown, soundtrack: undefined });
-        if (!values || asRun(now) !== asRun(clip)) {
+        if (asRun(now) !== asRun(clip)) {
           toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
           return;
         }

@@ -122,6 +122,13 @@ describe('extendSource', () => {
     expect(extendSource(clip(0, 3), media, 2)).toMatchObject({ endFrame: 89, startFrame: 0 });
   });
 
+  it('ends on the last frame of a whole clip whose duration × fps rounds down', () => {
+    // 5.042 s at 24 fps: 121.008 frames, so the gallery counts 121 and the out lands just past frame 120.
+    const whole = makeClip('c', { source: { in: 0, out: 5.042 * SECOND, stream: 'video', videoName: 'fox.mp4' } });
+    const media = { ...source(24, 0, 120), numFrames: 121 };
+    expect(extendSource(whole, media, 1)).toMatchObject({ endFrame: 120, startFrame: 0 });
+  });
+
   it('reaches back before the clip for the frames the join blends', () => {
     expect(extendSource(clip(2.9, 3), media, 17)).toMatchObject({ endFrame: 89, startFrame: 73 });
   });
@@ -154,5 +161,12 @@ describe('soundtrackValues', () => {
     });
     expect(values).toMatchObject({ firstFrameImage: null, positivePrompt: 'rain', references: [], sourceVideo: null });
     expect(resolveVideoMode(values)).toBe('video-to-audio');
+    // A whole 5.042 s clip at 24 fps: 121 frames by the gallery's count, the trim ends on the last.
+    const whole = soundtrackValues(
+      panel,
+      makeClip('w', { source: { in: 0, out: 5.042 * SECOND, stream: 'video', videoName: 'fox.mp4' } }),
+      { durationSeconds: 5.042, fps: 24, height: 720, name: 'fox.mp4', width: 1280 }
+    );
+    expect(whole.conditioningClip).toMatchObject({ clip: { numFrames: 121 }, trim: { endFrame: 120, startFrame: 0 } });
   });
 });

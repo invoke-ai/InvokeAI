@@ -74,7 +74,7 @@ const FOX = {
 };
 
 /** What the gallery says of the dropped video's sound; unset, as for a video saved before it was recorded. */
-const sound = vi.hoisted(() => ({ hasAudio: undefined as boolean | undefined, unreachable: false }));
+const sound = vi.hoisted(() => ({ fpsUnknown: false, hasAudio: undefined as boolean | undefined, unreachable: false }));
 const uploads = vi.hoisted(() => ({ count: 0 }));
 /** Held open, frame grabs wait on it, so a test can edit the timeline while they run. */
 const frameGate = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
@@ -92,6 +92,7 @@ vi.mock('@features/gallery', async (importOriginal) => ({
       (sound.unreachable ? Promise.reject(new Error('offline')) : Promise.resolve()).then(() => ({
         ...FOX,
         ...(sound.hasAudio === undefined ? {} : { hasAudio: sound.hasAudio }),
+        ...(sound.fpsUnknown ? { fps: undefined } : {}),
         name: ref.name,
       })),
   },
@@ -296,6 +297,7 @@ const lane = (index: number) => host!.querySelector(`[data-timeline-lane="${doc(
 
 beforeEach(() => {
   sound.hasAudio = undefined;
+  sound.fpsUnknown = false;
   sound.unreachable = false;
   frameGate.wait = Promise.resolve();
   imageGate.wait = Promise.resolve();
@@ -1800,6 +1802,24 @@ describe('soundtracks', () => {
     expect(item.textContent).toContain("can't generate a soundtrack");
   });
 
+  it('refuses a clip whose video has no known frame rate rather than guess its frames', async () => {
+    const notice = vi.spyOn(toaster, 'create');
+    const submit = vi.fn();
+    generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([LTX2]) });
+    sound.fpsUnknown = true;
+    withFox();
+    const before = doc();
+    await render();
+
+    await rightClick(videoClip());
+    await userEvent.click(await anyMenuItem('Generate soundtrack'));
+    await vi.waitFor(() =>
+      expect(notice).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringContaining('frame rate') }))
+    );
+    expect(submit).not.toHaveBeenCalled();
+    expect(doc()).toEqual(before);
+  });
+
   it('queues a run for the clip, stages its takes, and accepts one in place of the clip’s linked sound', async () => {
     const submit = vi.fn();
     generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([LTX2]) });
@@ -2124,6 +2144,27 @@ describe('generated transitions', () => {
         target: expect.objectContaining({ regionId: region.id, segmentId: region.segments[0]!.id }),
       }),
     ]);
+  });
+
+  it('fits a bridge longer than the model makes as it opens, so one undo takes back the bridge and its fit', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([WAN_I2V]) });
+    const long = { ...FOX, audio: 'linked' as const, durationSeconds: 30 };
+    store.edit((document) => placeVideo(document, long, { start: 0, trackId: document.tracks[0]!.id }));
+    store.edit((document) => placeVideo(document, long, { start: 30 * SECOND, trackId: document.tracks[0]!.id }));
+    store.edit((document) => addTransition(document, clipsOf('video')[0]!.id, 'dissolve', 12 * SECOND));
+    store.rememberMedia('fox.mp4', 30 * SECOND);
+    const blended = doc();
+    await render();
+
+    await rightClick(chip());
+    await userEvent.click(await anyMenuItem('Generate'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    // Wan 2.2 makes at most 161 frames at 16 fps, about 10 s: the 12 s bridge is cut to that.
+    expect(doc().regions[0]!.duration).toBeLessThan(12 * SECOND);
+
+    await run('timeline.undo');
+    expect(doc()).toEqual(blended);
   });
 
   it('says why a blend cannot open into a gap', async () => {

@@ -64,7 +64,7 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
   const moveUp = useCallback(() => edit((doc) => moveTrack(doc, track.id, index - 1)), [edit, index, track.id]);
   const moveDown = useCallback(() => edit((doc) => moveTrack(doc, track.id, index + 1)), [edit, index, track.id]);
   const removeReason = removeBlocker ? t(`widgets.timeline.deleteTrackBlocked.${removeBlocker}`) : undefined;
-  const { headerRef, isDragging, line, ...grip } = useTrackGripDrag(track.id, index);
+  const { headerRef, isDragging, line, ...grip } = useTrackGripDrag(track.id);
   // Focus goes to the next row's grip, else the previous one's (a track is never the only one left).
   const remove = useCallback(() => {
     const row = headerRef.current?.closest('[role="listitem"]');
@@ -110,8 +110,8 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
               touchAction="none"
               variant="ghost"
               onClickCapture={grip.onClickCapture}
-              onLostPointerCapture={grip.end}
-              onPointerCancel={grip.end}
+              onLostPointerCapture={grip.onPointerLost}
+              onPointerCancel={grip.onPointerLost}
               onPointerDown={grip.onPointerDown}
               onPointerMove={grip.onPointerMove}
               onPointerUp={grip.onPointerUp}
@@ -226,8 +226,14 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
  * while the pointer is near their top or bottom edge, and the drop is one edit. Escape or a drop in place cancels; a
  * click without a drag opens the track menu.
  */
-const useTrackGripDrag = (trackId: string, from: number) => {
+const useTrackGripDrag = (trackId: string) => {
   const edit = useTimelineEdit();
+  const store = useTimelineStore();
+  // Read when used: the auto-scroll loop and the drop outlive the render that started the drag.
+  const fromNow = useCallback(
+    () => store.getSnapshot().document.tracks.findIndex((track) => track.id === trackId),
+    [store, trackId]
+  );
   const headerRef = useRef<HTMLDivElement>(null);
   const drag = useRef<GripDrag | null>(null);
   const swallowClick = useRef(false);
@@ -262,12 +268,13 @@ const useTrackGripDrag = (trackId: string, from: number) => {
       const rows = [...(header.closest('[role="list"]')?.children ?? [])].map((row) => row.getBoundingClientRect());
       // The gap the pointer is nearest: before the first row whose middle is below it.
       const gap = rows.filter((row) => row.top + row.height / 2 < current.y).length;
+      const from = fromNow();
       current.to = gap > from ? gap - 1 : gap;
       const own = header.getBoundingClientRect();
       const edge = gap < rows.length ? rows[gap]!.top : rows.at(-1)!.bottom;
       setLine(current.to === from ? null : { top: edge - own.top - 1, width: rows[0]!.right - own.left });
     },
-    [from]
+    [fromNow]
   );
   const autoScroll = useCallback(() => {
     const tick = () => {
@@ -298,6 +305,10 @@ const useTrackGripDrag = (trackId: string, from: number) => {
     }
   }, [place]);
   const onPointerDown = useCallback((event: PointerEvent<HTMLButtonElement>) => {
+    // A second pointer (another finger) leaves the drag under way alone.
+    if (drag.current) {
+      return;
+    }
     swallowClick.current = false;
     if (event.button !== 0) {
       return;
@@ -347,12 +358,12 @@ const useTrackGripDrag = (trackId: string, from: number) => {
         return;
       }
       end();
-      if (current.dragging && !current.cancelled && current.to !== null && current.to !== from) {
+      if (current.dragging && !current.cancelled && current.to !== null && current.to !== fromNow()) {
         const to = current.to;
         edit((doc) => moveTrack(doc, trackId, to));
       }
     },
-    [edit, end, from, trackId]
+    [edit, end, fromNow, trackId]
   );
   // A drag, finished or cancelled, is not a click on the menu.
   const onClickCapture = useCallback((event: SyntheticEvent) => {
@@ -362,5 +373,15 @@ const useTrackGripDrag = (trackId: string, from: number) => {
     }
   }, []);
 
-  return { end, headerRef, isDragging, line, onClickCapture, onPointerDown, onPointerMove, onPointerUp };
+  // Only the dragging pointer's capture loss or cancel ends the drag.
+  const onPointerLost = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.pointerId === drag.current?.pointerId) {
+        end();
+      }
+    },
+    [end]
+  );
+
+  return { headerRef, isDragging, line, onClickCapture, onPointerDown, onPointerLost, onPointerMove, onPointerUp };
 };
