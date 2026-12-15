@@ -55,7 +55,7 @@ from tests.backend.model_manager.load.moss_image_fixtures import (
 )
 from tests.backend.model_manager.load.state_dicts.moss_image_dit_keys import state_dict_keys as moss_dit_keys
 from tests.backend.model_manager.load.state_dicts.moss_image_vae_keys import state_dict_keys as moss_vae_keys
-from tests.fixtures.loader_seams import assert_fp8_storage_declined
+from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined
 from tests.fixtures.quantized_payloads import comfy_quant_marker
 from tests.fixtures.safetensors_files import (
     needs_mapping_that_shows_file_writes,
@@ -111,7 +111,7 @@ def _loader(cls: type, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         loader_module.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32)
     )
     loader = object.__new__(cls)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._logger = logging.getLogger(__name__)
     loader._torch_device = torch.device("cpu")
     loader._torch_dtype = torch.float32

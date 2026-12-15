@@ -430,15 +430,14 @@ def unpack_ggml_at_load(
     modules, see `_model_declared_skip_patterns`). Releases differ in which of these they quantize,
     hence a rule by module rather than by quantization type.
 
-    Need not: an unquantized tensor (F32/F16/BF16) is no larger unpacked, but kept packed it is
-    dequantized on every forward -- for a 53248-wide BF16 projection, a measured 1.87 GB transient
-    per call.
+    Need not: unquantized tensors are no larger unpacked, and unpacking them avoids per-forward GGML dispatch.
+    Matching F32/F16/BF16 compute dtypes produce a view; converting BF16 allocates only the result.
 
-    The cache reservation is absolute, because `make_room` makes that much room rather than adding to the
-    file-size reservation the framework made before the loader ran: everything that stays packed at
-    its packed size, everything replaced at its unpacked size, and one replacement in flight. Host admission
-    is incremental because the GGUF reader already copied packed tensors into RAM. BF16 is
-    reinterpreted, not decoded. What is in flight beside a result is the packed original it
+    The absolute cache reservation replaces the initial file-size reservation made before the loader ran. It
+    covers weights that stay packed at their packed size, replacements at their unpacked size, and one
+    replacement in flight. Host admission is incremental because the GGUF reader already copied packed tensors
+    into RAM. BF16 is reinterpreted as a byte view instead of going through the GGML kernel's int32 and float32
+    widening (about 8 bytes per element). What is in flight beside a result is the packed original it
     replaces and, for a quantized tensor, the temporaries of one row slice (see `unpack_ggml_tensor`).
     """
     linear_params = {

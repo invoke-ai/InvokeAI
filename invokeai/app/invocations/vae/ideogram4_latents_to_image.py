@@ -18,7 +18,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.ideogram4.autoencoder import AutoEncoder
 from invokeai.backend.ideogram4.latent_norm import get_latent_norm
 from invokeai.backend.ideogram4.sampling_utils import unpatchify_and_denormalize
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2
 
 
@@ -84,13 +84,13 @@ class Ideogram4LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
         with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
             context.util.signal_progress("Running VAE")
             vae_dtype = next(vae.parameters()).dtype
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
             decoded = _decode(vae, z.to(vae_dtype))
 
             img = decoded.float().clamp(-1.0, 1.0)
             img = rearrange(img[0], "c h w -> h w c")
             img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         image_dto = context.images.save(image=img_pil)
         return ImageOutput.build(image_dto)
