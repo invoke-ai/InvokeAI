@@ -34,7 +34,12 @@ import {
   seedArchitectureCapabilities,
 } from '@features/models/core/architectureCapabilities.testing';
 import { compileModelOnlyUpscaleGraph, compileUpscaleGraph } from '@features/upscale/core/graph';
-import { CASES as UPSCALE_CASES, valuesForCase } from '@features/upscale/core/upscaleGraphCoverage.testing';
+import {
+  CASES as UPSCALE_CASES,
+  SR_CASES,
+  srValuesForCase,
+  valuesForCase,
+} from '@features/upscale/core/upscaleGraphCoverage.testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildImageRecallSettings, getImageRecallCapabilities, type ImageRecallKind } from './imageRecall';
@@ -3242,25 +3247,38 @@ describe('recall onto a panel holding unused standalone components', () => {
       expect(values.vae).toBeNull();
     });
 
-    it('keeps the panel components of a Model only upscale, whose copy cannot say whether its source ran a workflow', () => {
-      const { model, settings } = qwenImage;
-      const panel = withStandaloneComponents(model, settings);
-      const source = Object.values(
-        compileGenerateGraph(settings, model, 'gallery', PROJECT_SETTINGS).backendGraph.nodes
-      ).find((node) => node.type === 'core_metadata')!;
-      const upscaled = compileModelOnlyUpscaleGraph({
-        destination: 'gallery',
-        image: { height: 512, image_name: 'source.png', width: 512 },
-        scale: 2,
-        sourceMetadata: source,
-        upscaleModel: { base: 'any', key: 'upscaler', name: 'Upscaler', scale: 4, type: 'spandrel_image_to_image' },
-      } as never).backendGraph.nodes.upscale_output!.metadata as Record<string, unknown>;
+    it.each(['Model only', 'SR model'] as const)(
+      'keeps the panel components of a %s upscale, whose copy cannot say whether its source ran a workflow',
+      (mode) => {
+        const { model, settings } = qwenImage;
+        const panel = withStandaloneComponents(model, settings);
+        const source = Object.values(
+          compileGenerateGraph(settings, model, 'gallery', PROJECT_SETTINGS).backendGraph.nodes
+        ).find((node) => node.type === 'core_metadata')!;
+        const upscaled = (
+          mode === 'Model only'
+            ? compileModelOnlyUpscaleGraph({
+                destination: 'gallery',
+                image: { height: 512, image_name: 'source.png', width: 512 },
+                scale: 2,
+                sourceMetadata: source,
+                upscaleModel: {
+                  base: 'any',
+                  key: 'upscaler',
+                  name: 'Upscaler',
+                  scale: 4,
+                  type: 'spandrel_image_to_image',
+                },
+              } as never)
+            : compileUpscaleGraph(srValuesForCase(SR_CASES[0]!), 'gallery', { useCpuNoise: true }, 'cpu', source)
+        ).backendGraph.nodes.upscale_output!.metadata as Record<string, unknown>;
 
-      expect(panel.qwenVLEncoderModel && panel.vae).toBeTruthy();
-      // The source's own record names every loader selection, so it clears the panel's picks.
-      expect(recallOnto(model, panel, source).qwenVLEncoderModel).toBeNull();
-      expect(upscaled).toMatchObject({ generation_mode: source.generation_mode, model: source.model });
-      expect(componentsOf(recallOnto(model, panel, upscaled))).toEqual(componentsOf(panel));
-    });
+        expect(panel.qwenVLEncoderModel && panel.vae).toBeTruthy();
+        // The source's own record names every loader selection, so it clears the panel's picks.
+        expect(recallOnto(model, panel, source).qwenVLEncoderModel).toBeNull();
+        expect(upscaled).toMatchObject({ generation_mode: source.generation_mode, model: source.model });
+        expect(componentsOf(recallOnto(model, panel, upscaled))).toEqual(componentsOf(panel));
+      }
+    );
   });
 });

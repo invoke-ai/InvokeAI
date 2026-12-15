@@ -668,6 +668,28 @@ export const MODEL_SEED_SETS = Object.freeze({
       }),
     },
   ],
+  // Kandinsky ImageSR as a Diffusers folder with its own VAE, as a GGUF transformer that needs a FLUX.1 VAE, and that VAE.
+  'kandinsky-sr': [
+    {
+      record: seedModel({
+        format: 'diffusers',
+        key: 'seed-kandinsky-sr',
+        name: 'Kandinsky ImageSR 2.0',
+        path: 'seeds/seed-kandinsky-sr',
+        type: 'kandinsky_image_sr',
+      }),
+    },
+    {
+      record: seedModel({
+        format: 'gguf_quantized',
+        key: 'seed-kandinsky-sr-gguf',
+        name: 'Kandinsky ImageSR 2.0 Q8_0',
+        path: 'seeds/seed-kandinsky-sr-gguf.gguf',
+        type: 'kandinsky_image_sr',
+      }),
+    },
+    { record: seedModel({ base: 'flux', key: 'seed-kandinsky-sr-flux-vae', name: 'FLUX.1 VAE', type: 'vae' }) },
+  ],
   'control-sdxl': [
     controlSeed('controlnet-depth-sdxl-1.0', 'sdxl', 'depth_anything_image_processor'),
     controlSeed('controlnet-zoe-depth-sdxl', 'sdxl', 'depth_anything_depth_estimation'),

@@ -220,11 +220,8 @@ describe('Upscale with the prompt template and dynamic prompts it shares with Ge
     });
   });
 
-  it('leaves Model only, which reads no prompt, unexpanded', () => {
-    const prepared = prepareUpscale(
-      { positivePrompt: 'a {red|green} fox', promptTemplate: CINEMATIC },
-      { mode: 'model-only' }
-    );
+  it.each(['model-only', 'sr-model'])('leaves %s, which reads no prompt, unexpanded', (mode) => {
+    const prepared = prepareUpscale({ positivePrompt: 'a {red|green} fox', promptTemplate: CINEMATIC }, { mode });
 
     expect(getDynamicPromptsExpansionSource(activeProject(prepared), 'upscale')).toBeNull();
   });

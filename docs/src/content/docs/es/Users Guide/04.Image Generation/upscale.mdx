@@ -1,7 +1,7 @@
 ---
 title: Escalado
-description: Amplía una imagen con un modelo de escalado y, opcionalmente, añade detalle nuevo con un modelo principal, desde el panel Upscale o el menú de imagen de la galería.
-lastUpdated: 2026-10-26
+description: Amplía una imagen en el panel Upscale con un modelo de escalado, seguido opcionalmente de una pasada de detalle con un modelo principal, o con un modelo de difusión de superresolución; o solo con un modelo de escalado desde el menú de imagen de la galería.
+lastUpdated: 2026-12-02
 sidebar:
   order: 8
 ---
@@ -18,26 +18,31 @@ import PipelineStep from '@components/pipeline/PipelineStep.astro';
 import modelOnly from '../assets/upscale-model-only.webp';
 import refine from '../assets/upscale-refine.webp';
 
-El panel **Upscale** amplía una imagen. Primero la amplía un modelo de escalado ejecutado mediante Spandrel (como una variante de Real-ESRGAN). En el modo **Refine**, un modelo principal ejecuta después una breve pasada de imagen a imagen sobre el resultado para añadir detalle acorde con tu prompt.
+El panel **Upscale** amplía una imagen. Normalmente la amplía primero un modelo de escalado ejecutado mediante Spandrel (como una variante de Real-ESRGAN); en el modo **Refine**, un modelo principal ejecuta después una breve pasada de imagen a imagen sobre el resultado para añadir detalle acorde con tu prompt. En el modo **SR model**, la amplía en su lugar un modelo de difusión de superresolución, Kandinsky ImageSR, por sí solo.
 
-Abre el panel desde la región izquierda, donde está detrás de Generate en los diseños Compose y Edit, y detrás de Video en el diseño Video. Para escalar una imagen de la galería sin abrirla, usa el menú de imagen (consulta [Escalar desde el menú de imagen](#upscaling-from-the-image-menu)).
+Abre el panel desde la región izquierda, donde está detrás de Generate en los diseños Compose y Edit, y detrás de Video en el diseño Video. Para escalar una imagen de la galería solo con un modelo de escalado y sin abrir el panel, usa el menú de imagen (consulta [Escalar desde el menú de imagen](#upscaling-from-the-image-menu)); SR model solo se ejecuta desde el panel.
 
 <Pipeline label="Cómo se ejecuta un escalado">
   <PipelineStep title="Imagen de origen" />
-  <PipelineStep title="Modelo de escalado" description="Ejecutado mediante Spandrel" />
   <PipelineBranch>
-    <PipelineLane label="Model only" />
+    <PipelineLane label="Model only">
+      <PipelineStep title="Modelo de escalado" description="Ejecutado mediante Spandrel" />
+    </PipelineLane>
     <PipelineLane label="Refine">
+      <PipelineStep title="Modelo de escalado" description="Ejecutado mediante Spandrel" />
       <PipelineStep title="Enfoque" />
       <PipelineStep title="Pasada de detalle" description="Modelo principal y prompt" />
+    </PipelineLane>
+    <PipelineLane label="SR model">
+      <PipelineStep title="Modelo de superresolución" description="Kandinsky ImageSR" />
     </PipelineLane>
   </PipelineBranch>
   <PipelineStep title="Resultado" />
 </Pipeline>
 
-Cuando no hay instalado ningún modelo de un tipo que el panel necesita (un escalador de Spandrel, un modelo principal compatible o el ControlNet Tile o Union que requiere un modelo), su selector lo indica y ofrece **Install a model**, que abre Add Models en el Model Manager filtrado por ese tipo. A los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
+Cuando no hay instalado ningún modelo de un tipo que el panel necesita (un escalador de Spandrel, un modelo principal compatible, el ControlNet Tile o Union que requiere un modelo, un modelo Kandinsky ImageSR o el VAE de FLUX.1 que necesita uno), su selector lo indica y ofrece **Install a model**, que abre Add Models en el Model Manager filtrado por ese tipo. A los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
 
-## Refine o Model only
+## Refine, Model only o SR model
 
 El interruptor **Mode** en la parte superior del panel elige cómo se escala la imagen.
 
@@ -48,9 +53,12 @@ El interruptor **Mode** en la parte superior del panel elige cómo se escala la 
   <Card title="Model only" icon="rocket">
     Solo el escalador: sin modelo principal, prompt ni pasada de detalle. Más rápido y fiel al original. Siempre se pone en cola una sola vez, diga lo que diga **Iterations**, porque el escalador da la misma imagen cada vez.
   </Card>
+  <Card title="SR model" icon="seti:image">
+    Un modelo de difusión de superresolución por sí solo, por ahora Kandinsky ImageSR 2.0: sin modelo principal, prompt ni semilla. Añade detalle propio en un único paso y también se pone en cola una sola vez, porque da la misma imagen cada vez. Consulta [SR model](#sr-model).
+  </Card>
 </CardGrid>
 
-Al cambiar de modo se conservan tus ajustes de Refine, así que al volver se restauran. Model only no necesita la lista de capacidades de modelos que carga Refine, por lo que funciona mientras esa lista se está cargando o si no se pudo cargar.
+Al cambiar de modo se conservan los ajustes de los demás, así que al volver se restauran. Model only y SR model no necesitan la lista de capacidades de modelos que carga Refine, por lo que funcionan mientras esa lista se está cargando o si no se pudo cargar.
 
 <ImageCompare label="Comparación de los resultados de Model only y Refine">
   <CompareImage slot="before" src={modelOnly} alt="Model only: una niña ilustrada con una bufanda roja en un pueblo nevado al anochecer, ampliada solo con el escalador. Sus ojos y el farol que tiene al lado se ven suaves y emborronados." label="Model only" />
@@ -61,7 +69,7 @@ Al cambiar de modo se conservan tus ajustes de Refine, así que al volver se res
 ## El panel Upscale
 
 <UpscalePanelSketch label="Esquema del panel Upscale en modo Refine junto a Preview: el interruptor Mode, la sección de origen y tratamiento con la imagen de origen, la vista previa del tamaño, el modelo Spandrel, Scale, los presets de tratamiento, Creativity y Structure, y las secciones contraídas Detail guidance, Generation y Advanced. Las llamadas numeradas señalan los controles descritos a continuación.">
-  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** o **Model only**. Model only oculta todo lo que hay debajo de **Scale**.</Callout>
+  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine**, **Model only** o **SR model**. Model only oculta todo lo que hay debajo de **Scale**; SR model muestra en su lugar sus propios campos (consulta [SR model](#sr-model)).</Callout>
   <Callout x={46.72} y={29.23} labelSide="right" label="Imagen de origen">Elige una imagen de la galería, arrastra una o sube una.</Callout>
   <Callout x={46.72} y={40.07} labelSide="right" label="Vista previa del tamaño">El tamaño de entrada, **Scale**, el tamaño de salida y el área de salida. Model only añade el **Native scale** del escalador. A partir de 50 megapíxeles, la salida se marca como **Large output**: tarda mucho más y necesita más VRAM.</Callout>
   <Callout x={46.72} y={49.82} labelSide="right" label="Modelo Spandrel">El escalador. Elige uno adecuado para tu imagen: fotografía, ilustración o dibujo lineal.</Callout>
@@ -149,7 +157,7 @@ Cuando una familia no tiene ControlNet Tile, **Structure** se oculta. Cuando ign
 Un valor que "se establece al elegir el modelo" es el ajuste predeterminado del modelo, que puedes cambiar en el Model Manager. Al cambiar de FLUX.2 a otra familia, **Steps** vuelve a 30.
 
 :::note[Tamaño de salida]
-FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image y MOSS-Image necesitan tamaños que sean múltiplos de 16. Cuando la imagen ampliada no lo es, el panel la reduce ligeramente al tamaño válido más cercano antes de la pasada de detalle: 2040 px pasa a ser 2032 px. Las demás familias, y Model only, redondean hacia abajo a un múltiplo de 8.
+FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image y MOSS-Image necesitan tamaños que sean múltiplos de 16. Cuando la imagen ampliada no lo es, el panel la reduce ligeramente al tamaño válido más cercano antes de la pasada de detalle: 2040 px pasa a ser 2032 px. Las demás familias, y Model only, redondean hacia abajo a un múltiplo de 8. SR model da exactamente el tamaño de origen multiplicado por **Scale**.
 :::
 
 ## Creativity por familia
@@ -212,6 +220,21 @@ Los escaladores registran su escala nativa cuando se instalan. Uno instalado con
 </Steps>
 
 Solo los usuarios que gestionan modelos pueden volver a identificarlos; a los demás se les pide que contacten con un administrador.
+
+## SR model
+
+**SR model** ejecuta Kandinsky ImageSR 2.0, un modelo de difusión entrenado para superresolución, sobre la imagen de origen. Amplía la imagen en un único paso de difusión y añade detalle fino propio, sin modelo principal, prompt ni semilla. Instálalo desde Add Models, como carpeta Diffusers o como build GGUF o INT8 ConvRot de su transformer.
+
+- **SR model**: el modelo Kandinsky ImageSR. La carpeta Diffusers decodifica con su propio VAE.
+- **FLUX.1 VAE**: solo se muestra para un build GGUF o INT8 ConvRot, que contiene únicamente el transformer y decodifica con el VAE de FLUX.1. Si hay uno instalado, se elige por ti; un VAE de FLUX.2 no sirve.
+- **Scale**: 1×, 2× o 4×, predeterminado 4×. 1× conserva el tamaño y solo mejora la imagen. El resultado tiene exactamente el tamaño de origen multiplicado por **Scale**, sin redondeo.
+- **Creativity**: de 0 a 8 en pasos enteros, predeterminado 4. Con 0 el resultado se mantiene lo más cerca posible del origen; con 8 el modelo inventa más detalle. No es la Creativity de Refine: no hay prompt al que darle margen.
+
+La misma imagen, **Scale** y **Creativity** dan siempre el mismo resultado, así que SR model se pone en cola una sola vez, diga lo que diga **Iterations**.
+
+El modelo trabaja por teselas, pero el resultado debe poder abrirse como imagen: como máximo 89.478.485 píxeles, la imagen más grande que Pillow, la biblioteca de imágenes que usa Invoke, abre sin advertencia. Un origen cuadrado de 2.364 px cabe a 4× (9.456 × 9.456). El modelo rellena primero hasta una tesela un lado del origen más corto que ella (1024 px dividido por **Scale**, es decir, 256 px a 4×), así que un origen muy estrecho cuenta con su tamaño rellenado. Si el resultado fuera demasiado grande, el panel lo indica bajo **Scale** y Invoke queda desactivado: elige un origen más pequeño o una **Scale** menor por encima de 1×.
+
+Igual que con Model only, los metadatos del resultado son los de la imagen de origen más el modelo SR, **Scale**, **Creativity** y, para un build GGUF o INT8 ConvRot, el VAE de FLUX.1. **Recall** sobre él restaura cómo se hizo el origen, no los ajustes de SR.
 
 ## Escalar desde el menú de imagen
 

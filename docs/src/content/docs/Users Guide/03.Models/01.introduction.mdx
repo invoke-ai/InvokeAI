@@ -1,7 +1,7 @@
 ---
 title: Managing media generation models
 description: Install, add API keys for, edit and maintain image and video models in the Model Manager.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-02
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -26,7 +26,7 @@ Invoke generates with models: local models that run on your own hardware, and ex
     **ControlNets**, **T2I Adapters** and **Control LoRAs** guide where things go, for example by copying a pose. **IP Adapters** and **FLUX Redux** take a reference image.
   </Card>
   <Card title="Upscalers" icon="up-arrow">
-    Enlarge images. The Model Manager lists them as **Image-to-Image** models.
+    Enlarge images. The Model Manager lists Spandrel upscalers such as Real-ESRGAN as **Image-to-Image** models. Kandinsky ImageSR, a one-step diffusion upscaler that also enhances images at their own size, runs in the **Kandinsky ImageSR Upscale** workflow node.
   </Card>
   <Card title="Support models" icon="setting">
     **VAEs** and text encoders, usually installed together with the main model that needs them. **LLaVA OneVision** describes images, and **Text LLMs** expand short prompts.

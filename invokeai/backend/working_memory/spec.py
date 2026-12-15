@@ -19,6 +19,7 @@ LegacyFormula = Callable[[Mapping[str, FeatureValue], Mapping[str, float]], floa
 
 ESTIMATOR_MODULES: Final = (
     "invokeai.backend.moss_image.working_memory",
+    "invokeai.backend.kandinsky_image_sr.working_memory",
     "invokeai.backend.qwen_image_2_1.vae",
     "invokeai.backend.util.vae_working_memory",
     "invokeai.backend.z_image.denoise_working_memory",
