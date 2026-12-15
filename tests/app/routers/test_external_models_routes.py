@@ -17,6 +17,8 @@ from invokeai.app.api_app import app
 from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.config.external_api_keys import ExternalProviderCredentials
+from invokeai.app.services.external_generation import external_catalog_folder as folder_module
+from invokeai.app.services.external_generation import external_catalog_online as online_module
 from invokeai.app.services.external_generation.external_catalog_folder import load_external_catalog
 from invokeai.app.services.external_generation.external_catalog_online import CATALOG_OPERATION_LOCK
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
@@ -364,10 +366,14 @@ def test_a_private_http_base_url_is_accepted_for_the_override_and_a_public_one_i
 def test_a_restore_that_cannot_write_answers_409_and_reloads_nothing(
     client: TestClient, invoker: Invoker, config: InvokeAIAppConfig, bundled: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def locked(*_: Any, **__: Any) -> None:
-        raise PermissionError(13, "Access is denied")
+    real = folder_module.write_atomically
 
-    monkeypatch.setattr(app_info, "restore_official_file", locked)
+    def locked(path: Path, data: bytes) -> None:
+        if path.name == "alpha.json":
+            raise PermissionError(13, "Access is denied")
+        real(path, data)
+
+    monkeypatch.setattr(folder_module, "write_atomically", locked)
     # A hand edit made since startup must wait for the next start.
     (config.external_models_path / "local.json").unlink()
     before = invoker.services.external_generation.catalog
@@ -699,3 +705,165 @@ def test_a_bad_index_entry_of_a_file_in_the_folder_shows_its_reason_and_is_not_c
     assert [e["location"] for e in alpha["errors"]] == ["index.json"]
     assert payload["online_error"].startswith("1 index entry refused: alpha.json (min_invoke_version: ")
     assert payload["online_checked_at"] is not None  # the check itself succeeded
+
+
+# --- restore and remove follow the update rules, and say what happened ------------------------------------------------
+
+
+def _updated_online_then_deleted(client: TestClient, online: OnlineCatalogServer, config: InvokeAIAppConfig) -> None:
+    online.add_file("alpha.json", online.doc("alpha", ("a1", "a2", "online"), revision=2))
+    client.post("/api/v1/app/external_models/catalog/check")
+    assert client.post("/api/v1/app/external_models/catalog/update", json={}).status_code == 200
+    (config.external_models_path / "alpha.json").unlink()
+
+
+def test_restoring_a_deleted_file_brings_back_the_online_revision_it_was_at_not_an_older_shipped_one(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, config: InvokeAIAppConfig
+) -> None:
+    _updated_online_then_deleted(client, online, config)
+
+    response = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+
+    assert response.status_code == 200, response.text
+    restored = json.loads((config.external_models_path / "alpha.json").read_text(encoding="utf-8"))
+    assert restored["revision"] == 2
+    assert invoker.services.external_generation.catalog.get_model("alpha", "online") is not None
+
+
+def test_restoring_is_refused_with_the_advice_to_check_when_only_an_older_shipped_file_is_at_hand(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, config: InvokeAIAppConfig
+) -> None:
+    _updated_online_then_deleted(client, online, config)
+    (config.external_models_path / ".invoke-online-index.json").unlink()
+    before = invoker.services.external_generation.catalog
+
+    response = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+
+    assert response.status_code == 409 and "online catalog" in response.json()["detail"]
+    assert not (config.external_models_path / "alpha.json").exists()
+    assert invoker.services.external_generation.catalog is before
+
+
+def test_restoring_works_offline_when_the_shipped_file_is_as_new_as_the_one_that_was_installed(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, config: InvokeAIAppConfig, bundled: Path
+) -> None:
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("a1", "a2", "a3"), revision=2), encoding="utf-8")
+    assert client.post("/api/v1/app/external_models/catalog/update", json={}).status_code == 200
+    (config.external_models_path / "alpha.json").unlink()
+    online.close()
+
+    response = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+
+    assert response.status_code == 200, response.text
+    assert invoker.services.external_generation.catalog.get_model("alpha", "a3") is not None
+
+
+def _fail_manifest_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    def locked(*_: Any) -> None:
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(folder_module, "_write_manifest", locked)
+
+
+def test_a_restore_whose_manifest_cannot_be_written_still_reports_the_restored_file_and_reloads(
+    client: TestClient, invoker: Invoker, config: InvokeAIAppConfig, bundled: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (config.external_models_path / "alpha.json").write_text("{ broken", encoding="utf-8")
+    invoker.services.external_generation.reload(load_external_catalog(config, LOGGER, bundled), {})
+    assert "alpha" not in invoker.services.external_generation.catalog.providers
+    _fail_manifest_writes(monkeypatch)
+
+    response = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+
+    assert response.status_code == 200, response.text
+    assert (config.external_models_path / "alpha.json").read_bytes() == (bundled / "alpha.json").read_bytes()
+    assert "alpha" in invoker.services.external_generation.catalog.providers
+
+
+def test_a_removal_whose_manifest_cannot_be_written_says_the_file_is_gone_and_reloads(
+    client: TestClient,
+    invoker: Invoker,
+    online: OnlineCatalogServer,
+    config: InvokeAIAppConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    online.add_file("gamma.json", online.doc("gamma"))
+    client.post("/api/v1/app/external_models/catalog/check")
+    client.post("/api/v1/app/external_models/catalog/update", json={"files": ["gamma.json"]})
+    online.drop_file("gamma.json")
+    client.post("/api/v1/app/external_models/catalog/check")
+    _fail_manifest_writes(monkeypatch)
+
+    response = client.post("/api/v1/app/external_models/catalog/files/gamma.json/remove")
+
+    assert response.status_code == 409
+    assert "was removed" in response.json()["detail"] and "Access is denied" in response.json()["detail"]
+    assert not (config.external_models_path / "gamma.json").exists()
+    assert "gamma" not in invoker.services.external_generation.catalog.providers
+
+
+def test_a_check_answers_with_its_result_when_the_folder_cannot_store_it(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read_only(*_: Any) -> None:
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(online_module, "write_online_cache", read_only)
+    online.add_file("alpha.json", online.doc("alpha", revision=2))
+
+    response = client.post("/api/v1/app/external_models/catalog/check")
+
+    payload = response.json()
+    assert response.status_code == 200 and payload["online_checked_at"] is not None and payload["online_error"] is None
+    assert _statuses(payload)["alpha.json"] == "update_available"
+
+
+def test_a_failed_check_on_a_read_only_folder_still_reports_its_error(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        online_module, "write_online_cache", lambda *_: (_ for _ in ()).throw(PermissionError(13, "no"))
+    )
+    online.serve("/index.json", b"nope", 503)
+
+    payload = client.post("/api/v1/app/external_models/catalog/check").json()
+
+    assert "HTTP 503" in payload["online_error"] and payload["online_attempted_at"] is not None
+
+
+def test_the_status_names_the_revision_each_action_installs(
+    client: TestClient, invoker: Invoker, online: OnlineCatalogServer
+) -> None:
+    online.add_file("alpha.json", online.doc("alpha", revision=2))
+    online.add_file("beta.json", online.doc("beta"))
+
+    files = {f["name"]: f for f in client.post("/api/v1/app/external_models/catalog/check").json()["files"]}
+
+    assert (files["alpha.json"]["local_revision"], files["alpha.json"]["update_revision"]) == (1, 2)
+    assert files["beta.json"]["update_revision"] == 1  # a new file
+    assert files["local.json"]["update_revision"] is None
+
+
+def test_an_update_and_a_restore_stop_before_any_write_when_the_manifest_cannot_be_read(
+    client: TestClient, invoker: Invoker, config: InvokeAIAppConfig, bundled: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("a1", "a2", "a3"), revision=2), encoding="utf-8")
+    manifest = config.external_models_path / folder_module.MANIFEST_NAME
+    before = manifest.read_bytes()
+    real = Path.read_text
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda self, *a, **k: (_ for _ in ()).throw(PermissionError(13, "Access is denied"))
+        if self.name == folder_module.MANIFEST_NAME
+        else real(self, *a, **k),
+    )
+
+    update = client.post("/api/v1/app/external_models/catalog/update", json={})
+    restore = client.post("/api/v1/app/external_models/catalog/files/alpha.json/restore")
+
+    assert update.status_code == 409 and restore.status_code == 409
+    assert "cannot read .invoke-manifest.json" in update.json()["detail"]
+    assert "cannot read .invoke-manifest.json" in restore.json()["detail"]
+    assert manifest.read_bytes() == before
+    assert json.loads((config.external_models_path / "alpha.json").read_text(encoding="utf-8"))["revision"] == 1

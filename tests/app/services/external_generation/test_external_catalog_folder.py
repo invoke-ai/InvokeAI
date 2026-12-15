@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -63,6 +64,10 @@ def _manifest(folder: Path) -> dict:
     return json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
 
 
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _kinds(bundled: Path, folder: Path) -> dict[str, str]:
     return {state.name: state.kind for state in catalog_file_states(bundled, folder, LOGGER)}
 
@@ -101,6 +106,8 @@ def test_an_edited_official_file_is_kept_and_reports_the_update(bundled: Path, f
         local_revision=1,
         recorded_revision=1,
         bundled_revision=2,
+        sha256=_sha(folder / "alpha.json"),
+        bundled_sha256=_sha(bundled / "alpha.json"),
     )
 
 
@@ -111,7 +118,13 @@ def test_an_edited_official_file_without_a_newer_bundled_file_has_no_update(bund
     sync_official_catalog_files(bundled, folder, LOGGER)
 
     assert catalog_file_states(bundled, folder, LOGGER)[0] == CatalogFileState(
-        "alpha.json", "official_modified", local_revision=1, recorded_revision=1, bundled_revision=1
+        "alpha.json",
+        "official_modified",
+        local_revision=1,
+        recorded_revision=1,
+        bundled_revision=1,
+        sha256=_sha(folder / "alpha.json"),
+        bundled_sha256=_sha(bundled / "alpha.json"),
     )
 
 
@@ -133,8 +146,10 @@ def test_restoring_brings_back_a_deleted_file_and_overwrites_an_edited_one(bundl
     (folder / "beta.json").write_text(_provider_file("beta", description="mine"), encoding="utf-8")
     sync_official_catalog_files(bundled, folder, LOGGER)
 
-    restore_official_file(bundled, folder, "alpha.json", LOGGER)
-    restore_official_file(bundled, folder, "beta.json", LOGGER)
+    states = {s.name: s for s in catalog_file_states(bundled, folder, LOGGER)}
+
+    restore_official_file(bundled, folder, "alpha.json", LOGGER, expected_sha256=states["alpha.json"].sha256)
+    restore_official_file(bundled, folder, "beta.json", LOGGER, expected_sha256=states["beta.json"].sha256)
 
     assert (folder / "alpha.json").read_bytes() == (bundled / "alpha.json").read_bytes()
     assert (folder / "beta.json").read_bytes() == (bundled / "beta.json").read_bytes()
@@ -146,9 +161,9 @@ def test_only_files_invoke_ships_can_be_restored(bundled: Path, folder: Path) ->
     (folder / "mine.json").write_text("{}", encoding="utf-8")
 
     with pytest.raises(KeyError):
-        restore_official_file(bundled, folder, "mine.json", LOGGER)
+        restore_official_file(bundled, folder, "mine.json", LOGGER, expected_sha256=None)
     with pytest.raises(KeyError):
-        restore_official_file(bundled, folder, "../escape.json", LOGGER)
+        restore_official_file(bundled, folder, "../escape.json", LOGGER, expected_sha256=None)
 
 
 def test_an_official_file_invoke_no_longer_ships_is_removed_when_untouched(bundled: Path, folder: Path) -> None:
@@ -521,7 +536,16 @@ def test_an_untouched_file_is_replaced_only_by_a_higher_bundled_revision(
 def test_a_file_updated_online_is_not_downgraded_by_an_older_bundled_file(bundled: Path, folder: Path) -> None:
     sync_official_catalog_files(bundled, folder, LOGGER)
     update = _provider_file("alpha", ("m1", "m2"), revision=3).encode("utf-8")
-    install_official_file(folder, "alpha.json", update, revision=3, online_provider=None, logger=LOGGER)
+    install_official_file(
+        folder,
+        "alpha.json",
+        update,
+        expected_sha256=_sha(folder / "alpha.json"),
+        revision=3,
+        online_provider=None,
+        catalog_url=None,
+        logger=LOGGER,
+    )
     (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m3"), revision=2), encoding="utf-8")
 
     sync_official_catalog_files(bundled, folder, LOGGER)

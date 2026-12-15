@@ -13,6 +13,13 @@ the loader the catalog uses, before it replaces anything; one invalid file never
 An official file is only replaced by a higher revision, and never one the admin edited unless the admin names it. Naming
 an edited or broken file also re-applies it at the same revision (restore). A file Invoke does not ship is added only
 when the admin names it, and is then tracked as official (`online` in the manifest).
+
+Revisions are only comparable within one catalog. The manifest records which catalog URL an online file came from (none
+for a shipped file); when that is not the configured URL (a fork was tried, the URL was changed), the recorded revision
+does not count: the newest source that applies is offered whatever its revision, unless the file already holds its bytes.
+
+What an update writes is what the admin saw: the hash of the file as it was read is checked again right before the
+write, and a file that changed meanwhile (or a new file whose name was taken, in any letter case) is left alone.
 """
 
 from __future__ import annotations
@@ -34,13 +41,18 @@ import requests
 import urllib3
 
 from invokeai.app.services.config import InvokeAIAppConfig
+from invokeai.app.services.config.config_default import API_KEYS_FILE
 from invokeai.app.services.config.external_api_keys import normalize_provider_id
 from invokeai.app.services.external_generation.external_catalog import ExternalCatalog, needs_newer_invoke
 from invokeai.app.services.external_generation.external_catalog_folder import (
+    CatalogFileChanged,
     CatalogFileKind,
     CatalogFileState,
     ManifestNotWritten,
+    ManifestUnreadable,
+    bundled_files,
     catalog_file_states,
+    ensure_manifest_readable,
     file_revision,
     install_official_file,
     official_providers,
@@ -234,6 +246,8 @@ class CatalogFileRow:
     update_available: bool
     # Where that revision comes from: the higher of the two; the shipped file when they are equal.
     update_source: UpdateSource | None
+    # The revision that applying `update_source` would install; None when there is no such action.
+    update_revision: int | None = None
 
 
 def online_applicability(
@@ -260,13 +274,36 @@ def _newest_source(
     return "online" if online is not None else None
 
 
+def _from_other_catalog(state: CatalogFileState, catalog_url: str) -> bool:
+    return state.catalog_url is not None and state.catalog_url != catalog_url
+
+
+def _source_revision(state: CatalogFileState, entry: OnlineFile | None, source: UpdateSource) -> int:
+    return (state.bundled_revision or 0) if source == "bundled" else (entry.revision if entry is not None else 0)
+
+
+def _offered_source(
+    state: CatalogFileState, entry: OnlineFile | None, base: int, catalog_url: str, invoke_version: str
+) -> UpdateSource | None:
+    """The source of the update to offer for a file, above the revision `base`. A file from another catalog is offered
+    the newest source at any revision, except one whose bytes it already holds."""
+    source = _newest_source(state, entry, base, invoke_version)
+    if source is not None and _from_other_catalog(state, catalog_url):
+        if (state.bundled_sha256 if source == "bundled" else entry.sha256 if entry else None) == state.sha256:
+            return None
+    return source
+
+
 def file_rows(
     states: Collection[CatalogFileState],
     index: OnlineIndex | None,
     files_with_errors: Collection[str],
     invoke_version: str = __version__,
+    *,
+    catalog_url: str,
 ) -> list[CatalogFileRow]:
-    """The status of every file of the folder and, with an index, of every file the online catalog lists."""
+    """The status of every file of the folder and, with an index, of every file the online catalog lists. `catalog_url`
+    is the configured catalog: the revision of a file that came from another one is not compared."""
     rows: list[CatalogFileRow] = []
     for state in states:
         entry = index.get(state.name) if index is not None else None
@@ -274,8 +311,9 @@ def file_rows(
         if state.kind == "user":
             rows.append(CatalogFileRow(state.name, "user", "own", state.local_revision, None, None, False, None))
             continue
-        blocked = online_applicability(entry, state.recorded_revision, invoke_version) == "blocked"
-        source = _newest_source(state, entry, state.recorded_revision, invoke_version)
+        recorded = 0 if _from_other_catalog(state, catalog_url) else state.recorded_revision
+        blocked = online_applicability(entry, recorded, invoke_version) == "blocked"
+        source = _offered_source(state, entry, recorded, catalog_url, invoke_version)
         gone = state.online_origin and index is not None and entry is None and state.name not in index.broken
         status: CatalogFileStatus
         if state.kind == "official_removed":
@@ -306,6 +344,7 @@ def file_rows(
                 required,
                 source is not None,
                 source,
+                _source_revision(state, entry, source) if source is not None else None,
             )
         )
     if index is not None:
@@ -324,6 +363,7 @@ def file_rows(
                     entry.min_invoke_version if blocked else None,
                     False,
                     None if blocked else "online",
+                    None if blocked else entry.revision,
                 )
             )
         for name in index.broken:
@@ -379,8 +419,9 @@ def validate_online_file(
             raise OnlineFileInvalid(f"the provider '{provider_id}' is already defined in {holder}")
         if has_credentials is not None and has_credentials(provider_id):
             raise OnlineFileInvalid(
-                f"a key or base URL is already stored for the provider '{provider_id}'; adding it would send them to "
-                "the new file's base URL (remove them first)"
+                f"a key or base URL is already stored for the provider '{provider_id}' ({API_KEYS_FILE.name}, "
+                "invokeai.yaml or the environment); adding it would send them to the new file's base URL. Remove "
+                "them there first"
             )
     with tempfile.TemporaryDirectory() as scratch:
         (Path(scratch) / entry.name).write_bytes(data)
@@ -430,6 +471,7 @@ def _plan(
     entry: OnlineFile | None,
     overwrite: bool,
     invoke_version: str,
+    catalog_url: str,
     index_known: bool = True,
 ) -> _Plan:
     if state is not None and state.kind == "user":
@@ -440,10 +482,12 @@ def _plan(
         if online_applicability(entry, 0, invoke_version) == "blocked":
             return _Plan(None, "skipped", "needs a newer Invoke")
         return _Plan("online")
+    # The revision the file is at, within the configured catalog: one that came from another catalog has none to keep.
+    recorded = 0 if _from_other_catalog(state, catalog_url) else state.recorded_revision
     # An explicit overwrite, and a file the admin deleted, are restores: they apply the newest source whatever the
-    # revision the file is at.
-    base = 0 if overwrite or state.kind == "official_removed" else state.recorded_revision
-    source = _newest_source(state, entry, base, invoke_version)
+    # revision the file is at (but see the refusal below).
+    base = 0 if overwrite or state.kind == "official_removed" else recorded
+    source = _offered_source(state, entry, base, catalog_url, invoke_version)
     if source is None:
         if online_applicability(entry, base, invoke_version) == "blocked":
             return _Plan(None, "skipped", "needs a newer Invoke")
@@ -452,15 +496,24 @@ def _plan(
         return _Plan(None, "skipped", "already up to date")
     if state.kind == "official_modified" and not overwrite:
         return _Plan(None, "skipped", "edited locally; overwrite it to replace your changes")
-    chosen = (state.bundled_revision or 0) if source == "bundled" else (entry.revision if entry is not None else 0)
-    if base == 0 and chosen < state.recorded_revision:
+    if base == 0 and _source_revision(state, entry, source) < recorded:
         # A restore must not quietly install an older revision than the one the file was at.
         if not index_known:
             return _Plan(None, "failed", "check the online catalog first", needs_index=True)
         return _Plan(
-            None, "failed", f"no available version is as new as the installed revision {state.recorded_revision}"
+            None,
+            "failed",
+            f"no available version is as new as the installed revision {recorded}; check the online catalog for a "
+            "newer one",
         )
     return _Plan(source)
+
+
+def _names_in(folder: Path) -> list[str]:
+    try:
+        return [path.name for path in folder.iterdir()]
+    except OSError:
+        return []
 
 
 def _provider_ids_in_folder(folder: Path) -> dict[str, str]:
@@ -496,8 +549,10 @@ def apply_catalog_updates(
     replaced only when it is in `overwrite_modified`, which re-applies a file even at the revision it already has.
     Files that come from the online catalog are downloaded, verified and validated before anything is written; each
     file fails on its own. Raises `NoOnlineIndex` before any write when a requested file needs the online index and no
-    check has found one; never `OSError`.
+    check has found one, and `ManifestUnreadable` before any write when the manifest cannot be read; never another
+    `OSError`.
     """
+    ensure_manifest_readable(folder, logger)
     cache = read_online_cache(folder, base_url)
     index = cache.index if cache is not None else None
     states = {state.name: state for state in catalog_file_states(bundled_dir, folder, logger)}
@@ -512,16 +567,45 @@ def apply_catalog_updates(
             name
             for name, state in official_states.items()
             if name in overwrite_modified
-            or (state.kind == "official" and _plan(name, state, entry_of(name), False, invoke_version).source)
+            or (state.kind == "official" and _plan(name, state, entry_of(name), False, invoke_version, base_url).source)
         ]
     else:
         names = list(dict.fromkeys(files))
+        shipped = bundled_files(bundled_dir)
+        for name in names:
+            if name not in states and name in shipped:
+                # A shipped file that is neither in the folder nor recorded as removed (it could not be written): the
+                # same as a removed one.
+                data = shipped[name].read_bytes()
+                states[name] = CatalogFileState(
+                    name,
+                    "official_removed",
+                    bundled_revision=file_revision(data) or 0,
+                    bundled_sha256=hashlib.sha256(data).hexdigest(),
+                )
     plans = {
         name: _plan(
-            name, states.get(name), entry_of(name), name in overwrite_modified, invoke_version, index is not None
+            name,
+            states.get(name),
+            entry_of(name),
+            name in overwrite_modified,
+            invoke_version,
+            base_url,
+            index is not None,
         )
         for name in names
     }
+    # A file planned as new: one of that name in another letter case is in the way on a disk that does not tell them
+    # apart, and must not be written over. Better reported now than after the download.
+    as_new = [
+        n for n, p in plans.items() if p.source is not None and (states.get(n) is None or states[n].sha256 is None)
+    ]
+    if as_new:
+        in_folder = _names_in(folder)
+        for name in as_new:
+            clash = next((other for other in in_folder if other.casefold() == name.casefold()), None)
+            if clash is not None:
+                plans[name] = _Plan(None, "skipped", f"a file named {clash} is already in the folder")
     if index is None:
         if files is None:
             names = [name for name in names if plans[name].source == "bundled"]
@@ -567,7 +651,9 @@ def _apply_file(
         if source == "bundled":
             revision = (state.bundled_revision if state is not None else None) or 0
             try:
-                restore_official_file(bundled_dir, folder, name, logger)
+                restore_official_file(
+                    bundled_dir, folder, name, logger, expected_sha256=state.sha256 if state is not None else None
+                )
             except ManifestNotWritten as exc:
                 note = f"; written, but the manifest could not be updated ({exc.strerror}): it is recorded when the folder is next synced"
             return UpdateResult(name, outcome, f"revision {revision}, shipped with Invoke{note}")
@@ -588,8 +674,10 @@ def _apply_file(
                 folder,
                 name,
                 data,
+                expected_sha256=state.sha256 if state is not None else None,
                 revision=entry.revision,
                 online_provider=provider_id if not (bundled_dir / name).is_file() else None,
+                catalog_url=base_url,
                 logger=logger,
             )
         except ManifestNotWritten as exc:
@@ -599,8 +687,40 @@ def _apply_file(
     except (CatalogFetchError, OnlineFileInvalid) as exc:
         logger.warning("External models catalog: not applying %s: %s", name, exc)
         return UpdateResult(name, "failed", str(exc))
+    except CatalogFileChanged as exc:
+        logger.warning("External models catalog: %s was changed while the update ran; left alone", name)
+        message = (
+            f"a file named {exc.existing} appeared in the folder" if exc.existing else "changed while the update ran"
+        )
+        return UpdateResult(name, "skipped", f"{message}; left alone")
+    except ManifestUnreadable as exc:
+        logger.warning("External models catalog: not applying %s: %s", name, exc.strerror)
+        return UpdateResult(name, "failed", f"{exc.strerror}; nothing was changed (close any program that has it open)")
     except OSError as exc:
         logger.warning("External models catalog: cannot write %s: %s", name, exc)
         return UpdateResult(
             name, "failed", f"cannot write the file: {exc.strerror or exc} (close any program that has it open)"
         )
+
+
+def restore_catalog_file(
+    folder: Path,
+    bundled_dir: Path,
+    base_url: str,
+    logger: Logger,
+    live_catalog: ExternalCatalog,
+    name: str,
+    invoke_version: str = __version__,
+    has_credentials: Callable[[str], bool] | None = None,
+) -> UpdateResult:
+    """Bring back a shipped file the admin deleted, or overwrite one the admin edited, from the newest source at hand
+    and never with an older revision than the file was at. It is the update of that one file with an explicit overwrite,
+    so it follows the same rules. Raises `KeyError` when Invoke ships no file of that name, and what
+    `apply_catalog_updates` raises (`NoOnlineIndex`: the only available version is older than the file was; check the
+    online catalog first)."""
+    if name not in bundled_files(bundled_dir):
+        raise KeyError(name)
+    [result] = apply_catalog_updates(
+        folder, bundled_dir, base_url, logger, live_catalog, [name], [name], invoke_version, has_credentials
+    )
+    return result
