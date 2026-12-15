@@ -82,7 +82,7 @@ vi.mock('@workbench/WorkbenchContext', () => ({
     getSnapshot: () => ({
       activeProject: {
         id: activeProjectId,
-        widgetInstances: { 'gallery-1': { typeId: 'gallery' } },
+        widgetInstances: { 'gallery-1': { state: { values: {} }, typeId: 'gallery' }, ...widgetInstances },
         widgetRegions: Object.fromEntries(
           (['left', 'right', 'bottom', 'center'] as const).map((region) => [
             region,
@@ -90,6 +90,7 @@ vi.mock('@workbench/WorkbenchContext', () => ({
           ])
         ),
       },
+      scopedDefaults: {},
     }),
   }),
 }));

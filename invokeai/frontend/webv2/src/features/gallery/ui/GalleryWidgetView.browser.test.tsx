@@ -137,7 +137,6 @@ const adapter: GalleryUiAdapter = {
     updateSettings: noop,
   },
   galleryValues: resolvedValues({ galleryPage: 0, selectedBoardId: 'none' }),
-  generateValues: {},
   getItemLabel: () => Promise.resolve(null),
   liveFollowEnabled: false,
   notifications: { add: noop, reportError: noop },
