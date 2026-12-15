@@ -12,6 +12,7 @@ export { useDynamicPrompts, type DynamicPromptsExpansion } from './ui/useDynamic
 export { createGenerateFormValuesSelector } from './ui/generateFormViewModel';
 export {
   clearGenerateModelSwitchConfirmation,
+  describeModelSwitchChanges,
   notifyGenerateModelSwitched,
   requestGenerateModelSwitchConfirmation,
 } from './ui/modelSelectionNotice';
