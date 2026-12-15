@@ -1597,6 +1597,7 @@ describe('SenseNova Canvas editing', () => {
 
     const textGraph = compile(senseNovaModel, 'txt2img', { settings: { referenceImages } }).backendGraph;
     expect(textGraph.nodes.pos_cond.reference_images).toHaveLength(4);
+    expect(getNodeByType(textGraph, 'core_metadata')?.generation_mode).toBe('sensenova_img2img');
     expect(() => compile(senseNovaModel, 'img2img', { settings: { referenceImages } })).toThrow(
       'SenseNova needs one reference image slot for the Canvas source.'
     );

@@ -129,8 +129,8 @@ def test_unmeasured_model_geometry_uses_fallback(model, monkeypatch):
     ("width", "height", "expected_bytes"),
     [
         (1024, 1024, 4 * 2**30),
-        (1536, 2720, 4883412256),
-        (4096, 4096, 15567615264),
+        (1536, 2720, 4837498144),
+        (4096, 4096, 15521701152),
     ],
 )
 def test_fallback_fused_attention(model, monkeypatch, width, height, expected_bytes):
@@ -179,7 +179,7 @@ def test_fallback_reserves_peak_attention_phase(model, monkeypatch, image_factor
         image_factor * 4341**2,
     )
 
-    assert reservation == 4846354432 + expected_attention
+    assert reservation == 4800440320 + expected_attention
 
 
 def test_fallback_reserves_eager_attention_for_long_prompts(model, monkeypatch):
@@ -199,7 +199,7 @@ def test_fallback_reserves_eager_attention_for_long_prompts(model, monkeypatch):
     )
 
     # Fused generation attention does not remove the eager prefix scores.
-    assert reservation == 43728846848
+    assert reservation == 42367426560
 
 
 @pytest.mark.parametrize("image_conditioned_tokens", [0, 9000, 12000])
@@ -220,19 +220,14 @@ def test_editing_fallback_accounts_for_active_prefixes(model, monkeypatch, image
     )
     branches = 3 if image_conditioned_tokens else 2
     longest_prefix = max(positive_tokens, image_conditioned_tokens)
-    # K and V are retained in both the original prefix and preallocated
-    # buffers, plus the generated image's slots for each active branch.
+    # Each active branch retains one prefix and one generated image allocation.
     kv_bytes = (
-        2
-        * 42
-        * 8
-        * 128
-        * 2
-        * (2 * (positive_tokens + unconditional_tokens + image_conditioned_tokens) + branches * 1024)
+        2 * 42 * 8 * 128 * 2 * ((positive_tokens + unconditional_tokens + image_conditioned_tokens) + branches * 1024)
     )
     assert reservation == (
         2**30
         + kv_bytes
+        + longest_prefix * 8 * 128 * 2
         + (longest_prefix + 1024) * 512 * 1024
         + 32 * longest_prefix**2 * 17
         + reference_tokens * 4096 * 2
@@ -272,30 +267,4 @@ def test_reference_conditioning_is_outside_calibrated_regime(model, monkeypatch)
         unconditional_tokens=9,
         reference_tokens=256,
         device=torch.device("cuda:0"),
-    )
-
-
-@pytest.mark.parametrize("patch_count", [1024, 4096, 16384])
-def test_reference_vision_reservation(tower_config, patch_count):
-    tower = SimpleNamespace(config=tower_config)
-    # Pixel input, FP32 RoPE activations, two projected outputs and four RoPE tables.
-    expected = (
-        2**30
-        + patch_count * 3 * 16**2 * 2
-        + 8 * patch_count * 1024 * 4
-        + 2 * (patch_count // 4) * 4096 * 2
-        + 4 * 256 * 256 * 4
-    )
-    assert working_memory.estimate_reference_working_memory_bytes(tower, patch_count=patch_count) == expected
-
-
-@pytest.fixture
-def tower_config():
-    return SimpleNamespace(
-        downsample_ratio=[0.5],
-        num_channels=3,
-        patch_size=16,
-        hidden_size=1024,
-        llm_hidden_size=[4096],
-        max_position_embeddings_vision=256,
     )

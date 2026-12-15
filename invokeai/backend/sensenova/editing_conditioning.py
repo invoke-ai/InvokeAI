@@ -26,14 +26,15 @@ def encode_reference_patches(
     tower: NEOVisionModel, pixels: torch.Tensor, grid_hw: torch.Tensor, *, device: torch.device
 ) -> torch.Tensor:
     """Encode preprocessed patches with a cache-locked tower and return CPU features."""
+    dtype = tower.embeddings.patch_embedding.weight.dtype
     embeds = tower(
-        pixel_values=pixels.to(device=device, dtype=torch.bfloat16),
+        pixel_values=pixels.to(device=device, dtype=dtype),
         grid_hw=grid_hw.to(device=device),
     ).last_hidden_state
     expected_tokens = int((grid_hw // 2).prod(dim=1).sum().item())
     if embeds.ndim != 2 or embeds.shape[0] != expected_tokens:
         raise ValueError("SenseNova vision features do not match the reference patch grid.")
-    return embeds.to(device="cpu", dtype=torch.bfloat16)
+    return embeds.cpu()
 
 
 def tokenize_edit_prompt(

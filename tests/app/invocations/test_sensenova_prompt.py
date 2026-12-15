@@ -108,13 +108,13 @@ def editing_prompt():
     return invocation, context, tower, vision_handle, tokenizer
 
 
-def test_edit_prompt_encodes_ordered_references_with_per_image_reservation(editing_prompt, monkeypatch):
+def test_edit_prompt_encodes_ordered_references_with_one_vision_lock(editing_prompt, monkeypatch):
     invocation, context, tower, handle, tokenizer = editing_prompt
     events = []
 
     @contextmanager
-    def on_device(*, working_mem_bytes):
-        events.append(("lock", working_mem_bytes))
+    def on_device():
+        events.append(("lock",))
         try:
             yield None, tower
         finally:
@@ -128,10 +128,8 @@ def test_edit_prompt_encodes_ordered_references_with_per_image_reservation(editi
     def encode(locked_tower, pixels, grid, *, device):
         assert locked_tower is tower
         assert device == torch.device("cpu")
-        assert events[-1] == (
-            "lock",
-            sensenova.estimate_reference_working_memory_bytes(tower, patch_count=pixels.shape[0]),
-        )
+        assert events[0] == ("lock",)
+        assert ("unlock",) not in events
         events.append(("encode", grid.tolist()))
         return next(features)
 
@@ -149,14 +147,16 @@ def test_edit_prompt_encodes_ordered_references_with_per_image_reservation(editi
 
     monkeypatch.setattr(sensenova, "tokenize_edit_prompt", tokenize)
     result = invocation.invoke(context)
-    assert context.images.get_pil.call_args_list == [call("first"), call("second")]
+    assert context.images.get_pil.call_args_list == [
+        call("first", mode="RGBA"),
+        call("second", mode="RGBA"),
+    ]
     assert context.models.load.call_args_list == [
-        call(invocation.model, SubModelType.VisionEncoder),
         call(invocation.model, SubModelType.VisionEncoder),
         call(invocation.model, SubModelType.Tokenizer),
     ]
-    assert [event[0] for event in events] == ["lock", "encode", "unlock", "lock", "encode", "unlock"]
-    assert events[0][1] < events[3][1]
+    handle.model_on_device.assert_called_once_with()
+    assert [event[0] for event in events] == ["lock", "encode", "encode", "unlock"]
     assert context.conditioning.save.call_args.args[0].conditionings[0] is saved_conditioning
     assert result.conditioning.conditioning_name == "saved-edit"
 
@@ -172,7 +172,7 @@ def test_edit_prompt_cancel_between_references_does_not_save(editing_prompt, mon
     monkeypatch.setattr(sensenova, "encode_reference_patches", encode)
     with pytest.raises(CanceledException):
         invocation.invoke(context)
-    context.images.get_pil.assert_called_once_with("first")
+    context.images.get_pil.assert_called_once_with("first", mode="RGBA")
     handle.model_on_device.return_value.__exit__.assert_called_once()
     context.conditioning.save.assert_not_called()
 
@@ -195,3 +195,45 @@ def test_edit_prompt_rejects_too_many_references(editing_prompt):
             model=invocation.model,
             reference_images=[ImageField(image_name=str(i)) for i in range(5)],
         )
+
+
+@pytest.mark.parametrize("mode", ["LA", "P"])
+def test_edit_prompt_composites_transparent_reference_on_white(editing_prompt, monkeypatch, mode):
+    invocation, context, tower, handle, _ = editing_prompt
+    invocation.reference_images = [ImageField(image_name="first")]
+
+    if mode == "LA":
+        image = Image.new("LA", (512, 512), (0, 0))
+    else:
+        image = Image.new("P", (512, 512), 0)
+        image.putpalette([255, 0, 0] + [0] * 765)
+        image.info["transparency"] = 0
+
+    def get_pil(image_name, mode=None):
+        assert image_name == "first"
+        return image.convert(mode) if mode else image.copy()
+
+    context.images.get_pil.side_effect = get_pil
+    handle.model_on_device.return_value.__enter__.return_value = (None, tower)
+
+    expected, _ = sensenova.preprocess_reference_image(
+        Image.new("RGB", (512, 512), "white"),
+        reference_count=1,
+        max_side=2048,
+    )
+
+    def encode(locked_tower, pixels, grid, *, device):
+        torch.testing.assert_close(pixels, expected)
+        return torch.zeros((256, 64))
+
+    monkeypatch.setattr(sensenova, "encode_reference_patches", encode)
+    monkeypatch.setattr(
+        sensenova,
+        "tokenize_edit_prompt",
+        MagicMock(return_value=SenseNovaConditioningInfo(torch.tensor([[1]]), torch.tensor([[2]]))),
+    )
+
+    invocation.invoke(context)
+
+    context.images.get_pil.assert_called_once_with("first", mode="RGBA")
+    context.conditioning.save.assert_called_once()

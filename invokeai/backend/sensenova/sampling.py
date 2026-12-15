@@ -9,13 +9,13 @@ from collections.abc import Callable
 
 import torch
 from transformers import PreTrainedTokenizerBase
+from transformers.cache_utils import Cache
 
 from invokeai.backend.sensenova._vendor.conversation import get_conv_template
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import (
     NEOChatModel,
     build_abs_positions_from_grid_hw,
     clear_flash_kv_cache,
-    prepare_flash_kv_cache,
 )
 from invokeai.backend.sensenova._vendor.modeling_qwen3 import create_block_causal_mask
 from invokeai.backend.sensenova._vendor.utils import SYSTEM_MESSAGE_FOR_GEN
@@ -153,6 +153,51 @@ def guidance_branches(
     return needs_image, img_cfg_scale != 1
 
 
+def _prepare_denoise_cache(
+    cache: Cache,
+    image_tokens: int,
+    check_cancel: Callable[[], None] | None = None,
+) -> None:
+    """Move prefix storage into the preallocated denoising buffers."""
+    for layer in cache.layers:
+        if check_cancel is not None:
+            check_cancel()
+
+        if layer.keys is None or layer.values is None:
+            raise ValueError("SenseNova denoising requires an initialized prefix cache.")
+
+        prefix_len = layer.keys.shape[2]
+        total_len = prefix_len + image_tokens
+        layer.flash_prefix_len = prefix_len
+        layer.flash_total_len = total_len
+
+        layer.flash_k_cache = layer.keys.new_empty(
+            (layer.keys.shape[0], total_len, layer.keys.shape[1], layer.keys.shape[3])
+        )
+        layer.flash_k_cache[:, :prefix_len].copy_(layer.keys.transpose(1, 2))
+
+        # Preserve prefix shape and release each original allocation before
+        # migrating the next tensor.
+        layer.keys = layer.flash_k_cache[:, :prefix_len].transpose(1, 2)
+
+        layer.flash_v_cache = layer.values.new_empty(
+            (layer.values.shape[0], total_len, layer.values.shape[1], layer.values.shape[3])
+        )
+        layer.flash_v_cache[:, :prefix_len].copy_(layer.values.transpose(1, 2))
+
+        layer.values = layer.flash_v_cache[:, :prefix_len].transpose(1, 2)
+
+
+def _release_denoise_cache(cache: Cache | None) -> None:
+    """Release both buffer ownership and prefix views."""
+    if cache is None:
+        return
+    clear_flash_kv_cache(cache)
+    for layer in cache.layers:
+        layer.keys = None
+        layer.values = None
+
+
 @torch.no_grad()
 def denoise(
     model: NEOChatModel,
@@ -259,13 +304,13 @@ def denoise(
                 device=device,
             )
 
-        prepare_flash_kv_cache(positive_cache, image_tokens, batch_size=1)
+        _prepare_denoise_cache(positive_cache, image_tokens, check_cancel)
 
         if image_cache is not None:
-            prepare_flash_kv_cache(image_cache, image_tokens, batch_size=1)
+            _prepare_denoise_cache(image_cache, image_tokens, check_cancel)
 
         if unconditional_cache is not None:
-            prepare_flash_kv_cache(unconditional_cache, image_tokens, batch_size=1)
+            _prepare_denoise_cache(unconditional_cache, image_tokens, check_cancel)
 
         noise_scale = model.noise_scale
 
@@ -394,6 +439,6 @@ def denoise(
         return image
 
     finally:
-        clear_flash_kv_cache(positive_cache)
-        clear_flash_kv_cache(image_cache)
-        clear_flash_kv_cache(unconditional_cache)
+        _release_denoise_cache(positive_cache)
+        _release_denoise_cache(image_cache)
+        _release_denoise_cache(unconditional_cache)

@@ -8,12 +8,13 @@ from invokeai.backend.sensenova._vendor.utils import load_image_native
 MAX_REFERENCE_IMAGES = 4
 _REFERENCE_PATCH_SIZE = 16
 _REFERENCE_DOWNSAMPLE_RATIO = 0.5
+_REFERENCE_TOTAL_PIXEL_BUDGET = 2048 * 2048
 
 
 def preprocess_reference_image(
     image: Image.Image, *, reference_count: int, max_side: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Prepare one reference on CPU using the native editing pixel budget.
+    """Prepare one reference on CPU using a shared editing pixel budget.
 
     The count includes every reference in the request, not just this image.
     The returned grid is in vision patches, before the 2x2 token merge.
@@ -23,7 +24,9 @@ def preprocess_reference_image(
     if min(image.size) <= 0:
         raise ValueError("SenseNova reference dimensions must be positive.")
 
-    max_pixels = min(2048 * 2048, (4096 * 4096) // reference_count)
+    # Bound the combined multimodal prefix, whose eager attention
+    # workspace grows quadratically with the sequence length.
+    max_pixels = _REFERENCE_TOTAL_PIXEL_BUDGET // reference_count
     with torch.device("cpu"):
         pixels, grid_hw = load_image_native(
             image,

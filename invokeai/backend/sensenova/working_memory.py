@@ -16,7 +16,6 @@ from invokeai.backend.working_memory.spec import EstimatorSpec, register
 
 if TYPE_CHECKING:
     from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
-    from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
 
 
 def _attention_score_bytes(
@@ -73,10 +72,14 @@ def estimate_working_memory_bytes(
     # K and V, across all layers, stored in BF16.
     bytes_per_cached_token = 2 * config.num_hidden_layers * config.num_key_value_heads * config.head_dim * 2
 
-    # Original prefix caches plus the preallocated prefix/image buffers.
-    kv_bytes = bytes_per_cached_token * (2 * prefix_tokens + branches * image_tokens)
+    # Prefix views share storage with the preallocated denoising buffers.
+    kv_bytes = bytes_per_cached_token * (prefix_tokens + branches * image_tokens)
 
     longest_prefix = max(positive_tokens, unconditional_tokens, image_conditioned_tokens)
+
+    # Cache preparation replaces one K or V tensor at a time.
+    migration_bytes = longest_prefix * config.num_key_value_heads * config.head_dim * 2
+
     attended_tokens = image_tokens + longest_prefix
 
     # Conservative allowance for per-forward activations.
@@ -102,31 +105,8 @@ def estimate_working_memory_bytes(
 
     return max(
         4 * 2**30,
-        2**30 + kv_bytes + activation_bytes + attention_bytes + reference_bytes,
+        2**30 + kv_bytes + migration_bytes + activation_bytes + attention_bytes + reference_bytes,
     )
-
-
-def estimate_reference_working_memory_bytes(tower: "NEOVisionModel", *, patch_count: int) -> int:
-    """Conservative uncalibrated workspace for encoding one reference image.
-
-    The vision tower's weights are accounted for by its own cache entry.
-    References are encoded serially, so reserve for the largest individual
-    patch grid, not the sum of all reference images.
-    """
-    config = tower.config
-    merge_size = int(1 / config.downsample_ratio[0])
-    pixel_bytes = patch_count * config.num_channels * config.patch_size**2 * 2
-    # RoPE computes in FP32, including indexed sine/cosine, rotated halves,
-    # arithmetic temporaries and their concatenation. Allow eight full patch
-    # embedding buffers to cover overlapping tensor lifetimes.
-    rotary_bytes = 8 * patch_count * config.hidden_size * 4
-    # The dense projection and its concatenated output coexist.
-    output_bytes = 2 * (patch_count // merge_size**2) * config.llm_hidden_size[0] * 2
-    # Four FP32 sine/cosine tables, each with hidden_size / 4 columns.
-    table_bytes = 4 * config.max_position_embeddings_vision * (config.hidden_size // 4) * 4
-    # Leave the same unmeasured 1 GiB headroom as the denoising fallback for
-    # convolution workspaces, allocator overhead and smaller temporaries.
-    return 2**30 + pixel_bytes + rotary_bytes + output_bytes + table_bytes
 
 
 def _tokens(features: Mapping[str, FeatureValue]) -> int:

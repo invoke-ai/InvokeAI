@@ -38,7 +38,11 @@ def _editing_model():
         return prefix(branch, input_ids.shape[1])
 
     def predict(embeds, indexes, mask, cache, t, z, tokens, *, t_eps, **kwargs):
-        assert hasattr(cache.layers[0], "flash_k_cache")
+        layer = cache.layers[0]
+        assert layer.keys.untyped_storage().data_ptr() == layer.flash_k_cache.untyped_storage().data_ptr()
+        assert layer.values.untyped_storage().data_ptr() == layer.flash_v_cache.untyped_storage().data_ptr()
+        assert layer.keys.shape[2] == layer.flash_prefix_len
+        assert layer.values.shape[2] == layer.flash_prefix_len
         assert t_eps == 0.02
         predictions.append((cache.branch, int(indexes[0, 0])))
         return torch.full_like(z, {"positive": 3.0, "image": 2.0, "unconditional": 0.5}[cache.branch])
@@ -76,6 +80,8 @@ def _sample(model, conditioning, **kwargs):
 
 def _assert_caches_cleared(layers):
     for layer in layers.values():
+        assert layer.keys is None
+        assert layer.values is None
         for attribute in ("flash_k_cache", "flash_v_cache", "flash_prefix_len", "flash_total_len"):
             assert not hasattr(layer, attribute)
 
@@ -149,4 +155,57 @@ def test_editing_clears_all_caches_on_prediction_error():
     with pytest.raises(RuntimeError, match="Prediction failed"):
         _sample(model, conditioning, cfg_scale=4.0, img_cfg_scale=2.0)
     assert len(layers) == 3
+    _assert_caches_cleared(layers)
+
+
+def test_editing_cancellation_before_buffer_preparation_releases_prefix():
+    model, conditioning, layers, predictions = _editing_model()
+
+    def cancel_after_prefix():
+        if layers:
+            raise RuntimeError("Cancelled")
+
+    with pytest.raises(RuntimeError, match="Cancelled"):
+        _sample(model, conditioning, cfg_scale=4.0, img_cfg_scale=2.0, check_cancel=cancel_after_prefix)
+
+    assert list(layers) == ["positive"]
+    assert not predictions
+    _assert_caches_cleared(layers)
+
+
+@pytest.mark.parametrize("after_first_cache", [False, True])
+def test_editing_cancellation_during_buffer_preparation(after_first_cache):
+    model, conditioning, layers, predictions = _editing_model()
+
+    def cancel_during_preparation():
+        if len(layers) == 3 and (not after_first_cache or hasattr(layers["positive"], "flash_v_cache")):
+            raise RuntimeError("Cancelled")
+
+    with pytest.raises(RuntimeError, match="Cancelled"):
+        _sample(model, conditioning, cfg_scale=4.0, img_cfg_scale=2.0, check_cancel=cancel_during_preparation)
+
+    assert len(layers) == 3
+    assert not predictions
+    _assert_caches_cleared(layers)
+
+
+def test_editing_clears_caches_on_partial_allocation_failure(monkeypatch):
+    model, conditioning, layers, predictions = _editing_model()
+    original_new_empty = torch.Tensor.new_empty
+
+    def fail_value_allocation(tensor, *args, **kwargs):
+        if "image" in layers and tensor is layers["image"].values:
+            layer = layers["image"]
+            assert hasattr(layers["positive"], "flash_v_cache")
+            assert layer.keys.untyped_storage().data_ptr() == layer.flash_k_cache.untyped_storage().data_ptr()
+            raise torch.OutOfMemoryError("Cache allocation failed")
+        return original_new_empty(tensor, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "new_empty", fail_value_allocation)
+
+    with pytest.raises(torch.OutOfMemoryError, match="Cache allocation failed"):
+        _sample(model, conditioning, cfg_scale=4.0, img_cfg_scale=2.0)
+
+    assert len(layers) == 3
+    assert not predictions
     _assert_caches_cleared(layers)

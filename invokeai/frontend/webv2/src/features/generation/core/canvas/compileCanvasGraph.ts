@@ -133,12 +133,6 @@ export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, proce
     } else if (mode === 'outpaint') {
       reasons.push(`${model.name} does not support outpainting on the canvas.`);
     }
-    if (input.controlLayers?.length) {
-      reasons.push(`${model.name} does not support control layers.`);
-    }
-    if (input.regionalGuidance?.length) {
-      reasons.push(`${model.name} does not support regional guidance.`);
-    }
   }
 
   if (getIsPidActive(settings.pidMode, model.base)) {

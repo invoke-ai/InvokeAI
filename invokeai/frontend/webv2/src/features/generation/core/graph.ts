@@ -2489,16 +2489,24 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
 
-  addMetadata(graph, output, settings, model, 'sensenova_txt2img', projectSettings, {
-    clip_skip: undefined,
-    cfg_rescale_multiplier: undefined,
-    rand_device: undefined,
-    scheduler: undefined,
-    seamless_x: undefined,
-    seamless_y: undefined,
-    sensenova_img_cfg_scale: denoise.img_cfg_scale,
-    sensenova_timestep_shift: denoise.timestep_shift,
-  });
+  addMetadata(
+    graph,
+    output,
+    settings,
+    model,
+    referenceImages.length > 0 ? 'sensenova_img2img' : 'sensenova_txt2img',
+    projectSettings,
+    {
+      clip_skip: undefined,
+      cfg_rescale_multiplier: undefined,
+      rand_device: undefined,
+      scheduler: undefined,
+      seamless_x: undefined,
+      seamless_y: undefined,
+      sensenova_img_cfg_scale: denoise.img_cfg_scale,
+      sensenova_timestep_shift: denoise.timestep_shift,
+    }
+  );
   addReferenceImageMetadata(graph, settings);
 
   // Queue prompt batching requires a negative-prompt input even when the model does not use it.

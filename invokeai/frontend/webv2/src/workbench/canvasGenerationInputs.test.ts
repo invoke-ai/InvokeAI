@@ -181,6 +181,16 @@ describe('readiness and the invocation judge layers alike', () => {
     expect(invocationVerdicts(layers, params)[2]).toEqual({ issue: blocked, status: 'blocked' });
   });
 
+  it('skips unsupported regional guidance when switching to SenseNova', () => {
+    const layers = [region('Hat region')];
+    const supported = judgeParams(main('sdxl'), []);
+    const unsupported = judgeParams(main('sensenova'), []);
+
+    expect(invocationVerdicts(layers, supported)[0]?.status).toBe('contributes');
+    expect(readinessIssues(layers, unsupported)).toEqual([]);
+    expect(invocationVerdicts(layers, unsupported)).toEqual([{ status: 'skipped' }]);
+  });
+
   it('leave out a region a layout base cannot place, without blocking', () => {
     const layers = [region('uncaptioned', { positivePrompt: null }), region('sign', { positivePrompt: 'a shop sign' })];
     const params = judgeParams(main('moss-image'), []);

@@ -37,17 +37,20 @@ def _conditioning(prompt="Combine the images", tokenizer=None):
     return tokenizer, tokenize_edit_prompt(tokenizer, prompt, "neo1_0", embeds, grid)
 
 
-def test_reference_features_are_encoded_on_requested_device_and_returned_on_cpu():
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_reference_features_are_encoded_on_requested_device_and_returned_on_cpu(dtype):
     tower = MagicMock()
     tower.config = SimpleNamespace(patch_size=16, max_position_embeddings_vision=256)
-    features = torch.zeros((256, 4), dtype=torch.bfloat16)
+    tower.embeddings.patch_embedding.weight = torch.empty(1, dtype=dtype)
+    features = torch.zeros((256, 4), dtype=dtype)
     tower.return_value = SimpleNamespace(last_hidden_state=features)
     pixels, grid = preprocess_reference_image(Image.new("RGB", (512, 512)), reference_count=1, max_side=4096)
     embeds = encode_reference_patches(tower, pixels, grid, device=torch.device("cpu"))
     tower.assert_called_once()
     inputs = tower.call_args.kwargs
     assert inputs["pixel_values"].shape == (1024, 768)
-    assert inputs["pixel_values"].dtype == torch.bfloat16
+    assert inputs["pixel_values"].dtype == dtype
+    assert embeds.dtype == dtype
     assert inputs["grid_hw"].tolist() == [[32, 32]]
     assert grid.device.type == embeds.device.type == "cpu"
     torch.testing.assert_close(embeds, features)
@@ -56,6 +59,7 @@ def test_reference_features_are_encoded_on_requested_device_and_returned_on_cpu(
 def test_reference_features_reject_wrong_token_count():
     tower = MagicMock()
     tower.config = SimpleNamespace(patch_size=16, max_position_embeddings_vision=256)
+    tower.embeddings.patch_embedding.weight = torch.empty(1, dtype=torch.float32)
     tower.return_value = SimpleNamespace(last_hidden_state=torch.zeros((255, 4)))
     pixels, grid = preprocess_reference_image(Image.new("RGB", (512, 512)), reference_count=1, max_side=4096)
     with pytest.raises(ValueError, match="do not match"):

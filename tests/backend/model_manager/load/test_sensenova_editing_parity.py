@@ -63,9 +63,8 @@ def editing_model():
         torch.random.default_generator.manual_seed(1234)
         model = NEOChatModel(NEOChatConfig.from_dict(declared)).float().eval()
 
-    # The production reference encoder consumes BF16 pixels; keep the language
-    # model and generation head in FP32 for the CPU sampling comparison.
-    tower = model.vision_model.bfloat16()
+    # Keep CPU inference in FP32 for portable numerical parity testing.
+    tower = model.vision_model
     model.vision_model = None
     model.language_model.lm_head = None
     return model, tower, tokenizer
@@ -87,7 +86,7 @@ def reference_features(editing_model):
     native = [load_image_native(image, min_pixels=512**2, max_pixels=2048**2) for image in images]
     native_pixels, native_grids = (torch.cat(tensors) for tensors in zip(*native, strict=True))
     with torch.no_grad():
-        native_features = tower(pixel_values=native_pixels.bfloat16(), grid_hw=native_grids).last_hidden_state
+        native_features = tower(pixel_values=native_pixels, grid_hw=native_grids).last_hidden_state
     return features, grids, native_features, native_grids
 
 
@@ -95,8 +94,7 @@ def test_sequential_reference_encoding_matches_native_batch(reference_features):
     features, grids, native_features, native_grids = reference_features
     assert grids.tolist() == [[32, 32], [32, 40]]
     torch.testing.assert_close(grids, native_grids, rtol=0, atol=0)
-    # CPU BF16 convolution can select different kernels for different batch sizes.
-    torch.testing.assert_close(features, native_features, rtol=0.02, atol=0.002)
+    torch.testing.assert_close(features, native_features, rtol=1e-4, atol=1e-5)
 
 
 @pytest.mark.parametrize(("cfg", "image_cfg"), [(1.0, 1.0), (4.0, 1.0), (4.0, 4.0), (4.0, 2.0), (1.0, 2.0)])

@@ -1,7 +1,5 @@
 """Reference preprocessing follows the native SenseNova editing recipe."""
 
-from unittest.mock import patch
-
 import pytest
 import torch
 from PIL import Image
@@ -48,20 +46,18 @@ def test_transparent_reference_uses_native_white_background():
     torch.testing.assert_close(pixels, white)
 
 
-@pytest.mark.parametrize("count", [1, 2, 3, 4])
-def test_reference_budget_matches_native_editing(count):
-    image = Image.new("RGB", (512, 512))
-    with patch("invokeai.backend.sensenova.reference_images.load_image_native") as load:
-        load.return_value = (torch.empty(0), torch.tensor([[32, 32]]))
-        preprocess_reference_image(image, reference_count=count, max_side=4096)
-        load.assert_called_once_with(
-            image,
-            patch_size=16,
-            downsample_ratio=0.5,
-            min_pixels=512 * 512,
-            max_pixels=min(2048 * 2048, (4096 * 4096) // count),
-            upscale=False,
-        )
+@pytest.mark.parametrize(
+    ("count", "expected_side"),
+    [(1, 2048), (2, 1440), (3, 1152), (4, 1024)],
+)
+def test_large_references_share_combined_pixel_budget(count, expected_side):
+    image = Image.new("RGB", (2304, 2304))
+    pixels, grid = preprocess_reference_image(image, reference_count=count, max_side=4096)
+
+    expected_patches = expected_side // 16
+    assert grid.tolist() == [[expected_patches, expected_patches]]
+    assert pixels.shape == (expected_patches**2, 3 * 16**2)
+    assert count * pixels.shape[0] * 16**2 <= 2048**2
 
 
 @pytest.mark.parametrize("count", [0, 5])
@@ -80,12 +76,12 @@ def test_reference_beyond_vision_position_limit_is_rejected():
         preprocess_reference_image(Image.new("RGB", (768, 512)), reference_count=1, max_side=512)
 
 
-def test_large_reference_is_downscaled_to_native_pixel_budget():
+def test_rectangular_reference_respects_shared_pixel_budget():
     pixels, grid = preprocess_reference_image(Image.new("RGB", (2304, 2048)), reference_count=4, max_side=4096)
 
-    assert grid.tolist() == [[120, 134]]
-    assert pixels.shape == (120 * 134, 3 * 16 * 16)
-    assert 120 * 134 * 16**2 <= 2048**2
+    assert grid.tolist() == [[60, 66]]
+    assert pixels.shape == (60 * 66, 3 * 16 * 16)
+    assert 4 * pixels.shape[0] * 16**2 <= 2048**2
 
 
 def test_extreme_aspect_ratio_is_rejected():

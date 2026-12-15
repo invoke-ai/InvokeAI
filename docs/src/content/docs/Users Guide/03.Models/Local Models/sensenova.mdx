@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Generate and edit images with the native SenseNova-U1.6-8B-MoT model.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-15
 sidebar:
   order: 9.5
 ---
@@ -54,7 +54,7 @@ SenseNova generates its initial noise on the execution device. The same seed is 
 
 In Generate, add up to four enabled reference images in **Guidance**. Describe the edit in the positive prompt, for example *Replace the red jacket in the first image with the blue jacket from the second image.* References are read in list order. You can crop, reorder, enable or disable references before generating.
 
-**Image CFG** in Render controls the influence of the reference images. It defaults to 1.0; higher values increase image guidance. Reference images require additional working memory.
+**Image CFG** in Render controls the influence of the reference images. It defaults to 1.0; higher values increase image guidance. Reference images require additional working memory. InvokeAI divides a shared reference budget of 4,194,304 pixels equally among the reference images, including the Canvas composite. Large references are downscaled as needed. For square references, the maximum processed sizes are 2048 × 2048 with one reference, 1440 × 1440 with two, 1152 × 1152 with three, and 1024 × 1024 with four. This budget is independent of the output resolution and does not guarantee that generation will fit in available GPU memory.
 
 On the Canvas, place an image on a raster layer and position the bounding box over the area to edit. InvokeAI uses the raster composite inside the bounding box as the first reference, leaving room for up to three additional enabled references in Guidance. Describe the desired change in the prompt and invoke. The model edits the entire bounding box, not a painted mask. Use **Scale Before Processing** to change the processing resolution; the output is resized back to the bounding box. Conventional denoising strength does not apply.
 

@@ -44,7 +44,6 @@ from invokeai.backend.sensenova.sampling import (
     validate_vision_image_size,
 )
 from invokeai.backend.sensenova.working_memory import (
-    estimate_reference_working_memory_bytes,
     estimate_sensenova_working_memory,
     estimate_working_memory_bytes,
     supports_calibrated_working_memory,
@@ -145,28 +144,37 @@ class SenseNovaPromptInvocation(BaseInvocation):
         features: list[torch.Tensor] = []
         grids: list[torch.Tensor] = []
         if self.reference_images:
-            for reference in self.reference_images:
-                if context.util.is_canceled():
-                    raise CanceledException
+            if context.util.is_canceled():
+                raise CanceledException
 
-                handle = context.models.load(identifier, SubModelType.VisionEncoder)
-                tower = handle.model
-                if not isinstance(tower, NEOVisionModel):
-                    raise ValueError("Expected a SenseNova understanding vision tower.")
+            handle = context.models.load(identifier, SubModelType.VisionEncoder)
+            tower = handle.model
+            if not isinstance(tower, NEOVisionModel):
+                raise ValueError("Expected a SenseNova understanding vision tower.")
 
-                max_side = tower.config.patch_size * tower.config.max_position_embeddings_vision
-                pixels, grid = preprocess_reference_image(
-                    context.images.get_pil(reference.image_name),
-                    reference_count=len(self.reference_images),
-                    max_side=max_side,
-                )
-                working_mem_bytes = estimate_reference_working_memory_bytes(tower, patch_count=pixels.shape[0])
-                if context.util.is_canceled():
-                    raise CanceledException
-                with handle.model_on_device(working_mem_bytes=working_mem_bytes) as (_, tower):
+            max_side = tower.config.patch_size * tower.config.max_position_embeddings_vision
+
+            if context.util.is_canceled():
+                raise CanceledException
+
+            with handle.model_on_device() as (_, tower):
+                for reference in self.reference_images:
+                    if context.util.is_canceled():
+                        raise CanceledException
+
+                    pixels, grid = preprocess_reference_image(
+                        context.images.get_pil(reference.image_name, mode="RGBA"),
+                        reference_count=len(self.reference_images),
+                        max_side=max_side,
+                    )
+                    if context.util.is_canceled():
+                        raise CanceledException
+
                     features.append(encode_reference_patches(tower, pixels, grid, device=handle.compute_device))
-                grids.append(grid)
-                del pixels, tower, handle
+                    grids.append(grid)
+                    del pixels
+
+            del tower, handle
 
             if context.util.is_canceled():
                 raise CanceledException

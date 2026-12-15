@@ -1455,11 +1455,17 @@ describe('SenseNova graphs', () => {
       { image_name: 'crop.png' },
       { image_name: 'reference.png' },
     ]);
-    expect(getNodeByType(graph, 'core_metadata')?.ref_images).toEqual([referenceImages[0], referenceImages[2]]);
+    expect(getNodeByType(graph, 'core_metadata')).toMatchObject({
+      generation_mode: 'sensenova_img2img',
+      ref_images: [referenceImages[0], referenceImages[2]],
+    });
     const plain = compile(model, { referenceImages: [referenceImages[1]!] });
 
     expect(getNodeByType(plain, 'sensenova_prompt')).not.toHaveProperty('reference_images');
-    expect(getNodeByType(plain, 'core_metadata')?.ref_images).toEqual([]);
+    expect(getNodeByType(plain, 'core_metadata')).toMatchObject({
+      generation_mode: 'sensenova_txt2img',
+      ref_images: [],
+    });
   });
 
   it('rejects invalid Image CFG before compiling a SenseNova graph', () => {

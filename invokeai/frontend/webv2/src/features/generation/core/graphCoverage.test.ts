@@ -30,7 +30,8 @@ import { REFINER_DENOISE_NODE_ID } from './sdxlRefinerGraph';
 const compileForShape = (
   base: SupportedGenerateBase,
   shape: ModelShape,
-  tuned = false
+  tuned = false,
+  includeReferences = true
 ): { filled: GenerateComponentValueKey[]; graph: BackendGraphContract } => {
   const {
     filled,
@@ -45,19 +46,21 @@ const compileForShape = (
       };
   const settings = {
     ...satisfied,
-    referenceImages: addReferenceImages({
-      additions: [
-        {
-          id: 'coverage-reference',
-          image: { original: { image: { height: 512, image_name: 'reference.png', width: 512 } } },
-        },
-      ],
-      components: satisfied,
-      mode: 'strict',
-      model,
-      models: [{ base, key: `${base}-ip-adapter`, name: `${base} IP Adapter`, type: 'ip_adapter' }],
-      referenceImages: satisfied.referenceImages,
-    }).referenceImages,
+    referenceImages: includeReferences
+      ? addReferenceImages({
+          additions: [
+            {
+              id: 'coverage-reference',
+              image: { original: { image: { height: 512, image_name: 'reference.png', width: 512 } } },
+            },
+          ],
+          components: satisfied,
+          mode: 'strict',
+          model,
+          models: [{ base, key: `${base}-ip-adapter`, name: `${base} IP Adapter`, type: 'ip_adapter' }],
+          referenceImages: satisfied.referenceImages,
+        }).referenceImages
+      : [],
   };
 
   expect(getGenerationValidationReasons(model, settings), `${base}/${shape.label} is not satisfiable`).toEqual([]);
@@ -398,6 +401,7 @@ describe('generate graph coverage', () => {
         return [
           ...[false, true].map((tuned) => ({ base, shape, ...compileForShape(base, shape, tuned) })),
           ...(withLora ? [{ base, shape, ...withLora }] : []),
+          ...(base === 'sensenova' ? [{ base, shape, ...compileForShape(base, shape, false, false) }] : []),
         ];
       }),
       refinerCase(),

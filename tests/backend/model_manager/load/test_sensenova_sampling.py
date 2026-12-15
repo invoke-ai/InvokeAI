@@ -300,7 +300,10 @@ def test_denoise_uses_execution_device_and_preserves_model_config(cfg_scale, can
         assert indexes.device == device
         assert config.t_eps == 0.125
         assert t_eps == 0.02
-        assert cache.layers[0].flash_k_cache is not None
+        layer = cache.layers[0]
+        assert layer.flash_k_cache is not None
+        assert layer.keys.untyped_storage().data_ptr() == layer.flash_k_cache.untyped_storage().data_ptr()
+        assert layer.values.untyped_storage().data_ptr() == layer.flash_v_cache.untyped_storage().data_ptr()
 
         predictions.append(t_eps)
         return torch.zeros_like(z)
@@ -367,6 +370,8 @@ def test_denoise_uses_execution_device_and_preserves_model_config(cfg_scale, can
     assert config.t_eps == 0.125
 
     for layer in cache_layers:
+        assert layer.keys is None
+        assert layer.values is None
         assert not hasattr(layer, "flash_k_cache")
         assert not hasattr(layer, "flash_v_cache")
         assert not hasattr(layer, "flash_prefix_len")

@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Genera y edita imágenes con el modelo nativo SenseNova-U1.6-8B-MoT.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-15
 sidebar:
   order: 9.5
 ---
@@ -55,7 +55,7 @@ SenseNova genera el ruido inicial en el dispositivo de ejecución. La misma semi
 
 En Generate, añade hasta cuatro imágenes de referencia activadas en **Guidance**. Describe el cambio en el prompt positivo, por ejemplo *Sustituye la chaqueta roja de la primera imagen por la chaqueta azul de la segunda.* Las referencias se leen en el orden de la lista. Puedes recortarlas, reordenarlas, activarlas o desactivarlas antes de generar.
 
-**Image CFG** en Render controla la influencia de las imágenes de referencia. Su valor predeterminado es 1.0; los valores más altos aumentan la guía de imagen. Las imágenes de referencia requieren memoria de trabajo adicional.
+**Image CFG** en Render controla la influencia de las imágenes de referencia. Su valor predeterminado es 1.0; los valores más altos aumentan la guía de imagen. Las imágenes de referencia requieren memoria de trabajo adicional. InvokeAI divide un presupuesto compartido de 4 194 304 píxeles a partes iguales entre las imágenes de referencia, incluida la composición de Canvas. Las referencias grandes se reducen cuando es necesario. Para referencias cuadradas, los tamaños máximos de procesamiento son 2048 × 2048 con una referencia, 1440 × 1440 con dos, 1152 × 1152 con tres y 1024 × 1024 con cuatro. Este presupuesto es independiente de la resolución de salida y no garantiza que la generación quepa en la memoria disponible de la GPU.
 
 En Canvas, coloca una imagen en una capa ráster y sitúa el cuadro delimitador sobre la zona que quieras editar. InvokeAI utiliza la composición ráster dentro del cuadro como primera referencia, dejando espacio para hasta tres referencias adicionales activadas en Guidance. Describe el cambio en el prompt e inicia la generación. El modelo edita todo el cuadro delimitador, no una máscara pintada. Usa **Scale Before Processing** para cambiar la resolución de procesamiento; la salida se vuelve a escalar al tamaño del cuadro delimitador. La intensidad de denoising convencional no se aplica.
 
