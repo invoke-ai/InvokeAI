@@ -73,16 +73,21 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
   const { searchTerm, semanticImageQuery, semanticSearchText } = gallery;
   const reference = semanticImageQuery?.kind === 'text' ? null : semanticImageQuery;
   const isIndexConfigured = indexAvailability !== undefined && indexAvailability.state !== 'disabled';
-  const input = useMemo(() => {
-    // Saved text rankings may have only the description, without the token syntax.
-    const text = semanticSearchText ?? (semanticImageQuery?.kind === 'text' ? semanticImageQuery.query : null);
-    if (text === null || !text.trim()) {
-      return searchTerm;
+  const semanticText = semanticSearchText ?? (semanticImageQuery?.kind === 'text' ? semanticImageQuery.query : null);
+  const { input, parsed } = useMemo(() => {
+    if (!semanticText?.trim()) {
+      return { input: searchTerm, parsed: parseSemanticTokens(searchTerm) };
     }
 
-    return parseSemanticTokens(text).tokens.length ? text : `semantic:${JSON.stringify(text)}`;
-  }, [searchTerm, semanticImageQuery, semanticSearchText]);
-  const parsed = useMemo(() => parseSemanticTokens(input), [input]);
+    const parsed = parseSemanticTokens(semanticText);
+    if (parsed.tokens.length) {
+      return { input: semanticText, parsed };
+    }
+
+    // Saved text rankings may have only the description, without the token syntax.
+    const input = `semantic:${JSON.stringify(semanticText)}`;
+    return { input, parsed: parseSemanticTokens(input) };
+  }, [searchTerm, semanticText]);
   const semanticToken = parsed.tokens[0];
   const dateParse = useMemo(() => parseDateTokens(parsed.searchTerm), [parsed.searchTerm]);
 
@@ -250,19 +255,25 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
 
   // Out of flow so it cannot enlarge or misalign the search row.
   const invalid = findInvalidDateToken(parsed.searchTerm, dateParse);
-  const invalidHint = invalid ? t('widgets.gallery.dateFilterInvalid', { value: invalid.raw }) : null;
+  const invalidHint = parsed.tokens.some((token) => token.isInvalid)
+    ? t('widgets.gallery.semanticSearchSpacing')
+    : invalid
+      ? t('widgets.gallery.dateFilterInvalid', { value: invalid.raw })
+      : null;
 
   // The index leaves archived boards out, so a ranked search there can only come back empty; clusters are exempt.
-  const isRankedSearch = semanticToken || (reference !== null && reference.kind !== 'cluster');
+  const isRankedSearch = parsed.query !== '' || (reference !== null && reference.kind !== 'cluster');
   const isArchivedBoard =
     gallery.searchScope === 'board' &&
     gallery.boards.some((board) => board.id === gallery.selectedBoardId && board.archived);
   const semanticHint =
     semanticToken && indexAvailability?.state === 'model_missing'
       ? t('widgets.gallery.semanticSearchModelMissing', { model: indexAvailability.modelName ?? '' })
-      : isRankedSearch && isArchivedBoard
-        ? t('widgets.gallery.semanticSearchArchivedBoard')
-        : null;
+      : parsed.query && indexAvailability?.state === 'disabled'
+        ? t('widgets.gallery.semanticSearchDisabled')
+        : isRankedSearch && isArchivedBoard
+          ? t('widgets.gallery.semanticSearchArchivedBoard')
+          : null;
 
   const hint = invalidHint ?? semanticHint;
 

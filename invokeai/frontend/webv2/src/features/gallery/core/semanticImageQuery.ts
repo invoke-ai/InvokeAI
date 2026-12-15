@@ -38,6 +38,7 @@ export const canFilterGalleryStars = (reference: GallerySemanticReference | null
   reference === null || reference.kind === 'text';
 
 export interface SemanticToken {
+  isInvalid: boolean;
   start: number;
   end: number;
   valueStart: number;
@@ -60,7 +61,9 @@ export const parseSemanticTokens = (value: string) => {
     const valueStart = match.index + 'semantic:'.length + (quoted !== undefined ? 1 : 0);
     const end = match.index + match[0].length;
 
-    tokens.push({ start: match.index, end, valueStart, valueEnd: valueStart + raw.length });
+    // A bare prefix is still being typed until a separate word follows it.
+    const isInvalid = bare === '' && /^\s+\S/.test(value.slice(end));
+    tokens.push({ start: match.index, end, valueStart, valueEnd: valueStart + raw.length, isInvalid });
     if (description) {
       descriptions.push(description);
     }
@@ -73,6 +76,15 @@ export const parseSemanticTokens = (value: string) => {
     searchTerm: tokens.length ? (searchTerm + value.slice(cursor)).trim() : value,
     tokens,
   };
+};
+
+export const hasGallerySearchDraft = (value: unknown): boolean => {
+  if (typeof value !== 'string' || !value) {
+    return false;
+  }
+  const { query, searchTerm } = parseSemanticTokens(value);
+
+  return query !== '' || searchTerm.trim() !== '';
 };
 
 export const toGallerySemanticTextReference = (text: string): GallerySemanticReference | null => {

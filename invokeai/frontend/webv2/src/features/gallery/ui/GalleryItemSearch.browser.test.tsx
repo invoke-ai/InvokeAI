@@ -18,6 +18,7 @@ import { page, userEvent } from 'vitest/browser';
 import type { GalleryWidgetContextValue } from './GalleryWidgetContext';
 
 import { GalleryItemSearch, SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS } from './GalleryItemSearch';
+import { isGallerySearchActive } from './galleryStateView';
 import { GalleryWidgetContext } from './GalleryWidgetContext';
 
 const mocks = vi.hoisted(() => ({
@@ -97,14 +98,14 @@ const actions = {
 
 const archivedBoards = [{ archived: true, id: 'old-board' }];
 
-interface HarnessGallery {
+type HarnessGallery = {
   boards: Array<Pick<GalleryBoard, 'archived' | 'id'>>;
   searchScope: GallerySearchScope;
   searchTerm: string;
   selectedBoardId: string;
   semanticImageQuery: GallerySemanticReference | null;
   semanticSearchText: string | null;
-}
+};
 
 /** Write text intents back into controlled values to model the workbench while recording calls. */
 const Harness = ({ initial }: { initial: Partial<HarnessGallery> }) => {
@@ -148,10 +149,7 @@ const Harness = ({ initial }: { initial: Partial<HarnessGallery> }) => {
         },
         gallery: {
           ...gallery,
-          isSearchActive:
-            gallery.searchTerm.trim() !== '' ||
-            gallery.semanticImageQuery !== null ||
-            (gallery.semanticSearchText ?? '').trim() !== '',
+          isSearchActive: isGallerySearchActive(gallery),
         },
       }) as unknown as GalleryWidgetContextValue,
     [gallery]
@@ -258,10 +256,29 @@ describe('GalleryItemSearch help', () => {
 });
 
 describe('GalleryItemSearch semantic filters', () => {
-  it('offers no shortcut when indexing is not configured', async () => {
+  it('explains disabled indexing for a typed semantic filter while hiding the shortcut', async () => {
     await renderSearch({}, { modelName: null, state: 'disabled' });
-
     expect(getSemanticButton()).toBeNull();
+    expect(getInput().hasAttribute('aria-describedby')).toBe(false);
+
+    await typeInto('semantic:dog');
+    const hint = host?.querySelector('[role="status"]');
+    expect(hint?.textContent).toBe('widgets.gallery.semanticSearchDisabled');
+    expect(getInput().getAttribute('aria-describedby')).toBe(hint?.id);
+    expect(getInput().hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  it('flags a space after the prefix only outside a quoted description', async () => {
+    await renderSearch();
+    await typeInto('red semantic: dog');
+    const hint = host?.querySelector('[role="status"]');
+    expect(hint?.textContent).toBe('widgets.gallery.semanticSearchSpacing');
+    expect(getInput().getAttribute('aria-describedby')).toBe(hint?.id);
+    expect(getInput().getAttribute('aria-invalid')).toBe('true');
+
+    await typeInto('semantic:"a sign reading semantic: dog"');
+    expect(getInput().hasAttribute('aria-invalid')).toBe(false);
+    expect(getInput().hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('inserts a description beside existing filters with the caret inside, then selects it for editing', async () => {
@@ -424,6 +441,20 @@ describe('GalleryItemSearch semantic filters', () => {
 
 describe('GalleryItemSearch scope', () => {
   const getScope = () => host?.querySelector<HTMLButtonElement>('button[data-gallery-search-scope]') ?? null;
+
+  it('offers no scope for an empty semantic filter until another term or a description is entered', async () => {
+    await renderSearch();
+    await act(() => getSemanticButton()?.click());
+    expect(getScope()).toBeNull();
+    expect(getInput().hasAttribute('aria-invalid')).toBe(false);
+
+    await typeInto('semantic:"" from:7d');
+    expect(getScope()).not.toBeNull();
+    await typeInto('semantic:"   "');
+    expect(getScope()).toBeNull();
+    await typeInto('semantic:dog');
+    expect(getScope()).not.toBeNull();
+  });
 
   it('offers a scope only while a search is active, inside the search row', async () => {
     await renderSearch();

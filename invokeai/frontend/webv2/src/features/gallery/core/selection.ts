@@ -12,6 +12,7 @@ import {
   type GalleryItemKey,
   type GalleryItemRef,
 } from './items';
+import { hasGallerySearchDraft } from './semanticImageQuery';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object';
 
@@ -278,11 +279,10 @@ export const isGalleryNavigationStateUnchanged = (
   values: Record<string, unknown>
 ): boolean => captureGalleryNavigation(values).state === snapshot.state;
 
-/** An empty semantic field holds no search. */
 export const hasGalleryListingSearch = (values: Record<string, unknown>): boolean =>
   (typeof values.searchTerm === 'string' && values.searchTerm !== '') ||
-  (typeof values.semanticSearchText === 'string' && values.semanticSearchText !== '') ||
-  (values.semanticImageQuery !== null && values.semanticImageQuery !== undefined);
+  (values.semanticImageQuery !== null && values.semanticImageQuery !== undefined) ||
+  hasGallerySearchDraft(values.semanticSearchText);
 
 export type GalleryNavigationEntry =
   | { kind: 'item'; item: GalleryItem }

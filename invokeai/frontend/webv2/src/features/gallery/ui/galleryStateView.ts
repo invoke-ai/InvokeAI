@@ -22,6 +22,7 @@ import {
 } from '@features/gallery/core/selection';
 import {
   gallerySemanticReferenceKey,
+  hasGallerySearchDraft,
   parseGallerySemanticReference,
   type GallerySemanticReference,
 } from '@features/gallery/core/semanticImageQuery';
@@ -131,7 +132,7 @@ export const getGallerySemanticSearchText = (values: Record<string, unknown>): s
 export const isGallerySearchActive = (values: Record<string, unknown>): boolean =>
   getGallerySearchTerm(values).trim() !== '' ||
   getGallerySemanticImageQuery(values) !== null ||
-  (getGallerySemanticSearchText(values) ?? '').trim() !== '';
+  hasGallerySearchDraft(values.semanticSearchText);
 
 /** With no active search the scope returns to 'board'. Every write of gallery values goes through it. */
 export const settleGallerySearchScope = (values: Record<string, unknown>): Record<string, unknown> =>

@@ -30,13 +30,13 @@ export const getGallerySearchSegments = (
   const segments: GallerySearchSegment[] = [];
   let lastIndex = 0;
 
-  const chip = (start: number, end: number) => {
+  const chip = (start: number, end: number, isInvalid?: boolean) => {
     if (start > lastIndex) {
       segments.push({ kind: 'text', text: value.slice(lastIndex, start) });
     }
 
     const text = value.slice(start, end);
-    segments.push({ isInvalid: invalidRaw.has(text.toLowerCase()), kind: 'chip', text });
+    segments.push({ isInvalid: isInvalid ?? invalidRaw.has(text.toLowerCase()), kind: 'chip', text });
     lastIndex = end;
   };
 
@@ -44,7 +44,7 @@ export const getGallerySearchSegments = (
   for (const match of value.matchAll(TOKEN_PATTERN)) {
     while (index < semanticTokens.length && semanticTokens[index]!.start < match.index) {
       const token = semanticTokens[index++]!;
-      chip(token.start, token.end);
+      chip(token.start, token.end, token.isInvalid);
     }
     if (match.index >= lastIndex) {
       chip(match.index, match.index + match[0].length);
@@ -52,7 +52,7 @@ export const getGallerySearchSegments = (
   }
 
   for (const token of semanticTokens.slice(index)) {
-    chip(token.start, token.end);
+    chip(token.start, token.end, token.isInvalid);
   }
 
   if (lastIndex < value.length) {

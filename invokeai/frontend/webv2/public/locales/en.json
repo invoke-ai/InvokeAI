@@ -6660,9 +6660,11 @@
       "semanticSimilarTo": "Similar to {{name}}",
       "semanticSearchArchivedBoard": "Archived boards aren't indexed, so semantic search finds nothing here.",
       "semanticSearchAriaLabel": "Semantic filter",
+      "semanticSearchDisabled": "Image indexing is disabled.",
       "semanticSearchInstallModel": "Install the “{{model}}” model to build the image index and enable semantic search.",
       "semanticSearchModelMissing": "Semantic search needs the embedding model “{{model}}”, which is not installed.",
       "semanticSearchModelMissingTitle": "Embedding model not installed",
+      "semanticSearchSpacing": "Use semantic:dog (no space).",
       "semanticWebImage": "web image",
       "missingFile": {
         "availableAgain": "The file is available again. Nothing was deleted.",
