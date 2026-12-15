@@ -287,10 +287,11 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       {/* Remounted per language so titles and the captured `edit`'s toasts follow it. */}
       <TimelineHotkeys key={i18n.language} run={runCommand} runtime={runtime} />
       <TimelineToolbar onAddVideo={addAtPlayhead} />
-      <RegionStaging />
       <ClipFrameGrabberProvider value={frameGrabber}>
         <TimelineBody />
       </ClipFrameGrabberProvider>
+      {/* Below the tracks, like the Canvas's staging bar. */}
+      <RegionStaging />
     </Flex>
   );
 };

@@ -34,7 +34,7 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
       aria-label={t('widgets.timeline.region.staging', {
         name: region.prompt.trim() || t('widgets.timeline.region.label'),
       })}
-      borderBottomWidth="1px"
+      borderTopWidth="1px"
       borderColor="border.subtle"
       flex="none"
       gap="4"
