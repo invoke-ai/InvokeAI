@@ -32,6 +32,7 @@ import {
   modelFormat,
   modelGrid,
   sameRegionTakes,
+  useGenerateNewRegion,
   useOneAtATime,
   useRegionRemovingEdit,
   useTimelineOnce,
@@ -254,7 +255,7 @@ const bridgeClips = (doc: SequenceDocument, target: BridgeTarget) => {
 
 /**
  * Generate on a transition, or on a clip's Add transition: why the bridge cannot open (null when it can), and the
- * action, which grabs the frames either side of the blend first.
+ * action, which grabs the frames either side of the blend first and then starts the bridge's run.
  */
 export const useGenerateTransition = () => {
   const { t } = useTranslation();
@@ -276,6 +277,7 @@ export const useGenerateTransition = () => {
     [t]
   );
   const once = useTimelineOnce();
+  const generate = useGenerateNewRegion();
   const run = useCallback(
     (target: BridgeTarget) => {
       const { from, to } = bridgeClips(store.getSnapshot().document, target);
@@ -303,12 +305,17 @@ export const useGenerateTransition = () => {
           toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
           return;
         }
-        if (!edit(bridgeEdit(target, { after, before }))) {
-          store.select(transitionOf(store.getSnapshot().document, target)?.regionId ?? null);
+        if (edit(bridgeEdit(target, { after, before }))) {
+          return;
+        }
+        const regionId = transitionOf(store.getSnapshot().document, target)?.regionId ?? null;
+        store.select(regionId);
+        if (regionId) {
+          await generate(regionId);
         }
       });
     },
-    [blocker, edit, once, store, t]
+    [blocker, edit, generate, once, store, t]
   );
   return { blocker, run };
 };
@@ -352,7 +359,7 @@ export const useUpdateKeyframeFromSource = () => {
 
 /**
  * Regenerate selection: where the span would end (its length fitted to a run the Video panel model makes, when it has
- * one), or why it cannot be regenerated; and the action, which grabs the frames on either side before the cut.
+ * one), or why it cannot be regenerated; and the action, which grabs the frames on either side before the cut and then starts the new region's run.
  */
 export const useRegenerateSpan = () => {
   const { t } = useTranslation();
@@ -405,6 +412,7 @@ export const useRegenerateSpan = () => {
     [port, t]
   );
   const once = useOneAtATime();
+  const generate = useGenerateNewRegion();
   const removingEdit = useRegionRemovingEdit();
   const run = useCallback(
     (span: TimelineSpan) =>
@@ -476,9 +484,12 @@ export const useRegenerateSpan = () => {
             .document.regions.find((candidate) => candidate.trackId === clip.trackId && candidate.start === span.start);
           store.setSpan(null);
           store.select(region?.id ?? null);
+          if (region) {
+            await generate(region.id);
+          }
         }
       }),
-    [edit, once, plan, removingEdit, store, t]
+    [edit, generate, once, plan, removingEdit, store, t]
   );
   return { plan, run };
 };

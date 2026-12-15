@@ -506,6 +506,34 @@ describe('placeVideo', () => {
     expect(soundTrackOf(placed)).toBe(placed.tracks[1]!.id);
   });
 
+  it('passes over muted audio tracks, and unsoloed ones while another is soloed, for the sound', () => {
+    const [v1, a1] = makeDocument().tracks;
+    const below = (a1Flags: Partial<typeof a1>, a2Flags: Partial<typeof a1> = {}) =>
+      makeDocument({ tracks: [v1!, { ...a1!, ...a1Flags }, { ...a1!, id: 'a2', name: 'A2', ...a2Flags }] });
+    const soundOn = (doc: SequenceDocument) =>
+      expectDocument(placeVideo(doc, VIDEO, { start: 0, trackId: 'v1' })).clips[1]!.trackId;
+
+    expect(soundOn(below({ off: true }))).toBe('a2');
+    expect(soundOn(below({}, { solo: true }))).toBe('a2');
+    expect(soundOn(below({ solo: true }))).toBe('a1');
+  });
+
+  it('puts an audio upload dropped on a video track beside it, and a picture dropped on audio above that run', () => {
+    const [v1, a1] = makeDocument().tracks;
+    const doc = makeDocument({ tracks: [a1!, v1!, { ...a1!, id: 'a2', name: 'A2' }] });
+    const audioOnly = expectDocument(placeVideo(doc, { ...VIDEO, audio: 'only' }, { start: 0, trackId: 'v1' }));
+    expect(audioOnly.clips[0]!.trackId).toBe('a2');
+
+    const busyVideo = makeDocument({
+      clips: [makeClip('v')],
+      format: FORMAT_24,
+      tracks: [v1!, a1!, { ...a1!, id: 'a2', name: 'A2' }],
+    });
+    const placed = expectDocument(placeVideo(busyVideo, VIDEO, { start: 0, trackId: 'a2' }));
+    expect(placed.tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1', 'A2']);
+    expect(placed.clips.slice(1).map((clip) => clip.trackId)).toEqual([placed.tracks[1]!.id, 'a2']);
+  });
+
   it('lays several videos end to end on one new track for a drop below the tracks', () => {
     const doc = expectDocument(
       placeVideos(makeDocument(), [VIDEO, { ...VIDEO, durationSeconds: 3 }, VIDEO], { start: SECOND, trackId: null })

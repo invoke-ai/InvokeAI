@@ -744,7 +744,8 @@ export const addTrack = (
 
 /**
  * Where sound placed with a picture on `pictureTrackId` goes, so the pair stays together: the first audio track with
- * room among those directly below the picture's track, or (`trackId` undefined) a new one at `at`, after them.
+ * room among those directly below the picture's track, or (`trackId` undefined) a new one at `at`, after them. A
+ * locked, muted, or (while another is soloed) unsoloed track is passed over, as sound there would not be heard.
  */
 const soundTrack = (
   doc: SequenceDocument,
@@ -752,9 +753,11 @@ const soundTrack = (
   start: number,
   length: number
 ): { at: number; trackId?: string } => {
+  const anySolo = doc.tracks.some((track) => track.kind === 'audio' && track.solo);
   let at = doc.tracks.findIndex((track) => track.id === pictureTrackId) + 1;
   for (let track = doc.tracks[at]; track?.kind === 'audio'; track = doc.tracks[++at]) {
-    if (!track.locked && !overlapsOnTrack(doc, track.id, start, start + length, new Set())) {
+    const usable = !track.locked && !track.off && (!anySolo || track.solo);
+    if (usable && !overlapsOnTrack(doc, track.id, start, start + length, new Set())) {
       return { at, trackId: track.id };
     }
   }
@@ -881,9 +884,8 @@ const STREAMS_PLACED: Record<PlacedVideo['audio'], readonly TrackKind[]> = {
 };
 
 /**
- * Places a video at `start`: its picture on `trackId` (a new track when null or of the other kind), and its sound,
- * if it has any, linked, on `trackId` when that is an audio track, else beside the picture (`soundTrack`). One document
- * change, so one undo step.
+ * Places a video at `start`, its picture and its sound (linked, if it has both) on the tracks `placement` picks for a
+ * drop on `trackId` (null: below the tracks). One document change, so one undo step.
  */
 export const placeVideo = (
   doc: SequenceDocument,
@@ -898,16 +900,11 @@ export const placeVideo = (
   const placedOn: string[] = [];
   for (const [index, stream] of streams.entries()) {
     const current: SequenceDocument = result.document;
-    const free = current.tracks.find(
-      (track) =>
-        track.kind === stream && !track.locked && !overlapsOnTrack(current, track.id, start, start + length, new Set())
-    );
-    // A linked sound goes with its picture unless the drop chose an audio track.
-    const sound = index > 0 && target?.kind !== stream ? soundTrack(current, placedOn[0]!, start, length) : null;
-    let placeOn = sound ? sound.trackId : target?.kind === stream ? target.id : target ? free?.id : undefined;
+    const place = placement(current, stream, target, index > 0 ? placedOn[0]! : null, start, length);
+    let placeOn = place.trackId;
     if (placeOn === undefined) {
       placeOn = createItemId('track');
-      result = addTrack(current, stream, placeOn, sound?.at);
+      result = addTrack(current, stream, placeOn, place.at);
       if (!result.ok) {
         return result;
       }
@@ -931,6 +928,39 @@ export const placeVideo = (
     result = linkClips(result.document, clipIds[0]!, clipIds[1]!);
   }
   return result;
+};
+
+/**
+ * The track a placed stream goes on, or (`trackId` undefined) where a new one goes. The drop's track when of the
+ * stream's kind; sound beside its picture, or beside a video track dropped on; a picture dropped on an audio track on
+ * the first free video track, else a new one right above that audio track's run. A drop below the tracks: the end.
+ */
+const placement = (
+  doc: SequenceDocument,
+  stream: TrackKind,
+  target: Track | undefined,
+  pictureTrackId: string | null,
+  start: number,
+  length: number
+): { at?: number; trackId?: string } => {
+  if (target?.kind === stream) {
+    return { trackId: target.id };
+  }
+  if (stream === 'audio' && (pictureTrackId ?? target)) {
+    return soundTrack(doc, pictureTrackId ?? target!.id, start, length);
+  }
+  if (!target) {
+    return {};
+  }
+  const free = doc.tracks.find(
+    (track) =>
+      track.kind === 'video' && !track.locked && !overlapsOnTrack(doc, track.id, start, start + length, new Set())
+  );
+  let at = doc.tracks.indexOf(target);
+  while (doc.tracks[at - 1]?.kind === 'audio') {
+    at -= 1;
+  }
+  return free ? { trackId: free.id } : { at };
 };
 
 /** Places videos one after another from `start` as one document change; a drop below the tracks shares one new track. */

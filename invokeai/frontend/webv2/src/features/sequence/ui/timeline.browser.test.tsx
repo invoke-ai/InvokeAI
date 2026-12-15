@@ -1421,6 +1421,7 @@ describe('range spans', () => {
     store.setSpan({ itemId: video.id, end: 2 * SECOND, start: SECOND });
     await render();
     const first = uploads.count;
+    const notice = vi.spyOn(toaster, 'create');
 
     await act(() =>
       host!
@@ -1458,6 +1459,12 @@ describe('range spans', () => {
     ]);
     expect(store.getSnapshot().span).toBeNull();
     expect(store.getSnapshot().selectedId).toBe(region.id);
+    // With no model the run cannot start: a notice says why, and the region stays for its Generate.
+    await vi.waitFor(() =>
+      expect(notice).toHaveBeenCalledWith(
+        expect.objectContaining({ description: 'Choose a model in the Video panel first' })
+      )
+    );
     // The cut and its region are one step.
     await run('timeline.undo');
     expect(doc().regions).toEqual([]);
@@ -2006,6 +2013,23 @@ describe('generated transitions', () => {
     expect(doc()).toEqual(apart);
   });
 
+  it('starts the bridge’s run as its Generate would, once the transition’s Generate makes it', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([WAN_I2V]) });
+    dissolved();
+    await render();
+
+    await rightClick(chip());
+    await userEvent.click(await anyMenuItem('Generate'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const region = doc().regions[0]!;
+    expect(submit.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({
+        target: expect.objectContaining({ regionId: region.id, segmentId: region.segments[0]!.id }),
+      }),
+    ]);
+  });
+
   it('says why a blend cannot open into a gap', async () => {
     dissolved();
     // Other sound right after the second clip's: it does not move, so that sound has nowhere to go.
@@ -2018,6 +2042,26 @@ describe('generated transitions', () => {
     const generate = await anyMenuItem('Generate');
     expect(generate.getAttribute('aria-disabled')).toBe('true');
     expect(generate.textContent).toContain('no room');
+  });
+});
+
+describe('regenerated selections', () => {
+  it('starts the new region’s run as its Generate would', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([WAN_I2V]) });
+    withFox();
+    store.setSpan({ itemId: clipsOf('video')[0]!.id, end: 2 * SECOND, start: SECOND });
+    await render();
+
+    await rightClick(host!.querySelector('[data-span]')!);
+    await userEvent.click(await anyMenuItem('Regenerate selection'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const region = doc().regions[0]!;
+    expect(submit.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({
+        target: expect.objectContaining({ regionId: region.id, segmentId: region.segments[0]!.id }),
+      }),
+    ]);
   });
 });
 
