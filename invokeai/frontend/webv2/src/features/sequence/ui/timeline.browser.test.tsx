@@ -16,6 +16,7 @@ import {
   addTransition,
   createFreeRegion,
   moveClip,
+  moveTrack,
   placeVideo,
   removeClip,
   setKeyframe,
@@ -46,6 +47,7 @@ import {
   SequenceProjectProvider,
 } from './SequenceProjectContext';
 import { TimelineStoreProvider } from './TimelineContext';
+import { TRACK_HEADER_WIDTH } from './TimelineToolbar';
 import { TimelineEditor, type TimelineRuntimeApi, TimelineWidgetView } from './TimelineWidgetView';
 
 declare module 'vitest/browser' {
@@ -457,7 +459,7 @@ describe('timeline', () => {
     scroller.scrollLeft = scroller.scrollWidth;
     const x = 200;
     const seconds = (scroller.scrollLeft + x) / 40;
-    const clientX = scroller.getBoundingClientRect().left + 168 + x;
+    const clientX = scroller.getBoundingClientRect().left + TRACK_HEADER_WIDTH + x;
     const wheel = (init: WheelEventInit) =>
       act(
         () =>
@@ -593,17 +595,18 @@ describe('timeline', () => {
     await vi.waitFor(() => expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1']));
   });
 
-  it('deletes an empty track from the trash button on its header, and one undo brings it back', async () => {
+  it('deletes an empty track from the trash button on its header, focusing the next grip, and one undo brings it back', async () => {
     withFox();
     store.edit((document) => addTrack(document, 'video'));
+    store.edit((document) => moveTrack(document, document.tracks[2]!.id, 1));
     await render();
-    const trash = () => [...host!.querySelectorAll<HTMLButtonElement>('button[aria-label="Delete track"]')];
 
-    expect(trash()[0]!.getAttribute('aria-disabled')).toBe('true');
-    await userEvent.click(trash()[2]!);
+    expect(button('Delete V1').getAttribute('aria-disabled')).toBe('true');
+    await userEvent.click(button('Delete V2'));
     expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1']);
+    expect(document.activeElement).toBe(button('Track menu for A1'));
     await run('timeline.undo');
-    expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1', 'V2']);
+    expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'A1']);
   });
 
   it('moves a track dragged by its grip as one edit, and still opens the menu on a click', async () => {
@@ -622,6 +625,22 @@ describe('timeline', () => {
     expect(doc().tracks.map((track) => track.name)).toEqual(['V1', 'A1', 'V2']);
 
     await userEvent.click(button('Track menu for A1'));
+    await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull());
+  });
+
+  it('opens the menu from a keyboard-style click on the grip after a drag down', async () => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    await render();
+    const grip = center(button('Track menu for V1'));
+    const bottom = [...host!.querySelectorAll('[role="listitem"]')].at(-1)!.getBoundingClientRect().bottom;
+
+    await dragBy(grip, 0, bottom - 4 - grip.y);
+    expect(doc().tracks.map((track) => track.name)).toEqual(['A1', 'V2', 'V1']);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    await act(() => button('Track menu for V1').click());
     await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull());
   });
 
@@ -2013,15 +2032,26 @@ describe('generated transitions', () => {
     expect(doc()).toEqual(apart);
   });
 
-  it('starts the bridge’s run as its Generate would, once the transition’s Generate makes it', async () => {
+  it('starts the bridge’s run as its Generate would, and Generate meanwhile queues it no second time', async () => {
     const submit = vi.fn();
     generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([WAN_I2V]) });
     dissolved();
     await render();
+    let release = () => {};
+    imageGate.wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
 
     await rightClick(chip());
     await userEvent.click(await anyMenuItem('Generate'));
+    // The automatic run waits on its keyframe images while the strip's Generate is clicked.
+    await userEvent.click(await anyButton('Generate 1 candidate'));
+    release();
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(submit).toHaveBeenCalledOnce();
     const region = doc().regions[0]!;
     expect(submit.mock.calls[0]![0]).toEqual([
       expect.objectContaining({

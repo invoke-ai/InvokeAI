@@ -292,7 +292,7 @@ const blockerText = (t: TFunction, reason: string | null, region: Region | undef
     : (reason ?? undefined);
 
 /**
- * Queues a region's run, every part or only `segmentId`'s, as its Generate does: the region is fitted to the model
+ * Queues a region's run, every part or only `segmentId`'s, as its Generate does, one request per region at a time: the region is fitted to the model
  * first, and what stops the run on the way (a missing source or keyframe, an edit meanwhile, a refusal) is a notice.
  */
 const useRegionRun = () => {
@@ -301,76 +301,78 @@ const useRegionRun = () => {
   const store = useTimelineStore();
   const edit = useTimelineEdit();
   return useCallback(
-    async (regionId: string, segmentId?: string) => {
-      const values = withModel(port);
-      const unfitted = store.getSnapshot().document;
-      const region = unfitted.regions.find((candidate) => candidate.id === regionId);
-      if (!values || !region || !unfitted.format) {
-        return;
-      }
-      const clip = extendedClip(unfitted, region);
-      // An extension's length fits the rate and frames of its source's join, read from the gallery first.
-      const media =
-        clip && (await galleryItems.resolve({ kind: 'video', name: clip.source.videoName }).catch(() => null));
-      if (clip && media?.kind !== 'video') {
-        toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
-        return;
-      }
-      const extension = clip && media?.kind === 'video' ? extensionOf(values, clip, media) : null;
-      if (edit((current) => fitRegion(current, regionId, extension?.grid ?? modelGrid(values)))) {
-        return;
-      }
-      const { document } = store.getSnapshot();
-      const fitted = document.regions.find((candidate) => candidate.id === regionId);
-      if (!fitted || !document.format) {
-        return;
-      }
-      const names = [...new Set(fitted.keyframes.map((keyframe) => keyframe.image.imageName))];
-      const images = await Promise.all(names.map((name) => galleryImages.resolve(name).catch(() => null)));
-      if (images.some((image) => image === null)) {
-        toaster.create({ title: t('widgets.timeline.region.keyframeMissing'), type: 'error' });
-        return;
-      }
-      const extended = extension?.run(fitted.duration, document.format.fps);
-      const after = store.getSnapshot().document;
-      const current = after.regions.find((candidate) => candidate.id === regionId);
-      // What the run would make is read from the region before the lookup; an edit meanwhile makes it something else.
-      if (
-        JSON.stringify(withoutCandidates(current)) !== JSON.stringify(withoutCandidates(fitted)) ||
-        JSON.stringify(clip && extendedClip(after, fitted)) !== JSON.stringify(clip)
-      ) {
-        toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
-        return;
-      }
-      const byName = new Map(images.map((image) => [image!.imageName, image!]));
-      const segments = segmentValues(
-        values,
-        fitted,
-        (name) => {
-          const image = byName.get(name)!;
-          return { height: image.height, image_name: name, width: image.width };
-        },
-        extension && extended ? { numFrames: extended.numFrames, source: extension.source } : null
-      );
-      const refusal = segments.flatMap((segment) => port.validate(segment))[0];
-      if (refusal) {
-        toaster.create({ description: refusal, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
-        return;
-      }
-      port.submit(
-        segments
-          .map((segment, index) => ({
-            target: {
-              ...(extension && extended ? { in: extended.in, sourceOut: extension.sourceOut } : {}),
-              regionId,
-              segmentId: fitted.segments[index]!.id,
-              sequenceId: document.id,
-            },
-            values: segment,
-          }))
-          .filter(({ target }) => segmentId === undefined || target.segmentId === segmentId)
-      );
-    },
+    // One lookup per region on the timeline: its Generate and an action's automatic run cannot queue it twice.
+    (regionId: string, segmentId?: string) =>
+      runOnce(store, `run:${regionId}`, async () => {
+        const values = withModel(port);
+        const unfitted = store.getSnapshot().document;
+        const region = unfitted.regions.find((candidate) => candidate.id === regionId);
+        if (!values || !region || !unfitted.format) {
+          return;
+        }
+        const clip = extendedClip(unfitted, region);
+        // An extension's length fits the rate and frames of its source's join, read from the gallery first.
+        const media =
+          clip && (await galleryItems.resolve({ kind: 'video', name: clip.source.videoName }).catch(() => null));
+        if (clip && media?.kind !== 'video') {
+          toaster.create({ title: t('widgets.timeline.region.sourceMissing'), type: 'error' });
+          return;
+        }
+        const extension = clip && media?.kind === 'video' ? extensionOf(values, clip, media) : null;
+        if (edit((current) => fitRegion(current, regionId, extension?.grid ?? modelGrid(values)))) {
+          return;
+        }
+        const { document } = store.getSnapshot();
+        const fitted = document.regions.find((candidate) => candidate.id === regionId);
+        if (!fitted || !document.format) {
+          return;
+        }
+        const names = [...new Set(fitted.keyframes.map((keyframe) => keyframe.image.imageName))];
+        const images = await Promise.all(names.map((name) => galleryImages.resolve(name).catch(() => null)));
+        if (images.some((image) => image === null)) {
+          toaster.create({ title: t('widgets.timeline.region.keyframeMissing'), type: 'error' });
+          return;
+        }
+        const extended = extension?.run(fitted.duration, document.format.fps);
+        const after = store.getSnapshot().document;
+        const current = after.regions.find((candidate) => candidate.id === regionId);
+        // What the run would make is read from the region before the lookup; an edit meanwhile makes it something else.
+        if (
+          JSON.stringify(withoutCandidates(current)) !== JSON.stringify(withoutCandidates(fitted)) ||
+          JSON.stringify(clip && extendedClip(after, fitted)) !== JSON.stringify(clip)
+        ) {
+          toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
+          return;
+        }
+        const byName = new Map(images.map((image) => [image!.imageName, image!]));
+        const segments = segmentValues(
+          values,
+          fitted,
+          (name) => {
+            const image = byName.get(name)!;
+            return { height: image.height, image_name: name, width: image.width };
+          },
+          extension && extended ? { numFrames: extended.numFrames, source: extension.source } : null
+        );
+        const refusal = segments.flatMap((segment) => port.validate(segment))[0];
+        if (refusal) {
+          toaster.create({ description: refusal, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
+          return;
+        }
+        port.submit(
+          segments
+            .map((segment, index) => ({
+              target: {
+                ...(extension && extended ? { in: extended.in, sourceOut: extension.sourceOut } : {}),
+                regionId,
+                segmentId: fitted.segments[index]!.id,
+                sequenceId: document.id,
+              },
+              values: segment,
+            }))
+            .filter(({ target }) => segmentId === undefined || target.segmentId === segmentId)
+        );
+      }),
     [edit, port, store, t]
   );
 };
@@ -392,10 +394,9 @@ export const useRegionGenerate = (regionId: string) => {
       ? t('widgets.timeline.region.generateSegments', { count, segments })
       : t('widgets.timeline.region.generate', { count });
 
-  const once = useOneAtATime();
   const start = useRegionRun();
   /** Generates every part, or only `segmentId`'s. */
-  const run = useCallback((segmentId?: string) => once(() => start(regionId, segmentId)), [once, regionId, start]);
+  const run = useCallback((segmentId?: string) => start(regionId, segmentId), [regionId, start]);
 
   return { label, run, unavailableReason };
 };

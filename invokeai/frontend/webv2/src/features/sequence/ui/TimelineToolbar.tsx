@@ -35,7 +35,7 @@ import { RenderDialog } from './RenderDialog';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 export const TIMELINE_SCROLLER_ATTRIBUTE = 'data-timeline-scroller';
-export const TRACK_HEADER_WIDTH = 168;
+export const TRACK_HEADER_WIDTH = 192;
 
 const ZOOM_STEP = 1.4;
 const SLIDER_MAX = 1000;

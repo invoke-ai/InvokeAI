@@ -25,11 +25,24 @@ import { useTranslation } from 'react-i18next';
 
 import { useNewRegion } from './regionActions';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
-import { TRACK_HEADER_WIDTH } from './TimelineToolbar';
+import { TIMELINE_SCROLLER_ATTRIBUTE, TRACK_HEADER_WIDTH } from './TimelineToolbar';
 
 const CHEVRON_COLLAPSED = { transform: 'rotate(-90deg)' } as const;
 
-type GripDrag = { y0: number; dragging: boolean; cancelled: boolean; to: number | null };
+/** Within this distance of the tracks' top or bottom edge, a grip drag scrolls them by a step per frame. */
+const SCROLL_EDGE_PX = 40;
+const SCROLL_STEP_PX = 8;
+
+type GripDrag = {
+  pointerId: number;
+  y0: number;
+  /** The pointer's latest height, which the drop line follows while the tracks scroll. */
+  y: number;
+  dragging: boolean;
+  cancelled: boolean;
+  to: number | null;
+  frame: number | null;
+};
 
 export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: Track }) => {
   const { t } = useTranslation();
@@ -50,9 +63,18 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
   );
   const moveUp = useCallback(() => edit((doc) => moveTrack(doc, track.id, index - 1)), [edit, index, track.id]);
   const moveDown = useCallback(() => edit((doc) => moveTrack(doc, track.id, index + 1)), [edit, index, track.id]);
-  const remove = useCallback(() => edit((doc) => removeTrack(doc, track.id)), [edit, track.id]);
   const removeReason = removeBlocker ? t(`widgets.timeline.deleteTrackBlocked.${removeBlocker}`) : undefined;
   const { headerRef, isDragging, line, ...grip } = useTrackGripDrag(track.id, index);
+  // Focus goes to the next row's grip, else the previous one's (a track is never the only one left).
+  const remove = useCallback(() => {
+    const row = headerRef.current?.closest('[role="listitem"]');
+    const neighbour = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLElement>(
+      '[data-track-grip]'
+    );
+    if (!edit((doc) => removeTrack(doc, track.id))) {
+      neighbour?.focus();
+    }
+  }, [edit, headerRef, track.id]);
   const newRegion = useNewRegion();
   const addRegion = useCallback(() => newRegion(track.id, store.getSnapshot().playhead), [newRegion, store, track.id]);
 
@@ -83,6 +105,7 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
             <IconButton
               aria-label={t('widgets.timeline.trackMenu', name)}
               cursor={isDragging ? 'grabbing' : 'grab'}
+              data-track-grip=""
               size="xs"
               touchAction="none"
               variant="ghost"
@@ -185,9 +208,9 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
         onCheckedChange={setLocked}
       />
       <IconButton
-        aria-label={t('widgets.timeline.deleteTrack')}
+        aria-label={t('widgets.timeline.deleteNamedTrack', name)}
         size="xs"
-        tooltip={t('widgets.timeline.deleteTrack')}
+        tooltip={t('widgets.timeline.deleteNamedTrack', name)}
         unavailableReason={removeReason}
         variant="ghost"
         onClick={remove}
@@ -199,8 +222,9 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
 };
 
 /**
- * Dragging the grip past a few pixels moves the track: a line shows where it lands between the rows, and the drop is
- * one edit. Escape or a drop in place cancels; a click without a drag opens the track menu.
+ * Dragging the grip past a few pixels moves the track: a line shows where it lands between the rows, the tracks scroll
+ * while the pointer is near their top or bottom edge, and the drop is one edit. Escape or a drop in place cancels; a
+ * click without a drag opens the track menu.
  */
 const useTrackGripDrag = (trackId: string, from: number) => {
   const edit = useTimelineEdit();
@@ -221,25 +245,87 @@ const useTrackGripDrag = (trackId: string, from: number) => {
   useMountEffect(() => () => window.removeEventListener('keydown', claimEscape.current, true));
   const end = useCallback(() => {
     window.removeEventListener('keydown', claimEscape.current, true);
+    if (drag.current?.frame) {
+      cancelAnimationFrame(drag.current.frame);
+    }
     drag.current = null;
     setDragging(false);
     setLine(null);
+    // The click that ends a drag comes in the same task; a drop that moved the row gets none, and a later
+    // keyboard click must still open the menu.
+    setTimeout(() => {
+      swallowClick.current = false;
+    }, 0);
   }, []);
+  const place = useCallback(
+    (current: GripDrag, header: HTMLElement) => {
+      const rows = [...(header.closest('[role="list"]')?.children ?? [])].map((row) => row.getBoundingClientRect());
+      // The gap the pointer is nearest: before the first row whose middle is below it.
+      const gap = rows.filter((row) => row.top + row.height / 2 < current.y).length;
+      current.to = gap > from ? gap - 1 : gap;
+      const own = header.getBoundingClientRect();
+      const edge = gap < rows.length ? rows[gap]!.top : rows.at(-1)!.bottom;
+      setLine(current.to === from ? null : { top: edge - own.top - 1, width: rows[0]!.right - own.left });
+    },
+    [from]
+  );
+  const autoScroll = useCallback(() => {
+    const tick = () => {
+      const current = drag.current;
+      const header = headerRef.current;
+      const scroller = header?.closest<HTMLElement>(`[${TIMELINE_SCROLLER_ATTRIBUTE}]`);
+      if (!current || current.cancelled || !header || !scroller) {
+        return;
+      }
+      const box = scroller.getBoundingClientRect();
+      const step =
+        current.y < box.top + SCROLL_EDGE_PX
+          ? -SCROLL_STEP_PX
+          : current.y > box.bottom - SCROLL_EDGE_PX
+            ? SCROLL_STEP_PX
+            : 0;
+      const before = scroller.scrollTop;
+      scroller.scrollTop += step;
+      if (scroller.scrollTop === before) {
+        current.frame = null;
+        return;
+      }
+      place(current, header);
+      current.frame = requestAnimationFrame(tick);
+    };
+    if (drag.current && !drag.current.frame) {
+      drag.current.frame = requestAnimationFrame(tick);
+    }
+  }, [place]);
   const onPointerDown = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     swallowClick.current = false;
     if (event.button !== 0) {
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { cancelled: false, dragging: false, to: null, y0: event.clientY };
+    drag.current = {
+      cancelled: false,
+      dragging: false,
+      frame: null,
+      pointerId: event.pointerId,
+      to: null,
+      y: event.clientY,
+      y0: event.clientY,
+    };
   }, []);
   const onPointerMove = useCallback(
     (event: PointerEvent<HTMLButtonElement>) => {
       const current = drag.current;
       const header = headerRef.current;
-      if (!current || current.cancelled || !header) {
+      if (!current || event.pointerId !== current.pointerId || current.cancelled || !header) {
         return;
       }
+      // The release was missed (outside the window, say): the drag ends without a drop.
+      if (event.buttons === 0) {
+        end();
+        return;
+      }
+      current.y = event.clientY;
       if (!current.dragging) {
         if (Math.abs(event.clientY - current.y0) < DRAG_THRESHOLD_PX) {
           return;
@@ -249,24 +335,25 @@ const useTrackGripDrag = (trackId: string, from: number) => {
         setDragging(true);
         window.addEventListener('keydown', claimEscape.current, true);
       }
-      const rows = [...(header.closest('[role="list"]')?.children ?? [])].map((row) => row.getBoundingClientRect());
-      // The gap the pointer is nearest: before the first row whose middle is below it.
-      const gap = rows.filter((row) => row.top + row.height / 2 < event.clientY).length;
-      current.to = gap > from ? gap - 1 : gap;
-      const own = header.getBoundingClientRect();
-      const edge = gap < rows.length ? rows[gap]!.top : rows.at(-1)!.bottom;
-      setLine(current.to === from ? null : { top: edge - own.top - 1, width: rows[0]!.right - own.left });
+      place(current, header);
+      autoScroll();
     },
-    [from]
+    [autoScroll, end, place]
   );
-  const onPointerUp = useCallback(() => {
-    const current = drag.current;
-    end();
-    if (current?.dragging && !current.cancelled && current.to !== null && current.to !== from) {
-      const to = current.to;
-      edit((doc) => moveTrack(doc, trackId, to));
-    }
-  }, [edit, end, from, trackId]);
+  const onPointerUp = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      const current = drag.current;
+      if (!current || event.pointerId !== current.pointerId) {
+        return;
+      }
+      end();
+      if (current.dragging && !current.cancelled && current.to !== null && current.to !== from) {
+        const to = current.to;
+        edit((doc) => moveTrack(doc, trackId, to));
+      }
+    },
+    [edit, end, from, trackId]
+  );
   // A drag, finished or cancelled, is not a click on the menu.
   const onClickCapture = useCallback((event: SyntheticEvent) => {
     if (swallowClick.current) {

@@ -7281,6 +7281,7 @@
       "moveUp": "Move up",
       "moveDown": "Move down",
       "deleteTrack": "Delete track",
+      "deleteNamedTrack": "Delete {{name}}",
       "deleteTrackBlocked": {
         "last": "The timeline keeps at least one track of each kind",
         "locked": "Unlock the track first",
