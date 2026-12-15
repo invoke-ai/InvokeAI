@@ -103,7 +103,7 @@ class BiRefNet_Diffusers_Config(Diffusers_Config_Base, BiRefNet_Config_Base, Con
         spec = _raise_unless_loadable(weight_files[0], state_dict)
 
         override_fields = dict(override_fields)
-        resolution = override_fields.pop("resolution", None) or _resolution(mod, override_fields)
+        resolution = _resolution(mod, override_fields)
         override_fields["description"] = override_fields.get("description") or _description(
             mod, override_fields, resolution, spec.name
         )
@@ -129,7 +129,7 @@ class BiRefNet_Checkpoint_Config(Checkpoint_Config_Base, BiRefNet_Config_Base, C
         spec = _raise_unless_loadable(mod.path, state_dict)
 
         override_fields = dict(override_fields)
-        resolution = override_fields.pop("resolution", None) or _resolution(mod, override_fields)
+        resolution = _resolution(mod, override_fields)
         override_fields["description"] = override_fields.get("description") or _description(
             mod, override_fields, resolution, spec.name
         )

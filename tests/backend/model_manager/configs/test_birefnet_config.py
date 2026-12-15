@@ -164,16 +164,6 @@ def test_a_folder_named_for_the_hr_release_has_its_resolution(tmp_path: Path) ->
     assert _identify(folder).config.resolution == 2048  # type: ignore[union-attr]
 
 
-def test_an_explicit_resolution_beats_the_name(tmp_path: Path) -> None:
-    path = _single_file(tmp_path, meta_state_dict(BACKBONES["swin_v1_l"]))
-
-    mod = StrippedModelOnDisk(path)
-    fields = ModelConfigFactory.build_common_fields(mod, {**OVERRIDES, "source": "ZhengPeng7/BiRefNet_HR"})
-    config = BiRefNet_Checkpoint_Config.from_model_on_disk(mod, {**fields, "resolution": 1536})
-
-    assert config.resolution == 1536
-
-
 def test_wrapper_prefixes_do_not_stop_a_checkpoint_from_being_identified(tmp_path: Path) -> None:
     plain = meta_state_dict(BACKBONES["swin_v1_t"])
     path = _single_file(tmp_path, {f"module.{name}": tensor for name, tensor in plain.items()})
@@ -394,16 +384,6 @@ def test_a_folder_named_for_a_resolution_that_does_not_name_birefnet_counts_for_
     path = _single_file(tmp_path / folder, meta_state_dict(BACKBONES["swin_v1_l"]), name="birefnet.safetensors")
 
     assert _identify(path).config.resolution == 1024  # type: ignore[union-attr]
-
-
-@pytest.mark.parametrize("resolution", [100, 1000, 8192])
-def test_a_default_resolution_the_node_could_not_run_is_refused(tmp_path: Path, resolution: int) -> None:
-    path = _single_file(tmp_path, meta_state_dict(BACKBONES["swin_v1_t"]))
-    mod = StrippedModelOnDisk(path)
-    fields = ModelConfigFactory.build_common_fields(mod, OVERRIDES)
-
-    with pytest.raises(NotAMatchError, match="resolution"):
-        BiRefNet_Checkpoint_Config.from_model_on_disk(mod, {**fields, "resolution": resolution})
 
 
 def test_two_names_that_are_one_tensor_are_no_match_for_a_file_and_a_refusal_for_a_folder(tmp_path: Path) -> None:
