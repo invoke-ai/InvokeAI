@@ -23,12 +23,20 @@ const dispatchCanvas = (store: ReturnType<typeof createWorkbenchStore>, mutation
   store.commands.canvas.apply(store.getState().activeProjectId, mutation);
 };
 
-const snapshot = (bboxW: number, bboxH: number, dimsW: number, dimsH: number, grid = 8): CanvasDimsSnapshot => ({
+const snapshot = (
+  bboxW: number,
+  bboxH: number,
+  dimsW: number,
+  dimsH: number,
+  grid = 8,
+  max = 4096
+): CanvasDimsSnapshot => ({
   bboxHeight: bboxH,
   bboxWidth: bboxW,
   dimsHeight: dimsH,
   dimsWidth: dimsW,
   grid,
+  max,
 });
 
 describe('reconcileCanvasDims (pure)', () => {
@@ -52,15 +60,18 @@ describe('reconcileCanvasDims (pure)', () => {
     });
   });
 
-  it('keeps the frame’s shape when a model switch brings a finer grid and a smaller maximum', () => {
+  it.each([
+    ['a finer grid and a smaller maximum', 8],
+    ['a smaller maximum on the same grid', 32],
+  ])('keeps the frame when a model switch brings %s', (_label, grid) => {
     expect(
       reconcileCanvasDims({
         aspect: { aspectRatioId: 'Free', aspectRatioIsLocked: true, aspectRatioValue: 2 },
         bbox: bbox(6272, 3136),
         dims: { height: 2048, width: 4096 },
-        grid: 8,
+        grid,
         max: 4096,
-        prev: snapshot(6272, 3136, 6272, 3136, 32),
+        prev: snapshot(6272, 3136, 6272, 3136, 32, 6272),
       })
     ).toEqual({ height: 2048, kind: 'patch-dims', width: 4096 });
   });
@@ -326,6 +337,26 @@ describe('createCanvasDimsSync (wiring)', () => {
     expect(values.width).toBe(504);
     expect(values.height).toBe(504);
     expect(getSyncDispatches()).toBe(1);
+    sync.dispose();
+  });
+
+  it('keeps an oversized frame when the model changes to one with a smaller maximum on the same grid', () => {
+    const { store, sync } = setupCanvasStore();
+    store.commands.generation.patchSettings({ model: { ...model, base: 'minimax-h3-image', key: 'h3-image' } });
+    const frame = { height: 3136, width: 6272, x: 0, y: 0 };
+    dispatchCanvas(store, { bbox: frame, type: 'setCanvasBbox' });
+    expect(getActiveGenerate(store.getState()).values).toMatchObject({ height: 3136, width: 6272 });
+
+    // As a model change does: the new model and the size its maximum allows arrive together.
+    store.commands.generation.patchSettings({
+      height: 2048,
+      model: { ...model, base: 'cogview4', key: 'cogview4' },
+      width: 4096,
+    });
+
+    const { bbox: nextBbox, values } = getActiveGenerate(store.getState());
+    expect(nextBbox).toEqual(frame);
+    expect(values).toMatchObject({ height: 2048, width: 4096 });
     sync.dispose();
   });
 

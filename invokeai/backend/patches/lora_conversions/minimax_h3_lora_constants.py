@@ -253,10 +253,10 @@ class _LoRAProbeLike(Protocol):
 # name it only in their file name.
 MINIMAX_H3_IMAGE_PDD_HEADS = 6
 MINIMAX_H3_PATCH_DIM = 96
-# "H3 image to video" names the video model's image-to-video mode, not the image model.
+# "H3 image to video" and "H3 image text to video" name modes of the video model, not the image model.
 _H3_IMAGE_NAME_RE = re.compile(
     r"(?<![a-z0-9])(?:minimax[\s_\-.]?)?h3[\s_\-.]?image(?![a-z0-9])"
-    r"(?![\s_\-.]+(?:(?:and|or)[\s_\-.]+text[\s_\-.]+)?(?:to|2)[\s_\-.]*vid(?:eo)?s?(?![a-z]))",
+    r"(?![\s_\-.]+(?:(?:(?:and|or)[\s_\-.]+)?text[\s_\-.]*)?(?:to|2)[\s_\-.]*vid(?:eo)?s?(?![a-z]))",
     re.IGNORECASE,
 )
 _H3_HEADER_RE = re.compile(r"minimax[-_]?h3", re.IGNORECASE)

@@ -35,6 +35,7 @@ export interface CanvasDimsSnapshot {
   dimsWidth: number;
   dimsHeight: number;
   grid: number;
+  max: number;
 }
 
 export interface CanvasDimsAspect {
@@ -84,16 +85,18 @@ const aspectForFrame = (aspect: CanvasDimsAspect, width: number, height: number)
 const createSnapshot = (
   bbox: Pick<Bbox, 'width' | 'height'>,
   dims: { width: number; height: number },
-  grid: number
+  grid: number,
+  max: number
 ): CanvasDimsSnapshot => ({
   bboxHeight: bbox.height,
   bboxWidth: bbox.width,
   dimsHeight: dims.height,
   dimsWidth: dims.width,
   grid,
+  max,
 });
 
-/** The changed side wins; bbox wins on first run or simultaneous changes. */
+/** The changed side wins; bbox wins on first run, simultaneous changes, or when the model's grid or maximum changes. */
 export const reconcileCanvasDims = ({
   aspect = FREE_ASPECT,
   bbox,
@@ -107,13 +110,13 @@ export const reconcileCanvasDims = ({
   }
 
   const bboxIsOnGrid = bbox.width % grid === 0 && bbox.height % grid === 0;
-  const gridChanged = prev && prev.grid !== grid;
+  const limitsChanged = prev && (prev.grid !== grid || prev.max !== max);
 
-  if (bboxIsOnGrid && !gridChanged && bbox.width === dims.width && bbox.height === dims.height) {
+  if (bboxIsOnGrid && !limitsChanged && bbox.width === dims.width && bbox.height === dims.height) {
     return { kind: 'none' };
   }
 
-  const bboxChanged = !prev || gridChanged || prev.bboxWidth !== bbox.width || prev.bboxHeight !== bbox.height;
+  const bboxChanged = !prev || limitsChanged || prev.bboxWidth !== bbox.width || prev.bboxHeight !== bbox.height;
 
   if (bboxChanged) {
     const { height, width } = fitDimensions(bbox, grid, max);
@@ -242,30 +245,31 @@ export const createCanvasDimsSync = (
           ? generateValues.aspectRatioValue
           : 1,
     };
+    const max = getDimensionMax(readModelBase(generateValues) ?? '', readModelVariant(generateValues));
     const result = reconcileCanvasDims({
       aspect,
       bbox,
       dims: { height, width },
       grid,
-      max: getDimensionMax(readModelBase(generateValues) ?? '', readModelVariant(generateValues)),
+      max,
       prev,
     });
     const projectId = project.id;
 
     switch (result.kind) {
       case 'none': {
-        prev = createSnapshot(bbox, { height, width }, grid);
+        prev = createSnapshot(bbox, { height, width }, grid, max);
         return;
       }
       case 'patch-dims': {
         const { kind: _, ...patch } = result;
-        prev = createSnapshot(bbox, result, grid);
+        prev = createSnapshot(bbox, result, grid, max);
         store.commands.generation.patchSettings(patch, projectId, 'system');
         return;
       }
       case 'set-bbox': {
         const nextBbox = result.bbox;
-        prev = createSnapshot(nextBbox, nextBbox, grid);
+        prev = createSnapshot(nextBbox, nextBbox, grid, max);
         if (!commitFrame(projectId, bbox, nextBbox)) {
           store.commands.canvas.apply(projectId, { bbox: nextBbox, type: 'setCanvasBbox' }, 'system');
         }

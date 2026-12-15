@@ -606,6 +606,8 @@ def _built_cases() -> list[Case]:
                 "h3_image_to_videos_v2",
                 "h3_image_to_video2",
                 "h3_image_and_text_to_video",
+                "h3_image_text_to_video",
+                "h3-image-text2video",
             )
         ),
         Case("h3-image-to-video-header", _h3_turbo(), h3, {"ss_base_model_version": "minimax_h3_image_to_video"}),
@@ -618,6 +620,7 @@ def _built_cases() -> list[Case]:
             file_name="h3_image_lora.safetensors",
         ),
         Case("h3-image-to-image-name", _h3_turbo(), h3_image, file_name="h3_image_to_image.safetensors"),
+        Case("h3-image-text-to-image-name", _h3_turbo(), h3_image, file_name="h3_image_text_to_image.safetensors"),
         Case("h3-image-name-joined", _h3_turbo(), h3_image, file_name="MiniMaxH3Image_style.safetensors"),
         # The modules the file holds beat what its header says.
         Case(
