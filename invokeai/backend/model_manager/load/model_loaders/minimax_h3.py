@@ -192,7 +192,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
 
     The file holds ONLY the transformer. The modules in the model class's `_keep_in_fp32_modules`
     load float32 whatever the file stores, decoded if it quantizes them, as on the diffusers-folder
-    path. Every other quantized linear keeps its int8 weight + per-channel scale resident
+    path. The text projection and the full model's output AdaLN are decoded if quantized. Every other quantized linear keeps its int8 weight + per-channel scale resident
     (`Int8ConvrotLinear` dequantizes and derotates per forward call), and everything else, the block
     stack included, loads at the dtype stored in the file.
     """
@@ -220,6 +220,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         from invokeai.backend.minimax_h3.contiguous_attention import (
             patch_minimax_h3_attention_contiguous_qkv,
         )
+        from invokeai.backend.minimax_h3.quantized_adaln import replace_quantized_adaln
         from invokeai.backend.minimax_h3.transformer_minimax_h3_pruned import (
             MiniMaxH3PrunedTransformer3DModel,
             set_curve_modulation_dtype,
@@ -290,31 +291,43 @@ class MiniMaxH3CheckpointModel(ModelLoader):
             if marker.get("format") != INT8_TENSORWISE_FORMAT:
                 raise ValueError(f"Unsupported comfy_quant format {marker!r} on {module_name}")
 
+        def in_modules(name: str, modules: list[str]) -> bool:
+            return any(module in name.split(".") for module in modules)
+
+        def install_dense(modules: list[str], dtype: torch.dtype, keys: list[str]) -> None:
+            """Cast `keys` to `dtype`, decoding the marked ones. Reserves for the whole model before it allocates."""
+            dense = {key: sd.pop(key) for key in keys}
+            markers = {path: quant_markers.pop(path) for path in list(quant_markers) if in_modules(path, modules)}
+            install_int8_convrot_layers(
+                model,
+                dense,
+                markers,
+                dtype,
+                architecture="MiniMax H3",
+                reserve=self._ram_cache.memory_manager.admit_construction,
+                skip_patterns=modules,
+                extra_reserved_bytes=sum(t.nelement() * t.element_size() for t in sd.values()),
+                source_tensors_mapped=True,
+            )
+            sd.update(dense)
+
+        # The vendored forwards cast the input of these modules, and of the float32 islands below, to the weight's
+        # dtype. Kept packed that is int8, so a marked one is decoded, at the dtype of the text projection's bias:
+        # the text stream sets the packed sequence's dtype. They are ~60 MB each in bf16. The full model's block
+        # AdaLN has the same problem but is 13 GB, so it stays packed behind its own forward (see quantized_adaln).
+        fp32_modules = model._keep_in_fp32_modules
+        stream_modules = [m for m in ("context_embedder", "norm_out") if m not in fp32_modules]
+        marked = [key for key in sd if key.rsplit(".", 1)[0] in quant_markers and in_modules(key, stream_modules)]
+        if marked:
+            install_dense(stream_modules, sd["context_embedder.bias"].dtype, marked)
+
         # `assign=True` below keeps the file's dtype, so the float32 islands are widened here. Stored bf16,
         # the curve table makes `torch.lerp` refuse the first denoise step and the heads lose precision
-        # silently. Stored int8, an island's forward would cast its input to the weight's dtype, int8, so
-        # those are decoded instead of kept packed. Reserves for the whole model before it allocates.
-        fp32_modules = model._keep_in_fp32_modules
-        islands = {key: sd.pop(key) for key in list(sd) if any(m in key.split(".") for m in fp32_modules)}
-        island_markers = {
-            path: quant_markers.pop(path)
-            for path in list(quant_markers)
-            if any(m in path.split(".") for m in fp32_modules)
-        }
-        install_int8_convrot_layers(
-            model,
-            islands,
-            island_markers,
-            torch.float32,
-            architecture="MiniMax H3",
-            reserve=self._ram_cache.memory_manager.admit_construction,
-            skip_patterns=fp32_modules,
-            extra_reserved_bytes=sum(t.nelement() * t.element_size() for t in sd.values()),
-            source_tensors_mapped=True,
-        )
-        sd.update(islands)
+        # silently.
+        install_dense(fp32_modules, torch.float32, [key for key in sd if in_modules(key, fp32_modules)])
 
         swap_in_int8_linears(model, sd, quant_markers)
+        replace_quantized_adaln(model)
 
         model.load_state_dict(sd, strict=True, assign=True)
 
