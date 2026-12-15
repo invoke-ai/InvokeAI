@@ -45,6 +45,7 @@ import type { TimelineRegionDropData } from './timelineDnd';
 
 import { AnchoredMenu } from './AnchoredMenu';
 import { useOneAtATime, useRegionGenerate, useRegionRemovingEdit } from './regionGeneration';
+import { ResizeReadout } from './ResizeReadout';
 import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
 import { ClipFrame, FRAME_TILE_HEIGHT } from './TimelineClip';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
@@ -314,6 +315,7 @@ export const TimelineRegion = ({
               onContextMenu={openMenu}
             />
           ))}
+      {drag?.edge === 'end' ? <ResizeReadout edgePx={style.left + width} fps={fps} ticks={duration} /> : null}
       {shownAnchor ? (
         <RegionMenu
           anchor={shownAnchor}

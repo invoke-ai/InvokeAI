@@ -53,6 +53,7 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useGenerateAfterClip } from './regionActions';
+import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 const HANDLE_PX = 6;
@@ -193,6 +194,10 @@ export const TimelineClip = ({
   // A gesture in progress shows only pictures already grabbed, so a drag does not queue a grab per pointer move.
   const isPreviewing = useTimeline((state) => isPreviewed(state, clip) !== null);
   const isSelected = useTimeline((state) => state.selectedId === clip.id);
+  // The edge this clip's own trim drags, not its partner's.
+  const trimmedEdge = useTimeline((state) =>
+    state.preview?.clipId === clip.id && state.preview.edge !== 'move' ? state.preview.edge : null
+  );
   const isPartnerSelected = useTimeline(
     (state) =>
       state.linkedSelection &&
@@ -431,6 +436,13 @@ export const TimelineClip = ({
           </>
         )}
       </Box>
+      {trimmedEdge ? (
+        <ResizeReadout
+          edgePx={trimmedEdge === 'in' ? left : left + width}
+          fps={fps}
+          ticks={geometry.out - geometry.in}
+        />
+      ) : null}
       {shownAnchor ? (
         <ClipMenu
           anchor={shownAnchor}

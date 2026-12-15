@@ -365,6 +365,21 @@ describe('timeline', () => {
     expect(clipsOf('video')[0]!.source.out).toBe(4 * SECOND);
   });
 
+  it('shows the length a trimmed clip covers while its edge is dragged', async () => {
+    withFox();
+    await render();
+    const video = clipsOf('video')[0]!;
+    expect(host!.querySelector('[data-resize-readout]')).toBeNull();
+
+    // A move shows none; a trim of the end shows the clip's new length once, on the dragged clip only.
+    await act(() => store.setPreview({ clipId: video.id, delta: SECOND, edge: 'move', trackId: video.trackId }));
+    expect(host!.querySelector('[data-resize-readout]')).toBeNull();
+    await act(() => store.setPreview({ clipId: video.id, delta: -SECOND, edge: 'out', trackId: video.trackId }));
+    expect([...host!.querySelectorAll('[data-resize-readout]')].map((badge) => badge.textContent)).toEqual([
+      '00:03.00',
+    ]);
+  });
+
   it('splits the selected clip at the playhead with S and deletes it with Delete', async () => {
     withFox();
     store.setPlayhead(SECOND);
@@ -1033,6 +1048,32 @@ describe('generation regions', () => {
     expect(Math.abs(region!.start - 5 * SECOND)).toBeLessThan(SECOND / 10);
     expect(store.getSnapshot().selectedId).toBe(region!.id);
     expect(regionElement()).not.toBeNull();
+  });
+
+  it('shows the length a region covers while its end is dragged', async () => {
+    withRegion(0);
+    await render();
+    const handle = regionElement().querySelector('[data-handle]')!.getBoundingClientRect();
+    const at = { clientX: handle.left + handle.width / 2, clientY: handle.top + handle.height / 2 };
+    const pointer = (type: string, dx: number) =>
+      act(() =>
+        regionElement().dispatchEvent(
+          new PointerEvent(type, {
+            ...at,
+            bubbles: true,
+            button: 0,
+            clientX: at.clientX + dx,
+            isPrimary: true,
+            pointerId: 1,
+          })
+        )
+      );
+
+    await pointer('pointerdown', 0);
+    await pointer('pointermove', store.getSnapshot().pps);
+    expect(host!.querySelector('[data-resize-readout]')!.textContent).toBe('00:03.00');
+    await pointer('pointerup', store.getSnapshot().pps);
+    expect(host!.querySelector('[data-resize-readout]')).toBeNull();
   });
 
   it('keys a region from an image dropped on it, then removes the keyframe from the menu its thumbnail opens', async () => {
