@@ -349,7 +349,10 @@ def test_one_file_that_cannot_be_synced_does_not_stop_the_others_or_the_manifest
 
     assert (folder / "beta.json").read_bytes() == (bundled / "beta.json").read_bytes()
     assert "beta.json" in _manifest(folder)["files"]
-    assert _kinds(bundled, folder) == {"beta.json": "official"}
+    # The shipped file that could not be written is listed as removed, so it can be restored once the folder works.
+    states = {state.name: state for state in catalog_file_states(bundled, folder, LOGGER)}
+    assert {n: s.kind for n, s in states.items()} == {"alpha.json": "official_removed", "beta.json": "official"}
+    assert states["alpha.json"].untracked and not states["beta.json"].untracked
 
 
 def test_without_a_manifest_files_equal_to_the_shipped_ones_are_official_even_if_the_sync_failed(

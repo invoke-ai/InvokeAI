@@ -34,7 +34,6 @@ from invokeai.app.services.external_generation.external_catalog import (
     ExternalCatalog,
 )
 from invokeai.app.services.external_generation.external_catalog_folder import (
-    ManifestNotWritten,
     ManifestUnreadable,
     catalog_file_states,
     forget_online_file,
@@ -758,14 +757,6 @@ def remove_external_models_catalog_file(
             forget_online_file(BUNDLED_CATALOG_DIR, config.external_models_path, file_name, invoker.services.logger)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"'{file_name}' is not a file from the online catalog")
-        except ManifestNotWritten as error:
-            # The file is gone (or kept as the admin's own) and the catalog must say so; only the record is behind.
-            _reload_external_catalog()
-            raise HTTPException(
-                status_code=409,
-                detail=f"'{file_name}' was removed and the catalog reloaded, but the manifest could not be updated "
-                f"({error.strerror or error}). Remove it again when the folder can be written.",
-            ) from error
         except OSError as error:
             raise HTTPException(
                 status_code=409, detail=f"Could not remove '{file_name}': {error.strerror or error}"

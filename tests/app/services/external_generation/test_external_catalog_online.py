@@ -15,12 +15,12 @@ from invokeai.app.services.external_generation import external_catalog_online as
 from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.external_generation.external_catalog_folder import (
     MANIFEST_NAME,
-    ManifestNotWritten,
     ManifestUnreadable,
     catalog_file_states,
     forget_online_file,
     install_official_file,
     load_external_catalog,
+    official_providers,
     sync_official_catalog_files,
 )
 from invokeai.app.services.external_generation.external_catalog_index import (
@@ -1356,13 +1356,13 @@ def test_a_shipped_update_does_not_replace_an_edit_saved_after_the_file_was_read
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env.ship("alpha.json", env.server.doc("alpha", ("m1", "m2"), revision=2))
-    real = online.official_providers
+    real = online.restore_official_file
 
-    def edit_then_read(*args: Any) -> dict[str, str]:
-        env.edit("alpha.json", "saved meanwhile")  # after the states were read, before anything is written
-        return real(*args)
+    def edit_then_write(*args: Any, **kwargs: Any) -> None:
+        env.edit("alpha.json", "saved meanwhile")  # the update has planned the file and is about to write it
+        real(*args, **kwargs)
 
-    monkeypatch.setattr(online, "official_providers", edit_then_read)
+    monkeypatch.setattr(online, "restore_official_file", edit_then_write)
 
     result = env.apply()["alpha.json"]
 
@@ -1497,24 +1497,47 @@ def test_forgetting_a_file_stops_when_the_manifest_cannot_be_read(env: Env, monk
     assert (env.folder / "gamma.json").is_file()
 
 
-def test_a_forget_that_cannot_write_the_manifest_says_so_after_the_file_is_gone(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_forget_whose_manifest_cannot_be_written_changes_nothing(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     from invokeai.app.services.external_generation import external_catalog_folder as folder_module
 
     env.server.add_file("gamma.json", env.server.doc("gamma"))
     env.check()
     env.apply(["gamma.json"])
+    before = (env.folder / MANIFEST_NAME).read_bytes()
 
     def locked(*_: Any) -> None:
         raise PermissionError(13, "Access is denied")
 
     monkeypatch.setattr(folder_module, "_write_manifest", locked)
 
-    with pytest.raises(ManifestNotWritten):
+    with pytest.raises(PermissionError):
         forget_online_file(env.bundled, env.folder, "gamma.json", LOGGER)
 
-    assert not (env.folder / "gamma.json").exists()
+    assert (env.folder / "gamma.json").is_file() and (env.folder / MANIFEST_NAME).read_bytes() == before
+
+
+def test_a_forget_whose_delete_fails_leaves_an_official_online_file_that_can_be_removed_again(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.server.add_file("gamma.json", env.server.doc("gamma"))
+    env.check()
+    env.apply(["gamma.json"])
+    real = Path.unlink
+
+    def locked(self: Path, *args: Any, **kwargs: Any) -> None:
+        if self.name == "gamma.json":
+            raise PermissionError(13, "Access is denied")
+        real(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", locked)
+        with pytest.raises(PermissionError):
+            forget_online_file(env.bundled, env.folder, "gamma.json", LOGGER)
+
+    assert (env.folder / "gamma.json").is_file() and env.manifest()["gamma.json"]["online"] is True
+    assert {s.name: s.kind for s in catalog_file_states(env.bundled, env.folder, LOGGER)}["gamma.json"] == "official"
+    forget_online_file(env.bundled, env.folder, "gamma.json", LOGGER)
+    assert not (env.folder / "gamma.json").exists() and "gamma.json" not in env.manifest()
 
 
 # --- revisions are only comparable within one catalog -----------------------------------------------------------------
@@ -1579,6 +1602,8 @@ def test_a_file_from_another_catalog_is_offered_the_shipped_file_when_that_is_th
     env: Env, fork: OnlineCatalogServer
 ) -> None:
     _installed_from_the_fork(env, fork, revision=9)
+    env.server.publish_index()
+    env.check()  # the configured catalog is known (it lists nothing for this file)
 
     row = _rows_for(env, env.server.url)["alpha.json"]
 
@@ -1630,15 +1655,23 @@ def test_a_deleted_file_from_another_catalog_is_restored_from_the_configured_cat
 
 
 def test_the_startup_sync_does_not_switch_a_file_from_another_catalog(env: Env, fork: OnlineCatalogServer) -> None:
-    _installed_from_the_fork(env, fork, revision=9)
-    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "official"), revision=3))
-    env.check()
-    cache = read_online_cache(env.folder, env.server.url)
-    assert cache is not None
+    _installed_from_the_fork(env, fork, revision=2)
+    env.ship("alpha.json", env.server.doc("alpha", ("m1", "shipped"), revision=3))  # higher than the fork's
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, env.server.url)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, None, env.server.url)
 
-    assert env.read("alpha.json")["revision"] == 9 and env.manifest()["alpha.json"]["catalog_url"] == fork.url
+    assert env.read("alpha.json")["revision"] == 2 and env.manifest()["alpha.json"]["catalog_url"] == fork.url
+
+
+def test_a_file_still_follows_a_higher_shipped_revision_while_its_catalog_is_the_configured_one(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _installed_from_the_fork(env, fork, revision=2)
+    env.ship("alpha.json", env.server.doc("alpha", ("m1", "shipped"), revision=3))
+
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, None, fork.url)
+
+    assert env.read("alpha.json")["revision"] == 3 and "catalog_url" not in env.manifest()["alpha.json"]
 
 
 def test_a_file_the_sync_heals_from_the_index_records_that_catalog(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1682,3 +1715,184 @@ def test_a_file_ahead_of_a_stale_index_has_no_update_revision(env: Env) -> None:
     row = env.rows()["alpha.json"]
 
     assert (row.status, row.local_revision, row.online_revision, row.update_revision) == ("current", 5, 3, None)
+
+
+# --- a restore does not need the network for the shipped file ----------------------------------------------------------
+
+
+def _restore(env: Env, name: str = "alpha.json", url: str | None = None) -> online.UpdateResult:
+    catalog = ExternalCatalog.load(env.folder, LOGGER, "7.1.0")
+    return online.restore_catalog_file(env.folder, env.bundled, url or env.server.url, LOGGER, catalog, name, "7.1.0")
+
+
+def test_a_restore_installs_the_shipped_file_when_the_newer_online_one_cannot_be_reached(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", revision=2))
+    env.check()
+    (env.folder / "alpha.json").unlink()
+    env.server.close()
+
+    result = _restore(env)
+
+    assert result.outcome == "added" and "shipped with Invoke" in result.message
+    assert env.read("alpha.json")["revision"] == 1
+
+
+def test_a_restore_installs_the_shipped_file_when_the_index_is_stale(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", revision=2))
+    env.check()
+    env.server.add_file("alpha.json", env.server.doc("alpha", revision=3))  # the catalog moved on since the check
+    (env.folder / "alpha.json").unlink()
+
+    result = _restore(env)
+
+    assert result.outcome == "added" and env.read("alpha.json")["revision"] == 1
+
+
+def test_a_restore_installs_the_shipped_file_even_where_an_own_file_defines_its_provider(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", revision=2))
+    env.check()
+    (env.folder / "alpha.json").rename(env.folder / "my-alpha.json")  # the admin's own file now defines the provider
+
+    result = _restore(env)
+
+    assert result.outcome == "added" and env.read("alpha.json")["revision"] == 1
+
+
+def test_a_restore_still_refuses_when_the_online_version_fails_and_the_shipped_one_is_older(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", ("m1", "online"), revision=3))
+    env.check()
+    env.apply(["alpha.json"])
+    (env.folder / "alpha.json").unlink()
+    env.server.close()
+
+    result = _restore(env)
+
+    assert result.outcome == "failed" and not (env.folder / "alpha.json").exists()
+
+
+def test_a_restore_after_a_fork_installs_the_shipped_file_when_the_configured_catalog_is_unreachable(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _installed_from_the_fork(env, fork, revision=9)
+    env.server.add_file("alpha.json", env.server.doc("alpha", revision=3))
+    env.check()
+    (env.folder / "alpha.json").unlink()
+    env.server.close()
+
+    assert _restore(env).outcome == "added" and env.read("alpha.json")["revision"] == 1
+
+
+# --- after a URL change nothing is downgraded before the new catalog was checked --------------------------------------------
+
+
+def test_a_file_from_another_catalog_is_not_offered_a_lower_revision_before_the_new_catalog_was_checked(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _installed_from_the_fork(env, fork, revision=9)
+
+    row = _rows_for(env, env.server.url)["alpha.json"]
+    results = _apply_from(env, env.server.url)
+
+    assert (row.status, row.update_available, row.update_revision) == ("current", False, None)
+    assert results == {} and env.read("alpha.json")["revision"] == 9
+
+
+def test_a_deleted_file_from_another_catalog_can_be_restored_from_the_shipped_file_before_a_check(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _installed_from_the_fork(env, fork, revision=9)
+    (env.folder / "alpha.json").unlink()
+
+    assert _apply_from(env, env.server.url, ["alpha.json"])["alpha.json"].outcome == "added"
+    assert env.read("alpha.json")["revision"] == 1
+
+
+# --- a file nobody could read is not replaced -----------------------------------------------------------------------------
+
+
+def test_an_overwrite_does_not_replace_a_file_that_cannot_be_read(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    env.edit("alpha.json", "precious")
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self == env.folder / "alpha.json":
+            raise PermissionError(13, "Access is denied")
+        return real(self)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", read_bytes)
+        result = env.apply(["alpha.json"], overwrite=("alpha.json",))["alpha.json"]
+
+    assert result.outcome == "skipped" and "cannot be read" in result.message
+    assert env.read("alpha.json")["models"][0]["description"] == "precious"
+
+
+# --- planning reads the manifest the way it writes it ----------------------------------------------------------------------
+
+
+def test_planning_raises_when_the_manifest_cannot_be_read_but_reading_goes_on(
+    env: Env, unreadable_manifest: None
+) -> None:
+    assert [s.name for s in catalog_file_states(env.bundled, env.folder, LOGGER)] == ["alpha.json", "beta.json"]
+    with pytest.raises(ManifestUnreadable):
+        catalog_file_states(env.bundled, env.folder, LOGGER, strict=True)
+    with pytest.raises(ManifestUnreadable):
+        official_providers(env.bundled, env.folder, LOGGER, strict=True)
+
+
+# --- a provider the admin deleted stays gone when the manifest cannot be read ------------------------------------------------
+
+
+def test_a_provider_the_admin_deleted_is_not_loaded_from_the_shipped_copy_when_the_manifest_cannot_be_read(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (env.folder / "alpha.json").unlink()
+    load_external_catalog(env.config, LOGGER, env.bundled)  # the sync records the deletion
+    with monkeypatch.context() as patch:
+        real = Path.read_text
+        patch.setattr(
+            Path,
+            "read_text",
+            lambda self, *a, **k: (_ for _ in ()).throw(PermissionError(13, "Access is denied"))
+            if self.name == MANIFEST_NAME
+            else real(self, *a, **k),
+        )
+        catalog = load_external_catalog(env.config, LOGGER, env.bundled)
+
+    assert set(catalog.providers) == {"beta"}
+    assert catalog.folder_error is not None and "alpha.json" in catalog.folder_error
+
+
+def test_a_shipped_file_the_sync_could_not_write_is_still_loaded_from_the_shipped_copy(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.app.services.external_generation import external_catalog_folder as folder_module
+
+    (env.folder / "alpha.json").unlink()
+    (env.folder / MANIFEST_NAME).unlink()  # nothing says it was deleted on purpose
+    real = folder_module.write_atomically
+
+    def locked(path: Path, data: bytes) -> None:
+        if path.name == "alpha.json":
+            raise PermissionError(13, "Access is denied")
+        real(path, data)
+
+    monkeypatch.setattr(folder_module, "write_atomically", locked)
+
+    catalog = load_external_catalog(env.config, LOGGER, env.bundled)
+
+    assert "alpha" in catalog.providers and "alpha.json" in (catalog.folder_error or "")
+
+
+# --- a shipped file that is missing is a removed file, for the rows too -------------------------------------------------------
+
+
+def test_a_shipped_file_missing_from_the_folder_is_a_removed_row_not_a_new_one(env: Env) -> None:
+    env.server.add_file("alpha.json", env.server.doc("alpha", revision=2))
+    env.check()
+    (env.folder / "alpha.json").unlink()
+    (env.folder / MANIFEST_NAME).unlink()  # the sync never wrote it, nothing records it
+
+    row = env.rows()["alpha.json"]
+
+    assert (row.kind, row.status) == ("official_removed", "removed")

@@ -780,7 +780,7 @@ def test_a_restore_whose_manifest_cannot_be_written_still_reports_the_restored_f
     assert "alpha" in invoker.services.external_generation.catalog.providers
 
 
-def test_a_removal_whose_manifest_cannot_be_written_says_the_file_is_gone_and_reloads(
+def test_a_removal_whose_manifest_cannot_be_written_changes_nothing_and_says_so(
     client: TestClient,
     invoker: Invoker,
     online: OnlineCatalogServer,
@@ -792,14 +792,15 @@ def test_a_removal_whose_manifest_cannot_be_written_says_the_file_is_gone_and_re
     client.post("/api/v1/app/external_models/catalog/update", json={"files": ["gamma.json"]})
     online.drop_file("gamma.json")
     client.post("/api/v1/app/external_models/catalog/check")
+    before = invoker.services.external_generation.catalog
     _fail_manifest_writes(monkeypatch)
 
     response = client.post("/api/v1/app/external_models/catalog/files/gamma.json/remove")
 
     assert response.status_code == 409
-    assert "was removed" in response.json()["detail"] and "Access is denied" in response.json()["detail"]
-    assert not (config.external_models_path / "gamma.json").exists()
-    assert "gamma" not in invoker.services.external_generation.catalog.providers
+    assert "Could not remove" in response.json()["detail"] and "Access is denied" in response.json()["detail"]
+    assert (config.external_models_path / "gamma.json").is_file()
+    assert invoker.services.external_generation.catalog is before and "gamma" in before.providers
 
 
 def test_a_check_answers_with_its_result_when_the_folder_cannot_store_it(

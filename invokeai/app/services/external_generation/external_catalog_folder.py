@@ -72,6 +72,8 @@ class CatalogFileState:
     # The catalog URL the file was installed from; None for a shipped file. Revisions are only comparable within one
     # catalog, so a file from another URL than the configured one is not compared by its recorded revision.
     catalog_url: str | None = None
+    # A shipped file that is not in the folder and that the manifest does not know: the sync never wrote it.
+    untracked: bool = False
 
 
 class ManifestNotWritten(OSError):
@@ -90,10 +92,12 @@ class CatalogFileChanged(Exception):
     """The file is not what the caller decided on: an install is refused when the file changed since it was read, or,
     for a new file, when a file of that name (in any letter case) exists."""
 
-    def __init__(self, name: str, existing: str | None = None) -> None:
+    def __init__(self, name: str, existing: str | None = None, *, unreadable: bool = False) -> None:
         self.name = name
         # With a new file: the name of the file that is in the way, when it differs from `name` only in letter case.
         self.existing = existing if existing is not None and existing != name else None
+        # The file cannot be read, so nobody can say whether it is what the caller saw.
+        self.unreadable = unreadable
         super().__init__(f"{name} changed while it was being updated")
 
 
@@ -238,20 +242,16 @@ def raw_provider_id(data: bytes) -> str | None:
     return provider_id if isinstance(provider_id, str) else None
 
 
-def _manifest_for_reading(folder: Path, logger: Logger) -> dict[str, _ManifestEntry]:
+def _manifest_for_reading(folder: Path, logger: Logger, strict: bool = False) -> dict[str, _ManifestEntry]:
     """The manifest's entries for a caller that only reads. One that cannot be read counts as empty here, which no
-    caller may write back."""
+    caller may write back; with `strict` it raises `ManifestUnreadable` instead, for a caller that plans a write."""
     try:
         return _read_manifest(folder, logger) or {}
     except ManifestUnreadable as exc:
+        if strict:
+            raise
         logger.warning("External models folder: %s", exc.strerror)
         return {}
-
-
-def ensure_manifest_readable(folder: Path, logger: Logger) -> None:
-    """Raises `ManifestUnreadable` when the manifest exists but cannot be read."""
-    with _FOLDER_LOCK:
-        _read_manifest(folder, logger)
 
 
 def _record(entries: dict[str, _ManifestEntry], name: str, sha256: str, revision: int) -> None:
@@ -263,7 +263,14 @@ def _record(entries: dict[str, _ManifestEntry], name: str, sha256: str, revision
     )
 
 
-def _sync_file(name: str, source: Path, folder: Path, entries: dict[str, _ManifestEntry], logger: Logger) -> None:
+def _sync_file(
+    name: str,
+    source: Path,
+    folder: Path,
+    entries: dict[str, _ManifestEntry],
+    logger: Logger,
+    online_url: str | None,
+) -> None:
     data = source.read_bytes()
     bundled_hash = _hash(data)
     bundled_revision = file_revision(data) or 0
@@ -285,8 +292,11 @@ def _sync_file(name: str, source: Path, folder: Path, entries: dict[str, _Manife
     elif current is None:
         entry.removed = True
     elif current == entry.sha256:
-        # Only a higher revision replaces the file: one updated online is not taken back by an older bundled one.
-        if bundled_revision > entry.revision:
+        # Only a higher revision replaces the file: one updated online is not taken back by an older bundled one. A
+        # file from another catalog than the configured one is not compared at all: switching it is the admin's call.
+        if entry.catalog_url is not None and online_url is not None and entry.catalog_url != online_url:
+            logger.debug("External models folder: %s came from another online catalog; kept", name)
+        elif bundled_revision > entry.revision:
             write_atomically(target, data)
             _record(entries, name, bundled_hash, bundled_revision)
         elif bundled_revision == entry.revision:
@@ -333,7 +343,8 @@ def sync_official_catalog_files(
 
     `online_index` is the last online check's index, if any: a file whose bytes are the ones it lists is official at
     that revision (so an interrupted online update heals), and an untouched file Invoke no longer ships is kept while the
-    index still lists it, as a file the online catalog added. `online_url` is the catalog that index came from.
+    index still lists it, as a file the online catalog added. `online_url` is the configured catalog, the one the index came from. An untouched file that came from another
+    catalog is never replaced by a higher shipped revision.
 
     A file that cannot be handled (locked, unreadable, a directory in its place, a folder that cannot be written) is
     logged and left alone; the others are still synced and the manifest is written. Returns what failed, one text per
@@ -357,7 +368,7 @@ def sync_official_catalog_files(
 
         for name, source in bundled.items():
             try:
-                _sync_file(name, source, folder, entries, logger)
+                _sync_file(name, source, folder, entries, logger, online_url)
             except OSError as exc:
                 logger.warning("External models folder: cannot sync %s: %s", name, exc)
                 failures.append(f"{name}: {exc.strerror or exc}")
@@ -396,25 +407,28 @@ def sync_official_catalog_files(
         return failures
 
 
-def catalog_file_states(bundled_dir: Path, folder: Path, logger: Logger) -> list[CatalogFileState]:
-    """What each file of the folder is, and the official files the admin removed.
+def catalog_file_states(
+    bundled_dir: Path, folder: Path, logger: Logger, *, strict: bool = False
+) -> list[CatalogFileState]:
+    """What each file of the folder is, and the shipped files that are not in it (`official_removed`).
 
     A file with the name of a shipped file is the shipped one when its bytes equal it, as in the sync, even where the
-    manifest does not say so. Never raises: a file that cannot be read counts as edited. A manifest that cannot be read
-    counts as empty, so files only it knows (those the online catalog added) show as the admin's own until it can be
-    read."""
+    manifest says so. A file that cannot be read counts as edited. A manifest that cannot be read counts as empty, so
+    files only it knows (those the online catalog added) show as the admin's own until it can be read; with `strict` it
+    raises `ManifestUnreadable` instead, for a caller that plans a write."""
     with _FOLDER_LOCK:
         bundled = bundled_files(bundled_dir)
-        entries = _manifest_for_reading(folder, logger)
+        entries = _manifest_for_reading(folder, logger, strict)
         states: list[CatalogFileState] = []
         try:
             present = {path.name for path in folder.glob("*.json") if not path.name.startswith(".") and path.is_file()}
         except OSError:
             present = set()
         online_tracked = {name for name, entry in entries.items() if entry.online and name not in bundled}
-        # A shipped file the manifest knows but the folder lacks was deleted (the sync has not marked it yet, if it
-        # was deleted since): it is removed, at the revision it was.
-        deleted = {n for n, e in entries.items() if n in bundled and (e.removed or n not in present)}
+        # A shipped file that is not in the folder is removed: deleted by the admin, or never written (`untracked`).
+        deleted = {n for n in bundled if n not in present} | {
+            n for n, e in entries.items() if e.removed and n in bundled
+        }
         for name in sorted(present | online_tracked | deleted):
             current, local_revision = _state_of(folder / name) if name in present else (None, None)
             if name not in bundled and name not in online_tracked:
@@ -448,6 +462,7 @@ def catalog_file_states(bundled_dir: Path, folder: Path, logger: Logger) -> list
                     sha256=current,
                     bundled_sha256=bundled_hash,
                     # A file that equals the shipped one is the shipped one, whatever the manifest recorded.
+                    untracked=current is None and name in bundled and entry is None,
                     catalog_url=(
                         None
                         if current is not None and current == bundled_hash
@@ -460,13 +475,13 @@ def catalog_file_states(bundled_dir: Path, folder: Path, logger: Logger) -> list
         return states
 
 
-def official_providers(bundled_dir: Path, folder: Path, logger: Logger) -> dict[str, str]:
+def official_providers(bundled_dir: Path, folder: Path, logger: Logger, *, strict: bool = False) -> dict[str, str]:
     """The provider ID of each official file, by file name: the files Invoke ships, and those the online catalog added.
     Their IDs belong to the official files."""
     with _FOLDER_LOCK:
         online = {
             name: entry.provider
-            for name, entry in _manifest_for_reading(folder, logger).items()
+            for name, entry in _manifest_for_reading(folder, logger, strict).items()
             if entry.online and entry.provider
         }
     return {**online, **bundled_providers(bundled_dir)}
@@ -479,8 +494,13 @@ def _require_unchanged(folder: Path, name: str, expected_sha256: str | None) -> 
         existing = next((path.name for path in folder.iterdir() if path.name.casefold() == name.casefold()), None)
         if existing is not None:
             raise CatalogFileChanged(name, existing)
-    elif _state_of(folder / name)[0] != expected_sha256:
-        raise CatalogFileChanged(name)
+    else:
+        current = _state_of(folder / name)[0]
+        if _UNREADABLE in (current, expected_sha256):
+            # A file nobody could read is not one the admin agreed to replace.
+            raise CatalogFileChanged(name, unreadable=True)
+        if current != expected_sha256:
+            raise CatalogFileChanged(name)
 
 
 def install_official_file(
@@ -560,21 +580,29 @@ def restore_official_file(
 
 def forget_online_file(bundled_dir: Path, folder: Path, name: str, logger: Logger) -> None:
     """Take a file the online catalog added out of the official files: an untouched one is deleted; an edited one
-    stays as the admin's own file. Raises `KeyError` when `name` is not such a file, and `OSError` when the file
-    cannot be deleted or the manifest cannot be read. Raises `ManifestNotWritten` when the file was dealt with but the
-    manifest could not say so."""
+    stays as the admin's own file. Raises `KeyError` when `name` is not such a file. Raises `OSError` when the manifest
+    cannot be read or written, or the file cannot be deleted; nothing has changed then.
+
+    The manifest is written first: if that fails the file is untouched, and if the delete fails afterwards the entry is
+    put back, so the file stays an official online file and the removal can be retried."""
     with _FOLDER_LOCK:
         entries = _read_manifest(folder, logger) or {}
         entry = entries.get(name)
         if entry is None or not entry.online or name in bundled_files(bundled_dir):
             raise KeyError(name)
-        if not entry.removed and _file_hash(folder / name) == entry.sha256:
-            (folder / name).unlink(missing_ok=True)
+        untouched = not entry.removed and _file_hash(folder / name) == entry.sha256
         del entries[name]
-        try:
-            _write_manifest(folder, entries)
-        except OSError as exc:
-            raise ManifestNotWritten(exc.errno, exc.strerror or str(exc)) from exc
+        _write_manifest(folder, entries)
+        if untouched:
+            try:
+                (folder / name).unlink(missing_ok=True)
+            except OSError:
+                entries[name] = entry
+                try:
+                    _write_manifest(folder, entries)
+                except OSError:
+                    pass
+                raise
 
 
 def load_external_catalog(
@@ -610,12 +638,16 @@ def load_external_catalog(
     # An edited official file keeps its official rank: the admin's own files override it.
     states = catalog_file_states(bundled_dir, folder, logger)
     official = {state.name for state in states if state.kind in ("official", "official_modified")}
-    removed = {state.name for state in states if state.kind == "official_removed"}
-    present = {state.name for state in states}
     # A shipped file that is neither in the folder nor deleted on purpose (the sync could not write it) is loaded from
-    # the shipped copy, read-only, so the providers do not vanish from a folder that cannot be written.
+    # the shipped copy, read-only, so the providers do not vanish from a folder that cannot be written. With a manifest
+    # that cannot be read nobody can tell, so such a file is not loaded (it may have been deleted on purpose).
     bundled = bundled_files(bundled_dir)
-    missing = sorted(set(bundled) - present - removed)
+    unrecorded = sorted(state.name for state in states if state.untracked)
+    try:
+        _read_manifest(folder, logger)
+        missing, unknown = unrecorded, []
+    except ManifestUnreadable:
+        missing, unknown = [], unrecorded
     catalog = ExternalCatalog.load(
         folder,
         logger,
@@ -625,10 +657,12 @@ def load_external_catalog(
         provider_of_file=shipped,
         extra_files=[bundled[name] for name in missing],
     )
-    if failures or missing:
+    if failures or missing or unknown:
         parts = [f"the external models folder could not be updated ({'; '.join(failures)})" if failures else ""]
         if missing:
             parts.append(f"{', '.join(missing)} loaded from the shipped copy, read-only")
+        if unknown:
+            parts.append(f"{', '.join(unknown)} not loaded: they may have been deleted on purpose")
         catalog.folder_error = "; ".join(part for part in parts if part)
         logger.error("External models folder: %s", catalog.folder_error)
     return catalog
