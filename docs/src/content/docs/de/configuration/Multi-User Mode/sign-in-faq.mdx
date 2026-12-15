@@ -8,7 +8,7 @@ sidebar:
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-Seit Invoke 7 öffnet sich eine neue oder aktualisierte Installation mit **Set up Invoke** und fragt nach einer E-Mail-Adresse und einem Passwort. Diese Seite beantwortet die Fragen, die dieser Bildschirm aufwirft. Kurz gesagt: Es ist ein lokales Konto. Invoke speichert es in seiner eigenen Datenbank auf dem Computer, auf dem Invoke läuft, und sendet nichts davon irgendwohin.
+Seit Invoke 7 öffnet sich eine neue oder aktualisierte Installation mit **Set up Invoke** und fragt nach einem Benutzernamen oder einer E-Mail-Adresse und einem Passwort. Diese Seite beantwortet die Fragen, die dieser Bildschirm aufwirft. Kurz gesagt: Es ist ein lokales Konto. Invoke speichert es in seiner eigenen Datenbank auf dem Computer, auf dem Invoke läuft, und sendet nichts davon irgendwohin.
 
 ## Warum Invoke eine Anmeldung verlangt
 
@@ -32,7 +32,7 @@ Ja, mit `multiuser: false` in `invokeai.yaml`, aber dieser Einzelbenutzermodus i
 
 ### Muss ich meine echte E-Mail-Adresse eingeben?
 
-Nein. Die E-Mail-Adresse ist nur Ihr Anmeldename. Sie muss wie eine E-Mail-Adresse aussehen, aber Invoke prüft nie, ob es sie gibt, und sendet nie etwas an sie: `me@localhost` funktioniert. Sie können sie später nicht ändern, wählen Sie also eine, die Sie sich merken.
+Nein. Die E-Mail-Adresse ist optional: Ein Benutzername und ein Passwort genügen, und Sie können sich mit beidem anmelden. Wenn Sie eine E-Mail-Adresse angeben, muss sie wie eine E-Mail-Adresse aussehen, aber Invoke prüft nie, ob es sie gibt, und sendet nie etwas an sie: `me@localhost` funktioniert. Sie können sie später unter **Account settings** ändern oder entfernen, solange das Konto einen Benutzernamen oder eine E-Mail-Adresse behält.
 
 ### Bekomme ich Spam, wenn ich meine echte Adresse verwende?
 
@@ -40,11 +40,11 @@ Nein. Die Adresse bleibt in der Datenbank von Invoke auf Ihrem Computer. Invoke 
 
 ### Was, wenn ich die verwendete E-Mail-Adresse vergesse?
 
-Führen Sie `invoke-userlist` aus, um alle Konten aufzulisten. Führen Sie es wie die anderen Kontobefehle in der Invoke-Umgebung aus: Öffnen Sie im Launcher die Befehlszeile mit der Schaltfläche `>`. Ihre Projekte und Bilder bleiben, wo sie sind.
+Führen Sie `invoke-userlist` aus, um alle Konten mit Benutzername und E-Mail-Adresse aufzulisten. Führen Sie es wie die anderen Kontobefehle in der Invoke-Umgebung aus: Öffnen Sie im Launcher die Befehlszeile mit der Schaltfläche `>`. Ihre Projekte und Bilder bleiben, wo sie sind.
 
 ### Was, wenn ich mein Passwort vergesse?
 
-Setzen Sie ein neues mit `invoke-usermod --email <your email> --password <new password>`, wie oben in der Invoke-Umgebung. Das funktioniert, ob Invoke läuft oder nicht. Ein so gesetztes Passwort braucht mindestens 8 Zeichen mit einem Großbuchstaben, einem Kleinbuchstaben und einer Ziffer. Ihre Projekte, Bilder und Modelle bleiben, wie sie sind.
+Setzen Sie ein neues mit `invoke-usermod --user <your username or email> --password <new password>`, wie oben in der Invoke-Umgebung. Das funktioniert, ob Invoke läuft oder nicht. Ein so gesetztes Passwort braucht mindestens 8 Zeichen mit einem Großbuchstaben, einem Kleinbuchstaben und einer Ziffer. Ihre Projekte, Bilder und Modelle bleiben, wie sie sind.
 
 ### Brauche ich ein starkes Passwort oder einen Passwortmanager?
 

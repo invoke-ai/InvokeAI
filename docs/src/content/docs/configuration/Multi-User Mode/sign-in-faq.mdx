@@ -8,7 +8,7 @@ sidebar:
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-Since Invoke 7, a new or upgraded install opens on **Set up Invoke** and asks for an email address and a password. This page answers the questions that screen raises. In short: it is a local account. Invoke keeps it in its own database, on the computer Invoke runs on, and sends nothing about it anywhere.
+Since Invoke 7, a new or upgraded install opens on **Set up Invoke** and asks for a username or an email address, and a password. This page answers the questions that screen raises. In short: it is a local account. Invoke keeps it in its own database, on the computer Invoke runs on, and sends nothing about it anywhere.
 
 ## Why Invoke asks you to sign in
 
@@ -32,7 +32,7 @@ Yes, with `multiuser: false` in `invokeai.yaml`, but this single-user mode is de
 
 ### Do I need to enter my real email address?
 
-No. The email address is only your sign-in name. It has to look like an email address, but Invoke never checks that it exists and never sends anything to it: `me@localhost` works. You cannot change it later, so pick one you will remember.
+No. The email is optional: a username and a password are enough, and you can sign in with either. If you give an email, it has to look like an email address, but Invoke never checks that it exists and never sends anything to it: `me@localhost` works. You can change or remove it later in **Account settings**, as long as the account keeps a username or an email.
 
 ### Will I get spam if I use my real address?
 
@@ -40,11 +40,11 @@ No. The address stays in Invoke's database on your computer. Invoke has no mail 
 
 ### What if I forget the email address I used?
 
-Run `invoke-userlist` to list every account. Run it, like the other account commands, in the Invoke environment: in the launcher, open its command line with the `>` button. Your projects and images stay where they are.
+Run `invoke-userlist` to list every account with its username and email. Run it, like the other account commands, in the Invoke environment: in the launcher, open its command line with the `>` button. Your projects and images stay where they are.
 
 ### What if I forget my password?
 
-Set a new one with `invoke-usermod --email <your email> --password <new password>`, in the Invoke environment as above. It works whether or not Invoke is running. A password set this way needs at least 8 characters with an uppercase letter, a lowercase letter and a digit. Your projects, images and models stay as they are.
+Set a new one with `invoke-usermod --user <your username or email> --password <new password>`, in the Invoke environment as above. It works whether or not Invoke is running. A password set this way needs at least 8 characters with an uppercase letter, a lowercase letter and a digit. Your projects, images and models stay as they are.
 
 ### Do I need a strong password or a password manager?
 

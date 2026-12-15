@@ -5,10 +5,12 @@ import re
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -129,6 +131,23 @@ async def http_error(request: Request, error: StarletteHTTPException) -> Respons
     if transient is not None:
         return _database_busy(request, transient)
     return await http_exception_handler(request, error)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    # FastAPI's answer, but for the lone surrogates a body can carry: each error echoes its input, and a response that
+    # cannot be encoded as UTF-8 would turn the 422 into a 500.
+    return JSONResponse(status_code=422, content={"detail": _without_lone_surrogates(jsonable_encoder(error.errors()))})
+
+
+def _without_lone_surrogates(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="replace").decode("utf-8")
+    if isinstance(value, list):
+        return [_without_lone_surrogates(item) for item in value]
+    if isinstance(value, dict):
+        return {_without_lone_surrogates(key): _without_lone_surrogates(item) for key, item in value.items()}
+    return value
 
 
 def _database_busy(request: Request, error: TransientDatabaseError) -> JSONResponse:

@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { AuthFormAlert, AuthScreen } from './AuthScreen';
 import { PasswordInput, PasswordStrengthMeter } from './PasswordInput';
 
-const INITIAL_VALUES: SetupFormValues = { confirmPassword: '', displayName: '', email: '', password: '' };
+const INITIAL_VALUES: SetupFormValues = { confirmPassword: '', email: '', password: '', username: '' };
 const EARLIER_WORK_GUIDE_URL = `${DOCS_URL}configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode`;
 const SIGN_IN_FAQ_URL = `${DOCS_URL}configuration/multi-user-mode/sign-in-faq/`;
 
@@ -34,7 +34,7 @@ export const SetupScreen = () => {
     () =>
       form.handleSubmit(async (values) => {
         try {
-          await completeAdminSetup(values.email, values.displayName.trim() || null, values.password);
+          await completeAdminSetup({ email: values.email || null, username: values.username || null }, values.password);
         } catch (error) {
           if (isLoginAttemptSupersededError(error)) {
             return;
@@ -61,12 +61,12 @@ export const SetupScreen = () => {
     },
     [submit]
   );
-  const handleEmailChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => form.setValue('email', event.target.value),
+  const handleUsernameChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => form.setValue('username', event.target.value),
     [form]
   );
-  const handleDisplayNameChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => form.setValue('displayName', event.target.value),
+  const handleEmailChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => form.setValue('email', event.target.value),
     [form]
   );
   const handlePasswordChange = useCallback(
@@ -88,24 +88,25 @@ export const SetupScreen = () => {
       <chakra.form display="flex" flexDirection="column" gap="4" onSubmit={handleSubmit}>
         {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
         <LocalAccountNote />
-        <Field error={form.errors.email} helpText={t('auth.setupEmailHelp')} label={t('users.email')}>
+        <Field error={form.errors.username} label={t('users.username')}>
+          <Input
+            aria-invalid={form.errors.username ? true : undefined}
+            autoComplete="username"
+            autoFocus
+            placeholder={t('auth.administrator')}
+            size="lg"
+            value={form.values.username}
+            onChange={handleUsernameChange}
+          />
+        </Field>
+        <Field error={form.errors.email} helpText={t('auth.setupEmailHelp')} label={t('users.emailOptional')}>
           <Input
             aria-invalid={form.errors.email ? true : undefined}
             autoComplete="email"
-            autoFocus
             placeholder="admin@example.com"
             size="lg"
             value={form.values.email}
             onChange={handleEmailChange}
-          />
-        </Field>
-        <Field helpText={t('auth.displayNameHelp')} label={t('users.displayName')}>
-          <Input
-            autoComplete="name"
-            placeholder={t('auth.administrator')}
-            size="lg"
-            value={form.values.displayName}
-            onChange={handleDisplayNameChange}
           />
         </Field>
         <Field
