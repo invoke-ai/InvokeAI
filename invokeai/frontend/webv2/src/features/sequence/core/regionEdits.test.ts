@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Region, SequenceDocument } from './document';
+import type { Clip, Region, SequenceDocument } from './document';
 import type { EditResult } from './edits';
 
+import { addSegmentCandidates } from './document';
 import {
   acceptCandidate,
   addRegion,
+  addTransition,
   convertRegionToClips,
   createFreeRegion,
+  detachRegion,
   discardCandidates,
+  extendClip,
   fitRegion,
+  moveClip,
+  generateTransition,
   moveRegion,
   REGION_NOT_ACCEPTED,
   regenerateSpan,
@@ -22,11 +28,16 @@ import {
   setRegionEdge,
   setRegionHideName,
   setRegionPrompt,
+  setTransitionType,
+  spanOnClips,
   TAKE_SOUND_BLOCKED,
   TAKE_TOO_SHORT,
+  TRANSITION_APART,
   trimClip,
+  unlinkKeyframe,
   updateTrack,
 } from './edits';
+import { sequenceEnd } from './render';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const expectDocument = (result: EditResult): SequenceDocument => {
@@ -37,6 +48,8 @@ const expectDocument = (result: EditResult): SequenceDocument => {
 };
 
 const regionOf = (doc: SequenceDocument): Region => doc.regions[0]!;
+
+const MEDIA = { fps: 24, height: 720, width: 1280 };
 
 const take = (id: string) => ({ id, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });
 
@@ -550,5 +563,374 @@ describe('convertRegionToClips', () => {
     });
     const locked = expectDocument(updateTrack(doc, 'v1', { locked: true }));
     expect(convertRegionToClips(locked, 'r', {})).toMatchObject({ error: { code: 'locked', trackId: 'v1' } });
+  });
+});
+
+describe('linked keyframes and attached regions', () => {
+  const link = { clipId: 'c', edge: 'last' as const, sourceAt: 2 * SECOND, videoName: 'c.mp4' };
+  /** Clip c (0-2 s) and region r after it, keyed from c's last frame and attached to its end. */
+  const following = () =>
+    makeDocument({
+      clips: [makeClip('c')],
+      format: FORMAT_24,
+      regions: [
+        makeRegion('r', {
+          attach: { clipId: 'c', edge: 'end' },
+          keyframes: [makeKeyframe('k', 0, link)],
+          start: 2 * SECOND,
+        }),
+      ],
+    });
+
+  it('clears out of date when a new take is accepted', () => {
+    const doc = offered();
+    const stale = {
+      ...doc,
+      regions: [
+        { ...regionOf(doc), segments: [{ ...regionOf(doc).segments[0]!, acceptedCandidateId: 't1', outOfDate: true }] },
+      ],
+    };
+    const accepted = expectDocument(acceptCandidate(stale, 'r', 'r-seg0', 't2', null));
+    expect(regionOf(accepted).segments[0]).toMatchObject({ acceptedCandidateId: 't2', outOfDate: false });
+  });
+
+  it('unlinks a keyframe, keeping its image, so its clip no longer flags it', () => {
+    const unlinked = expectDocument(unlinkKeyframe(following(), 'r', 'k'));
+    expect(regionOf(unlinked).keyframes[0]).toMatchObject({
+      image: { imageName: 'k.png' },
+      link: null,
+      sourceChanged: false,
+    });
+    const trimmed = expectDocument(trimClip(unlinked, 'c', 'out', SECOND));
+    expect(regionOf(trimmed).keyframes[0]!.sourceChanged).toBe(false);
+  });
+
+  it('says a keyframe lost its source when its clip is deleted', () => {
+    const removed = expectDocument(removeClip(following(), 'c'));
+    expect(regionOf(removed).keyframes[0]).toMatchObject({ link: null, sourceChanged: true });
+  });
+
+  it('detaches a region, which then stays put when its clip is trimmed', () => {
+    const detached = expectDocument(detachRegion(following(), 'r'));
+    expect(regionOf(detached).attach).toBeNull();
+    const trimmed = expectDocument(trimClip(detached, 'c', 'out', SECOND));
+    expect(regionOf(trimmed)).toMatchObject({ keyframes: [{ link, sourceChanged: true }], start: 2 * SECOND });
+  });
+});
+
+describe('extending a clip', () => {
+  // c shows 0-1.5 s of its 2 s video; the extension continues from its out point.
+  const trimmed = () =>
+    makeDocument({
+      clips: [makeClip('c', { source: { in: 0, out: 1.5 * SECOND, stream: 'video', videoName: 'c.mp4' } })],
+      format: FORMAT_24,
+    });
+
+  it('adds an extend region attached at the end of a trimmed clip', () => {
+    const doc = expectDocument(extendClip(trimmed(), 'c', 3 * SECOND));
+    expect(regionOf(doc)).toMatchObject({
+      attach: { clipId: 'c', edge: 'end' },
+      duration: 3 * SECOND,
+      keyframes: [],
+      kind: 'extend',
+      start: 1.5 * SECOND,
+      trackId: 'v1',
+    });
+    expect(regionOf(doc).segments).toHaveLength(1);
+    expect(extendClip(expectDocument(updateTrack(trimmed(), 'v1', { locked: true })), 'c', SECOND)).toMatchObject({
+      error: { code: 'locked' },
+    });
+  });
+
+  it('plays a take from its offset: in the region, once converted, and in the render length', () => {
+    const extended = expectDocument(extendClip(trimmed(), 'c', 3 * SECOND));
+    const region = regionOf(extended);
+    // The run's video is the source up to 1.5 s, then 2 s of new frames.
+    const arrived = addSegmentCandidates(
+      extended,
+      { in: 1.5 * SECOND, regionId: region.id, segmentId: region.segments[0]!.id, sequenceId: extended.id },
+      'q',
+      [{ index: 0, videoName: 'ext.mp4' }],
+      () => 1
+    ) as SequenceDocument;
+    const candidate = regionOf(arrived).segments[0]!.candidates[0]!;
+    expect(candidate.in).toBe(1.5 * SECOND);
+    const accepted = expectDocument(acceptCandidate(arrived, region.id, region.segments[0]!.id, candidate.id, null));
+
+    expect(sequenceEnd(accepted, { 'ext.mp4': 3.5 * SECOND })).toBe(3.5 * SECOND);
+    const converted = expectDocument(convertRegionToClips(accepted, region.id, { 'ext.mp4': 3.5 * SECOND }));
+    expect(converted.clips[1]).toMatchObject({
+      source: { in: 1.5 * SECOND, out: 3.5 * SECOND, videoName: 'ext.mp4' },
+      start: 1.5 * SECOND,
+    });
+  });
+});
+
+describe('a stale extension', () => {
+  // c shows 0-1.5 s; its extension's take t was made continuing from 1.5 s.
+  const accepted = (sourceOut: number) => {
+    const extended = expectDocument(
+      extendClip(
+        makeDocument({
+          clips: [makeClip('c', { source: { in: 0, out: 1.5 * SECOND, stream: 'video', videoName: 'c.mp4' } })],
+          format: FORMAT_24,
+        }),
+        'c',
+        SECOND
+      )
+    );
+    const region = regionOf(extended);
+    const segment = region.segments[0]!;
+    const offered = {
+      ...extended,
+      regions: [{ ...region, segments: [{ ...segment, candidates: [{ ...take('t'), in: SECOND, sourceOut }] }] }],
+    };
+    return expectDocument(acceptCandidate(offered, region.id, segment.id, 't', null));
+  };
+
+  it('goes out of date once its clip no longer ends where the take continued from', () => {
+    expect(regionOf(accepted(1.5 * SECOND)).segments[0]!.outOfDate).toBe(false);
+    const trimmed = expectDocument(trimClip(accepted(1.5 * SECOND), 'c', 'out', SECOND));
+    expect(regionOf(trimmed)).toMatchObject({ segments: [{ outOfDate: true }], start: SECOND });
+  });
+
+  it('is out of date when accepted, if made before its clip was trimmed', () => {
+    expect(regionOf(accepted(2 * SECOND)).segments[0]!.outOfDate).toBe(true);
+  });
+});
+
+describe('generated transitions', () => {
+  // v and w (2 s each) with linked sound, joined by a 1 s dissolve: w starts at 1 s.
+  const blended = () =>
+    expectDocument(
+      addTransition(
+        makeDocument({
+          clips: [
+            makeClip('v', { linkId: 'L1' }),
+            makeClip('a', { linkId: 'L1' }, 'audio'),
+            makeClip('w', { linkId: 'L2', start: 2 * SECOND }),
+            makeClip('b', { linkId: 'L2', start: 2 * SECOND }, 'audio'),
+          ],
+          format: FORMAT_24,
+        }),
+        'v',
+        'dissolve'
+      )
+    );
+
+  it('opens a gap the length of the blend with a bridge between the frames either side, and blends again exactly', () => {
+    const doc = blended();
+    const transition = doc.transitions[0]!;
+    const generated = expectDocument(generateTransition(doc, transition.id, { after: 'w0.png', before: 'v1.png' }));
+
+    expect(generated.clips.map((clip) => [clip.id, clip.start])).toEqual([
+      ['v', 0],
+      ['a', 0],
+      ['w', 3 * SECOND],
+      ['b', 3 * SECOND],
+    ]);
+    const bridge = regionOf(generated);
+    expect(bridge).toMatchObject({
+      attach: { clipId: 'v', edge: 'end' },
+      duration: SECOND,
+      keyframes: [
+        { at: 0, image: { imageName: 'v1.png' }, link: { clipId: 'v', edge: 'last', sourceAt: 2 * SECOND } },
+        { at: SECOND, image: { imageName: 'w0.png' }, link: { clipId: 'w', edge: 'first', sourceAt: 0 } },
+      ],
+      kind: 'bridge',
+      start: 2 * SECOND,
+      trackId: 'v1',
+    });
+    expect(generated.transitions).toEqual([{ ...transition, regionId: bridge.id, type: 'generate' }]);
+
+    expect(expectDocument(setTransitionType(generated, transition.id, 'dip'))).toEqual({
+      ...doc,
+      transitions: [{ ...transition, type: 'dip' }],
+    });
+  });
+
+  it('is refused when the later clips cannot move on, or the track is locked', () => {
+    const doc = blended();
+    const transition = doc.transitions[0]!;
+    const images = { after: 'w0.png', before: 'v1.png' };
+    const crowded = { ...doc, clips: [...doc.clips, makeClip('x', { start: 3 * SECOND }, 'audio')] };
+    expect(generateTransition(crowded, transition.id, images)).toMatchObject({ error: { code: 'invalid' }, ok: false });
+    const locked = expectDocument(updateTrack(doc, 'v1', { locked: true }));
+    expect(generateTransition(locked, transition.id, images)).toMatchObject({ error: { code: 'locked' } });
+  });
+});
+
+describe('spanOnClips', () => {
+  it('puts a span over a region on the clip its take becomes, unless no take plays there', () => {
+    const doc = offered();
+    const accepted = expectDocument(acceptCandidate(doc, 'r', 'r-seg0', 't1', null));
+    const span = { end: 2 * SECOND, itemId: 'r', start: 1.5 * SECOND };
+
+    expect(spanOnClips(doc, span, {})).toEqual({ problem: 'noTake' });
+    // t1 runs 0.5 s: nothing of it plays at 1.5 s.
+    expect(spanOnClips(accepted, span, { 't1.mp4': 0.5 * SECOND })).toEqual({ problem: 'noTake' });
+    const on = spanOnClips(accepted, span, { 't1.mp4': 2 * SECOND });
+    if ('problem' in on) {
+      throw new Error(on.problem);
+    }
+    expect(on.document.regions).toEqual([]);
+    expect(on.document.clips.find((clip) => clip.id === on.clipId)).toMatchObject({
+      source: { videoName: 't1.mp4' },
+      start: SECOND,
+    });
+  });
+});
+
+describe('generated transitions and their region, after later edits', () => {
+  // v and w (2 s each, linked sound) generated across: w at 3 s, the 1 s bridge at 2 s.
+  const generated = () => {
+    const blended = expectDocument(
+      addTransition(
+        makeDocument({
+          clips: [
+            makeClip('v', { linkId: 'L1' }),
+            makeClip('a', { linkId: 'L1' }, 'audio'),
+            makeClip('w', { linkId: 'L2', start: 2 * SECOND }),
+            makeClip('b', { linkId: 'L2', start: 2 * SECOND }, 'audio'),
+          ],
+          format: FORMAT_24,
+          tracks: [
+            ...makeDocument().tracks,
+            { id: 'v2', kind: 'video' as const, locked: false, name: 'V2', off: false, solo: false },
+          ].sort((x, y) => (x.kind === y.kind ? 0 : x.kind === 'video' ? -1 : 1)),
+        }),
+        'v',
+        'dissolve'
+      )
+    );
+    return expectDocument(generateTransition(blended, blended.transitions[0]!.id, { after: 'w.png', before: 'v.png' }));
+  };
+  const withTake = (doc: SequenceDocument, regionId: string, sound: number | null) => {
+    const region = doc.regions.find((candidate) => candidate.id === regionId)!;
+    const segment = region.segments[0]!;
+    const offered = {
+      ...doc,
+      regions: doc.regions.map((other) =>
+        other.id === regionId ? { ...other, segments: [{ ...segment, candidates: [take('t')] }] } : other
+      ),
+    };
+    return expectDocument(acceptCandidate(offered, regionId, segment.id, 't', sound));
+  };
+  const soundOf = (doc: SequenceDocument) => doc.clips.find((clip) => clip.source.videoName === 't.mp4');
+
+  it('drops the transition with its bridge when the bridge is deleted', () => {
+    const doc = generated();
+    const removed = expectDocument(removeRegion(doc, regionOf(doc).id));
+    expect(removed).toMatchObject({ regions: [], transitions: [] });
+  });
+
+  it('removes the bridge take’s sound when the transition blends again', () => {
+    const bridged = generated();
+    const doc = withTake(bridged, regionOf(bridged).id, SECOND);
+    expect(soundOf(doc)).toMatchObject({ start: 2 * SECOND });
+    const blended = expectDocument(setTransitionType(doc, doc.transitions[0]!.id, 'wipe'));
+    expect(soundOf(blended)).toBeUndefined();
+  });
+
+  it('moves a take’s sound with its region when a ripple or its clip moves the region', () => {
+    const doc = generated();
+    const later = createFreeRegion('v1', 6 * SECOND, SECOND);
+    const added = withTake(expectDocument(addRegion(doc, later, MEDIA)), later.id, SECOND);
+    expect(soundOf(added)).toMatchObject({ start: 6 * SECOND });
+    const blended = expectDocument(setTransitionType(added, added.transitions[0]!.id, 'dissolve'));
+    expect(soundOf(blended)).toMatchObject({ start: 4 * SECOND });
+    // Other sound where it would land: the blend still happens, and the sound stays where it was.
+    // The take's sound alone on A2, with y where it would land.
+    const crowded = {
+      ...added,
+      clips: [
+        ...added.clips.map((clip) => (clip.id === soundOf(added)!.id ? { ...clip, trackId: 'a2' } : clip)),
+        makeClip(
+          'y',
+          {
+            source: { in: 0, out: 0.5 * SECOND, stream: 'audio', videoName: 'y.mp4' },
+            start: 4.25 * SECOND,
+            trackId: 'a2',
+          },
+          'audio'
+        ),
+      ],
+      tracks: [
+        ...added.tracks,
+        { id: 'a2', kind: 'audio' as const, locked: false, name: 'A2', off: false, solo: false },
+      ],
+    };
+    const stays = expectDocument(setTransitionType(crowded, crowded.transitions[0]!.id, 'dissolve'));
+    expect(stays.regions.find((region) => region.id === later.id)!.start).toBe(4 * SECOND);
+    expect(soundOf(stays)).toMatchObject({ start: 6 * SECOND });
+
+    const attached = { ...later, attach: { clipId: 'w', edge: 'end' as const }, id: 'att', start: 5 * SECOND };
+    const following = withTake(expectDocument(addRegion(generated(), attached, MEDIA)), 'att', SECOND);
+    const trimmed = expectDocument(trimClip(following, 'w', 'out', SECOND));
+    expect(trimmed.regions.find((region) => region.id === 'att')!.start).toBe(4 * SECOND);
+    expect(soundOf(trimmed)).toMatchObject({ start: 4 * SECOND });
+  });
+
+  it('is not held to a blend’s overlap rules', () => {
+    const doc = generated();
+    // w is now shorter than the transition, and a span near v's end no longer counts as inside a blend.
+    expect(trimClip(doc, 'w', 'out', 0.5 * SECOND).ok).toBe(true);
+    expect(regenerateSpanProblem(doc, 'v', 1.2 * SECOND, 1.8 * SECOND)).toBeNull();
+  });
+
+  it('cannot blend again once the later clip has left the track', () => {
+    const moved = expectDocument(moveClip(generated(), 'w', 3 * SECOND, 'v2'));
+    const result = setTransitionType(moved, moved.transitions[0]!.id, 'dissolve');
+    expect(result.ok ? [] : (result.error as { issues: string[] }).issues[0]).toMatch(
+      new RegExp(`^${TRANSITION_APART}`)
+    );
+  });
+});
+
+describe('a take’s sound that cannot follow its region', () => {
+  // c on V1 0-2 s, its 1 s extension with an accepted take whose sound sits on A1 at 2-3 s, other sound x at 1.25 s.
+  const extendedWithSound = (x: Partial<Clip>) => {
+    const extended = expectDocument(
+      extendClip(
+        makeDocument({
+          clips: [
+            makeClip('c'),
+            makeClip(
+              'x',
+              { source: { in: 0, out: 0.5 * SECOND, stream: 'audio', videoName: 'x.mp4' }, start: 1.25 * SECOND, ...x },
+              'audio'
+            ),
+          ],
+          format: FORMAT_24,
+        }),
+        'c',
+        SECOND
+      )
+    );
+    const region = regionOf(extended);
+    const segment = region.segments[0]!;
+    const offered = { ...extended, regions: [{ ...region, segments: [{ ...segment, candidates: [take('t')] }] }] };
+    return expectDocument(acceptCandidate(offered, region.id, segment.id, 't', SECOND));
+  };
+  const soundOf = (doc: SequenceDocument) => doc.clips.find((clip) => clip.source.videoName === 't.mp4')!;
+
+  it('blocks the attached region, not the trim, when its sound would land on other sound', () => {
+    const doc = extendedWithSound({});
+    expect(soundOf(doc)).toMatchObject({ start: 2 * SECOND, trackId: 'a1' });
+    const result = trimClip(doc, 'c', 'out', 1.5 * SECOND);
+    expect(result.ok && result.blockedRegionIds).toEqual([regionOf(doc).id]);
+    const trimmed = expectDocument(result);
+    expect(regionOf(trimmed).start).toBe(2 * SECOND);
+    expect(soundOf(trimmed).start).toBe(2 * SECOND);
+  });
+
+  it('blocks the attached region when its sound is on a locked track', () => {
+    const doc = extendedWithSound({ start: 4 * SECOND });
+    const locked = {
+      ...doc,
+      tracks: doc.tracks.map((track) => (track.id === 'a1' ? { ...track, locked: true } : track)),
+    };
+    const result = trimClip(locked, 'c', 'out', 1.5 * SECOND);
+    expect(result.ok && result.blockedRegionIds).toEqual([regionOf(doc).id]);
   });
 });

@@ -19,16 +19,19 @@ import { galleryItems } from '@features/gallery';
 import { galleryImageUrls, isSingleGalleryImageDragData, useGalleryItemDroppable } from '@features/gallery/utility';
 import {
   convertRegionToClips,
+  detachRegion,
+  linkedSourceTime,
   moveRegion,
   removeKeyframe,
   removeRegion,
   resizeRegion,
   setRegionHideName,
   setRegionPrompt,
+  unlinkKeyframe,
 } from '@features/sequence/core/edits';
 import { acceptedSegments, segmentBounds } from '@features/sequence/core/regions';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
-import { DRAG_THRESHOLD_PX, frameTicks } from '@features/sequence/core/timelineGesture';
+import { DRAG_THRESHOLD_PX, frameTicks, spanBetween, spanItem } from '@features/sequence/core/timelineGesture';
 import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
@@ -37,13 +40,26 @@ import { Dialog } from '@platform/ui/Dialog';
 import { Field } from '@platform/ui/Field';
 import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
 import { toaster } from '@platform/ui/toaster';
-import { EyeIcon, EyeOffIcon, FilmIcon, MessageSquareTextIcon, SparklesIcon, Trash2Icon, XIcon } from 'lucide-react';
+import {
+  EyeIcon,
+  EyeOffIcon,
+  FilmIcon,
+  MessageSquareTextIcon,
+  RefreshCwIcon,
+  SparklesIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  UnlinkIcon,
+  UnplugIcon,
+  XIcon,
+} from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { TimelineRegionDropData } from './timelineDnd';
 
 import { AnchoredMenu } from './AnchoredMenu';
+import { useUpdateKeyframeFromSource } from './regionActions';
 import { useOneAtATime, useRegionGenerate, useRegionRemovingEdit } from './regionGeneration';
 import { ResizeReadout } from './ResizeReadout';
 import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
@@ -100,6 +116,8 @@ export const TimelineRegion = ({
   const pending = useSequenceGeneration().pending;
   const [drag, setDrag] = useState<Drag | null>(null);
   const gesture = useRef<{ edge: Drag['edge']; x0: number; y0: number; dragging: boolean } | null>(null);
+  // Where a range-tool drag over this region began, in timeline ticks.
+  const rangeAnchor = useRef<number | null>(null);
   const menu = useContextMenu();
   const { release: releaseMenu, value: shownAnchor } = useExitRetainedValue(menu.anchor);
   const [promptOpen, setPromptOpen] = useState(false);
@@ -141,13 +159,28 @@ export const TimelineRegion = ({
       store.select(region.id);
       const rect = event.currentTarget.getBoundingClientRect();
       event.currentTarget.setPointerCapture(event.pointerId);
+      const state = store.getSnapshot();
+      if (state.tool === 'range') {
+        rangeAnchor.current = pxToTicks(event.clientX - rect.left + ticksToPx(region.start, state.pps), state.pps);
+        return;
+      }
       const edge = rect.right - event.clientX < HANDLE_PX ? 'end' : 'move';
       gesture.current = { dragging: false, edge, x0: event.clientX, y0: event.clientY };
     },
-    [region.id, store]
+    [region.id, region.start, store]
   );
   const handlePointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      const anchor = rangeAnchor.current;
+      if (anchor !== null) {
+        const { document, pps } = store.getSnapshot();
+        const laneLeft = event.currentTarget.getBoundingClientRect().left - ticksToPx(region.start, pps);
+        const item = spanItem(document, region.id);
+        if (item) {
+          store.setSpan(spanBetween(document, item, anchor, pxToTicks(event.clientX - laneLeft, pps)));
+        }
+        return;
+      }
       const current = gesture.current;
       const dx = event.clientX - (current?.x0 ?? 0);
       if (!current || (!current.dragging && Math.hypot(dx, event.clientY - current.y0) < DRAG_THRESHOLD_PX)) {
@@ -160,10 +193,11 @@ export const TimelineRegion = ({
         edge: current.edge,
       });
     },
-    [frame, region.duration, region.start, store]
+    [frame, region.duration, region.id, region.start, store]
   );
   const endGesture = useCallback(() => {
     gesture.current = null;
+    rangeAnchor.current = null;
     setDrag(null);
   }, []);
   const handlePointerUp = useCallback(() => {
@@ -271,7 +305,7 @@ export const TimelineRegion = ({
           : acceptedSegments(region).map((segment) => (
               <ClipFrame
                 key={segment.segmentId + segment.videoName}
-                at={0}
+                at={segment.in}
                 frame={frame}
                 left={ticksToPx(segment.start - region.start, pps)}
                 request={drag === null}
@@ -301,6 +335,7 @@ export const TimelineRegion = ({
             <SegmentBadge
               key={segment.id}
               accepted={segment.acceptedCandidateId !== null}
+              outOfDate={segment.outOfDate}
               id={`${statusId}-${index}`}
               runs={runsOf(segment.id)}
               staged={segment.candidates.length}
@@ -379,11 +414,13 @@ const SegmentFill = ({
 const SegmentBadge = ({
   accepted,
   id,
+  outOfDate,
   runs,
   staged,
 }: {
   accepted: boolean;
   id: string;
+  outOfDate: boolean;
   runs: readonly string[];
   staged: number;
 }) => {
@@ -397,13 +434,13 @@ const SegmentBadge = ({
     : queueItemId !== null
       ? t('widgets.timeline.region.generating')
       : accepted
-        ? t('widgets.timeline.region.accepted')
+        ? t(outOfDate ? 'widgets.timeline.region.outOfDate' : 'widgets.timeline.region.accepted')
         : staged > 0
           ? t('widgets.timeline.region.staged', { count: staged })
           : null;
   return label ? (
     <Badge
-      colorPalette={accepted && queueItemId === null ? 'green' : 'purple'}
+      colorPalette={accepted && queueItemId === null ? (outOfDate ? 'orange' : 'green') : 'purple'}
       data-segment-status=""
       flexShrink="1"
       id={id}
@@ -443,6 +480,23 @@ const RegionKeyframe = ({
     () => edit((doc) => removeKeyframe(doc, regionId, keyframe.id)),
     [edit, keyframe.id, regionId]
   );
+  const unlink = useCallback(
+    () => edit((doc) => unlinkKeyframe(doc, regionId, keyframe.id)),
+    [edit, keyframe.id, regionId]
+  );
+  const canUpdate = useTimeline((state) => {
+    const { link } = keyframe;
+    return (
+      !!link &&
+      linkedSourceTime(
+        link,
+        state.document.clips.find((clip) => clip.id === link.clipId)
+      ) !== null
+    );
+  });
+  const updateFromSource = useUpdateKeyframeFromSource();
+  const update = useCallback(() => void updateFromSource(regionId, keyframe), [keyframe, regionId, updateFromSource]);
+  const changed = keyframe.sourceChanged;
   // The thumbnail hangs inside the region from its tick: right of a start keyframe, left of an end one.
   const style = useMemo(
     () => ({ left: left - (compact ? 5 : atEnd ? KEYFRAME_THUMB.width : 0) }),
@@ -457,6 +511,7 @@ const RegionKeyframe = ({
           aria-label={t('widgets.timeline.region.keyframeLabel', { time: formatTimecode(keyframe.at, fps) })}
           bottom="2"
           data-keyframe-id={keyframe.id}
+          data-source-changed={changed || undefined}
           position="absolute"
           style={style}
           type="button"
@@ -464,11 +519,11 @@ const RegionKeyframe = ({
           onPointerDown={stop}
         >
           {compact ? (
-            <Box bg="purple.solid" boxSize="2.5" transform="rotate(45deg)" />
+            <Box bg={changed ? 'orange.solid' : 'purple.solid'} boxSize="2.5" transform="rotate(45deg)" />
           ) : (
             <Image
               alt=""
-              borderColor="purple.solid"
+              borderColor={changed ? 'orange.solid' : 'purple.solid'}
               borderWidth="1px"
               draggable={false}
               fit="cover"
@@ -478,6 +533,19 @@ const RegionKeyframe = ({
               w={`${KEYFRAME_THUMB.width}px`}
             />
           )}
+          {changed && !compact ? (
+            <Icon
+              as={TriangleAlertIcon}
+              bg="orange.solid"
+              boxSize="3.5"
+              color="orange.contrast"
+              p="0.5"
+              position="absolute"
+              right="-1"
+              rounded="full"
+              top="-1"
+            />
+          ) : null}
         </chakra.button>
       </HoverCard.Trigger>
       <Portal>
@@ -485,6 +553,36 @@ const RegionKeyframe = ({
           <HoverCard.Content p="2">
             <Stack gap="2">
               <Image alt="" fit="contain" h="135px" src={url} w="240px" />
+              {changed ? (
+                <Stack gap="1" maxW="240px">
+                  <HStack color="orange.fg" gap="1">
+                    <Icon as={TriangleAlertIcon} boxSize="3.5" />
+                    <Text fontSize="sm" fontWeight="medium">
+                      {t('widgets.timeline.region.sourceChanged')}
+                    </Text>
+                  </HStack>
+                  <Text color="fg.muted" fontSize="sm">
+                    {t(
+                      keyframe.link === null
+                        ? 'widgets.timeline.region.sourceDeleted'
+                        : canUpdate
+                          ? 'widgets.timeline.region.sourceChangedHint'
+                          : 'widgets.timeline.region.sourceGone'
+                    )}
+                  </Text>
+                  {canUpdate ? (
+                    <Button size="xs" variant="solid" onClick={update}>
+                      <RefreshCwIcon />
+                      {t('widgets.timeline.region.updateFromSource')}
+                    </Button>
+                  ) : (
+                    <Button size="xs" variant="outline" onClick={unlink}>
+                      <UnlinkIcon />
+                      {t('widgets.timeline.region.unlinkKeyframe')}
+                    </Button>
+                  )}
+                </Stack>
+              ) : null}
               <Button size="xs" variant="outline" onClick={remove}>
                 <XIcon />
                 {t('widgets.timeline.region.removeKeyframe')}
@@ -526,6 +624,7 @@ const RegionMenu = ({
     () => edit((doc) => setRegionHideName(doc, region.id, !region.hideName)),
     [edit, region.hideName, region.id]
   );
+  const detach = useCallback(() => edit((doc) => detachRegion(doc, region.id)), [edit, region.id]);
   const first = region.keyframes.find((keyframe) => keyframe.at === 0);
   const last = region.keyframes.find((keyframe) => keyframe.at === region.duration && keyframe.at > 0);
 
@@ -550,6 +649,15 @@ const RegionMenu = ({
         value="title"
         onSelect={toggleName}
       />
+      {/* An extension exists to continue its clip; detached it would continue nothing. */}
+      {region.attach && region.kind !== 'extend' ? (
+        <MenuActionItem
+          icon={UnplugIcon}
+          label={t('widgets.timeline.region.detach')}
+          value="detach"
+          onSelect={detach}
+        />
+      ) : null}
       {first ? <RemoveKeyframeItem keyframeId={first.id} labelKey="removeStartKeyframe" regionId={region.id} /> : null}
       {last ? <RemoveKeyframeItem keyframeId={last.id} labelKey="removeEndKeyframe" regionId={region.id} /> : null}
       <MenuActionItem

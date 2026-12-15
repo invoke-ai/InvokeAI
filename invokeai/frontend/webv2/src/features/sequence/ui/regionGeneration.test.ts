@@ -1,0 +1,127 @@
+import type { ModelFrameGrid } from '@features/sequence/core/regions';
+
+import { withCandidates } from '@features/sequence/core/document';
+import { makeClip, makeDocument, makeRegion, SECOND } from '@features/sequence/core/sequence.testing';
+import { describe, expect, it } from 'vitest';
+
+import { extendRun, extendSource, runOnce, sameRegionTakes } from './regionGeneration';
+
+/** Accepted counts nearest a request, as the families' rules: Wan 4n + 1 up to 81, LTX-2 8n + 1 up to 257, H3 17n + 90. */
+const gridOf = (fps: number, min: number, step: number, max: number): ModelFrameGrid => ({
+  fps,
+  maxFrames: max,
+  snap: (count) => Math.round((Math.min(max, Math.max(min, count)) - min) / step) * step + min,
+});
+const source = (fps: number, startFrame: number, endFrame: number) => ({
+  endFrame,
+  fps,
+  height: 720,
+  numFrames: 300,
+  startFrame,
+  video_name: 'fox.mp4',
+  width: 1280,
+});
+const FPS_30 = { den: 1, num: 30 };
+
+describe('extendRun', () => {
+  it('Wan: plays at the source rate rounded; the take starts on the second blend frame', () => {
+    // 90 source frames at 30 fps; the joined video is 90 + N - 2 frames, the take from frame 89.
+    const run = extendRun('wan', gridOf(16, 5, 4, 81), source(30, 0, 89), 17, 2 * SECOND, FPS_30);
+    // 60 new frames after the take starts need N - 1 >= 60: 61 is 4 × 15 + 1.
+    expect(run).toEqual({ in: (89 / 30) * SECOND, numFrames: 61 });
+  });
+
+  it('LTX-2: plays at the source rate; the context frames replay the source and the take starts after them', () => {
+    // 72 source frames at 24 fps from frame 24; 17 context frames crossfade into the source's last 17.
+    const run = extendRun('ltx-2', gridOf(24, 9, 8, 257), source(24, 24, 95), 17, 2 * SECOND, { den: 1, num: 24 });
+    // 48 new frames need N - 17 >= 48: 65 is 8 × 8 + 1.
+    expect(run).toEqual({ in: 3 * SECOND, numFrames: 65 });
+  });
+
+  it('H3: plays at 24 fps whatever the source; the shortest run is longer than needed', () => {
+    const run = extendRun('minimax-h3', gridOf(24, 90, 17, 345), source(30, 0, 89), 17, 2 * SECOND, FPS_30);
+    // The take starts 89 frames in at 24 fps, 3.708 s, nearest sequence frame 3.7 s; 49 frames rounds up to 90.
+    expect(run).toEqual({ in: 3.7 * SECOND, numFrames: 90 });
+  });
+});
+
+describe('extendRun at another rate than the sequence', () => {
+  it.each([2, 3, 62, 63])('a %i-frame source: the take plays the whole region from its snapped start', (frames) => {
+    // A 24 fps sequence, 30 fps media, a 16-frame region; the take's start rounds to a sequence frame.
+    const duration = (16 / 24) * SECOND;
+    const run = extendRun('wan', gridOf(16, 5, 4, 81), source(30, 0, frames - 1), 17, duration, { den: 1, num: 24 });
+    // Wan's video is the source and the new frames less the one the join spends: it must last to the region's end.
+    const videoTicks = ((frames + run.numFrames - 2) / 30) * SECOND;
+    expect(videoTicks - run.in).toBeGreaterThanOrEqual(duration);
+    expect(run.numFrames).toBe(25);
+  });
+});
+
+describe('runOnce', () => {
+  it('runs one task per key and timeline until it settles, whoever asks', async () => {
+    const timeline = {};
+    let release = () => {};
+    const ran: string[] = [];
+    const first = runOnce(
+      timeline,
+      'extend:c',
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        })
+    );
+    await runOnce(timeline, 'extend:c', () => Promise.resolve(void ran.push('again')));
+    await runOnce(timeline, 'extend:d', () => Promise.resolve(void ran.push('other clip')));
+    await runOnce({}, 'extend:c', () => Promise.resolve(void ran.push('other timeline')));
+    release();
+    await first;
+    await runOnce(timeline, 'extend:c', () => Promise.resolve(void ran.push('after')));
+    expect(ran).toEqual(['other clip', 'other timeline', 'after']);
+  });
+
+  it('frees the key when the task fails', async () => {
+    const timeline = {};
+    await expect(runOnce(timeline, 'k', () => Promise.reject(new Error('grab')))).rejects.toThrow('grab');
+    const ran: string[] = [];
+    await runOnce(timeline, 'k', () => Promise.resolve(void ran.push('again')));
+    expect(ran).toEqual(['again']);
+  });
+});
+
+describe('sameRegionTakes', () => {
+  const take = (id: string) => ({ id, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });
+  const region = makeRegion('r');
+  const withTakes = (ids: string[], accepted: string | null) => ({
+    ...region,
+    segments: [{ ...region.segments[0]!, acceptedCandidateId: accepted, candidates: ids.map(take) }],
+  });
+
+  it('ignores takes arriving but not a different take accepted or the region moving', () => {
+    expect(sameRegionTakes(withTakes(['a'], 'a'), withTakes(['a', 'b'], 'a'))).toBe(true);
+    expect(sameRegionTakes(withTakes(['a', 'b'], 'a'), withTakes(['a', 'b'], 'b'))).toBe(false);
+    expect(sameRegionTakes(withTakes(['a'], 'a'), { ...withTakes(['a'], 'a'), start: SECOND })).toBe(false);
+    expect(sameRegionTakes(withTakes(['a'], 'a'), undefined)).toBe(false);
+    // As a take arrives in the document: appended and remembered as delivered.
+    const before = makeDocument({ regions: [withTakes(['a'], 'a')] });
+    const arrived = withCandidates(before, new Map([[region.segments[0]!.id, [take('b')]]]));
+    expect(sameRegionTakes(before.regions[0]!, arrived.regions[0])).toBe(true);
+  });
+});
+
+describe('extendSource', () => {
+  const media = source(30, 0, 299);
+  const clip = (inSeconds: number, outSeconds: number) =>
+    makeClip('c', {
+      source: { in: inSeconds * SECOND, out: outSeconds * SECOND, stream: 'video', videoName: 'fox.mp4' },
+    });
+
+  it('runs from the first frame the clip shows to the last, on media at another rate than the sequence', () => {
+    // 30 fps media in a 24 fps sequence: 1.02 s-3.02 s shows frames 30 (1.0-1.033 s) to 90 (3.0-3.033 s).
+    expect(extendSource(clip(1.02, 3.02), media, 2)).toMatchObject({ endFrame: 90, startFrame: 30 });
+    expect(extendSource(clip(0, 3), media, 2)).toMatchObject({ endFrame: 89, startFrame: 0 });
+  });
+
+  it('reaches back before the clip for the frames the join blends', () => {
+    expect(extendSource(clip(2.9, 3), media, 17)).toMatchObject({ endFrame: 89, startFrame: 73 });
+  });
+});

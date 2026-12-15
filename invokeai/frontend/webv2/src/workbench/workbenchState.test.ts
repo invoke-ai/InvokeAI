@@ -827,7 +827,8 @@ describe('timeline region runs', () => {
     type: 'main',
     variant: 't2v_a14b',
   };
-  const target = { regionId: 'r', segmentId: 'seg', sequenceId: 'seq' };
+  // `in`: where the takes start, as for an extension whose run's video holds 1 s of its source first.
+  const target = { in: 720_000, regionId: 'r', segmentId: 'seg', sequenceId: 'seq', sourceOut: 1_440_000 };
   const sequence = {
     clips: [],
     format: { fps: { den: 1, num: 16 }, height: 480, setById: 'r', width: 832 },
@@ -883,6 +884,16 @@ describe('timeline region runs', () => {
     });
     const { localRecoveryState: _local, ...journaled } = item;
     expect(normalizeRestoredQueueItem(JSON.parse(JSON.stringify(journaled)))).toEqual(journaled);
+    // Offsets that are not ticks are dropped, not carried into the sequence where they would fail its schema.
+    const garbled = {
+      ...journaled,
+      snapshot: { ...journaled.snapshot, sequenceTarget: { ...target, in: -0.5, sourceOut: 1.5 } },
+    };
+    expect(normalizeRestoredQueueItem(garbled)?.snapshot.sequenceTarget).toEqual({
+      ...target,
+      in: undefined,
+      sourceOut: undefined,
+    });
 
     state = workbenchReducer(state, {
       backendItemIds: [41, 42],
@@ -917,8 +928,8 @@ describe('timeline region runs', () => {
     const stored = getActiveProject(state).sequence as typeof sequence;
 
     expect(stored.regions[0]!.segments[0]!.candidates).toEqual([
-      { id: 'candidate-b.mp4', queueItemId: item.id, seed: 8, videoName: 'b.mp4' },
-      { id: 'candidate-a.mp4', queueItemId: item.id, seed: 7, videoName: 'a.mp4' },
+      { id: 'candidate-b.mp4', in: 720_000, queueItemId: item.id, seed: 8, sourceOut: 1_440_000, videoName: 'b.mp4' },
+      { id: 'candidate-a.mp4', in: 720_000, queueItemId: item.id, seed: 7, sourceOut: 1_440_000, videoName: 'a.mp4' },
     ]);
   });
 });

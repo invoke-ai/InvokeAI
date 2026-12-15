@@ -411,10 +411,6 @@ class TestRefusals:
         transitions = [_transition("dissolve", "A", "B", T), _transition("dissolve", "B", "C", T)]
         self._refuses(_doc(clips, transitions=transitions), "overlaps")
 
-    def test_generate_transition(self) -> None:
-        clips = [_clip("A", "v1", 0, "a", 0, T), _clip("B", "v1", T, "b", 0, T)]
-        self._refuses(_doc(clips, transitions=[_transition("generate", "A", "B", 0)]), "Generated")
-
     def test_clip_stream_must_match_its_track(self) -> None:
         self._refuses(_doc([_clip("A", "a1", 0, "a", 0, T)]), "audio track")
 
@@ -546,3 +542,25 @@ class TestRegions:
         doc = _doc([_clip("A", "v1", 0, "a", 0, 2 * T)], regions=[_region("R", "v1", T, 2 * T, [], ["g"])])
         with pytest.raises(ValueError, match="overlaps"):
             parse_sequence(json.dumps(doc))
+
+    def test_extension_take_plays_from_its_offset(self) -> None:
+        # The run's video holds the 1 s of source first; only the frames after it are the extension.
+        region = _region("R", "v1", T, 2 * T, [], ["g"])
+        region["kind"] = "extend"
+        region["segments"][0]["candidates"][0]["in"] = T
+        doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[region])
+        assert self._placed(doc, {"g": 5 * T})["R-s0"] == (T, T, 3 * T, "g")
+        # A video only as long as its source part leaves nothing to play.
+        assert "R-s0" not in self._placed(doc, {"g": T})
+
+    def test_generated_transition_is_its_bridge_region_or_a_gap(self) -> None:
+        clips = [_clip("A", "v1", 0, "a", 0, T), _clip("B", "v1", 2 * T, "b", 0, T)]
+        bridge = _region("R", "v1", T, T, [0, T], ["g"])
+        bridge["kind"] = "bridge"
+        transition = {**_transition("generate", "A", "B", T), "regionId": "R"}
+        args, _ = _render(_doc(clips, transitions=[transition], regions=[bridge]), picture_ends={"g": 5 * T})
+        assert [path for _, _, path in _inputs(args)] == ["/media/a.mp4", "/media/g.mp4", "/media/b.mp4"]
+
+        bridge["segments"][0]["acceptedCandidateId"] = None
+        args, _ = _render(_doc(clips, transitions=[transition], regions=[bridge]))
+        assert [path for _, _, path in _inputs(args)] == ["/media/a.mp4", "/media/b.mp4"]

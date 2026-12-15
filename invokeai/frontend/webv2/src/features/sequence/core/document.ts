@@ -59,7 +59,17 @@ const zKeyframe = z.object({
 const zSegment = z.object({
   acceptedCandidateId: zId.nullable(),
   candidates: z.array(
-    z.object({ id: zId, queueItemId: z.string(), seed: z.number().int(), videoName: z.string().min(1).nullable() })
+    z.object({
+      id: zId,
+      // Ticks into the video where the take starts: an extension's video holds its source first. Optional without a
+      // schema version raise: a build that strips it plays the source again before the new frames.
+      in: zTicks.optional(),
+      queueItemId: z.string(),
+      // An extension's: the out point of the clip it continued, so a take made before the clip changed reads as stale.
+      sourceOut: zTicks.optional(),
+      seed: z.number().int(),
+      videoName: z.string().min(1).nullable(),
+    })
   ),
   // Every video ever offered here, discarded ones too, so a run's end delivering them again brings none back. Not
   // under `videoName`: that key pins media in the server's reference index. Optional without a schema version raise:
@@ -196,7 +206,8 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
       offGrid(
         region.start,
         region.duration,
-        ...region.keyframes.flatMap((keyframe) => [keyframe.at, keyframe.link?.sourceAt])
+        ...region.keyframes.flatMap((keyframe) => [keyframe.at, keyframe.link?.sourceAt]),
+        ...region.segments.flatMap((segment) => segment.candidates.map((candidate) => candidate.in))
       )
     ) {
       issues.push(`region ${region.id} is off the sequence frame grid`);
@@ -265,7 +276,7 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
     const [from, to] = [clipsById.get(transition.fromClipId), clipsById.get(transition.toClipId)];
     if (!from || !to) {
       issues.push(`transition ${transition.id} references a missing clip`);
-    } else if ([from, to].some((clip) => transition.duration > clipLength(clip))) {
+    } else if (transition.type !== 'generate' && [from, to].some((clip) => transition.duration > clipLength(clip))) {
       issues.push(`transition ${transition.id} is longer than a clip it joins`);
     } else if (isBlending(transition)) {
       if (
@@ -316,11 +327,13 @@ export const parseSequenceDocument = (value: unknown): ParseResult => {
 // Here, not in a module of its own: the queue routes results at boot, and this module is already loaded then.
 type Candidate = Region['segments'][number]['candidates'][number];
 
-/** The segment a queued region run generates for. */
+/** The segment a queued region run generates for; `in` and `sourceOut` go to its candidates (see there). */
 export interface SegmentTarget {
+  in?: number;
   regionId: string;
   segmentId: string;
   sequenceId: string;
+  sourceOut?: number;
 }
 
 /**
@@ -358,7 +371,9 @@ export const addSegmentCandidates = (
   const earlier = segment.candidates.filter((candidate) => candidate.queueItemId === queueItemId).length;
   const added: Candidate[] = fresh.map((video, position) => ({
     id: `candidate-${video.videoName}`,
+    ...(target.in === undefined ? {} : { in: target.in }),
     queueItemId,
+    ...(target.sourceOut === undefined ? {} : { sourceOut: target.sourceOut }),
     // shortcut: without its batch place a video is assumed to follow the ones still offered (seed + n × step), which
     // drifts after a discard; read the video's metadata if that matters.
     seed: seedAt(video.index ?? earlier + position),

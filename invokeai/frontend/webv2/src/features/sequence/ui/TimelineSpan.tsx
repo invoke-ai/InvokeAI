@@ -1,8 +1,7 @@
-import type { Clip } from '@features/sequence/core/document';
 import type { MouseEvent, PointerEvent } from 'react';
 
 import { Box } from '@chakra-ui/react';
-import { spanBetween } from '@features/sequence/core/timelineGesture';
+import { spanBetween, spanItem } from '@features/sequence/core/timelineGesture';
 import { pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
@@ -23,20 +22,21 @@ const SPAN_CSS = {
 const tickAt = (event: PointerEvent<HTMLDivElement>, pps: number) =>
   pxToTicks(event.clientX - event.currentTarget.parentElement!.getBoundingClientRect().left, pps);
 
+type SpanItem = NonNullable<ReturnType<typeof spanItem>>;
+
 /**
- * The range tool's span, drawn in its clip's lane over the clip (not inside it, as the clip is a control of its own);
- * its menu regenerates that stretch of picture, and a range drag on it picks a new span on the same clip.
+ * The range tool's span, drawn in its clip's or region's lane over it (not inside it, as each is a control of its
+ * own); its menu regenerates that stretch of picture, and a range drag on it picks a new span on the same item.
  */
 export const TimelineSpan = ({ trackId }: { trackId: string }) => {
-  const clip = useTimeline(
-    (state) =>
-      state.document.clips.find((candidate) => candidate.id === state.span?.clipId && candidate.trackId === trackId),
-    Object.is
-  );
-  return clip ? <SpanOverlay clip={clip} /> : null;
+  const item = useTimeline((state) => {
+    const found = state.span ? spanItem(state.document, state.span.itemId) : undefined;
+    return found?.trackId === trackId ? found : undefined;
+  });
+  return item ? <SpanOverlay item={item} /> : null;
 };
 
-const SpanOverlay = ({ clip }: { clip: Clip }) => {
+const SpanOverlay = ({ item }: { item: SpanItem }) => {
   const { t } = useTranslation();
   const store = useTimelineStore();
   const span = useTimeline((state) => state.span!, Object.is);
@@ -45,7 +45,9 @@ const SpanOverlay = ({ clip }: { clip: Clip }) => {
   const menu = useContextMenu();
   const { release: releaseMenu, value: shownAnchor } = useExitRetainedValue(menu.anchor);
   const { plan, run } = useRegenerateSpan();
-  const planned = plan(document, span);
+  const mediaTicks = useTimeline((state) => state.mediaTicks, Object.is);
+  // Converting a region to plan is not free: only when the document, span or media lengths change.
+  const planned = useMemo(() => plan(document, span, mediaTicks), [document, mediaTicks, plan, span]);
   const style = useMemo(
     () => ({ left: ticksToPx(span.start, pps), width: ticksToPx(span.end - span.start, pps) }),
     [pps, span.end, span.start]
@@ -66,11 +68,11 @@ const SpanOverlay = ({ clip }: { clip: Clip }) => {
     (event: PointerEvent<HTMLDivElement>) => {
       if (anchor.current !== null) {
         store.setSpan(
-          spanBetween(store.getSnapshot().document, clip, anchor.current, tickAt(event, store.getSnapshot().pps))
+          spanBetween(store.getSnapshot().document, item, anchor.current, tickAt(event, store.getSnapshot().pps))
         );
       }
     },
-    [clip, store]
+    [item, store]
   );
   const endDrag = useCallback(() => {
     anchor.current = null;

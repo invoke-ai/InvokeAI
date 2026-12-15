@@ -38,7 +38,7 @@ const partnerOf = (doc: SequenceDocument, clip: Clip): Clip | undefined =>
   clip.linkId === null ? undefined : doc.clips.find((other) => other.linkId === clip.linkId && other.id !== clip.id);
 
 /** The source time a keyframe link points at now, or null when the clip no longer shows that frame. */
-const linkedSourceTime = (link: NonNullable<Keyframe['link']>, clip: Clip | undefined): number | null => {
+export const linkedSourceTime = (link: NonNullable<Keyframe['link']>, clip: Clip | undefined): number | null => {
   if (!clip) {
     return null;
   }
@@ -137,30 +137,43 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
       shifts.set(clipId, clipEnd(after) - clipEnd(before));
     }
   }
-  const groups = [...shifts].map(([clipId, shift]) => ({
-    ids: new Set(next.regions.filter((region) => region.attach?.clipId === clipId).map((region) => region.id)),
-    shift,
-  }));
+  // The sound a region's accepted takes added, where it sits before this edit moves the region.
+  const takeSounds = (region: Region | undefined) =>
+    (region ? acceptedSegments(region) : []).flatMap(
+      (segment) => next.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start)) ?? []
+    );
+  const groups = [...shifts].map(([clipId, shift]) => {
+    const regions = next.regions.filter((region) => region.attach?.clipId === clipId);
+    return { ids: new Set(regions.map((region) => region.id)), shift, sounds: regions.flatMap(takeSounds) };
+  });
   // Block groups until every moving group fits the final layout, so the outcome does not depend on order.
   const shiftsOf = (active: typeof groups) =>
     new Map(active.flatMap((group) => [...group.ids].map((id) => [id, group.shift] as const)));
   let moving = groups.filter((group) => group.ids.size > 0);
   for (;;) {
     const shiftOf = shiftsOf(moving);
+    const soundShiftOf = new Map(
+      moving.flatMap((group) => group.sounds.map((sound) => [sound.id, group.shift] as const))
+    );
     const layout = {
       ...next,
+      clips: next.clips.map((clip) => ({ ...clip, start: clip.start + (soundShiftOf.get(clip.id) ?? 0) })),
       regions: next.regions.map((region) => ({ ...region, start: region.start + (shiftOf.get(region.id) ?? 0) })),
     };
-    const fitting = moving.filter((group) =>
-      layout.regions
-        .filter((region) => group.ids.has(region.id))
-        .every(
-          (region) =>
-            !lockedTracks.has(region.trackId) &&
-            region.start >= 0 &&
-            !overlapsOnTrack(layout, region.trackId, region.start, region.start + region.duration, group.ids)
-        )
-    );
+    // A group moves only if its regions and their takes' sound all fit where they land.
+    const fits = (item: { id: string; start: number; trackId: string }, end: number, ignore: ReadonlySet<string>) =>
+      !lockedTracks.has(item.trackId) &&
+      item.start >= 0 &&
+      !overlapsOnTrack(layout, item.trackId, item.start, end, ignore);
+    const fitting = moving.filter((group) => {
+      const own = new Set([...group.ids, ...group.sounds.map((sound) => sound.id)]);
+      return (
+        layout.regions
+          .filter((region) => group.ids.has(region.id))
+          .every((region) => fits(region, region.start + region.duration, own)) &&
+        layout.clips.filter((clip) => own.has(clip.id)).every((clip) => fits(clip, clipEnd(clip), own))
+      );
+    });
     if (fitting.length === moving.length) {
       break;
     }
@@ -179,6 +192,12 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
     } else if (shift) {
       region = { ...region, start: region.start + shift };
     }
+    // An extension's take continues its clip from where the clip ended when it was made.
+    const extended = region.kind === 'extend' ? nextClips.get(region.attach?.clipId ?? '') : undefined;
+    const stale = (segment: Region['segments'][number]) => {
+      const sourceOut = segment.candidates.find((candidate) => candidate.id === segment.acceptedCandidateId)?.sourceOut;
+      return extended !== undefined && sourceOut !== undefined && sourceOut !== extended.source.out;
+    };
     return {
       ...region,
       keyframes: region.keyframes.map((keyframe) =>
@@ -186,10 +205,34 @@ const commit = (prev: SequenceDocument, next: SequenceDocument): EditResult => {
           ? { ...keyframe, sourceChanged: true }
           : keyframe
       ),
+      segments: region.segments.map((segment) =>
+        stale(segment) && !segment.outOfDate ? { ...segment, outOfDate: true } : segment
+      ),
     };
   });
 
-  const document = { ...next, regions };
+  // A region a ripple or its clip moved takes its takes' sound along, as `editRegion` does for its own moves. Attached
+  // groups were fitted with their sound above. A ripple's region has already moved, so sound with no room where it
+  // would land (other sound, a locked track) stays where it was, an ordinary clip now, rather than refuse the edit.
+  let clips = next.clips;
+  for (const region of regions) {
+    const before = prev.regions.find((other) => other.id === region.id);
+    const shift = before ? region.start - before.start : 0;
+    for (const sound of shift === 0 ? [] : takeSounds(before)) {
+      const start = sound.start + shift;
+      const placed = { ...next, clips, regions };
+      if (
+        shifted.has(region.id) ||
+        (!lockedTracks.has(sound.trackId) &&
+          start >= 0 &&
+          !overlapsOnTrack(placed, sound.trackId, start, start + clipEnd(sound) - sound.start, new Set([sound.id])))
+      ) {
+        clips = clips.map((clip) => (clip.id === sound.id ? { ...clip, start } : clip));
+      }
+    }
+  }
+
+  const document = { ...next, clips, regions };
   const parsed = parseSequenceDocument(document);
   return parsed.ok
     ? { blockedRegionIds: [...blocked], document, ok: true }
@@ -364,15 +407,13 @@ export const removeClip = (doc: SequenceDocument, clipId: string): EditResult =>
   const kept = (transition: Transition) => !removed.has(transition.fromClipId) && !removed.has(transition.toClipId);
   const transitions = doc.transitions.filter(kept);
   const droppedRegionIds = new Set(doc.transitions.filter((transition) => !kept(transition)).map((t) => t.regionId));
-  // A keyframe keeps its copied image but no longer follows a clip that is gone.
+  // A keyframe keeps its copied image but no longer follows a clip that is gone; it stays flagged until dismissed.
   const regions = doc.regions
     .filter((region) => !droppedRegionIds.has(region.id))
     .map((region) => ({
       ...region,
       keyframes: region.keyframes.map((keyframe) =>
-        keyframe.link && removed.has(keyframe.link.clipId)
-          ? { ...keyframe, link: null, sourceChanged: false }
-          : keyframe
+        keyframe.link && removed.has(keyframe.link.clipId) ? { ...keyframe, link: null, sourceChanged: true } : keyframe
       ),
     }));
   return commit(doc, {
@@ -489,17 +530,104 @@ const linkChangeBlocked = (doc: SequenceDocument, clips: Clip[]): EditResult | n
   return transition ? invalid(`transition ${transition.id} joins a clip whose link would change`) : null;
 };
 
+/** Starts the issue when a generated transition cannot blend again: its clips are on different tracks. */
+export const TRANSITION_APART = 'transition clips apart';
+
+/** Sets a blending type; on a generated transition, its bridge goes and the later clips slide back to overlap again. */
 export const setTransitionType = (doc: SequenceDocument, transitionId: string, type: BlendingType): EditResult => {
   const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
   if (!transition) {
     return notFound(transitionId);
   }
+  const from = doc.clips.find((clip) => clip.id === transition.fromClipId);
+  const to = doc.clips.find((clip) => clip.id === transition.toClipId);
+  const transitions = doc.transitions.map((other) =>
+    other.id === transitionId ? { ...other, regionId: null, type } : other
+  );
+  if (isBlending(transition)) {
+    return commit(doc, { ...doc, transitions });
+  }
+  if (transition.type !== 'generate' || !from || !to) {
+    return invalid(`transition ${transitionId} is not a blending or generated transition`);
+  }
+  if (from.trackId !== to.trackId) {
+    return invalid(`${TRANSITION_APART}: ${transitionId}`);
+  }
+  // The bridge goes, and the sound its takes added with it.
+  const bridge = doc.regions.find((region) => region.id === transition.regionId);
+  const sounds = new Set(
+    (bridge ? acceptedSegments(bridge) : []).flatMap(
+      (segment) => doc.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start))?.id ?? []
+    )
+  );
+  const unbridged = {
+    ...doc,
+    clips: doc.clips.filter((clip) => !sounds.has(clip.id)),
+    regions: doc.regions.filter((region) => region.id !== transition.regionId),
+  };
+  const back = clipEnd(from) - transition.duration - to.start;
+  return commit(doc, { ...ripple(unbridged, from, to.start, back), transitions });
+};
+
+/**
+ * Turns a blending transition into a generated one: the overlap opens into a gap as long as the blend (the later clip
+ * and everything after it on the track, with linked partners, slide on), filled by a bridge region from the earlier
+ * clip's last frame (`images.before`) to the later clip's first (`images.after`), attached to the earlier clip.
+ */
+export const generateTransition = (
+  doc: SequenceDocument,
+  transitionId: string,
+  images: { before: string; after: string }
+): EditResult => {
+  const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
+  const from = doc.clips.find((clip) => clip.id === transition?.fromClipId);
+  const to = doc.clips.find((clip) => clip.id === transition?.toClipId);
+  if (!transition || !from || !to) {
+    return notFound(transitionId);
+  }
   if (!isBlending(transition)) {
     return invalid(`transition ${transitionId} is not a blending transition`);
   }
+  const length = transition.duration;
+  const keyframe = (at: number, imageName: string, link: Keyframe['link']): Keyframe => ({
+    at,
+    id: createItemId('keyframe'),
+    image: { imageName },
+    link,
+    sourceChanged: false,
+  });
+  const region: Region = withSegments({
+    attach: { clipId: from.id, edge: 'end' },
+    duration: length,
+    id: createItemId('region'),
+    keyframes: [
+      keyframe(0, images.before, {
+        clipId: from.id,
+        edge: 'last',
+        sourceAt: from.source.out,
+        videoName: from.source.videoName,
+      }),
+      keyframe(length, images.after, {
+        clipId: to.id,
+        edge: 'first',
+        sourceAt: to.source.in,
+        videoName: to.source.videoName,
+      }),
+    ],
+    kind: 'bridge',
+    prompt: '',
+    segments: [],
+    settings: null,
+    start: clipEnd(from),
+    trackId: from.trackId,
+  });
+  const opened = ripple(doc, from, to.start, 2 * length);
   return commit(doc, {
-    ...doc,
-    transitions: doc.transitions.map((other) => (other.id === transitionId ? { ...other, type } : other)),
+    ...opened,
+    regions: [...opened.regions, region],
+    transitions: doc.transitions.map((other) =>
+      other.id === transitionId ? { ...other, regionId: region.id, type: 'generate' } : other
+    ),
   });
 };
 
@@ -840,6 +968,30 @@ export const createFreeRegion = (trackId: string, start: number, duration: numbe
     trackId,
   });
 
+/** An extend region after a video clip, attached to its end: it continues the clip from its out point. */
+export const extendClip = (doc: SequenceDocument, clipId: string, duration: number): EditResult => {
+  const clip = doc.clips.find((candidate) => candidate.id === clipId);
+  if (!clip) {
+    return notFound(clipId);
+  }
+  if (clip.source.stream !== 'video') {
+    return invalid(`clip ${clipId} has no picture to extend`);
+  }
+  const region = withSegments({
+    attach: { clipId, edge: 'end' },
+    duration: snap(doc, duration),
+    id: createItemId('region'),
+    keyframes: [],
+    kind: 'extend',
+    prompt: '',
+    segments: [],
+    settings: null,
+    start: clipEnd(clip),
+    trackId: clip.trackId,
+  });
+  return commit(doc, { ...doc, regions: [...doc.regions, region] });
+};
+
 export type RegenerateSpanProblem = 'edge' | 'transition' | 'bothEnds' | 'locked';
 
 /** Why `regenerateSpan` would refuse this span, in terms a person can act on; null when it can cut it. */
@@ -863,9 +1015,10 @@ export const regenerateSpanProblem = (
   if (entering && leaving && isBlending(entering) && isBlending(leaving)) {
     return 'bothEnds';
   }
-  return from < clip.start + (entering?.duration ?? 0) || to > clipEnd(clip) - (leaving?.duration ?? 0)
-    ? 'transition'
-    : null;
+  // A generated transition's clips do not overlap, so it covers none of either.
+  const covered = (transition: Transition | undefined) =>
+    transition && isBlending(transition) ? transition.duration : 0;
+  return from < clip.start + covered(entering) || to > clipEnd(clip) - covered(leaving) ? 'transition' : null;
 };
 
 /**
@@ -1092,6 +1245,19 @@ export const setKeyframe = (
     };
   });
 
+/** Stops a keyframe following its source clip; its image stays. */
+export const unlinkKeyframe = (doc: SequenceDocument, regionId: string, keyframeId: string): EditResult =>
+  editRegion(doc, regionId, (region) => ({
+    ...region,
+    keyframes: region.keyframes.map((keyframe) =>
+      keyframe.id === keyframeId ? { ...keyframe, link: null, sourceChanged: false } : keyframe
+    ),
+  }));
+
+/** Stops a region following its clip's end; its keyframe links stay. */
+export const detachRegion = (doc: SequenceDocument, regionId: string): EditResult =>
+  editRegion(doc, regionId, (region) => ({ ...region, attach: null }));
+
 export const removeKeyframe = (doc: SequenceDocument, regionId: string, keyframeId: string): EditResult =>
   editRegion(doc, regionId, (region) => ({
     ...region,
@@ -1108,6 +1274,8 @@ export const removeRegion = (doc: SequenceDocument, regionId: string): EditResul
     ...doc,
     ...(doc.clips.length === 0 && regions.length === 0 ? { format: null, inOut: null } : {}),
     regions,
+    // A generated transition goes with its bridge.
+    transitions: doc.transitions.filter((transition) => transition.regionId !== regionId),
   });
 };
 
@@ -1153,7 +1321,9 @@ export const acceptCandidate = (
       other.id === regionId
         ? {
             ...other,
-            segments: other.segments.map((s) => (s.id === segmentId ? { ...s, acceptedCandidateId: candidateId } : s)),
+            segments: other.segments.map((s) =>
+              s.id === segmentId ? { ...s, acceptedCandidateId: candidateId, outOfDate: false } : s
+            ),
           }
         : other
     ),
@@ -1180,7 +1350,7 @@ export const acceptCandidate = (
     const sound: Clip = {
       id: createItemId('clip'),
       linkId: null,
-      source: { in: 0, out: length, stream: 'audio', videoName: placed.videoName },
+      source: { in: placed.in, out: placed.in + length, stream: 'audio', videoName: placed.videoName },
       start,
       trackId,
     };
@@ -1262,8 +1432,8 @@ export const convertRegionToClips = (
       id: createItemId('clip'),
       linkId,
       source: {
-        in: 0,
-        out: segmentPlayTicks(segment, mediaTicks[segment.videoName], frame),
+        in: segment.in,
+        out: segment.in + segmentPlayTicks(segment, mediaTicks[segment.videoName], frame),
         stream: 'video',
         videoName: segment.videoName,
       },
@@ -1277,6 +1447,42 @@ export const convertRegionToClips = (
     regions: doc.regions.filter((other) => other.id !== regionId),
     transitions: doc.transitions.filter((transition) => transition.regionId !== regionId),
   });
+};
+
+export type SpanOnClipsProblem = 'noTake' | 'needsTakes' | 'locked';
+
+/**
+ * What `regenerateSpan` cuts for a range span: over a clip, the document and span as they are; over a region, the
+ * document with the region's takes converted to clips (`convertRegionToClips`) and the span on the clip playing there.
+ */
+export const spanOnClips = (
+  doc: SequenceDocument,
+  span: { itemId: string; start: number; end: number },
+  mediaTicks: Readonly<Record<string, number>>
+): { document: SequenceDocument; clipId: string } | { problem: SpanOnClipsProblem } => {
+  const region = doc.regions.find((candidate) => candidate.id === span.itemId);
+  if (!region) {
+    return { clipId: span.itemId, document: doc };
+  }
+  const covers = (start: number, end: number) => start <= span.start && span.start < end;
+  if (!acceptedSegments(region).some((segment) => covers(segment.start, segment.start + segment.span))) {
+    return { problem: 'noTake' };
+  }
+  const converted = convertRegionToClips(doc, region.id, mediaTicks);
+  if (!converted.ok) {
+    if (converted.error.code === 'locked') {
+      return { problem: 'locked' };
+    }
+    const unaccepted = converted.error.code === 'invalid' && converted.error.issues[0]?.startsWith(REGION_NOT_ACCEPTED);
+    return { problem: unaccepted ? 'needsTakes' : 'noTake' };
+  }
+  const clip = converted.document.clips.find(
+    (candidate) =>
+      candidate.trackId === region.trackId &&
+      candidate.source.stream === 'video' &&
+      covers(candidate.start, clipEnd(candidate))
+  );
+  return clip ? { clipId: clip.id, document: converted.document } : { problem: 'noTake' };
 };
 
 /** Free ticks on a track from `at` to the next clip or region; 0 when `at` is inside one. */
