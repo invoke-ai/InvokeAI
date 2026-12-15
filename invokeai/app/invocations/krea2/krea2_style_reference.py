@@ -28,8 +28,8 @@ from invokeai.app.invocations.primitives import Krea2StyleReferenceOutput
 from invokeai.app.invocations.vae.qwen_image_image_to_latents import QwenImageImageToLatentsInvocation
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.krea2.style_reference import KREA2_DEFAULT_STYLE_BLOCKS, KREA2_NUM_BLOCKS, parse_block_spec
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
-from invokeai.backend.util.devices import TorchDevice
 
 Krea2StyleReferenceFit = Literal["crop", "contain", "stretch"]
 
@@ -211,7 +211,7 @@ class Krea2StyleReferenceInvocation(BaseInvocation):
 
         latents = latents.detach().to("cpu")
         # Release the encode intermediates before the denoise node partial-loads the transformer.
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         name = context.tensors.save(tensor=latents)
 
         return Krea2StyleReferenceOutput.build(

@@ -161,9 +161,9 @@ export const usePromptTriggerAutocomplete = ({
     [refresh]
   );
 
-  return {
-    close,
-    comboboxProps: {
+  // One object per distinct state, so the prompt field's handlers and memoized actions hold between keystrokes.
+  const comboboxProps = useMemo(
+    (): PromptTriggerAutocompleteApi['comboboxProps'] => ({
       'aria-activedescendant': isOpen ? `${optionIdPrefix}${activeIndex}` : undefined,
       'aria-autocomplete': 'list',
       'aria-controls': isOpen ? listboxId : undefined,
@@ -172,8 +172,11 @@ export const usePromptTriggerAutocomplete = ({
       onCompositionStart: handleCompositionStart,
       onKeyUp: handleKeyUp,
       role: 'combobox',
-    },
-    element:
+    }),
+    [activeIndex, handleCompositionEnd, handleCompositionStart, handleKeyUp, isOpen, listboxId, optionIdPrefix]
+  );
+  const element = useMemo(
+    () =>
       isOpen && state ? (
         <>
           <DismissOnViewportChange dismiss={close} enabled />
@@ -187,8 +190,11 @@ export const usePromptTriggerAutocomplete = ({
           />
         </>
       ) : null,
-    handleKeyDown,
-    isOpen,
-    refresh,
-  };
+    [activeIndex, close, isOpen, listboxId, matches, optionIdPrefix, selectOption, state]
+  );
+
+  return useMemo(
+    () => ({ close, comboboxProps, element, handleKeyDown, isOpen, refresh }),
+    [close, comboboxProps, element, handleKeyDown, isOpen, refresh]
+  );
 };

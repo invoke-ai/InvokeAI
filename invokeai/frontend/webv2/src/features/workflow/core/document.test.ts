@@ -4,11 +4,13 @@ import type { InvocationTemplate, ProjectGraphState, WorkflowEdge, WorkflowInvoc
 
 import {
   buildInvocationNode,
+  buildNotesNode,
   createProjectGraph,
   getFormChildren,
   getProjectGraphUndoEntry,
   isFieldExposed,
   projectGraphReducer,
+  readPersistedProjectGraph,
   updateWorkflowNodes,
 } from './document';
 
@@ -147,6 +149,31 @@ describe('projectGraphReducer', () => {
     expect(next.edges[0]?.id).toBe('edge-replacement');
   });
 
+  it('moves only the dragged nodes, whatever their ids, and the saved document reopens intact', () => {
+    let doc = createProjectGraph('test-graph');
+
+    for (const [id, x] of [
+      ['constructor', 10],
+      ['__proto__', 20],
+      ['normal', 30],
+    ] as const) {
+      doc = projectGraphReducer(doc, { node: { ...buildNotesNode({ x, y: 5 }), id }, type: 'addNode' });
+    }
+
+    const moved = projectGraphReducer(doc, {
+      fromDrag: true,
+      positions: { normal: { x: 300, y: 350 } },
+      type: 'setNodePositions',
+    });
+    const reopened = readPersistedProjectGraph(JSON.parse(JSON.stringify(moved)));
+
+    expect(reopened?.nodes.map(({ id, position }) => [id, position])).toEqual([
+      ['constructor', { x: 10, y: 5 }],
+      ['__proto__', { x: 20, y: 5 }],
+      ['normal', { x: 300, y: 350 }],
+    ]);
+  });
+
   it('reparents form elements via moveFormElementTo with index adjustment and cycle guards', () => {
     const { doc, nodeAId, nodeBId } = createDocWithNodes();
     let next = projectGraphReducer(doc, { fieldIdentifier: { fieldName: 'a', nodeId: nodeAId }, type: 'exposeField' });
@@ -231,6 +258,9 @@ describe('getProjectGraphUndoEntry', () => {
       label: 'Change workflow node caching',
     });
     expect(getProjectGraphUndoEntry({ nodeId: 'n', position: { x: 1, y: 1 }, type: 'setNodePosition' })).toBeNull();
+    expect(
+      getProjectGraphUndoEntry({ fromDrag: true, positions: { n: { x: 1, y: 1 } }, type: 'setNodePositions' })
+    ).toBeNull();
     expect(getProjectGraphUndoEntry({ isOpen: false, nodeId: 'n', type: 'setNodeIsOpen' })).toBeNull();
   });
 });

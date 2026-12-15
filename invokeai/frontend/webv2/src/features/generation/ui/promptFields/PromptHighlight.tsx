@@ -2,7 +2,7 @@ import type { PromptHighlightKind, PromptHighlightOptions } from '@features/gene
 
 import { Box } from '@chakra-ui/react';
 import { buildPromptHighlightSegments } from '@features/generation/core/prompt/highlight';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 
 /** Past this, colouring costs more than it tells the reader. */
 export const MAX_HIGHLIGHTED_PROMPT_LENGTH = 20_000;
@@ -43,7 +43,13 @@ export const usePromptHighlightSegments = (prompt: string, options: PromptHighli
     [enabled, options, prompt]
   );
 
-export const PromptHighlightSpan = ({ kind, text }: { kind: PromptHighlightKind; text: string }) => {
+const PromptHighlightSpan = memo(function PromptHighlightSpan({
+  kind,
+  text,
+}: {
+  kind: PromptHighlightKind;
+  text: string;
+}) {
   const style = HIGHLIGHT_STYLE_BY_KIND[kind];
 
   return (
@@ -58,7 +64,7 @@ export const PromptHighlightSpan = ({ kind, text }: { kind: PromptHighlightKind;
       {text}
     </Box>
   );
-};
+});
 
 /** Fall back to plain text when highlighting is disabled or oversized. */
 export const HighlightedPrompt = ({
@@ -76,13 +82,15 @@ export const HighlightedPrompt = ({
     return prompt;
   }
 
-  return segments.map((segment) => (
-    <PromptHighlightSpan
-      key={`${segment.range.start}:${segment.range.end}:${segment.kind}`}
-      kind={segment.kind}
-      text={segment.text}
-    />
-  ));
+  // Plain text inherits the mirror's colour. Keyed by position, not offsets, so an edit near the start updates the spans
+  // after it in place instead of remounting every one.
+  return segments.map((segment, index) =>
+    segment.kind === 'text' ? (
+      segment.text
+    ) : (
+      <PromptHighlightSpan key={`${index}:${segment.kind}`} kind={segment.kind} text={segment.text} />
+    )
+  );
 };
 
 const EMPTY_OPTIONS: PromptHighlightOptions = {};

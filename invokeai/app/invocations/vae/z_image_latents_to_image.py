@@ -15,8 +15,8 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
@@ -108,7 +108,7 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             latents = latents.to(device=vae_info.compute_device, dtype=vae_dtype)
 
             # Clear memory as VAE decode can request a lot
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             # `AutoencoderKL` leaves the scaling to the caller: latents / scaling_factor + shift_factor.
             scaling_factor = vae.config.scaling_factor
@@ -147,7 +147,7 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                     # and a retry that fails with it and succeeds without. Same reasoning as
                     # `ModelConfigFactory._detach_traceback`.
                     e.__traceback__ = None
-                    TorchDevice.empty_cache()
+                    MemoryManager.reclaim_unused_memory(collect_cycles=False)
                     # 0, not `self.tile_size`: the retry exists because the untiled pass did not
                     # fit, and the field may hold a size left over from a run where `tiled` was off.
                     # The FLUX sibling retries at 0 for the same reason.
@@ -158,7 +158,7 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             img = rearrange(img[0], "c h w -> h w c")
             img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = context.images.save(image=img_pil)
 

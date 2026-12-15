@@ -128,7 +128,7 @@ def test_cpu_vae_encodes_kontext_before_moving_conditioning_to_the_transformer(m
     monkeypatch.setattr(kontext_extension, "estimate_vae_working_memory_flux", estimator)
     monkeypatch.setattr(vae, "encode", encode)
     session_device = torch.device("meta")
-    monkeypatch.setattr(kontext_extension.TorchDevice, "choose_torch_device", lambda: session_device)
+    monkeypatch.setattr("invokeai.backend.util.devices.TorchDevice.choose_torch_device", lambda: session_device)
 
     extension = _extension(vae, _reference_image(), device=session_device, dtype=torch.float16)
 
