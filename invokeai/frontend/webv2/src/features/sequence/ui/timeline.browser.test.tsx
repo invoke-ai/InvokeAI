@@ -1035,7 +1035,7 @@ describe('generation regions', () => {
     expect(regionElement()).not.toBeNull();
   });
 
-  it('keys a region from an image dropped on it, then removes the keyframe from its menu', async () => {
+  it('keys a region from an image dropped on it, then removes the keyframe from the menu its thumbnail opens', async () => {
     const regionId = withRegion(0);
     await render();
 
@@ -1048,7 +1048,10 @@ describe('generation regions', () => {
     );
     expect(host!.querySelector('[data-keyframe-id]')).not.toBeNull();
 
-    await act(() => regionElement().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    // Right-clicking the keyframe's thumbnail opens the region's menu, not the browser's own.
+    const rightClick = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    await act(() => host!.querySelector('[data-keyframe-id]')!.dispatchEvent(rightClick));
+    expect(rightClick.defaultPrevented).toBe(true);
     await userEvent.click(await menuItem('Remove end keyframe'));
     await vi.waitFor(() => expect(doc().regions.find((region) => region.id === regionId)!.keyframes).toEqual([]));
   });

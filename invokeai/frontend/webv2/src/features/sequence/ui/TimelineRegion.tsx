@@ -190,7 +190,7 @@ export const TimelineRegion = ({
   );
   const handleFocus = useCallback(() => store.select(region.id), [region.id, store]);
   const openMenu = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
+    (event: MouseEvent<HTMLElement>) => {
       event.preventDefault();
       event.stopPropagation();
       store.select(region.id);
@@ -311,6 +311,7 @@ export const TimelineRegion = ({
               keyframe={keyframe}
               left={style.left + at}
               regionId={region.id}
+              onContextMenu={openMenu}
             />
           ))}
       {shownAnchor ? (
@@ -413,12 +414,15 @@ const RegionKeyframe = ({
   compact,
   keyframe,
   left,
+  onContextMenu,
   regionId,
 }: {
   atEnd: boolean;
   compact: boolean;
   keyframe: Keyframe;
   left: number;
+  // The region's own menu: the keyframe sits beside the region, so its right-click would not reach it.
+  onContextMenu: (event: MouseEvent<HTMLElement>) => void;
   regionId: string;
 }) => {
   const { t } = useTranslation();
@@ -446,6 +450,7 @@ const RegionKeyframe = ({
           position="absolute"
           style={style}
           type="button"
+          onContextMenu={onContextMenu}
           onPointerDown={stop}
         >
           {compact ? (
