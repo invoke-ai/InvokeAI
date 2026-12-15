@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import torch
 from PIL import Image
+from pydantic import ValidationError
 
 from invokeai.app.invocations.birefnet import BiRefNetRemoveBackgroundInvocation
 from invokeai.app.invocations.fields import ImageField
@@ -160,10 +161,21 @@ def test_the_input_is_cast_to_the_dtype_the_model_runs_in() -> None:
     assert context.model.input_dtypes == [torch.float16]
 
 
-@pytest.mark.parametrize("resolution", [-32, 100, 255, 1000, 4128])
-def test_a_resolution_the_model_cannot_run_is_refused_with_the_valid_ones_named(resolution: int) -> None:
-    with pytest.raises(ValueError, match="0 .* or from 256 to 4096 in steps of 32"):
+@pytest.mark.parametrize("resolution", [0, 32, 256, 1024, 4096])
+def test_a_resolution_from_zero_to_4096_in_steps_of_32_is_accepted(resolution: int) -> None:
+    assert _node(resolution=resolution).resolution == resolution
+
+
+@pytest.mark.parametrize("resolution", [-32, 1, 100, 255, 1025, 4097, 4128])
+def test_a_resolution_the_model_cannot_run_is_refused(resolution: int) -> None:
+    with pytest.raises(ValidationError):
         _node(resolution=resolution)
+
+
+def test_the_schema_the_editor_reads_carries_the_resolutions_bounds_and_step() -> None:
+    schema = BiRefNetRemoveBackgroundInvocation.model_json_schema()["properties"]["resolution"]
+
+    assert (schema["minimum"], schema["maximum"], schema["multipleOf"]) == (0, 4096, 32)
 
 
 def test_a_model_that_is_not_a_birefnet_is_refused_by_name() -> None:

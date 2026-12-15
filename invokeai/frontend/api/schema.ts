@@ -6729,7 +6729,7 @@ export type components = {
             model?: components["schemas"]["ModelIdentifierField"] | null;
             /**
              * Resolution
-             * @description The side, in pixels, the image is resized to for the model, from 256 to 4096 in steps of 32. 0 takes the one the model was trained at (1024, or 2048 for the HR releases).
+             * @description The side, in pixels, the image is resized to for the model, up to 4096 in steps of 32. 0 takes the one the model was trained at (1024, or 2048 for the HR releases).
              * @default 0
              */
             resolution?: number;

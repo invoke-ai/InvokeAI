@@ -270,7 +270,7 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 - **Resolution:** the weights do not say what size the model was trained at, so the record takes it from the name: 2048
   for a name that contains `BiRefNet` and `HR` or `2K` as a whole token (`BiRefNet_HR`, `BiRefNet_HR-matting`), 1024
   otherwise (`BiRefNet-HRSOD`, or a folder named `HR` that does not say BiRefNet, stay 1024). The node's **Resolution**
-  input overrides it; 0 uses the record's.
+  input overrides it (up to 4096, in steps of 32); 0 uses the record's.
 
 A BiRefNet installed without a description gets one that names its purpose from its name (for example "Soft edges such as hair, fur and glass. 1024 px, Swin-L."), which the Remove Background model menu shows.
 
