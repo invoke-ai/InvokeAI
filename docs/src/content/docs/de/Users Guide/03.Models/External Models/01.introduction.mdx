@@ -1,0 +1,58 @@
+---
+title: Externe Modelle verwenden
+---
+
+Mit externen Modellen generieren Sie Bilder in Invoke, indem Sie Bildgenerierungs-APIs von Drittanbietern aufrufen, statt ein Modell lokal auszuführen. Das ist nützlich, wenn:
+
+- Sie nicht die GPU oder den VRAM haben, um ein Modell lokal auszuführen.
+- Sie Zugriff auf Closed-Source-Modelle möchten (z. B. GPT Image, Gemini).
+- Sie eine bestimmte Fähigkeit eines Anbieters benötigen (sehr hohe Auflösungen, schnelle Batches, zweisprachige Textdarstellung usw.).
+
+Externe Modelle erscheinen in der Modellauswahl neben lokal installierten Modellen. Generierungen werden an die API des Anbieters weitergeleitet, über Ihr Anbieterkonto abgerechnet, und die resultierenden Bilder werden wie jede andere Generierung zurück in Invoke importiert.
+
+## Unterstützte Anbieter
+
+- [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
+- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
+- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max / Edit Max, Wan 2.6 T2I
+
+## API-Schlüssel konfigurieren
+
+Die Zugangsdaten externer Anbieter werden in einer eigenen Datei `api_keys.yaml` neben `invokeai.yaml` in Ihrem Invoke-Stammverzeichnis gespeichert.
+
+```yaml
+# api_keys.yaml
+external_gemini_api_key: "your-gemini-api-key"
+external_openai_api_key: "your-openai-api-key"
+
+# Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
+external_gemini_base_url: "https://generativelanguage.googleapis.com"
+external_openai_base_url: "https://api.openai.com"
+```
+
+Starten Sie Invoke nach dem Bearbeiten von `api_keys.yaml` neu, damit die neuen Werte übernommen werden.
+
+!!! warning "Halten Sie Ihre Schlüssel geheim"
+    `api_keys.yaml` enthält Geheimnisse. Committen Sie die Datei nicht in die Versionsverwaltung und geben Sie sie nicht an andere Benutzer Ihres Rechners weiter.
+
+## Externe Modelle installieren
+
+Externe Modelle sind im Dialog für Starter-Modelle unter ihrem Anbieter aufgeführt. Installieren Sie sie wie jedes andere Starter-Modell — Invoke speichert einen Modellverweis, lädt aber keine Gewichte herunter (es gibt keine Gewichte zum Herunterladen).
+
+Nach der Installation erscheinen externe Modelle überall, wo ein Modell ausgewählt werden kann. Wählen Sie eines aus, stellen Sie die üblichen Parameter ein (Prompt, Abmessungen, Anzahl der Bilder usw.) und starten Sie die Generierung wie gewohnt.
+
+## Fähigkeiten und Sichtbarkeit von Einstellungen
+
+Jedes externe Modell deklariert seine eigenen **Fähigkeiten** — zum Beispiel:
+
+- Welche Generierungsmodi es unterstützt (`txt2img`, `img2img`). Inpainting wird derzeit von keinem externen Anbieter unterstützt.
+- Ob es Referenzbilder akzeptiert und wie viele.
+- Welche Seitenverhältnisse und Auflösungen es zulässt.
+- Ob es einen negativen Prompt, einen Seed oder eine Batch-Größe > 1 unterstützt.
+
+Invoke steuert die Oberfläche anhand dieser Fähigkeiten: Im Parameter-Panel werden nur die Einstellungen angezeigt, die ein bestimmtes Modell tatsächlich unterstützt. Wenn ein erwartetes Feld fehlt, unterstützt das ausgewählte Modell es nicht.
+
+## Kosten und Ratenbegrenzungen
+
+Externe Anbieter berechnen jede Anfrage. Prüfen Sie die Preisseite des Anbieters, bevor Sie große Batches ausführen. Fehler wegen Ratenbegrenzung beim Anbieter erscheinen in Invoke als fehlgeschlagene Generierungen — warten Sie einen Moment und versuchen Sie es erneut, oder verringern Sie Ihre gleichzeitige Batch-Größe.

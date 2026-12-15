@@ -11,6 +11,7 @@ import type {
 } from './types';
 
 import { isLoraFieldCollectionEntry, isModelFieldType, toLoraFieldCollectionList } from './fields';
+import { getNodeInputTemplates } from './inputTemplates';
 import { isInvocationNode } from './types';
 
 /** Empty required model slots are ordinary workflow requirements, not merely a fallback. */
@@ -172,7 +173,7 @@ const visitNodeModelNeeds = (
   visitExact: (value: DuckTypedModelValue, fieldName: string) => void,
   visitSlot: (requirement: Extract<WorkflowModelRequirement, { kind: 'slot' }>, fieldName: string) => void
 ): void => {
-  for (const fieldTemplate of Object.values({ ...template.inputs, ...node.data.dynamicInputTemplates })) {
+  for (const fieldTemplate of getNodeInputTemplates(node, template)) {
     const isLoraCollection = fieldTemplate.type.name === 'LoRAField';
 
     if (!isModelFieldType(fieldTemplate.type) && !isLoraCollection) {

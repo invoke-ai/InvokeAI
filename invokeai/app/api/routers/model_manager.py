@@ -1614,7 +1614,10 @@ def empty_model_cache(current_admin: AdminUserOrDefault) -> EmptyModelCacheRespo
     bytes_freed = 0
     vram_release_refused = False
     for cache in distinct_caches(ApiDependencies.invoker.services.model_manager.load.ram_caches.values()):
-        result = cache.make_room(1000 * 2**30)
+        # Request 1000GB of room in order to force each per-device cache to drop all models.
+        # Forced: this is a clear, not a cold-load admission, and the up-front host-admission
+        # ceiling would otherwise refuse the by-definition impossible ask without evicting.
+        result = cache.make_room(1000 * 2**30, force=True)
         models_cleared += result.models_cleared
         bytes_freed += result.bytes_freed
         vram_release_refused = vram_release_refused or result.vram_release_refused

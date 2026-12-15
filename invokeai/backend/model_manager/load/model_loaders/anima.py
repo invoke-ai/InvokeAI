@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.fp8_capability import NotApplicable
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -39,6 +40,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
+    safetensors_backend,
     strip_layer_path_prefix,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, gguf_tensor_bytes, unpack_ggml_at_load
@@ -54,6 +56,10 @@ from invokeai.backend.util.state_dict_loading import (
 logger = InvokeAILogger.get_logger(__name__)
 
 
+def _transformer_entries(entries: dict) -> dict:
+    return filter_non_model_keys(strip_anima_bundle_prefix(entries))
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Anima, type=ModelType.Main, format=ModelFormat.Checkpoint)
 class AnimaCheckpointModel(ModelLoader):
     """Class to load Anima transformer models from single-file checkpoints.
@@ -62,6 +68,13 @@ class AnimaCheckpointModel(ModelLoader):
     under a shared `net.` prefix. The loader strips this prefix and instantiates
     the AnimaTransformer model with the correct architecture parameters.
     """
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Transformer and model_path.suffix.lower() != ".gguf":
+            return safetensors_payload_bytes(model_path, _transformer_entries(read_safetensors_header(model_path)))
+        return super().get_size_fs(config, model_path, submodel_type)
 
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
@@ -106,12 +119,13 @@ class AnimaCheckpointModel(ModelLoader):
                 f"{model_path.name} is a GGUF file recorded as an Anima checkpoint by an earlier release. "
                 "Use 'Re-identify model' in the Model Manager to load it as a GGUF model."
             )
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         # Only the transformer's tensors are read: an all-in-one's bundled VAE and text encoder, and the runtime-derived
         # buffers and exporter metadata that aren't model weights, are dropped by name before any payload is read.
         sd = load_safetensors_checkpoint(
             model_path,
-            select=lambda names: filter_non_model_keys(strip_anima_bundle_prefix(names)),
+            select=_transformer_entries,
         )
 
         # Strip the transformer-key prefix (`net.` or bundled `model.diffusion_model.`).
@@ -133,6 +147,7 @@ class AnimaCheckpointModel(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=True,
+            reserve=self._ram_cache.make_room,
         )
         keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
 
@@ -166,6 +181,7 @@ class AnimaCheckpointModel(ModelLoader):
             load=load,
             logger=logger,
             skip_patterns=_model_declared_skip_patterns(model),
+            source_tensors_mapped=source_tensors_mapped,
         )
 
         if installed.int8_marked:

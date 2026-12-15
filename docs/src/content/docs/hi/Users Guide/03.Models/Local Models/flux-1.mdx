@@ -1,0 +1,191 @@
+---
+title: FLUX.1
+description: FLUX.1 dev, schnell, Krea dev और Kontext के साथ इमेज जनरेट और एडिट करें, साथ ही FLUX Fill, Redux, IP-Adapter, ControlNets और Control LoRAs का उपयोग करें।
+lastUpdated: 2026-11-06
+sidebar:
+  order: 4
+---
+
+FLUX.1, Black Forest Labs का rectified-flow transformer text-to-image models का परिवार है। यह दो
+text encoders (T5-XXL और CLIP-L) और एक 16-channel VAE का उपयोग करता है। InvokeAI इंस्टॉल के समय तीन variants पहचानता है:
+
+- **FLUX.1 dev** — guidance-distilled। यह classifier-free guidance के बजाय एक **Guidance** value का उपयोग करता है।
+  **FLUX.1 Krea dev** और **FLUX.1 Kontext dev** dev-architecture models हैं और इन्हें भी इसी तरह संभाला जाता है।
+- **FLUX.1 schnell** — **4 steps** के लिए timestep-distilled। यह guidance को अनदेखा करता है।
+- **FLUX.1 Fill dev** — एक inpainting/outpainting model (*FLUX Dev - Fill* के रूप में दिखाया जाता है)। यह
+  text-to-image नहीं कर सकता।
+
+इस परिवार के साथ कई add-on models काम करते हैं: ControlNets, Control LoRAs, एक IP-Adapter, FLUX Redux
+और PiD super-resolution decoders।
+
+## लाइसेंस
+
+| Model | लाइसेंस | व्यावसायिक उपयोग |
+|---|---|---|
+| FLUX.1 schnell | Apache 2.0 | अनुमति है |
+| FLUX.1 dev, Kontext dev, Krea dev, Fill, Redux और Canny तथा Depth Control LoRAs | FLUX.1 [dev] Non-Commercial License | weights का व्यावसायिक उपयोग नहीं किया जा सकता। आपके द्वारा जनरेट की गई इमेज का किया जा सकता है, सिवाय किसी प्रतिस्पर्धी model को train करने के। |
+| T5 और CLIP text encoders, SigLIP इमेज encoder | Apache 2.0 / MIT | अनुमति है |
+
+Starter models जहाँ संभव हो, ungated copies से डाउनलोड होते हैं। FLUX Fill, Redux और Kontext models, और control LoRAs, Black Forest Labs की अपनी gated repositories से आते हैं: हर model के HuggingFace पेज पर लाइसेंस स्वीकार करें और Model Manager में **API Keys** के अंतर्गत अपना HuggingFace token जोड़ें।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले उसके HuggingFace पेज पर पूरा लाइसेंस पढ़ें।
+
+## हार्डवेयर
+
+[System Requirements](/start-here/system-requirements/) तालिका देखें। 1024×1024 पर FLUX.1 को लगभग **10 GB
+VRAM** और **32 GB system RAM** चाहिए। Dependencies सहित कुल डाउनलोड लगभग NF4 और GGUF Q4 builds के लिए **12 GB**,
+dev int8 और Krea dev fp8 builds के लिए **18 GB**, Krea
+dev int8 build के लिए **20 GB** और bfloat16 के लिए **33 GB** है। dev int8 transformer किसी भी supported
+GPU पर लगभग 11.5 GB लेता है, इसलिए 10 GB card पर यह stream होता है।
+
+कम memory में full-precision checkpoint चलाने के लिए [FP8 Storage](/configuration/optimization/fp8-storage/)
+और [Low-VRAM mode](/configuration/optimization/low-vram-mode/) देखें।
+
+## इंस्टॉल करना
+
+सबसे आसान तरीका Model Manager में **FLUX.1** bundle है। यह इंस्टॉल करता है:
+
+- FLUX.1 schnell (quantized) और FLUX.1 dev (quantized)
+- FLUX.1 Kontext dev (quantized) और FLUX.1 Krea dev (quantized)
+- FLUX Fill और FLUX Redux
+- FLUX VAE, int8 T5 encoder और CLIP-L encoder
+- InstantX Union ControlNet, Canny और Depth Control LoRAs, और XLabs IP-Adapter
+
+Bundle में केवल FLUX.1 schnell, VAE और encoders (T5, CLIP, और SigLIP इमेज encoder जिसका FLUX Redux उपयोग करता है)
+व्यावसायिक उपयोग की अनुमति देते हैं। इसके बाकी models FLUX.1 [dev] models हैं या उस पर बने add-ons हैं, जो
+non-commercial शर्तों के अधीन हैं। कुछ gated repositories से डाउनलोड होते हैं; [लाइसेंस](#license) देखें।
+
+Main model के लिए अलग-अलग starter models:
+
+| Starter model | Format | टिप्पणी |
+| --- | --- | --- |
+| FLUX.1 dev / FLUX.1 schnell | bfloat16 single file | dependencies सहित ~33 GB (bf16 T5) |
+| FLUX.1 dev (quantized) / schnell (quantized) | bitsandbytes NF4 | dependencies सहित ~12 GB (int8 T5) |
+| FLUX.1 dev (int8) | int8 single file (community repack) | dependencies सहित ~18 GB; हर supported GPU पर bf16 की आधी memory |
+| FLUX.1 dev (fp8) / schnell (fp8) | Kijai के fp8 (e4m3fn) casts, scales के बिना | dependencies सहित ~22 GB (bf16 T5); transformer ~11.9 GB है; इंस्टॉल के समय FP8 Storage चालू किया जाता है |
+| FLUX.1 schnell (SDNQ uint4 + SVD) | [SDNQ](/configuration/optimization/sdnq-quantization/) Diffusers pipeline | ~15 GB, self-contained |
+| FLUX.1 Kontext dev (quantized) | GGUF Q4_K_M | dependencies सहित ~12 GB |
+| FLUX.1 Kontext dev (fp8) | Comfy-Org scaled fp8 single file | dependencies सहित ~22 GB (bf16 T5); transformer ~11.9 GB है; इंस्टॉल के समय FP8 Storage चालू किया जाता है |
+| FLUX.1 Krea dev / Krea dev (quantized) | single file / GGUF Q4_K_M | dependencies सहित ~29 GB / ~12 GB |
+| FLUX.1 Krea dev (fp8) | Comfy-Org scaled fp8 single file | dependencies सहित ~18 GB; इंस्टॉल के समय FP8 Storage चालू किया जाता है, लोड होने पर लगभग 11.9 GB |
+| FLUX.1 Krea dev (int8) | int8 single file (community repack) | dependencies सहित ~20 GB; हर supported GPU पर int8 ही रहता है, लोड होने पर लगभग 14.1 GB |
+| FLUX Fill | single file | Inpainting model |
+
+Self-contained SDNQ pipeline को छोड़कर, FLUX.1 main model केवल transformer होता है, और उसे तीन
+components चाहिए। Starter model इंस्टॉल करने पर ये dependencies के रूप में इंस्टॉल हो जाते हैं:
+
+| Component | Starter विकल्प |
+| --- | --- |
+| VAE | `FLUX.1-schnell_ae` (हर FLUX.1 variant के साथ काम करता है) |
+| T5 encoder | bfloat16 (~9.5 GB), bitsandbytes int8 (~5 GB), GGUF Q6_K (~3.9 GB, लगभग lossless), GGUF Q3_K_S (~2.1 GB, कम quality) |
+| CLIP embed | `clip-vit-large-patch14` (~250 MB) |
+
+आप ComfyUI द्वारा उपयोग किया जाने वाला T5 encoder भी single file के रूप में इंस्टॉल कर सकते हैं (`t5xxl_fp16`, या लगभग आधी VRAM के लिए
+`t5xxl_fp8_e4m3fn_scaled`) और उसे यहाँ चुन सकते हैं;
+[Model Format Support](/users-guide/models/model-format-support/#text-encoders) देखें। CPU पर चलने वाला T5 encoder
+single-file, Diffusers-folder और GGUF formats में float32 में रखा जाता है (T5-XXL के लिए लगभग 19 GB RAM, GGUF को छोड़कर, जो
+quantized ही रहता है); विवरण उसी पेज पर है।
+
+इन्हें model के पास **Components** सेक्शन में चुनें। SDNQ pipeline अपने encoders
+और VAE साथ लाती है, इसलिए उसके component pickers खाली रहते हैं।
+
+कुछ Black Forest Labs repositories HuggingFace पर gated हैं। अगर कोई डाउनलोड access token माँगे, तो
+model के HuggingFace पेज पर लाइसेंस स्वीकार करें और Model Manager में **API Keys** के अंतर्गत अपना HuggingFace token
+जोड़ें।
+
+## जनरेशन सेटिंग्स
+
+FLUX.1 model चुनने पर ये defaults लागू होते हैं:
+
+| Variant | Steps | Guidance | Scheduler | Size |
+| --- | --- | --- | --- | --- |
+| dev (Krea, Kontext सहित) | 28 | 3.5 | Euler | 1024×1024 |
+| schnell | 4 | — (अनदेखा) | Euler | 1024×1024 |
+| Fill | 50 | 30 | Euler | 1024×1024 |
+
+- **Guidance** — Steps के पास वाला slider FLUX का distilled guidance सेट करता है, CFG नहीं। ऊँची values
+  prompt का अधिक बारीकी से पालन करती हैं और कम विविध इमेज देती हैं।
+- **Scheduler** — Euler, Heun (2nd order; प्रति step लगभग दोगुने समय में बेहतर quality) या LCM (कम
+  steps के लिए)।
+- **Size** — width और height 16 के गुणज होने चाहिए।
+- **DyPE** — 1024px training resolution से बड़े sizes के लिए Dynamic Position Extrapolation: *Auto* इसे
+  1536px से ऊपर चालू करता है, *Area* इमेज area के आधार पर, *4K optimized* एक निश्चित tuning है, और *Manual* magnitude
+  (**λs**, 0–8) और decay speed (**λt**; 4K के लिए लगभग 2, 2K–3K के आसपास 1, native से थोड़ा ऊपर 0.5) दिखाता है। Default रूप से
+  बंद; metadata में दर्ज होता है और Recall All से वापस आता है।
+- **Negative prompt** — FLUX.1 में Generate टैब या Canvas पर कोई negative prompt नहीं है।
+
+Canvas पर dev और schnell models के साथ text-to-image, image-to-image, inpainting और outpainting सभी काम करते हैं।
+Regional guidance supported है, और एक regional layer
+FLUX Redux reference इमेज भी रख सकती है।
+
+## Reference इमेज
+
+एक FLUX.1 model **पाँच** तक reference इमेज स्वीकार करता है। तीन प्रकार उपलब्ध हैं:
+
+- **FLUX Redux** — reference से इमेज variation। Reference की सेटिंग्स में FLUX Redux model चुनें
+  और उसकी row पर **Image influence** को *Lowest* से *Highest* (default) तक सेट करें। Redux को SigLIP इमेज encoder चाहिए,
+  जो इसके साथ इंस्टॉल होता है।
+- **IP-Adapter** — *Standard Reference (XLabs FLUX IP-Adapter v2)* starter model किसी इमेज को
+  अधिक ढीले ढंग से reference करता है। यह CLIP ViT-L इमेज encoder का उपयोग करता है, जो dependency के रूप में इंस्टॉल होता है।
+- **Kontext** — जब चुना गया model FLUX.1 Kontext dev हो, तो reference इमेज instruction-style editing के लिए
+  Kontext को दी जाती हैं: prompt में वह बदलाव बताएँ जो आप चाहते हैं।
+
+:::note[Kontext model का नाम बदलना]
+Invoke आधिकारिक और Starter Model repositories से FLUX.1 Kontext को पहचानता है, जिसमें उन repositories के नाम वाले local
+फ़ोल्डर भी शामिल हैं। इंस्टॉल किए गए model का नाम बदलने पर उसके मौजूदा Kontext references
+जुड़े रहते हैं, और उनके साथ जोड़े गए नए references भी Kontext का उपयोग करते हैं। किसी अन्य स्रोत के custom model के लिए,
+जब मौजूदा Kontext reference के बिना references जोड़ें, तो उसके display name में **Kontext** शामिल करें।
+:::
+
+## ControlNets और Control LoRAs
+
+Canvas पर, एक control layer FLUX.1 structural control के किसी भी प्रकार का उपयोग कर सकती है:
+
+- **ControlNet** — *FLUX.1-dev-Controlnet-Union* starter model (InstantX) canny, tile, depth,
+  blur, pose, gray और low-quality inputs को कवर करता है। XLabs FLUX ControlNets भी पहचाने जाते हैं।
+- **Control LoRA** — *Hard Edge Detection (Canny)* और *Depth Map* Black Forest Labs के आधिकारिक Control
+  LoRAs हैं। Control LoRA को FLUX Fill model के साथ नहीं जोड़ा जा सकता।
+
+## FLUX Fill
+
+FLUX Fill किसी इमेज के masked क्षेत्र को फिर से जनरेट करता है। Canvas पर यह inpaint करता है (बदले जाने वाले क्षेत्र पर
+inpaint mask paint करें) और outpaint करता है (frame को इमेज के किनारे से आगे ले जाएँ)। यह masked
+क्षेत्र को हमेशा शुरू से जनरेट करता है, इसलिए denoising strength, mask layer की denoise limit और coherence तथा infill
+सेटिंग्स लागू नहीं होतीं: paint किया गया कोई भी क्षेत्र पूरी तरह फिर से जनरेट होता है। Frame में
+mask या transparent क्षेत्र के बिना, Invoke बताता है कि FLUX Fill केवल inpaint और outpaint करता है;
+Generate टैब इसी कारण Fill model को अस्वीकार करता है। 25 से कम Guidance अस्वीकार किया जाता है; लगभग 30 की सलाह दी जाती है।
+
+Workflow editor में, एक **FLUX Fill Conditioning** node (इमेज और inpainting mask) को
+**FLUX Denoise** के **Fill Conditioning** input से जोड़ें, और VAE को उसके `controlnet_vae` input से जोड़ें।
+
+## LoRA
+
+FLUX.1 LoRAs को Generate टैब से या **Apply LoRA - FLUX** और **Apply LoRA
+Collection - FLUX** nodes से लागू किया जा सकता है। ये transformer को patch करते हैं और, जहाँ LoRA में text-encoder layers शामिल हों,
+CLIP और T5 encoders को भी। Supported layouts में LyCORIS, Diffusers/PEFT, OMI और ComfyUI/OneTrainer PEFT फ़ाइलें
+शामिल हैं जिनके module names `diffusion_model.` से शुरू होते हैं। इन `diffusion_model.` फ़ाइलों में per-layer `.alpha` values
+LoRA scale सेट करती हैं। kohya और OneTrainer LoRAs जो transformer blocks के बाहर की layers (`img_in`, `txt_in`,
+time, vector और guidance embedders, last layer) को train करते हैं, वे भी supported हैं, बशर्ते वे कम से कम एक
+block भी train करें (OneTrainer फ़ाइलें: कम से कम एक single-block layer)।
+
+## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
+
+FLUX.1 latents को PiD decoder से decode किया जा सकता है, जो 4× super-resolved इमेज बनाता है। *PiD
+Decoder FLUX (2K)*, *PiD Decoder FLUX (2K to 4K)* या नया *PiD 1.5 Decoder FLUX (2K to 4K)* (int8
+build के रूप में भी) इंस्टॉल करें; [PiD Super-Resolution
+Decode](/users-guide/image-generation/advanced-topics/pid-decode/) देखें।
+
+## Workflow के nodes
+
+| Node | उद्देश्य |
+| --- | --- |
+| **Main Model - FLUX** | transformer, T5, CLIP और VAE लोड करता है |
+| **Prompt - FLUX** | prompt को encode करता है |
+| **FLUX Denoise** | diffusion चलाता है; इसमें ControlNet, Control LoRA, IP-Adapter, Redux, Kontext और Fill conditioning के inputs हैं |
+| **Latents to Image - FLUX** / **Image to Latents - FLUX** | VAE decode / encode |
+| **Kontext Conditioning - FLUX** | Kontext के लिए reference इमेज को wrap करता है |
+| **FLUX Kontext Image Prep** | पहली इमेज को पसंदीदा Kontext resolution पर resize करता है और दस तक इमेज को साथ-साथ जोड़ता है |
+| **FLUX Redux**, **FLUX IP-Adapter**, **FLUX ControlNet**, **Control LoRA - FLUX**, **FLUX Fill Conditioning** | ऊपर दी गई features के लिए conditioning |
+
+Workflows में, **FLUX Denoise** negative conditioning input के साथ **CFG Scale** भी दिखाता है (default 1.0 पर
+CFG बंद है), और Generate पैनल जैसा ही **DyPE** preset, scale और exponent भी।
