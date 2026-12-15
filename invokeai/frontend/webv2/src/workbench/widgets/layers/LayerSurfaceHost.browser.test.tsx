@@ -264,16 +264,21 @@ it('opens on the active draft and only runs another workflow once its bindings a
   await expect.element(output).toHaveTextContent('Result');
   await expect.element(output).toBeDisabled();
   await expect.element(run).toBeEnabled();
+  await choose('Destination', 'Canvas staging');
+  const singleBindingHeight = dialog.element().clientHeight;
 
   await choose('Project workflow', 'Composite');
   await expect.element(run).toBeDisabled();
   await choose('Workflow image output', 'Final');
   await expect.element(run).toBeDisabled();
   await choose('Workflow image input', 'Background');
+  await expect.element(dialog.getByRole('combobox', { name: 'Destination' })).toHaveTextContent('Canvas staging');
+  expect(dialog.element().clientHeight).toBe(singleBindingHeight);
   await act(() => run.click());
 
   expect(mocks.runLayer).toHaveBeenCalledWith(
     expect.objectContaining({
+      destination: 'staging',
       document: expect.objectContaining({ id: 'composite' }),
       input: expect.objectContaining({ fieldName: 'Background' }),
       output: expect.objectContaining({ fieldName: 'Final' }),
