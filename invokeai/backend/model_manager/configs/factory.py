@@ -15,6 +15,7 @@ from invokeai.app.util.misc import uuid_string
 from invokeai.backend.architectures import resolve_default_settings
 from invokeai.backend.model_hash.model_hash import HASHING_ALGORITHMS
 from invokeai.backend.model_manager.configs.base import Config_Base
+from invokeai.backend.model_manager.configs.birefnet import BiRefNet_Checkpoint_Config, BiRefNet_Diffusers_Config
 from invokeai.backend.model_manager.configs.clip_embed import (
     CLIPEmbed_Checkpoint_G_Config,
     CLIPEmbed_Checkpoint_L_Config,
@@ -704,6 +705,8 @@ AnyModelConfig = Annotated[
         Annotated[CLIPEmbed_Checkpoint_L_Config, CLIPEmbed_Checkpoint_L_Config.get_tag()],
         Annotated[CLIPVision_Diffusers_Config, CLIPVision_Diffusers_Config.get_tag()],
         Annotated[SigLIP_Diffusers_Config, SigLIP_Diffusers_Config.get_tag()],
+        Annotated[BiRefNet_Diffusers_Config, BiRefNet_Diffusers_Config.get_tag()],
+        Annotated[BiRefNet_Checkpoint_Config, BiRefNet_Checkpoint_Config.get_tag()],
         Annotated[FLUXRedux_Checkpoint_Config, FLUXRedux_Checkpoint_Config.get_tag()],
         Annotated[LTX2DurationHead_Checkpoint_Config, LTX2DurationHead_Checkpoint_Config.get_tag()],
         Annotated[LlavaOnevision_Diffusers_Config, LlavaOnevision_Diffusers_Config.get_tag()],
