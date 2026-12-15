@@ -33,6 +33,7 @@ const sessionStore = createExternalStore<AuthSession>({
   hasSingleUserWork: false,
   multiuserEnabled: true,
   phase: 'ready',
+  rememberMeDays: 7,
   sessionExpired: false,
   setupRequired: false,
   strictPasswordChecking: false,
@@ -118,7 +119,7 @@ beforeEach(() => {
   identity.loginWithCredentials.mockReset();
   identity.getSingleUserWork.mockReset().mockResolvedValue({ projects: 1 });
   window.localStorage.clear();
-  sessionStore.patchSnapshot({ expiredUserId: 'user-a', sessionExpired: true, user: null });
+  sessionStore.patchSnapshot({ expiredUserId: 'user-a', rememberMeDays: 7, sessionExpired: true, user: null });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -201,6 +202,13 @@ describe('login screen', () => {
 
     await expect.poll(() => router.state.location.pathname).toBe('/preferences/behavior');
     expect(identity.loginWithCredentials).not.toHaveBeenCalled();
+  });
+
+  it('names the configured remember-me lifetime on the keep-signed-in checkbox', async () => {
+    sessionStore.patchSnapshot({ rememberMeDays: 30 });
+    await render('/login');
+
+    await expect.element(page.getByRole('checkbox', { name: 'Keep me signed in for 30 days' })).toBeInTheDocument();
   });
 
   it('accepts only in-app ways back', () => {

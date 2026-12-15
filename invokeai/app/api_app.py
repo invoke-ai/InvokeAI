@@ -181,12 +181,7 @@ class SlidingWindowTokenMiddleware(BaseHTTPMiddleware):
             if auth_header.startswith("Bearer "):
                 token = auth_header[7:]
                 try:
-                    from datetime import timedelta
-
-                    from invokeai.app.api.routers.auth import (
-                        TOKEN_EXPIRATION_NORMAL,
-                        TOKEN_EXPIRATION_REMEMBER_ME,
-                    )
+                    from invokeai.app.api.routers.auth import token_lifetime
                     from invokeai.app.services.auth.token_service import TokenData, create_access_token, verify_token
 
                     token_data = verify_token(token)
@@ -218,12 +213,9 @@ class SlidingWindowTokenMiddleware(BaseHTTPMiddleware):
                         # claim (and the media cookie carrying it) would be renewed
                         # indefinitely by their own mutations.
                         # Use the remember_me claim from the token to determine the
-                        # correct refresh duration. This avoids the bug where a 7-day
-                        # token with <24h remaining would be silently downgraded to 1 day.
-                        if token_data.remember_me:
-                            expires_delta = timedelta(days=TOKEN_EXPIRATION_REMEMBER_ME)
-                        else:
-                            expires_delta = timedelta(days=TOKEN_EXPIRATION_NORMAL)
+                        # refresh duration, so a remember-me token with <24h remaining
+                        # is not silently downgraded to the normal lifetime.
+                        expires_delta = token_lifetime(token_data.remember_me)
 
                         refreshed_data = TokenData(
                             user_id=user.user_id,
