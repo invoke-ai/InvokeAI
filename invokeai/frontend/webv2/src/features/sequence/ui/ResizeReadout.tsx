@@ -15,7 +15,8 @@ export const ResizeReadout = ({ edgePx, fps, ticks }: { edgePx: number; fps: Fra
       position="absolute"
       style={style}
       top="50%"
-      transform="translate(-50%, -50%)"
+      // Centred on the edge, but never past the lane's start, where the track headers would cover it.
+      transform={edgePx < 40 ? 'translateY(-50%)' : 'translate(-50%, -50%)'}
       variant="solid"
       // Above every clip of the lane, whose layers count up from 0.
       zIndex="1000"

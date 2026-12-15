@@ -137,8 +137,9 @@ export const useOneAtATime = () => {
   }, []);
 };
 
+// What a run is built from: takes arriving and how the region draws (its hidden name) do not count.
 const withoutCandidates = (region: Region | undefined) =>
-  region && { ...region, segments: region.segments.map(({ id }) => id) };
+  region && { ...region, hideName: undefined, segments: region.segments.map(({ id }) => id) };
 
 /** The region's Generate: what it queues, why it cannot, and the action, which fits the region to the model first. */
 export const useRegionGenerate = (regionId: string) => {

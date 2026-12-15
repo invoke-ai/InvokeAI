@@ -101,7 +101,7 @@ const SegmentStaging = ({
   const next = useCallback(() => step(1), [step]);
   const once = useOneAtATime();
   const accept = useCallback(
-    (shown: Candidate | undefined) =>
+    (shown: Candidate | undefined, stopRuns: boolean) =>
       once(async () => {
         if (!shown?.videoName || shown.id === segment.acceptedCandidateId) {
           return;
@@ -115,17 +115,25 @@ const SegmentStaging = ({
         store.rememberMedia(shown.videoName, ticks);
         // As when a video is placed: sound the gallery has not ruled out is kept.
         const sound = video.hasAudio === false ? null : ticks;
-        if (!edit((doc) => acceptCandidate(doc, regionId, segment.id, shown.id, sound)) && inFlight.length > 0) {
+        if (
+          !edit((doc) => acceptCandidate(doc, regionId, segment.id, shown.id, sound)) &&
+          stopRuns &&
+          inFlight.length > 0
+        ) {
           // The take is chosen; what is still generating for this segment is no longer wanted.
           port.cancel(inFlight, true);
         }
       }),
     [edit, inFlight, once, port, regionId, segment.acceptedCandidateId, segment.id, store, t]
   );
-  const runAccept = useCallback(() => void accept(shown), [accept, shown]);
-  // A double-click on a take accepts that take.
+  const runAccept = useCallback(() => void accept(shown, true), [accept, shown]);
+  // A double-click on a take accepts that take, but leaves runs going: undo cannot bring a stopped run back.
   const acceptById = useCallback(
-    (id: string) => void accept(candidates.find((candidate) => candidate.id === id)),
+    (id: string) =>
+      void accept(
+        candidates.find((candidate) => candidate.id === id),
+        false
+      ),
     [accept, candidates]
   );
   const discard = useCallback(

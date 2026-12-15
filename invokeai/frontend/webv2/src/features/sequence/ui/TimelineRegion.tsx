@@ -110,6 +110,15 @@ export const TimelineRegion = ({
     data,
     id: `timeline-region:${region.id}`,
   });
+  // The menu returns focus here, also when a keyframe opened it: the keyframe may be gone once it closes.
+  const regionRef = useRef<HTMLDivElement | null>(null);
+  const setRegionRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      regionRef.current = node;
+      setNodeRef(node);
+    },
+    [setNodeRef]
+  );
 
   const start = region.start + (drag?.edge === 'move' ? drag.delta : 0);
   const duration = region.duration + (drag?.edge === 'end' ? drag.delta : 0);
@@ -195,8 +204,7 @@ export const TimelineRegion = ({
       event.preventDefault();
       event.stopPropagation();
       store.select(region.id);
-      const target = event.currentTarget;
-      menu.open({ ...getContextMenuPoint(event), restoreFocus: () => target.focus() });
+      menu.open({ ...getContextMenuPoint(event), restoreFocus: () => regionRef.current?.focus() });
     },
     [menu, region.id, store]
   );
@@ -212,7 +220,7 @@ export const TimelineRegion = ({
   return (
     <>
       <Box
-        ref={setNodeRef}
+        ref={setRegionRef}
         aria-label={t('widgets.timeline.region.regionLabel', {
           end: formatTimecode(start + duration, fps),
           name,
