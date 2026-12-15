@@ -159,6 +159,8 @@ describe('AddNodeDialog search', () => {
     isOpen = true,
   }: { connectionFilter?: AddNodeConnectionFilter | null; groupByCategory?: boolean; isOpen?: boolean } = {}) => {
     const onAddNode = vi.fn();
+    const onAddNote = vi.fn();
+    const onOpenChange = vi.fn();
     const adapter = {
       getProjectGraph: () => ({ edges: [], nodes: [] }),
       preferences: {
@@ -178,8 +180,8 @@ describe('AddNodeDialog search', () => {
                 onAddConnector={vi.fn()}
                 onAddCurrentImage={vi.fn()}
                 onAddNode={onAddNode}
-                onAddNote={vi.fn()}
-                onOpenChange={vi.fn()}
+                onAddNote={onAddNote}
+                onOpenChange={onOpenChange}
               />
             </WorkflowUiProvider>
           </ChakraProvider>
@@ -187,7 +189,12 @@ describe('AddNodeDialog search', () => {
       );
     });
 
-    return { onAddNode, search: document.querySelector<HTMLInputElement>('input[role="combobox"]')! };
+    return {
+      onAddNode,
+      onAddNote,
+      onOpenChange,
+      search: document.querySelector<HTMLInputElement>('input[role="combobox"]')!,
+    };
   };
 
   const listedRows = () =>
@@ -249,6 +256,19 @@ describe('AddNodeDialog search', () => {
     await act(() => userEvent.type(search, 'integer{Enter}'));
 
     expect(onAddNode).toHaveBeenCalledExactlyOnceWith(TEMPLATES.integer);
+  });
+
+  it('acts on the cleared list when Enter follows a clear before the results catch up', async () => {
+    const { onAddNode, onAddNote, onOpenChange, search } = await renderOpen();
+    await act(() => userEvent.type(search, 'notes'));
+
+    await act(() => userEvent.type(search, '{Control>}a{/Control}{Backspace}{Enter}'));
+
+    expect(onAddNote).not.toHaveBeenCalled();
+    expect(onAddNode).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(listedRows()[0]).toBe('# Utility');
+    expect(document.querySelector('[role="treeitem"]')?.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('leaves arrows and Enter to an IME while it composes', async () => {

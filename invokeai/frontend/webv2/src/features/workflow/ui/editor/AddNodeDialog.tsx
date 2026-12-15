@@ -196,6 +196,52 @@ type ResultRow =
   | { group: CategoryGroup; id: string; isExpanded: boolean; kind: 'category' }
   | { id: string; kind: 'node'; level: 1 | 2; row: NodeRow };
 
+const toResultRows = (
+  groups: CategoryGroup[],
+  isSearching: boolean,
+  groupByCategory: boolean,
+  expandedCategories: ReadonlySet<string>
+): ResultRow[] => {
+  const rows: ResultRow[] = [];
+
+  if (!groupByCategory) {
+    return (groups[0]?.rows ?? []).map((row) => ({ id: row.key, kind: 'node', level: 1, row }));
+  }
+
+  for (const group of groups) {
+    const isExpanded = isSearching || expandedCategories.has(group.label);
+    rows.push({ group, id: `category:${group.label}`, isExpanded, kind: 'category' });
+
+    if (isExpanded) {
+      for (const row of group.rows) {
+        rows.push({ id: row.key, kind: 'node', level: 2, row });
+      }
+    }
+  }
+
+  return rows;
+};
+
+// While searching, Enter adds the best match rather than toggling the category header above it.
+const getDefaultActiveIndex = (resultRows: ResultRow[], isSearching: boolean): number =>
+  isSearching
+    ? Math.max(
+        0,
+        resultRows.findIndex((row) => row.kind === 'node')
+      )
+    : 0;
+
+const getEffectiveActiveIndex = (
+  resultRows: ResultRow[],
+  activeIndex: number | null,
+  defaultActiveIndex: number
+): number | null =>
+  resultRows.length === 0
+    ? null
+    : activeIndex === null
+      ? defaultActiveIndex
+      : Math.min(activeIndex, resultRows.length - 1);
+
 const getResultRowId = (index: number): string => `${RESULT_LIST_ID}-${index}`;
 
 const NodeResultRow = ({
@@ -556,39 +602,12 @@ const AddNodeDialogContent = ({
   const totalCount = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const isAllExpanded = groups.length > 0 && groups.every((group) => expandedCategories.has(group.label));
 
-  const resultRows = useMemo<ResultRow[]>(() => {
-    const rows: ResultRow[] = [];
-
-    if (!groupByCategory) {
-      return (groups[0]?.rows ?? []).map((row) => ({ id: row.key, kind: 'node', level: 1, row }));
-    }
-
-    for (const group of groups) {
-      const isExpanded = isSearching || expandedCategories.has(group.label);
-      rows.push({ group, id: `category:${group.label}`, isExpanded, kind: 'category' });
-
-      if (isExpanded) {
-        for (const row of group.rows) {
-          rows.push({ id: row.key, kind: 'node', level: 2, row });
-        }
-      }
-    }
-
-    return rows;
-  }, [expandedCategories, groupByCategory, groups, isSearching]);
-  // While searching, Enter adds the best match rather than toggling the category header above it.
-  const defaultActiveIndex = isSearching
-    ? Math.max(
-        0,
-        resultRows.findIndex((row) => row.kind === 'node')
-      )
-    : 0;
-  const effectiveActiveIndex =
-    resultRows.length === 0
-      ? null
-      : activeIndex === null
-        ? defaultActiveIndex
-        : Math.min(activeIndex, resultRows.length - 1);
+  const resultRows = useMemo(
+    () => toResultRows(groups, isSearching, groupByCategory, expandedCategories),
+    [expandedCategories, groupByCategory, groups, isSearching]
+  );
+  const defaultActiveIndex = getDefaultActiveIndex(resultRows, isSearching);
+  const effectiveActiveIndex = getEffectiveActiveIndex(resultRows, activeIndex, defaultActiveIndex);
   const estimateVirtualRowSize = useCallback(
     (index: number) => (resultRows[index]?.kind === 'category' ? CATEGORY_ROW_HEIGHT_PX : NODE_ROW_HEIGHT_PX),
     [resultRows]
@@ -686,16 +705,31 @@ const AddNodeDialogContent = ({
       if (event.key === 'Enter') {
         event.preventDefault();
 
-        // Results not yet caught up with the typed text: Enter adds the typed text's best match, as it would shown.
-        if (searchTerm !== deferredSearchTerm && searchTerm.trim().length > 0) {
-          buildGroups(searchTerm)[0]?.rows[0]?.onAdd();
+        // Results not yet caught up with the typed text: Enter acts on that text's rows, not on stale ones.
+        if (searchTerm !== deferredSearchTerm) {
+          const isTermSearching = searchTerm.trim().length > 0;
+          const rows = toResultRows(buildGroups(searchTerm), isTermSearching, groupByCategory, expandedCategories);
+          const index = getEffectiveActiveIndex(rows, activeIndex, getDefaultActiveIndex(rows, isTermSearching));
+
+          activateResultRow(index === null ? undefined : rows[index]);
           return;
         }
 
         activateResultRow(effectiveActiveIndex === null ? undefined : resultRows[effectiveActiveIndex]);
       }
     },
-    [activateResultRow, buildGroups, deferredSearchTerm, effectiveActiveIndex, moveActiveIndex, resultRows, searchTerm]
+    [
+      activateResultRow,
+      activeIndex,
+      buildGroups,
+      deferredSearchTerm,
+      effectiveActiveIndex,
+      expandedCategories,
+      groupByCategory,
+      moveActiveIndex,
+      resultRows,
+      searchTerm,
+    ]
   );
   const onSearchChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setSearchTerm(event.currentTarget.value);
