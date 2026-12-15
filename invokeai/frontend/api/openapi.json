@@ -46669,7 +46669,7 @@
             "field_kind": "output",
             "title": "Output",
             "ui_hidden": true,
-            "ui_type": "CollectionItemField"
+            "ui_type": "AnyField"
           },
           "state": {
             "anyOf": [

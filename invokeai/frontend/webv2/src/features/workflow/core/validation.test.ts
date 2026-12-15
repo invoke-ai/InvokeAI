@@ -252,6 +252,10 @@ describe('getCompatibleOutputTemplate', () => {
     expect(getCompatibleOutputTemplate(templates.number, single('IntegerField'))?.name).toBe('value');
     expect(getCompatibleOutputTemplate(templates.number, single('ImageField'))).toBeNull();
   });
+
+  it('does not offer hidden ForReturn outputs for a collection input', () => {
+    expect(getCompatibleOutputTemplate(loopTemplates.for_return, loopTemplates.for.inputs.collection.type)).toBeNull();
+  });
 });
 
 describe('getWorkflowTargetFieldType', () => {
@@ -340,6 +344,7 @@ describe('validateConnection', () => {
 
   it.each([
     ['collect', 'collection'],
+    ['for', 'output_collection'],
     ['for', 'index'],
   ])('accepts %s.%s as ForReturn.output', (sourceType, sourceHandle) => {
     expect(

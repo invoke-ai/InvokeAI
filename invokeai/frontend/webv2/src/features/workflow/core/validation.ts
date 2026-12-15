@@ -195,7 +195,8 @@ export const getCompatibleOutputTemplate = (
 ): FieldOutputTemplate | null => {
   return (
     Object.values(template.outputs).find(
-      (outputTemplate) => targetType === null || validateConnectionTypes(outputTemplate.type, targetType)
+      (outputTemplate) =>
+        !outputTemplate.uiHidden && (targetType === null || validateConnectionTypes(outputTemplate.type, targetType))
     ) ?? null
   );
 };

@@ -192,7 +192,7 @@ class ForReturnInvocationOutput(BaseInvocationOutput):
         default=None,
         description="The output item to append to the loop output collection",
         title="Output",
-        ui_type=UIType._CollectionItem,
+        ui_type=UIType.Any,
         ui_hidden=True,
     )
     state: Optional[LoopState] = OutputField(
