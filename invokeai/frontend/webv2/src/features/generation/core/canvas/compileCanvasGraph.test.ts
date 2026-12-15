@@ -6,6 +6,7 @@ import type {
   MainModelConfig,
 } from '@features/generation/core/types';
 
+import { GPT_IMAGE_OPTIONS } from '@features/generation/core/externalOptions.testing';
 import { getPidDecoderBaseForMainBase } from '@features/generation/core/pid';
 import { isPidDecodeNodeType } from '@features/generation/core/pidGraph';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
@@ -364,6 +365,7 @@ describe('compileCanvasGraph', () => {
         modes: ['txt2img', 'img2img'],
         supports_seed: true,
       },
+      options: GPT_IMAGE_OPTIONS,
       provider_model_id: 'gpt-image-1',
     };
 
@@ -403,7 +405,7 @@ describe('compileCanvasGraph', () => {
         height: 512,
         is_intermediate: true,
         mode: 'txt2img',
-        type: 'openai_image_generation',
+        type: 'external_image_generation',
         width: 640,
       });
       expect(output).not.toHaveProperty('init_image');

@@ -123,6 +123,27 @@ describe('Call Saved Workflow dynamic fields', () => {
     expect(fields[0]?.fieldTemplate.input).toBe('any');
   });
 
+  it('does not offer the model of a generic external node to the parent', () => {
+    const externalTemplate: InvocationTemplate = {
+      ...addTemplate,
+      inputs: { model: field('model', 'ModelIdentifierField'), prompt: field('prompt', 'StringField') },
+      type: 'external_image_generation',
+    };
+    const node = buildInvocationNode(externalTemplate, { x: 0, y: 0 });
+    node.id = 'node-1';
+    let child = projectGraphReducer(createProjectGraph('child', 'Child'), { node, type: 'addNode' });
+
+    for (const fieldName of ['model', 'prompt']) {
+      child = projectGraphReducer(child, { fieldIdentifier: { fieldName, nodeId: node.id }, type: 'exposeField' });
+    }
+
+    expect(
+      getSavedWorkflowDynamicFields(child, { ...templates, external_image_generation: externalTemplate }).map(
+        (item) => item.fieldName
+      )
+    ).toEqual([dynamicFieldName('prompt')]);
+  });
+
   it('uses the child description after clearing a parent description', () => {
     const child = projectGraphReducer(buildChildWorkflow(), {
       description: '',

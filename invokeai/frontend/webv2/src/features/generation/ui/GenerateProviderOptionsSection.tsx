@@ -1,22 +1,17 @@
+import type { ExternalOptionValues, GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-jsx-as-prop */
-import type { GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
+import type { ExternalModelOption } from '@features/models';
 
-import { createListCollection, Stack } from '@chakra-ui/react';
-import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
+import { createListCollection, Input, Stack } from '@chakra-ui/react';
 import {
-  DEFAULT_GEMINI_TEMPERATURE,
-  GEMINI_TEMPERATURE_MAX,
-  GEMINI_TEMPERATURE_MIN,
-  GEMINI_THINKING_LEVELS,
-  getExternalProviderOptionKeys,
-  isGeminiThinkingLevel,
-  isOpenAIImageBackground,
-  isOpenAIImageQuality,
-  isOpenAIInputFidelity,
-  OPENAI_IMAGE_BACKGROUNDS,
-  OPENAI_IMAGE_QUALITIES,
-  OPENAI_INPUT_FIDELITIES,
-} from '@features/generation/core/externalProvider';
+  getApplicableExternalOptions,
+  getEffectiveExternalOptionValue,
+  getExternalOptionDefault,
+  getExternalOptionStartValue,
+  getExternalOptionTexts,
+  isValidExternalOptionValue,
+} from '@features/generation/core/externalOptions';
+import { getExternalReferenceImages } from '@features/generation/core/externalProvider';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { Field } from '@platform/ui/Field';
 import { ScrubberField } from '@platform/ui/ScrubberField';
@@ -31,76 +26,145 @@ import { GenerateToggleSwitch } from './shared/GenerateToggleSwitch';
 interface GenerateProviderOptionsSectionProps {
   draft: GenerateDraft;
   selectedModel: GenerateModelConfig | undefined;
+  /** Canvas edits run on the frame content, so options that need an image input apply there too. */
+  isCanvasSource?: boolean;
   onCommit: (patch: Partial<GenerateSettings>) => void;
 }
 
-const selectProviderSettings = pickGenerateSettings([
-  'geminiTemperature',
-  'geminiThinkingLevel',
-  'openaiBackground',
-  'openaiInputFidelity',
-  'openaiQuality',
-  'seedreamOptimizePrompt',
-  'seedreamWatermark',
-]);
+const selectProviderSettings = pickGenerateSettings(['externalOptions', 'referenceImages']);
 
-/** The empty value stands for "let the provider decide" on the optional selects. */
+/** The empty value stands for "let the provider decide" on a nullable select. */
 const PROVIDER_DEFAULT = '';
 
-/** Options a hosted provider's node accepts beyond the shared prompt/size/seed fields; hidden for local models. */
+interface ExternalOptionFieldProps {
+  option: ExternalModelOption;
+  value: string | number | boolean | null;
+  onChange: (value: string | number | boolean | null) => void;
+}
+
+const ExternalOptionField = ({ onChange, option, value }: ExternalOptionFieldProps) => {
+  const { i18n, t } = useTranslation();
+  const texts = getExternalOptionTexts(option, i18n.resolvedLanguage);
+  const helpText = texts.description ?? undefined;
+  const collection = useMemo(
+    () =>
+      option.type === 'enum'
+        ? createListCollection({
+            items: [
+              ...(option.nullable === true
+                ? [{ label: t('widgets.generate.providerOptions.providerDefault'), value: PROVIDER_DEFAULT }]
+                : []),
+              ...(option.values ?? []).map((entry) => ({
+                label: getExternalOptionTexts(option, i18n.resolvedLanguage).valueLabel(entry),
+                value: entry,
+              })),
+            ],
+          })
+        : null,
+    [i18n.resolvedLanguage, option, t]
+  );
+
+  switch (option.type) {
+    case 'enum':
+      return (
+        <Field label={texts.label} labelPlacement="inside" helpText={helpText}>
+          <Select
+            aria-label={texts.label}
+            collection={collection!}
+            value={[typeof value === 'string' ? value : PROVIDER_DEFAULT]}
+            onValueChange={({ value: selected }) => {
+              const next = selected[0];
+
+              if (next === PROVIDER_DEFAULT) {
+                onChange(null);
+              } else if (next !== undefined) {
+                onChange(next);
+              }
+            }}
+          />
+        </Field>
+      );
+    case 'boolean':
+      return (
+        <GenerateToggleSwitch
+          checked={value === true}
+          helpText={helpText}
+          label={texts.label}
+          onCheckedChange={onChange}
+        />
+      );
+    case 'integer':
+    case 'number': {
+      const min = option.min ?? 0;
+      const max = option.max ?? Math.max(min + 1, typeof value === 'number' ? value : 0);
+      const defaultValue = typeof option.default === 'number' ? option.default : getExternalOptionStartValue(option);
+      const scrubber =
+        typeof value === 'number' ? (
+          <ScrubberField
+            defaultValue={defaultValue}
+            label={texts.label}
+            marks={[defaultValue]}
+            max={max}
+            min={min}
+            step={option.step ?? (option.type === 'integer' ? 1 : (max - min) / 100)}
+            value={value}
+            onChange={(next) => {
+              if (Number.isFinite(next)) {
+                onChange(Math.min(max, Math.max(min, option.type === 'integer' ? Math.round(next) : next)));
+              }
+            }}
+          />
+        ) : null;
+
+      return option.nullable === true ? (
+        <GenerateToggleSwitch
+          checked={value !== null}
+          helpText={helpText}
+          label={texts.label}
+          onCheckedChange={(checked) => onChange(checked ? getExternalOptionStartValue(option) : null)}
+        >
+          {scrubber}
+        </GenerateToggleSwitch>
+      ) : (
+        scrubber
+      );
+    }
+    case 'string':
+      return (
+        <Field label={texts.label} helpText={helpText}>
+          <Input value={typeof value === 'string' ? value : ''} onChange={(event) => onChange(event.target.value)} />
+        </Field>
+      );
+  }
+};
+
+/** The selected external model's catalog-declared options; hidden for models that declare none. */
 export const GenerateProviderOptionsSection = ({
   draft,
+  isCanvasSource = false,
   onCommit,
   selectedModel,
 }: GenerateProviderOptionsSectionProps) => {
   const { t } = useTranslation();
   const settings = useExternalStoreSelector(draft.subscribe, draft.getSnapshot, selectProviderSettings);
-  const optionKeys = getExternalProviderOptionKeys(selectedModel);
-  const collections = useMemo(
-    () => ({
-      background: createListCollection({
-        items: OPENAI_IMAGE_BACKGROUNDS.map((value) => ({
-          label: t(`widgets.generate.providerOptions.openaiBackgroundOptions.${value}`),
-          value,
-        })),
-      }),
-      inputFidelity: createListCollection({
-        items: [
-          { label: t('widgets.generate.providerOptions.providerDefault'), value: PROVIDER_DEFAULT },
-          ...OPENAI_INPUT_FIDELITIES.map((value) => ({
-            label: t(`widgets.generate.providerOptions.openaiInputFidelityOptions.${value}`),
-            value,
-          })),
-        ],
-      }),
-      quality: createListCollection({
-        items: OPENAI_IMAGE_QUALITIES.map((value) => ({
-          label: t(`widgets.generate.providerOptions.openaiQualityOptions.${value}`),
-          value,
-        })),
-      }),
-      thinkingLevel: createListCollection({
-        items: [
-          { label: t('widgets.generate.providerOptions.providerDefault'), value: PROVIDER_DEFAULT },
-          ...GEMINI_THINKING_LEVELS.map((value) => ({
-            label: t(`widgets.generate.providerOptions.geminiThinkingLevelOptions.${value}`),
-            value,
-          })),
-        ],
-      }),
-    }),
-    [t]
-  );
+  const hasImageInputs =
+    isCanvasSource || (selectedModel !== undefined && getExternalReferenceImages(settings, selectedModel).length > 0);
+  const options = getApplicableExternalOptions(selectedModel, hasImageInputs);
 
-  if (optionKeys.length === 0) {
+  if (options.length === 0) {
     return null;
   }
 
-  // Count decisions away from the provider defaults (what the options hold while the provider decides), as the Advanced
-  // section does.
-  const defaults = getDefaultGenerateSettings(selectedModel);
-  const overrideCount = optionKeys.filter((key) => settings[key] !== defaults[key]).length;
-  const resetToProviderDefaults = () => onCommit(Object.fromEntries(optionKeys.map((key) => [key, defaults[key]])));
+  const overrideCount = options.filter(
+    (option) => getEffectiveExternalOptionValue(option, settings.externalOptions) !== getExternalOptionDefault(option)
+  ).length;
+  const commitOption = (option: ExternalModelOption, value: string | number | boolean | null) => {
+    if (isValidExternalOptionValue(option, value)) {
+      const next: ExternalOptionValues = { ...settings.externalOptions, [option.key]: value };
+
+      onCommit({ externalOptions: next });
+    }
+  };
 
   return (
     <GenerateCollapsibleSection
@@ -110,132 +174,17 @@ export const GenerateProviderOptionsSection = ({
       sectionId="providerOptions"
       summary={overrideCount > 0 ? [t('widgets.generate.overridesCount', { count: overrideCount })] : undefined}
       resetLabel={t('widgets.generate.sectionMenu.resetProviderOptions')}
-      onReset={resetToProviderDefaults}
+      onReset={() => onCommit({ externalOptions: {} })}
     >
       <Stack gap="2.5">
-        {optionKeys.includes('openaiQuality') ? (
-          <Field
-            label={t('widgets.generate.providerOptions.openaiQuality')}
-            labelPlacement="inside"
-            helpText={t('widgets.generate.providerOptions.openaiQualityHelp')}
-          >
-            <Select
-              aria-label={t('widgets.generate.providerOptions.openaiQuality')}
-              collection={collections.quality}
-              value={[settings.openaiQuality]}
-              onValueChange={({ value }) => {
-                if (isOpenAIImageQuality(value[0])) {
-                  onCommit({ openaiQuality: value[0] });
-                }
-              }}
-            />
-          </Field>
-        ) : null}
-        {optionKeys.includes('openaiBackground') ? (
-          <Field
-            label={t('widgets.generate.providerOptions.openaiBackground')}
-            labelPlacement="inside"
-            helpText={t('widgets.generate.providerOptions.openaiBackgroundHelp')}
-          >
-            <Select
-              aria-label={t('widgets.generate.providerOptions.openaiBackground')}
-              collection={collections.background}
-              value={[settings.openaiBackground]}
-              onValueChange={({ value }) => {
-                if (isOpenAIImageBackground(value[0])) {
-                  onCommit({ openaiBackground: value[0] });
-                }
-              }}
-            />
-          </Field>
-        ) : null}
-        {optionKeys.includes('openaiInputFidelity') ? (
-          <Field
-            label={t('widgets.generate.providerOptions.openaiInputFidelity')}
-            labelPlacement="inside"
-            helpText={t('widgets.generate.providerOptions.openaiInputFidelityHelp')}
-          >
-            <Select
-              aria-label={t('widgets.generate.providerOptions.openaiInputFidelity')}
-              collection={collections.inputFidelity}
-              value={[settings.openaiInputFidelity ?? PROVIDER_DEFAULT]}
-              onValueChange={({ value }) => {
-                const fidelity = value[0];
-
-                if (fidelity === PROVIDER_DEFAULT) {
-                  onCommit({ openaiInputFidelity: null });
-                } else if (isOpenAIInputFidelity(fidelity)) {
-                  onCommit({ openaiInputFidelity: fidelity });
-                }
-              }}
-            />
-          </Field>
-        ) : null}
-        {optionKeys.includes('geminiTemperature') ? (
-          <GenerateToggleSwitch
-            checked={settings.geminiTemperature !== null}
-            helpText={t('widgets.generate.providerOptions.geminiTemperatureHelp')}
-            label={t('widgets.generate.providerOptions.geminiTemperature')}
-            onCheckedChange={(checked) => onCommit({ geminiTemperature: checked ? DEFAULT_GEMINI_TEMPERATURE : null })}
-          >
-            {settings.geminiTemperature === null ? null : (
-              <ScrubberField
-                defaultValue={DEFAULT_GEMINI_TEMPERATURE}
-                label={t('widgets.generate.providerOptions.geminiTemperature')}
-                marks={[DEFAULT_GEMINI_TEMPERATURE]}
-                max={GEMINI_TEMPERATURE_MAX}
-                min={GEMINI_TEMPERATURE_MIN}
-                step={0.05}
-                value={settings.geminiTemperature}
-                onChange={(value) => {
-                  if (Number.isFinite(value)) {
-                    onCommit({
-                      geminiTemperature: Math.min(GEMINI_TEMPERATURE_MAX, Math.max(GEMINI_TEMPERATURE_MIN, value)),
-                    });
-                  }
-                }}
-              />
-            )}
-          </GenerateToggleSwitch>
-        ) : null}
-        {optionKeys.includes('geminiThinkingLevel') ? (
-          <Field
-            label={t('widgets.generate.providerOptions.geminiThinkingLevel')}
-            labelPlacement="inside"
-            helpText={t('widgets.generate.providerOptions.geminiThinkingLevelHelp')}
-          >
-            <Select
-              aria-label={t('widgets.generate.providerOptions.geminiThinkingLevel')}
-              collection={collections.thinkingLevel}
-              value={[settings.geminiThinkingLevel ?? PROVIDER_DEFAULT]}
-              onValueChange={({ value }) => {
-                const level = value[0];
-
-                if (level === PROVIDER_DEFAULT) {
-                  onCommit({ geminiThinkingLevel: null });
-                } else if (isGeminiThinkingLevel(level)) {
-                  onCommit({ geminiThinkingLevel: level });
-                }
-              }}
-            />
-          </Field>
-        ) : null}
-        {optionKeys.includes('seedreamWatermark') ? (
-          <GenerateToggleSwitch
-            checked={settings.seedreamWatermark}
-            helpText={t('widgets.generate.providerOptions.seedreamWatermarkHelp')}
-            label={t('widgets.generate.providerOptions.seedreamWatermark')}
-            onCheckedChange={(checked) => onCommit({ seedreamWatermark: checked })}
+        {options.map((option) => (
+          <ExternalOptionField
+            key={option.key}
+            option={option}
+            value={getEffectiveExternalOptionValue(option, settings.externalOptions)}
+            onChange={(value) => commitOption(option, value)}
           />
-        ) : null}
-        {optionKeys.includes('seedreamOptimizePrompt') ? (
-          <GenerateToggleSwitch
-            checked={settings.seedreamOptimizePrompt}
-            helpText={t('widgets.generate.providerOptions.seedreamOptimizePromptHelp')}
-            label={t('widgets.generate.providerOptions.seedreamOptimizePrompt')}
-            onCheckedChange={(checked) => onCommit({ seedreamOptimizePrompt: checked })}
-          />
-        ) : null}
+        ))}
       </Stack>
     </GenerateCollapsibleSection>
   );

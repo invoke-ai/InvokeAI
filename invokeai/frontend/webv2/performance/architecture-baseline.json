@@ -2,10 +2,10 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 691045,
+        "brotliBytes": 691051,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 690750,
+        "gzipBytes": 690768,
         "imageRawBytes": 44398,
         "initialRawBytes": 1951680,
         "largestAssetRawBytes": 690471,
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1175976,
+        "brotliBytes": 1177257,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 1169149,
+        "gzipBytes": 1170461,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3442958,
+        "initialRawBytes": 3448076,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 184154,
+        "ownedRawBytes": 184287,
         "requestCount": 63,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -588,6 +588,7 @@
           "source:src/features/generation/core/conditioningRebalance.ts",
           "source:src/features/generation/core/dimensionLimits.ts",
           "source:src/features/generation/core/dynamicPrompts.ts",
+          "source:src/features/generation/core/externalOptions.ts",
           "source:src/features/generation/core/externalProvider.ts",
           "source:src/features/generation/core/generationIssues.ts",
           "source:src/features/generation/core/graph.ts",
@@ -749,9 +750,11 @@
           "source:src/features/workflow/core/callSavedWorkflow.ts",
           "source:src/features/workflow/core/connectors.ts",
           "source:src/features/workflow/core/document.ts",
+          "source:src/features/workflow/core/externalImageOptions.ts",
           "source:src/features/workflow/core/fieldState.ts",
           "source:src/features/workflow/core/fields.ts",
           "source:src/features/workflow/core/forLoops.ts",
+          "source:src/features/workflow/core/formElements.ts",
           "source:src/features/workflow/core/formFieldSettings.ts",
           "source:src/features/workflow/core/graphIndex.ts",
           "source:src/features/workflow/core/inputTemplates.ts",

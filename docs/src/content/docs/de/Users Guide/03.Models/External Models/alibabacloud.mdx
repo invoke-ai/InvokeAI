@@ -39,7 +39,6 @@ DashScope hat getrennte Bereitstellungen für international (`dashscope-intl.ali
 | **Qwen Image 2.0 Pro** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Beste Qualität, 2K-Ausgabe, hervorragender zweisprachiger Text. |
 | **Qwen Image 2.0** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Schnellere / günstigere 2K-Variante von 2.0 Pro. |
 | **Qwen Image Max** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Hohe Qualität bei einer nativen Größe von ca. 1,3K. |
-| **Qwen Image Edit Max** | txt2img (mit Referenzbildern) | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Von Referenzbildern gesteuerte Generierung mit industriellem / geometrischem Schlussfolgern. Akzeptiert bis zu 14 Referenzbilder. |
 | **Wan 2.6 Text-to-Image** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Fotorealistisches T2I bei 1K. |
 
 Alle Modelle unterstützen **seed**. Negative Prompts werden derzeit nicht an DashScope weitergeleitet, daher wird die Eingabe für den negativen Prompt bei diesen Anbietern ignoriert. Keines der Alibaba-Cloud-Modelle unterstützt in Invoke derzeit img2img (Bearbeitungen über die Denoising-Stärke) oder Inpaint (maskenbasierte Bearbeitungen).
@@ -48,7 +47,7 @@ Alle Modelle unterstützen **seed**. Negative Prompts werden derzeit nicht an Da
 
 <Steps>
 1. Zweisprachige Prompts. Qwen Image ist ungewöhnlich gut darin, chinesischen Text und gemischtsprachige Prompts zu rendern. Es ist eine gute Wahl, wenn Ihr Prompt oder die gewünschte Ausgabe nicht-lateinische Schrift enthält.
-2. Referenzbilder werden nur von Qwen Image Edit Max akzeptiert. Stellen Sie Bilder über das Referenzbild-Panel bereit. Masken und Denoising-Stärke werden für kein Alibaba-Cloud-Modell unterstützt.
+2. Keines der mitgelieferten Alibaba-Cloud-Modelle nimmt Referenzbilder, Masken oder eine Denoising-Stärke an.
 3. Batches sind auf 4 Bilder pro Anfrage begrenzt. Größere Batches werden auf mehrere API-Aufrufe aufgeteilt.
 4. Die Kosten unterscheiden sich je nach Modell. Qwen Image 2.0 Pro ist das teuerste, Qwen Image 2.0 das günstigste der 2.0-Familie. Prüfen Sie die Preisseite von Alibaba Cloud, bevor Sie große Batches ausführen.
 </Steps>

@@ -283,13 +283,7 @@ const IMAGE_RECALL_CONTRACT = {
           preset.image_size === written.image_size && preset.width === written.width && preset.height === written.height
       ),
   },
-  openai_quality: { restores: ['openaiQuality'] },
-  openai_background: { restores: ['openaiBackground'] },
-  openai_input_fidelity: { restores: ['openaiInputFidelity'] },
-  gemini_temperature: { restores: ['geminiTemperature'] },
-  gemini_thinking_level: { restores: ['geminiThinkingLevel'] },
-  seedream_watermark: { restores: ['seedreamWatermark'] },
-  seedream_optimize_prompt: { restores: ['seedreamOptimizePrompt'] },
+  external_options: { restores: ['externalOptions'] },
 
   // Canvas.
   strength: { consumed: 'Canvas recall restores the denoising strength; it also lets a Canvas record offer recall.' },

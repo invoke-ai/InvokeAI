@@ -4,10 +4,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation
-from invokeai.app.invocations.call_saved_workflow import (
-    CallSavedWorkflowInvocation,
-    is_call_saved_workflow_dynamic_input,
-)
 from invokeai.app.invocations.logic import IfInvocation
 from invokeai.app.services.shared.graph_iterator_ancestry import _IteratorAncestry
 from invokeai.app.services.shared.graph_models import Edge
@@ -206,9 +202,9 @@ class _ExecutionRuntime:
         for edge in input_edges:
             if allowed_fields is not None and edge.destination.field not in allowed_fields:
                 continue
-            if isinstance(node, CallSavedWorkflowInvocation) and is_call_saved_workflow_dynamic_input(
-                edge.destination.field
-            ):
+            if node.accepts_dynamic_input(edge.destination.field):
+                if node.applies_dynamic_inputs:
+                    node.set_dynamic_input(edge.destination.field, self._get_copied_result_value(edge))
                 continue
             setattr(node, edge.destination.field, self._get_copied_result_value(edge))
 

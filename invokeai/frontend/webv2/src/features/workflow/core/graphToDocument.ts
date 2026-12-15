@@ -10,6 +10,7 @@ import {
   migrateMiniMaxH3NumFramesValue,
   nodeAcceptsExtraInputs,
 } from './document';
+import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE, EXTERNAL_OPTION_FIELD_PREFIX } from './externalImageOptions';
 import { isHiDiffusionNode, normalizeHiDiffusionInputs } from './fields';
 import { getLayeredPositions } from './graphLayout';
 import { isInvocationNode } from './types';
@@ -87,7 +88,10 @@ export const previewGraphToDocument = (
 
       if (instance) {
         instance.value = structuredClone(value);
-      } else if (nodeAcceptsExtraInputs(graphNode.type)) {
+      } else if (
+        nodeAcceptsExtraInputs(graphNode.type) ||
+        (graphNode.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE && key === 'provider_options')
+      ) {
         Object.defineProperty(node.data.inputs, key, {
           configurable: true,
           enumerable: true,
@@ -118,9 +122,16 @@ export const previewGraphToDocument = (
     const targetNode = nodes.find((node) => node.id === graphEdge.targetNodeId);
     const targetTemplate = targetNode ? templates[targetNode.data.type] : undefined;
 
+    // Option inputs exist only once the node's model is known; the sync keeps or drops these edges then.
+    const isExternalOption =
+      targetNode?.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE &&
+      graphEdge.targetField.startsWith(EXTERNAL_OPTION_FIELD_PREFIX);
+
     if (
       !targetTemplate ||
-      (!Object.hasOwn(targetTemplate.inputs, graphEdge.targetField) && !nodeAcceptsExtraInputs(targetTemplate.type))
+      (!isExternalOption &&
+        !Object.hasOwn(targetTemplate.inputs, graphEdge.targetField) &&
+        !nodeAcceptsExtraInputs(targetTemplate.type))
     ) {
       continue;
     }

@@ -370,6 +370,26 @@ class BaseInvocation(ABC, BaseModel):
 
     bottleneck: ClassVar[Bottleneck]
 
+    @classmethod
+    def accepts_dynamic_input(cls, field_name: str) -> bool:
+        """Whether an edge may target `field_name` although it is not a model field.
+
+        Such inputs are not part of the node's static schema (the editor derives them from node state, e.g. the
+        selected model), so graph validation skips the field-existence and type checks for them; the node checks
+        the values itself. The runtime hands each connected value to `set_dynamic_input`.
+        """
+        return False
+
+    applies_dynamic_inputs: ClassVar[bool] = False
+    """Whether the runtime hands connected dynamic values to `set_dynamic_input` before `invoke`. Such inputs count
+    as `Any` in the iterator/collector type inference of graph validation, so an Iterate item or Collect output may
+    feed them. Nodes that accept dynamic inputs but collect them from results later (`call_saved_workflow`) leave
+    this False: the runtime skips those edges."""
+
+    def set_dynamic_input(self, field_name: str, value: Any) -> None:
+        """Applies the value of a connected dynamic input before `invoke`; only called if `applies_dynamic_inputs`."""
+        raise NotImplementedError(f"{self.get_type()} does not apply dynamic inputs")
+
     execution_effects_enabled: ClassVar[bool] = False
     """Whether this invocation may declare and emit execution effects."""
 
