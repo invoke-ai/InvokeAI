@@ -10,6 +10,8 @@ import type { AdjustedSurfaceStatus } from '@workbench/canvas-engine/render/spat
 import type { VectorShapePreview } from '@workbench/canvas-engine/render/vectorGuides';
 import type { SamInteractionState } from '@workbench/canvas-engine/samInteraction';
 import type { LayerTransform, TransformAnchor } from '@workbench/canvas-engine/transform/transformMath';
+import type { LayerWarp, TransformMode } from '@workbench/canvas-engine/transform/warp/warpContracts';
+import type { WarpSplitKind } from '@workbench/canvas-engine/transform/warp/warpEdits';
 import type { Rect, SelectionOp, ToolId, Vec2 } from '@workbench/canvas-engine/types';
 import type { VectorEditSession } from '@workbench/canvas-engine/vectorEditState';
 
@@ -235,9 +237,10 @@ export interface TransformOptions {
   aspectLinked: boolean;
   /** Only the numeric fields use it; gestures keep their own pivots. */
   referencePoint: TransformAnchor;
+  warpGuides: boolean;
 }
 
-/** Spans gestures until Apply or Cancel; `startTransform` is the undo and cancel baseline. */
+/** Spans gestures until Apply or Cancel; `startTransform` is the cancel baseline. */
 export interface TransformSession {
   processing?: boolean;
   processingPhase?: 'preparing' | 'queued' | 'resampling';
@@ -245,7 +248,19 @@ export interface TransformSession {
   layerId: string;
   startTransform: LayerTransform;
   transform: LayerTransform;
+  mode: TransformMode;
+  /** Session-local history; Undo and Redo act on the session while these are set. */
+  canUndo: boolean;
+  canRedo: boolean;
 }
+
+export interface TransformWarpEdit {
+  /** Selected mesh anchors, ascending anchor indices. */
+  readonly selection: readonly number[];
+  readonly armedSplit: WarpSplitKind | null;
+}
+
+export const TRANSFORM_WARP_EDIT_AT_REST: TransformWarpEdit = { armedSplit: null, selection: [] };
 
 /** Create has no layer until its add commits; `source` holds live styles but typing stays in the DOM until commit. */
 export interface TextEditSession {
@@ -450,6 +465,11 @@ export interface EngineStores {
   /** Transient; not part of the persisted document. */
   transformOptions: ScalarStore<TransformOptions>;
   transformSession: ScalarStore<TransformSession | null>;
+  /** Null without a session or when its layer cannot warp. */
+  transformWarp: ScalarStore<LayerWarp | null>;
+  transformWarpEdit: ScalarStore<TransformWarpEdit>;
+  /** The mesh parameter an armed split would cut through, under the pointer; the overlay draws its line(s). */
+  transformWarpSplitHover: ScalarStore<Vec2 | null>;
   pendingTransformLayerId: ScalarStore<string | null>;
   checkerboard: ScalarStore<boolean>;
   /** {@link DEFAULT_CHECKER_COLORS} is the React-free fallback. */
@@ -567,10 +587,21 @@ const transformSessionEqual = (a: TransformSession | null, b: TransformSession |
     a.processingPhase === b.processingPhase &&
     a.applyFailed === b.applyFailed &&
     a.layerId === b.layerId &&
+    a.mode === b.mode &&
+    a.canUndo === b.canUndo &&
+    a.canRedo === b.canRedo &&
     transformEqual(a.startTransform, b.startTransform) &&
     transformEqual(a.transform, b.transform)
   );
 };
+
+const transformWarpEditEqual = (a: TransformWarpEdit, b: TransformWarpEdit): boolean =>
+  a.armedSplit === b.armedSplit &&
+  a.selection.length === b.selection.length &&
+  a.selection.every((anchor, i) => anchor === b.selection[i]);
+
+const pointOrNullEqual = (a: Vec2 | null, b: Vec2 | null): boolean =>
+  a === b || (a !== null && b !== null && a.x === b.x && a.y === b.y);
 
 const textFontRefEqual = (a: CanvasTextFontRef | undefined, b: CanvasTextFontRef | undefined): boolean =>
   a === b ||
@@ -686,8 +717,12 @@ export const createEngineStores = (initialTool: ToolId = 'view'): EngineStores =
     fitMode: 'contain',
     aspectLinked: true,
     referencePoint: 'center',
+    warpGuides: true,
   }),
   transformSession: createScalarStore<TransformSession | null>(null, transformSessionEqual),
+  transformWarp: createScalarStore<LayerWarp | null>(null),
+  transformWarpEdit: createScalarStore<TransformWarpEdit>(TRANSFORM_WARP_EDIT_AT_REST, transformWarpEditEqual),
+  transformWarpSplitHover: createScalarStore<Vec2 | null>(null, pointOrNullEqual),
   pendingTransformLayerId: createScalarStore<string | null>(null),
   viewportReady: createScalarStore<boolean>(false),
   zoom: createScalarStore<number>(1),

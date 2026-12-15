@@ -153,6 +153,28 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('stretches a member preview over its rect and redraws when its version steps', () => {
+  const h = setup();
+  const surface = createTestStubRasterBackend().createSurface(4, 3);
+  const previewed = (version: number): GroupSurfaceContent => ({
+    ...NO_CONTENT,
+    previews: new Map([['a', { displayed: true, rect: { height: 6, width: 8, x: 0, y: 0 }, surface, version }]]),
+  });
+  const draw = (version: number) => h.groups.get(scope('g', []), [leaf('a')], [identity()], previewed(version))!;
+
+  const previewDraws = () =>
+    h.surfaces.flatMap((group) =>
+      group.callLog.filter((entry) => entry.op === 'drawImage' && entry.args[0] === surface.canvas)
+    );
+
+  expect(draw(1).rect).toEqual({ height: 6, width: 8, x: 0, y: 0 });
+  expect(previewDraws().map((entry) => entry.args)).toEqual([[surface.canvas, 0, 0, 8, 6]]);
+  draw(1);
+  expect(previewDraws()).toHaveLength(1);
+  draw(2);
+  expect(previewDraws()).toHaveLength(2);
+});
+
 describe('spatial group surfaces', () => {
   it('keeps the raw composite and shows the evaluated stack on a separate surface', async () => {
     const h = setup();

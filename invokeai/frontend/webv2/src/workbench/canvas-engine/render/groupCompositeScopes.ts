@@ -30,12 +30,23 @@ export interface GroupCompositeScope {
   readonly children: readonly GroupCompositeScope[];
 }
 
+/** Pixels drawn in place of a layer's committed pixels: a filter result or a warped transform session. */
+export interface LayerPreviewComposite {
+  surface: RasterSurface;
+  /** Layer-local landing; the surface is stretched over it. */
+  rect: Rect;
+  /** Steps when the pixels change in place; absent for an immutable preview. */
+  version?: number;
+  /** Already display pixels (adjustments, control transparency): drawn as is. A mask still takes its fill. */
+  displayed?: boolean;
+}
+
 /** What a group composite draws beyond its members' committed caches. */
 export interface GroupSurfaceContent {
   /** Members left out entirely (the text layer whose live portal replaces it). */
   readonly excludeIds: ReadonlySet<string>;
-  /** Filter previews drawn in place of their member's committed pixels, at layer-local output bounds. */
-  readonly previews: ReadonlyMap<string, { readonly surface: RasterSurface; readonly rect: Rect }> | null;
+  /** Filter and warp previews drawn in place of their member's committed pixels; a version keys the group's content. */
+  readonly previews: ReadonlyMap<string, LayerPreviewComposite> | null;
   /** Lifted pixels drawn directly above their source member, through the member's and the float's matrices. */
   readonly float: {
     readonly layerId: string;

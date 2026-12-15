@@ -47,6 +47,10 @@ const TRANSFORM_COLOR = '#38bdf8';
 const TRANSFORM_HANDLE_FILL = '#ffffff';
 const TRANSFORM_HANDLE_DRAW_PX = 8;
 const TRANSFORM_ROTATE_KNOB_PX = 3.5;
+const WARP_GUIDE_ALPHA = 0.5;
+const WARP_GUIDE_WIDTH_PX = 0.75;
+const WARP_ANCHOR_DRAW_PX = 8;
+const WARP_MESH_HANDLE_RADIUS_PX = 3;
 
 /** Center in document space, radius in document units. */
 export interface OverlayCursor {
@@ -105,6 +109,8 @@ export interface OverlayState {
   /** Four document-space content corners. */
   layerOutline?: readonly Vec2[] | null;
   transformFrame?: TransformFrameOverlay | null;
+  /** Replaces `transformFrame` in the Skew, Distort, Perspective and Warp modes. */
+  transformWarp?: TransformWarpOverlay | null;
   lassoPreview?:
     | { kind: 'freehand'; points: readonly Vec2[] }
     | {
@@ -136,6 +142,20 @@ export interface TransformFrameOverlay {
   handles: readonly Vec2[];
   center: Vec2;
   rotationAnchor: Vec2;
+}
+
+/** Document space. Quad modes fill `handles`; Warp fills `anchors` and `meshHandles`. */
+export interface TransformWarpOverlay {
+  /** Closed. */
+  outline: readonly Vec2[];
+  splits: readonly (readonly Vec2[])[];
+  /** Empty while guides are off. */
+  guides: readonly (readonly Vec2[])[];
+  handles: readonly Vec2[];
+  anchors: readonly { point: Vec2; selected: boolean; independent: boolean }[];
+  meshHandles: readonly { point: Vec2; anchor: Vec2 }[];
+  /** The line(s) an armed split would add at the pointer. */
+  pendingSplits: readonly (readonly Vec2[])[];
 }
 
 type Ctx = RasterSurface['ctx'];
@@ -348,6 +368,94 @@ const drawTransformFrame = (ctx: Ctx, state: OverlayState): void => {
     const p = applyToPoint(view, handle);
     ctx.fillRect(p.x - half, p.y - half, TRANSFORM_HANDLE_DRAW_PX, TRANSFORM_HANDLE_DRAW_PX);
     ctx.strokeRect(p.x - half, p.y - half, TRANSFORM_HANDLE_DRAW_PX, TRANSFORM_HANDLE_DRAW_PX);
+  }
+  ctx.restore();
+};
+
+const tracePolyline = (ctx: Ctx, view: Mat2d, points: readonly Vec2[], closed: boolean): void => {
+  points.forEach((point, index) => {
+    const p = applyToPoint(view, point);
+    if (index === 0) {
+      ctx.moveTo(p.x, p.y);
+    } else {
+      ctx.lineTo(p.x, p.y);
+    }
+  });
+  if (closed) {
+    ctx.closePath();
+  }
+};
+
+const drawTransformWarp = (ctx: Ctx, state: OverlayState): void => {
+  const chrome = state.transformWarp;
+  if (!chrome) {
+    return;
+  }
+  const { view } = state;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = TRANSFORM_COLOR;
+
+  if (chrome.guides.length > 0) {
+    ctx.globalAlpha = WARP_GUIDE_ALPHA;
+    ctx.lineWidth = WARP_GUIDE_WIDTH_PX;
+    ctx.beginPath();
+    chrome.guides.forEach((line) => tracePolyline(ctx, view, line, false));
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  tracePolyline(ctx, view, chrome.outline, true);
+  chrome.splits.forEach((line) => tracePolyline(ctx, view, line, false));
+  ctx.stroke();
+
+  if (chrome.pendingSplits.length > 0) {
+    ctx.setLineDash([...SHAPE_PREVIEW_DASH]);
+    ctx.beginPath();
+    chrome.pendingSplits.forEach((line) => tracePolyline(ctx, view, line, false));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  if (chrome.meshHandles.length > 0) {
+    ctx.beginPath();
+    for (const { anchor, point } of chrome.meshHandles) {
+      tracePolyline(ctx, view, [anchor, point], false);
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = TRANSFORM_HANDLE_FILL;
+  for (const handle of chrome.meshHandles) {
+    const p = applyToPoint(view, handle.point);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, WARP_MESH_HANDLE_RADIUS_PX, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Independent anchors are squares, unison ones circles, like Photoshop's mesh points.
+  const half = WARP_ANCHOR_DRAW_PX / 2;
+  for (const anchor of chrome.anchors) {
+    const p = applyToPoint(view, anchor.point);
+    ctx.fillStyle = anchor.selected ? TRANSFORM_COLOR : TRANSFORM_HANDLE_FILL;
+    ctx.beginPath();
+    if (anchor.independent) {
+      ctx.rect(p.x - half, p.y - half, WARP_ANCHOR_DRAW_PX, WARP_ANCHOR_DRAW_PX);
+    } else {
+      ctx.arc(p.x, p.y, half, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  const handleHalf = TRANSFORM_HANDLE_DRAW_PX / 2;
+  ctx.fillStyle = TRANSFORM_HANDLE_FILL;
+  for (const handle of chrome.handles) {
+    const p = applyToPoint(view, handle);
+    ctx.fillRect(p.x - handleHalf, p.y - handleHalf, TRANSFORM_HANDLE_DRAW_PX, TRANSFORM_HANDLE_DRAW_PX);
+    ctx.strokeRect(p.x - handleHalf, p.y - handleHalf, TRANSFORM_HANDLE_DRAW_PX, TRANSFORM_HANDLE_DRAW_PX);
   }
   ctx.restore();
 };
@@ -744,6 +852,7 @@ export const renderOverlay = (
     drawBboxHandles(ctx, bboxFrame, state.dpr);
   }
   drawTransformFrame(ctx, state);
+  drawTransformWarp(ctx, state);
   if (state.marchingAnts) {
     drawMarchingAnts(ctx, state.view, state.marchingAnts, base);
   }

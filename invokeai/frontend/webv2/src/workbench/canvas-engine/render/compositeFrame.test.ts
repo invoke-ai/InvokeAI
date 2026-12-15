@@ -250,6 +250,30 @@ describe('filter previews', () => {
   });
 });
 
+describe('the warp preview', () => {
+  it('asks for the session layer through its live matrix and keeps the layer demanded while only the preview is on screen', () => {
+    const preview = {
+      displayed: true,
+      rect: { height: 8, width: 8, x: -500, y: 0 },
+      surface: surface(8, 8),
+      version: 3,
+    };
+    const get = vi.fn(() => ({ layerId: 'a', preview }));
+    harness.deps = { ...harness.deps, warpPreview: { get } };
+    harness.stores.transformSession.set({ layerId: 'a' } as never);
+    harness.overrides.set('a', { x: 500, y: 0 });
+
+    const view: Mat2d = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    createCompositeFrame(harness.deps).draw(surface(), documentOf([layer('a')]), view, null, null);
+    expect(get).toHaveBeenCalledWith({
+      layerToScreen: { a: 1, b: 0, c: 0, d: 1, e: 500, f: 0 },
+      screenRect: { height: 64, width: 64, x: 0, y: 0 },
+    });
+    expect((lastCompositeOptions().layerPreviews as Map<string, unknown>).get('a')).toBe(preview);
+    expect((harness.enforce.mock.calls.at(-1)![0] as Set<string>).has('a')).toBe(true);
+  });
+});
+
 describe('the staged candidate', () => {
   it('lands at its pinned placement, never at the bbox', () => {
     harness.previews.publishStaged(harness.previews.nextStagedToken(), {

@@ -163,6 +163,10 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('canvas', 'tool.view', ['h'], { title: 'Select View Tool' }),
   hotkey('canvas', 'tool.move', ['v'], { title: 'Select Move Tool' }),
   hotkey('canvas', 'transformSelected', ['shift+t'], { title: 'Transform Selected Layer' }),
+  hotkey('canvas', 'skewSelected', [], { title: 'Skew Selected Layer' }),
+  hotkey('canvas', 'distortSelected', [], { title: 'Distort Selected Layer' }),
+  hotkey('canvas', 'perspectiveSelected', [], { title: 'Perspective-Transform Selected Layer' }),
+  hotkey('canvas', 'warpSelected', [], { title: 'Warp Selected Layer' }),
   // C is the Canvas's own hold-for-frame key, so the frame tool has no default binding.
   hotkey('canvas', 'tool.bbox', [], { title: 'Select Frame Tool' }),
   hotkey('canvas', 'tool.brush', ['b'], { title: 'Select Brush Tool' }),

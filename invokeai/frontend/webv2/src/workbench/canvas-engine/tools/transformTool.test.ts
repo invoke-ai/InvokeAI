@@ -2,6 +2,7 @@ import type { CanvasDocumentContractV3, CanvasLayerContract } from '@workbench/c
 import type { FloatingSelection } from '@workbench/canvas-engine/selection/floatingSelection';
 import type { Tool, ToolContext } from '@workbench/canvas-engine/tools/tool';
 import type { LayerTransform } from '@workbench/canvas-engine/transform/transformMath';
+import type { LayerWarp, TransformMode } from '@workbench/canvas-engine/transform/warp/warpContracts';
 import type { PointerInput, Vec2 } from '@workbench/canvas-engine/types';
 
 import { stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
@@ -14,9 +15,14 @@ import {
   TRANSFORM_ROTATE_NUB_PX,
   transformOverlayGeometry,
 } from '@workbench/canvas-engine/transform/transformMath';
+import { splitWarp } from '@workbench/canvas-engine/transform/warp/warpEdits';
+import { createWarp } from '@workbench/canvas-engine/transform/warp/warpMap';
+import { anchorControlIndex } from '@workbench/canvas-engine/transform/warp/warpMesh';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createTransformTool } from './transformTool';
+import { createTransformTool as createTool } from './transformTool';
+
+const createTransformTool = () => createTool({ isMacOs: false });
 
 const imageLayer = (
   id: string,
@@ -46,11 +52,11 @@ const makeDoc = (layers: CanvasLayerContract[], selectedLayerId: string | null):
 const pointer = (
   x: number,
   y: number,
-  opts: { shift?: boolean; alt?: boolean; buttons?: number } = {}
+  opts: { shift?: boolean; alt?: boolean; ctrl?: boolean; buttons?: number } = {}
 ): PointerInput => ({
   buttons: opts.buttons ?? 1,
   documentPoint: { x, y },
-  modifiers: { alt: opts.alt ?? false, ctrl: false, meta: false, shift: opts.shift ?? false },
+  modifiers: { alt: opts.alt ?? false, ctrl: opts.ctrl ?? false, meta: false, shift: opts.shift ?? false },
   pointerType: 'mouse',
   pressure: 0.5,
   screenPoint: { x, y },
@@ -99,6 +105,11 @@ interface Harness {
   overrides: { layerId: string; override: unknown }[];
   float: { current: FloatingSelection | null };
   floatTransforms: LayerTransform[];
+  warps: LayerWarp[];
+  steps: ReturnType<typeof vi.fn>;
+  split: ReturnType<typeof vi.fn>;
+  toggle: ReturnType<typeof vi.fn>;
+  selections: (readonly number[])[];
 }
 
 const createHarness = (doc: CanvasDocumentContractV3, zoom = 1, float?: FloatingSelection | null): Harness => {
@@ -108,6 +119,11 @@ const createHarness = (doc: CanvasDocumentContractV3, zoom = 1, float?: Floating
   const state = { applyCount: 0, commitFloatCount: 0, cancelFloatCount: 0 };
   const floatRef: { current: FloatingSelection | null } = { current: float ?? null };
   const floatTransforms: LayerTransform[] = [];
+  const warps: LayerWarp[] = [];
+  const selections: (readonly number[])[] = [];
+  const steps = vi.fn();
+  const split = vi.fn();
+  const toggle = vi.fn();
 
   const beginTransformSession = (layerId: string): void => {
     const layer = getDocumentLeaves(doc).find((entry) => entry.id === layerId);
@@ -115,7 +131,16 @@ const createHarness = (doc: CanvasDocumentContractV3, zoom = 1, float?: Floating
       return;
     }
     const start: LayerTransform = { ...layer.transform };
-    stores.transformSession.set({ layerId, startTransform: start, transform: start });
+    stores.transformSession.set({
+      canRedo: false,
+      canUndo: false,
+      layerId,
+      mode: 'free',
+      startTransform: start,
+      transform: start,
+    });
+    const source = layer.type === 'raster' && layer.source.type === 'image' ? layer.source.image : null;
+    stores.transformWarp.set(source ? createWarp({ height: source.height, width: source.width, x: 0, y: 0 }) : null);
     overrides.push({ layerId, override: start });
   };
   const updateTransformSession = (transform: LayerTransform): void => {
@@ -151,6 +176,7 @@ const createHarness = (doc: CanvasDocumentContractV3, zoom = 1, float?: Floating
       floatRef.current = null;
     },
     commitStructural: vi.fn(),
+    commitTransformStep: steps,
     captureInsertionAnchor: createTestInsertionAnchorCapture('p'),
     createLayerId: () => 'x',
     createPath2D: (d) => ({ d }) as unknown as Path2D,
@@ -169,12 +195,26 @@ const createHarness = (doc: CanvasDocumentContractV3, zoom = 1, float?: Floating
     },
     setLayerTransformOverride: vi.fn(),
     setOverlayCursor: vi.fn(),
+    setTransformWarpSelection: (anchors) => {
+      selections.push(anchors);
+      stores.transformWarpEdit.set({
+        ...stores.transformWarpEdit.get(),
+        selection: [...anchors].sort((a, b) => a - b),
+      });
+    },
+    splitTransformWarp: split,
     stores,
+    toggleTransformWarpAnchors: toggle,
     updateCursor: vi.fn(),
     updateTransformSession,
+    updateTransformWarp: (warp) => {
+      warps.push(warp);
+      stores.transformWarp.set(warp);
+    },
     viewport: {
       documentToScreen: (p: Vec2) => ({ x: zoom * p.x, y: zoom * p.y }),
       screenToDocument: (p: Vec2) => ({ x: p.x / zoom, y: p.y / zoom }),
+      viewMatrix: () => ({ a: zoom, b: 0, c: 0, d: zoom, e: 0, f: 0 }),
     } as never,
   };
 
@@ -186,7 +226,41 @@ const createHarness = (doc: CanvasDocumentContractV3, zoom = 1, float?: Floating
     float: floatRef,
     floatTransforms,
     overrides,
+    selections,
     session: () => stores.transformSession.get(),
+    split,
+    steps,
+    toggle,
+    warps,
+  };
+};
+
+/** Opens a session on the selected layer in `mode`, optionally over a prepared warp. */
+const openIn = (tool: Tool, h: Harness, mode: TransformMode, warp?: LayerWarp): void => {
+  activate(tool, h.ctx);
+  const { stores } = h.ctx;
+  stores.transformSession.set({ ...stores.transformSession.get()!, mode });
+  if (warp) {
+    stores.transformWarp.set(warp);
+  }
+};
+
+const quadOf = (h: Harness): readonly Vec2[] => h.ctx.stores.transformWarp.get()!.quad;
+
+const IDENTITY: LayerTransform = { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 };
+
+/** The next press opens a session as the engine resumes a suspended one: transformed, in `mode`. */
+const resumeOnPress = (h: Harness, mode: TransformMode, transform: LayerTransform): void => {
+  h.ctx.beginTransformSession = (layerId) => {
+    h.ctx.stores.transformSession.set({
+      canRedo: false,
+      canUndo: true,
+      layerId,
+      mode,
+      startTransform: IDENTITY,
+      transform,
+    });
+    h.ctx.stores.transformWarp.set(createWarp({ height: 100, width: 100, x: 0, y: 0 }));
   };
 };
 
@@ -235,6 +309,19 @@ describe('transform tool: session lifecycle', () => {
 
     down(tool, h.ctx, pointer(50, 50));
     expect(h.session()?.layerId).toBe('a');
+  });
+
+  it('moves a session a press resumes from its own scale, not the committed one', () => {
+    const h = createHarness(makeDoc([imageLayer('a')], 'a'));
+    const tool = createTransformTool();
+    const scaled = { ...IDENTITY, scaleX: 2, scaleY: 2 };
+    resumeOnPress(h, 'free', scaled);
+
+    // Inside the resumed 200 px frame, outside the committed 100 px one.
+    down(tool, h.ctx, pointer(150, 150));
+    move(tool, h.ctx, pointer(160, 170));
+
+    expect(h.session()?.transform).toEqual({ ...scaled, x: 10, y: 20 });
   });
 
   it('opens no session when nothing is selected, however the press lands', () => {
@@ -664,5 +751,203 @@ describe('transform tool: floating selections', () => {
 
     expect(h.floatTransforms).toHaveLength(0);
     expect(h.float.current).not.toBeNull();
+  });
+});
+
+describe('transform tool: quad modes', () => {
+  const doc = (transform?: LayerTransform) =>
+    makeDoc([{ ...imageLayer('a'), ...(transform ? { transform } : {}) }], 'a');
+
+  it('drags a Distort corner through the layer transform and records one step on release', () => {
+    const h = createHarness(doc({ rotation: 0, scaleX: 2, scaleY: 2, x: 10, y: 20 }));
+    const tool = createTransformTool();
+    openIn(tool, h, 'distort');
+
+    down(tool, h.ctx, pointer(210, 220));
+    move(tool, h.ctx, pointer(220, 235));
+    move(tool, h.ctx, pointer(230, 250));
+    up(tool, h.ctx, pointer(230, 250));
+
+    expect(quadOf(h)).toEqual([
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 110, y: 115 },
+      { x: 0, y: 100 },
+    ]);
+    expect(h.session()?.transform).toEqual({ rotation: 0, scaleX: 2, scaleY: 2, x: 10, y: 20 });
+    expect(h.steps).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores the press-time quad on pointercancel and records nothing', () => {
+    const h = createHarness(doc());
+    const tool = createTransformTool();
+    openIn(tool, h, 'distort');
+    const start = h.ctx.stores.transformWarp.get();
+
+    down(tool, h.ctx, pointer(100, 100));
+    move(tool, h.ctx, pointer(130, 120));
+    tool.onPointerCancel?.(h.ctx);
+
+    expect(h.ctx.stores.transformWarp.get()).toEqual(start);
+    expect(h.steps).not.toHaveBeenCalled();
+  });
+
+  it('moves the partner corner the opposite way in Perspective', () => {
+    const h = createHarness(doc());
+    const tool = createTransformTool();
+    openIn(tool, h, 'perspective');
+
+    down(tool, h.ctx, pointer(100, 100));
+    move(tool, h.ctx, pointer(120, 100));
+
+    expect(quadOf(h)).toEqual([
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 120, y: 100 },
+      { x: -20, y: 100 },
+    ]);
+  });
+
+  it('distorts a corner on a Free Mod-drag instead of scaling', () => {
+    const h = createHarness(doc());
+    const tool = createTransformTool();
+    openIn(tool, h, 'free');
+
+    down(tool, h.ctx, pointer(100, 100, { ctrl: true }));
+    move(tool, h.ctx, pointer(120, 130, { ctrl: true }));
+
+    expect(h.session()?.transform.scaleX).toBe(1);
+    expect(quadOf(h)[2]).toEqual({ x: 120, y: 130 });
+  });
+
+  it('frames the warped bounds in Free mode, so its handles scale that rect', () => {
+    const warped = { ...createWarp({ height: 100, width: 100, x: 0, y: 0 }) };
+    const h = createHarness(doc());
+    const tool = createTransformTool();
+    openIn(tool, h, 'free', {
+      ...warped,
+      quad: [warped.quad[0], warped.quad[1], { x: 150, y: 150 }, warped.quad[3]],
+    });
+
+    down(tool, h.ctx, pointer(150, 150));
+    move(tool, h.ctx, pointer(225, 225));
+
+    expect(h.session()?.transform.scaleX).toBeCloseTo(1.5, 9);
+    expect(h.session()?.transform.scaleY).toBeCloseTo(1.5, 9);
+  });
+});
+
+describe('transform tool: warp mode', () => {
+  const NW = 0;
+  const NE = 1;
+  const SW = 2;
+  const SE = 3;
+
+  const warpHarness = (warp?: LayerWarp, selection: number[] = []) => {
+    const h = createHarness(makeDoc([imageLayer('a')], 'a'));
+    const tool = createTransformTool();
+    openIn(tool, h, 'warp', warp);
+    h.ctx.stores.transformWarpEdit.set({ armedSplit: null, selection });
+    return { h, tool };
+  };
+
+  const anchorFrame = (h: Harness, anchor: number): Vec2 => {
+    const mesh = h.ctx.stores.transformWarp.get()!.mesh!;
+    return mesh.points[anchorControlIndex(mesh, anchor)]!;
+  };
+
+  it('drags the whole selection from a selected anchor, in frame units', () => {
+    const { h, tool } = warpHarness(undefined, [NW, NE]);
+
+    down(tool, h.ctx, pointer(100, 0));
+    move(tool, h.ctx, pointer(110, 20));
+    up(tool, h.ctx, pointer(110, 20));
+
+    expect(anchorFrame(h, NW)).toEqual({ x: expect.closeTo(0.1, 9), y: expect.closeTo(0.2, 9) });
+    expect(anchorFrame(h, NE)).toEqual({ x: expect.closeTo(1.1, 9), y: expect.closeTo(0.2, 9) });
+    expect(anchorFrame(h, SE)).toEqual({ x: 1, y: 1 });
+    expect(h.steps).toHaveBeenCalledTimes(1);
+  });
+
+  it('drags the mesh when a press resumes a Warp session, leaving the layer in place', () => {
+    const h = createHarness(makeDoc([imageLayer('a')], 'a'));
+    const tool = createTransformTool();
+    resumeOnPress(h, 'warp', IDENTITY);
+
+    down(tool, h.ctx, pointer(100, 100));
+    move(tool, h.ctx, pointer(110, 120));
+
+    expect(anchorFrame(h, SE)).toEqual({ x: expect.closeTo(1.1, 9), y: expect.closeTo(1.2, 9) });
+    expect(h.session()?.transform).toEqual(IDENTITY);
+  });
+
+  it('never moves the layer from a modifier-click that resumes a Warp session', () => {
+    const h = createHarness(makeDoc([imageLayer('a')], 'a'));
+    const tool = createTransformTool();
+    resumeOnPress(h, 'warp', IDENTITY);
+
+    down(tool, h.ctx, pointer(0, 100, { alt: true }));
+    move(tool, h.ctx, pointer(20, 120, { alt: true }));
+
+    expect(h.toggle).toHaveBeenCalledWith([SW]);
+    expect(h.session()?.transform).toEqual(IDENTITY);
+    expect(h.warps).toHaveLength(0);
+  });
+
+  it('toggles an anchor in the selection on Shift-click without dragging', () => {
+    const { h, tool } = warpHarness(undefined, [NW]);
+
+    down(tool, h.ctx, pointer(100, 100, { shift: true }));
+    move(tool, h.ctx, pointer(120, 120, { shift: true }));
+
+    expect(h.ctx.stores.transformWarpEdit.get().selection).toEqual([NW, SE]);
+    expect(h.warps).toHaveLength(0);
+  });
+
+  it('toggles independence on Alt-click without dragging', () => {
+    const { h, tool } = warpHarness();
+
+    down(tool, h.ctx, pointer(0, 100, { alt: true }));
+    move(tool, h.ctx, pointer(20, 120, { alt: true }));
+
+    expect(h.toggle).toHaveBeenCalledWith([SW]);
+    expect(h.warps).toHaveLength(0);
+  });
+
+  it('splits at the pressed mesh point while a split is armed', () => {
+    const { h, tool } = warpHarness();
+    h.ctx.stores.transformWarpEdit.set({ armedSplit: 'vertical', selection: [] });
+
+    down(tool, h.ctx, pointer(40, 50));
+
+    const [frame, kind] = h.split.mock.calls[0]!;
+    expect(kind).toBe('vertical');
+    expect(frame.x).toBeCloseTo(0.4, 9);
+    expect(frame.y).toBeCloseTo(0.5, 9);
+  });
+
+  it('adds the perpendicular split on a Mod-click on a split line', () => {
+    const { h, tool } = warpHarness(
+      splitWarp(createWarp({ height: 100, width: 100, x: 0, y: 0 }), { x: 0.5, y: 0.5 }, 'vertical')
+    );
+
+    down(tool, h.ctx, pointer(50, 50, { ctrl: true }));
+
+    expect(h.split).toHaveBeenCalledWith({ x: 0.5, y: 0.5 }, 'horizontal');
+  });
+
+  it('adds the anchors inside a Shift-drag marquee on release', () => {
+    const { h, tool } = warpHarness(undefined, [SE]);
+
+    down(tool, h.ctx, pointer(-30, -30, { shift: true }));
+    move(tool, h.ctx, pointer(60, 120, { shift: true }));
+    expect(h.ctx.stores.marqueePreview.get()).toEqual({
+      kind: 'rect',
+      rect: { height: 150, width: 90, x: -30, y: -30 },
+    });
+    up(tool, h.ctx, pointer(60, 120, { shift: true }));
+
+    expect(h.ctx.stores.transformWarpEdit.get().selection).toEqual([NW, SW, SE]);
+    expect(h.ctx.stores.marqueePreview.get()).toBeNull();
   });
 });
