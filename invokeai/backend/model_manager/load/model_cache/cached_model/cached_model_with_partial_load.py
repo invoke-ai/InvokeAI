@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
     CustomModuleMixin,
 )
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+from invokeai.backend.util.devices import device_matches
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.weight_transfer import synchronous_transfer_reserve_bytes
 
@@ -220,7 +221,8 @@ class CachedModelWithPartialLoad:
         return tuple(
             group_key
             for group_key in self._aliases.get(key, (key,))
-            if group_key not in self._serialized_marker_keys and state_dict[group_key].device.type != device.type
+            if group_key not in self._serialized_marker_keys
+            and not device_matches(state_dict[group_key].device, device)
         )
 
     def _find_modules_that_support_autocast(self) -> dict[str, torch.nn.Module]:
@@ -305,7 +307,7 @@ class CachedModelWithPartialLoad:
 
     def _non_persistent_buffer_moves(self, device: torch.device) -> Iterator[tuple[torch.nn.Module, str, torch.Tensor]]:
         for module, name, buffer in self._non_persistent_buffers():
-            if buffer.device.type != device.type or (device.index is not None and buffer.device.index != device.index):
+            if not device_matches(buffer.device, device):
                 yield module, name, buffer
 
     def non_persistent_eviction_bytes(self, device: torch.device) -> tuple[int, int]:
@@ -325,7 +327,7 @@ class CachedModelWithPartialLoad:
         remaining: dict[torch.UntypedStorage | int, int] = {}
         on_device: set[torch.UntypedStorage | int] = set()
         for _, _, buffer in self._non_persistent_buffers():
-            resident = buffer.device.type == device.type and (device.index is None or buffer.device == device)
+            resident = device_matches(buffer.device, device)
             if not resident and buffer.device.type != "cpu":
                 continue
             storage = allocation(buffer)
@@ -607,7 +609,7 @@ class CachedModelWithPartialLoad:
             self._cur_vram_bytes = sum(
                 self._state_dict_bytes[key]
                 for key, tensor in cur_state_dict.items()
-                if tensor.device.type == self._compute_device.type
+                if device_matches(tensor.device, self._compute_device)
             )
         return self._cur_vram_bytes
 
@@ -855,53 +857,52 @@ class CachedModelWithPartialLoad:
             The number of bytes unloaded from VRAM.
         """
         vram_bytes_freed = 0
-        required_weights_in_vram = 0
-
-        offload_device = "cpu"
+        host_copy_bytes = 0
         available = max(host_bytes_available, 0) if host_bytes_available is not None else None
         cur_state_dict = self._state_dict_for_residency()
 
         # Identify the keys that will be offloaded to CPU.
         keys_to_offload: set[str] = set()
 
-        for key in cur_state_dict:
+        for key, tensor in cur_state_dict.items():
             if vram_bytes_freed >= vram_bytes_to_free:
                 break
 
-            if cur_state_dict[key].device.type == offload_device:
+            if (
+                key in keys_to_offload
+                or tensor.device.type == "cpu"
+                or not device_matches(tensor.device, self._compute_device)
+            ):
                 continue
 
             # A group is kept whenever any of its names is required: offloading it through one of its other names
             # would take the required tensor to the CPU with it, and the next forward would fail on the device
             # mismatch.
+            group = self._aliases.get(key, (key,))
             if keep_required_weights_in_vram and any(
-                group_key in self._keys_in_modules_that_do_not_support_autocast
-                for group_key in self._aliases.get(key, (key,))
+                group_key in self._keys_in_modules_that_do_not_support_autocast for group_key in group
             ):
-                required_weights_in_vram += self._state_dict_bytes[key]
                 continue
 
-            group = self._aliases.get(key, (key,))
-            vram_bytes_freed += sum(
-                self._state_dict_bytes[group_key]
-                for group_key in group
-                if group_key not in keys_to_offload and cur_state_dict[group_key].device.type != offload_device
-            )
-            keys_to_offload.update(group)
+            for group_key in group:
+                keys_to_offload.add(group_key)
+                source = cur_state_dict[group_key].device
+                # A sidecar on another GPU costs host memory but frees no space on this device.
+                if source.type != "cpu":
+                    host_copy_bytes += self._state_dict_bytes[group_key]
+                if device_matches(source, self._compute_device):
+                    vram_bytes_freed += self._state_dict_bytes[group_key]
 
-        if available is not None:
-            host_bytes_needed = 0
-            if keys_to_offload:
-                # Serialization reconstructs NF4 metadata for every path, even those not selected to move.
-                host_bytes_needed = self._bnb_serializer_scratch_bytes
-                if self._cpu_state_dict is None:
-                    host_bytes_needed += vram_bytes_freed
-
-        if available is not None and host_bytes_needed > available:
-            raise HostMemoryAdmissionError(
-                f"Unloading {host_bytes_needed / MB:.2f}MB to host memory needs more than the "
-                f"{available / MB:.2f}MB available."
-            )
+        if available is not None and keys_to_offload:
+            # Serialization reconstructs NF4 metadata for every path, even those not selected to move.
+            host_bytes_needed = self._bnb_serializer_scratch_bytes
+            if self._cpu_state_dict is None:
+                host_bytes_needed += host_copy_bytes
+            if host_bytes_needed > available:
+                raise HostMemoryAdmissionError(
+                    f"Unloading {host_bytes_needed / MB:.2f}MB to host memory needs more than the "
+                    f"{available / MB:.2f}MB available."
+                )
 
         if self._bnb_parameter_keys and keys_to_offload:
             # Only now serialize: BnB state allocates cloned metadata and packed CPU markers for every layer.

@@ -15,3 +15,10 @@ def test_sam2_pipeline_size_counts_wrapped_weights():
 
     assert calc_model_size_by_data(logger, pipeline) == (8 * 4 + 4) * 4
     logger.warning.assert_not_called()
+
+
+def test_sparse_checkpoint_counts_indices_and_values_without_expanding_the_tensor():
+    indices = torch.tensor([[1, 2], [4, 8]])
+    values = torch.ones(2)
+    sparse = torch.sparse_coo_tensor(indices, values, (1024, 1024), check_invariants=True)
+    assert calc_model_size_by_data(logging.getLogger(), {"sparse": sparse, "alias": values}) == 4 * 8 + 2 * 4

@@ -228,6 +228,35 @@ def _integrated_path_load(monkeypatch: pytest.MonkeyPatch, headroom_bytes: int):
     return cache, ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_raw_checkpoint_charges_host_storage_once_without_requesting_device_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested: bool
+) -> None:
+    path = tmp_path / "weights.pt"
+    weight = torch.ones(16, 16)
+    bias = torch.zeros(16)
+    if nested:
+        # A slice retains the whole underlying storage. The alias and back-reference add no bytes.
+        raw = {"state_dict": {"weight": weight[:2]}, "other": [(weight[1:3], bias)], "epoch": 1}
+        raw["metadata"] = raw
+    else:
+        raw = {"weight": weight, "bias": bias}
+    torch.save(raw, path)
+
+    cache, service = _integrated_path_load(monkeypatch, path.stat().st_size)
+    try:
+        loaded = service.load_model_from_path(path)
+        assert loaded.weight_bytes == (16 * 16 + 16) * 4
+        assert loaded.compute_device == torch.device("cpu")
+        assert loaded.prepare_full_residency(0)
+        with loaded:
+            assert loaded.resident_weight_bytes == 0
+        del loaded
+        assert cache.clear_unlocked().bytes_freed == (16 * 16 + 16) * 4
+    finally:
+        cache.shutdown()
+
+
 @pytest.mark.parametrize(("headroom_bytes", "admitted"), [(1024, True), (1023, False)])
 def test_path_load_admits_exact_fit_and_refuses_one_byte_short(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headroom_bytes: int, admitted: bool

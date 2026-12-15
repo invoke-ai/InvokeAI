@@ -1108,6 +1108,9 @@ class ModelCache:
 
         # Use the provided execution device, or fall back to the cache's default
         effective_execution_device = execution_device if execution_device is not None else self._execution_device
+        # Raw checkpoint dictionaries stay in RAM. Their size must never evict device weights on lock.
+        if isinstance(model, dict) and not hasattr(model, "to"):
+            effective_execution_device = torch.device("cpu")
 
         partial_loading, keep_ram_copy = self.memory_manager.placement_policy(effective_execution_device)
 

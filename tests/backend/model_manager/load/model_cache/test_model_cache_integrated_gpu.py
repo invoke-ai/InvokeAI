@@ -439,7 +439,7 @@ def test_integrated_cuda_public_partial_unload_refuses_before_cpu_transfer(mock_
             entry = _entry(cache, "m")
             model = entry.cached_model.model
             cpu_state_dict = model.state_dict()
-            model.state_dict = lambda: {key: SimpleNamespace(device=torch.device("cuda")) for key in cpu_state_dict}  # type: ignore[method-assign]
+            model.state_dict = lambda: {key: SimpleNamespace(device=cache.execution_device) for key in cpu_state_dict}  # type: ignore[method-assign]
             entry.cached_model._cur_vram_bytes = entry.cached_model.total_bytes()
             cache.memory_manager._get_physical_vram_available = MagicMock(return_value=2**30)  # type: ignore[method-assign]
             with patch.object(memory_manager, "_host_memory_available", return_value=0):
@@ -1419,6 +1419,8 @@ def test_integrated_cuda_nf4_shadow_unload_admits_nested_quant_offset(mock_logge
 def test_integrated_cuda_partial_nf4_shadow_unload_admits_nested_quant_offset(
     mock_logger: MagicMock, host_bytes_delta: int, monkeypatch: pytest.MonkeyPatch
 ):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=True, working_mem_gb=0)
     try:
         with _patch_integrated_cuda():
@@ -1440,10 +1442,13 @@ def test_integrated_cuda_partial_nf4_shadow_unload_admits_nested_quant_offset(
             expected_host_bytes = NF4_SERIALIZER_SCRATCH_BYTES
             host_bytes = expected_host_bytes + host_bytes_delta
             cpu_state_dict = model.state_dict()
-            offload_state_dict = {
-                key: tensor if key == marker_key else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
-                for key, tensor in cpu_state_dict.items()
-            }
+            with FakeTensorMode():
+                offload_state_dict = {
+                    key: tensor
+                    if key == marker_key
+                    else torch.empty(tensor.shape, dtype=tensor.dtype, device=cached_model.compute_device)
+                    for key, tensor in cpu_state_dict.items()
+                }
             cached_model._cur_vram_bytes = expected_bytes
             transfer = MagicMock()
             state_dict_calls = 0

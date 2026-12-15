@@ -219,6 +219,37 @@ def test_embedding_admission_precedes_decode_and_retry_uses_bounded_slices(
         assert max(decoded) == rows * _HIDDEN
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+def test_norm_adjustment_checks_host_peak_before_first_norm(
+    tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache, monkeypatch: pytest.MonkeyPatch, dtype: torch.dtype
+) -> None:
+    # A same-dtype embedding aliases its source, leaving just the norm conversion to fit.
+    embedding = torch.zeros(_VOCAB, _HIDDEN, dtype=dtype)
+    storage = gguf.GGMLQuantizationType.F32 if dtype == torch.float32 else gguf.GGMLQuantizationType.F16
+    tiny_gguf["token_embd.weight"] = GGMLTensor(embedding, storage, embedding.shape, dtype)
+    for weight in tiny_gguf.values():
+        weight.compute_dtype = dtype
+    # Each adjusted norm survives the load. Only a dtype change allocates the pre-subtraction vector.
+    headroom = (4 * _LAYERS + 1 + int(dtype != torch.float32)) * _HIDDEN * dtype.itemsize - 1
+    patch_integrated_cuda(monkeypatch, host_available=lambda: headroom)
+    decode = GGMLTensor.get_dequantized_tensor
+    norm_decoded = False
+
+    def record_decode(weight):
+        nonlocal norm_decoded
+        norm_decoded |= weight.ndim == 1
+        return decode(weight)
+
+    monkeypatch.setattr(GGMLTensor, "get_dequantized_tensor", record_decode)
+    with pytest.raises(MemoryError, match="Insufficient host memory"):
+        load_gemma2_model_from_gguf(Path("unused.gguf"), dtype, ram_cache=ram_cache)
+    assert not norm_decoded
+
+    headroom += 1
+    model = load_gemma2_model_from_gguf(Path("unused.gguf"), dtype, ram_cache=ram_cache)
+    torch.testing.assert_close(model.norm.weight, tiny_gguf["output_norm.weight"].quantized_data.to(dtype) - 1.0)
+
+
 class TestNativeGgufLoad:
     def test_projections_stay_quantized(self, tiny_gguf: dict[str, GGMLTensor], ram_cache: ModelCache) -> None:
         """The point of the native loader: the large 2D weights are never dequantized at load time."""

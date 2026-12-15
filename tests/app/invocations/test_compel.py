@@ -9,7 +9,8 @@ from transformers import CLIPTextConfig, CLIPTextModel, CLIPTokenizer
 from invokeai.app.invocations.text_encoder.compel import CompelInvocation, SDXLPromptInvocationBase
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_cache.memory_manager import CacheClearResult
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.backend.textual_inversion import TextualInversionModelRaw
 
@@ -44,6 +45,9 @@ class FakeLoadedModel:
     def model_on_device(self):
         yield (None, self._model)
 
+    def temporary_host_allocation(self, estimate):
+        pytest.fail("No textual inversion was requested")
+
     def __enter__(self):
         return self._model
 
@@ -70,18 +74,17 @@ class FakeCompel:
         return torch.ones((1, 4, 4), dtype=torch.float32), {}
 
 
-@contextmanager
-def fake_apply_ti(tokenizer, text_encoder, ti_list):
-    del text_encoder, ti_list
-    yield tokenizer, object()
-
-
 @pytest.mark.parametrize("base", [BaseModelType.StableDiffusion1, BaseModelType.StableDiffusionXL])
-def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finishes(monkeypatch, base):
+@pytest.mark.parametrize("admitted", [False, True])
+@pytest.mark.timeout(20)
+def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finishes(monkeypatch, base, admitted):
     tokenizer = CLIPTokenizer(vocab={"<|startoftext|>": 0, "<|endoftext|>": 1}, merges=[])
+    sdxl = base == BaseModelType.StableDiffusionXL
+    rows = 8 if sdxl else len(tokenizer)
+    dtype = torch.float16 if sdxl else torch.float32
     encoder = CLIPTextModel(
         CLIPTextConfig(
-            vocab_size=len(tokenizer),
+            vocab_size=rows,
             hidden_size=8,
             intermediate_size=16,
             num_hidden_layers=1,
@@ -90,7 +93,7 @@ def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finis
             eos_token_id=1,
             pad_token_id=1,
         )
-    )
+    ).to(dtype=dtype)
     config = SimpleNamespace(base=base)
     clip = SimpleNamespace(text_encoder="encoder", tokenizer="tokenizer", loras=[], skipped_layers=0)
     cache = ModelCache(
@@ -102,22 +105,20 @@ def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finis
         shared_cpu_weights=None,
     )
 
-    def loaded_ti(key):
+    def loaded(key):
         record, claim = cache.get_with_first_use_claim(key)
         return LoadedModel(config, record, cache, first_use_claim=claim)
 
     def load(key):
-        if key == "encoder":
-            return FakeLoadedModel(encoder, config)
         if key == "tokenizer":
             return FakeLoadedModel(tokenizer)
-        if key == "by-key":
-            return loaded_ti(key)
+        if key in ("encoder", "by-key"):
+            return loaded(key)
         raise UnknownModelException(key)
 
     def load_by_attrs(**attrs):
         if attrs == {"name": "by-name", "base": base, "type": ModelType.TextualInversion}:
-            return loaded_ti("by-name")
+            return loaded("by-name")
         raise UnknownModelException(attrs)
 
     class CheckingCompel(FakeCompel):
@@ -127,9 +128,10 @@ def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finis
 
         def build_conditioning_tensor_for_conjunction(self, conjunction):
             weights = encoder.get_input_embeddings().weight
-            torch.testing.assert_close(weights[self.ids], torch.arange(16, dtype=torch.float32).reshape(2, 8))
-            assert cache.locks_held() == 2
-            if base == BaseModelType.StableDiffusionXL:
+            torch.testing.assert_close(weights[self.ids], torch.arange(16, dtype=dtype).reshape(2, 8))
+            assert cache.locks_held() == 3
+            assert not MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
+            if sdxl:
                 raise RuntimeError("conditioning failed")
             return super().build_conditioning_tensor_for_conjunction(conjunction)
 
@@ -140,17 +142,41 @@ def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finis
     context.config.get.return_value.log_tokenization = False
     context.conditioning.save.return_value = "conditioning"
     prompt = "<by-key> <missing> <by-name>"
+    requests = []
+
+    def make_room(cache_bytes, *, host_bytes_needed):
+        assert MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
+        requests.append((cache_bytes, host_bytes_needed))
+        return CacheClearResult(0, 0, False, ram_headroom_satisfied=admitted)
+
+    def invoke():
+        if base == BaseModelType.StableDiffusion1:
+            CompelInvocation.model_construct(prompt=prompt, clip=clip).invoke(context)
+        else:
+            SDXLPromptInvocationBase().run_clip_compel(context, clip, prompt, True, "lora_te2_", False)
+
     try:
+        cache.put("encoder", encoder, prefetch=True)
         for i, key in enumerate(("by-key", "by-name")):
             ti = TextualInversionModelRaw()
             ti.embedding = torch.arange(i * 8, i * 8 + 8, dtype=torch.float32).reshape(1, 8)
             cache.put(key, ti, prefetch=True)
 
-        if base == BaseModelType.StableDiffusion1:
-            CompelInvocation.model_construct(prompt=prompt, clip=clip).invoke(context)
-        else:
+        monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
+        monkeypatch.setattr(cache, "make_room", make_room)
+        if not admitted:
+            monkeypatch.setattr(CLIPTokenizer, "__getstate__", lambda _: pytest.fail("copied before admission"))
+            with pytest.raises(torch.OutOfMemoryError, match="textual inversion.*host memory"):
+                invoke()
+            assert encoder.get_input_embeddings().weight.shape == (rows, 8)
+        elif sdxl:
             with pytest.raises(RuntimeError, match="conditioning failed"):
-                SDXLPromptInvocationBase().run_clip_compel(context, clip, prompt, True, "lora_te2_", False)
+                invoke()
+        else:
+            invoke()
+        # The initial padding (2 to 8) and the expanded table (8 to 16) can overlap.
+        new_rows = 16 if sdxl else 8 + 16
+        assert requests == [(0, 130 * 2**20 + new_rows * 8 * dtype.itemsize)]
         assert cache.locks_held() == 0
     finally:
         cache.shutdown()
@@ -180,7 +206,6 @@ def test_sdxl_run_clip_compel_uses_compute_device_for_partially_loaded_model(mon
     monkeypatch.setattr(f"{module_path}.Compel", FakeCompel)
     monkeypatch.setattr(f"{module_path}.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext())
     monkeypatch.setattr(f"{module_path}.ModelPatcher.apply_clip_skip", lambda *args, **kwargs: nullcontext())
-    monkeypatch.setattr(f"{module_path}.ModelPatcher.apply_ti", fake_apply_ti)
 
     base = SDXLPromptInvocationBase()
     cond, pooled = base.run_clip_compel(
@@ -220,7 +245,6 @@ def test_sdxl_run_clip_compel_uses_cpu_for_cpu_only_model(monkeypatch):
     monkeypatch.setattr(f"{module_path}.Compel", FakeCompel)
     monkeypatch.setattr(f"{module_path}.LayerPatcher.apply_smart_model_patches", lambda **kwargs: nullcontext())
     monkeypatch.setattr(f"{module_path}.ModelPatcher.apply_clip_skip", lambda *args, **kwargs: nullcontext())
-    monkeypatch.setattr(f"{module_path}.ModelPatcher.apply_ti", fake_apply_ti)
 
     base = SDXLPromptInvocationBase()
     base.run_clip_compel(
