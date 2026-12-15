@@ -983,7 +983,7 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
     case 'setNodePositions': {
       let moved = false;
       const nodes = document.nodes.map((node) => {
-        const position = action.positions[node.id];
+        const position = Object.hasOwn(action.positions, node.id) ? action.positions[node.id] : undefined;
 
         if (!position || (position.x === node.position.x && position.y === node.position.y)) {
           return node;

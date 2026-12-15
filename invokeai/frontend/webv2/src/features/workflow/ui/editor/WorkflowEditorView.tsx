@@ -946,7 +946,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
 
       for (const change of changes) {
         if (change.type === 'position' && change.dragging === false && change.position) {
-          droppedPositions ??= {};
+          droppedPositions ??= Object.create(null) as Record<string, XYPosition>;
           droppedPositions[change.id] = change.position;
         }
       }
