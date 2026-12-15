@@ -37,7 +37,7 @@ import { canCopyText, copyText } from '@platform/browser/clipboard';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { useExitPresence, useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { useMountEffect } from '@platform/react/useMountEffect';
-import { Button, IconButton } from '@platform/ui/Button';
+import { Button, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { Field } from '@platform/ui/Field';
 import { type ListContextMenuAnchor, ListItem } from '@platform/ui/list/ListItem';
 import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
@@ -534,10 +534,10 @@ const ReferenceImageRowBase = ({
   const imageActions = image ? (
     <HStack gap="0.5">
       <IconButton
+        {...INSET_BUTTON_PROPS}
         aria-label={t('widgets.generate.cropReferenceImageNamed', { name })}
         color="fg.muted"
         disabled={!isEnabled}
-        size="sm"
         tooltip={t('common.crop')}
         variant="ghost"
         onClick={openCrop}
@@ -545,17 +545,23 @@ const ReferenceImageRowBase = ({
         <CropIcon />
       </IconButton>
       <IconButton
+        {...INSET_BUTTON_PROPS}
         aria-label={t('widgets.generate.useSizeOfReferenceImage', { name })}
         color="fg.muted"
         disabled={!isEnabled || !selectedModel}
-        size="sm"
         tooltip={t('widgets.generate.useSize')}
         variant="ghost"
         onClick={useSize}
       >
         <RulerIcon />
       </IconButton>
-      <FindInGalleryButton color="fg.muted" name={originalImageName} variant="ghost" onFind={findInGallery} />
+      <FindInGalleryButton
+        {...INSET_BUTTON_PROPS}
+        color="fg.muted"
+        name={originalImageName}
+        variant="ghost"
+        onFind={findInGallery}
+      />
     </HStack>
   ) : null;
 
@@ -571,11 +577,11 @@ const ReferenceImageRowBase = ({
           <ControlSurface>{rowControl}</ControlSurface>
         )}
         <IconButton
+          {...INSET_BUTTON_PROPS}
           aria-controls={settingsId}
           aria-expanded={showSettings}
           aria-label={t('widgets.generate.referenceImageSettings', { name })}
           color="fg.muted"
-          size="sm"
           tooltip={t('widgets.generate.referenceImageSettings', { name })}
           variant="ghost"
           onClick={toggleSettings}
@@ -629,11 +635,11 @@ const ReferenceImageRowBase = ({
                 onCheckedChange={setEnabled}
               />
               <IconButton
+                {...INSET_BUTTON_PROPS}
                 aria-expanded={menu.anchor !== null}
                 aria-haspopup="menu"
                 aria-label={t('widgets.generate.referenceImageMoreActions', { name })}
                 color="fg.muted"
-                size="sm"
                 tooltip={t('widgets.generate.referenceImageMoreActions', { name })}
                 variant="ghost"
                 onClick={openMenuFrom}
@@ -708,7 +714,7 @@ const ReferenceImageRowBase = ({
                   icon={PencilIcon}
                   label={t('widgets.generate.referenceImageMenu.rename')}
                   // F2 reads the same on every platform, so it needs none of the workbench's key formatting.
-                  shortcut={<Kbd textTransform="lowercase">F2</Kbd>}
+                  shortcut={<Kbd>F2</Kbd>}
                   value="rename"
                   onSelect={renameFromMenu}
                 />
@@ -809,7 +815,7 @@ const ReferenceImageTile = ({
       justifyContent="center"
       overflow="hidden"
       position="relative"
-      rounded="sm"
+      rounded="xs"
     >
       {urls ? (
         <img alt="" draggable={false} src={urls.thumbnailUrl} style={isEnabled ? COVER_IMG_STYLE : OFF_IMG_STYLE} />
@@ -827,7 +833,7 @@ const ReferenceImageTile = ({
           insetInlineEnd="0"
           justifyContent="center"
           position="absolute"
-          roundedTopLeft="sm"
+          roundedTopLeft="xs"
           boxSize="3.5"
         >
           <Icon as={CropIcon} boxSize="2.5" />
@@ -1029,7 +1035,7 @@ const ReferenceModelSelect = ({
           bg="var(--wb-field-surface, var(--chakra-colors-bg-subtle))"
           data-control-surface=""
           flexShrink={0}
-          rounded="control"
+          rounded="sm"
         >
           <ClipVisionSelect
             key={config.model?.key ?? 'no-model'}

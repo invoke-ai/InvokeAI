@@ -95,10 +95,16 @@ is a plain list, and only one of the two is displayed at any width. */}
     }
   }
 
-  /* On the narrowest phones the header links drop their icons to fit. */
-  @media (max-width: 29.99rem) {
+  /* Matches the header's own phone layout (`Header.astro`): the links drop their icons to fit. */
+  @media (max-width: 39.99rem) {
     .main-nav--header :global(svg) {
       display: none;
+    }
+  }
+
+  @media (max-width: 22.49rem) {
+    .main-nav--header .docs-segment-tabs .docs-segment-tab {
+      padding-inline: 0.25rem;
     }
   }
 </style>

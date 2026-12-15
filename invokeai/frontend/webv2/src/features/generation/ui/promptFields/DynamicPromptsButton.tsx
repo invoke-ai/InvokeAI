@@ -1,12 +1,14 @@
+import type { WildcardRecord } from '@features/generation/data/wildcards';
 import type { DynamicPromptsFieldConfig } from '@features/generation/ui/promptFields/DynamicPromptsPanel';
 import type { PromptEditor } from '@features/generation/ui/promptFields/promptEditor';
 import type { DynamicPromptsExpansion } from '@features/generation/ui/useDynamicPrompts';
 
-import { Popover, Portal, Stack, Text } from '@chakra-ui/react';
+import { Box, Popover, Portal, Stack, Text } from '@chakra-ui/react';
 import { DynamicPromptsPanel } from '@features/generation/ui/promptFields/DynamicPromptsPanel';
 import { useFocusAfterPromptWrite } from '@features/generation/ui/promptFields/promptEditor';
 import { useWildcards } from '@features/generation/ui/useWildcards';
 import { IconButton } from '@platform/ui/Button';
+import { usePendingDeleteController } from '@platform/ui/list/ListItem';
 import { PopoverContent } from '@platform/ui/Popover';
 import { SegmentTabs, segmentTabsPanelId, segmentTabsTabId } from '@platform/ui/SegmentTabs';
 import { Tooltip } from '@platform/ui/Tooltip';
@@ -20,6 +22,7 @@ const POPOVER_POSITIONING_BOTTOM_END = { placement: 'bottom-end' } as const;
 const loadWildcardsPanel = () => import('@features/generation/ui/promptFields/WildcardsPanel');
 const WildcardsPanel = lazy(() => loadWildcardsPanel().then((module) => ({ default: module.WildcardsPanel })));
 const TABULAR_NUMS = { fontVariantNumeric: 'tabular-nums' } as const;
+const getWildcardKey = (wildcard: WildcardRecord) => wildcard.id;
 
 interface DynamicPromptsButtonProps {
   config: DynamicPromptsFieldConfig;
@@ -51,6 +54,8 @@ export const DynamicPromptsButton = ({
   const [isOpen, setIsOpen] = useState(false);
   const [tab, setTab] = useState<'preview' | 'wildcards'>('preview');
   const catalog = useWildcards();
+  // Outlives the Wildcards tab, so a delete keeps its Undo window on the Preview tab or with the popover closed.
+  const wildcardDeletes = usePendingDeleteController({ getKey: getWildcardKey });
   const popoverIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
   const { finalFocusEl, keepFocusAfterWrite } = useFocusAfterPromptWrite(promptEditor);
 
@@ -112,8 +117,7 @@ export const DynamicPromptsButton = ({
                 ? t('widgets.generate.dynamicPrompts.showPrompts')
                 : t('widgets.generate.dynamicPrompts.offLabel')
             }
-            color={expansion.isError ? 'fg.error' : undefined}
-            opacity={expansion.isDynamic ? undefined : 0.5}
+            color={expansion.isError ? 'fg.error' : expansion.isDynamic ? undefined : 'fg.subtle'}
             px="1"
             size="sm"
             variant="ghost"
@@ -134,22 +138,22 @@ export const DynamicPromptsButton = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="26rem">
-            <Popover.Body p="1.5">
-              <Stack gap="1.5">
-                <SegmentTabs
-                  activeId={tab}
-                  ariaLabel={t('widgets.generate.dynamicPrompts.title')}
-                  idBase={tabsIdBase}
-                  isCompact
-                  tabs={tabItems}
-                  onSelect={handleTabChange}
-                />
-                <Stack
+            {/* The tab strip adds 2px above its tabs. */}
+            <Popover.Body p="0">
+              <Stack gap="0">
+                <Box pb="1" pt="1.5" px="2">
+                  <SegmentTabs
+                    activeId={tab}
+                    ariaLabel={t('widgets.generate.dynamicPrompts.title')}
+                    idBase={tabsIdBase}
+                    isCompact
+                    tabs={tabItems}
+                    onSelect={handleTabChange}
+                  />
+                </Box>
+                <Box
                   aria-labelledby={segmentTabsTabId(tabsIdBase, tab)}
-                  gap="2.5"
                   id={segmentTabsPanelId(tabsIdBase)}
-                  pb="1"
-                  px="1"
                   role="tabpanel"
                 >
                   {tab === 'preview' ? (
@@ -164,12 +168,13 @@ export const DynamicPromptsButton = ({
                     <Suspense fallback={null}>
                       <WildcardsPanel
                         catalog={catalog}
+                        deleteController={wildcardDeletes}
                         showSyntaxHighlighting={showSyntaxHighlighting}
                         onInsert={handleInsert}
                       />
                     </Suspense>
                   )}
-                </Stack>
+                </Box>
               </Stack>
             </Popover.Body>
           </PopoverContent>

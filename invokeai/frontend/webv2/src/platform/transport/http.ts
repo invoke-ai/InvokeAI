@@ -88,6 +88,20 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Sends a delete that counts a 404 as done. For deletes that commit after an Undo window, by which time another tab or
+ * user may have removed the item.
+ */
+export const apiDeleteIfPresent = async (url: string): Promise<void> => {
+  try {
+    await apiFetch(url, { method: 'DELETE' });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404)) {
+      throw error;
+    }
+  }
+};
+
 export class HttpRequestIdentityExpiredError extends Error {
   constructor() {
     super('The identity lifetime that started this HTTP request is no longer active.');

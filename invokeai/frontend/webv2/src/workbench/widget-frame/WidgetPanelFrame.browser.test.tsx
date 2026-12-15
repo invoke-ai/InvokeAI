@@ -152,6 +152,19 @@ describe('WidgetPanelFrame resize', () => {
     expect(divider.hasAttribute('data-line-hidden')).toBe(true);
   });
 
+  it("marks the bottom grip under the center's outline but keeps the line for the panels beside it", async () => {
+    const separator = await renderFrame('bottom');
+    const divider = separator.parentElement!;
+    const gripColor = () => getComputedStyle(separator, '::after').borderTopColor;
+
+    await interact(() => focusController.activate({ kind: 'region', region: 'left' }));
+    const idleColor = gripColor();
+    await interact(() => focusController.activate({ kind: 'region', region: 'center' }));
+
+    await expect.poll(gripColor).not.toBe(idleColor);
+    expect(divider.hasAttribute('data-line-hidden')).toBe(false);
+  });
+
   it('leaves the edge of the left panel, where its scrollbar sits, to the panel', async () => {
     frameMocks.sizePx = 350;
     const separator = await renderFrame();

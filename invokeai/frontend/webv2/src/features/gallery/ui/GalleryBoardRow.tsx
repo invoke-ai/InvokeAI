@@ -1,13 +1,13 @@
 import type { GalleryItemKey } from '@features/gallery/core/items';
 import type { GalleryBoard } from '@features/gallery/core/types';
 
-import { Badge, Box, HStack, Icon, type SystemStyleObject } from '@chakra-ui/react';
+import { Badge, Box, HStack, Icon } from '@chakra-ui/react';
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { getGalleryBoardLabel } from '@features/gallery/core/boardLabels';
 import { toGalleryItemKey } from '@features/gallery/core/items';
 import { formatGalleryMediaCounts } from '@features/gallery/core/mediaCounts';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { MoreVerticalIcon, SquareArrowDownIcon } from 'lucide-react';
@@ -27,17 +27,6 @@ import {
   isGalleryItemDragData,
 } from './galleryDnd';
 import { getBoardCounts } from './galleryStateView';
-
-/**
- * On the selected row's accent fill, the ghost button's own foreground, hover tint and accent focus ring all vanish:
- * take the row's contrast colour and tint with it instead.
- */
-const SELECTED_ACTIONS_CSS: SystemStyleObject = {
-  _expanded: { bg: 'accent.contrast/15' },
-  _hover: { bg: 'accent.contrast/15' },
-  color: 'inherit',
-  focusRingColor: 'accent.contrast',
-};
 
 export const GalleryBoardRow = ({
   accessibleName,
@@ -186,14 +175,14 @@ export const GalleryBoardRow = ({
       onOpenMenu ? (
         <Tooltip content={t('widgets.gallery.boardActionsForBoard', { name: spokenLabel })}>
           <IconButton
+            aria-expanded={isMenuOpen === true}
+            aria-haspopup="menu"
             aria-label={t('widgets.gallery.boardActionsForBoard', { name: spokenLabel })}
             className="board-row-actions"
-            css={isSelected ? SELECTED_ACTIONS_CSS : undefined}
+            {...INSET_BUTTON_PROPS}
             flexShrink={0}
             // Its menu anchors to this button, so it must not fade out beneath it.
             opacity={isMenuOpen ? 1 : 0}
-            // 24px: the target-size floor, and short enough for the 28px row.
-            size="sm"
             transition="opacity var(--wb-motion-duration-medium) ease"
             variant="ghost"
             onClick={handleActionsClick}
@@ -206,7 +195,7 @@ export const GalleryBoardRow = ({
           </IconButton>
         </Tooltip>
       ) : null,
-    [handleActionsClick, isMenuOpen, isSelected, onOpenMenu, spokenLabel, stopPropagation, t]
+    [handleActionsClick, isMenuOpen, onOpenMenu, spokenLabel, stopPropagation, t]
   );
 
   // The container, which outlives neither a move to another tier (the row remounts there) nor an archive or delete.
@@ -263,6 +252,7 @@ export const GalleryBoardRow = ({
         cover={cover}
         dragListeners={pointerDragListeners}
         isDropTarget={canDropItems}
+        isMenuOpen={isMenuOpen}
         isSelected={isSelected}
         label={boardLabel}
         subtitle={subtitle}
@@ -281,17 +271,19 @@ export const GalleryBoardRow = ({
               aria-label={t('widgets.gallery.autoAddTarget')}
               as={SquareArrowDownIcon}
               boxSize="3.5"
-              color={isSelected ? 'inherit' : 'accent.fg'}
+              color="accent.fg"
               flexShrink={0}
               role="img"
             />
           </Tooltip>
         ) : null}
-        <Tooltip content={countsBreakdown}>
-          <Badge aria-label={countsBreakdown} flexShrink={0} fontVariantNumeric="tabular-nums" variant="subtle">
-            {counts.media} | {counts.uploads}
-          </Badge>
-        </Tooltip>
+        {counts.media + counts.uploads > 0 ? (
+          <Tooltip content={countsBreakdown}>
+            <Badge aria-label={countsBreakdown} flexShrink={0} fontVariantNumeric="tabular-nums" variant="subtle">
+              {counts.media} | {counts.uploads}
+            </Badge>
+          </Tooltip>
+        ) : null}
       </GalleryBoardRowShell>
       {dragPreviewStyle
         ? createPortal(

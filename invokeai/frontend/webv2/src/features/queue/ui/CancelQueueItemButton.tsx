@@ -3,7 +3,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Icon } from '@chakra-ui/react';
 import { queueCommands } from '@features/queue/publicApi';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { XIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
@@ -38,10 +38,10 @@ export const CancelQueueItemButton = ({ itemId }: { itemId: number }) => {
   return (
     <Tooltip content={t('widgets.queue.cancelItem', { id: itemId })}>
       <IconButton
+        {...INSET_BUTTON_PROPS}
         aria-label={t('widgets.queue.cancelItem', { id: itemId })}
         color="fg.muted"
         loading={busy}
-        size="sm"
         variant="ghost"
         onClick={onCancel}
       >

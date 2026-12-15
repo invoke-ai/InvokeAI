@@ -227,6 +227,7 @@
   "modelFamilies.krea-2.tagline": "Text-to-image with style reference",
   "modelFamilies.ideogram4.tagline": "Structured prompts with placed regions",
   "modelFamilies.ernie-image.tagline": "Text-to-image with a prompt enhancer",
+  "modelFamilies.moss-image.tagline": "Layout prompts in English and Chinese",
   "modelFamilies.cogview4.tagline": "Plain text-to-image from THUDM",
   "modelFamilies.anima.tagline": "Anime, with regional prompting",
   "modelFamilies.sd-3.tagline": "Stability AI's diffusion transformer",

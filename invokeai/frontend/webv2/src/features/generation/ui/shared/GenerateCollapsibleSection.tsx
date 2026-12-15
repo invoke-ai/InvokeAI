@@ -51,7 +51,7 @@ const SECTION_STYLES = {
 } as const;
 // Dimmer than the panel while its section shows; the fields' tray below is the lighter surface.
 const CHIP_SHOWN_BG = 'color-mix(in oklab, {colors.bg} 50%, {colors.bg.subtle})';
-const SEAM_RADIUS = '2px';
+const SEAM_RADIUS = 'none';
 const TRAY_BG = 'bg.muted';
 const COLLAPSIBLE_INDICATOR_OPEN_STYLES = { transform: 'rotate(90deg)' };
 /** Animated on the fields, not the content: Chromium skips painting an element that clips height and transforms. */
@@ -279,7 +279,7 @@ export const GenerateCollapsibleSection = ({
           // Less on the chevron's side: its glyph is narrower than its box.
           pe="2"
           ps="1.5"
-          rounded="control"
+          rounded="lg"
           transition="background var(--wb-motion-duration-fast), color var(--wb-motion-duration-fast)"
           w="full"
         >
@@ -366,7 +366,7 @@ export const GenerateCollapsibleSection = ({
         {/* The section owns its inset and rhythm, so every widget's sections space their fields alike. */}
         {/* The scaled box spans the content's full width, the width the scale is sized from; the tray sits inside. */}
         <Box css={FIELDS_STYLES} px="0.5">
-          <Stack bg={TRAY_BG} gap="2.5" p="2" rounded="l2" borderTopRadius={SEAM_RADIUS}>
+          <Stack bg={TRAY_BG} gap="2.5" p="2" rounded="lg" borderTopRadius={SEAM_RADIUS}>
             {children}
           </Stack>
         </Box>

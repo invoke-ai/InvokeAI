@@ -25,7 +25,7 @@ import {
   isAccountScopeCurrent,
 } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { Button, ConfirmDialog, Scrollable, SegmentedControl, Tabs } from '@platform/ui';
+import { Button, ConfirmDialog, Scrollable, SegmentedControl } from '@platform/ui';
 import { EmptyState } from '@platform/ui/EmptyState';
 import { List } from '@platform/ui/list/List';
 import { ListItem } from '@platform/ui/list/ListItem';
@@ -33,14 +33,13 @@ import { ListPager } from '@platform/ui/list/ListPager';
 import { listRowsFromItems } from '@platform/ui/list/listRows';
 import {
   ManagerColumn,
-  ManagerDetailHeader,
+  ManagerDetailTabs,
   ManagerFilterMenu,
   ManagerFilterResetItem,
   ManagerLayout,
   ManagerSearchField,
 } from '@platform/ui/ManagerLayout';
 import { MenuContent } from '@platform/ui/Menu';
-import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRightIcon,
@@ -133,7 +132,7 @@ const FontPreview = ({ font, compact = false }: { font: FontRecord; compact?: bo
   }
 
   return (
-    <Box bg="bg.inset" borderColor="border.subtle" borderWidth="1px" minH="16" p="3" rounded="md">
+    <Box bg="bg.inset" borderColor="border.subtle" borderWidth="1px" minH="16" p="3" rounded="sm">
       <Text
         css={PREVIEW_TEXT_SX}
         fontFamily={family}
@@ -499,6 +498,14 @@ const FontLibrary = () => {
     setDetailOpen(true);
   }, []);
   const closeDetail = useCallback(() => setDetailOpen(false), []);
+  const activeFontLabel = activeFont?.label;
+  const detailTabs = useMemo(
+    () => [
+      { icon: FileTypeIcon, id: 'details', label: activeFontLabel || t('fonts.details') },
+      { icon: PlusIcon, id: 'add', label: t('fonts.addFonts') },
+    ],
+    [activeFontLabel, t]
+  );
   const addAction = useMemo(() => ({ label: t('fonts.addFonts'), onAdd: () => openTab('add') }), [openTab, t]);
   // The starting pane and tab are decided once, when the library first loads: an empty library opens on Add Fonts, any
   // other on the list. Later uploads and deletes never move the user; only opening a font or a tab, and Back, do.
@@ -517,78 +524,46 @@ const FontLibrary = () => {
       <ManagerLayout
         backLabel={t('fonts.backToList')}
         detail={
-          <Tabs.Root
-            asChild
-            lazyMount
-            size="xl"
-            unmountOnExit
-            value={chosenTab ?? 'details'}
-            onValueChange={(event) => openTab(event.value)}
+          <ManagerDetailTabs
+            activeId={chosenTab ?? 'details'}
+            ariaLabel={t('fonts.title')}
+            tabs={detailTabs}
+            onSelect={openTab}
           >
-            <Flex direction="column" flex="1" minH="0" minW="0">
-              <ManagerDetailHeader>
-                <Tabs.List mb="-1px">
-                  <Tabs.Trigger data-manager-item-tab="" value="details">
-                    <Icon as={FileTypeIcon} boxSize="3" />
-                    <MiddleTruncate maxW="14rem" minW="0" text={activeFont?.label || t('fonts.details')} />
-                  </Tabs.Trigger>
-                  <Tabs.Trigger value="add">
-                    <Icon as={PlusIcon} boxSize="3" />
-                    {t('fonts.addFonts')}
-                  </Tabs.Trigger>
-                </Tabs.List>
-              </ManagerDetailHeader>
-              <Box flex="1" minH="0">
-                <Tabs.Content h="full" p="0" value="details">
-                  {activeFont ? (
-                    <Scrollable h="full" label={t('fonts.details')} minH="0">
-                      <FontDetail canDelete={canDelete(activeFont)} font={activeFont} onDelete={setDeleteTarget} />
-                    </Scrollable>
-                  ) : (
-                    <Flex align="center" direction="column" gap="2" h="full" justify="center" p="6">
-                      <Icon as={FileTypeIcon} boxSize="8" color="fg.subtle" />
-                      <Text color="fg.muted" fontSize="lg" fontWeight="600">
-                        {t('fonts.selectFont')}
-                      </Text>
-                      <Text color="fg.muted" maxW="22rem" textAlign="center">
-                        {t('fonts.selectFontDescription')}
-                      </Text>
-                    </Flex>
-                  )}
-                </Tabs.Content>
-                <Tabs.Content h="full" p="0" value="add">
-                  <Scrollable h="full" label={t('fonts.addFonts')} minH="0" p="3">
-                    <Stack align="start" gap="4" maxW="xl">
-                      <Stack gap="1">
-                        <Text as="h3" fontSize="lg" fontWeight="600">
-                          {t('fonts.upload')}
-                        </Text>
-                        <Text color="fg.muted" fontSize="md">
-                          {t('fonts.description')}
-                        </Text>
-                        <Text color="fg.muted" fontSize="md">
-                          {t('fonts.uploadDescription')}
-                        </Text>
-                      </Stack>
-                      {canManageSharedFonts ? (
-                        <SegmentedControl
-                          ariaLabel={t('fonts.uploadScopeLabel')}
-                          isFullWidth={false}
-                          options={uploadScopeOptions}
-                          value={effectiveUploadScope}
-                          onChange={(value) => setUploadScope(value as FontScope)}
-                        />
-                      ) : null}
-                      <Button onClick={() => inputRef.current?.click()}>
-                        <UploadIcon />
-                        {effectiveUploadScope === 'shared' ? t('fonts.uploadShared') : t('fonts.upload')}
-                      </Button>
-                    </Stack>
-                  </Scrollable>
-                </Tabs.Content>
-              </Box>
-            </Flex>
-          </Tabs.Root>
+            {chosenTab === 'add' ? (
+              <Scrollable h="full" label={t('fonts.addFonts')} minH="0" p="3">
+                <Stack align="start" gap="4" maxW="xl">
+                  <Text color="fg.muted" fontSize="md">
+                    {t('fonts.uploadDescription')}
+                  </Text>
+                  {canManageSharedFonts ? (
+                    <SegmentedControl
+                      ariaLabel={t('fonts.uploadScopeLabel')}
+                      isFullWidth={false}
+                      options={uploadScopeOptions}
+                      value={effectiveUploadScope}
+                      onChange={(value) => setUploadScope(value as FontScope)}
+                    />
+                  ) : null}
+                  <Button onClick={() => inputRef.current?.click()}>
+                    <UploadIcon />
+                    {effectiveUploadScope === 'shared' ? t('fonts.uploadShared') : t('fonts.upload')}
+                  </Button>
+                </Stack>
+              </Scrollable>
+            ) : activeFont ? (
+              <Scrollable h="full" label={t('fonts.details')} minH="0">
+                <FontDetail canDelete={canDelete(activeFont)} font={activeFont} onDelete={setDeleteTarget} />
+              </Scrollable>
+            ) : (
+              <Flex align="center" direction="column" gap="2" h="full" justify="center" p="6">
+                <Icon as={FileTypeIcon} boxSize="8" color="fg.subtle" />
+                <Text color="fg.muted" fontSize="lg" fontWeight="600">
+                  {t('fonts.selectFont')}
+                </Text>
+              </Flex>
+            )}
+          </ManagerDetailTabs>
         }
         footer={
           uploads.length > 0 ? (
@@ -618,7 +593,7 @@ const FontLibrary = () => {
             count={query.data?.total ?? '–'}
             title={t('fonts.title')}
           >
-            <HStack gap="1.5" p="3">
+            <HStack gap="1.5" p="2">
               <ManagerSearchField
                 label={t('fonts.searchLabel')}
                 placeholder={t('fonts.searchPlaceholder')}
@@ -687,7 +662,7 @@ const FontLibrary = () => {
                       {t('common.clearSearch')}
                     </Button>
                   ) : (
-                    <Button size="lg" onClick={() => openTab('add')}>
+                    <Button onClick={() => openTab('add')}>
                       {t('fonts.addFonts')}
                       <Icon as={ArrowRightIcon} />
                     </Button>

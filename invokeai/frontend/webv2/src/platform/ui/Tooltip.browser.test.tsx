@@ -330,3 +330,97 @@ it.each([
   await expect.poll(() => !!menu()?.contains(paintedAtCentreOf('Media name'))).toBe(true);
   await expect.poll(() => paintedAtCentreOf('Item reason')?.textContent).toBe('Item reason');
 });
+
+const PRESETS_IDS = { trigger: 'presets' };
+const PRESETS_POSITIONING = { placement: 'bottom-start' } as const;
+
+it("paints a neighbour's tip over a popover that is already open, and keeps the open trigger's own tip away", async () => {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(() =>
+    root?.render(
+      <ChakraProvider value={system}>
+        <div style={{ display: 'flex', gap: '4px', left: '24px', position: 'absolute', top: '24px' }}>
+          <Popover.Root ids={PRESETS_IDS} positioning={PRESETS_POSITIONING}>
+            <Tooltip content="Presets tip" ids={PRESETS_IDS} openDelay={0}>
+              <Popover.Trigger asChild>
+                <button type="button">Presets</button>
+              </Popover.Trigger>
+            </Tooltip>
+            <Portal>
+              <Popover.Positioner>
+                <PopoverContent>
+                  <div style={{ height: '160px', width: '240px' }} />
+                </PopoverContent>
+              </Popover.Positioner>
+            </Portal>
+          </Popover.Root>
+          <Tooltip content="Neighbour tip" openDelay={0}>
+            <button type="button">Neighbour</button>
+          </Tooltip>
+        </div>
+      </ChakraProvider>
+    )
+  );
+  const [presets, neighbour] = [...host.querySelectorAll('button')];
+  /** Undefined while the tip is not open. */
+  const isShown = (text: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="tooltip"][data-state="open"]')]
+      .find((tip) => tip.textContent === text)
+      ?.checkVisibility({ visibilityProperty: true });
+
+  await userEvent.click(presets!);
+  await userEvent.hover(neighbour!);
+  await expect.poll(() => paintedAtCentreOf('Neighbour tip')?.textContent).toBe('Neighbour tip');
+
+  await userEvent.hover(presets!);
+  await expect.poll(() => isShown('Presets tip')).toBe(false);
+
+  // Closed, the trigger explains itself again.
+  await userEvent.click(presets!);
+  await userEvent.hover(neighbour!);
+  await userEvent.hover(presets!);
+  await expect.poll(() => isShown('Presets tip')).toBe(true);
+});
+
+it('stacks a tip anew after it was disabled while open', async () => {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const render = (disabled: boolean, isPopoverOpen: boolean) =>
+    act(() =>
+      root?.render(
+        <ChakraProvider value={system}>
+          <div style={{ display: 'flex', gap: '4px', left: '24px', position: 'absolute', top: '24px' }}>
+            <Popover.Root autoFocus={false} open={isPopoverOpen} positioning={PRESETS_POSITIONING}>
+              <Popover.Trigger asChild>
+                <button type="button">Presets</button>
+              </Popover.Trigger>
+              <Portal>
+                <Popover.Positioner>
+                  <PopoverContent>
+                    <div style={{ height: '160px', width: '240px' }} />
+                  </PopoverContent>
+                </Popover.Positioner>
+              </Portal>
+            </Popover.Root>
+            <Tooltip keepsRootWhenDisabled content="Neighbour tip" disabled={disabled} openDelay={0}>
+              <button type="button">Neighbour</button>
+            </Tooltip>
+          </div>
+        </ChakraProvider>
+      )
+    );
+
+  await render(false, false);
+  const [presets, neighbour] = [...host.querySelectorAll('button')];
+  await userEvent.hover(neighbour!);
+  await expect.poll(() => paintedAtCentreOf('Neighbour tip')?.textContent).toBe('Neighbour tip');
+
+  await render(true, false);
+  await userEvent.hover(presets!);
+  await render(false, true);
+  await userEvent.hover(neighbour!);
+  await expect.poll(() => paintedAtCentreOf('Neighbour tip')?.textContent).toBe('Neighbour tip');
+});

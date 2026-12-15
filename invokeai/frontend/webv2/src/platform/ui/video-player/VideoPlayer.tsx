@@ -138,6 +138,7 @@ const ROOT_CSS = {
 
 // The controls sit on a dark scrim in every theme, so they use fixed light colors.
 const SCRIM_BUTTON_HOVER = { bg: 'whiteAlpha.200' } as const;
+const SCRIM_BUTTON_PRESSED = { bg: 'whiteAlpha.300' } as const;
 // The playback window is shaded under the progress fill (`::before` paints before the absolutely placed range).
 const SCRIM_SLIDER_CSS = {
   '--slider-track-size': 'sizes.1',
@@ -248,14 +249,15 @@ const ControlButton = ({ disabled, icon, label, onClick, portalled, pressed, sho
   return (
     <Tooltip content={content} placement="top" portalled={portalled}>
       <IconButton
-        _hover={pressed ? undefined : SCRIM_BUTTON_HOVER}
+        _hover={pressed ? SCRIM_BUTTON_PRESSED : SCRIM_BUTTON_HOVER}
         aria-label={label}
         aria-pressed={pressed}
-        color={pressed ? undefined : 'white'}
+        bg={pressed ? SCRIM_BUTTON_PRESSED.bg : undefined}
+        color="white"
         disabled={disabled}
         flexShrink={0}
         size={size === 'compact' ? 'xs' : 'sm'}
-        variant={pressed ? 'solid' : 'ghost'}
+        variant="ghost"
         onClick={onClick}
       >
         <Icon as={icon} boxSize={size === 'compact' ? '3' : '3.5'} />
@@ -632,7 +634,7 @@ const VolumeControls = ({
           <Portal disabled={!portalled}>
             <Popover.Positioner>
               <PopoverContent {...VOLUME_POPUP_PROPS} aria-label={t('common.videoPlayer.volume')} w="auto">
-                <Popover.Body p="1.5">
+                <Popover.Body p="1" pe="2">
                   <HStack gap="1.5">
                     <Tooltip content={muteContent} placement="top" portalled={portalled}>
                       <IconButton

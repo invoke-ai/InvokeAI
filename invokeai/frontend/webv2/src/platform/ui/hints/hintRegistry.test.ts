@@ -31,9 +31,13 @@ describe('feature hint registry', () => {
     expect(Object.keys(catalog).sort()).toEqual(registryIds);
   });
 
-  it('points every "learn more" link at an absolute https URL', () => {
+  it('points every "learn more" link at an absolute https URL off the retired support site', () => {
     const bad = Object.entries(FEATURE_HINTS)
-      .filter(([, definition]) => 'href' in definition && !definition.href.startsWith('https://'))
+      .filter(
+        ([, definition]) =>
+          'href' in definition &&
+          (!definition.href.startsWith('https://') || new URL(definition.href).hostname === 'support.invoke.ai')
+      )
       .map(([id]) => id);
 
     expect(bad).toEqual([]);

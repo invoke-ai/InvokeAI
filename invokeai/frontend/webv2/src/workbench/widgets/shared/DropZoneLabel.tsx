@@ -12,7 +12,7 @@ export const DropZoneLabel = ({ children }: { children: ReactNode }) => (
     maxW="full"
     px="3"
     py="1.5"
-    rounded="md"
+    rounded="sm"
     shadow="sm"
     textAlign="center"
   >

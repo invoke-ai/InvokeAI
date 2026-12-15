@@ -55,7 +55,7 @@ const CurveHandle = chakra('circle');
 
 const CURVE_SVG_CSS = {
   aspectRatio: '1',
-  borderRadius: 'l2',
+  borderRadius: 'sm',
   maxWidth: `${CURVE_SIZE}px`,
   touchAction: 'none',
   userSelect: 'none',

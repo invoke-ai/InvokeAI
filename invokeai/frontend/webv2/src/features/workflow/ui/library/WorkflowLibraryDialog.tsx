@@ -690,8 +690,8 @@ export const WorkflowLibraryDialog = ({
               display="flex"
               flex="none"
               gap="3"
-              h="12"
-              px="4"
+              h="10"
+              pe="12"
               py="0"
             >
               <HStack align="baseline" flex="1" gap="2.5" minW="0">
@@ -703,7 +703,7 @@ export const WorkflowLibraryDialog = ({
                 ) : null}
               </HStack>
               <Dialog.CloseTrigger asChild>
-                <CloseButton disabled={isLoadPending} insetEnd="auto" position="static" top="auto" />
+                <CloseButton disabled={isLoadPending} />
               </Dialog.CloseTrigger>
             </Dialog.Header>
             <Dialog.Body

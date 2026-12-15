@@ -53,7 +53,7 @@ export const ProfileDialog = ({
         <Dialog.Backdrop />
         <Dialog.Positioner>
           <Dialog.Content>
-            <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle">
+            <Dialog.Header>
               <Stack gap="0.5">
                 <Dialog.Title>{t('auth.account')}</Dialog.Title>
                 <Dialog.Description>{t('auth.signedInAs', { email: user.email })}</Dialog.Description>

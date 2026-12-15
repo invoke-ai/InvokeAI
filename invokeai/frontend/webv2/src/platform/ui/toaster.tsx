@@ -1,25 +1,31 @@
-import type { SystemStyleObject } from '@chakra-ui/react';
-
 import {
   Box,
   chakra,
   HStack,
+  Icon,
   Portal,
+  Spinner,
   Stack,
+  type StackProps,
   ToastCloseTrigger,
   ToastDescription,
   Toaster as ChakraToaster,
-  ToastIndicator,
   ToastRoot,
   ToastTitle,
+  VisuallyHidden,
   createToaster,
 } from '@chakra-ui/react';
 import { createItemId } from '@platform/browser/randomUuid';
-import { type MouseEventHandler, useCallback } from 'react';
+import { CircleCheckIcon, CircleXIcon, InfoIcon, TriangleAlertIcon, XIcon, type LucideIcon } from 'lucide-react';
+import { type ComponentProps, type MouseEventHandler, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { Button, IconButton } from './Button';
+import { Tooltip, useTooltipTriggerIds } from './Tooltip';
+
 const store = createToaster({
-  offsets: { bottom: '1rem', left: '1rem', right: '1rem', top: '1rem' },
+  // The bottom offset clears the workbench status bar.
+  offsets: { bottom: '2.5rem', left: '1rem', right: '1rem', top: '1rem' },
   overlap: true,
   placement: 'bottom-end',
   pauseOnPageIdle: true,
@@ -133,53 +139,105 @@ export const isToastActivationKeyEvent = (event: KeyboardEvent): boolean =>
   event.target instanceof Element &&
   event.target.closest('[data-scope="toast"]') !== null;
 
-/**
- * Both buttons share one size and type, and take their fills from the toast's own trigger tokens, so hover and focus
- * read on every status color in both themes. The primary is outlined; the others are not.
- */
-const ACTION_CSS: SystemStyleObject = {
-  alignItems: 'center',
-  bg: 'transparent',
-  borderColor: 'transparent',
-  borderRadius: 'l2',
-  borderWidth: '1px',
-  color: 'inherit',
-  cursor: 'pointer',
-  display: 'inline-flex',
-  fontWeight: 'medium',
-  height: '7',
-  px: '2.5',
-  textStyle: 'sm',
-  transitionDuration: 'fast',
-  transitionProperty: 'background-color',
-  whiteSpace: 'nowrap',
-  _focusVisible: { outline: '2px solid currentColor', outlineOffset: '1px' },
-  _hover: { bg: 'var(--toast-trigger-bg)' },
-};
-const PRIMARY_ACTION_CSS: SystemStyleObject = {
-  ...ACTION_CSS,
-  borderColor: 'var(--toast-border-color, {colors.border})',
-};
+/** What a toast or a listed notice reports; only the kind tile carries it, never the surface. */
+export type NoticeKind = 'error' | 'info' | 'loading' | 'success' | 'warning';
 
-const ToastActionButton = ({
-  action,
-  isPrimary,
-  toastId,
-}: {
-  action: ToastAction;
-  isPrimary: boolean;
-  toastId: string | undefined;
-}) => {
-  const handleClick = useCallback(() => {
-    toaster.dismiss(toastId);
-    action.onClick();
-  }, [action, toastId]);
+// Neutral kinds tint like the status kinds (14% of their color), so the tile reads one step off the card in every theme.
+const NEUTRAL_TILE_BG = 'color-mix(in oklab, {colors.fg.muted} 14%, transparent)';
+
+const KIND_TILES = {
+  error: { bg: 'bg.error', color: 'fg.error', icon: CircleXIcon },
+  info: { bg: NEUTRAL_TILE_BG, color: 'fg.muted', icon: InfoIcon },
+  loading: { bg: NEUTRAL_TILE_BG, color: 'fg.muted', icon: null },
+  success: { bg: 'bg.success', color: 'fg.success', icon: CircleCheckIcon },
+  warning: { bg: 'bg.warning', color: 'fg.warning', icon: TriangleAlertIcon },
+} satisfies Record<NoticeKind, { bg: string; color: string; icon: LucideIcon | null }>;
+
+/** Decorative: callers name the kind (and unread state) in text, since the tile's shape and tint are visual only. */
+export const NoticeKindTile = ({ isUnread = false, kind }: { isUnread?: boolean; kind: NoticeKind }) => {
+  const tile = KIND_TILES[kind];
 
   return (
-    <chakra.button css={isPrimary ? PRIMARY_ACTION_CSS : ACTION_CSS} type="button" onClick={handleClick}>
-      {action.label}
-    </chakra.button>
+    <chakra.span
+      alignItems="center"
+      alignSelf="flex-start"
+      aria-hidden
+      bg={tile.bg}
+      boxSize="8"
+      color={tile.color}
+      display="flex"
+      flexShrink={0}
+      justifyContent="center"
+      position="relative"
+      rounded="xs"
+    >
+      {tile.icon ? <Icon as={tile.icon} boxSize="4" /> : <Spinner boxSize="3.5" />}
+      {isUnread ? (
+        <chakra.span
+          bg="accent.solid"
+          borderColor="bg.panel"
+          borderWidth="2px"
+          boxSize="2.5"
+          insetEnd="-0.5"
+          position="absolute"
+          rounded="full"
+          top="-0.5"
+        />
+      ) : null}
+    </chakra.span>
   );
+};
+
+/** The first action is the one the notice suggests, so it alone is outlined. */
+export const NoticeActions = ({ actions, ...props }: { actions: readonly ToastAction[] } & StackProps) => (
+  <HStack flexWrap="wrap" gap="1" {...props}>
+    {actions.map((action, index) => (
+      <Button key={action.label} size="sm" variant={index === 0 ? 'outline' : 'ghost'} onClick={action.onClick}>
+        {action.label}
+      </Button>
+    ))}
+  </HStack>
+);
+
+/** Each action dismisses its toast before acting, so a button never acts twice or outlives its toast. */
+const ToastActions = ({
+  actions,
+  toastId,
+  ...props
+}: { actions: readonly ToastAction[]; toastId: string | undefined } & StackProps) => {
+  const dismissing = useMemo(
+    () =>
+      actions.map((action) => ({
+        label: action.label,
+        onClick: () => {
+          toaster.dismiss(toastId);
+          action.onClick();
+        },
+      })),
+    [actions, toastId]
+  );
+
+  return <NoticeActions actions={dismissing} {...props} />;
+};
+
+/** Rendered by `ToastCloseTrigger`, whose own id would otherwise leave the tooltip without an anchor. */
+const ToastCloseButton = (props: ComponentProps<typeof IconButton> & { 'aria-label': string }) => {
+  const ids = useTooltipTriggerIds();
+
+  return (
+    <Tooltip content={props['aria-label']} ids={ids}>
+      <IconButton {...props} id={ids.trigger}>
+        <Icon as={XIcon} boxSize="3.5" />
+      </IconButton>
+    </Tooltip>
+  );
+};
+
+const TOAST_KINDS: Record<string, NoticeKind> = {
+  error: 'error',
+  loading: 'loading',
+  success: 'success',
+  warning: 'warning',
 };
 
 // Zag collapses on mouse leave even while focus remains in the region.
@@ -201,29 +259,38 @@ export const AppToaster = () => {
       <ChakraToaster toaster={store} onMouseLeave={keepFocusedToastsExpanded}>
         {(toast) => {
           const actions = getToastActions(toast.meta);
+          const kind = TOAST_KINDS[toast.type ?? ''] ?? 'info';
+          // A title with one action fits a single line.
+          const isSingleLine = !toast.description && actions.length === 1;
 
           return (
             <ToastRoot maxW="calc(100vw - 2rem)" w="24rem">
               {/* Unbroken model names, paths, and URLs wrap only once the flex chain may shrink below them. */}
               <HStack align="start" gap="3" minW="0" w="full">
-                <ToastIndicator />
-                <Stack flex="1" gap="1" minW="0">
+                <NoticeKindTile kind={kind} />
+                <VisuallyHidden>{`${t(`notifications.kind.${kind}`)}: `}</VisuallyHidden>
+                {/* Centres a one-line title on the tile; longer text flows down from there. */}
+                <Stack flex="1" gap="0.5" minH="8" minW="0" justify="center">
                   {toast.title ? <ToastTitle>{toast.title}</ToastTitle> : null}
                   {toast.description ? <ToastDescription>{toast.description}</ToastDescription> : null}
-                  {actions.length > 0 ? (
-                    <HStack flexWrap="wrap" gap="1.5" pt="1">
-                      {actions.map((action, index) => (
-                        <ToastActionButton
-                          key={action.label}
-                          action={action}
-                          isPrimary={index === 0}
-                          toastId={toast.id}
-                        />
-                      ))}
-                    </HStack>
+                  {actions.length > 0 && !isSingleLine ? (
+                    <ToastActions actions={actions} pt="1" toastId={toast.id} />
                   ) : null}
                 </Stack>
-                <ToastCloseTrigger aria-label={closeLabel} />
+                {isSingleLine ? <ToastActions actions={actions} alignSelf="center" toastId={toast.id} /> : null}
+                <ToastCloseTrigger asChild>
+                  <ToastCloseButton
+                    alignSelf={isSingleLine ? 'center' : undefined}
+                    aria-label={closeLabel}
+                    color="fg.muted"
+                    // Into the card's padding, 4px from the corner, as the popover's rows hold theirs. On one line it
+                    // centres with the action instead.
+                    me={isSingleLine ? '-1' : '-2'}
+                    mt={isSingleLine ? '0' : '-2'}
+                    size="sm"
+                    variant="ghost"
+                  />
+                </ToastCloseTrigger>
               </HStack>
               <Box display="none" />
             </ToastRoot>

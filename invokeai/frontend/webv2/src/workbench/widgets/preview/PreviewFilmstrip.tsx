@@ -210,7 +210,11 @@ const FilmstripLiveThumb = ({
         shouldAntialiasLiveImage={shouldAntialiasLiveImage}
         w="full"
       >
-        {session.state === 'queued' ? <Box bg="bg.subtle" h="full" w="full" /> : <Skeleton h="full" w="full" />}
+        {session.state === 'queued' ? (
+          <Box bg="bg.subtle" h="full" w="full" />
+        ) : (
+          <Skeleton h="full" rounded="none" w="full" />
+        )}
       </StreamingImageFrame>
       <ProgressBadge
         icon={isPinned ? PinIcon : undefined}

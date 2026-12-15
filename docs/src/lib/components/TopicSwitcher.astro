@@ -212,7 +212,7 @@ const groups = topicGroups.map((group) => ({
     gap: 0.625rem;
     width: 100%;
     padding: 0.5rem;
-    border-radius: 7px;
+    border-radius: var(--docs-radius);
     color: var(--docs-text-strong);
     font-family: inherit;
     text-align: start;
@@ -245,7 +245,7 @@ const groups = topicGroups.map((group) => ({
     justify-content: center;
     width: 2rem;
     height: 2rem;
-    border-radius: 6px;
+    border-radius: var(--docs-radius);
     background: var(--docs-surface);
     color: var(--docs-text-muted);
   }
@@ -255,8 +255,8 @@ const groups = topicGroups.map((group) => ({
     border-radius: var(--docs-radius);
   }
   .tile--selected {
-    background: var(--docs-accent);
-    color: var(--docs-accent-contrast);
+    background: var(--docs-tab-shown);
+    color: var(--docs-text-strong);
   }
 
   .text {
@@ -299,7 +299,7 @@ const groups = topicGroups.map((group) => ({
     overflow: hidden;
     /* The app's dropdown surface (`dropdownContent` in its theme recipes). */
     border: 1px solid var(--docs-border-strong);
-    border-radius: 10px;
+    border-radius: var(--docs-radius-lg);
     background: var(--docs-control);
     box-shadow: var(--docs-shadow-popup);
 
@@ -359,8 +359,7 @@ const groups = topicGroups.map((group) => ({
 
   /*
    * As the app's list rows and menu items: the option the pointer or keyboard is on gets the hover fill (`bg.hover`),
-   * ringed when reached by keyboard; the current topic is the active row, a solid accent fill with dark text that
-   * keeps its fill when pointed at.
+   * ringed when reached by keyboard; the current topic has the shown tab's fill and keeps it when pointed at.
    */
   .option {
     transition:
@@ -378,29 +377,17 @@ const groups = topicGroups.map((group) => ({
       outline-offset: -2px;
     }
     &[aria-current='page'] {
-      background: var(--docs-accent);
-      color: var(--docs-accent-contrast);
+      background: var(--docs-tab-shown);
 
       .description {
-        color: var(--docs-accent-contrast);
-        opacity: 0.85;
+        color: var(--docs-text-muted);
       }
-      .tile {
-        background: var(--docs-bg);
-        color: var(--docs-accent);
-      }
-      .check {
-        color: var(--docs-accent-contrast);
-      }
-    }
-    &[aria-current='page'][data-keyboard] {
-      outline-color: var(--docs-accent-contrast);
     }
   }
 
   .check {
     flex: none;
-    color: var(--docs-accent);
+    color: var(--docs-link);
   }
 
   .empty {

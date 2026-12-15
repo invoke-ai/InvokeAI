@@ -203,7 +203,8 @@ const Ideogram4SamplingFields = ({ onCommit, settings }: RenderFieldsProps) => {
       </GenerateToggleSwitch>
       <GenerateToggleSwitch
         checked={settings.ideogram4Mu !== null}
-        helpText={t('widgets.generate.ideogram4MuHelp')}
+        helpText={t('widgets.generate.ideogram4PresetDerived')}
+        hint="ideogram4Mu"
         label={t('widgets.generate.ideogram4Mu')}
         onCheckedChange={(checked) => onCommit({ ideogram4Mu: checked ? 1 : null })}
       >
@@ -308,6 +309,7 @@ const MossImageSkipLayersField = ({
                 max: MAX_MOSS_IMAGE_SKIP_LAYER,
               })
         }
+        hint="mossImageSkipLayers"
         label={label}
       >
         <Input
@@ -353,7 +355,7 @@ const Flux3PromptUpsamplerField = ({ onCommit, settings }: RenderFieldsProps) =>
   return (
     <GenerateToggleSwitch
       checked={settings.flux3PromptUpsamplerEnabled}
-      helpText={t('widgets.generate.flux3PromptUpsamplerHelp')}
+      hint="flux3PromptUpsampler"
       label={t('widgets.generate.flux3PromptUpsampler')}
       onCheckedChange={(flux3PromptUpsamplerEnabled) => onCommit({ flux3PromptUpsamplerEnabled })}
     />
@@ -385,7 +387,6 @@ const SeedVarianceFields = ({
     <>
       <GenerateToggleSwitch
         checked={enabled}
-        helpText={t('widgets.generate.seedVarianceHelp')}
         hint="seedVariance"
         label={t('widgets.generate.seedVariance')}
         onCheckedChange={(checked) => onChange({ enabled: checked })}
@@ -518,11 +519,9 @@ const FluxDypeFields = ({ onCommit, settings }: RenderFieldsProps) => {
 
 /** Null lets the denoise node derive the shift from the image size; the override starts at the Lightning value. */
 const TimestepShiftField = ({
-  helpText,
   onChange,
   shift,
 }: {
-  helpText: string;
   shift: number | null;
   onChange: (shift: number | null) => void;
 }) => {
@@ -531,7 +530,6 @@ const TimestepShiftField = ({
   return (
     <GenerateToggleSwitch
       checked={shift !== null}
-      helpText={helpText}
       hint="timestepShift"
       label={t('widgets.generate.timestepShift')}
       onCheckedChange={(checked) => onChange(checked ? DEFAULT_TIMESTEP_SHIFT : null)}
@@ -595,7 +593,7 @@ const SeedField = ({ onCommit, settings }: RenderFieldsProps) => {
                 borderWidth="1px"
                 boxSize="5"
                 overflow="hidden"
-                rounded="3px"
+                rounded="xs"
                 onClick={() => onCommit({ seed: item.seed, seedMode: 'fixed' })}
               >
                 {item.thumbnailUrl ? (
@@ -757,15 +755,10 @@ export const GenerateRenderSection = ({
       ) : null}
       {familyBase === 'wan' ? <WanLowNoiseGuidanceField settings={settings} onCommit={onCommit} /> : null}
       {familyBase === 'z-image' ? (
-        <TimestepShiftField
-          helpText={t('widgets.generate.timestepShiftHelp')}
-          shift={settings.zImageShift}
-          onChange={(zImageShift) => onCommit({ zImageShift })}
-        />
+        <TimestepShiftField shift={settings.zImageShift} onChange={(zImageShift) => onCommit({ zImageShift })} />
       ) : null}
       {familyBase === 'qwen-image' ? (
         <TimestepShiftField
-          helpText={t('widgets.generate.qwenImageShiftHelp')}
           shift={settings.qwenImageShift}
           onChange={(qwenImageShift) => onCommit({ qwenImageShift })}
         />

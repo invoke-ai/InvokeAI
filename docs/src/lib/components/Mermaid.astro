@@ -32,7 +32,7 @@ const { title = '' } = Astro.props as Props;
       background: resolveColor('--invoke-neutral-950'),
       primaryColor: control,
       primaryTextColor: text,
-      primaryBorderColor: resolveColor('--invoke-accent'),
+      primaryBorderColor: resolveColor('--invoke-neutral-500'),
       secondaryColor: surface,
       tertiaryColor: surface,
       lineColor: resolveColor('--invoke-neutral-300'),
@@ -41,6 +41,8 @@ const { title = '' } = Astro.props as Props;
       clusterBorder: border,
       titleColor: resolveColor('--invoke-neutral-200'),
       edgeLabelBackground: surface,
+      dropShadow: 'none',
+      useGradient: false,
     };
   };
 

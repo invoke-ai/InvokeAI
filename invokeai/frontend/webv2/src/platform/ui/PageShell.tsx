@@ -41,7 +41,7 @@ const PageShellHeader = ({
 }: Pick<PageShellProps, 'actions' | 'description' | 'title'>) => (
   <Flex align="center" gap="3" justify="space-between" wrap="wrap">
     <Stack gap="0.5">
-      <Heading fontSize="3xl" fontWeight="700">
+      <Heading fontFamily="display" fontSize="3xl" fontWeight="700">
         {title}
       </Heading>
       {description ? (

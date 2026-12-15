@@ -21,7 +21,6 @@ type GalleryMaintenanceOperation = components['schemas']['GalleryMaintenanceOper
 type GalleryMaintenancePreview = components['schemas']['GalleryMaintenancePreview'];
 type GalleryMaintenanceResult = components['schemas']['GalleryMaintenanceResult'];
 
-// The settings entry draws the divider under the last row.
 const LAST_ROW_STYLE = { borderBottomWidth: '0' } as const;
 const ACTIONS: Record<
   GalleryMaintenanceOperation,

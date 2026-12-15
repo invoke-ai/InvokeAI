@@ -71,7 +71,7 @@ export const UpdatePathDialog = ({
         <Dialog.Backdrop />
         <Dialog.Positioner>
           <Dialog.Content>
-            <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle">
+            <Dialog.Header>
               <Stack gap="0.5">
                 <Dialog.Title>{t('models.updatePath')}</Dialog.Title>
                 <Dialog.Description>{t('models.updatePathDescription')}</Dialog.Description>

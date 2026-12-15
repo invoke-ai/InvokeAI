@@ -1,4 +1,4 @@
-import '@fontsource/inter/index.css';
+import './fonts.css';
 import '@platform/i18n/client';
 import { identityTransportAuthAdapter, startIdentityCredentialSync } from '@features/identity';
 import { preventFileDropNavigation } from '@platform/browser/fileDropNavigation';

@@ -148,13 +148,15 @@ const semanticColors = {
   'bg.inset': colorToken((theme) => theme.colors.inset),
   /** Matches the ghost/outline button hover (`gray.hoverTint/10`), so an open trigger and its option match. */
   'bg.hover': mix(hoverTint, 10, () => 'transparent'),
+  /** Matches the subtle button (`gray.hoverTint/22`), so a selected row, tab and toggle share one fill. */
+  'bg.selected': mix(hoverTint, 22, () => 'transparent'),
   'bg.error': mix(danger, 14, surface),
   'bg.success': mix(success, 14, surface),
   'bg.warning': mix(warning, 14, surface),
 
   fg: stepRef(50, 950),
   'fg.muted': contrastStepRef(300, 700, 200, 800),
-  'fg.subtle': contrastStepRef(400, 500, 300, 700),
+  'fg.subtle': contrastStepRef(400, 600, 300, 700),
   'fg.grid': colorToken((theme) => theme.colors.grid),
   'fg.error': colorToken(danger),
   'fg.success': colorToken(success),
@@ -163,6 +165,12 @@ const semanticColors = {
   border: contrastStepRef(600, 300, 300, 500),
   'border.subtle': contrastStepRef(600, 300, 300, 500),
   'border.muted': contrastStepRef(600, 300, 300, 500),
+  // The focused region's edge: the accent held back toward the surface on dark themes, where full strength glares.
+  'border.focusRegion': colorToken((theme) =>
+    theme.colorScheme === 'light'
+      ? theme.colors.accent.solid
+      : `color-mix(in oklab, ${theme.colors.accent.solid} 62%, ${theme.colors.neutral[950]})`
+  ),
   'border.emphasized': contrastStepRef(500, 400, 200, 600),
   'border.error': colorToken(danger),
   'border.image': colorToken((theme) => (theme.colorScheme === 'light' ? 'oklch(0 0 0 / 0.1)' : 'oklch(1 0 0 / 0.1)')),
@@ -340,8 +348,19 @@ const config = defineConfig({
         button: { value: 'default' },
         switch: { value: 'default' },
       },
+      // Three steps: xs (2px) for small marks and image edges, sm (5px) for controls and everything inside a panel,
+      // lg (8px) for surfaces that float or stand alone. Retired names keep resolving for Chakra's own recipes;
+      // `src/architecture/radiusPolicy.ts` keeps them out of ours.
       radii: {
-        control: { value: '0.3125rem' },
+        '2xs': { value: '0.125rem' },
+        xs: { value: '0.125rem' },
+        sm: { value: '0.3125rem' },
+        md: { value: '0.3125rem' },
+        lg: { value: '0.5rem' },
+        xl: { value: '0.5rem' },
+        '2xl': { value: '0.5rem' },
+        '3xl': { value: '0.5rem' },
+        '4xl': { value: '0.5rem' },
       },
       sizes: {
         control: Object.fromEntries(
@@ -355,9 +374,23 @@ const config = defineConfig({
         heading: {
           value: "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
         },
+        // Brand moments only; workbench chrome stays in Inter.
+        display: {
+          value:
+            "'Special Gothic Expanded One', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+        },
+        // Bundled so parameter values and identifiers read the same on every platform.
+        mono: {
+          value: "'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
+        },
       },
     },
     semanticTokens: {
+      radii: {
+        l1: { value: '{radii.xs}' },
+        l2: { value: '{radii.sm}' },
+        l3: { value: '{radii.lg}' },
+      },
       animations: {
         bounce: motionAnimationToken('bounce 1s infinite'),
         ping: motionAnimationToken('ping 1s cubic-bezier(0, 0, 0.2, 1) infinite'),

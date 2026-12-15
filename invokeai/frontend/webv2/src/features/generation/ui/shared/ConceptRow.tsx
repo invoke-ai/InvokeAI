@@ -12,7 +12,7 @@ import {
 import { useDebouncedDraftValue } from '@features/generation/ui/useDebouncedDraftValue';
 import { useRegisterDraftFlusher } from '@platform/react/draftRegistry';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
 import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
@@ -21,12 +21,12 @@ import { Tooltip } from '@platform/ui/Tooltip';
 import {
   BoxIcon,
   EqualIcon,
-  ExternalLinkIcon,
   PowerIcon,
   PowerOffIcon,
   RotateCcwIcon,
   Trash2Icon,
   XIcon,
+  ArrowRightIcon,
 } from 'lucide-react';
 import { createContext, memo, use, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -153,7 +153,7 @@ const ConceptWeightField = ({
   value,
 }: ConceptWeightFieldProps) => (
   // Backed with the widget's surface so the row's hover tint never washes out the track and fill.
-  <Box bg="var(--wb-field-surface, var(--chakra-colors-bg-subtle))" rounded="control">
+  <Box bg="var(--wb-field-surface, var(--chakra-colors-bg-subtle))" rounded="sm">
     <GenerateFieldContextMenu
       fieldLabel={fieldLabel}
       copyValue={copyValue}
@@ -343,9 +343,9 @@ const ConceptRowContent = ({
               />
               <Tooltip content={t('widgets.generate.removeConcept')}>
                 <IconButton
+                  {...INSET_BUTTON_PROPS}
                   aria-label={t('widgets.generate.removeConceptNamed', { name })}
                   color="fg.muted"
-                  size="sm"
                   variant="ghost"
                   onClick={handleRemoveClick}
                 >
@@ -433,6 +433,7 @@ const ConceptRowContent = ({
               borderWidth="1px"
               color="fg.subtle"
               flexShrink={0}
+              rounded="xs"
               shape="rounded"
               size="xl"
             >
@@ -471,7 +472,7 @@ const ConceptRowContent = ({
               <MenuContent minW="12rem">
                 {openInModelManager ? (
                   <MenuActionItem
-                    icon={ExternalLinkIcon}
+                    icon={ArrowRightIcon}
                     label={t('widgets.generate.conceptMenu.openInModelManager')}
                     value="open-in-model-manager"
                     onSelect={() => openInModelManager(key)}

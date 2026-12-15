@@ -18,7 +18,7 @@ import PipelineStep from '@components/pipeline/PipelineStep.astro';
 import modelOnly from '../assets/upscale-model-only.webp';
 import refine from '../assets/upscale-refine.webp';
 
-The **Upscale** panel enlarges an image. An upscaler model, run through Spandrel (such as a Real-ESRGAN variant), enlarges it first. In **Refine** mode a main model then runs a short image-to-image pass over the result to add detail that fits your prompt.
+The **Upscale** panel enlarges an image. An upscaler model, run through Spandrel (such as a Real-ESRGAN variant), enlarges it first. In **Add detail** mode a main model then runs a short image-to-image pass over the result to add detail that fits your prompt.
 
 Open the panel from the left region, where it sits behind Generate in the Compose and Edit layouts and behind Video in the Video layout. To upscale a gallery image without opening it, use the image menu (see [Upscaling from the image menu](#upscaling-from-the-image-menu)).
 
@@ -26,8 +26,8 @@ Open the panel from the left region, where it sits behind Generate in the Compos
   <PipelineStep title="Source image" />
   <PipelineStep title="Upscaler model" description="Run through Spandrel" />
   <PipelineBranch>
-    <PipelineLane label="Model only" />
-    <PipelineLane label="Refine">
+    <PipelineLane label="Enlarge" />
+    <PipelineLane label="Add detail">
       <PipelineStep title="Sharpen" />
       <PipelineStep title="Detail pass" description="Main model and prompt" />
     </PipelineLane>
@@ -37,44 +37,44 @@ Open the panel from the left region, where it sits behind Generate in the Compos
 
 When no model of a kind the panel needs is installed (a Spandrel upscaler, a supported main model, or the Tile or Union ControlNet a model requires), its picker says so and offers **Install a model**, which opens Add Models in the Model Manager filtered to that kind. Users who cannot manage models are asked to contact an administrator instead.
 
-## Refine or Model only
+## Add detail or Enlarge
 
 The **Mode** switch at the top of the panel picks how the image is upscaled.
 
 <CardGrid>
-  <Card title="Refine" icon="star">
+  <Card title="Add detail" icon="star">
     The upscaler, then a detail pass with a main model and your prompt. Adds new detail; needs a main model of a supported family. The default, also for projects saved before the switch existed.
   </Card>
-  <Card title="Model only" icon="rocket">
+  <Card title="Enlarge" icon="rocket">
     The upscaler alone: no main model, prompt or detail pass. Faster and faithful to the source. Always queues once whatever **Iterations** says, because the upscaler gives the same image every time.
   </Card>
 </CardGrid>
 
-Switching modes keeps your Refine settings, so switching back restores them. Model only does not need the model capability list Refine loads, so it works while that list is loading or could not be loaded.
+Switching modes keeps your Add detail settings, so switching back restores them. Enlarge does not need the model capability list Add detail loads, so it works while that list is loading or could not be loaded.
 
-<ImageCompare label="Model only and Refine results compared">
-  <CompareImage slot="before" src={modelOnly} alt="Model only: an illustrated girl in a red scarf in a snowy village at dusk, enlarged by the upscaler alone. Her eyes and the lantern beside her are soft and smeared." label="Model only" />
-  <CompareImage slot="after" src={refine} alt="Refine: the same crop after the detail pass. Her eyes, hair and scarf have crisp line work, and the lantern and wood grain show clean new detail." label="Refine" />
-  A crop of the same 2× upscale of a 1024 × 1024 SDXL illustration with the RealESRGAN x4plus upscaler. Refine ran with the panel's defaults: the **Balanced** preset, 30 steps, CFG 2 and an SDXL Tile ControlNet.
+<ImageCompare label="Enlarge and Add detail results compared">
+  <CompareImage slot="before" src={modelOnly} alt="Enlarge: an illustrated girl in a red scarf in a snowy village at dusk, enlarged by the upscaler alone. Her eyes and the lantern beside her are soft and smeared." label="Enlarge" />
+  <CompareImage slot="after" src={refine} alt="Add detail: the same crop after the detail pass. Her eyes, hair and scarf have crisp line work, and the lantern and wood grain show clean new detail." label="Add detail" />
+  A crop of the same 2× upscale of a 1024 × 1024 SDXL illustration with the RealESRGAN x4plus upscaler. Add detail ran with the panel's defaults: the **Balanced** preset, 30 steps, CFG 2 and an SDXL Tile ControlNet.
 </ImageCompare>
 
 ## The Upscale panel
 
-<UpscalePanelSketch label="Sketch of the Upscale panel in Refine mode beside the Preview: the Mode switch, the Source and treatment section with the source image, size preview, Spandrel model, Scale, treatment presets, Creativity and Structure, and the collapsed Detail guidance, Generation and Advanced sections. Numbered callouts mark the controls described below.">
-  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** or **Model only**. Model only hides everything below **Scale**.</Callout>
+<UpscalePanelSketch label="Sketch of the Upscale panel in Add detail mode beside the Preview: the Mode switch, the Source and treatment section with the source image, size preview, Upscaler, Scale, treatment presets, Creativity and Structure, and the collapsed Detail guidance, Generation and Advanced sections. Numbered callouts mark the controls described below.">
+  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Add detail** or **Enlarge**. Enlarge hides everything below **Scale**.</Callout>
   <Callout x={46.72} y={29.23} labelSide="right" label="Source image">Pick an image from the gallery, drag one in, or upload one.</Callout>
-  <Callout x={46.72} y={40.07} labelSide="right" label="Size preview">The input size, **Scale**, output size and output area. Model only adds the upscaler's **Native scale**. From 50 megapixels the output is marked **Large output**: it takes much longer and needs more VRAM.</Callout>
-  <Callout x={46.72} y={49.82} labelSide="right" label="Spandrel model">The upscaler. Choose one suited to your image: photography, illustration or linework.</Callout>
+  <Callout x={46.72} y={40.07} labelSide="right" label="Size preview">The input size, **Scale**, output size and output area. Enlarge adds the upscaler's **Native scale**. From 50 megapixels the output is marked **Large output**: it takes much longer and needs more VRAM.</Callout>
+  <Callout x={46.72} y={49.82} labelSide="right" label="Upscaler">The upscaler model, run through Spandrel. Choose one suited to your image: photography, illustration or linework.</Callout>
   <Callout x={46.72} y={59.38} labelSide="right" label="Scale">The output size is the source size times this, from 1× to 16× in steps of 0.5. Default 4×.</Callout>
   <Callout x={46.72} y={71.88} labelSide="right" label="Treatment">
-    Refine only.
+    Add detail only.
 
     - **Treatment preset** sets Creativity and Structure together: **Conservative** (−5, 5), **Balanced** (0, 0), **Creative** (5, −2) or **Artistic** (8, −5).
     - **Creativity**, −10 to 10: higher values invent more detail and give the prompt more influence.
     - **Structure**, −10 to 10: higher values keep the source composition more strictly. Shown only when a Tile ControlNet is in use.
   </Callout>
   <Callout x={46.72} y={90.26} labelSide="right" label="More settings">
-    Refine only, collapsed until you open them.
+    Add detail only, collapsed until you open them.
 
     - **Detail guidance**: the prompt, marked **Shared** because Generate uses the same project prompt, along with its [prompt template](/users-guide/image-generation/prompting-guide/#prompt-templates) and [dynamic prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts) settings. Describe the medium, texture and style rather than new content. Each expanded prompt queues its own upscale.
     - **Generation**: the **Main model** for the detail pass, **Steps**, **CFG scale**, **Scheduler**, **Seed**, and concepts (LoRAs) that match the main model.
@@ -88,7 +88,7 @@ Until you choose them, Upscale uses an installed upscaler, a supported main mode
 
 ## What each model family needs
 
-Refine works with **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Krea-2**, **Qwen Image** and **MOSS-Image** main models.
+Add detail works with **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Krea-2**, **Qwen Image** and **MOSS-Image** main models.
 
 | Family | Tile ControlNet | Negative prompt | Detail pass |
 | --- | --- | --- | --- |
@@ -151,7 +151,7 @@ Where a family has no Tile ControlNet, **Structure** is hidden. Where it ignores
 A value "set when you pick the model" is the model's default setting, which you can change in the Model Manager. Switching from FLUX.2 to another family sets **Steps** back to 30.
 
 :::note[Output size]
-FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image and MOSS-Image need sizes that are a multiple of 16. When the enlarged image is not, the panel shrinks it slightly to the nearest fitting size before the detail pass: 2040 px becomes 2032 px. Other families, and Model only, round down to a multiple of 8.
+FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image and MOSS-Image need sizes that are a multiple of 16. When the enlarged image is not, the panel shrinks it slightly to the nearest fitting size before the detail pass: 2040 px becomes 2032 px. Other families, and Enlarge, round down to a multiple of 8.
 :::
 
 ## Creativity per family
@@ -188,7 +188,7 @@ Encoding and decoding the enlarged image with the VAE runs in tiles for every fa
 
 ## Native scale
 
-Each upscaler has a native scale, such as 4× for 4x-UltraSharp. In Model only mode the upscaler runs until the image is at least the **Scale** you asked for, then resizes it down to that size. The size preview shows the **Native scale** and a note on how it gets there:
+Each upscaler has a native scale, such as 4× for 4x-UltraSharp. In Enlarge mode the upscaler runs until the image is at least the **Scale** you asked for, then resizes it down to that size. The size preview shows the **Native scale** and a note on how it gets there:
 
 | Scale | 2× upscaler | 4× upscaler |
 | --- | --- | --- |
@@ -197,17 +197,17 @@ Each upscaler has a native scale, such as 4× for 4x-UltraSharp. In Model only m
 | 4× | Runs 2× 2 times | Runs 4× once |
 | 8× | Runs 2× 3 times | Runs 4× 2 times, then resizes to 8× |
 
-When **Scale** equals the native scale the note is left out. In Model only mode a 1× model (a restoration model) keeps the input size, so **Scale** has no effect. In Refine mode the panel shows no native scale: every main model (SD1.5, SDXL, FLUX.1, FLUX.2, Z-Image, Anima, Krea-2, Qwen Image and MOSS-Image) resizes the upscaler's result to **Scale** before the detail pass, so a 1× model's result still comes out at **Scale**.
+When **Scale** equals the native scale the note is left out. In Enlarge mode a 1× model (a restoration model) keeps the input size, so **Scale** has no effect. In Add detail mode the panel shows no native scale: every main model (SD1.5, SDXL, FLUX.1, FLUX.2, Z-Image, Anima, Krea-2, Qwen Image and MOSS-Image) resizes the upscaler's result to **Scale** before the detail pass, so a 1× model's result still comes out at **Scale**.
 
-A Model only result's metadata is the source image's metadata plus the upscaler and the **Scale**, minus the noise device. **Recall All** from it therefore restores the source's settings but keeps the panel's picks for components the record does not name.
+An Enlarge result's metadata is the source image's metadata plus the upscaler and the **Scale**, minus the noise device. **Recall All** from it therefore restores the source's settings but keeps the panel's picks for components the record does not name.
 
 ### Upscalers with an unknown native scale
 
-Upscalers record their native scale when they are installed. One installed with an earlier version has none until it is re-identified: Model only then shows no **Native scale** row, and a note under the Spandrel model says the native scale is unknown. To record it:
+Upscalers record their native scale when they are installed. One installed with an earlier version has none until it is re-identified: Enlarge then shows no **Native scale** row, and a note under **Upscaler** says the native scale is unknown. To record it:
 
 <Steps>
 
-1. Under the Spandrel model, press **Open in Model Manager**, or open the upscaler's page there yourself.
+1. Under **Upscaler**, press **Open in Model Manager**, or open the upscaler's page there yourself.
 
 2. Press **Re-identify model** and confirm. Invoke re-probes the file, and the page then shows the native scale. Re-identifying also resets the model's custom variant and default settings.
 
@@ -220,7 +220,7 @@ Only users who manage models can re-identify; others are asked to contact an adm
 Right-click an image in the gallery, or open **Edit** in the Preview's header, and open **Upscale**:
 
 - **Send to Upscale** opens the Upscale panel with the image as its source.
-- **Upscale now, model only** lists each installed upscaler by name, with its native scale when it is known. Picking one of its factors queues a Model only upscale straight away, without changing the Upscale panel or the current Invoke settings.
+- **Enlarge now** lists each installed upscaler by name, with its native scale when it is known. Picking one of its factors queues an Enlarge upscale straight away, without changing the Upscale panel or the current Invoke settings.
 
 | Upscaler's native scale | Factors offered |
 | --- | --- |
@@ -231,6 +231,6 @@ Right-click an image in the gallery, or open **Edit** in the Preview's header, a
 | 8× | 1.5×, 2×, 8× (native) |
 | Unknown | **Native scale**, which runs it once at whatever size it produces; **Other factors** is disabled with a note to re-identify it |
 
-Each factor runs as Model only runs it at that **Scale** (see [Native scale](#native-scale)), so the result has the same size as one from the panel. For other factors, or a fractional Scale such as 2.5×, use **Send to Upscale**. When no upscaler is installed, the entry is disabled.
+Each factor runs as Enlarge runs it at that **Scale** (see [Native scale](#native-scale)), so the result has the same size as one from the panel. For other factors, or a fractional Scale such as 2.5×, use **Send to Upscale**. When no upscaler is installed, the entry is disabled.
 
 Results go to the board the Gallery names under **Saving to**, where new results go. Their metadata is the source image's metadata plus the upscaler and its scale, minus the noise device. If the source image's metadata cannot be read, nothing is queued and a notification says so.

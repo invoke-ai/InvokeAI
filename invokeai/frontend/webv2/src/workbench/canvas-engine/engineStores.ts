@@ -13,7 +13,11 @@ import type { LayerTransform, TransformAnchor } from '@workbench/canvas-engine/t
 import type { Rect, SelectionOp, ToolId, Vec2 } from '@workbench/canvas-engine/types';
 import type { VectorEditSession } from '@workbench/canvas-engine/vectorEditState';
 
-import { type CheckerColors, DEFAULT_CHECKER_COLORS } from '@workbench/canvas-engine/render/compositor';
+import {
+  type CheckerColors,
+  DEFAULT_CHECKER_COLORS,
+  NEUTRAL_SURROUND_CHECKER_COLORS,
+} from '@workbench/canvas-engine/render/compositor';
 
 export type { CheckerColors };
 
@@ -454,6 +458,7 @@ export interface EngineStores {
   checkerboard: ScalarStore<boolean>;
   /** {@link DEFAULT_CHECKER_COLORS} is the React-free fallback. */
   checkerColors: ScalarStore<CheckerColors>;
+  neutralSurround: ScalarStore<boolean>;
   showGrid: ScalarStore<boolean>;
   /** Default wheel-up grows. */
   invertBrushSizeScroll: ScalarStore<boolean>;
@@ -493,6 +498,11 @@ const layerQuickSwitchEqual = (a: LayerQuickSwitchState, b: LayerQuickSwitchStat
   a.bookmarkedLayerId === b.bookmarkedLayerId && a.previousLayerId === b.previousLayerId;
 
 const checkerColorsEqual = (a: CheckerColors, b: CheckerColors): boolean => a.a === b.a && a.b === b.b;
+
+/** The checker the engine paints, which is also the canvas surround. */
+export const getPaintedCheckerColors = (
+  stores: Pick<EngineStores, 'checkerColors' | 'neutralSurround'>
+): CheckerColors => (stores.neutralSurround.get() ? NEUTRAL_SURROUND_CHECKER_COLORS : stores.checkerColors.get());
 
 const bboxOptionsEqual = (a: BboxToolOptions, b: BboxToolOptions): boolean =>
   a.aspectLocked === b.aspectLocked && a.aspectRatio === b.aspectRatio;
@@ -639,6 +649,7 @@ export const createEngineStores = (initialTool: ToolId = 'view'): EngineStores =
   checkerboard: createScalarStore<boolean>(true),
   clipToBbox: createScalarStore<boolean>(false),
   checkerColors: createScalarStore<CheckerColors>({ ...DEFAULT_CHECKER_COLORS }, checkerColorsEqual),
+  neutralSurround: createScalarStore<boolean>(false),
   controlLayerView: createScalarStore<ControlLayerView | null>(null),
   cursor: createScalarStore<string>('default'),
   eraserOptions: createScalarStore<EraserOptions>({ ...DEFAULT_ERASER_OPTIONS }, eraserOptionsEqual),

@@ -175,7 +175,7 @@ const HuggingFaceKeyCard = ({ onError }: { onError: (title: string, message: str
       isLoading={status === null}
       placeholder="hf_…"
       status={statusBadge}
-      title="HuggingFace"
+      title="Hugging Face"
       onError={(message) => onError(t('models.huggingFaceToken'), message)}
       onClear={
         status === 'valid' || status === 'invalid'

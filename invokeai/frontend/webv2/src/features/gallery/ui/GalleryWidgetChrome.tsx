@@ -218,8 +218,8 @@ export const GalleryWidgetHeaderActions = () => {
               value="follow-selected-board"
               onCheckedChange={toggleFollow}
             >
-              <Menu.ItemText>{t('widgets.gallery.followSelectedBoard')}</Menu.ItemText>
               <Menu.ItemIndicator />
+              <Menu.ItemText>{t('widgets.gallery.followSelectedBoard')}</Menu.ItemText>
             </Menu.CheckboxItem>
             <Menu.Separator />
             <DestinationChoices boards={boards} projectBoardId={projectBoardId} settings={settings} />
@@ -278,10 +278,11 @@ const DestinationChoices = ({
         <Menu.ItemGroup key={group.id}>
           <Menu.ItemGroupLabel>{group.label}</Menu.ItemGroupLabel>
           <Menu.RadioItemGroup value={checkedValue} onValueChange={chooseDestination}>
+            {/* First, as in the boards panel. */}
+            {group.id === 'library' ? uncategorized : null}
             {group.boards.map((board) => (
               <DestinationItem key={board.id} board={board} value={toMenuValue(board.id)} />
             ))}
-            {group.id === 'library' ? uncategorized : null}
           </Menu.RadioItemGroup>
         </Menu.ItemGroup>
       ))}

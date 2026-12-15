@@ -55,6 +55,7 @@ export const getLayeredSettings = (): LayeredSettingsTable =>
         bboxOverlay: typedBoolean(false),
         clipToBbox: typedBoolean(false),
         invertBrushSizeScroll: typedBoolean(false),
+        neutralSurround: typedBoolean(false),
         outputOnlyMaskedRegions: typedBoolean(true),
         ruleOfThirds: typedBoolean(false),
         scrollInput: oneOf('auto', ['mouse', 'trackpad']),

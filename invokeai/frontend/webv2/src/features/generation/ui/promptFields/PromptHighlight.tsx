@@ -50,7 +50,7 @@ export const PromptHighlightSpan = ({ kind, text }: { kind: PromptHighlightKind;
     <Box
       as="span"
       bg={style.bg}
-      borderRadius={style.bg ? '2px' : undefined}
+      borderRadius={style.bg ? 'xs' : undefined}
       color={style.color}
       textDecoration={style.textDecoration}
       textDecorationColor={style.textDecorationColor}

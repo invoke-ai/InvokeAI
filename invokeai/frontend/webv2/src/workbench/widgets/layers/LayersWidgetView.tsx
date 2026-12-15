@@ -14,18 +14,19 @@ import {
   useWidgetInstanceValuesSelector,
 } from '@workbench/WorkbenchContext';
 import { LayersIcon } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { LayerSurfaceAnchor } from './layerRowCommands';
 import type { LayerColorPaneLayout, LayerEditorPaneLayout, LayerTreeTabId } from './panes/editorPaneLayout';
 
+import { AddLayerContextMenu } from './AddLayerMenus';
 import { LayerBlendRow } from './LayerBlendRow';
 import { reconcileLayerChildSelection } from './layerChildSelection';
 import { LAYER_PANEL_DEGRADE_THRESHOLD } from './layerPanelRows';
 import { useCurrentLayerPropertiesRequest } from './layerPropertiesRequestStore';
 import { anchorFromPoint } from './layerRowCommands';
-import { AddLayerContextMenu, LayersHeaderActions } from './LayersHeaderActions';
+import { LayersNameFilterRow, LayersNameFilterToggle, useLayersNameFilter } from './LayersNameFilter';
 import { LayersPanelFooter } from './LayersPanelFooter';
 import { LayersTree } from './LayersTree';
 import { buildLayerStackRows } from './layerTreeRows';
@@ -41,6 +42,8 @@ import { LayerColorPane, LayerEditorPanes } from './panes/LayerEditorPanes';
 import { useCanvasCompanionHotkeys } from './useCanvasCompanionHotkeys';
 
 const TREE_TABS_ID_BASE = 'layer-tree';
+// Within the panel's 13rem minimum, this leaves room for the filter row and the footer's notice.
+const TREE_MIN_HEIGHT = '5rem';
 const TREE_TABS: ReadonlyArray<{ id: LayerTreeTabId; labelKey: string }> = [
   { id: 'layers', labelKey: 'widgets.labels.layers' },
   { id: 'history', labelKey: 'widgets.labels.history' },
@@ -91,7 +94,15 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
   const treeTab = useWidgetInstanceValuesSelector(runtime.instanceId, readLayerTreeTab);
   const handleTreeTab = useCallback((tab: LayerTreeTabId) => runtime.state.patch({ treeTab: tab }), [runtime.state]);
   const treeTabs = useMemo(() => TREE_TABS.map(({ id, labelKey }) => ({ id, label: t(labelKey) })), [t]);
-  const addLayerButton = useMemo(() => <LayersHeaderActions />, []);
+  const filterToggleRef = useRef<HTMLButtonElement>(null);
+  const nameFilter = useLayersNameFilter(panel.filter, handleFilter, filterToggleRef);
+  const filterToggle = useMemo(
+    () =>
+      treeTab === 'layers' ? (
+        <LayersNameFilterToggle ref={filterToggleRef} checked={nameFilter.shown} onCheckedChange={nameFilter.toggle} />
+      ) : undefined,
+    [nameFilter.shown, nameFilter.toggle, treeTab]
+  );
   const propertiesRequest = useCurrentLayerPropertiesRequest();
   useEffect(() => {
     if (propertiesRequest && treeTab === 'history') {
@@ -128,7 +139,7 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
         ariaLabel={t('widgets.layers.treeTabs')}
         idBase={TREE_TABS_ID_BASE}
         tabs={treeTabs}
-        trailing={addLayerButton}
+        trailing={filterToggle}
         onSelect={handleTreeTab}
       />
       <Flex
@@ -145,6 +156,15 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
           <HistoryPane />
         ) : (
           <>
+            {nameFilter.shown ? (
+              <LayersNameFilterRow
+                filter={panel.filter}
+                takeFocusRequest={nameFilter.takeFocusRequest}
+                onDismiss={nameFilter.dismiss}
+                onFilterChange={handleFilter}
+                onFocusWithin={nameFilter.keepOpen}
+              />
+            ) : null}
             <LayerBlendRow engine={engine} />
             {nodeCount === 0 ? (
               <Flex
@@ -157,10 +177,10 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
                 flex="1"
                 gap="2"
                 justify="center"
-                minH="8rem"
+                minH={TREE_MIN_HEIGHT}
                 mx="2"
                 px="4"
-                rounded="md"
+                rounded="sm"
                 onContextMenu={handleEmptyAreaContextMenu}
               >
                 <Icon as={LayersIcon} boxSize="6" />
@@ -169,7 +189,7 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
                 </Text>
               </Flex>
             ) : (
-              <Flex direction="column" flex="1" minH="8rem" onContextMenu={handleEmptyAreaContextMenu}>
+              <Flex direction="column" flex="1" minH={TREE_MIN_HEIGHT} onContextMenu={handleEmptyAreaContextMenu}>
                 <LayersTree
                   degraded={degraded}
                   dispatch={dispatch}
@@ -187,9 +207,7 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
               degraded={degraded}
               editingLocked={editingLocked}
               engine={engine}
-              filter={panel.filter}
               selectedIds={panel.selectedIds}
-              onFilterChange={handleFilter}
             />
             {addMenuAnchor ? <AddLayerContextMenu anchor={addMenuAnchor} onClose={closeAddMenu} /> : null}
           </>

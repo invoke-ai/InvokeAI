@@ -1,7 +1,7 @@
 ---
 title: Crafting images with the Canvas
 description: An introduction to the Canvas — layers and masks, sending generations to the Canvas, inpainting, outpainting, regional prompts, control layers, drawing and adding gallery images.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-10
 ---
 
 import { Image } from 'astro:assets';
@@ -35,7 +35,7 @@ A canvas is a stack of layers. Each layer has a type, which decides what it cont
 | **Regional guidance** | Marks an area that gets its own prompt, and optionally its own reference image, so different parts of the image can be described differently. |
 | **Control layer** | Holds a guide image, such as edges, a depth map or a pose, that a control model uses to shape the composition. |
 
-The Layers panel groups layers by type, in the stacks **Inpaint Masks**, **Regional Guidance**, **Control Layers** and **Raster Layers**. Within a stack, higher layers are drawn over lower ones. Add a layer with the **+** button above the layer list:
+The Layers panel groups layers by type, in the stacks **Inpaint Masks**, **Regional Guidance**, **Control Layers** and **Raster Layers**. Within a stack, higher layers are drawn over lower ones. Add a layer with the buttons below the layer list. The **+** button opens every choice:
 
 <Image src={addLayerMenu} alt="The Add layer menu with Inpaint mask, Regional guidance, Regional reference image, Control layer, Raster layer and New group." width={500} />
 

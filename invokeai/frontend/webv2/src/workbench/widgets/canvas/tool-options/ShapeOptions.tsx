@@ -28,7 +28,7 @@ import {
 import { useColorSampler, type ColorSamplerEngine } from '@workbench/widgets/canvas/useColorSampler';
 import { usePreparedCommit, type CanvasPreparedEngine } from '@workbench/widgets/canvas/useStructuralCommit';
 import { useActiveProjectSelector } from '@workbench/WorkbenchContext';
-import { PaintBucketIcon, SquareIcon } from 'lucide-react';
+import { PaintBucketIcon, StrokeWidthIcon } from 'lucide-react';
 import { useCallback, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -290,7 +290,7 @@ const ShapeAppearanceControls = ({
         />
         <ToggleIconButton
           checked={editor.stroke !== null}
-          icon={SquareIcon}
+          icon={StrokeWidthIcon}
           label={t('widgets.canvas.toolOptions.shapeStroke')}
           onCheckedChange={editor.setStrokeEnabled}
         />

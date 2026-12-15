@@ -54,7 +54,7 @@ export const UserFormDialog = ({
           <Dialog.Content>
             {target ? (
               <>
-                <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle">
+                <Dialog.Header>
                   <Stack gap="0.5">
                     <Dialog.Title>{target.mode === 'create' ? t('users.addUser') : t('users.editUser')}</Dialog.Title>
                     {target.mode === 'edit' ? <Dialog.Description>{target.user.email}</Dialog.Description> : null}

@@ -58,12 +58,14 @@ let root: Root | null = null;
 
 const OpenState = () => <output data-testid="palette-state">{useIsCommandPaletteOpen() ? 'open' : 'closed'}</output>;
 
+const noop = () => {};
+
 const renderLaunchpad = async (): Promise<void> => {
   await act(() =>
     root?.render(
       <>
         <input aria-label="Editable target" />
-        <LaunchpadCommandPalette />
+        <LaunchpadCommandPalette onOpenPreferences={noop} />
         <OpenState />
       </>
     )

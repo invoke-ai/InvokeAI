@@ -35,6 +35,8 @@ import { TransformPane } from './TransformPane';
 const COLLAPSE_OVERSHOOT_PX = 80;
 // While a drag is past the collapse point the block previews its strip, so its expanded floor must let go.
 const ARMED_BLOCK_CSS = { '&[data-collapse-armed]': { minHeight: `${SEGMENT_TABS_HEIGHT_PX}px` } };
+// An open pane is the resting state here, so it takes none of the ghost button's open fill.
+const DISCLOSURE_CSS = { '&[aria-expanded="true"]:not(:hover)': { bg: 'transparent' } };
 
 interface PaneBlockLabels {
   collapse: string;
@@ -123,6 +125,7 @@ const LayerPaneBlock = ({
           color="fg.muted"
           size="sm"
           variant="ghost"
+          css={DISCLOSURE_CSS}
           onClick={toggle}
         >
           <Icon as={collapseIcon} boxSize="3.5" />

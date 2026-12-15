@@ -6,7 +6,7 @@ import type {
 } from '@features/workflow/contracts';
 import type { ChangeEvent } from 'react';
 
-import { Box, Flex, HStack, Image, Stack, Text, Textarea } from '@chakra-ui/react';
+import { Box, Flex, HStack, Image, Stack, Text } from '@chakra-ui/react';
 import { FindInGalleryThumbnailButton } from '@features/gallery/mediaSlot';
 import { useGalleryItemContextMenu } from '@features/gallery/react';
 import { galleryImageUrls } from '@features/gallery/utility';
@@ -25,11 +25,23 @@ import {
   getWorkflowBatchGroupId,
   isWorkflowBatchNodeType,
 } from '@features/workflow/utility';
-import { Button, JsonPreview, Scrollable, Tabs } from '@platform/ui';
-import { useCallback } from 'react';
+import {
+  Button,
+  JsonPreview,
+  Scrollable,
+  SEGMENT_TABS_HEIGHT_PX,
+  SegmentTabs,
+  segmentTabsPanelId,
+  segmentTabsTabId,
+} from '@platform/ui';
+import { ResizableTextarea } from '@platform/ui/ResizableTextarea';
+import { useCallback, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-type InspectorTab = 'details' | 'outputs' | 'data' | 'template';
+const INSPECTOR_TABS = ['details', 'outputs', 'data', 'template'] as const;
+type InspectorTab = (typeof INSPECTOR_TABS)[number];
+
+const NOTES_HEIGHT_PX = 56;
 
 const getInspectorTab = (values: Record<string, unknown>): InspectorTab =>
   values.inspectorTab === 'outputs' || values.inspectorTab === 'data' || values.inspectorTab === 'template'
@@ -127,12 +139,13 @@ const DetailsTab = ({ node, template }: { node: WorkflowInvocationNode; template
         <Text color="fg.subtle" fontSize="xs">
           {t('widgets.workflow.notes')}
         </Text>
-        <Textarea
+        <ResizableTextarea
           aria-label={t('widgets.workflow.nodeNotes')}
+          defaultHeightPx={NOTES_HEIGHT_PX}
           fontSize="xs"
-          minH="3rem"
+          minHeightPx={NOTES_HEIGHT_PX}
           placeholder={t('widgets.workflow.nodeNotesPlaceholder')}
-          resize="vertical"
+          resizeHandleAriaLabel={t('widgets.workflow.resizeNotes')}
           value={node.data.notes}
           onChange={onNotesChange}
         />
@@ -268,29 +281,40 @@ export const NodeInspector = ({ projectGraph }: { projectGraph: ProjectGraphStat
   const selectedNodeIds = workflowSelectionStore.useSelector((snapshot) => snapshot.selectedNodeIds);
   const tab = getInspectorTab(workflowWidgetValues);
   const selectedNode = projectGraph.nodes.find((node) => node.id === selectedNodeIds[0]);
-  const onTabValueChange = useCallback(
-    (event: { value: string }) => widgets.patchValues('workflow', { inspectorTab: event.value }),
+  const onSelectTab = useCallback(
+    (inspectorTab: InspectorTab) => widgets.patchValues('workflow', { inspectorTab }),
     [widgets]
+  );
+  const tabsId = useId();
+  const tabs = useMemo(
+    () => INSPECTOR_TABS.map((id) => ({ id, label: t(`widgets.workflow.inspectorTabs.${id}`) })),
+    [t]
   );
 
   return (
     <Flex data-node-inspector="" direction="column" h="full" minH="0">
-      <HStack flexShrink={0} justify="space-between" px="2" h={10} borderBottomWidth={1}>
-        <Text color="fg.muted" fontSize="xs" fontWeight="600" textTransform="uppercase">
+      <HStack
+        borderBottomWidth="1px"
+        flexShrink={0}
+        h={`${SEGMENT_TABS_HEIGHT_PX}px`}
+        justify="space-between"
+        pe="1.5"
+        ps="3"
+      >
+        <Text color="fg.muted" fontSize="xs" fontWeight="600" minW="0" textTransform="uppercase" truncate>
           {t('widgets.workflow.nodeInspector')}
         </Text>
-        <Tabs.Root size="xl" value={tab} variant="outline" mb="-1" onValueChange={onTabValueChange}>
-          <Tabs.List>
-            {(['details', 'outputs', 'data', 'template'] as const).map((value) => (
-              <Tabs.Trigger key={value} fontSize="xs" textTransform="capitalize" value={value}>
-                {t(`widgets.workflow.inspectorTabs.${value}`)}
-              </Tabs.Trigger>
-            ))}
-          </Tabs.List>
-        </Tabs.Root>
+        <SegmentTabs
+          activeId={tab}
+          ariaLabel={t('widgets.workflow.nodeInspector')}
+          idBase={tabsId}
+          isCompact
+          tabs={tabs}
+          onSelect={onSelectTab}
+        />
       </HStack>
       <Scrollable flex="1" label={t('widgets.workflow.selectedNodeInspector')} minH="0">
-        <Stack p="3">
+        <Stack aria-labelledby={segmentTabsTabId(tabsId, tab)} id={segmentTabsPanelId(tabsId)} p="3" role="tabpanel">
           {selectedNode ? (
             <InspectorBody node={selectedNode} tab={tab} />
           ) : (

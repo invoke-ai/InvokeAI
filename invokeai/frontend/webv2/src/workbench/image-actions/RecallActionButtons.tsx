@@ -4,10 +4,10 @@ import {
   AsteriskIcon,
   QuoteIcon,
   RulerIcon,
-  ScissorsIcon,
   ShuffleIcon,
   SproutIcon,
   type LucideIcon,
+  SkipForwardIcon,
 } from 'lucide-react';
 
 import type { ImageRecallCapabilities, ImageRecallKind } from './imageRecall';
@@ -22,7 +22,7 @@ const RECALL_ACTION_ITEMS = [
   { capability: 'prompts', icon: QuoteIcon, kind: 'prompts' },
   { capability: 'seed', icon: SproutIcon, kind: 'seed' },
   { capability: 'dimensions', icon: RulerIcon, kind: 'dimensions' },
-  { capability: 'clipSkip', icon: ScissorsIcon, kind: 'clipSkip' },
+  { capability: 'clipSkip', icon: SkipForwardIcon, kind: 'clipSkip' },
 ] as const satisfies readonly {
   capability: keyof ImageRecallCapabilities;
   icon: LucideIcon;

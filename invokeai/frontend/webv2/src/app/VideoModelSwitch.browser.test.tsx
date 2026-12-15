@@ -505,7 +505,7 @@ describe('Video section issues', () => {
 });
 
 describe('video model field without a model', () => {
-  // The picker's install action reads the library itself; the field's message has to agree with it.
+  // With nothing installed the picker's empty text and install action explain it; the field adds no error.
   const renderEmpty = () =>
     act(() =>
       root.render(
@@ -525,16 +525,17 @@ describe('video model field without a model', () => {
 
   afterEach(() => setModelsSnapshotForTests({ error: null, models: [], status: 'idle' }));
 
-  it('says none is installed rather than asking for a choice the picker cannot offer', async () => {
+  it('asks for a choice only when the picker can offer one', async () => {
+    const fieldErrors = () => [...host.querySelectorAll('[data-part="error-text"]')].map((error) => error.textContent);
     modelStore.set([]);
     setModelsSnapshotForTests({ error: null, models: [], status: 'loaded' });
     await renderEmpty();
 
-    expect(host.textContent).toContain('No Wan 2.2, LTX-2 or MiniMax H3 model is installed.');
+    expect(fieldErrors().some((error) => error?.includes('Wan 2.2'))).toBe(false);
 
     setModelsSnapshotForTests({ error: null, models: catalog as never, status: 'loaded' });
     await renderEmpty();
 
-    expect(host.textContent).toContain('Select a Wan 2.2, LTX-2 or MiniMax H3 model.');
+    expect(fieldErrors()).toContain('Select a Wan 2.2, LTX-2 or MiniMax H3 model.');
   });
 });

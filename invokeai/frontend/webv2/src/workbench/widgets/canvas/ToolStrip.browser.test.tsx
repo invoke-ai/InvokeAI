@@ -329,7 +329,7 @@ describe('tool strip family slots', () => {
       const select = (await button('Marquee select').element()) as HTMLElement;
       await openByContextMenu(select);
       const lasso = (await page.getByRole('menuitemradio', { name: /^Lasso select/ }).element()) as HTMLElement;
-      expect(lasso.textContent).toBe('Lasso selectk');
+      expect(lasso.textContent).toBe('Lasso selectK');
 
       const windowKeys: string[] = [];
       const recordKey = (event: KeyboardEvent) => windowKeys.push(event.key);
@@ -350,11 +350,20 @@ describe('tool strip family slots', () => {
     await act(() => userEvent.unhover(slot));
     await act(() => userEvent.hover(slot));
   };
-  const tooltipText = () => document.querySelector('[role="tooltip"]')?.textContent ?? null;
+  /** The open tooltip as its text without the keycaps, then each keycap's spoken name. */
+  const tooltipContent = () => {
+    const tooltip = document.querySelector('[role="tooltip"]');
+    if (!tooltip) {
+      return null;
+    }
+    const text = tooltip.cloneNode(true) as Element;
+    text.querySelectorAll('kbd').forEach((kbd) => kbd.remove());
+    return { keys: [...tooltip.querySelectorAll('kbd')].map((kbd) => kbd.textContent), text: text.textContent };
+  };
   const MARQUEE_HELP =
-    "Drag a rectangle or ellipse to select pixels on the active layer. Fill, erase, or move them to a new layer. Doesn't change the generation frame.";
+    'Select pixels on the active layer with a rectangle or ellipse, then fill, erase or lift them onto a new layer.';
   const LASSO_HELP =
-    "Draw a freehand or polygon outline to select pixels on the active layer. Fill, erase, or move them to a new layer. Doesn't change the generation frame.";
+    'Select pixels on the active layer with a freehand or polygon outline, then fill, erase or lift them onto a new layer.';
 
   it('titles the selection slot with the current tool’s effective key and its help line, remaps included', async () => {
     accountLifecycle.activate('tool-strip-test');
@@ -373,12 +382,12 @@ describe('tool strip family slots', () => {
       await renderStrip();
       const marquee = (await button('Marquee select').element()) as HTMLElement;
       await hoverSlot(marquee);
-      await expect.poll(tooltipText).toBe(`Marquee select (M)${MARQUEE_HELP}`);
+      await expect.poll(tooltipContent).toEqual({ keys: ['M'], text: `Marquee select${MARQUEE_HELP}` });
 
       await openByContextMenu(marquee);
       await act(() => userEvent.click(page.getByRole('menuitemradio', { name: /^Lasso select/ })));
       await hoverSlot((await button('Lasso select').element()) as HTMLElement);
-      await expect.poll(tooltipText).toBe(`Lasso select (K)${LASSO_HELP}`);
+      await expect.poll(tooltipContent).toEqual({ keys: ['K'], text: `Lasso select${LASSO_HELP}` });
     } finally {
       await patchWorkbenchPreferences({ customHotkeys: {} });
     }
@@ -387,7 +396,7 @@ describe('tool strip family slots', () => {
   it('titles a slot without a binding by its label alone', async () => {
     await renderStrip();
     await hoverSlot((await button('Marquee select').element()) as HTMLElement);
-    await expect.poll(tooltipText).toBe(`Marquee select${MARQUEE_HELP}`);
+    await expect.poll(tooltipContent).toEqual({ keys: [], text: `Marquee select${MARQUEE_HELP}` });
   });
 
   it('remembers the last-used selection tool across tool switches', async () => {
@@ -423,15 +432,16 @@ describe('tool strip family slots', () => {
     try {
       await renderStrip();
       await hoverSlot((await button('Brush').element()) as HTMLElement);
-      await expect.poll(tooltipText).toBe('Brush (B)');
+      await expect.poll(tooltipContent).toEqual({ keys: ['B'], text: 'Brush' });
       await hoverSlot((await button('Eraser').element()) as HTMLElement);
-      await expect.poll(tooltipText).toBe('Eraser (Q)');
+      await expect.poll(tooltipContent).toEqual({ keys: ['Q'], text: 'Eraser' });
       await hoverSlot((await button('Transform').element()) as HTMLElement);
-      await expect.poll(tooltipText).toBe('Transform (Shift+T)');
+      await expect.poll(tooltipContent).toEqual({ keys: ['Shift', 'T'], text: 'Transform' });
       await hoverSlot((await button('Generation frame').element()) as HTMLElement);
-      await expect
-        .poll(tooltipText)
-        .toBe('Generation frame (C)Hold C to use it until you let go; tap C to stay on it.');
+      await expect.poll(tooltipContent).toEqual({
+        keys: ['C'],
+        text: 'Generation frameHold C to use it until you let go; tap C to stay on it.',
+      });
     } finally {
       await patchWorkbenchPreferences({ customHotkeys: {} });
     }

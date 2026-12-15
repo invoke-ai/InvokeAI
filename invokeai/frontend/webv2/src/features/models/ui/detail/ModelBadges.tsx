@@ -11,8 +11,9 @@ export const ModelBaseBadge = ({ base }: { base: ModelConfig['base'] }) => (
   </Badge>
 );
 
+/** Secondary to the base, so plain muted text beside its colored badge rather than a second chip. */
 export const ModelFormatBadge = ({ format }: { format: ModelConfig['format'] }) => (
-  <Badge colorPalette="gray" flexShrink={0} fontSize="xs" size="lg" variant="surface">
+  <Badge color="fg.muted" flexShrink={0} fontSize="xs" px="1" size="lg" variant="plain">
     {getModelFormatLabel(format)}
   </Badge>
 );

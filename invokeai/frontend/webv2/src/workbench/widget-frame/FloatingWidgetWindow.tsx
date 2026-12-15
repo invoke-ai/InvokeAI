@@ -686,7 +686,7 @@ export const FloatingWidgetWindow = ({
         isolation="isolate"
         overflow="hidden"
         data-floating-frame=""
-        rounded={isMaximized ? 'none' : 'md'}
+        rounded={isMaximized ? 'none' : 'lg'}
         shadow="xl"
         transition="border-color var(--wb-motion-duration-fast) ease"
       >
@@ -749,7 +749,7 @@ export const FloatingWidgetWindow = ({
           ) : null}
           {/* Above the resize handles: the top-right corner's handle reaches 12px inside, over the last button. */}
           <HStack flexShrink={0} gap="1" data-floating-controls="" position="relative" zIndex="2">
-            {isEnabled && widget ? <Separator h="4" mx="0.5" orientation="vertical" /> : null}
+            {isEnabled && widget ? <Separator h="4" orientation="vertical" /> : null}
             <Tooltip content={isShaded ? t('widgets.floating.unshade') : t('widgets.floating.shade')}>
               <IconButton
                 aria-label={isShaded ? t('widgets.floating.unshade') : t('widgets.floating.shade')}

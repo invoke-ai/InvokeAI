@@ -101,7 +101,7 @@ const HybridStartBlockRow = memo(function HybridStartBlockRow({
   return (
     <ScrubberField
       defaultValue={MINIMAX_H3_HYBRID_BLOCK_RANGE.defaultStart}
-      helpText={t('widgets.video.hybridStartBlockHelp')}
+      hint="videoHybridStartBlock"
       label={t('widgets.video.hybridStartBlock')}
       max={MINIMAX_H3_HYBRID_BLOCK_RANGE.max}
       min={MINIMAX_H3_HYBRID_BLOCK_RANGE.min}
@@ -169,7 +169,7 @@ const WanExpertWiringNotice = memo(function WanExpertWiringNotice({
   });
 
   return (
-    <HStack bg="bg.muted" borderColor="fg.warning" borderWidth="1px" gap="2" p="2" rounded="md">
+    <HStack bg="bg.muted" borderColor="fg.warning" borderWidth="1px" gap="2" p="3" rounded="sm">
       <Text color="fg.warning" flex="1" fontSize="xs" textWrap="pretty">
         {message}
       </Text>

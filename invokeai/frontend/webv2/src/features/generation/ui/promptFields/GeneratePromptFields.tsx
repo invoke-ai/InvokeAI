@@ -7,7 +7,10 @@ import type { PromptTemplateChange } from '@features/generation/ui/promptFields/
 import { Stack } from '@chakra-ui/react';
 import { getImageExpandPromptSuggestion, getPromptPolicy } from '@features/generation/core/baseGenerationPolicies';
 import { sanitizeBatchCount } from '@features/generation/core/batch';
-import { flattenPromptTemplateExpansion } from '@features/generation/core/promptTemplates';
+import {
+  flattenPromptTemplateExpansion,
+  sanitizePromptTemplateSnapshot,
+} from '@features/generation/core/promptTemplates';
 import { getDynamicPromptsSettingsPatch } from '@features/generation/core/settings';
 import { type GenerateDraft, pickGenerateSettings } from '@features/generation/ui/generateDebounce';
 import { flushGenerateDrafts } from '@features/generation/ui/generateDraftRegistry';
@@ -146,6 +149,18 @@ export const GeneratePromptFields = ({
   // does not.
   const applyPromptTemplate = useCallback(
     (promptTemplate: PromptTemplateSnapshot | null, change: PromptTemplateChange = 'chosen') => {
+      if (change === 'deleted') {
+        // Read and written when the delete commits, an Undo window later, in the project it started in: another
+        // template may apply by then, or another project may be open.
+        const applied = sanitizePromptTemplateSnapshot(ui.settings.readGenerateValues(projectId)?.promptTemplate);
+
+        if (applied && applied.id === promptTemplate?.id) {
+          ui.settings.patchGenerateSettings({ promptTemplate: null, promptTemplateViewMode: false }, projectId);
+        }
+
+        return;
+      }
+
       const patch = { promptTemplate, promptTemplateViewMode: false };
       const previous = settings.promptTemplate;
 
@@ -157,7 +172,7 @@ export const GeneratePromptFields = ({
         commitWithUndo(patch, t('widgets.generate.promptTemplateCleared', { name: previous?.name ?? '' }));
       }
     },
-    [commitWithUndo, onCommitImmediate, settings.promptTemplate, t]
+    [commitWithUndo, onCommitImmediate, projectId, settings.promptTemplate, t, ui.settings]
   );
 
   /** Bake the template into the authored prompt and stop applying it. */

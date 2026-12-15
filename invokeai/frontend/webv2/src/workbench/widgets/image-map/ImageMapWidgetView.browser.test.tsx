@@ -40,50 +40,28 @@ vi.mock('@workbench/widgetState', async (importOriginal) => ({
 
 vi.mock('./ImageMapPlot', () => ({ default: () => <div data-testid="plot" /> }));
 
-const models = vi.hoisted(() => {
-  const listeners = new Set<() => void>();
-  let active: ReadonlySet<string> = new Set<string>();
-
-  return {
-    activeSources: {
-      get: (): ReadonlySet<string> => active,
-      set: (next: Iterable<string>): void => {
-        active = new Set(next);
-        for (const listener of listeners) {
-          listener();
-        }
-      },
-      subscribe: (listener: () => void): (() => void) => {
-        listeners.add(listener);
-
-        return () => listeners.delete(listener);
-      },
-    },
-    canManageAppConfig: true,
-    canManageModels: true,
-    ensureStartersLoaded: vi.fn(),
-    openAddModelsSearch: vi.fn(),
-  };
-});
+const models = vi.hoisted(() => ({
+  canManageAppConfig: true,
+  canManageModels: true,
+  ensureStartersLoaded: vi.fn(),
+  openAddModelsSearch: vi.fn(),
+}));
 
 vi.mock('@features/identity', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useCapabilities: () => ({ canManageAppConfig: models.canManageAppConfig, canManageModels: models.canManageModels }),
 }));
 
-vi.mock('@features/models', async (importOriginal) => {
-  const { useSyncExternalStore } = await import('react');
-
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    ensureStartersLoaded: models.ensureStartersLoaded,
-    useActiveInstallSources: () =>
-      useSyncExternalStore(models.activeSources.subscribe, models.activeSources.get, models.activeSources.get),
-    useOpenAddModelsSearch: () => (models.canManageModels ? models.openAddModelsSearch : null),
-    useStartersSelector: (selector: (snapshot: unknown) => unknown) =>
-      selector({ response: { starter_models: STARTERS } }),
-  };
-});
+vi.mock('@features/models/data/startersStore', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ensureStartersLoaded: models.ensureStartersLoaded,
+  useStartersSelector: (selector: (snapshot: unknown) => unknown) =>
+    selector({ response: { starter_models: STARTERS } }),
+}));
+vi.mock('@features/models/ui/ModelsUiContext', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useOpenAddModelsSearch: () => (models.canManageModels ? models.openAddModelsSearch : null),
+}));
 
 const ENCODER_SOURCE = 'apple/DFN2B-CLIP-ViT-L-14-39B';
 const ENCODER_DEPENDENCY_SOURCE = 'InvokeAI/encoder-preprocessor';
@@ -214,7 +192,6 @@ beforeEach(() => {
   workbench.galleryValues = {};
   registered.commands = [];
   registered.hotkeys = [];
-  models.activeSources.set([]);
   models.canManageAppConfig = true;
   models.canManageModels = true;
   host = document.createElement('div');

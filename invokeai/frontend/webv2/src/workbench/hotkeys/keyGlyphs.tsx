@@ -59,12 +59,12 @@ export const SHORTCUT_KEY_ARIA_LABELS: Record<string, string> = {
   tab: 'Tab',
 };
 
-/** Render an icon or the caller's text casing; icon-only hints include a spoken key name. */
+/** Render an icon, or the key's name cased as it is printed on the key; icon-only hints include a spoken key name. */
 export const ShortcutKeyGlyph = ({ fallback, part }: { fallback?: ReactNode; part: string }) => {
   const GlyphIcon = getShortcutKeyIcon(part);
 
   if (!GlyphIcon) {
-    return fallback ?? part;
+    return fallback ?? `${part.charAt(0).toUpperCase()}${part.slice(1)}`;
   }
 
   return (
@@ -79,8 +79,8 @@ export const ShortcutKeyGlyph = ({ fallback, part }: { fallback?: ReactNode; par
 export const ShortcutKeycaps = ({ parts }: { parts: readonly string[] }) => (
   <HStack as="span" flexShrink={0} gap="0.5">
     {parts.map((part, index) => (
-      <Kbd key={`${part}:${index}`} textTransform="lowercase">
-        <ShortcutKeyGlyph fallback={part} part={part} />
+      <Kbd key={`${part}:${index}`}>
+        <ShortcutKeyGlyph part={part} />
       </Kbd>
     ))}
   </HStack>

@@ -6,6 +6,7 @@ import { inspect } from 'node:util';
 import { chromium } from 'playwright';
 
 import { assertNoAxeViolations } from './accessibility/axe.mjs';
+import { assertConcentricCorners } from './accessibility/concentricCorners.mjs';
 import { startAssetFaultProxy } from './asset-fault-proxy.mjs';
 import {
   observeBrowserDiagnostics,
@@ -151,7 +152,7 @@ const BUILT_IN_BOTTOM_WIDGETS = [
   'Gallery',
   'Notifications',
   'Queue status',
-  'Server Status',
+  'Server status',
   'Shortcuts',
   'Workflow',
 ];
@@ -310,6 +311,24 @@ const surfaces = [
     },
   },
   {
+    id: 'workbench-notifications',
+    path: representativeProjectPath,
+    ready: async (page) => {
+      await waitForWorkbench(page);
+      // Switching to another model family changes settings, which records a notice with an Undo.
+      await page.getByText('Fixture Model 001', { exact: true }).click();
+      await page.getByRole('combobox', { name: /^Search / }).fill('Fixture Model 006');
+      await page.getByRole('option', { name: /Fixture Model 006(?!\d)/ }).click();
+      await page.getByText('Fixture Model 006', { exact: true }).waitFor();
+      await page.getByRole('button', { name: /^Notifications/ }).click();
+      await page
+        .getByRole('list', { name: 'Notifications' })
+        .getByRole('listitem')
+        .getByRole('button', { exact: true, name: 'Undo' })
+        .waitFor();
+    },
+  },
+  {
     id: 'workbench-gallery-representative',
     path: representativeProjectPath,
     ready: async (page) => {
@@ -351,6 +370,7 @@ const runAxeSurface = async (browser, surface) => {
     await surface.ready(page);
     await waitForSettledDocument(page);
     await assertNoAxeViolations(page, surface.id);
+    await assertConcentricCorners(page, surface.id);
 
     if (pageErrors.length > 0) {
       throw new AggregateError(pageErrors, `${surface.id} raised uncaught browser errors.`);

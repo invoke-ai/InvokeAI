@@ -17,7 +17,7 @@ import { DropZone } from '@platform/ui/DropZone';
 import { toaster } from '@platform/ui/toaster';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileTextIcon, RotateCcwIcon, UploadIcon, XIcon } from 'lucide-react';
+import { FileTextIcon, UploadIcon, XIcon, RotateCwIcon } from 'lucide-react';
 import { useCallback, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -247,7 +247,7 @@ export const FileFieldInput = ({
         </Button>
         {metadataUnavailable ? (
           <Button className="nodrag" disabled={isFetching} size="sm" variant="ghost" onClick={onRetryClick}>
-            <Icon as={RotateCcwIcon} boxSize="3" />
+            <Icon as={RotateCwIcon} boxSize="3" />
             {t('common.retry')}
           </Button>
         ) : null}

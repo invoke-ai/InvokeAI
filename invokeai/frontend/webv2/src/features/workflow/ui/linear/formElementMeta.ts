@@ -1,7 +1,7 @@
 import type { WorkflowFormElement } from '@features/workflow/contracts';
 import type { LucideIcon } from 'lucide-react';
 
-import { Columns2Icon, CrosshairIcon, HeadingIcon, MinusIcon, Rows2Icon, TextIcon } from 'lucide-react';
+import { Columns2Icon, HeadingIcon, MinusIcon, Rows2Icon, TextIcon, TextCursorInputIcon } from 'lucide-react';
 
 /** Share names/icons across cards, ghosts, and Add menus; row and column containers have distinct identities. */
 export type FormElementMetaKey = 'container-column' | 'container-row' | 'divider' | 'heading' | 'node-field' | 'text';
@@ -16,7 +16,7 @@ export const FORM_ELEMENT_META: Record<FormElementMetaKey, FormElementMeta> = {
   'container-row': { icon: Rows2Icon, labelKey: 'widgets.workflow.formBuilder.elements.containerRow' },
   divider: { icon: MinusIcon, labelKey: 'widgets.workflow.formBuilder.elements.divider' },
   heading: { icon: HeadingIcon, labelKey: 'widgets.workflow.formBuilder.elements.heading' },
-  'node-field': { icon: CrosshairIcon, labelKey: 'widgets.workflow.formBuilder.elements.nodeField' },
+  'node-field': { icon: TextCursorInputIcon, labelKey: 'widgets.workflow.formBuilder.elements.nodeField' },
   text: { icon: TextIcon, labelKey: 'widgets.workflow.formBuilder.elements.text' },
 };
 

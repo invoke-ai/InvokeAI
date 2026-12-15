@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
-import { apiFetch, apiFetchJson } from '@platform/transport/http';
+import { apiDeleteIfPresent, apiFetchJson } from '@platform/transport/http';
 import { queryOptions } from '@tanstack/react-query';
 
 const SYSTEM_PROMPTS_BASE = '/api/v1/system_prompts';
@@ -82,7 +82,7 @@ export const updateSystemPrompt = async (id: string, draft: SystemPromptDraft): 
   );
 
 export const deleteSystemPrompt = async (id: string): Promise<void> => {
-  await apiFetch(`${SYSTEM_PROMPTS_BASE}/i/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  await apiDeleteIfPresent(`${SYSTEM_PROMPTS_BASE}/i/${encodeURIComponent(id)}`);
 };
 
 export const invalidateSystemPrompts = async (queryClient: QueryClient): Promise<void> => {

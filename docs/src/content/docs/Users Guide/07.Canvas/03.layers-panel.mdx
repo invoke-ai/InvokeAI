@@ -1,7 +1,7 @@
 ---
 title: Layers panel guide
 description: A detailed guide to the Canvas Layers panel — the color picker, managing layers, history, the layer menu, and every layer type's settings in the Properties pane.
-lastUpdated: 2026-11-02
+lastUpdated: 2026-12-10
 ---
 
 import { Image } from 'astro:assets';
@@ -50,24 +50,25 @@ Each row shows, from left to right:
   * A dot (**Use in generation**). Filled, the layer takes part in generation; click it to leave the layer out, and it is then neither drawn on the canvas nor used. A dashed ring means the layer is on but a group above it is left out.
   * An eye (**Show on canvas**), which only takes the layer off the canvas: it still affects generation. While the dot is off, the eye is dimmed but keeps its setting for when the layer is used again.
 * On raster layers, one eye button (**Show or hide layer**). A hidden raster layer is off the canvas and takes no part in generation.
-* A lock button (**Toggle lock**), which prevents editing. Painting, moving or transforming a locked layer is refused with a notice that says so.
+* A padlock on a locked layer (**Toggle lock**). A locked layer cannot be edited: painting, moving or transforming it is refused with a notice that says so. Click the padlock to unlock it. A layer inside a locked group shows the padlock too, but only the group can unlock it.
 
 Rows can have child rows, shown with a chevron: adjustments and regenerate regions on raster layers, noise and denoise limits on inpaint masks, and reference images on regional guidance layers. A child row shows its icon (or the reference image), its name, its value where it has one, and its own eye button (**Enable/disable**), which turns it off without removing it. While its layer takes no part in generation, a child row's eye is dimmed and the child has no effect. Select a child row to edit it in Properties. Thin lines run from each expanded layer or group down to its child rows and the layers inside it, so you can see what belongs where.
 
-The eye buttons of layers and child rows line up in one column at the right edge of the list, with the lock buttons in a column beside them and the dots of mask, regional guidance and control rows in a column before them, however deeply a layer is nested in groups.
+The eye buttons of layers and child rows line up in one column near the right edge of the list, with the padlocks of locked layers in a column beside them and the dots of mask, regional guidance and control rows in a column before them, however deeply a layer is nested in groups.
 
 Drag an adjustment to reorder it, or drop it on another raster layer or group, or among that layer's adjustments, to move it there as one undoable step. Reference images move between regional guidance layers the same way. A child row's right-click menu also has a **Move to layer** submenu listing the layers that can take it.
 
 ### Working with layers
 
-* **Add** a layer with the **+** button next to the Layers and History tabs, or by right-clicking empty space in the list. The new layer is placed above the selected one and selected.
+* **Add** a layer with the buttons at the bottom of the list: **New raster layer**, **New control layer**, **New inpaint mask** and **New regional guidance** add one in a click, and **+** (**Add layer**) opens every choice, including vector layers, regional reference images and new groups. Right-clicking empty space in the list opens the same menu. The new layer is placed above the selected one and selected.
 * **Select** a layer by clicking it. **Ctrl**-click adds or removes layers from the selection, and **Shift**-click selects a range.
 * **Rename** a layer by double-clicking its name or pressing **F2**. **Enter** saves and **Escape** cancels.
 * **Reorder** layers by dragging them, or with **Alt+↑** and **Alt+↓**. Layers can only move within their own stack.
 * **Blend mode** and **Opacity**, in the row above the list, apply to the selected layer. There are 16 blend modes, from Normal and Multiply to Color and Luminosity.
 * **Group** layers into folders with **Group selected layers**, or **Ctrl+G** on the canvas. **Alt+→** moves a layer into the group above it and **Alt+←** moves it out. A group's buttons apply to everything in it: a raster group's eye and lock, and a mask, regional guidance or control group's dot, eye and lock.
-* **Filter layers** at the bottom of the list shows only the layers whose names match.
-* The buttons beside the filter **Duplicate selected layers**, **Group selected layers** and **Delete selected layers**.
+* **Add adjustment**, at the bottom of the list, adds an adjustment to the selected raster layer or raster group.
+* **Lock selected**, **Group selected layers** and **Delete selected layers**, at the bottom right of the list, act on the selection. **Lock selected** locks every selected layer, or unlocks them when all are locked already.
+* **Filter layers**, the magnifier next to the Layers and History tabs, shows a field above the list: only the layers whose names match stay in the list. **Escape** clears the filter and hides the field.
 
 ## History
 

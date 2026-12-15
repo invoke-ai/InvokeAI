@@ -5,9 +5,9 @@ import { act, useCallback, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
-import { getHintCard, openHintCard } from './hints/featureHint.testing';
+import { getHintButton, getHintCard, openHintCard } from './hints/featureHint.testing';
 import { type FeatureHintsAdapter, FeatureHintsProvider } from './hints/hintsContext';
 import { ScrubberField, type ScrubberFieldProps } from './ScrubberField';
 
@@ -31,6 +31,7 @@ afterEach(async () => {
 
 const TRACK_INSET_PX = 6;
 const HOST_WIDTH_PX = 400;
+const HINTS_ON: FeatureHintsAdapter = { enabled: true, onDisable: null };
 
 const mount = async (props: Partial<ScrubberFieldProps> = {}, width = HOST_WIDTH_PX) => {
   const onChange = vi.fn();
@@ -431,24 +432,18 @@ describe('ScrubberField hints', () => {
 
   i18n.addResourceBundle('en', 'translation', HINT_RESOURCES, true, false);
 
-  const HINTS_ON: FeatureHintsAdapter = { enabled: true, onDisable: null };
-  const HINTS_OFF: FeatureHintsAdapter = { enabled: false, onDisable: null };
-  /** Inset from the parked pointer, and narrow enough to leave room for the card beside the field. */
-  const HOST_CSS = 'width:120px;margin:120px 0 0 8px';
-
-  const mountWithHints = async (enabled: boolean) => {
+  it('opens the hint card from the button after the label without scrubbing', async () => {
     const onChange = vi.fn();
 
     host = document.createElement('div');
-    host.style.cssText = HOST_CSS;
+    host.style.cssText = 'width:120px;margin:120px 0 0 8px';
     document.body.append(host);
     root = createRoot(host);
-
     await act(() => {
       root?.render(
         <I18nextProvider i18n={i18n}>
           <ChakraProvider value={system}>
-            <FeatureHintsProvider adapter={enabled ? HINTS_ON : HINTS_OFF}>
+            <FeatureHintsProvider adapter={HINTS_ON}>
               <ScrubberField hint="steps" label="Steps" max={100} min={0} step={1} value={30} onChange={onChange} />
             </FeatureHintsProvider>
           </ChakraProvider>
@@ -456,20 +451,10 @@ describe('ScrubberField hints', () => {
       );
     });
 
-    const frame = host.querySelector<HTMLDivElement>('[data-scope="scrubber"]')!;
-    const slider = host.querySelector<HTMLDivElement>('[role="slider"]')!;
-    const label = host.querySelector<HTMLElement>('[data-part="label"]')!;
-
-    return { frame, label, onChange, slider };
-  };
-
-  it('opens the hint card from the label beside the field, keeping the slider named by the label', async () => {
-    const { frame, label, slider } = await mountWithHints(true);
-    const card = await openHintCard(label.querySelector('[data-part="trigger"]')!);
+    await openHintCard(getHintButton(host)!);
 
     expect(getHintCard()?.textContent).toContain('Number of steps that will be performed.');
-    // Beside the frame, not over the track and value the hint explains.
-    expect(card.left).toBeGreaterThanOrEqual(frame.getBoundingClientRect().right);
-    expect(document.getElementById(slider.getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Steps');
+    expect(onChange).not.toHaveBeenCalled();
+    await expect.element(page.getByRole('slider', { exact: true, name: 'Steps' })).toBeInTheDocument();
   });
 });

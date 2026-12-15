@@ -420,7 +420,7 @@ export const WorkflowLibraryTagButton = ({
       </Popover.Trigger>
       <Portal>
         <Popover.Positioner>
-          <PopoverContent data-workflow-library-tag-popover p="1.5" w="16rem">
+          <PopoverContent data-workflow-library-tag-popover p="1" w="16rem">
             <Scrollable maxH="min(20rem, calc(var(--available-height) - 1rem))">
               <WorkflowLibraryTagGroup
                 checkedTags={checkedTags}

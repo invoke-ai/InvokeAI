@@ -23,10 +23,8 @@ import GalleryDemo from './tour/GalleryDemo.astro';
 import WorkflowDemo from './tour/WorkflowDemo.astro';
 import Trans from './Trans.astro';
 import WhatsNewBento from './WhatsNewBento.astro';
-// A copy of the app's `invokeai/frontend/webv2/src/assets/V7Logo.webp`; `src/lib/app-assets.test.mjs` keeps them equal.
 import sushiAfter from '../../assets/tour/canvas/sushi-after.webp';
 import sushiBefore from '../../assets/tour/canvas/sushi-before.webp';
-import v7Logo from '../../assets/v7-logo.webp';
 import blacksmithLogo from '../../content/docs/assets/blacksmith-logo.png';
 import workbenchImage from '../../content/docs/Users Guide/assets/canvas-edit-layout.webp';
 
@@ -324,22 +322,24 @@ const installLinks: Record<string, string> = {
         `Users Guide/assets/canvas-inpaint-result.webp` at the same size and offset; the inpaint mask's hatch lines were
         removed from the before crop by interpolating each from its unmasked neighbours, leaving the original roll.
       */}
-      <ImageCompare label={t('home.tour.canvas.compare.label')}>
-        <CompareImage
-          slot="before"
-          src={sushiBefore}
-          alt={t('home.tour.canvas.compare.beforeAlt')}
-          label={t('home.tour.canvas.compare.before')}
-          sizes={compareSizes}
-        />
-        <CompareImage
-          slot="after"
-          src={sushiAfter}
-          alt={t('home.tour.canvas.compare.afterAlt')}
-          label={t('home.tour.canvas.compare.after')}
-          sizes={compareSizes}
-        />
-      </ImageCompare>
+      <div class="stage">
+        <ImageCompare label={t('home.tour.canvas.compare.label')}>
+          <CompareImage
+            slot="before"
+            src={sushiBefore}
+            alt={t('home.tour.canvas.compare.beforeAlt')}
+            label={t('home.tour.canvas.compare.before')}
+            sizes={compareSizes}
+          />
+          <CompareImage
+            slot="after"
+            src={sushiAfter}
+            alt={t('home.tour.canvas.compare.afterAlt')}
+            label={t('home.tour.canvas.compare.after')}
+            sizes={compareSizes}
+          />
+        </ImageCompare>
+      </div>
     </div>
 
     <!-- The workflow demo's nodes can be dragged anywhere in this row, over its copy too. -->
@@ -355,7 +355,9 @@ const installLinks: Record<string, string> = {
           <ArrowRight class="nudge" size={14} aria-hidden="true" />
         </a>
       </div>
-      <WorkflowDemo />
+      <div class="stage">
+        <WorkflowDemo />
+      </div>
     </div>
 
     <div class="tour__item tour__item--split tour__item--reverse tour__item--gallery">
@@ -370,7 +372,9 @@ const installLinks: Record<string, string> = {
           <ArrowRight class="nudge" size={14} aria-hidden="true" />
         </a>
       </div>
-      <GalleryDemo class="gallery-demo-slot" />
+      <div class="stage">
+        <GalleryDemo class="gallery-demo-slot" />
+      </div>
     </div>
   </section>
 
@@ -396,7 +400,9 @@ const installLinks: Record<string, string> = {
   <section class="section" aria-labelledby="home-new">
     <WhatsNewBento>
       <div class="section__header">
-        <Image class="logo" src={v7Logo} alt="" widths={[96, 128, 256]} sizes="(min-width: 50rem) 7rem, 5rem" />
+        <svg class="logo" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+          <path d="M29.1951 10.6667H42V2H2V10.6667H14.8049L29.1951 33.3333H42V42H2V33.3333H14.8049" stroke-width="2.8" />
+        </svg>
         <div class="heading">
           <p class="eyebrow">{t('home.whatsNew.eyebrow')}</p>
           <h2 id="home-new">{t('home.whatsNew.title')}</h2>
@@ -549,9 +555,9 @@ const installLinks: Record<string, string> = {
     gap: 0.25rem 0.5rem;
     padding: 0.25rem 0.75rem;
     border: 1px solid color-mix(in oklab, var(--docs-accent) 35%, transparent);
-    border-radius: 1rem;
+    border-radius: var(--docs-radius);
     background-color: var(--docs-accent-tint);
-    color: var(--docs-accent-text);
+    color: var(--docs-text-strong);
     font-size: 0.8125rem;
     font-weight: 500;
     line-height: 1.5;
@@ -591,7 +597,7 @@ const installLinks: Record<string, string> = {
     width: 0.5rem;
     height: 0.5rem;
     border-radius: 50%;
-    background-color: var(--docs-accent);
+    background-color: var(--docs-brand);
   }
 
   .home {
@@ -614,11 +620,13 @@ const installLinks: Record<string, string> = {
     color: var(--docs-text-strong);
   }
 
+  /* The home page speaks for the brand, so its section headings take the display face that guides keep for titles. */
   h2 {
-    font-size: clamp(1.75rem, 1.35rem + 1.6vw, 2.25rem);
+    font-family: var(--docs-font-display);
+    font-size: clamp(1.625rem, 1.2rem + 1.7vw, 2.375rem);
     font-weight: 700;
-    letter-spacing: -0.025em;
-    line-height: 1.15;
+    line-height: 1.12;
+    text-wrap: balance;
   }
 
   .heading {
@@ -628,19 +636,29 @@ const installLinks: Record<string, string> = {
     max-width: 40rem;
   }
 
-  .eyebrow {
-    color: var(--docs-accent);
-    font-size: 0.8125rem;
-    font-weight: 600;
-  }
-
+  .eyebrow,
   .label {
     color: var(--docs-text-subtle);
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.8125rem;
+    letter-spacing: 0.06em;
     line-height: 1.4;
     text-transform: uppercase;
+  }
+
+  /* The dot grid is a mat around the artwork and demos here, not the page's background. */
+  :global(.main-frame:has(.home)) {
+    background-image: none;
+  }
+
+  .stage {
+    display: grid;
+    padding: clamp(1rem, 4vw, 3rem);
+    background-image: radial-gradient(circle, var(--invoke-neutral-600) 1px, transparent 1px);
+    background-size: 12px 12px;
+    /* Whole dots at every edge, the outer ones pulled out from their tiles' centres to line up with the text. */
+    background-repeat: round;
+    margin: -5px;
   }
 
   ul {
@@ -651,17 +669,17 @@ const installLinks: Record<string, string> = {
 
   /* Buttons take their colors from the shared button styles in `custom.css`. */
   a:not(.docs-button) {
-    color: var(--docs-accent);
+    color: var(--docs-link);
     text-decoration: none;
 
     &:hover {
-      color: var(--docs-accent-text);
+      color: var(--docs-text-strong);
     }
   }
 
-  p a {
+  p a:not(.docs-button) {
     text-decoration: underline;
-    text-decoration-color: color-mix(in oklab, var(--docs-accent) 40%, transparent);
+    text-decoration-color: var(--docs-link-underline);
     text-underline-offset: 0.2em;
   }
 
@@ -911,12 +929,16 @@ const installLinks: Record<string, string> = {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
       align-items: center;
-      gap: 4rem;
+      gap: 3rem;
     }
 
-    /* The workflow graph is drawn 680px wide; it gets up to that, and the text keeps at least 18rem. */
+    /* The graph fills the rest of the row, up to the 680px it is drawn at; the text keeps at least 18rem. */
     .tour__item--workflow {
-      grid-template-columns: minmax(18rem, 1fr) minmax(0, 680px);
+      grid-template-columns: minmax(18rem, 1fr) minmax(0, 2.4fr);
+
+      > .stage {
+        padding: 1.5rem;
+      }
     }
 
     /* The text stays first in reading order and moves to the right. */
@@ -929,9 +951,9 @@ const installLinks: Record<string, string> = {
       }
     }
 
-    /* The gallery panel is 450px wide at most. */
+    /* The gallery panel is 450px wide at most, inside its mat's padding. */
     .tour__item--gallery {
-      grid-template-columns: minmax(0, 28.125rem) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 34.125rem) minmax(0, 1fr);
     }
   }
 
@@ -971,7 +993,11 @@ const installLinks: Record<string, string> = {
   .logo {
     flex-shrink: 0;
     width: 5rem;
-    height: auto;
+    aspect-ratio: 1;
+  }
+
+  .logo path {
+    stroke: var(--docs-brand);
   }
 
   @media (min-width: 50rem) {
@@ -1028,11 +1054,11 @@ const installLinks: Record<string, string> = {
       color: var(--docs-text-strong);
 
       &:hover {
-        color: var(--docs-accent-text);
+        color: var(--docs-text-strong);
 
         .path__icon,
         .path__arrow {
-          color: var(--docs-accent);
+          color: var(--docs-link);
         }
       }
     }
@@ -1122,7 +1148,7 @@ const installLinks: Record<string, string> = {
       font-weight: 500;
 
       &:hover {
-        color: var(--docs-accent-text);
+        color: var(--docs-text-strong);
       }
     }
 

@@ -31,7 +31,7 @@ export const WorkbenchSplashScreen = ({
         bg="bg"
         color="fg"
         borderColor="border.subtle"
-        borderRadius="3xl"
+        borderRadius="lg"
         borderWidth="1px"
         maxW="2xl"
         p="6"
@@ -46,14 +46,17 @@ export const WorkbenchSplashScreen = ({
             flexShrink={0}
             justify="center"
             p={ART_PADDING}
-            rounded="xl"
+            rounded="xs"
             style={splashImageStyle}
           >
             <InvokeMark size={MARK_SIZE} />
           </Flex>
           <VStack align="start" flex="1" gap="3" minH="full" minW={TEXT_MIN_WIDTH} textAlign="start" py="2">
             <VStack align="start" gap="1.5">
-              <Heading size="4xl">{t('app.name')}</Heading>
+              {/* The wordmark is the brand's own spelling, never translated or case-mapped. */}
+              <Heading fontFamily="display" lineHeight="1" size="4xl">
+                invoke
+              </Heading>
               <Badge fontFamily="mono" size="lg" variant="subtle">
                 v{APP_VERSION}
               </Badge>

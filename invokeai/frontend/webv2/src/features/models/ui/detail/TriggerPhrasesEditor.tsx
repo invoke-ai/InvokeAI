@@ -1,5 +1,5 @@
 /* eslint-disable react-perf/jsx-no-new-function-as-prop */
-import { TagsInput, Text } from '@chakra-ui/react';
+import { TagsInput } from '@chakra-ui/react';
 import { triggerPhraseSchema } from '@features/models/core/schemas';
 import { updateModel } from '@features/models/data/api';
 import { replaceModelInStore } from '@features/models/data/modelsStore';
@@ -106,11 +106,6 @@ export const TriggerPhrasesEditor = ({
         </TagsInput.Control>
         <TagsInput.HiddenInput />
       </TagsInput.Root>
-      {value.length === 0 ? (
-        <Text color="fg.subtle" fontSize="xs">
-          {t('models.noTriggerPhrasesYet')}
-        </Text>
-      ) : null}
     </Field>
   );
 };

@@ -35,8 +35,7 @@ vi.mock('react-i18next', () => ({
         'widgets.gallery.createBoardNamedIn': `Create board "${String(values?.name)}" in ${String(values?.destination)}`,
         'widgets.gallery.inbox': 'Inbox',
         'widgets.gallery.inboxOf': `${String(values?.project)} / Inbox`,
-        'widgets.gallery.libraryBoardsHint': 'Boards here are available in every project.',
-        'widgets.gallery.projectBoardsHint': 'Boards you create here belong to this project.',
+        'widgets.gallery.newProjectBoard': 'New project board',
         'widgets.gallery.uncategorized': 'Uncategorized',
       };
 
@@ -321,6 +320,17 @@ describe('GalleryBoardsPanel', () => {
     expect((await getCreateDialog()).querySelector('h2')?.textContent).toBe('Create board in Mahogany House');
   });
 
+  it('offers a new-board row in a project with only its Inbox', async () => {
+    await renderPanel({ ...createGallery(), boards: boards.filter((board) => board.id !== 'mine-member') });
+
+    const sections = getRowsBySection();
+    expect(sections['Mahogany House']).toEqual(['Inbox', 'New project board']);
+    expect(sections.Library).toEqual(['Uncategorized', 'dogs', 'Cats']);
+
+    await click(getBoardRows().find((row) => row.textContent === 'New project board')!);
+    expect((await getCreateDialog()).querySelector('h2')?.textContent).toBe('Create board in Mahogany House');
+  });
+
   describe('dragging a board', () => {
     const row = (label: string) =>
       getBoardRows().find((button) => button.textContent?.startsWith(label))!.parentElement as HTMLElement;
@@ -380,6 +390,43 @@ describe('GalleryBoardsPanel', () => {
 
       expect(actions.moveBoard).not.toHaveBeenCalled();
     });
+  });
+
+  it('marks the board whose menu is open, and its menu button, until the menu closes', async () => {
+    await renderPanel();
+    const expanded = () =>
+      [...document.querySelectorAll('.board-row-actions[aria-expanded="true"]')].map(
+        (button) => button.closest('[data-board-row]')?.getAttribute('data-board-row') ?? null
+      );
+    const menuButton = document.querySelector<HTMLElement>('[data-board-row="mine-member"] .board-row-actions')!;
+
+    act(() => menuButton.click());
+    await vi.waitFor(() => expect(expanded()).toEqual(['mine-member']));
+    expect(menuButton.closest('[data-menu-open]')).not.toBeNull();
+
+    await act(() => userEvent.keyboard('{Escape}'));
+    await vi.waitFor(() => expect(expanded()).toEqual([]));
+  });
+
+  it('returns focus to the board’s menu button once its rename dialog closes', async () => {
+    await renderPanel();
+    const menuButton = document.querySelector<HTMLElement>('[data-board-row="mine-member"] .board-row-actions')!;
+    act(() => menuButton.click());
+    const rename = await vi.waitFor(() => {
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (element) => element.textContent === 'widgets.gallery.renameBoard'
+      );
+      expect(item).toBeDefined();
+      return item!;
+    });
+
+    act(() => rename.click());
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector('[role="dialog"] input[name="renameValue"]'))
+    );
+    await act(() => userEvent.keyboard('{Escape}'));
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(menuButton));
   });
 
   describe('focus after a board moves', () => {

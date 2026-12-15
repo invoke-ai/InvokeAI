@@ -227,6 +227,7 @@
   "modelFamilies.krea-2.tagline": "Style reference के साथ text-to-image",
   "modelFamilies.ideogram4.tagline": "तय जगहों वाले हिस्सों के साथ structured prompts",
   "modelFamilies.ernie-image.tagline": "Prompt enhancer के साथ text-to-image",
+  "modelFamilies.moss-image.tagline": "अंग्रेज़ी और चीनी में layout prompts",
   "modelFamilies.cogview4.tagline": "THUDM का सीधा-सादा text-to-image",
   "modelFamilies.anima.tagline": "Regional prompting के साथ एनीमे",
   "modelFamilies.sd-3.tagline": "Stability AI का diffusion transformer",

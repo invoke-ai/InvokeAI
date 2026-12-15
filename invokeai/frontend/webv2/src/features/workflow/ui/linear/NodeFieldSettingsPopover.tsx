@@ -350,7 +350,7 @@ export const NodeFieldSettingsPopover = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="20rem">
-            <Popover.Body p="2">
+            <Popover.Body>
               <Stack gap="2">
                 <Text color="fg.subtle" fontSize="xs" lineHeight={1.3}>
                   {t('widgets.workflow.formBuilder.fieldSettingsHint')}

@@ -4,6 +4,8 @@ import { Flex, Stack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { FieldLabel } from '@platform/ui/Field';
 import { Tooltip } from '@platform/ui/Tooltip';
 
+const LAST_SECTION = { borderBottomWidth: '0' } as const;
+
 /** A headed group of rows in an editor pane: Operation, Tool, Layer. */
 export const PropertiesSection = ({
   children,
@@ -47,6 +49,7 @@ export const PropertiesSection = ({
       px="3"
       py="2.5"
       role="group"
+      _last={LAST_SECTION}
     >
       <Flex align="baseline" gap="2" minW="0">
         <FieldLabel>{title}</FieldLabel>

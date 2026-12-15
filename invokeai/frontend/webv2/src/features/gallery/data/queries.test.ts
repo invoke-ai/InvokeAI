@@ -1,10 +1,12 @@
 import type { GalleryItem, GalleryItemsPage } from '@features/gallery/core/items';
 
 import { AccountScopeExpiredError, accountLifecycle } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
 import { hashKey, InfiniteQueryObserver, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const backend = vi.hoisted(() => ({
+  fetchImageIndexAvailability: vi.fn(),
   hydrateGalleryDateBoardItemPage: vi.fn(),
   isDateBoardId: vi.fn(),
   listGalleryBoards: vi.fn(),
@@ -30,9 +32,11 @@ import {
   galleryStarredStripOptions,
   getGalleryItemListQueries,
   getFreshGalleryItemsPage,
+  imageIndexAvailabilityOptions,
   isGalleryItemsPageAwaitingRefresh,
   getGalleryItemsFilterFromKey,
   isGalleryStarredStripQueryKey,
+  subscribeImageIndexModelMissing,
   canonicalizeGalleryItemsFilter,
   type GalleryItemsFilter,
 } from './queries';
@@ -318,6 +322,26 @@ describe('Gallery item query read model', () => {
       }).queryKey
     ).not.toEqual(options.queryKey);
     expect(galleryItemsInfiniteOptions(baseFilter).queryKey).not.toEqual(options.queryKey);
+  });
+
+  it('re-reads index availability when the server refuses a ranked search, so a missing model is noticed', async () => {
+    const queryClient = createQueryClient();
+    const onModelMissing = vi.fn();
+
+    backend.fetchImageIndexAvailability.mockResolvedValue({ modelName: null, state: 'ready' });
+    await queryClient.fetchQuery(imageIndexAvailabilityOptions());
+    const stop = subscribeImageIndexModelMissing(queryClient, onModelMissing);
+
+    expect(onModelMissing).not.toHaveBeenCalled();
+
+    backend.fetchImageIndexAvailability.mockResolvedValue({ modelName: 'DFN2B-CLIP', state: 'model_missing' });
+    backend.listSemanticGalleryItemNames.mockRejectedValue(new ApiError('not enabled', 409));
+
+    await expect(
+      queryClient.fetchQuery(galleryItemNamesOptions({ ...baseFilter, semanticQuery: { kind: 'text', query: 'sun' } }))
+    ).rejects.toBeInstanceOf(ApiError);
+    await vi.waitFor(() => expect(onModelMissing).toHaveBeenCalled());
+    stop();
   });
 
   it('anchors an infinite window at its offset, sharing the base key only at offset 0', async () => {

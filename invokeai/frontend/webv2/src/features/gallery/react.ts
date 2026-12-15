@@ -7,6 +7,7 @@ export {
   type GalleryItemContextMenuProps,
   type GalleryItemContextMenuRequest,
   type GalleryItemContextMenuTarget,
+  type GalleryModelInstallStepProps,
   type GalleryHostProjectContext,
   type GalleryUiAdapter,
   useGalleryItemContextMenu,

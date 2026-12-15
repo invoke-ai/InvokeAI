@@ -4,7 +4,7 @@ import type { QueryClient } from '@tanstack/react-query';
 
 import { dynamicPromptsKeys } from '@features/generation/data/dynamicPromptsQueries';
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
-import { apiFetch, apiFetchJson } from '@platform/transport/http';
+import { apiDeleteIfPresent, apiFetchJson } from '@platform/transport/http';
 import { queryOptions } from '@tanstack/react-query';
 
 export interface WildcardRecord {
@@ -44,7 +44,7 @@ export const updateWildcard = (id: string, changes: { name?: string; values?: st
   });
 
 export const deleteWildcard = async (id: string): Promise<void> => {
-  await apiFetch(`/api/v1/wildcards/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  await apiDeleteIfPresent(`/api/v1/wildcards/${encodeURIComponent(id)}`);
 };
 
 /** The most ids one batch delete takes (`MAX_WILDCARD_BATCH_SIZE` on the server). */

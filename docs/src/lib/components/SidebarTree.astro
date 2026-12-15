@@ -124,13 +124,12 @@ const hasCurrentPage = (group: SidebarGroup) => flattenLinks(group.entries).some
     }
   }
 
-  /* The current page is the app's active row (`rowRecipe`'s `accent` tone): a solid accent fill with dark text that
-   * keeps its fill when pointed at. */
+  /* The current page takes the shown tab's fill and keeps it when pointed at: a solid bar would outshine the text. */
   .link[aria-current='page'],
   .link[aria-current='page']:hover,
   .link[aria-current='page']:focus-visible {
-    background-color: var(--docs-accent);
-    color: var(--docs-accent-contrast);
+    background-color: var(--docs-tab-shown);
+    color: var(--docs-text-strong);
     font-weight: 600;
   }
 

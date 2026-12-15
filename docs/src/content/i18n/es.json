@@ -7,7 +7,7 @@
   "nav.siteNavLabel": "Sitio",
   "nav.home": "Inicio de Invoke",
   "nav.docs": "Documentación",
-  "nav.showcase": "Galería de la comunidad",
+  "nav.showcase": "Galería",
   "nav.download": "Descargar",
   "footer.credit": "Este sitio fue diseñado y desarrollado por <link>Aether Fox Studio</link>.",
 
@@ -230,6 +230,7 @@
   "modelFamilies.krea-2.tagline": "Texto a imagen con referencia de estilo",
   "modelFamilies.ideogram4.tagline": "Prompts estructurados con regiones colocadas",
   "modelFamilies.ernie-image.tagline": "Texto a imagen con un mejorador de prompts",
+  "modelFamilies.moss-image.tagline": "Prompts de composición en inglés y chino",
   "modelFamilies.cogview4.tagline": "Texto a imagen sencillo de THUDM",
   "modelFamilies.anima.tagline": "Anime, con prompts regionales",
   "modelFamilies.sd-3.tagline": "El transformer de difusión de Stability AI",

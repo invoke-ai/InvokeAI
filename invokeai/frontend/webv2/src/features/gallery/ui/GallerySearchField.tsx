@@ -3,7 +3,7 @@ import type { DateTokenParse } from '@platform/search/dateTokens';
 import { Box, Icon, Input } from '@chakra-ui/react';
 import { parseDateTokens } from '@platform/search/dateTokens';
 import { InputShell } from '@platform/ui/InputShell';
-import { SearchIcon, SparklesIcon } from 'lucide-react';
+import { SearchIcon, SearchSparklesIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 
 /** `key:value` runs the date grammar recognizes, matched against the raw value. */
@@ -54,7 +54,7 @@ export const getGallerySearchSegments = (value: string, parse: DateTokenParse): 
 const PLACEHOLDER_PROPS = { color: 'fg.subtle' } as const;
 
 const SEARCH_START_ELEMENT = <Icon as={SearchIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />;
-const SEMANTIC_START_ELEMENT = <Icon as={SparklesIcon} boxSize="3.5" color="fg.warning" flexShrink={0} />;
+const SEMANTIC_START_ELEMENT = <Icon as={SearchSparklesIcon} boxSize="3.5" color="fg.warning" flexShrink={0} />;
 
 const MIRROR_CHIP_CSS = {
   borderRadius: 'sm',

@@ -29,7 +29,7 @@ import {
 import { Button, IconButton, ConfirmDialog } from '@platform/ui';
 import { ListSelectionBar } from '@platform/ui/list/ListSelectionBar';
 import { ManagerColumn, type ManagerAddAction } from '@platform/ui/ManagerLayout';
-import { RefreshCcwIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { Trash2Icon, XIcon, FileSearchIcon } from 'lucide-react';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -200,7 +200,7 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
         {hasSelection ? (
           <>
             <Button size="sm" variant="ghost" onClick={() => setIsBulkReidentifyOpen(true)}>
-              <Icon as={RefreshCcwIcon} boxSize="3" />
+              <Icon as={FileSearchIcon} boxSize="3" />
               {t('models.reidentifySelected')}
             </Button>
             <Button colorPalette="red" size="sm" variant="ghost" onClick={() => setIsBulkDeleteOpen(true)}>

@@ -1,5 +1,5 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
-import { Box, Flex, Icon, Text } from '@chakra-ui/react';
+import { Flex, Icon, Text } from '@chakra-ui/react';
 import { useModelsSelector } from '@features/models/data/modelsStore';
 import { AddModelsView } from '@features/models/ui/add-models/AddModelsView';
 import { ApiKeysSection } from '@features/models/ui/credentials/ApiKeysSection';
@@ -11,9 +11,8 @@ import {
   useModelsUiSelector,
   type ModelManagerTab,
 } from '@features/models/ui/uiStore';
-import { Scrollable, Tabs } from '@platform/ui';
-import { ManagerDetailHeader } from '@platform/ui/ManagerLayout';
-import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
+import { Scrollable } from '@platform/ui';
+import { ManagerDetailTabs } from '@platform/ui/ManagerLayout';
 import { BoxIcon, KeyRoundIcon, PlusIcon } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -30,49 +29,24 @@ export const DetailPane = () => {
   );
 
   return (
-    <Tabs.Root
-      display="flex"
-      flex="1"
-      flexDirection="column"
-      minH="0"
-      minW="0"
-      size="xl"
-      value={activeTab}
-      onValueChange={(event) => openModelManagerTab(event.value as ModelManagerTab)}
+    <ManagerDetailTabs
+      activeId={activeTab}
+      ariaLabel={t('models.title')}
+      tabs={[
+        { icon: BoxIcon, id: 'details', label: detailLabel },
+        { icon: PlusIcon, id: 'add', label: t('models.addModels') },
+        { icon: KeyRoundIcon, id: 'keys', label: t('models.apiKeys') },
+      ]}
+      onSelect={(tab: ModelManagerTab) => openModelManagerTab(tab)}
     >
-      <ManagerDetailHeader>
-        <Tabs.List mb="-1px">
-          <Tabs.Trigger data-manager-item-tab="" value="details">
-            <Icon as={BoxIcon} boxSize="3" />
-            <MiddleTruncate maxW="14rem" minW="0" text={detailLabel} />
-          </Tabs.Trigger>
-          <Tabs.Trigger value="add">
-            <Icon as={PlusIcon} boxSize="3" />
-            {t('models.addModels')}
-          </Tabs.Trigger>
-          <Tabs.Trigger value="keys">
-            <Icon as={KeyRoundIcon} boxSize="3" />
-            {t('models.apiKeys')}
-          </Tabs.Trigger>
-        </Tabs.List>
-      </ManagerDetailHeader>
-
-      <Box flex="1" minH="0">
-        <Tabs.Content h="full" m="0" p="0" value="details">
-          {activeTab === 'details' ? <DetailTab modelKey={activeModelKey} /> : null}
-        </Tabs.Content>
-        <Tabs.Content h="full" m="0" p="0" value="add">
-          {activeTab === 'add' ? <AddModelsView /> : null}
-        </Tabs.Content>
-        <Tabs.Content h="full" m="0" p="0" value="keys">
-          {activeTab === 'keys' ? (
-            <Scrollable h="full" label={t('models.apiKeys')} minH="0" p="3">
-              <ApiKeysSection />
-            </Scrollable>
-          ) : null}
-        </Tabs.Content>
-      </Box>
-    </Tabs.Root>
+      {activeTab === 'details' ? <DetailTab modelKey={activeModelKey} /> : null}
+      {activeTab === 'add' ? <AddModelsView /> : null}
+      {activeTab === 'keys' ? (
+        <Scrollable h="full" label={t('models.apiKeys')} minH="0" p="3">
+          <ApiKeysSection />
+        </Scrollable>
+      ) : null}
+    </ManagerDetailTabs>
   );
 };
 
@@ -109,9 +83,6 @@ const DetailTab = ({ modelKey }: { modelKey: string | null }) => {
           <Icon as={BoxIcon} boxSize="8" color="fg.subtle" />
           <Text color="fg.muted" fontSize="lg" fontWeight="600">
             {t('models.selectModel')}
-          </Text>
-          <Text color="fg.subtle" fontSize="md" maxW="22rem" textAlign="center">
-            {t('models.selectModelDescription')}
           </Text>
         </Flex>
       ) : (

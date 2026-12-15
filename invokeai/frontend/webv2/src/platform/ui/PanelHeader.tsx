@@ -19,8 +19,8 @@ export const PanelHeader = (props: StackProps) => (
   />
 );
 
-/** A thin vertical rule between groups of header actions. */
-export const HeaderActionDivider = () => <Box bg="border.subtle" flexShrink={0} h="4" mx="1" w="1px" />;
+/** A thin vertical rule between groups of header actions; with their 2px gap, 3px from each, as an island's sides are. */
+export const HeaderActionDivider = () => <Box bg="border.subtle" flexShrink={0} h="4" mx="1px" w="1px" />;
 
 /**
  * An undo or redo step among a header's actions. With nothing to step over it reads as disabled (`aria-disabled`) but

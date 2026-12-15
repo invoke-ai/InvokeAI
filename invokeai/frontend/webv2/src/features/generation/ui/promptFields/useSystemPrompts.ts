@@ -11,6 +11,7 @@ import {
   createSystemPrompt,
   deleteSystemPrompt,
   invalidateSystemPrompts,
+  systemPromptKeys,
   systemPromptsQueryOptions,
   updateSystemPrompt,
 } from '@features/generation/data/systemPrompts';
@@ -86,11 +87,15 @@ export const useSystemPrompts = ({ isEnabled = true }: { isEnabled?: boolean } =
   );
 
   const remove = useCallback(
-    (prompt: SystemPromptRecord) => {
+    async (prompt: SystemPromptRecord) => {
       requireEditableSystemPrompt(prompt, authority);
-      return runAndInvalidate(() => deleteSystemPrompt(prompt.id));
+      await runAndInvalidate(() => deleteSystemPrompt(prompt.id));
+      // A closed popover's list refetches only on reopening, so a delete it outlived would show until then.
+      queryClient.setQueryData<SystemPromptRecord[]>(systemPromptKeys.list(), (prompts) =>
+        prompts?.filter((candidate) => candidate.id !== prompt.id)
+      );
     },
-    [authority, runAndInvalidate]
+    [authority, queryClient, runAndInvalidate]
   );
 
   const canEdit = useCallback((prompt: SystemPromptRecord) => canEditSystemPrompt(prompt, authority), [authority]);

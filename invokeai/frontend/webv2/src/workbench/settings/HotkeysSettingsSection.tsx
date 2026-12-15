@@ -516,7 +516,7 @@ const HotkeyChip = ({
 
   if (editing) {
     return (
-      <HStack borderColor="accent.solid" borderWidth="1px" gap="1" px="2" py="1" rounded="md">
+      <HStack borderColor="accent.solid" borderWidth="1px" gap="1" px="2" py="1" rounded="sm">
         <Text color="accent.solid" fontSize="xs" fontStyle="italic">
           {t('hotkeys.pressKeys')}
         </Text>
@@ -537,8 +537,8 @@ const HotkeyChip = ({
     <Button type="button" onClick={onEdit} variant="outline">
       {formatHotkeyForPlatform(hotkey).map((part, index, parts) => (
         <Fragment key={`${part}:${index}`}>
-          <Kbd textTransform="lowercase">
-            <ShortcutKeyGlyph fallback={part} part={part} />
+          <Kbd>
+            <ShortcutKeyGlyph part={part} />
           </Kbd>
           {index < parts.length - 1 ? (
             <Text color="fg.muted" fontSize="xs">

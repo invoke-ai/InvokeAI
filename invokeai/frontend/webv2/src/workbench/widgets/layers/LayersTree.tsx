@@ -57,6 +57,7 @@ import {
   LAYER_HEADER_HEIGHT_PX,
   LAYER_TREE_INDENT_PX,
   navigateTree,
+  panelRowGap,
   panelRowHeight,
   stackOfHeaderKey,
   type PanelChildRowsSource,
@@ -153,8 +154,18 @@ const anchorOfItem = (host: HTMLElement | null, key: string): LayerSurfaceAnchor
 };
 
 /** One absolutely positioned slot of the virtual list; the style object is built once per offset. */
-const VirtualSlot = ({ children, size, start }: { children: ReactNode; size: number; start: number }) => {
-  const style = useMemo(() => ({ height: size, top: start }), [size, start]);
+const VirtualSlot = ({
+  children,
+  gap,
+  size,
+  start,
+}: {
+  children: ReactNode;
+  gap: number;
+  size: number;
+  start: number;
+}) => {
+  const style = useMemo(() => ({ height: size - gap, top: start + gap }), [gap, size, start]);
   return (
     // Absolute children ignore the container's padding; the slot carries the panel-edge inset itself, and the indicator
     // and pinned header match it.
@@ -1120,6 +1131,10 @@ export const LayersTree = ({
       )
     : null;
 
+  const headerTops = useMemo(
+    () => headerIndexes.map((index) => offsets[index]! + panelRowGap(panelRows[index]!)),
+    [headerIndexes, offsets, panelRows]
+  );
   // The stack whose header scrolled out keeps a pinned copy; the next header pushes it up as it arrives.
   const pinnedHeader = useMemo(() => {
     let low = 0;
@@ -1127,7 +1142,7 @@ export const LayersTree = ({
     let pinned = -1;
     while (low <= high) {
       const middle = (low + high) >> 1;
-      if (offsets[headerIndexes[middle]!]! < scrollTop) {
+      if (headerTops[middle]! < scrollTop) {
         pinned = middle;
         low = middle + 1;
       } else {
@@ -1137,13 +1152,12 @@ export const LayersTree = ({
     if (pinned < 0) {
       return null;
     }
-    const next = headerIndexes[pinned + 1];
-    const nextTop = next === undefined ? Number.POSITIVE_INFINITY : offsets[next]! - scrollTop;
+    const nextTop = (headerTops[pinned + 1] ?? Number.POSITIVE_INFINITY) - scrollTop;
     return {
       row: panelRows[headerIndexes[pinned]!] as Extract<PanelRow, { kind: 'header' }>,
       shift: Math.min(0, nextTop - LAYER_HEADER_HEIGHT_PX),
     };
-  }, [headerIndexes, offsets, panelRows, scrollTop]);
+  }, [headerIndexes, headerTops, panelRows, scrollTop]);
   const pinnedStyle = useMemo(
     () => (pinnedHeader ? { transform: `translateY(${pinnedHeader.shift}px)` } : undefined),
     [pinnedHeader]
@@ -1202,7 +1216,7 @@ export const LayersTree = ({
                 return null;
               }
               return (
-                <VirtualSlot key={item.key} size={item.size} start={item.start}>
+                <VirtualSlot key={item.key} gap={panelRowGap(panelRow)} size={item.size} start={item.start}>
                   {panelRow.kind !== 'header' && panelRow.guides ? <LayerTreeGuides guides={panelRow.guides} /> : null}
                   {panelRow.kind === 'node' ? (
                     <LayerRow

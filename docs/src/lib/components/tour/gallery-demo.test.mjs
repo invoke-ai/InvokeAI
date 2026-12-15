@@ -18,8 +18,10 @@ const ids = (/** @type {{ id: string }[]} */ list) => list.map((entry) => entry.
 const filter = (overrides = {}) => ({
   boardId: 'concept-art',
   view: /** @type {const} */ ('images'),
+  media: /** @type {const} */ ('all'),
   starredOnly: false,
   searchTerm: '',
+  searchAllBoards: false,
   order: /** @type {const} */ ('DESC'),
   ...overrides,
 });
@@ -82,9 +84,9 @@ describe('getBoardCounts', () => {
 });
 
 describe('getGridSections', () => {
-  it('lists the board and view newest first, and pins its starred items above', () => {
+  it('lists the board and view newest first, with its starred items only in the strip', () => {
     const { starred, listing } = getGridSections(GALLERY_DEMO_ITEMS, filter());
-    assert.deepEqual(ids(listing), ['c1', 'c2', 'c3', 'c4', 'c5']);
+    assert.deepEqual(ids(listing), ['c1', 'c4', 'c5']);
     assert.deepEqual(ids(starred), ['c2', 'c3']);
   });
 
@@ -92,8 +94,6 @@ describe('getGridSections', () => {
     assert.deepEqual(ids(getGridSections(GALLERY_DEMO_ITEMS, filter({ order: 'ASC' })).listing), [
       'c5',
       'c4',
-      'c3',
-      'c2',
       'c1',
     ]);
     assert.deepEqual(ids(getGridSections(GALLERY_DEMO_ITEMS, filter({ view: 'assets' })).listing), ['c6']);
@@ -108,9 +108,18 @@ describe('getGridSections', () => {
 
   it('searches names and prompts, applying to the strip too', () => {
     const { starred, listing } = getGridSections(GALLERY_DEMO_ITEMS, filter({ searchTerm: 'Torch' }));
-    assert.deepEqual(ids(listing), ['c3']);
+    assert.deepEqual(ids(listing), []);
     assert.deepEqual(ids(starred), ['c3']);
-    assert.deepEqual(ids(getGridSections(GALLERY_DEMO_ITEMS, filter({ searchTerm: 'robot' })).listing), ['c2']);
+    assert.deepEqual(ids(getGridSections(GALLERY_DEMO_ITEMS, filter({ searchTerm: 'helmet' })).listing), ['c4']);
+  });
+
+  it('widens to every board only while there is a search', () => {
+    const everywhere = getGridSections(GALLERY_DEMO_ITEMS, filter({ searchTerm: 'rider', searchAllBoards: true }));
+    assert.deepEqual(ids(everywhere.listing), ['i1', 'c4']);
+    assert.deepEqual(
+      getGridSections(GALLERY_DEMO_ITEMS, filter({ searchAllBoards: true })),
+      getGridSections(GALLERY_DEMO_ITEMS, filter())
+    );
   });
 
   it('follows a toggled star', () => {
@@ -122,9 +131,11 @@ describe('getGridSections', () => {
 
 describe('getGridEmptyState', () => {
   it('invites an upload only when nothing filters the board', () => {
-    assert.equal(getGridEmptyState(3, { starredOnly: true, searchTerm: 'x' }), null);
-    assert.equal(getGridEmptyState(0, { starredOnly: false, searchTerm: '' })?.kind, 'upload');
-    assert.match(getGridEmptyState(0, { starredOnly: true, searchTerm: '' })?.text ?? '', /No starred items/);
-    assert.match(getGridEmptyState(0, { starredOnly: false, searchTerm: ' car ' })?.text ?? '', /No items match/);
+    const text = (overrides = {}) => getGridEmptyState(0, filter(overrides))?.text ?? '';
+    assert.equal(getGridEmptyState(3, filter({ starredOnly: true, searchTerm: 'x' })), null);
+    assert.equal(getGridEmptyState(0, filter())?.kind, 'upload');
+    assert.match(text({ starredOnly: true }), /No starred items/);
+    assert.match(text({ searchTerm: ' car ' }), /No items match/);
+    assert.equal(getGridEmptyState(0, filter({ media: 'video', starredOnly: true }))?.kind, 'media');
   });
 });

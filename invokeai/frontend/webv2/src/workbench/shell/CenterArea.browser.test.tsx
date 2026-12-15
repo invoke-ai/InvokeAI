@@ -264,7 +264,7 @@ describe('CenterArea chrome layout', () => {
     expect(end.right).toBeLessThanOrEqual(centerRegion.right);
     // The actions give way at the width that leaves the start island its floor: border, row padding, the view menu's
     // 5rem, and the 2.75rem end cue.
-    expect(start.width).toBeGreaterThanOrEqual(2 + 4 + 80 + 44);
+    expect(start.width).toBeGreaterThanOrEqual(2 + 3 + 80 + 44);
     expect(viewMenu.width).toBeGreaterThanOrEqual(30);
     expect(viewMenu.right).toBeLessThanOrEqual(
       startIsland!.querySelector('[data-overflow-cue="end"]')!.getBoundingClientRect().left

@@ -355,6 +355,7 @@ describe('generation and canvas visibility in the layer menus', () => {
               group={nodeOf(document_, 'G') as CanvasGroupContract}
               stack={stack}
               onClose={() => undefined}
+              onRename={() => undefined}
             />
           </ChakraProvider>
         </I18nextProvider>
@@ -386,6 +387,7 @@ describe('group menu commands follow the document model', () => {
               group={group}
               stack="raster"
               onClose={() => undefined}
+              onRename={() => undefined}
             />
           </ChakraProvider>
         </I18nextProvider>

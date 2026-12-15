@@ -10,7 +10,7 @@ export const WorkflowJsonTab = ({ projectGraph }: { projectGraph: ProjectGraphSt
   const { t } = useTranslation();
 
   return (
-    <Flex h="full" minH="0" minW="0" borderWidth={1} rounded="md" m="1" overflow="hidden">
+    <Flex h="full" minH="0" minW="0" borderWidth={1} rounded="sm" m="1" overflow="hidden">
       <JsonPreview label={t('widgets.workflow.workflowJson')} maxH="100%" text={getWorkflowJsonText(projectGraph)} />
     </Flex>
   );

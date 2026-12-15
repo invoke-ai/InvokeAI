@@ -41,7 +41,7 @@ import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { Button } from '@platform/ui/Button';
 import { DropTargetOverlay } from '@platform/ui/DropTargetOverlay';
 import { FieldLabel } from '@platform/ui/Field';
-import { FeatureHint } from '@platform/ui/hints';
+import { FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
 import { ListStack } from '@platform/ui/list/ListStack';
 import { Row } from '@platform/ui/Row';
 import { PlusIcon } from 'lucide-react';
@@ -381,12 +381,10 @@ export const GenerateReferenceImagesContent = ({
     />
   ));
   const label = (
-    <Box>
-      <FeatureHint hint="referenceImage">
-        <chakra.span>
-          <FieldLabel>{t('widgets.generate.referenceImages')}</FieldLabel>
-        </chakra.span>
-      </FeatureHint>
+    <Box {...FEATURE_HINT_FIELD_PROPS}>
+      <FieldLabel>
+        <FeatureHint hint="referenceImage">{t('widgets.generate.referenceImages')}</FeatureHint>
+      </FieldLabel>
     </Box>
   );
 

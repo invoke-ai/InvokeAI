@@ -87,7 +87,6 @@ export const ExternalProviderKeyCards = ({ onError }: { onError: (title: string,
           <ExternalProviderKeyCard
             config={config}
             key={config.provider_id}
-            description={t('models.externalProviderKeyDescription')}
             icon={presentation.icon}
             isHighlighted={config.provider_id === highlightProviderId}
             placeholder={placeholder}
@@ -102,7 +101,6 @@ export const ExternalProviderKeyCards = ({ onError }: { onError: (title: string,
 
 const ExternalProviderKeyCard = ({
   config,
-  description,
   icon,
   isHighlighted,
   onError,
@@ -110,7 +108,6 @@ const ExternalProviderKeyCard = ({
   title,
 }: {
   config: ExternalProviderConfig;
-  description: string;
   icon: ElementType;
   isHighlighted: boolean;
   onError: (message: string) => void;
@@ -198,7 +195,6 @@ const ExternalProviderKeyCard = ({
   return (
     <KeyCardShell
       ref={revealRef}
-      description={description}
       icon={icon}
       isHighlighted={isRevealed}
       status={{

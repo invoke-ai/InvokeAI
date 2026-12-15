@@ -162,7 +162,7 @@ const WidgetFailureCard = ({
   );
 
   return (
-    <Stack bg="bg.muted" borderColor="border.error" borderWidth="1px" gap="2" p="3" rounded="md">
+    <Stack bg="bg.muted" borderColor="border.error" borderWidth="1px" gap="2" p="3" rounded="sm">
       <Text color="fg.error" fontSize="md" fontWeight="700">
         {t('widgets.failure.title', { label })}
       </Text>

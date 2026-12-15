@@ -90,7 +90,7 @@ export const SliderNumberField = memo(function SliderNumberField({
         w="20"
         onValueChange={handleNumberChange}
       >
-        <NumberInput.Input aria-label={ariaLabel} fontVariantNumeric="tabular-nums" />
+        <NumberInput.Input aria-label={ariaLabel} />
       </NumberInput.Root>
     </HStack>
   );

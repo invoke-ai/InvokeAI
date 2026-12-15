@@ -3,7 +3,7 @@ import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 import { Menu, Portal } from '@chakra-ui/react';
 import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
 import { useNotify } from '@workbench/useNotify';
-import { CopyIcon, PaintBucketIcon, ScanIcon, SquareArrowOutUpRightIcon, Trash2Icon, WavesIcon } from 'lucide-react';
+import { CopyIcon, PaintBucketIcon, ScanIcon, SquareArrowOutUpRightIcon, Trash2Icon, BrushIcon } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -72,7 +72,7 @@ export const VectorPathContextMenu = ({
               />
               <MenuActionItem
                 value="trace-path"
-                icon={WavesIcon}
+                icon={BrushIcon}
                 label={label('tracePath')}
                 disabled={!session.paths.some((path) => path.id === target.pathId && path.points.length >= 2)}
                 onSelect={run(async () => {

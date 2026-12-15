@@ -29,10 +29,10 @@ import { ModelSelect } from '@features/models/ui/components';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { isAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { IconButton, FieldLabel, Tooltip } from '@platform/ui';
+import { IconButton, INSET_BUTTON_PROPS, FieldLabel, Tooltip } from '@platform/ui';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
-import { Link2OffIcon } from 'lucide-react';
+import { LinkOffIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -184,9 +184,12 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
       {relatedKeys === null ? (
         <Spinner color="fg.subtle" />
       ) : relatedModels.length === 0 ? (
-        <Text color="fg.subtle" fontSize="xs">
-          {t('models.noRelatedModels')}
-        </Text>
+        // Beside the picker an empty list needs no caption; without the picker, the line is all the section shows.
+        canAddLinks ? null : (
+          <Text color="fg.subtle" fontSize="xs">
+            {t('models.noRelatedModels')}
+          </Text>
+        )
       ) : (
         <ListStack label={t('models.relatedModels')}>
           {relatedModels.map(({ key, model: relatedModel }) => (
@@ -195,15 +198,15 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
               actions={
                 <Tooltip content={t('models.unlink')}>
                   <IconButton
+                    {...INSET_BUTTON_PROPS}
                     aria-label={t('models.unlinkNamed', { name: relatedModel?.name ?? key })}
                     disabled={isMutating}
-                    size="sm"
                     variant="ghost"
                     onClick={() => {
                       void handleRemove(key);
                     }}
                   >
-                    <Icon as={Link2OffIcon} boxSize="3" />
+                    <Icon as={LinkOffIcon} boxSize="3" />
                   </IconButton>
                 </Tooltip>
               }

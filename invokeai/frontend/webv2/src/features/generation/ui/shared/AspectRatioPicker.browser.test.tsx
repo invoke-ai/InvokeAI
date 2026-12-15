@@ -257,7 +257,14 @@ describe('AspectRatioPicker saved ratios', () => {
     await render();
 
     await openPicker();
-    await userEvent.click(page.getByRole('button', { name: 'Edit ratio Cinema (2.39:1)' }));
+    await userEvent.click(page.getByRole('button', { name: 'Edit: Cinema' }));
+    await expect.element(nameInput()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    // Escape cancels the form, not the picker, and focus is back on the row.
+    await expect.element(page.getByRole('button', { name: 'Cinema, 2.39:1, 1536×640' })).toHaveFocus();
+    expect(isOpen()).toBe(true);
+
+    await userEvent.keyboard('{F2}');
     await expect.element(nameInput()).toHaveValue('Cinema');
     await expect.element(widthTerm()).toHaveValue('2.39');
     await expect.element(page.getByText('Picking it sets 1536×640')).toBeVisible();
@@ -280,15 +287,27 @@ describe('AspectRatioPicker saved ratios', () => {
     await expect.element(page.getByRole('button', { name: 'Scope, 2.4:1, 1536×640' })).toHaveFocus();
   });
 
-  it('deletes a row without asking and moves focus to Add ratio once none are left', async () => {
+  it('deletes a row without asking, behind an Undo that outlives the picker, and removes it for good after', async () => {
     const { onChange, removed } = await render();
 
     await openPicker();
-    await userEvent.click(page.getByRole('button', { name: 'Delete ratio Cinema (2.39:1)' }));
+    await userEvent.click(page.getByRole('button', { name: 'Delete: Cinema' }));
 
-    expect(removed).toEqual(['cinema']);
-    await expect.element(page.getByRole('button', { name: 'Add ratio' })).toHaveFocus();
+    await expect.element(page.getByRole('button', { name: 'Undo delete: Cinema' })).toHaveFocus();
+    expect(removed).toEqual([]);
     expect(onChange).not.toHaveBeenCalled();
     expect(isOpen()).toBe(true);
+
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(isOpen).toBe(false);
+    expect(removed).toEqual([]);
+
+    // The Undo window runs on behind the closed picker, which shows the Undo again when it reopens.
+    await openPicker();
+    await expect.element(page.getByRole('button', { name: 'Undo delete: Cinema' })).toBeVisible();
+
+    await act(() => root?.unmount());
+    root = null;
+    expect(removed).toEqual(['cinema']);
   });
 });

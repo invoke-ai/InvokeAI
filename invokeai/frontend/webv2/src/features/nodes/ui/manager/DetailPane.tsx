@@ -1,7 +1,7 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { NodePackInfo } from '@features/nodes/core/catalog';
 
-import { Box, Flex, Icon, Text } from '@chakra-ui/react';
+import { Flex, Icon, Text } from '@chakra-ui/react';
 import { useCustomNodesSelector } from '@features/nodes/data/nodesStore';
 import { AddNodesView } from '@features/nodes/ui/add-nodes/AddNodesView';
 import { NodePackDetail } from '@features/nodes/ui/detail/NodePackDetail';
@@ -12,9 +12,8 @@ import {
   type NodesManagerTab,
 } from '@features/nodes/ui/nodesUiStore';
 import { UninstallPackDialog } from '@features/nodes/ui/shared/UninstallPackDialog';
-import { Scrollable, Tabs } from '@platform/ui';
-import { ManagerDetailHeader } from '@platform/ui/ManagerLayout';
-import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
+import { Scrollable } from '@platform/ui';
+import { ManagerDetailTabs } from '@platform/ui/ManagerLayout';
 import { BlocksIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,38 +28,17 @@ export const DetailPane = () => {
   const detailLabel = activePack?.name ?? t('nodes.details');
 
   return (
-    <Tabs.Root
-      asChild
-      lazyMount
-      size="xl"
-      unmountOnExit
-      value={activeTab}
-      onValueChange={(event) => openNodesManagerTab(event.value as NodesManagerTab)}
+    <ManagerDetailTabs
+      activeId={activeTab}
+      ariaLabel={t('nodes.nodePacks')}
+      tabs={[
+        { icon: BlocksIcon, id: 'details', label: detailLabel },
+        { icon: PlusIcon, id: 'add', label: t('nodes.addNodes') },
+      ]}
+      onSelect={(tab: NodesManagerTab) => openNodesManagerTab(tab)}
     >
-      <Flex direction="column" flex="1" minH="0" minW="0">
-        <ManagerDetailHeader>
-          <Tabs.List mb="-1px">
-            <Tabs.Trigger data-manager-item-tab="" value="details">
-              <Icon as={BlocksIcon} boxSize="3" />
-              <MiddleTruncate maxW="14rem" minW="0" text={detailLabel} />
-            </Tabs.Trigger>
-            <Tabs.Trigger value="add">
-              <Icon as={PlusIcon} boxSize="3" />
-              {t('nodes.addNodes')}
-            </Tabs.Trigger>
-          </Tabs.List>
-        </ManagerDetailHeader>
-
-        <Box flex="1" minH="0">
-          <Tabs.Content h="full" p="0" value="details">
-            <DetailTab activePack={activePack} />
-          </Tabs.Content>
-          <Tabs.Content h="full" p="0" value="add">
-            <AddNodesView />
-          </Tabs.Content>
-        </Box>
-      </Flex>
-    </Tabs.Root>
+      {activeTab === 'details' ? <DetailTab activePack={activePack} /> : <AddNodesView />}
+    </ManagerDetailTabs>
   );
 };
 
@@ -80,9 +58,6 @@ const DetailTab = ({ activePack }: { activePack: NodePackInfo | null }) => {
           <Icon as={BlocksIcon} boxSize="8" color="fg.subtle" />
           <Text color="fg.muted" fontSize="lg" fontWeight="600">
             {t('nodes.selectPack')}
-          </Text>
-          <Text color="fg.muted" fontSize="md" maxW="22rem" textAlign="center">
-            {t('nodes.selectPackDescription')}
           </Text>
         </Flex>
       )}

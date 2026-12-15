@@ -145,6 +145,17 @@ export const UpscalePromptFields = memo(
     // catalog does not.
     const applyPromptTemplate = useCallback(
       (template: PromptTemplateSnapshot | null, change: PromptTemplateChange) => {
+        if (change === 'deleted') {
+          // Read when the delete commits, an Undo window later: another template may apply by then.
+          const applied = readPromptDraft().promptTemplate;
+
+          if (applied && applied.id === template?.id) {
+            onPatchPromptDraft({ promptTemplate: null, promptTemplateViewMode: false });
+          }
+
+          return;
+        }
+
         const patch: ProjectPromptDraftPatch = { promptTemplate: template, promptTemplateViewMode: false };
 
         if (change === 'synced' || template?.id === promptTemplate?.id) {
@@ -155,7 +166,7 @@ export const UpscalePromptFields = memo(
           patchWithUndo(patch, t('widgets.generate.promptTemplateCleared', { name: promptTemplate?.name ?? '' }));
         }
       },
-      [onPatchPromptDraft, patchWithUndo, promptTemplate, t]
+      [onPatchPromptDraft, patchWithUndo, promptTemplate, readPromptDraft, t]
     );
 
     /** Bake the template into the authored prompt and stop applying it. */

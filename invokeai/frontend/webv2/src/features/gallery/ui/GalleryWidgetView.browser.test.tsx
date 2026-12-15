@@ -1,7 +1,9 @@
 import type { GalleryImageItem } from '@features/gallery/core/items';
+import type { ImageIndexAvailability } from '@features/gallery/data/backend';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { requestGalleryItemReveal } from '@features/gallery/core/selection';
+import { imageIndexAvailabilityOptions } from '@features/gallery/data/queries';
 import { resolvedValues } from '@platform/core/resolvedValues.testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -16,6 +18,7 @@ import { GalleryItemActionsProvider, GalleryUiProvider } from './GalleryUiContex
 import { GalleryStatusChip, GalleryWidgetView } from './GalleryWidgetView';
 
 const mocks = vi.hoisted(() => ({
+  fetchImageIndexAvailability: vi.fn<() => Promise<ImageIndexAvailability>>(),
   galleryData: null as unknown,
   getItemActionContext: null as null | ComponentProps<GalleryUiAdapter['ItemActionsProvider']>['getItemActionContext'],
   // Never answers, so only the widget can end a Select all run.
@@ -23,6 +26,11 @@ const mocks = vi.hoisted(() => ({
   widget: null as GalleryWidgetContextValue | null,
 }));
 
+vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  fetchImageIndexAvailability: () => mocks.fetchImageIndexAvailability(),
+  listGalleryItemNames: mocks.listGalleryItemNames,
+}));
 vi.mock('./GalleryBoardDragMonitor', () => ({ GalleryBoardDragMonitor: () => null }));
 vi.mock('./GalleryLayout', async () => {
   const { useGalleryWidget } = await import('./GalleryWidgetContext');
@@ -35,10 +43,6 @@ vi.mock('./GalleryLayout', async () => {
   };
 });
 vi.mock('./useGalleryActions', () => ({ useGalleryActions: () => ({ selectItem: () => undefined }) }));
-vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  listGalleryItemNames: mocks.listGalleryItemNames,
-}));
 vi.mock('./useGalleryData', () => ({ useGalleryData: () => mocks.galleryData }));
 vi.mock('./useGalleryStarredStrip', () => ({
   useGalleryStarredStrip: () => ({
@@ -60,6 +64,7 @@ let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(() => {
+  mocks.fetchImageIndexAvailability.mockResolvedValue({ modelName: null, state: 'ready' });
   mocks.listGalleryItemNames.mockClear();
   host = document.createElement('div');
   document.body.append(host);
@@ -263,6 +268,53 @@ it('ends a Select all run when the user selects an item', async () => {
 
   await act(() => mocks.widget?.actions.selectItem(item));
   expect(mocks.widget?.selectAll.pending).toBe(false);
+});
+
+const exits = { clearSearch: vi.fn(), setSemanticSearchMode: vi.fn() };
+const rankedAdapter = (values: Record<string, unknown>): GalleryUiAdapter => ({
+  ...adapter,
+  gallery: { ...adapter.gallery, ...exits },
+  galleryValues: resolvedValues({ galleryPage: 0, selectedBoardId: 'none', ...values }),
+});
+
+it.each([
+  { exit: 'setSemanticSearchMode', label: 'leaves semantic mode', values: { semanticSearchText: 'sun' } },
+  {
+    exit: 'clearSearch',
+    label: 'ends a similarity search',
+    values: { semanticImageQuery: { imageName: 'ref.png', kind: 'image' } },
+  },
+  {
+    exit: null,
+    label: 'keeps a cluster',
+    values: { semanticImageQuery: { clusterId: 'c1', kind: 'cluster', label: 'Boats' } },
+  },
+] as const)('$label when the index model goes missing under it', async ({ exit, values }) => {
+  mocks.galleryData = createGalleryData(createImageItem('deep-result'));
+  exits.clearSearch.mockClear();
+  exits.setSemanticSearchMode.mockClear();
+  const queryClient = new QueryClient();
+
+  await act(() =>
+    root?.render(
+      <ChakraProvider value={system}>
+        <QueryClientProvider client={queryClient}>
+          <GalleryUiProvider adapter={rankedAdapter(values)}>
+            <GalleryWidgetView region="left" runtime={runtime} />
+          </GalleryUiProvider>
+        </QueryClientProvider>
+      </ChakraProvider>
+    )
+  );
+  const { queryKey } = imageIndexAvailabilityOptions();
+  await vi.waitFor(() => expect(queryClient.getQueryState(queryKey)?.status).toBe('success'));
+
+  mocks.fetchImageIndexAvailability.mockResolvedValue({ modelName: 'DFN2B-CLIP', state: 'model_missing' });
+  await act(() => queryClient.refetchQueries({ queryKey }));
+
+  expect(exits.setSemanticSearchMode.mock.calls.length > 0).toBe(exit === 'setSemanticSearchMode');
+  expect(exits.setSemanticSearchMode.mock.calls.every(([enabled]) => enabled === false)).toBe(true);
+  expect(exits.clearSearch.mock.calls.length > 0).toBe(exit === 'clearSearch');
 });
 
 describe('external reveal announcements', () => {

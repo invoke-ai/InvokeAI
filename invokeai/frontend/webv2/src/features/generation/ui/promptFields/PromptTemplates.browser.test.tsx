@@ -1,6 +1,7 @@
 import type { GalleryUiAdapter } from '@features/gallery/react';
 import type { PromptTemplateRecord } from '@features/generation/data/promptTemplates';
 import type { PromptTemplateCatalog } from '@features/generation/ui/usePromptTemplates';
+import type { ComponentProps } from 'react';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
@@ -9,6 +10,7 @@ import { exportPromptTemplates } from '@features/generation/data/promptTemplates
 import { PromptTemplateEditor } from '@features/generation/ui/promptFields/PromptTemplateEditor';
 import { PromptTemplatesPanel } from '@features/generation/ui/promptFields/PromptTemplatesPanel';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { usePendingDeleteController } from '@platform/ui/list/ListItem';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import i18next from 'i18next';
@@ -170,6 +172,13 @@ const galleryAdapter = {
   widgets: { openGallery: () => true, patchGalleryValues: vi.fn() },
 } as unknown as GalleryUiAdapter;
 
+const getTemplateKey = (template: PromptTemplateRecord) => template.id;
+
+/** Owns the pending deletes, as the templates button does, so they outlive the panel. */
+const Panel = (props: Omit<ComponentProps<typeof PromptTemplatesPanel>, 'deleteController'>) => (
+  <PromptTemplatesPanel {...props} deleteController={usePendingDeleteController({ getKey: getTemplateKey })} />
+);
+
 const render = async (element: React.ReactNode) => {
   host = document.createElement('div');
   host.style.width = '400px';
@@ -216,7 +225,7 @@ describe('the prompt templates panel', () => {
     const onApply = vi.fn();
 
     await render(
-      <PromptTemplatesPanel
+      <Panel
         activeTemplate={null}
         isActiveTemplateMissing={false}
         catalog={createCatalog()}
@@ -250,7 +259,7 @@ describe('the prompt templates panel', () => {
     });
 
     await render(
-      <PromptTemplatesPanel
+      <Panel
         activeTemplate={null}
         catalog={catalog}
         isActiveTemplateMissing={false}
@@ -274,7 +283,7 @@ describe('the prompt templates panel', () => {
 
   it('keeps the templates it has when a refresh fails, and says the list may be stale', async () => {
     await render(
-      <PromptTemplatesPanel
+      <Panel
         activeTemplate={null}
         catalog={createCatalog({ isError: true })}
         isActiveTemplateMissing={false}
@@ -292,7 +301,7 @@ describe('the prompt templates panel', () => {
 
   it('keeps management controls outside the inactive template row button', async () => {
     await render(
-      <PromptTemplatesPanel
+      <Panel
         activeTemplate={null}
         catalog={createCatalog()}
         isActiveTemplateMissing={false}
@@ -313,15 +322,14 @@ describe('the prompt templates panel', () => {
     expect(row.contains(remove)).toBe(false);
   });
 
-  it('ends long template names and prompts inside the row, before its actions', async () => {
+  it('ends long template names inside the row, before its actions', async () => {
     const longTemplate: PromptTemplateRecord = {
       ...userTemplate,
       name: 'A very long template name that keeps going well past the width of the popover',
-      positivePrompt: `{prompt}, ${'cinematic still, 35mm film, shallow depth of field, '.repeat(6)}`,
     };
 
     await render(
-      <PromptTemplatesPanel
+      <Panel
         activeTemplate={null}
         catalog={createCatalog({ personalTemplates: [longTemplate], templates: [longTemplate] })}
         isActiveTemplateMissing={false}
@@ -335,27 +343,24 @@ describe('the prompt templates panel', () => {
 
     const row = buttonWithText(longTemplate.name);
     const edit = host!.querySelector<HTMLButtonElement>(`button[aria-label="Edit: ${longTemplate.name}"]`)!;
-    const [title, summary] = [...row.querySelectorAll('span')].filter(
-      (span) => span.textContent === longTemplate.name || span.textContent === longTemplate.positivePrompt
-    );
-    const rowBounds = row.getBoundingClientRect();
+    const titleSpans = [...row.querySelectorAll('span')].filter((span) => span.textContent === longTemplate.name);
+    const title = titleSpans[0]!;
+    const clipped = titleSpans.some((span) => span.scrollWidth > span.clientWidth);
 
-    for (const span of [title!, summary!]) {
-      expect(span.scrollWidth).toBeGreaterThan(span.clientWidth);
-      expect(span.getBoundingClientRect().right).toBeLessThanOrEqual(rowBounds.right);
-    }
-    expect(edit.getBoundingClientRect().left).toBeGreaterThanOrEqual(summary!.getBoundingClientRect().right);
+    expect(clipped).toBe(true);
+    expect(edit.getBoundingClientRect().left).toBeGreaterThanOrEqual(title.getBoundingClientRect().right);
   });
 
-  it('detaches rather than clears when the applied template is deleted', async () => {
+  it('detaches rather than clears when the applied template is deleted, once the delete commits', async () => {
     const onApply = vi.fn();
     const onDetach = vi.fn();
+    const remove = vi.fn(() => Promise.resolve());
 
     await render(
-      <PromptTemplatesPanel
+      <Panel
         activeTemplate={userTemplate}
         isActiveTemplateMissing={false}
-        catalog={createCatalog()}
+        catalog={createCatalog({ remove })}
         onApply={onApply}
         onCreate={vi.fn()}
         onDetach={onDetach}
@@ -367,20 +372,21 @@ describe('the prompt templates panel', () => {
     await act(async () => {
       await userEvent.click(host!.querySelector<HTMLButtonElement>('button[aria-label="Delete: Cinematic"]')!);
     });
-    const dialog = document.querySelector('[role="alertdialog"]')!;
-    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Delete')!;
 
-    await act(async () => {
-      await userEvent.click(confirm);
-    });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
 
-    expect(onDetach).toHaveBeenCalled();
+    await act(() => root?.unmount());
+    root = null;
+
+    await vi.waitFor(() => expect(onDetach).toHaveBeenCalledOnce());
+    expect(remove).toHaveBeenCalledExactlyOnceWith(userTemplate);
     expect(onApply).not.toHaveBeenCalled();
   });
 
   it('finds fuzzy template names', async () => {
     await render(
-      <PromptTemplatesPanel
+      <Panel
         activeTemplate={null}
         isActiveTemplateMissing={false}
         catalog={createCatalog()}
@@ -445,7 +451,7 @@ it('does not download a prompt-template export whose body finishes after account
   dependencies.apiFetch.mockResolvedValue({ blob: () => body });
 
   await render(
-    <PromptTemplatesPanel
+    <Panel
       activeTemplate={null}
       catalog={createCatalog({ exportCsv: exportPromptTemplates })}
       isActiveTemplateMissing={false}

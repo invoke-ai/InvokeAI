@@ -30,13 +30,13 @@ import {
   QuoteIcon,
   RulerIcon,
   ScalingIcon,
-  ScanIcon,
-  ScissorsIcon,
   ShuffleIcon,
   SlidersHorizontalIcon,
   SproutIcon,
   TypeIcon,
   type LucideIcon,
+  ImageUpscaleIcon,
+  SkipForwardIcon,
 } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -268,7 +268,7 @@ const REUSE_ITEMS: readonly ReuseItem[] = [
   },
   {
     capability: 'clipSkip',
-    icon: ScissorsIcon,
+    icon: SkipForwardIcon,
     kind: 'clipSkip',
     label: 'widgets.gallery.itemActions.recall.verbs.clipSkip',
     value: 'use-clip-skip',
@@ -602,11 +602,11 @@ const UpscaleSubMenu = ({
   return (
     <ContextSubMenu
       hint={guided ? t('widgets.gallery.itemMenu.upscaleHint') : undefined}
-      icon={ScanIcon}
+      icon={ImageUpscaleIcon}
       label={t('widgets.gallery.itemActions.upscale.label')}
     >
       <MenuActionItem
-        icon={ScanIcon}
+        icon={ImageUpscaleIcon}
         label={t('widgets.gallery.itemActions.upscale.sendTo')}
         value="send-to-upscale"
         onSelect={onSendToUpscale}

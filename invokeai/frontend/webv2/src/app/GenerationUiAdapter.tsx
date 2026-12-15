@@ -412,13 +412,6 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
           ),
         });
       },
-      restore: (preset, index) => {
-        const restored = reinsertPreset(getWorkbenchPreferences().generatePresets, preset, index);
-
-        if (restored) {
-          void patchWorkbenchPreferences({ generatePresets: restored });
-        }
-      },
       save: (label, values) => {
         const preset = { id: createUuid(), label, values };
 

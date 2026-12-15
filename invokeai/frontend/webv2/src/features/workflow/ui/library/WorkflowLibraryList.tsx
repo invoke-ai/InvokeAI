@@ -71,7 +71,7 @@ const PLACEHOLDER_THUMBNAIL_PROPS = {
   aspectRatio: 3 / 2,
   bg: 'fg/10',
   flexShrink: 0,
-  rounded: 'sm',
+  rounded: 'xs',
   w: '3.375rem',
 } as const;
 const PLACEHOLDER_LINE_PROPS = { bg: 'fg/10', display: 'block', h: '2', rounded: 'full', w: '8rem' } as const;

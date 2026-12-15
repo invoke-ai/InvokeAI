@@ -53,6 +53,13 @@ export const getModelTypeLabel = (type: ModelTaxonomyType): string =>
 export const getModelTypePluralLabel = (type: ModelTaxonomyType): string =>
   categoryByType.get(type)?.pluralLabel ?? `${toTitleCase(type)} Models`;
 
+const COMMON_NOUNS =
+  /\b(Adapters|Control|Decoders|Embeddings|Embeds|Encoders|External|Generators|Image|Main|Models|Text)\b/g;
+
+/** The plural label inside a sentence: acronyms and product names keep their case ("VAEs", "T5 encoders"). */
+export const getModelTypePluralPhrase = (type: ModelTaxonomyType): string =>
+  getModelTypePluralLabel(type).replace(COMMON_NOUNS, (word) => word.toLowerCase());
+
 const categoryRankByType = new Map<ModelTaxonomyType, number>(
   MODEL_CATEGORIES.map((category, index) => [category.type, index])
 );

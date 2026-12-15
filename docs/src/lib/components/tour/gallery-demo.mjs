@@ -42,6 +42,8 @@ export const GALLERY_DEMO_BOARDS = [
 ];
 
 export const GALLERY_DEMO_INITIAL_BOARD_ID = 'concept-art';
+/** Where new results go until the reader chooses otherwise: the project's inbox, as in the app. */
+export const GALLERY_DEMO_DEFAULT_DESTINATION_ID = 'inbox';
 
 /** @param {string} id @param {string} boardId @param {GalleryDemoView} view @param {string} image */
 const item = (id, boardId, view, image, name, prompt, createdAt, starred = false, width = 1024, height = 1024) => ({
@@ -142,32 +144,49 @@ export const getBoardCounts = (items, boardId) => {
 };
 
 /**
- * What the grid shows: the listing for the board, view and search in the chosen order, and the pinned Starred strip
- * above it. With the starred filter on, the listing holds only starred items and there is no strip, which would
- * repeat it.
- * @param {readonly GalleryDemoItem[]} items
- * @param {{ boardId: string, view: GalleryDemoView, starredOnly: boolean, searchTerm: string, order: 'DESC' | 'ASC' }} filter
+ * @typedef {object} GalleryDemoFilter
+ * @property {string} boardId
+ * @property {GalleryDemoView} view
+ * @property {'all' | 'image' | 'video'} media
+ * @property {boolean} starredOnly
+ * @property {string} searchTerm
+ * @property {boolean} searchAllBoards widens a search to every board; without a search it does nothing
+ * @property {'DESC' | 'ASC'} order
  */
-export const getGridSections = (items, { boardId, view, starredOnly, searchTerm, order }) => {
+
+/**
+ * What the grid shows, in the chosen order: the starred items pinned in a strip, and the rest in the listing below it.
+ * With the starred filter on, the listing holds the starred items and there is no strip.
+ * @param {readonly GalleryDemoItem[]} items
+ * @param {GalleryDemoFilter} filter
+ */
+export const getGridSections = (items, { boardId, view, media, starredOnly, searchTerm, searchAllBoards, order }) => {
+  // Every item of the demo is an image.
+  if (media === 'video') return { starred: [], listing: [] };
   const term = searchTerm.trim().toLowerCase();
   const matches = (/** @type {GalleryDemoItem} */ entry) =>
     !term || `${entry.name} ${entry.prompt}`.toLowerCase().includes(term);
-  const listed = items
-    .filter((entry) => entry.boardId === boardId && entry.view === view && matches(entry))
+  const onBoard = (/** @type {GalleryDemoItem} */ entry) => (term && searchAllBoards) || entry.boardId === boardId;
+  const shown = items
+    .filter((entry) => onBoard(entry) && entry.view === view && matches(entry))
     .sort((left, right) => (order === 'DESC' ? right.createdAt - left.createdAt : left.createdAt - right.createdAt));
-  const starred = listed.filter((entry) => entry.starred);
+  const starred = shown.filter((entry) => entry.starred);
 
-  return starredOnly ? { starred: [], listing: starred } : { starred, listing: listed };
+  return starredOnly ? { starred: [], listing: starred } : { starred, listing: shown.filter((entry) => !entry.starred) };
 };
 
 /**
- * The grid's empty state: `upload` for a board with nothing in the view, or the message the app shows when a filter
- * or search hides everything. Null when the listing has items.
- * @param {number} listingCount
- * @param {{ starredOnly: boolean, searchTerm: string }} filter
+ * The grid's empty state: `upload` for a board with nothing in the view, `media` when the media filter hides
+ * everything, which the app offers to lift, or a `message` for a search or the starred filter. Null when the strip or
+ * the listing has items.
+ * @param {number} shownCount
+ * @param {Pick<GalleryDemoFilter, 'media' | 'starredOnly' | 'searchTerm'>} filter
  */
-export const getGridEmptyState = (listingCount, { starredOnly, searchTerm }) => {
-  if (listingCount > 0) return null;
+export const getGridEmptyState = (shownCount, { media, starredOnly, searchTerm }) => {
+  if (shownCount > 0) return null;
+  if (media !== 'all') {
+    return { kind: 'media', text: `No ${media === 'video' ? 'videos' : 'images'} match this board, tab, or search.` };
+  }
   if (starredOnly) return { kind: 'message', text: 'No starred items match this board, tab, or search.' };
   if (searchTerm.trim()) return { kind: 'message', text: 'No items match this board, tab, or search.' };
   return { kind: 'upload', text: 'Drop media here or click to upload' };

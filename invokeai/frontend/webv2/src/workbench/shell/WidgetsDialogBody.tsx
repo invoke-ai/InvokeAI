@@ -165,7 +165,7 @@ export const WidgetsDialogBody = ({ isOpen, onExitComplete }: { isOpen: boolean;
               </Stack>
             </Dialog.Body>
             <Dialog.Footer>
-              <Button data-widgets-done="" variant="ghost" onClick={closeWidgetsDialog}>
+              <Button data-widgets-done="" variant="outline" onClick={closeWidgetsDialog}>
                 {t('common.done')}
               </Button>
             </Dialog.Footer>
@@ -188,7 +188,8 @@ const WidgetsGroup = ({
   rows: readonly WidgetsListRow[];
 }) =>
   rows.length === 0 ? null : (
-    // Row surfaces bleed into the dialog padding so their text lines up with the description above.
+    // Row surfaces bleed into the dialog padding so their text lines up with the description above; the last button's
+    // margin brings it back to the same column.
     <Stack gap="0" mx="-2">
       <ListSectionHeader count={rows.length} label={label} />
       <ListStack label={label} dividers>
@@ -221,6 +222,7 @@ const WidgetsRow = ({ actions, row }: { actions: WidgetsListActions; row: Widget
             isOpenable ? (
               <Button
                 aria-label={t('shell.widgets.addNamed', { label: name })}
+                me="1"
                 size="xs"
                 variant="outline"
                 onClick={run('add')}
@@ -251,6 +253,7 @@ const WidgetsRow = ({ actions, row }: { actions: WidgetsListActions; row: Widget
               {/* The center always keeps one view, so its last one cannot be removed; the button says why. */}
               <Button
                 aria-label={t('shell.widgets.removeNamed', { label: name })}
+                me="1"
                 size="xs"
                 unavailableReason={row.isRequired ? t('widgets.requiredCenterView') : undefined}
                 variant="ghost"

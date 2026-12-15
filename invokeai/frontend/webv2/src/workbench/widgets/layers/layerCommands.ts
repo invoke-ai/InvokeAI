@@ -1,13 +1,16 @@
 import type {
+  CanvasAdjustmentEntry,
   CanvasCoreStoreCapability,
   CanvasDocumentCapability,
   CanvasDocumentContractV3,
   CanvasDocumentModel,
   CanvasEngineLayerCapability,
+  CanvasNodeContract,
   DocumentCommand,
   PrepareEditResult,
   StructuralCommitResult,
 } from '@workbench/canvas-engine/api';
+import type { PreparedCommit, PreparedCommitOutcome } from '@workbench/widgets/canvas/useStructuralCommit';
 import type { TFunction } from 'i18next';
 
 import { getDocumentIndex, isGroupNode, outermostNodes } from '@workbench/canvas-engine/api';
@@ -19,7 +22,7 @@ import { reportLayerOperation, reportStructuralCommit } from '@workbench/widgets
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { createEmptyPaintLayer, createLayerId, nextGroupName } from './layerOps';
+import { createAdjustmentEntry, createEmptyPaintLayer, createLayerId, nextGroupName } from './layerOps';
 
 export const prepareNewRasterLayer = (model: CanvasDocumentModel): PrepareEditResult => {
   const { document } = model;
@@ -327,6 +330,84 @@ export const useLayerCommandAvailability = (
     };
   }, [accepted]);
 };
+
+/** The selection's own locks, read live like the commands' availability; `none` for no nodes or a stale id. */
+export const useLayersLockState = (
+  engine: LayerCommandReadEngine | null,
+  ids: readonly string[]
+): 'locked' | 'unlocked' | 'none' =>
+  useCanvasDocumentRead(engine, () => {
+    const model = engine?.document.model() ?? null;
+    const nodes = model ? ids.map((id) => model.getNode(id)) : [];
+    if (nodes.length === 0 || nodes.some((node) => !node)) {
+      return 'none';
+    }
+    return nodes.every((node) => node?.isLocked) ? 'locked' : 'unlocked';
+  });
+
+/** Locks or unlocks `ids` together as one undo step. */
+export const setLayersLocked = (
+  commit: PreparedCommit,
+  t: TFunction,
+  ids: readonly string[],
+  isLocked: boolean
+): PreparedCommitOutcome =>
+  commit(t(isLocked ? 'widgets.layers.actions.lockSelected' : 'widgets.layers.actions.unlockSelected'), (model) =>
+    model.prepare({ type: 'set-locked', updates: ids.map((id) => ({ id, isLocked })) })
+  );
+
+/** Appends `entry` to the adjustments of a raster layer or group; null for any other node. */
+const addAdjustmentCommand = (
+  node: CanvasNodeContract | null,
+  entry: CanvasAdjustmentEntry
+): DocumentCommand | null => {
+  if (node?.type === 'raster') {
+    const before = node.adjustments ?? [];
+    return {
+      before: { adjustments: [...before], layerType: 'raster' },
+      config: { adjustments: [...before, entry], layerType: 'raster' },
+      id: node.id,
+      type: 'patch-config',
+    };
+  }
+  if (node?.type === 'group') {
+    const before = node.adjustments ?? [];
+    return {
+      before: { adjustments: [...before], layerType: 'group' },
+      config: { adjustments: [...before, entry], layerType: 'group' },
+      id: node.id,
+      type: 'patch-config',
+    };
+  }
+  return null;
+};
+
+const PROBE_ADJUSTMENT: CanvasAdjustmentEntry = { id: '\0adjustment', isEnabled: true, type: 'invert' };
+
+/** Whether `ids` is one node the model lets take a new adjustment: an unlocked raster layer or raster-stack group. */
+export const canAddAdjustment = (model: CanvasDocumentModel | null, ids: readonly string[]): boolean =>
+  !!model && ids.length === 1 && accepts(model, addAdjustmentCommand(model.getNode(ids[0]!), PROBE_ADJUSTMENT));
+
+export const useCanAddAdjustment = (engine: LayerCommandReadEngine | null, ids: readonly string[]): boolean =>
+  useCanvasDocumentRead(engine, () => canAddAdjustment(engine?.document.model() ?? null, ids));
+
+/** Appends a new `type` adjustment to node `id` as one undo step, against the committed node's adjustments. */
+export const addAdjustment = (
+  commit: PreparedCommit,
+  t: TFunction,
+  id: string,
+  type: CanvasAdjustmentEntry['type']
+): PreparedCommitOutcome =>
+  commit(t('widgets.layers.menu.addAdjustment'), (model) => {
+    const node = model.getNode(id);
+    const command = addAdjustmentCommand(node, createAdjustmentEntry(type));
+    if (command) {
+      return model.prepare(command);
+    }
+    return node
+      ? { actual: node.type, expected: ['raster', 'group'], status: 'wrong-type' }
+      : { ids: [id], status: 'missing' };
+  });
 
 /** The commands' dependencies for a panel surface: its engine, the app's error notices and the active language. */
 export const useLayerCommandDeps = (engine: LayerCommandEngine | null): LayerCommandDeps => {

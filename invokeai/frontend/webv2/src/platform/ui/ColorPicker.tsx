@@ -50,12 +50,16 @@ const SWATCH_GROUP_CSS = {
   gridTemplateColumns: 'repeat(auto-fill, minmax(var(--swatch-size, 1.25rem), 1fr))',
 };
 
+const CONTROL_HEIGHT_SWATCH = { boxSize: 'control.md', rounded: 'sm' } as const;
+
 const CHANNEL_ROW_CSS = { '& input': { minW: '0' } };
 const SLIDER_STACK_CSS = { minW: '0' };
 
 export interface ColorPickerProps {
   'aria-label': string;
   disabled?: boolean;
+  /** The swatch fills a form control's height, to sit level with the inputs beside it. */
+  isControlHeight?: boolean;
   size?: ColorPickerSize;
   swatches?: boolean | readonly string[];
   value: string;
@@ -151,6 +155,7 @@ const AlphaInput = ({
 export const ColorPicker = ({
   'aria-label': ariaLabel,
   disabled,
+  isControlHeight = false,
   onSampleColor,
   onValueChange,
   onValueChangeEnd,
@@ -284,7 +289,7 @@ export const ColorPicker = ({
       <ChakraColorPicker.Control>
         <ChakraColorPicker.Trigger aria-label={ariaLabel} data-fit-content>
           {withAlpha ? <ChakraColorPicker.TransparencyGrid size={TRANSPARENCY_CHECK_SIZE} /> : null}
-          <ChakraColorPicker.ValueSwatch />
+          <ChakraColorPicker.ValueSwatch {...(isControlHeight ? CONTROL_HEIGHT_SWATCH : undefined)} />
         </ChakraColorPicker.Trigger>
         {withValueText ? (
           <Text color="fg.muted" fontSize="md" fontVariantNumeric="tabular-nums">

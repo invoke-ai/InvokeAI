@@ -58,7 +58,7 @@ const SEGMENT_SX: SystemStyleObject = {
 };
 
 const DETERMINATE_SX: SystemStyleObject = {
-  bg: 'accent.solid',
+  bg: 'brand.fg',
   height: 'full',
   transition: 'width var(--wb-motion-duration-fast) linear',
 };
@@ -67,7 +67,7 @@ const INDETERMINATE_SX: SystemStyleObject = {
   '--animate-from-x': '-45%',
   '--animate-to-x': '100%',
   animation: 'position 1.1s ease infinite',
-  backgroundImage: 'linear-gradient(to right, transparent, {colors.accent.solid}, transparent)',
+  backgroundImage: 'linear-gradient(to right, transparent, {colors.brand.fg}, transparent)',
   insetBlock: 0,
   minWidth: '45%',
   position: 'absolute',
@@ -75,7 +75,7 @@ const INDETERMINATE_SX: SystemStyleObject = {
   ':root[data-reduce-motion=true] &': {
     animation: 'none',
     backgroundImage: 'none',
-    bg: 'accent.solid/40',
+    bg: 'brand.fg/40',
     insetInline: 0,
   },
 };

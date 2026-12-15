@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 
 import { Portal, Slider as ChakraSlider, Tooltip as ChakraTooltip } from '@chakra-ui/react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
+
+import { createTipStacking } from './Tooltip';
 
 export type SliderMark = number | { label: ReactNode; value: number };
 
@@ -42,20 +44,36 @@ const TOOLTIP_POSITIONING = {
 
 const formatValueDefault = (value: number): string => String(value);
 
-const SliderThumb = ({ index, isTooltipOpen, label }: { index: number; isTooltipOpen: boolean; label: string }) => (
-  <ChakraTooltip.Root closeDelay={0} open={isTooltipOpen} openDelay={0} positioning={TOOLTIP_POSITIONING}>
-    <ChakraTooltip.Trigger asChild>
-      <ChakraSlider.Thumb index={index}>
-        <ChakraSlider.HiddenInput />
-      </ChakraSlider.Thumb>
-    </ChakraTooltip.Trigger>
-    <Portal>
-      <ChakraTooltip.Positioner>
-        <ChakraTooltip.Content pointerEvents="none">{label}</ChakraTooltip.Content>
-      </ChakraTooltip.Positioner>
-    </Portal>
-  </ChakraTooltip.Root>
-);
+const SliderThumb = ({ index, isTooltipOpen, label }: { index: number; isTooltipOpen: boolean; label: string }) => {
+  const tooltipId = useId();
+  // Controlled, so each opening stacks anew over the overlays open by then.
+  const stacking = useMemo(() => (isTooltipOpen ? createTipStacking(tooltipId) : null), [isTooltipOpen, tooltipId]);
+  const positioning = useMemo<ChakraTooltip.RootProps['positioning']>(
+    () => ({
+      ...TOOLTIP_POSITIONING,
+      updatePosition: (details) => {
+        stacking?.place(details.floatingElement);
+        return details.updatePosition();
+      },
+    }),
+    [stacking]
+  );
+
+  return (
+    <ChakraTooltip.Root closeDelay={0} id={tooltipId} open={isTooltipOpen} openDelay={0} positioning={positioning}>
+      <ChakraTooltip.Trigger asChild>
+        <ChakraSlider.Thumb index={index}>
+          <ChakraSlider.HiddenInput />
+        </ChakraSlider.Thumb>
+      </ChakraTooltip.Trigger>
+      <Portal>
+        <ChakraTooltip.Positioner>
+          <ChakraTooltip.Content pointerEvents="none">{label}</ChakraTooltip.Content>
+        </ChakraTooltip.Positioner>
+      </Portal>
+    </ChakraTooltip.Root>
+  );
+};
 
 /** One thumb per value, with hover/drag tooltips and hover-revealed marks; supports single and range values. */
 export const Slider = ({

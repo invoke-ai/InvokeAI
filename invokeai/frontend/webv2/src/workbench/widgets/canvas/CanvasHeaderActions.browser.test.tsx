@@ -500,14 +500,14 @@ describe('CanvasHeaderActions frame menu', () => {
         .querySelectorAll('kbd'),
     ];
     expect(layerKeys).toHaveLength(2);
-    expect(layerKeys.at(-1)?.textContent).toBe('n');
+    expect(layerKeys.at(-1)?.textContent).toBe('N');
     expect(
       [
         ...menuItem(/^Fit frame to masks/)
           .element()
           .querySelectorAll('kbd'),
       ].at(-1)?.textContent
-    ).toBe('b');
+    ).toBe('B');
     for (const node of document.querySelectorAll('[role="menuitem"]')) {
       expect(node.querySelectorAll('p')).toHaveLength(1);
     }

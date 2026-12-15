@@ -1,4 +1,4 @@
-// Color tokens for the docs, generated from the app's Classic theme so the two never drift apart. The theme module is
+// Color tokens for the docs, generated from the app's Studio theme so the two never drift apart. The theme module is
 // `invokeai/frontend/webv2/src/platform/ui/theme/themes.ts`; `astro.config.mjs` imports it and hands it to this
 // integration, which serves its colors as `--invoke-*` custom properties from a virtual CSS module.
 // `src/styles/custom.css` maps those onto Starlight's variables and the docs' semantic tokens.
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 export const THEME_TOKENS_MODULE_ID = 'virtual:invoke-theme-tokens.css';
 const RESOLVED_MODULE_ID = `\0${THEME_TOKENS_MODULE_ID}`;
 
-const THEME_ID = 'classic';
+const THEME_ID = 'studio';
 const NEUTRAL_STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
 const PAIRED_COLORS = ['brand', 'accent'];
 const SINGLE_COLORS = ['danger', 'success', 'warning', 'inset', 'fill', 'grid', 'control'];
@@ -17,7 +17,7 @@ const COLOR_RE = /^(?:(?:oklch|oklab|lab|lch|rgba?|hsla?|color)\([^;{}]+\)|#[\da
 const UPDATE_HINT = 'Update docs/plugins/theme-tokens.mjs and docs/src/styles/custom.css to match.';
 
 /**
- * Reads the Classic theme's colors as token name -> CSS color, e.g. `neutral-950`, `accent`, `accent-contrast`.
+ * Reads the Studio theme's colors as token name -> CSS color, e.g. `neutral-950`, `accent`, `accent-contrast`.
  * Throws, failing the build, when the theme module no longer has the shape the docs styles are built on.
  * @param {unknown} themesModule the namespace of the app's `themes.ts`
  * @returns {Record<string, string>}
@@ -59,7 +59,7 @@ export const extractThemeTokens = (themesModule) => {
 const DERIVED_TOKENS = {
   // `bg.subtle`: the panel surface the fills below are mixed into.
   surface: 'var(--invoke-neutral-900)',
-  // `gray.hoverTint`: the foreground leaned toward the accent by Classic's `interactionTint`, applied at low alpha.
+  // `gray.hoverTint`: the foreground leaned toward the accent by Studio's `interactionTint`, applied at low alpha.
   'hover-tint': 'color-mix(in oklab, var(--invoke-accent) 15%, var(--invoke-neutral-50))',
   // `bg.hover` (`gray.hoverTint/10`): the hovered fill of tabs, rows and ghost buttons.
   'bg-hover': 'color-mix(in oklab, var(--invoke-hover-tint) 10%, transparent)',

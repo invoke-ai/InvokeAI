@@ -99,7 +99,7 @@ const StaleMediaStub = ({ label, onClear }: { label: string; onClear: () => void
   const { t } = useTranslation();
 
   return (
-    <HStack bg="bg.muted" gap="2" justify="space-between" p="2" rounded="md">
+    <HStack bg="bg.muted" gap="2" justify="space-between" p="3" rounded="sm">
       <Text color="fg.muted" fontSize="xs" textWrap="pretty">
         {label}
       </Text>
@@ -746,7 +746,11 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
                   </IconButton>
                 </HStack>
               </Field>
-              <Field helpText={twoStageHelpText} label={t('widgets.video.targetResolution')}>
+              <Field
+                helpText={twoStageHelpText}
+                hint="videoTargetResolution"
+                label={t('widgets.video.targetResolution')}
+              >
                 <Select
                   collection={targetResolutionCollection}
                   value={targetResolutionValue}
@@ -889,7 +893,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
                 {policy.ui.stgVisible ? (
                   <ScrubberField
                     defaultValue={policy.defaults.stgScale ?? undefined}
-                    helpText={t('widgets.video.stgHelp')}
+                    hint="videoStg"
                     inputMax={10}
                     label={t('widgets.video.stg')}
                     max={3}
@@ -902,7 +906,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
                 {policy.ui.modalityVisible ? (
                   <ScrubberField
                     defaultValue={policy.defaults.modalityScale ?? undefined}
-                    helpText={t('widgets.video.modalityHelp')}
+                    hint="videoModality"
                     inputMax={10}
                     label={t('widgets.video.modality')}
                     max={5}

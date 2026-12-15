@@ -18,6 +18,7 @@ import {
 } from '@workbench/canvas-engine/document-model/documentModel';
 import { getDocumentIndex, type CanvasNodeEntry } from '@workbench/canvas-engine/document/documentIndex';
 import { isGroupNode } from '@workbench/canvas-engine/document/documentTree';
+import { getPaintedCheckerColors } from '@workbench/canvas-engine/engineStores';
 import { applyToPoint, fromTRS } from '@workbench/canvas-engine/math/mat2d';
 import { hittableLayerRect, layerOutlineCorners } from '@workbench/canvas-engine/tools/moveHitTest';
 import { transformOverlayGeometry } from '@workbench/canvas-engine/transform/transformMath';
@@ -25,6 +26,8 @@ import { transformOverlayGeometry } from '@workbench/canvas-engine/transform/tra
 import type { FloatingSelectionFrame } from './floatingSelectionFrame';
 import type { VectorEditOverlay } from './vectorEditOverlay';
 import type { VectorGuideLayer } from './vectorGuides';
+
+import { NEUTRAL_SURROUND_GRID_COLOR } from './compositor';
 
 /** The SAM preview's resting overlay opacity — it sits over the layer it describes. */
 const SAM_PREVIEW_OPACITY = 0.45;
@@ -191,11 +194,12 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
         bbox: bboxPreview ?? doc.bbox,
         bboxHandles: activeTool === 'bbox',
         bboxOverlay: stores.bboxOverlay.get(),
-        // The checker's darker square is the theme's canvas surround (`bg.inset`).
-        bboxOverlayColor: stores.checkerColors.get().a,
+        // The checker's darker square is the canvas surround.
+        bboxOverlayColor: getPaintedCheckerColors(stores).a,
         colorLoupe: deps.getColorLoupe(doc),
         cursor: deps.getOverlayCursor(),
         gradientPreview: stores.gradientPreview.get(),
+        gridColor: stores.neutralSurround.get() ? NEUTRAL_SURROUND_GRID_COLOR : undefined,
         // Grid spans the viewport at bbox snap size, independent of document bounds.
         gridSize: stores.bboxGrid.get(),
         lassoPreview: stores.lassoPreview.get(),

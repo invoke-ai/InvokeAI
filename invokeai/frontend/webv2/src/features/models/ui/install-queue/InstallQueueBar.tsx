@@ -33,7 +33,7 @@ import {
 } from '@platform/ui/ManagerQueue';
 import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
-import { ChevronDownIcon, CircleStopIcon, PauseIcon, PlayIcon, RefreshCcwIcon } from 'lucide-react';
+import { ChevronDownIcon, CircleStopIcon, PauseIcon, PlayIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -248,7 +248,7 @@ export const InstallQueueBar = () => {
             ) : null}
             {hasBulkTargets ? <Separator h="4" mx="1" orientation="vertical" /> : null}
             <Button loading={isRefreshing} size="sm" variant="ghost" onClick={() => runRefresh(refreshInstalls)}>
-              <Icon as={RefreshCcwIcon} boxSize="3" />
+              <Icon as={RefreshCwIcon} boxSize="3" />
               {t('common.refresh')}
             </Button>
           </>

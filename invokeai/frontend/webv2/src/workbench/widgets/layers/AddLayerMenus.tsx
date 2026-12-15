@@ -1,7 +1,9 @@
 import type { ComponentProps } from 'react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
-import { IconButton, MenuContent } from '@platform/ui';
+import { IconButton } from '@platform/ui/Button';
+import { MenuContent } from '@platform/ui/Menu';
+import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { PlusIcon } from 'lucide-react';
 import { Fragment, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -16,9 +18,9 @@ import { useSelectedModelBase } from './useSelectedModelBase';
 
 type MenuPositioning = ComponentProps<typeof Menu.Root>['positioning'];
 
-const MENU_POSITIONING = { placement: 'bottom-end' } as const;
+const BUTTON_MENU_POSITIONING = { placement: 'top-start' } as const;
 
-/** Share grouped add-layer choices between header and empty-area menus; useAddLayer owns creation. */
+/** Share grouped add-layer choices between the footer and empty-area menus; useAddLayer owns creation. */
 const AddLayerMenuItems = () => {
   const { t } = useTranslation();
   const addLayer = useAddLayer();
@@ -55,17 +57,21 @@ const AddLayerMenuItems = () => {
   );
 };
 
-/** The tree strip's "+": the add-layer menu behind a trigger button. */
-export const LayersHeaderActions = () => {
+/** The footer's "+": every add-layer choice, opening upward. */
+export const AddLayerMenuButton = ({ disabled }: { disabled: boolean }) => {
   const { t } = useTranslation();
+  const ids = useTooltipTriggerIds();
+  const label = t('widgets.layers.addLayer');
 
   return (
-    <Menu.Root positioning={MENU_POSITIONING}>
-      <Menu.Trigger asChild>
-        <IconButton aria-label={t('widgets.layers.addLayer')} color="fg.muted" size="sm" variant="ghost">
-          <PlusIcon />
-        </IconButton>
-      </Menu.Trigger>
+    <Menu.Root ids={ids} lazyMount positioning={BUTTON_MENU_POSITIONING} unmountOnExit>
+      <Tooltip content={label} ids={ids} placement="top">
+        <Menu.Trigger asChild>
+          <IconButton aria-label={label} color="fg.muted" disabled={disabled} size="sm" variant="ghost">
+            <PlusIcon />
+          </IconButton>
+        </Menu.Trigger>
+      </Tooltip>
       <Portal>
         <Menu.Positioner>
           <AddLayerMenuItems />

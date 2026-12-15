@@ -63,10 +63,10 @@ import {
   ChevronRightIcon,
   CopyIcon,
   TrianglesCenterlineDashedVerticalIcon,
-  MergeIcon,
   MoreVerticalIcon,
   PaletteIcon,
-  SlidersHorizontalIcon,
+  SquaresUniteIcon,
+  SunMediumIcon,
 } from 'lucide-react';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -86,9 +86,11 @@ import type { LayerMenuDialogKind, LayerMenuDialogState } from './layerMenuState
 
 import { clearLayerChildSelection } from './layerChildSelection';
 import {
+  addAdjustment,
   deleteLayers,
   duplicateLayers,
   groupLayers,
+  setLayersLocked,
   ungroupLayers,
   useLayerCommandAvailability,
   useLayerCommandDeps,
@@ -128,7 +130,6 @@ import {
   copyRasterToRegionalGuidance,
   copyRegionalGuidanceToInpaintMask,
   createLayerId,
-  createAdjustmentEntry,
   createRegionalReferenceImage,
   fitLayerTransformToBbox,
   getControlTransparencyEffectPatch,
@@ -223,6 +224,8 @@ interface LayerMenuProps {
   beforeDangerItems?: ReactNode;
   /** Adds the legacy layer and Canvas group labels on the canvas surface. */
   showGroupLabels?: boolean;
+  /** Renames in place where the layer has a row (the layers panel); without it Rename opens a dialog. */
+  onRename?: (layerId: string) => void;
 }
 
 /** Per-layer actions shared by panel and canvas menus; dialogs live outside the closing menu portal. */
@@ -240,6 +243,7 @@ const LayerMenu = ({
   onDialogExitComplete,
   beforeDangerItems,
   showGroupLabels,
+  onRename,
 }: LayerMenuProps) => {
   const commitPrepared = usePreparedCommit(engine);
   const { t } = useTranslation();
@@ -537,11 +541,7 @@ const LayerMenu = ({
     const targets = actionTargets({ layer, selectedIds });
     if (targets.length > 1) {
       const index = getDocumentIndex(document);
-      const isLocked = !targets.every((id) => index.byId.get(id)?.node.isLocked ?? false);
-      commitPrepared(
-        t(isLocked ? 'widgets.layers.actions.lockSelected' : 'widgets.layers.actions.unlockSelected'),
-        (model) => model.prepare({ type: 'set-locked', updates: targets.map((id) => ({ id, isLocked })) })
-      );
+      setLayersLocked(commitPrepared, t, targets, !targets.every((id) => index.byId.get(id)?.node.isLocked ?? false));
       return;
     }
     patchBase(t('widgets.layers.actions.toggleLock'), { isLocked: !layer.isLocked });
@@ -556,7 +556,10 @@ const LayerMenu = ({
     [patchBase, t]
   );
 
-  const openRename = useCallback(() => setDialogKind('rename'), [setDialogKind]);
+  const openRename = useCallback(
+    () => (onRename ? onRename(layer.id) : setDialogKind('rename')),
+    [layer.id, onRename, setDialogKind]
+  );
   const closeDialog = useCallback(() => setDialogKind(null), [setDialogKind]);
   const openRunWorkflow = useCallback(() => setDialogKind('run-workflow'), [setDialogKind]);
   // Each close remounts the run dialog, closed, so the next open starts from a fresh form.
@@ -879,21 +882,9 @@ const LayerMenu = ({
 
   const handleAddAdjustment = useCallback(
     (type: CanvasAdjustmentEntry['type']) => {
-      if (layer.type !== 'raster') {
-        return;
-      }
-      const entry = createAdjustmentEntry(type);
-      const before = layer.adjustments ?? [];
-      commitPrepared(t('widgets.layers.menu.addAdjustment'), (model) =>
-        model.prepare({
-          before: { adjustments: [...before], layerType: 'raster' },
-          config: { adjustments: [...before, entry], layerType: 'raster' },
-          id: layer.id,
-          type: 'patch-config',
-        })
-      );
+      addAdjustment(commitPrepared, t, layer.id, type);
     },
-    [commitPrepared, layer, t]
+    [commitPrepared, layer.id, t]
   );
 
   const handleAddReferenceImage = useCallback(() => {
@@ -1129,12 +1120,14 @@ export const CanvasLayerContextMenu = ({
   target,
   showGroupLabels,
   onClose,
+  onRename,
 }: {
   beforeDangerItems?: ReactNode;
   engine: LayerContextMenuEngine | null;
   target: CanvasLayerContextMenuTarget | null;
   showGroupLabels?: boolean;
   onClose: () => void;
+  onRename?: (layerId: string) => void;
 }) => {
   // The layer a sibling dialog is anchored to.
   const [dialogState, setDialogState] = useState<(LayerMenuDialogState & { isOpen: boolean }) | null>(null);
@@ -1202,6 +1195,7 @@ export const CanvasLayerContextMenu = ({
       onOpenChange={handleOpenChange}
       onDialogExitComplete={handleDialogExitComplete}
       onDialogKindChange={handleDialogKindChange}
+      onRename={onRename}
     />
   );
 };
@@ -1211,11 +1205,15 @@ const stopPropagation = (event: { stopPropagation: () => void }): void => event.
 const SUBMENU_META: Record<LayerContextSubmenuId, { defaultLabel: string; icon: LucideIcon; labelKey: string }> = {
   'add-adjustment': {
     defaultLabel: 'Add adjustment',
-    icon: SlidersHorizontalIcon,
+    icon: SunMediumIcon,
     labelKey: 'widgets.layers.menu.addAdjustment',
   },
   arrange: { defaultLabel: 'Arrange', icon: ArrowUpDownIcon, labelKey: 'widgets.layers.menu.arrange' },
-  boolean: { defaultLabel: 'Boolean operations', icon: MergeIcon, labelKey: 'widgets.layers.menu.booleanOperations' },
+  boolean: {
+    defaultLabel: 'Boolean operations',
+    icon: SquaresUniteIcon,
+    labelKey: 'widgets.layers.menu.booleanOperations',
+  },
   'color-label': { defaultLabel: 'Color label', icon: PaletteIcon, labelKey: 'widgets.layers.menu.colorLabel' },
   'convert-to': { defaultLabel: 'Convert to', icon: ArrowRightLeftIcon, labelKey: 'widgets.layers.menu.convertTo' },
   'copy-to': { defaultLabel: 'Copy to', icon: CopyIcon, labelKey: 'widgets.layers.menu.copyTo' },

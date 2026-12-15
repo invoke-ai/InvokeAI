@@ -7,7 +7,7 @@ import type {
   WorkflowFormElement,
 } from '@features/workflow/contracts';
 
-import { Box, HStack, Icon, Input, Menu, Portal, Separator, Stack, Text, Textarea } from '@chakra-ui/react';
+import { Box, HStack, Icon, Input, Menu, Portal, Separator, Stack, Text } from '@chakra-ui/react';
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-jsx-as-prop */
 import {
   DndContext,
@@ -30,7 +30,7 @@ import { isSeedInputField } from '@features/workflow/graph';
 import { useInvocationTemplatesSelector, type InvocationTemplatesSnapshot } from '@features/workflow/react';
 import { requestNodeSelection, workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
 import { FieldDescriptionPopover } from '@features/workflow/ui/fields/FieldDescriptionPopover';
-import { getWorkflowNodeChromeProps } from '@features/workflow/ui/nodeChrome';
+import { getWorkflowNodeAppearance } from '@features/workflow/ui/nodeChrome';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import { useWorkflowHostCommands, useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
 import {
@@ -42,6 +42,7 @@ import {
 } from '@features/workflow/utility';
 import { Button, DropZone, IconButton, Tooltip } from '@platform/ui';
 import { MenuContent } from '@platform/ui/Menu';
+import { ResizableTextarea } from '@platform/ui/ResizableTextarea';
 import {
   Columns2Icon,
   CrosshairIcon,
@@ -89,6 +90,8 @@ import { NodeFieldSettingsPopover } from './NodeFieldSettingsPopover';
  * document reducer.
  */
 
+const TEXT_ELEMENT_HEIGHT_PX = 56;
+
 interface BuilderDndContextValue {
   activeElementId: string | null;
   form: WorkflowForm;
@@ -116,7 +119,7 @@ const BuilderDragGhost = ({ element }: { element: WorkflowFormElement }) => {
       opacity={0.85}
       px="1.5"
       py="0.5"
-      rounded="md"
+      rounded="sm"
       shadow="md"
     >
       <Icon as={GripVerticalIcon} boxSize="3" color="fg.subtle" flexShrink={0} />
@@ -187,14 +190,20 @@ const BuilderCardBase = ({
     id: formEdgeDroppableId(element.id),
   });
 
+  // Its node's colours, but one border: the node's outer ring would double up in a column of cards.
+  const { border, hoverBorder } = getWorkflowNodeAppearance({ invalid: isInvalid, selected: false });
+
   return (
     <Box ref={setDropRef} flex="1" minW="0" opacity={activeElementId === element.id ? 0.4 : 1} position="relative">
       <CardDropEdgeIndicator elementId={element.id} />
       <Box
+        borderColor={isHovered || isSelected ? hoverBorder : border}
+        borderWidth="1px"
         overflow="hidden"
         position="relative"
-        rounded="md"
-        {...getWorkflowNodeChromeProps({ invalid: Boolean(isInvalid), selected: Boolean(isHovered || isSelected) })}
+        rounded="sm"
+        transition="border-color var(--wb-motion-duration-fast) ease"
+        _hover={{ borderColor: hoverBorder }}
       >
         <HStack
           ref={setDragHandleRef}
@@ -493,15 +502,15 @@ const BuilderElementBase = ({
     case 'text': {
       return (
         <BuilderCard element={element} title={title}>
-          <Textarea
+          <ResizableTextarea
             aria-label={t('widgets.workflow.formBuilder.textLabel')}
             color="fg.muted"
+            defaultHeightPx={TEXT_ELEMENT_HEIGHT_PX}
             fontSize="xs"
-            minH="2.5rem"
+            minHeightPx={TEXT_ELEMENT_HEIGHT_PX}
             placeholder={t('widgets.workflow.formBuilder.textPlaceholder')}
-            resize="vertical"
+            resizeHandleAriaLabel={t('widgets.workflow.formBuilder.resizeText')}
             value={element.data.content}
-            variant="flushed"
             onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
               editGraph({ content: event.currentTarget.value, elementId: element.id, type: 'setFormElementContent' })
             }

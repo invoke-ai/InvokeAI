@@ -6,7 +6,7 @@ import { noteQueueCancelRequested } from '@features/queue/runtime/cancelRequests
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button } from '@platform/ui/Button';
-import { LayersIcon } from 'lucide-react';
+import { ListXIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -70,7 +70,7 @@ export const QueueItemDetailActions = ({ item }: { item: QueueItemReadModel }) =
 
   return (
     <Button loading={busy} size="sm" variant="subtle" onClick={onCancelBatch}>
-      <Icon as={LayersIcon} boxSize="3" />
+      <Icon as={ListXIcon} boxSize="3" />
       {t('widgets.queue.cancelBatch')}
     </Button>
   );

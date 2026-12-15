@@ -60,7 +60,7 @@ describe('overlay chrome across device-pixel ratios', () => {
 describe('bbox frame over any content', () => {
   const FRAME_CSS_SIZE = 400;
   type Rgb = readonly number[];
-  const ACCENT = [59, 130, 246] as const;
+  const CORE = [115, 115, 115] as const;
   const DPR_ZOOMS = [1, 1.25, 1.5, 2].flatMap((dpr) => [0.5, 1, 2.6].map((zoom) => [dpr, zoom] as const));
 
   const renderFrame = (dpr: number, zoom: number, background: Rgb, handles = false) => {
@@ -109,12 +109,12 @@ describe('bbox frame over any content', () => {
     pixel[3] === 255 && color.every((channel, index) => Math.abs(pixel[index]! - channel) <= 3);
 
   const coreOf = (overlay: readonly Rgb[]): number[] =>
-    overlay.flatMap((pixel, index) => (isOpaque(pixel, ACCENT) ? [index] : []));
+    overlay.flatMap((pixel, index) => (isOpaque(pixel, CORE) ? [index] : []));
 
   it.each(DPR_ZOOMS)(
-    'draws a crisp accent core centred where the edge falls, one hairline wide at any zoom (%sx, zoom %s)',
+    'draws a crisp core centred where the edge falls, one hairline wide at any zoom (%sx, zoom %s)',
     (dpr, zoom) => {
-      const { edge, overlay, start } = acrossTopEdge(dpr, zoom, ACCENT);
+      const { edge, overlay, start } = acrossTopEdge(dpr, zoom, CORE);
       const core = coreOf(overlay);
 
       expect(core).toHaveLength(Math.max(1, Math.round(dpr)));

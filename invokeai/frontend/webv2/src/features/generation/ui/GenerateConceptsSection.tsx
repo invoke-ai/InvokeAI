@@ -142,11 +142,7 @@ export const GenerateConceptsContent = ({
         />
       </Field>
 
-      {rows ?? (
-        <Text color="fg.muted" fontSize="xs">
-          {t('widgets.generate.addConceptsHelp')}
-        </Text>
-      )}
+      {rows}
     </Stack>
   );
 };

@@ -36,7 +36,7 @@ const controlSizes = <T>(
  */
 const arrowClearOfCorners = (visibleSize: string) => ({
   '--arrow-visible-size': visibleSize,
-  '--arrow-clearance': 'min(calc({radii.md} + 2px), calc(var(--arrow-visible-size) * 1000))',
+  '--arrow-clearance': 'min(calc({radii.lg} + 2px), calc(var(--arrow-visible-size) * 1000))',
   '--arrow-size': 'calc(var(--arrow-visible-size) + 2 * var(--arrow-clearance))',
   borderColor: 'transparent',
   borderStyle: 'solid',
@@ -77,7 +77,8 @@ export const tooltipSlotRecipe = defineSlotRecipe({
       borderWidth: '1px',
       boxShadow: 'lg',
       color: 'fg',
-      // Page tips sit beneath overlays, dialog backdrops (modal - 1) and toasts; Tooltip raises tips inside overlays.
+      // Page tips sit beneath overlays, dialog backdrops (modal - 1) and toasts; Tooltip raises a tip over any overlay
+      // already open when it opens.
       zIndex: 'calc({zIndex.modal} - 2)',
       // Chakra's `fast` scale-fade drags on an annotation this small.
       _open: { ...chakraSlotRecipes.tooltip.base?.content?._open, animationDuration: 'faster' },
@@ -154,15 +155,25 @@ export const popoverSlotRecipe = defineSlotRecipe({
       ...arrowTipOutsideContent,
     },
   },
+  // The 12px body gap for bare text and forms; list popovers drop it and use the parts in `Popover.tsx`.
+  defaultVariants: { size: 'xs' },
 });
 
-/** White status text stays AA: success and warning use 700 fills, since Chakra's green/orange 600 are too light. */
+const NEUTRAL_TOAST = { bg: 'bg.panel', color: 'fg' } as const;
+
 export const toastSlotRecipe = defineSlotRecipe({
   ...chakraSlotRecipes.toast,
   base: {
     ...chakraSlotRecipes.toast.base,
     root: {
       ...chakraSlotRecipes.toast.base?.root,
+      ...NEUTRAL_TOAST,
+      borderColor: 'border',
+      borderRadius: 'lg',
+      borderWidth: '1px',
+      pe: '3',
+      ps: '3',
+      py: '3',
       '&[data-overlap][data-sibling]': { overflow: 'hidden' },
       '&[data-overlap][data-sibling] > *': {
         opacity: 0,
@@ -179,25 +190,15 @@ export const toastSlotRecipe = defineSlotRecipe({
         transition: 'none',
         _closed: { transition: 'none' },
       },
-      // The 700 steps need white text in dark modes, and Chakra's lightening hover fails AA on red, so hover darkens.
-      '&[data-type=error]': {
-        ...chakraSlotRecipes.toast.base?.root?.['&[data-type=error]'],
-        '--toast-trigger-bg': '{black/20}',
-      },
-      '&[data-type=success]': {
-        ...chakraSlotRecipes.toast.base?.root?.['&[data-type=success]'],
-        bg: 'green.700',
-        color: 'white',
-        '--toast-trigger-bg': '{black/20}',
-      },
-      '&[data-type=warning]': {
-        ...chakraSlotRecipes.toast.base?.root?.['&[data-type=warning]'],
-        bg: 'orange.700',
-        color: 'white',
-        '--toast-trigger-bg': '{black/20}',
-      },
+      // Every type shares one neutral card; the kind tile alone carries the status.
+      '&[data-type=error]': NEUTRAL_TOAST,
+      '&[data-type=success]': NEUTRAL_TOAST,
+      '&[data-type=warning]': NEUTRAL_TOAST,
     },
-    description: { ...chakraSlotRecipes.toast.base?.description, opacity: 1 },
+    title: { ...chakraSlotRecipes.toast.base?.title, fontWeight: 'semibold', marginEnd: '0', textStyle: 'md' },
+    description: { ...chakraSlotRecipes.toast.base?.description, color: 'fg.muted', opacity: 1, textStyle: 'md' },
+    // In the card's flow, so text never runs under it. Chakra merges its own recipe in, so an omitted `position` stays.
+    closeTrigger: { position: 'static' },
   },
 });
 
@@ -248,7 +249,7 @@ export const tabsSlotRecipe = defineSlotRecipe({
         trigger: {
           ...chakraSlotRecipes.tabs.variants?.variant?.subtle?.trigger,
           // Translucent hover stays visible on muted chrome; preserve selected accent fills for navigation.
-          borderRadius: 'control',
+          borderRadius: 'sm',
           _hover: {
             '&:not([data-selected])': { bg: 'gray.hoverTint/10', color: 'fg' },
           },
@@ -301,7 +302,7 @@ export const buttonRecipe = defineRecipe({
   ...chakraRecipes.button,
   base: {
     ...chakraRecipes.button.base,
-    borderRadius: 'control',
+    borderRadius: 'sm',
     // Chakra's `moderate` hover fade reads as lag on a busy workbench.
     transitionDuration: 'faster',
   },
@@ -327,7 +328,8 @@ export const buttonRecipe = defineRecipe({
       },
       plain: {
         ...chakraRecipes.button.variants?.variant?.plain,
-        _hover: { bg: 'colorPalette.hoverTint/10' },
+        // Reads as a text link, usually without padding, so a hover fill would hug its letters.
+        _hover: { color: 'fg', textDecoration: 'underline' },
       },
       // Use translucent tint so subtle buttons retain their palette hue across surfaces.
       subtle: {
@@ -361,14 +363,14 @@ export const segmentGroupSlotRecipe = defineSlotRecipe({
     ...chakraSlotRecipes.segmentGroup.base,
     root: {
       ...chakraSlotRecipes.segmentGroup.base?.root,
-      // Concentric with the root: the 5px control radius less the 1px border and 2px inset.
-      '--segment-radius': 'radii.xs',
+      // The small button radius: softer than the 2px that would be exactly concentric, which reads as square.
+      '--segment-radius': 'calc({radii.sm} - 1px)',
       '--segment-inset': 'spacing.0.5',
       '--segment-gap': 'spacing.0.5',
       '--segment-indicator-shadow': 'none',
       bg: 'transparent',
       borderColor: 'border.subtle',
-      borderRadius: 'control',
+      borderRadius: 'sm',
       borderWidth: '1px',
       boxShadow: 'none',
       gap: 'var(--segment-gap)',
@@ -575,6 +577,8 @@ export const numberInputSlotRecipe = defineSlotRecipe({
     input: {
       ...chakraSlotRecipes.numberInput.base?.input,
       ...formControlInteraction,
+      fontFamily: 'mono',
+      fontVariantNumeric: 'tabular-nums',
     },
   },
 });
@@ -582,14 +586,14 @@ export const numberInputSlotRecipe = defineSlotRecipe({
 export const dropdownContent = {
   bg: 'bg.muted',
   borderColor: 'border.emphasized',
-  borderRadius: 'md',
+  borderRadius: 'lg',
   borderWidth: '1px',
   boxShadow: 'lg',
   color: 'fg',
 };
 
 export const dropdownItem = {
-  borderRadius: 'l2',
+  borderRadius: 'sm',
   '&[data-danger]': {
     color: 'fg.error',
     _highlighted: { bg: 'bg.error' },
@@ -790,8 +794,8 @@ export const dialogSlotRecipe = defineSlotRecipe({
       ...chakraSlotRecipes.dialog.base?.footer,
       gap: '2',
       px: '4',
-      pt: '1',
-      pb: '3',
+      pt: '0',
+      pb: '4',
     },
     title: {
       ...chakraSlotRecipes.dialog.base?.title,
@@ -827,6 +831,9 @@ export const scrollAreaSlotRecipe = defineSlotRecipe({
   },
 });
 
+/** Halfway to the foreground beats the rest border in every theme, high contrast included. */
+const CHECKBOX_STRONG_BORDER = 'color-mix(in oklab, {colors.border.emphasized}, {colors.fg})';
+
 /** A 6px invisible outset gives the 12px control a 24px target without reaching a neighbour 8px away. */
 export const checkboxSlotRecipe = defineSlotRecipe({
   ...chakraSlotRecipes.checkbox,
@@ -848,10 +855,7 @@ export const checkboxSlotRecipe = defineSlotRecipe({
         control: {
           ...chakraSlotRecipes.checkbox.variants?.variant?.solid?.control,
           _hover: {
-            // Halfway to the foreground beats the rest border in every theme, high contrast included.
-            '&[data-state=unchecked]:not([data-invalid])': {
-              borderColor: 'color-mix(in oklab, {colors.border.emphasized}, {colors.fg})',
-            },
+            '&[data-state=unchecked]:not([data-invalid])': { borderColor: CHECKBOX_STRONG_BORDER },
             '&:is([data-state=checked], [data-state=indeterminate]):not([data-invalid])': {
               bg: 'colorPalette.solid/90',
               borderColor: 'colorPalette.solid/90',
@@ -961,13 +965,13 @@ export const colorPickerSlotRecipe = defineSlotRecipe({
     },
     swatch: {
       ...chakraSlotRecipes.colorPicker.base?.swatch,
-      borderRadius: 'l1',
+      borderRadius: 'xs',
       boxShadow: 'inset 0 0 0 1px {colors.border.image}',
     },
     swatchTrigger: {
       ...chakraSlotRecipes.colorPicker.base?.swatchTrigger,
       borderColor: 'transparent',
-      borderRadius: 'l1',
+      borderRadius: 'xs',
       borderWidth: '1px',
       transitionDuration: 'fast',
       transitionProperty: 'border-color',
@@ -981,6 +985,7 @@ export const colorPickerSlotRecipe = defineSlotRecipe({
     channelInput: {
       ...chakraSlotRecipes.colorPicker.base?.channelInput,
       ...formControlInteraction,
+      fontFamily: 'mono',
       fontVariantNumeric: 'tabular-nums',
       px: '1',
       textAlign: 'center',
@@ -1045,7 +1050,7 @@ export const panelRecipe = defineRecipe({
   base: {
     bg: 'bg.subtle',
     borderColor: 'border.subtle',
-    borderRadius: 'md',
+    borderRadius: 'sm',
     borderWidth: '1px',
     display: 'flex',
     flexDirection: 'column',
@@ -1088,22 +1093,16 @@ const rowSurface = {
   _disabled: { cursor: 'not-allowed', opacity: 0.5 },
 } as const;
 
-/** Emphasis levels: `accent` marks the one active row, `selected` marks checked rows. */
+/**
+ * Emphasis levels: `active` marks the one active row and `selected` marks checked rows; solid fills are for actions.
+ * `emphasized` is the active row's fill where muted text sits straight on it, since `active` costs that text contrast.
+ */
 const rowTones = {
   none: {},
   muted: { bg: 'bg.muted' },
   selected: { bg: 'bg.emphasized/60', [ROW_POINTED]: { bg: 'bg.emphasized/60' } },
   emphasized: { bg: 'bg.emphasized', [ROW_POINTED]: { bg: 'bg.emphasized' } },
-  brand: {
-    bg: 'brand.subtle',
-    color: 'brand.fg',
-    [ROW_POINTED]: { bg: 'brand.subtle' },
-  },
-  accent: {
-    bg: 'accent.solid',
-    color: 'accent.contrast',
-    [ROW_POINTED]: { bg: 'accent.solid' },
-  },
+  active: { bg: 'bg.selected', [ROW_POINTED]: { bg: 'bg.selected' } },
 } as const;
 
 export const rowRecipe = defineRecipe({
@@ -1120,7 +1119,7 @@ export const rowRecipe = defineRecipe({
   defaultVariants: { active: 'none' },
 });
 
-/** The checkbox sits beside the primary button, never inside it; accent recolors muted text for the solid fill. */
+/** The checkbox sits beside the primary button, never inside it. */
 export const listItemSlotRecipe = defineSlotRecipe({
   slots: [
     'root',
@@ -1225,10 +1224,12 @@ export const listItemSlotRecipe = defineSlotRecipe({
     active: {
       none: {},
       selected: { root: rowTones.selected },
-      accent: {
-        root: rowTones.accent,
-        description: { color: 'accent.contrast', opacity: 0.85 },
-        trailing: { color: 'accent.contrast' },
+      // Muted text and the checkbox's rest border lose their contrast on the fill.
+      active: {
+        root: rowTones.active,
+        check: { '& [data-part=control][data-state=unchecked]': { borderColor: CHECKBOX_STRONG_BORDER } },
+        description: { color: 'fg/85' },
+        trailing: { color: 'fg/85' },
       },
     },
     density: {
@@ -1286,13 +1287,6 @@ export const listSectionHeaderSlotRecipe = defineSlotRecipe({
       lineHeight: 'shorter',
     },
   },
-  variants: {
-    placement: {
-      list: {},
-      bar: { root: { alignItems: 'center', pb: '0' } },
-    },
-  },
-  defaultVariants: { placement: 'list' },
 });
 
 /** Trimmed to cap height so flex centring aligns letters with the icon; without `text-box` the full line box stays. */
@@ -1309,7 +1303,7 @@ export const chipRecipe = defineRecipe({
     // Fill the host row, so a progress hairline keeps to its bottom edge however tall the trimmed label is.
     alignSelf: 'stretch',
     // The status bar's hover and active fill radius, which the progress hairline is clipped to.
-    borderRadius: 'control',
+    borderRadius: 'sm',
     display: 'inline-flex',
     flexShrink: '0',
     fontSize: 'xs',
@@ -1323,7 +1317,6 @@ export const chipRecipe = defineRecipe({
   variants: {
     tone: {
       neutral: {},
-      brand: { bg: 'brand.subtle', color: 'brand.fg' },
       accent: { color: 'accent.solid' },
       error: { color: 'fg.error' },
       success: { color: 'fg.success' },
@@ -1368,7 +1361,7 @@ export const themeCardRecipe = defineSlotRecipe({
     },
     preview: {
       borderColor: 'border.subtle',
-      borderRadius: 'md',
+      borderRadius: 'sm',
       borderWidth: '1px',
       display: 'flex',
       h: '8',
@@ -1441,14 +1434,19 @@ const resizeCapsule = {
   borderWidth: '1px',
   boxShadow: 'xs',
   content: '""',
+  // The line and the resize cursor mark the divider; the capsule shows once the pointer finds it.
+  opacity: 0,
   position: 'absolute',
-  transition: 'border-color var(--wb-motion-duration-fast) ease',
+  transition: 'border-color var(--wb-motion-duration-fast) ease, opacity var(--wb-motion-duration-fast) ease',
 } as const;
 const resizeCapsuleStates = {
-  '&:hover::after, &[data-dragging]::after': { borderColor: 'fg.subtle' },
-  '&:focus-visible::after': { outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
+  '&:hover::after, &[data-dragging]::after': { borderColor: 'fg.subtle', opacity: 1 },
+  '&:focus-visible::after': { opacity: 1, outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
+  // No hover to reveal it.
+  '@media (hover: none), (pointer: coarse)': { '&::after': { opacity: 1 } },
+  '[data-outlined] > &::after': { borderColor: 'accent.solid', opacity: 1 },
+  // Last: an armed collapse hides the capsule over every other state.
   '&[data-collapse-armed]::after': { opacity: 0 },
-  '[data-line-hidden] > &::after': { borderColor: 'accent.solid' },
 } as const;
 
 /** The hit strip extends toward the end side, away from the previous pane's scrollbar. */
@@ -1458,10 +1456,9 @@ export const resizeHandleSlotRecipe = defineSlotRecipe({
     root: {
       flexShrink: '0',
       position: 'relative',
-      // Above region outlines (zIndex 4) so the capsule masks an outline passing through it.
-      zIndex: 5,
+      // No stacking context of its own: a region outline (zIndex 4) paints over the line (3) but under the capsule (5).
       // A border, not a 1px background: backgrounds can round to two device pixels at fractional scales.
-      _before: { borderColor: 'border.subtle', content: '""', inset: '0', position: 'absolute' },
+      _before: { borderColor: 'border.subtle', content: '""', inset: '0', position: 'absolute', zIndex: 3 },
       '&[data-line-hidden]::before, &:has([data-collapse-armed])::before': { borderColor: 'transparent' },
     },
     handle: {
@@ -1480,6 +1477,7 @@ export const resizeHandleSlotRecipe = defineSlotRecipe({
           left: '-1px',
           top: '0',
           w: '9px',
+          zIndex: 5,
           _after: { ...resizeCapsule, h: '25px', left: '-3px', top: '50%', transform: 'translateY(-50%)', w: '9px' },
           ...resizeCapsuleStates,
         },
@@ -1492,6 +1490,7 @@ export const resizeHandleSlotRecipe = defineSlotRecipe({
           left: '0',
           right: '0',
           top: '-1px',
+          zIndex: 5,
           _after: { ...resizeCapsule, h: '9px', left: '50%', top: '-3px', transform: 'translateX(-50%)', w: '25px' },
           ...resizeCapsuleStates,
         },

@@ -19,7 +19,7 @@ import {
 } from '@chakra-ui/react';
 import { getModelBaseColorPalette, getModelBaseLabel, getModelBaseLongLabel } from '@features/models/core/baseIdentity';
 import { getModelPickerGroups, getQualifyingType, hasModelPickerCandidates } from '@features/models/core/library';
-import { getModelTypeLabel, getModelTypePluralLabel } from '@features/models/core/taxonomy';
+import { getModelTypeLabel, getModelTypePluralPhrase } from '@features/models/core/taxonomy';
 import { getModelImageUrl } from '@features/models/data/api';
 import { ensureModelsLoaded, useModelsSelector } from '@features/models/data/modelsStore';
 import { useModelsUi } from '@features/models/ui/ModelsUiContext';
@@ -28,7 +28,7 @@ import { setPickerBaseFilters, setPickerCompactView, useModelsUiSelector } from 
 import { formatBytes } from '@platform/i18n/languages';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { areArraysEqual } from '@platform/state/selectors';
-import { Button, CloseButton, IconButton, PopoverContent, Tooltip } from '@platform/ui';
+import { Button, CloseButton, INSET_BUTTON_PROPS, IconButton, PopoverContent, Tooltip } from '@platform/ui';
 import { FieldInsideLabel, INSIDE_LABEL_INSET, useFieldLabelId, useInsideFieldLabel } from '@platform/ui/Field';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { Picker } from '@platform/ui/Picker';
@@ -95,6 +95,13 @@ const useLazyRelatedModelKeys = (modelKey: string | null): readonly string[] | n
 
   return relatedKeys;
 };
+
+/** Holds the 24px clear button as far from the field's end as its height leaves above and below, and the value 4px off it. */
+const CLEARABLE_INSETS = {
+  md: { button: '2px', value: '29px' },
+  lg: { button: '4px', value: '31px' },
+  xl: { button: '6px', value: '33px' },
+} as const;
 
 export const ModelSelect = ({
   className,
@@ -246,9 +253,7 @@ export const ModelSelect = ({
   const hasMixedTypes = useMemo(() => new Set(candidates.map(effectiveType)).size > 1, [candidates, effectiveType]);
   const scopeLabel =
     scopeLabelOverride ??
-    (modelTypes.length === 1
-      ? getModelTypePluralLabel(modelTypes[0] ?? 'main').toLowerCase()
-      : t('models.scopeModels'));
+    (modelTypes.length === 1 ? getModelTypePluralPhrase(modelTypes[0] ?? 'main') : t('models.scopeModels'));
   const listLabel = t('models.scopeAvailable', { scope: scopeLabel });
   const emptyMessage = isAllExcluded
     ? t('models.scopeAllAdded', { scope: scopeLabel })
@@ -361,7 +366,7 @@ export const ModelSelect = ({
               fontWeight={insideLabel ? 'normal' : undefined}
               justifyContent="space-between"
               minW="0"
-              pe={canClear ? '7' : '2'}
+              pe={canClear ? CLEARABLE_INSETS[size].value : '2'}
               ps={insideLabel ? INSIDE_LABEL_INSET : '2'}
               size={size}
               transitionDuration="fast"
@@ -395,11 +400,11 @@ export const ModelSelect = ({
           </Popover.Trigger>
           {canClear ? (
             <CloseButton
+              {...INSET_BUTTON_PROPS}
               aria-label={t('models.clearSelectedModel')}
               disabled={isDisabled}
-              insetEnd="1"
+              insetEnd={CLEARABLE_INSETS[size].button}
               position="absolute"
-              size="sm"
               top="50%"
               transform="translateY(-50%)"
               zIndex="1"
@@ -661,7 +666,7 @@ const ModelOptionContent = ({
           ) : null}
         </HStack>
         {showDetail && enableDescription && model.description ? (
-          <Text color="fg.subtle" fontSize="xs" lineClamp={2}>
+          <Text color="fg.subtle" fontSize="xs" lineClamp={2} lineHeight="shorter">
             {model.description}
           </Text>
         ) : null}

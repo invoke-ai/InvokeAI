@@ -30,7 +30,7 @@ const INSIDE_CONTROL_CSS = {
   ...inputShellInteraction,
   alignItems: 'center',
   borderColor: 'border',
-  borderRadius: 'l2',
+  borderRadius: 'sm',
   borderWidth: '1px',
   display: 'flex',
   // The label carries the inset and the gap before the value as its own padding, full height, so a click anywhere left

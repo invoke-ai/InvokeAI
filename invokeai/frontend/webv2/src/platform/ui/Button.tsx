@@ -83,6 +83,24 @@ export const useUnavailableControl = (reason: string | undefined, describedBy: s
   };
 };
 
+/** The 4px corner of a button too small for the control radius: soft enough to match it, yet inside a 5px parent. */
+export const SMALL_BUTTON_RADIUS = 'calc({radii.sm} - 1px)';
+
+/**
+ * Every ghost icon button inside a field or a row, so neighbours match and none reshapes itself for the corner beside it.
+ * The fill stops 2px short of its 24px target, which keeps it clear of the edge. The border takes its width off the
+ * radius, so the extra 2px leaves the fill with SMALL_BUTTON_RADIUS.
+ */
+export const INSET_BUTTON_PROPS = {
+  css: {
+    backgroundClip: 'padding-box',
+    borderColor: 'transparent',
+    borderRadius: 'calc({radii.sm} + 1px)',
+    borderWidth: '2px',
+  },
+  size: 'sm',
+} as const;
+
 /** Solid defaults to accent; other variants to gray. Explicit colorPalette overrides both. */
 const defaultPalette = (variant: ButtonProps['variant']): ButtonProps['colorPalette'] =>
   variant === undefined || variant === 'solid' ? 'accent' : 'gray';
@@ -180,7 +198,7 @@ export const ToggleIconButton = ({
         aria-pressed={checked}
         color={checked ? undefined : 'fg.muted'}
         size="sm"
-        variant={checked ? 'solid' : 'ghost'}
+        variant={checked ? 'subtle' : 'ghost'}
         {...props}
         onClick={handleClick}
       >

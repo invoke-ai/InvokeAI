@@ -11,7 +11,7 @@ import type { ListDensity } from './ListItem';
 import type { ListRow } from './listRows';
 
 import { IN_SLOT_DIVIDER_HIDING_CSS, ListDivider } from './ListDivider';
-import { type ListInset, LIST_ROW_GAP_PX as ROW_GAP_PX, LIST_ROW_INSET } from './listLayout';
+import { LIST_INSETS, type ListInset, LIST_ROW_GAP_PX as ROW_GAP_PX } from './listLayout';
 import { LIST_SECTION_HEADER_HEIGHT_PX, ListSectionHeader } from './ListSectionHeader';
 import { extractRangeKeepingPinned, getPinnedHeaderShift, lastHeaderAtOrBefore } from './virtualSections';
 
@@ -403,7 +403,7 @@ export const List = <T,>({
   useMountEffect(() => () => onScrollOffsetPersist?.(lastScrollOffset.current));
 
   const rootCss = useMemo(
-    () => ({ '--list-row-inset': inset === 'none' ? '0px' : LIST_ROW_INSET, '--list-surface': `colors.${surface}` }),
+    () => ({ '--list-row-inset': LIST_INSETS[inset], '--list-surface': `colors.${surface}` }),
     [inset, surface]
   );
   const containerStyle = useMemo<CSSProperties>(

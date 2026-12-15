@@ -13,7 +13,7 @@ import {
   useStructuralPreview,
   vectorTraceErrorKey,
 } from '@workbench/widgets/canvas/useStructuralCommit';
-import { PaintBucketIcon, SquareIcon } from 'lucide-react';
+import { PaintBucketIcon, StrokeWidthIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -222,7 +222,7 @@ const VectorTraceSettings = ({
         <ToggleIconButton
           checked={layer.strokeEnabled ?? true}
           disabled={disabled}
-          icon={SquareIcon}
+          icon={StrokeWidthIcon}
           label={t('widgets.canvas.toolOptions.shapeStroke')}
           onCheckedChange={commitStrokeEnabled}
         />

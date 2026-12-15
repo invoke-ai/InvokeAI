@@ -37,7 +37,7 @@ export const InputShell = ({ children, endElement, ref, startElement, tone, ...b
     alignItems="center"
     bg={tone === 'warning' ? 'bg.warning' : undefined}
     borderColor={tone === 'warning' ? 'fg.warning/60' : 'border'}
-    borderRadius="control"
+    borderRadius="sm"
     borderWidth="1px"
     css={tone === 'warning' ? warningInputShellInteraction : inputShellInteraction}
     cursor="text"
@@ -45,8 +45,8 @@ export const InputShell = ({ children, endElement, ref, startElement, tone, ...b
     gap="1.5"
     h="control.md"
     minW="0"
-    // Trailing buttons own their inset; omit duplicate end padding.
-    pe={endElement ? '1' : '2'}
+    // With the 1px border, a trailing 24px button sits 2px from the end, as from the top and bottom.
+    pe={endElement ? '1px' : '2'}
     ps="2"
     textStyle="md"
     w="full"

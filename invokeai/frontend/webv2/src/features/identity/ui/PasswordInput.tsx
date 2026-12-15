@@ -1,6 +1,6 @@
 import { Box, HStack, Input, InputGroup, Text } from '@chakra-ui/react';
 import { getPasswordStrength, type PasswordStrength } from '@features/identity/core/schemas';
-import { IconButton } from '@platform/ui';
+import { INSET_BUTTON_PROPS, IconButton } from '@platform/ui';
 import { EyeIcon, EyeOffIcon } from 'lucide-react';
 import { useCallback, useMemo, useState, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -15,16 +15,18 @@ export const PasswordInput = (props: InputProps) => {
   const endElement = useMemo(
     () => (
       <IconButton
+        {...INSET_BUTTON_PROPS}
         aria-label={isVisible ? t('auth.hidePassword') : t('auth.showPassword')}
         color="fg.muted"
-        size="sm"
+        // As far from the field's end as from its top and bottom, at either height.
+        me={props.size === 'lg' ? '-2' : '-2.5'}
         variant="ghost"
         onClick={handleToggleVisibility}
       >
         {isVisible ? <EyeOffIcon /> : <EyeIcon />}
       </IconButton>
     ),
-    [handleToggleVisibility, isVisible, t]
+    [handleToggleVisibility, isVisible, props.size, t]
   );
 
   return (

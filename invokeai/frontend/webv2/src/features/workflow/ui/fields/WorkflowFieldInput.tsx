@@ -115,7 +115,7 @@ import {
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { SeedInput } from '@platform/ui/SeedInput';
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import { FilmIcon, ImageIcon, ImagePlusIcon, PlusIcon, RotateCcwIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { FilmIcon, ImageIcon, ImagePlusIcon, PlusIcon, Trash2Icon, XIcon, RotateCwIcon } from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -1777,7 +1777,7 @@ const SavedWorkflowInput = ({ nodeId, onChange, template, value }: WorkflowField
         />
         {nodeId && workflowId && detailQuery.isError ? (
           <IconButton aria-label={t('common.retry')} className="nodrag" variant="ghost" onClick={retrySelection}>
-            <RotateCcwIcon />
+            <RotateCwIcon />
           </IconButton>
         ) : null}
         {workflowId ? (
@@ -2102,7 +2102,7 @@ export const WorkflowFieldSnapshot = ({
       <Box
         bg="var(--wb-control-well, transparent)"
         borderColor="border"
-        borderRadius="control"
+        borderRadius="sm"
         borderWidth="1px"
         data-workflow-export-field-value="true"
         fontFamily={template.uiComponent === 'textarea' ? 'mono' : undefined}

@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FloatingSelectionFrame } from './floatingSelectionFrame';
 
+import { NEUTRAL_SURROUND_GRID_COLOR } from './compositor';
 import { createOverlayFrame, type CreateOverlayFrameDeps } from './overlayFrame';
 
 const VIEW = [1, 0, 0, 1, 0, 0] as unknown as Mat2d;
@@ -96,6 +97,14 @@ describe('the bbox', () => {
     expect(describeOverlay().bboxHandles).toBe(false);
     harness.state.tool = 'bbox';
     expect(describeOverlay().bboxHandles).toBe(true);
+  });
+});
+
+describe('the grid', () => {
+  it('changes color only for the neutral surround', () => {
+    expect(describeOverlay().gridColor).toBeUndefined();
+    harness.stores.neutralSurround.set(true);
+    expect(describeOverlay().gridColor).toBe(NEUTRAL_SURROUND_GRID_COLOR);
   });
 });
 

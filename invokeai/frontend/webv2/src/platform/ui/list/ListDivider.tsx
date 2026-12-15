@@ -20,7 +20,7 @@ const HAIRLINE = {
 const IN_FLOW_CSS = {
   ...HAIRLINE,
   flexShrink: 0,
-  mx: LIST_DIVIDER_INSET,
+  mx: `var(--list-divider-inset, ${LIST_DIVIDER_INSET})`,
   my: HALF_GAP,
 } as const;
 
