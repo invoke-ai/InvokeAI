@@ -204,6 +204,15 @@ def test_a_failed_mask_save_leaves_no_cutout_and_the_retry_saves_exactly_one() -
     assert output.image.image_name == "saved2" and output.mask.image_name == "saved1"
 
 
+def test_a_failed_cutout_save_propagates_and_saves_no_cutout() -> None:
+    context = _Context(_rgba((32, 32)), resolution=256, failing_save=ImageCategory.GENERAL)
+
+    with pytest.raises(OSError):
+        _node().invoke(context)  # type: ignore[arg-type]
+
+    assert [category for _, category in context.saved] == [ImageCategory.MASK]
+
+
 @pytest.mark.parametrize("canceled", [[True], [False, True]], ids=["before the forward", "after the forward"])
 def test_a_canceled_session_saves_nothing(canceled: list[bool]) -> None:
     context = _Context(_rgba((32, 32)), resolution=256, canceled=canceled)

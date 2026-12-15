@@ -86,8 +86,9 @@ class BiRefNetRemoveBackgroundInvocation(BaseInvocation, WithMetadata, WithBoard
 
         matte = matte_from_probabilities(probabilities, source.width, source.height)
         cutout, mask = apply_matte(source, matte)
-        # The mask goes first: it is not shown in the gallery's image view, so a failure saving the cutout leaves
-        # nothing a retry would duplicate there (at worst an unreferenced mask). The other order leaves a cutout.
+        # The mask goes first. The gallery's image view lists general images only, so a mask left behind when the
+        # cutout then fails is not among the images a retry would duplicate; it stays in the Assets view, where masks
+        # are listed. The other order would leave a cutout in the image view.
         mask_dto = context.images.save(image=mask, image_category=ImageCategory.MASK)
         image_dto = context.images.save(image=cutout)
         return BiRefNetOutput(

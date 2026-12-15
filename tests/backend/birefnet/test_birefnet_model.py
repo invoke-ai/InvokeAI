@@ -101,13 +101,13 @@ def test_a_patch_embedding_that_is_not_a_convolution_kernel_is_refused_by_name(s
 def test_a_name_of_many_wrapper_prefixes_is_stripped_without_copying_it_once_per_prefix() -> None:
     name = "module." * 150_000 + "decoder.x"
 
-    started = time.perf_counter()
+    started = time.process_time()
     stripped = normalize_keys({name: torch.empty(1)})
-    elapsed = time.perf_counter() - started
+    elapsed = time.process_time() - started
 
     assert list(stripped) == ["decoder.x"]
-    # Slicing per prefix copies about 50 GB here, which takes many seconds.
-    assert elapsed < 1.0
+    # Slicing per prefix copies about 50 GB here, which takes far longer. CPU time, so a busy machine does not fail it.
+    assert elapsed < 5.0
 
 
 def test_two_names_that_become_one_are_refused() -> None:
