@@ -48,7 +48,3 @@ export const areInputImagesEquivalent = (
     left.image_name === right.image_name &&
     left.width === right.width &&
     left.height === right.height);
-
-/** Use structural equality to detect any normalization change at the reconciler boundary. */
-export const valuesAreEqual = (left: UpscaleWidgetValues, right: UpscaleWidgetValues): boolean =>
-  JSON.stringify(left) === JSON.stringify(right);

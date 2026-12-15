@@ -1,134 +1,132 @@
-"""Tests for model cache keep-alive timeout functionality."""
+"""Model cache keep-alive scheduling and eviction."""
 
 import logging
-import time
-from unittest.mock import MagicMock
+import threading
+from unittest.mock import Mock
 
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+from invokeai.backend.model_manager.load.model_cache.model_cache import GB, ModelCache
+from tests.backend.model_manager.conftest import patch_integrated_cuda
+from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.started: list[threading.Timer] = []
+
+    def time(self) -> float:
+        return self.now
+
+    def expire(self) -> None:
+        timer = self.started[-1]
+        assert not timer.finished.is_set()
+        assert timer.interval == 5 * 60
+        self.now += timer.interval
+        timer.function()
 
 
 @pytest.fixture
-def mock_logger():
-    """Create a mock logger."""
-    logger = MagicMock()
-    # Configure the mock to return a valid log level for getEffectiveLevel()
-    logger.getEffectiveLevel.return_value = logging.INFO
-    return logger
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    clock = _Clock()
+
+    class ManualTimer(threading.Timer):
+        def start(self) -> None:
+            clock.started.append(self)
+
+    monkeypatch.setattr(model_cache_module, "time", clock)
+    monkeypatch.setattr(model_cache_module, "threading", Mock(wraps=threading, Timer=ManualTimer))
+    return clock
 
 
 @pytest.fixture
-def model_cache_with_timeout(mock_logger):
-    """Create a ModelCache instance with a short timeout for testing."""
+def cache(request: pytest.FixtureRequest, clock: _Clock):
     cache = ModelCache(
         execution_device_working_mem_gb=1.0,
         enable_partial_loading=False,
         keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=1,
         execution_device="cpu",
-        storage_device="cpu",
-        logger=mock_logger,
-        keep_alive_minutes=0.01,  # 0.6 seconds for fast testing
+        logger=logging.Logger(__name__, level=logging.INFO),
+        keep_alive_minutes=getattr(request, "param", 5),
+        shared_cpu_weights=None,
     )
     yield cache
     cache.shutdown()
 
 
-@pytest.fixture
-def model_cache_no_timeout(mock_logger):
-    """Create a ModelCache instance without timeout (default behavior)."""
-    cache = ModelCache(
-        execution_device_working_mem_gb=1.0,
-        enable_partial_loading=False,
-        keep_ram_copy_of_weights=True,
-        execution_device="cpu",
-        storage_device="cpu",
-        logger=mock_logger,
-        keep_alive_minutes=0,  # 0 means no timeout
-    )
-    yield cache
-    cache.shutdown()
+def test_timeout_clears_cache(cache: ModelCache, clock: _Clock):
+    cache.put("idle", DummyModule())
+    assert "idle" in cache._cached_models
+
+    clock.expire()
+    assert not cache._cached_models
 
 
-def test_timeout_clears_cache(model_cache_with_timeout):
-    """Test that the cache is cleared after the timeout expires."""
-    cache = model_cache_with_timeout
+def test_activity_resets_timeout(cache: ModelCache, clock: _Clock):
+    cache.put("idle", DummyModule())
+    original = clock.started[-1]
+    clock.now += 150
+    cache.get("idle")
+    assert original.finished.is_set()
+    assert not clock.started[-1].finished.is_set()
 
-    # Add a simple tensor to the cache
-    test_tensor = torch.randn(10, 10)
-    cache.put("test_model", test_tensor)
+    # A callback already dispatched before cancellation may reach the cache after the get.
+    clock.now += 150
+    original.function()
+    assert "idle" in cache._cached_models
 
-    # Verify the model is in the cache
-    assert "test_model" in cache._cached_models
-
-    # Wait for the timeout to expire (0.01 minutes = 0.6 seconds + buffer)
-    time.sleep(1.5)
-
-    # Verify the cache has been cleared
-    assert len(cache._cached_models) == 0
-
-
-def test_activity_resets_timeout(model_cache_with_timeout):
-    """Test that model activity resets the timeout."""
-    cache = model_cache_with_timeout
-
-    # Add a simple tensor to the cache
-    test_tensor = torch.randn(10, 10)
-    cache.put("test_model", test_tensor)
-
-    # Wait half the timeout
-    time.sleep(0.4)
-
-    # Access the model to reset the timeout
-    cache.get("test_model")
-
-    # Wait another half timeout (model should still be in cache)
-    time.sleep(0.4)
-
-    # Verify the model is still in the cache
-    assert "test_model" in cache._cached_models
+    clock.expire()
+    assert not cache._cached_models
 
 
-def test_no_timeout_keeps_models(model_cache_no_timeout):
-    """Test that models are kept indefinitely when timeout is 0."""
-    cache = model_cache_no_timeout
-
-    # Add a simple tensor to the cache
-    test_tensor = torch.randn(10, 10)
-    cache.put("test_model", test_tensor)
-
-    # Verify the model is in the cache
-    assert "test_model" in cache._cached_models
-
-    # Wait longer than what would be a timeout
-    time.sleep(1.0)
-
-    # Verify the model is still in the cache
-    assert "test_model" in cache._cached_models
+@pytest.mark.parametrize("cache", [0], indirect=True)
+def test_no_timeout_keeps_models(cache: ModelCache, clock: _Clock):
+    cache.put("idle", DummyModule())
+    assert not clock.started
+    cache.get("idle")
+    assert not clock.started
+    assert "idle" in cache._cached_models
 
 
-def test_shutdown_cancels_timer(model_cache_with_timeout):
-    """Test that shutdown properly cancels the timeout timer and evicts resident records."""
-    cache = model_cache_with_timeout
-
-    # Add a model to start the timer, and complete its load-use cycle so the record is an
-    # ordinary idle resident (a record still inside the put()->lock() admission window is
-    # deliberately retained by shutdown()).
-    test_tensor = torch.randn(10, 10)
-    cache.put("test_model", test_tensor)
-    record = cache.get("test_model")
+def test_shutdown_cancels_timer(cache: ModelCache, clock: _Clock):
+    cache.put("idle", DummyModule())
+    record = cache.get("idle")
     cache.lock(record, None)
     cache.unlock(record)
-    assert cache._timeout_timer is not None
+    timer = clock.started[-1]
+    assert not timer.finished.is_set()
 
-    # Shutdown the cache
     cache.shutdown()
+    assert timer.finished.is_set()
+    assert "idle" not in cache._cached_models
 
-    # The timer is cancelled and the idle record is evicted with its accounting.
+    # Even a callback already in flight must not restart the timer after shutdown.
+    clock.now += timer.interval
+    timer.function()
     assert cache._timeout_timer is None
-    assert "test_model" not in cache._cached_models
 
-    # Wait for what would be the timeout; the cancelled timer must not fire or arm a new one.
-    time.sleep(1.0)
-    assert cache._timeout_timer is None
+
+def test_integrated_cuda_timeout_evicts_idle_model_despite_impossible_host_admission(
+    cache: ModelCache, clock: _Clock, monkeypatch: pytest.MonkeyPatch
+):
+    cache.put("idle", DummyModule())
+    cache.put("held", DummyModule())
+    held = cache.get("held")
+    cache.lock(held, None)
+    try:
+        patch_integrated_cuda(monkeypatch, cache=cache, host_available=0)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
+        monkeypatch.setattr(torch.cuda, "memory_stats", lambda device: {})
+        assert not cache.make_room(1000 * GB).ram_headroom_satisfied
+        assert set(cache._cached_models) == {"idle", "held"}
+
+        clock.expire()
+        assert set(cache._cached_models) == {"held"}
+        assert held.is_locked
+    finally:
+        cache.unlock(held)

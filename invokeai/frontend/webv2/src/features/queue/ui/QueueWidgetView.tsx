@@ -1,17 +1,29 @@
 import type { QueueActivity } from '@features/queue/core/queueActivity';
+import type { QueueQueryScope } from '@features/queue/core/types';
 
 import { Box, Stack, VisuallyHidden } from '@chakra-ui/react';
+import {
+  getQueueTabRows,
+  getQueueTabSequence,
+  listsLocalRuns,
+  QUEUE_TAB_PAGE,
+  type QueueFilterId,
+} from '@features/queue/core/queueTabs';
+import { getShownRowCount } from '@features/queue/data/queueList';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { LIST_ROW_GAP_PX } from '@platform/ui/list/listLayout';
 import { ListSectionHeader } from '@platform/ui/list/ListSectionHeader';
 import { RetryBoundary } from '@platform/ui/RetryBoundary';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { StatusWidgetChip } from '@platform/ui/StatusWidgetChip';
+import { useQueryClient } from '@tanstack/react-query';
 import { CloudOffIcon, ListOrderedIcon, PauseIcon, type LucideIcon } from 'lucide-react';
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffectEvent,
+  useMemo,
   useState,
   useSyncExternalStore,
   type ComponentProps,
@@ -20,13 +32,12 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import type * as LocalRunListExports from './LocalRunList';
-import type { QueueFilterId } from './queueFilters';
 import type { QueueLocalRun } from './QueueUiContext';
 
 import { CurrentBatchSection } from './NowNextSection';
-import { useQueueReadModelData } from './queueDataStore';
 import { QueueFilterTabs } from './QueueFilterTabs';
-import { useShownLocalRuns } from './queueScope';
+import { findQueueListItem, loadMoreQueueRows, showQueueRows, useQueueList } from './queueListStore';
+import { useQueueQueryScope, useShownLocalRuns } from './queueScope';
 import { useQueueUi } from './QueueUiContext';
 import { usePendingQueueItemReveal } from './queueUiStore';
 import { RecentSection } from './RecentSection';
@@ -120,14 +131,13 @@ const QUEUE_RECALL_ALL_COMMAND = 'queue.recallAll';
 const QueueRecallAllCommand = ({ runtime }: { runtime: QueueWidgetRuntime }) => {
   const { t } = useTranslation();
   const { recallAllFromItem } = useQueueUi();
-  const readModel = useQueueReadModelData();
+  const scope = useQueueQueryScope();
+  const client = useQueryClient();
   const recallFocusedItem = useEffectEvent(() => {
     const itemId = Number(
       document.activeElement?.closest('[data-queue-recall-item]')?.getAttribute('data-queue-recall-item')
     );
-    const item = readModel
-      ? [readModel.current, readModel.next, ...readModel.items].find((candidate) => candidate?.id === itemId)
-      : undefined;
+    const item = findQueueListItem(client, scope, itemId);
 
     if (item) {
       recallAllFromItem(item);
@@ -153,7 +163,27 @@ const QueueContent = ({ region, runtime }: { region: QueueWidgetRegion; runtime:
   const revealRequest = usePendingQueueItemReveal();
   const { activeProjectId, localRuns } = useQueueUi();
   const shownLocalRuns = useShownLocalRuns();
+  const scope = useQueueQueryScope();
+  const client = useQueryClient();
+  const { extension, listing, loadState } = useQueueList();
+  const shown = listing ? getShownRowCount(listing, extension, filter) : QUEUE_TAB_PAGE;
+  const rows = useMemo(
+    () => (listing ? getQueueTabRows(listing, filter, shown, shownLocalRuns.length) : null),
+    [filter, listing, shown, shownLocalRuns.length]
+  );
   const [handledRevealRequestId, setHandledRevealRequestId] = useState<number | null>(null);
+  const changeFilter = useCallback(
+    (next: QueueFilterId) => {
+      setFilter(next);
+      showQueueRows(client, scope, next, QUEUE_TAB_PAGE);
+    },
+    [client, scope]
+  );
+  // Stable per tab, so the end-of-list observer outlives each page.
+  const loadMore = useCallback(
+    (auto: boolean) => loadMoreQueueRows(client, scope, filter, auto),
+    [client, filter, scope]
+  );
 
   // Adjust the active tab during render so it cannot hide a requested item.
   if (revealRequest !== null && revealRequest.requestId !== handledRevealRequestId) {
@@ -161,23 +191,55 @@ const QueueContent = ({ region, runtime }: { region: QueueWidgetRegion; runtime:
     setFilter('all');
   }
 
+  // Where All lists the requested item, once the widget's listing is read; -1 when it does not hold it.
+  const revealIndex =
+    revealRequest && listing && extension && filter === 'all'
+      ? Object.values(getQueueTabSequence(listing, 'all'))
+          .flat()
+          .findIndex((item) => item.id === revealRequest.itemId)
+      : null;
+
   // Sections bleed out of the list padding, so the extra row gap keeps row surfaces off the panel edges.
   return (
     <Stack gap="2" h="full" minH="0" pt="2">
       <QueueRecallAllCommand key={`${activeProjectId}:${region}:${i18n.language}`} runtime={runtime} />
       {localRuns.length > 0 ? <LocalRunListPreload rows={localRunList} /> : null}
       <Box flexShrink={0} px="2">
-        <QueueFilterTabs localRunCount={shownLocalRuns.length} value={filter} onChange={setFilter} />
+        <QueueFilterTabs localRunCount={shownLocalRuns.length} value={filter} onChange={changeFilter} />
       </Box>
+      {revealRequest && revealIndex !== null && revealIndex >= shown ? (
+        <ShowRevealedRow key={revealRequest.requestId} count={revealIndex + 1} scope={scope} />
+      ) : null}
       <Scrollable flex="1" label={t('widgets.queue.items')} minH="0" overflowX="hidden">
         <Stack gap="3" pb="2" px={`calc(0.5rem + ${LIST_ROW_GAP_PX}px)`}>
           <LocalRunsSection filter={filter} rows={localRunList} runs={shownLocalRuns} />
-          <CurrentBatchSection filter={filter} revealRequest={revealRequest} />
-          <RecentSection filter={filter} revealRequest={revealRequest} />
+          <CurrentBatchSection
+            count={rows?.currentBatchCount}
+            items={rows?.currentBatch ?? NO_ITEMS}
+            revealRequest={revealRequest}
+          />
+          <RecentSection
+            filter={filter}
+            loadState={loadState}
+            revealRequest={revealRequest}
+            revealUnavailable={revealIndex === -1}
+            rows={rows}
+            onLoadMore={loadMore}
+          />
         </Stack>
       </Scrollable>
     </Stack>
   );
+};
+
+const NO_ITEMS: never[] = [];
+
+/** A revealed item past the rows All shows: show enough rows to reach it. */
+const ShowRevealedRow = ({ count, scope }: { count: number; scope: QueueQueryScope }) => {
+  const client = useQueryClient();
+
+  useMountEffect(() => showQueueRows(client, scope, 'all', Math.ceil(count / QUEUE_TAB_PAGE) * QUEUE_TAB_PAGE));
+  return null;
 };
 
 const LocalRunListPreload = ({ rows }: { rows: LocalRunListLoader }) => {
@@ -197,7 +259,7 @@ export const LocalRunsSection = ({
 }) => {
   const { t } = useTranslation();
   const current = useSyncExternalStore(rows.subscribe, rows.getSnapshot, rows.getSnapshot);
-  const isListed = runs.length > 0 && (filter === 'all' || filter === 'active');
+  const isListed = runs.length > 0 && listsLocalRuns(filter);
 
   return (
     <>
