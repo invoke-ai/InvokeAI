@@ -5,22 +5,47 @@ called from the command line after installing the package:
 
     invoke-useradd   -- add a user
     invoke-userdel   -- delete a user
-    invoke-userlist  -- list users
+    invoke-userlist  -- list users, or with --installation show the installation the commands act on
     invoke-usermod   -- modify a user
 """
 
 import argparse
 import getpass
 import json
+import logging
 import os
 import sys
-from typing import Any
+from pathlib import Path
+from typing import Any, NoReturn
 
 _root_help = (
     "Path to the InvokeAI root directory. If omitted, the root is resolved in this order: "
     "the $INVOKEAI_ROOT environment variable, the active virtual environment's parent directory, "
     "or $HOME/invokeai."
 )
+_config_help = (
+    "Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative path is relative to the "
+    "root). Use the one the server runs with, so the database matches. If omitted, the root's invokeai.yaml is used."
+)
+
+_expect_database_id_help = (
+    "Act only on the database with this id, as `invoke-userlist --installation --json` printed it as database_id; if "
+    "the configuration now selects another, stop with exit status 3 before opening any database. A SQLite database "
+    "file that is a link, and a URL with read_default_file or read_default_group, are refused: the id cannot cover "
+    "where they lead."
+)
+# The exit status for `--expect-database-id` not matching, which a caller can tell from a generic failure.
+_DATABASE_CHANGED = 3
+
+# The configuration file the entry point was given with --config; `_cli_config` reads it.
+_config_file: Path | None = None
+# Whether the entry point reports errors as JSON on stderr (`invoke-userlist --json`) instead of as text.
+_json_errors = False
+# The configuration this run loaded, so the configuration that was checked is the one the command uses;
+# `_select_install` resets it.
+_loaded_config: Any = None
+# The database id the caller listed accounts from (`--expect-database-id`); the command acts on no other database.
+_expected_database_id: str | None = None
 
 # These commands write to the database from their own process, so they cannot raise the
 # in-process event that makes a running server re-authorize immediately. What the server
@@ -35,13 +60,140 @@ _LIVE_SERVER_NOTE = (
 )
 
 
+def _config_failure(error: BaseException, source: Path | None) -> str:
+    """What to tell the user about a configuration that cannot be read. It names the source and the settings at
+    fault, never a value: a validation or YAML error quotes the rejected text, and `db_url` can hold a password.
+    `source` is the configuration file, or None for the environment."""
+    import yaml
+    from pydantic import ValidationError
+
+    where = str(source) if source is not None else "INVOKEAI_ environment variables"
+    for candidate in (error, error.__cause__):
+        if isinstance(candidate, ValidationError):
+            names = sorted({".".join(str(part) for part in e["loc"]) for e in candidate.errors(include_input=False)})
+            return f"{where} has invalid settings: {', '.join(names)}"
+        if isinstance(candidate, yaml.YAMLError):
+            mark = getattr(candidate, "problem_mark", None)
+            line = f" at line {mark.line + 1}" if mark is not None else ""
+            return f"Configuration file {where} is not valid YAML{line}"
+    if isinstance(error, OSError) and error.strerror:
+        # The file that failed need not be the configuration: a backup copy made while migrating it is another.
+        if error.filename is not None and (source is None or Path(str(error.filename)).resolve() != source.resolve()):
+            return f"Cannot read or write {error.filename}: {error.strerror}"
+        if isinstance(error, FileNotFoundError):
+            return f"Configuration file {where} does not exist"
+        return f"Cannot read {where}: {error.strerror}"
+    return f"{where} is not a valid InvokeAI configuration ({type(error).__name__})"
+
+
+def _database_id(config: Any) -> str:
+    from invokeai.app.services.shared.database.startup import database_identity
+
+    try:
+        return database_identity(config)
+    except ValueError as e:
+        _fail(str(e))
+
+
+_CANNOT_BIND = (
+    "{what} cannot be bound to the listed database: manage the accounts with invoke-userlist and invoke-usermod in a "
+    "terminal, without --expect-database-id."
+)
+
+
+def _bind_to_expected_database(config: Any) -> None:
+    """Stop unless `config` names the database `--expect-database-id` listed. The location is pinned first
+    (`pin_database_location`: the SQLite directory, or the URL's socket path, resolved once), then identified, so the
+    database that is checked is the one that is opened, whatever a link or the working directory does meanwhile. What
+    the id cannot cover is refused (`unbindable_reason`)."""
+    from invokeai.app.services.shared.database.startup import pin_database_location, unbindable_reason
+
+    try:
+        pin_database_location(config)
+    except ValueError as e:
+        _fail(str(e))
+    if _database_id(config) != _expected_database_id:
+        _fail("The database changed since the accounts were listed: load them again.", status=_DATABASE_CHANGED)
+    if reason := unbindable_reason(config):
+        _fail(_CANNOT_BIND.format(what=reason))
+
+
 def _cli_config() -> Any:
     """The install's config, from the environment and its `invokeai.yaml` as the app reads them: where its database
-    is (`db_dir`, `db_url`), and its other paths."""
+    is (`db_dir`, `db_url`), and its other paths. Loaded once per run, and checked against `--expect-database-id`
+    when it is, before anything opens the database."""
+    global _loaded_config
+    if _loaded_config is not None:
+        return _loaded_config
     from invokeai.app.services.config import get_config
-    from invokeai.app.services.config.config_default import load_config_from_root
+    from invokeai.app.services.config.config_default import INIT_FILE, load_config_from_root
 
-    return load_config_from_root(get_config().root_path)
+    try:
+        root = get_config().root_path
+    except Exception as e:
+        _fail(_config_failure(e, None))
+    try:
+        config = load_config_from_root(root, _config_file)
+    except Exception as e:
+        _fail(_config_failure(e, _config_file or root / INIT_FILE))
+    if _expected_database_id is not None:
+        _bind_to_expected_database(config)
+    _loaded_config = config
+    return config
+
+
+def _add_install_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--root", "-r", help=_root_help)
+    parser.add_argument("--config", dest="config_file", help=_config_help)
+    parser.add_argument("--expect-database-id", help=_expect_database_id_help)
+
+
+def _fail(message: str, status: int = 1) -> NoReturn:
+    if _json_errors:
+        print(json.dumps({"error": message}), file=sys.stderr)
+    else:
+        line = f"❌ Error: {message}"
+        try:
+            print(line)
+        except UnicodeEncodeError:
+            # A stdout that cannot encode the marker must not replace the exit status with a traceback.
+            encoding = sys.stdout.encoding or "ascii"
+            print(line.encode(encoding, errors="backslashreplace").decode(encoding))
+    sys.exit(status)
+
+
+def _select_install(args: argparse.Namespace, json_errors: bool = False) -> None:
+    """Point the command at the installation the arguments name; the server's own `--root` and `--config`. An empty
+    value, or a config file that does not exist, stops the command before it opens any database: treated as
+    omitted, an empty shell variable would quietly open another installation's database."""
+    global _config_file, _json_errors, _loaded_config, _expected_database_id
+    _json_errors = json_errors
+    _config_file = None
+    _loaded_config = None
+    _expected_database_id = args.expect_database_id
+    if args.expect_database_id is not None and not args.expect_database_id:
+        _fail("--expect-database-id is empty")
+    if args.root is not None:
+        if not args.root:
+            _fail("--root is empty")
+        os.environ["INVOKEAI_ROOT"] = args.root
+    from invokeai.app.services.config import get_config
+
+    # Read once, guarded, before anything imports a module that reads it unguarded (a logger built at import time):
+    # a rejected INVOKEAI_ value must not reach the output as a traceback. It is cached, so later calls reuse it.
+    try:
+        root = get_config().root_path
+    except Exception as e:
+        _fail(_config_failure(e, None))
+    if args.config_file is not None:
+        if not args.config_file:
+            _fail("--config is empty")
+        _config_file = root / args.config_file
+        if not _config_file.is_file():
+            _fail(f"Configuration file {_config_file} does not exist")
+    if _expected_database_id is not None:
+        # Before any prompt: nothing is asked, or opened, for a database other than the one listed.
+        _cli_config()
 
 
 def _prepare_deleted_user_fonts(config: Any, db: Any, user_id: str, logger: Any) -> tuple[Any | None, tuple[str, ...]]:
@@ -117,8 +269,8 @@ _TRANSFER_LATER = (
 )
 
 
-def _add_user_interactive() -> bool:
-    """Add a user interactively by prompting for details."""
+def _add_user_interactive(is_admin: bool = False) -> bool:
+    """Add a user interactively by prompting for details. `is_admin` skips asking whether it is an administrator."""
     from invokeai.app.services.auth.password_utils import validate_password_strength
     from invokeai.app.services.shared.database.startup import open_migrated_database
     from invokeai.app.services.users.users_common import UserCreateRequest
@@ -149,8 +301,8 @@ def _add_user_interactive() -> bool:
 
         break
 
-    is_admin_input = input("Make this user an administrator? (y/N): ").strip().lower()
-    is_admin = is_admin_input in ("y", "yes")
+    if not is_admin:
+        is_admin = input("Make this user an administrator? (y/N): ").strip().lower() in ("y", "yes")
     transfer_work = is_admin and input(
         "Transfer the work of single-user mode to this administrator? (y/N): "
     ).strip().lower() in ("y", "yes")
@@ -238,11 +390,15 @@ def useradd() -> None:
     """Entry point for ``invoke-useradd``."""
     parser = argparse.ArgumentParser(
         description="Add a user to the InvokeAI database",
-        epilog="If no arguments are provided, the script will run in interactive mode.",
+        epilog="Without --email, the script runs in interactive mode.",
     )
-    parser.add_argument("--root", "-r", help=_root_help)
+    _add_install_args(parser)
     parser.add_argument("--email", "-e", help="User email address")
-    parser.add_argument("--password", "-p", help="User password")
+    parser.add_argument(
+        "--password",
+        "-p",
+        help="User password (visible in the process list and shell history; prefer interactive mode)",
+    )
     parser.add_argument("--name", "-n", help="User display name (optional)")
     parser.add_argument("--admin", "-a", action="store_true", help="Make user an administrator")
     parser.add_argument(
@@ -255,8 +411,7 @@ def useradd() -> None:
     if args.transfer_single_user_work and not (args.admin and args.email):
         parser.error("--transfer-single-user-work requires --admin and --email")
 
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+    _select_install(args)
 
     if args.email or args.password:
         if not args.email or not args.password:
@@ -265,7 +420,7 @@ def useradd() -> None:
             sys.exit(1)
         success = _add_user_cli(args.email, args.password, args.name, args.admin, args.transfer_single_user_work)
     else:
-        success = _add_user_interactive()
+        success = _add_user_interactive(args.admin)
 
     sys.exit(0 if success else 1)
 
@@ -381,16 +536,15 @@ def userdel() -> None:
     """Entry point for ``invoke-userdel``."""
     parser = argparse.ArgumentParser(
         description="Delete a user from the InvokeAI database",
-        epilog="If no arguments are provided, the script will run in interactive mode.",
+        epilog="Without --email, the script runs in interactive mode.",
     )
-    parser.add_argument("--root", "-r", help=_root_help)
+    _add_install_args(parser)
     parser.add_argument("--email", "-e", help="User email address")
     parser.add_argument("--force", "-f", action="store_true", help="Delete without confirmation prompt")
 
     args = parser.parse_args()
 
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+    _select_install(args)
 
     if args.email:
         success = _delete_user_cli(args.email, args.force)
@@ -411,9 +565,9 @@ def _list_users_table() -> bool:
     from invokeai.app.services.users.users_default import UserService
     from invokeai.backend.util.logging import InvokeAILogger
 
-    config = _cli_config()
-    logger = InvokeAILogger.get_logger(config=config)
     try:
+        config = _cli_config()
+        logger = InvokeAILogger.get_logger(config=config)
         db = open_migrated_database(config, logger)
         user_service = UserService(db)
         users = user_service.list_users()
@@ -443,16 +597,43 @@ def _list_users_table() -> bool:
         return False
 
 
+# The JSON output is the command's whole stdout and its errors one JSON object on stderr: nothing may log beside them.
+_silent_logger = logging.getLogger("invokeai.user_management.silent")
+_silent_logger.addHandler(logging.NullHandler())
+_silent_logger.propagate = False
+
+
+def _show_installation(as_json: bool) -> bool:
+    """Print the installation the user commands act on, without opening its database."""
+    from invokeai.app.services.shared.database.startup import database_environment_variable
+
+    config = _cli_config()
+    database = "external database" if config.db_url else str(config.db_path)
+    variable = database_environment_variable(config)
+    if as_json:
+        info = {
+            "root": str(config.root_path),
+            "config_file": str(config.config_file_path),
+            "database": database,
+            "database_set_by": variable,
+            "database_id": _database_id(config),
+        }
+        print(json.dumps(info, indent=2))
+    else:
+        print(f"Root: {config.root_path}")
+        print(f"Config file: {config.config_file_path}")
+        print(f"Database: {database}" + (f" (set by {variable})" if variable else ""))
+    return True
+
+
 def _list_users_json() -> bool:
     """List all users in JSON format."""
     from invokeai.app.services.shared.database.startup import open_migrated_database
     from invokeai.app.services.users.users_default import UserService
-    from invokeai.backend.util.logging import InvokeAILogger
 
-    config = _cli_config()
-    logger = InvokeAILogger.get_logger(config=config)
     try:
-        db = open_migrated_database(config, logger)
+        config = _cli_config()
+        db = open_migrated_database(config, _silent_logger)
         user_service = UserService(db)
         users = user_service.list_users()
 
@@ -471,7 +652,7 @@ def _list_users_json() -> bool:
         return True
 
     except Exception as e:
-        print(f'{{"error": "{e}"}}', file=sys.stderr)
+        print(json.dumps({"error": str(e)}), file=sys.stderr)
         return False
 
 
@@ -484,21 +665,30 @@ def userlist() -> None:
 Examples:
   invoke-userlist
   invoke-userlist --json
-        """,
+  invoke-userlist --installation --json
+""",
     )
-    parser.add_argument("--root", "-r", help=_root_help)
+    _add_install_args(parser)
     parser.add_argument(
         "--json",
         action="store_true",
         help="Output users in JSON format instead of table",
     )
+    parser.add_argument(
+        "--installation",
+        action="store_true",
+        help="Show the installation the user commands act on (root, config file, database) instead of the users; "
+        "never opens the database",
+    )
 
     args = parser.parse_args()
 
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+    _select_install(args, json_errors=args.json)
 
-    success = _list_users_json() if args.json else _list_users_table()
+    if args.installation:
+        success = _show_installation(args.json)
+    else:
+        success = _list_users_json() if args.json else _list_users_table()
     sys.exit(0 if success else 1)
 
 
@@ -705,16 +895,39 @@ def _move_work_cli(email: str, to_single_user: bool, force: bool = False) -> boo
         return False
 
 
+def _read_password_from_stdin() -> str:
+    """One line from standard input, decoded as UTF-8 whatever the console's code page (a BOM is dropped); typed in a
+    terminal, it is not echoed."""
+    if sys.stdin.isatty():
+        password = getpass.getpass("New password: ")
+        if getpass.getpass("Confirm password: ") != password:
+            _fail("Passwords do not match")
+        return password
+    return sys.stdin.buffer.readline().decode("utf-8-sig").rstrip("\r\n")
+
+
 def usermod() -> None:
     """Entry point for ``invoke-usermod``."""
     parser = argparse.ArgumentParser(
         description="Modify a user in the InvokeAI database",
-        epilog="If no arguments are provided, the script will run in interactive mode.",
+        epilog="Without --email, the script runs in interactive mode.",
     )
-    parser.add_argument("--root", "-r", help=_root_help)
+    _add_install_args(parser)
     parser.add_argument("--email", "-e", help="User email address")
     parser.add_argument("--name", "-n", help="New display name")
-    parser.add_argument("--password", "-p", help="New password")
+    password_group = parser.add_mutually_exclusive_group()
+    password_group.add_argument(
+        "--password",
+        "-p",
+        help=(
+            "New password (visible in the process list and shell history; prefer --password-stdin or interactive mode)"
+        ),
+    )
+    password_group.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="Read the new password from standard input (keeps it out of the process list and shell history)",
+    )
 
     admin_group = parser.add_mutually_exclusive_group()
     admin_group.add_argument("--admin", "-a", action="store_true", help="Grant administrator privileges")
@@ -736,15 +949,30 @@ def usermod() -> None:
 
     args = parser.parse_args()
     moves_work = args.transfer_single_user_work or args.return_to_single_user
+    if args.password_stdin and not args.email:
+        parser.error("--password-stdin requires --email")
     if args.force and not args.return_to_single_user:
         parser.error("--force applies only to --return-to-single-user")
-    if moves_work and (not args.email or args.name or args.password or args.admin or args.no_admin):
+    if moves_work and (
+        not args.email or args.name or args.password or args.password_stdin or args.admin or args.no_admin
+    ):
         parser.error(
             "--transfer-single-user-work and --return-to-single-user need --email and no other change to the account"
         )
 
-    if args.root:
-        os.environ["INVOKEAI_ROOT"] = args.root
+    _select_install(args)
+
+    password = args.password
+    if args.password_stdin:
+        try:
+            password = _read_password_from_stdin()
+        except UnicodeDecodeError:
+            # No exception text: it would contain a byte of the password.
+            print("❌ The password from standard input is not valid UTF-8.")
+            sys.exit(1)
+        if not password:
+            print("❌ Error: No password was given on standard input")
+            sys.exit(1)
 
     is_admin = None
     if args.admin:
@@ -755,7 +983,7 @@ def usermod() -> None:
     if moves_work:
         success = _move_work_cli(args.email, args.return_to_single_user, args.force)
     elif args.email:
-        success = _modify_user_cli(args.email, args.name, args.password, is_admin)
+        success = _modify_user_cli(args.email, args.name, password, is_admin)
     else:
         success = _modify_user_interactive()
 
