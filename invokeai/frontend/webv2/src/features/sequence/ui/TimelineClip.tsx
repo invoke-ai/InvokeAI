@@ -539,7 +539,7 @@ const ClipMenu = ({
     state.document.clips.filter(
       (other) =>
         other.source.stream !== clip.source.stream &&
-        other.linkId !== clip.linkId &&
+        (clip.linkId === null || other.linkId !== clip.linkId) &&
         other.start < clipEnd(clip) &&
         clip.start < clipEnd(other)
     )

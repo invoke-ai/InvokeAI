@@ -5,7 +5,7 @@ import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, KeyboardSensor, MouseSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
 import { getGalleryItemDragData } from '@features/gallery/utility';
-import { addClip, addTrack, addTransition, moveClip, placeVideo } from '@features/sequence/core/edits';
+import { addClip, addTrack, addTransition, moveClip, placeVideo, unlinkClip } from '@features/sequence/core/edits';
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
 import { dragWithMouse } from '@platform/browser/mouseDrag.testing';
 import { toaster } from '@platform/ui/toaster';
@@ -429,6 +429,25 @@ describe('timeline', () => {
     await run('timeline.undo');
     expect(starts()).toEqual([0, 0, 3 * SECOND, 3 * SECOND]);
     expect(chip()).not.toBeNull();
+  });
+
+  it('links an unlinked video with its sound again from the clip menu', async () => {
+    withFox();
+    store.edit((document) => unlinkClip(document, document.clips[0]!.id));
+    await render();
+
+    await act(() => videoClip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const link = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.startsWith('Link with')
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await userEvent.click(link);
+
+    await vi.waitFor(() => expect(clipsOf('video')[0]!.linkId).not.toBeNull());
+    expect(clipsOf('audio')[0]!.linkId).toBe(clipsOf('video')[0]!.linkId);
   });
 
   it('says so when the next clip is on another track', async () => {
