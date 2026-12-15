@@ -8,7 +8,7 @@ from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.minimax_h3_image.constants import VAE_SCALE_FACTOR
 from invokeai.backend.minimax_h3_image.vae import decode_latents_to_uint8, estimate_minimax_h3_image_vae_working_memory
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 
 
 @invocation(
@@ -46,5 +46,5 @@ class MiniMaxH3ImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithB
                 pixels = decode_latents_to_uint8(vae, latents.to(device))
             image = Image.fromarray(pixels[0].permute(1, 2, 0).cpu().numpy())
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         return ImageOutput.build(context.images.save(image=image))

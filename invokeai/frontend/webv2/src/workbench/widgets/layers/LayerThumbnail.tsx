@@ -13,7 +13,7 @@ import {
   nextLayerThumbnailFallbackStage,
   resolveLayerThumbnailImageRef,
 } from '@workbench/canvas-engine/api';
-import { useLayerThumbnailStatus, useLayerThumbnailVersion } from '@workbench/widgets/canvas/engineStoreHooks';
+import { useLayerThumbnailStatus } from '@workbench/widgets/canvas/engineStoreHooks';
 import { ImageOffIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 
@@ -29,7 +29,7 @@ export type LayerThumbnailEngine = CanvasCoreStoreCapability & {
   readonly projectId: string;
 };
 
-/** Redraw live engine thumbnails by version; use persisted thumbnails or icons before cache availability. */
+/** Redraw live engine thumbnails on each version; use persisted thumbnails or icons before cache availability. */
 const LayerThumbnailContent = ({
   engine,
   layer,
@@ -37,26 +37,32 @@ const LayerThumbnailContent = ({
   engine: LayerThumbnailEngine | null;
   layer: CanvasLayerContract;
 }) => {
-  // Each repaint keys a fresh canvas below, which binds and so re-blits the cache.
-  const version = useLayerThumbnailVersion(engine, layer.id);
   const status = useLayerThumbnailStatus(engine, layer.id);
   const [drawn, setDrawn] = useState(false);
   const [fallbackStage, setFallbackStage] = useState<LayerThumbnailFallbackStage>('thumbnail');
 
+  // Repaints draw into the bound canvas from the version subscription, without re-rendering the row.
   const bindCanvas = useCallback(
     (canvas: HTMLCanvasElement | null) => {
-      if (!canvas || !engine) {
+      if (!canvas) {
+        return;
+      }
+      if (!engine) {
         setDrawn(false);
         return;
       }
       if (status === 'idle') {
         void engine.previews.requestLayerThumbnail(layer.id);
       }
-      const didDraw = engine.previews.drawLayerThumbnail(layer.id, canvas, THUMBNAIL_MAX_PX);
-      setDrawn(didDraw);
-      if (didDraw) {
-        setFallbackStage('thumbnail');
-      }
+      const draw = (): void => {
+        const didDraw = engine.previews.drawLayerThumbnail(layer.id, canvas, THUMBNAIL_MAX_PX);
+        setDrawn(didDraw);
+        if (didDraw) {
+          setFallbackStage('thumbnail');
+        }
+      };
+      draw();
+      return engine.interaction.subscribeLayerThumbnailVersion(layer.id, draw);
     },
     [engine, layer.id, status]
   );
@@ -90,8 +96,7 @@ const LayerThumbnailContent = ({
       rounded="sm"
       w="full"
     >
-      {/* A ref callback runs only when its element or identity changes, so the version keys the element. */}
-      <canvas key={version ?? 'none'} ref={bindCanvas} style={drawn ? CANVAS_STYLE : HIDDEN_STYLE} />
+      <canvas ref={bindCanvas} style={drawn ? CANVAS_STYLE : HIDDEN_STYLE} />
       {showFallback &&
         (fallbackUrl ? (
           <img alt={layer.name} onError={onFallbackError} src={fallbackUrl} style={IMG_STYLE} />

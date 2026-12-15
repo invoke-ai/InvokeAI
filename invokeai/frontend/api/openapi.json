@@ -46692,7 +46692,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "Output",
-            "ui_type": "CollectionItemField"
+            "ui_type": "AnyField"
           },
           "state": {
             "anyOf": [
@@ -46738,7 +46738,7 @@
         "required": ["type", "id"],
         "title": "ForReturnInvocation",
         "type": "object",
-        "version": "1.3.2",
+        "version": "1.3.3",
         "output": {
           "$ref": "#/components/schemas/ForReturnInvocationOutput"
         }
@@ -46758,7 +46758,7 @@
             "field_kind": "output",
             "title": "Output",
             "ui_hidden": true,
-            "ui_type": "CollectionItemField"
+            "ui_type": "AnyField"
           },
           "state": {
             "anyOf": [

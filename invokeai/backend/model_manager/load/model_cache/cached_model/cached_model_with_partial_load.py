@@ -11,7 +11,10 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict
     bnb_state_dict_metadata,
 )
 from invokeai.backend.model_manager.load.model_cache.counted_dtypes import return_to_counted_dtypes
-from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
+from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import (
+    SharedCpuWeightsLease,
+    SharedCpuWeightsStore,
+)
 from invokeai.backend.model_manager.load.model_cache.tensor_aliases import (
     StorageKey,
     analyze_state_dict,
@@ -23,7 +26,6 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
     CustomModuleMixin,
 )
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
-from invokeai.backend.util.devices import device_is_integrated_cuda
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.weight_transfer import synchronous_transfer_reserve_bytes
 
@@ -51,13 +53,7 @@ class CachedModelWithPartialLoad:
     ):
         self._model = model
         self._compute_device = compute_device
-        # When set, this model's CPU weights are a shared canonical copy owned by `shared_store`
-        # under `cache_key`; `release_shared_weights()` must be called exactly once on eviction.
-        self._shared_store: SharedCpuWeightsStore | None = None
-        self._shared_key: str | None = None
-        self._shared_release_finalizer: weakref.finalize | None = None
-        # Assigned for real at the end of __init__; initialized here so the acquire-failure path
-        # below can call release_shared_weights(), which reads it, before that assignment runs.
+        self._shared_weights: SharedCpuWeightsLease | None = None
         self._cpu_state_dict: dict[str, torch.Tensor] | None = None
         # The page-locked CPU weights this model streams with `async_weight_streaming`; created on the first load that
         # leaves streaming weights in RAM. `release_pinned_weights()` releases them on eviction, the finalizer if the
@@ -163,26 +159,11 @@ class CachedModelWithPartialLoad:
         # drop our freshly-built duplicate so the weights live once in RAM.
         try:
             if cpu_state_dict is not None and shared_store is not None and cache_key is not None:
-                canonical = shared_store.acquire(cache_key, cpu_state_dict)
-                self._cpu_state_dict = canonical  # Release this exact entry if construction fails.
-                self._shared_store = shared_store
-                self._shared_key = cache_key
+                self._shared_weights = SharedCpuWeightsLease(self, shared_store, cache_key, cpu_state_dict)
+                canonical = self._shared_weights.state_dict
                 if canonical is not cpu_state_dict:
                     self._model.load_state_dict(canonical, assign=True)
                 cpu_state_dict = canonical
-                # A cache dropped without a shutdown() never routes its records through
-                # _delete_cache_entry, so nothing would call release_shared_weights() and the
-                # canonical tensors would stay resident (and counted by the RAM budget) forever.
-                # The finalizer must not reference `self` (its args are held strongly — that would
-                # make the wrapper immortal) and must not take the store's non-reentrant lock (it
-                # runs in GC context): release_deferred only enqueues; the store applies it on its
-                # next operation. release_shared_weights() detaches this on the normal eviction
-                # path, so the release happens exactly once either way. Registered inside this try
-                # so a failure here (e.g. MemoryError) releases the just-acquired reference too.
-                self._shared_release_finalizer = weakref.finalize(
-                    self, shared_store.release_deferred, cache_key, canonical
-                )
-                self._shared_release_finalizer.atexit = False
 
             self._cpu_state_dict = cpu_state_dict
             # Adoption can replace every storage. Price the canonical tensors and the buffers outside state_dict.
@@ -430,24 +411,16 @@ class CachedModelWithPartialLoad:
         When True, its RAM is accounted by the store (counted once across devices); when False, its
         RAM is per-instance and must be counted by the RamBudget's non-shared total.
         """
-        return self._shared_store is not None
+        return self._shared_weights is not None and self._shared_weights.uses_shared_weights
 
-    def release_shared_weights(self) -> None:
-        """Release this model's reference to its shared canonical CPU weights, if any.
+    def release_shared_weights(self) -> int:
+        """Release this model's reference and return any canonical CPU bytes freed.
 
         Must be called exactly once when the cache entry is evicted. Idempotent: a second call is a
         no-op. After release, the shared store frees the canonical tensors once the last device that
         held this key releases it.
         """
-        if self._shared_release_finalizer is not None:
-            # The eviction path is releasing synchronously; the collection-time fallback must not
-            # release the same reference a second time.
-            self._shared_release_finalizer.detach()
-            self._shared_release_finalizer = None
-        if self._shared_store is not None and self._shared_key is not None:
-            self._shared_store.release(self._shared_key, self._cpu_state_dict)
-            self._shared_store = None
-            self._shared_key = None
+        return self._shared_weights.release() if self._shared_weights is not None else 0
 
     def release_pinned_weights(self) -> bool:
         """Release this model's page-locked CPU weights (see `pin_streamed_weights`); whether it had any. Called on
@@ -514,12 +487,17 @@ class CachedModelWithPartialLoad:
             # when it releases it.
             registry.drain_deferred()
 
+    @property
+    def active_streaming_reserve_bytes(self) -> int:
+        """Copies in flight planned for the current holder, without revising its plan."""
+        return self._streaming_reserve or 0
+
     def weight_streaming_reserve_bytes(self, available_bytes: int | None = None) -> int:
         """VRAM a lock that leaves streamed weights in RAM needs beyond the model's resident weights and the working
         memory: the copies in flight, at most `weight_streaming.STREAM_BUDGET_BYTES`. The layer being computed needs
         no reserve, the synchronous path holds it as well.
 
-        Overlapping locks share this wrapper's latest plan. On integrated CUDA, a zero reserve switches
+        Overlapping locks share this wrapper's latest plan. A zero reserve switches
         them to blocking copies even for previously registered weights. A trim that moves no weights can
         withdraw the plan but never starts a new stream.
         """
@@ -549,7 +527,7 @@ class CachedModelWithPartialLoad:
         Only with a RAM copy: its tensors are the ones the parameters point to while offloaded, and they stay put
         across loads and unloads. Without one, offloaded weights are fresh allocations on every unload.
 
-        A trim that moved nothing can still withdraw an integrated lock's streaming plan. In that case
+        A trim that moved nothing can still withdraw a lock's streaming plan. In that case
         `withdraw_only` clears existing demand without starting any new copies or registrations.
         """
         with self._pin_lock:
@@ -576,7 +554,7 @@ class CachedModelWithPartialLoad:
                 self._pins_stale = True
             return
         holder = self._pin_holder
-        if self._streaming_reserve == 0 and device_is_integrated_cuda(self._compute_device):
+        if self._streaming_reserve == 0:
             # Even an existing registration would start copies in flight with no room set aside for them.
             if holder is not None:
                 registry.update(holder, (), register_new=False)

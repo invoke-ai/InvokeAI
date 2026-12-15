@@ -21,6 +21,11 @@ export interface StubRasterBackendOptions {
   readbackAlpha?: number;
 }
 
+const readSources = new WeakMap<ImageData, RasterSurface['canvas']>();
+
+/** The canvas whose `getImageData` produced `image`, if any. */
+export const stubImageDataSource = (image: ImageData): RasterSurface['canvas'] | undefined => readSources.get(image);
+
 const createStubImageData = (width: number, height: number, alpha = 0): ImageData => {
   const data = new Uint8ClampedArray(Math.max(0, width) * Math.max(0, height) * 4);
   if (alpha !== 0) {
@@ -94,7 +99,9 @@ const createStubCtx = (
     getImageData: (...args: unknown[]) => {
       const [sx, sy, sw, sh] = args as [number, number, number, number];
       log('getImageData', [sx, sy, sw, sh]);
-      return createStubImageData(sw, sh, readbackAlpha);
+      const image = createStubImageData(sw, sh, readbackAlpha);
+      readSources.set(image, canvas);
+      return image;
     },
     lineTo: (...args: unknown[]) => log('lineTo', args),
     moveTo: (...args: unknown[]) => log('moveTo', args),

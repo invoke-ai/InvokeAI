@@ -16,7 +16,7 @@ from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.minimax_h3_image.constants import DIMENSION_GRID
 from invokeai.backend.minimax_h3_image.vae import encode_image_to_latents, estimate_minimax_h3_image_vae_working_memory
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 
 
 @invocation(
@@ -57,6 +57,6 @@ class MiniMaxH3ImageImageToLatentsInvocation(BaseInvocation, WithMetadata, WithB
             with torch.inference_mode():
                 latents = encode_image_to_latents(vae, image, device).cpu()
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         name = context.tensors.save(tensor=latents)
         return LatentsOutput(latents=LatentsField(latents_name=name, seed=None), width=width, height=height)

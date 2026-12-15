@@ -90,7 +90,10 @@ def _vae_field() -> VAEField:
 
 
 def test_encoding_an_image_gives_normalized_latents_on_the_32px_grid(vae, monkeypatch) -> None:
-    monkeypatch.setattr("invokeai.app.invocations.vae.minimax_h3_image_image_to_latents.TorchDevice.empty_cache", int)
+    monkeypatch.setattr(
+        "invokeai.app.invocations.vae.minimax_h3_image_image_to_latents.MemoryManager.reclaim_unused_memory",
+        lambda **_: None,
+    )
     image = Image.effect_noise((100, 70), 64).convert("RGB")
     store = _Store(vae, {"source": image})
     node = MiniMaxH3ImageImageToLatentsInvocation(id="n", image=ImageField(image_name="source"), vae=_vae_field())
@@ -116,7 +119,10 @@ def test_an_image_below_one_grid_cell_is_refused(vae) -> None:
 
 
 def test_decoding_the_encoded_latents_gives_an_image_of_the_original_size(vae, monkeypatch) -> None:
-    monkeypatch.setattr("invokeai.app.invocations.vae.minimax_h3_image_latents_to_image.TorchDevice.empty_cache", int)
+    monkeypatch.setattr(
+        "invokeai.app.invocations.vae.minimax_h3_image_latents_to_image.MemoryManager.reclaim_unused_memory",
+        lambda **_: None,
+    )
     store = _Store(vae)
     store.tensors["latents"] = torch.randn(1, vae.config.latent_channels, 4, 6)
     node = MiniMaxH3ImageLatentsToImageInvocation(

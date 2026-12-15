@@ -293,7 +293,10 @@ class _Chain:
 
 @pytest.fixture
 def chain(transformer, vae, tokenizer, processor, text_encoder, monkeypatch) -> _Chain:
-    monkeypatch.setattr("invokeai.app.invocations.vae.minimax_h3_image_latents_to_image.TorchDevice.empty_cache", int)
+    monkeypatch.setattr(
+        "invokeai.app.invocations.vae.minimax_h3_image_latents_to_image.MemoryManager.reclaim_unused_memory",
+        lambda **_: None,
+    )
     images = {f"reference-{index}": image for index, image in enumerate(_reference_images())}
     return _Chain(
         {

@@ -11,8 +11,8 @@ from typing import Any
 
 def reject_formats_declared_in_the_header(
     model_path: Path, what: str, logger: Any, accepted_formats: Collection[str], supported_note: str
-) -> None:
-    """Refuse a quantization format the caller cannot read, from the header alone.
+) -> dict[str, dict[str, Any]]:
+    """Refuse unsupported formats and return the validated header layers for use after mapping.
 
     Before the tensor read, which is ~20 GiB for a transformer. Both header transports are read,
     because which one a file uses depends on the tool that produced it, not on the format: a
@@ -30,14 +30,11 @@ def reject_formats_declared_in_the_header(
     from invokeai.backend.quantization.fp8_scaled import parse_quantization_metadata, read_safetensors_metadata
     from invokeai.backend.quantization.int8_convrot import read_comfy_quant_markers
 
+    layers = parse_quantization_metadata(read_safetensors_metadata(model_path, logger))
     reject_declared_formats(
-        read_comfy_quant_markers(model_path),
-        parse_quantization_metadata(read_safetensors_metadata(model_path, logger)),
-        model_path.name,
-        what,
-        accepted_formats,
-        supported_note,
+        read_comfy_quant_markers(model_path), layers, model_path.name, what, accepted_formats, supported_note
     )
+    return layers
 
 
 def reject_declared_formats(

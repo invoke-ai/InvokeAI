@@ -37,7 +37,7 @@ from invokeai.backend.model_manager.load.model_loaders.minimax_h3_state_dict_uti
 )
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -73,25 +73,14 @@ class MiniMaxH3ImageDiffusersModel(ModelLoader):
     def _component_folder(config: AnyModelConfig, model_path: Path, submodel_type: SubModelType) -> Path:
         return resolve_submodel_path(config, submodel_type, model_path / submodel_type.value)
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            folder = self._component_folder(config, model_path, submodel_type)
-            return calc_tokenizer_size_by_fs(model_path, folder.relative_to(model_path).as_posix())
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            folder = self._component_folder(config, model_path, submodel_type)
-            return calc_tokenizer_size_by_fs(
-                model_path,
-                folder.relative_to(model_path).as_posix(),
-                runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+            return TokenizerSizing(
+                self._component_folder(config, model_path, submodel_type), TOKENIZER_RUNTIME_OVERHEAD_BYTES
             )
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -179,14 +168,13 @@ class MiniMaxH3ImageCheckpointModel(ModelLoader):
             MiniMaxH3ImagePrunedTransformer2DModel,
             minimax_h3_image_pruned_params,
         )
-        from invokeai.backend.quantization.fp8_scaled import parse_quantization_metadata, read_safetensors_metadata
         from invokeai.backend.quantization.int8_convrot import INT8_TENSORWISE_FORMAT
         from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 
         model_path = Path(config.path)
         model_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
 
-        reject_formats_declared_in_the_header(
+        header_layers = reject_formats_declared_in_the_header(
             model_path, "MiniMax-H3-Image checkpoint", self._logger, {INT8_TENSORWISE_FORMAT}, _SUPPORTED_NOTE
         )
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
@@ -198,14 +186,14 @@ class MiniMaxH3ImageCheckpointModel(ModelLoader):
         checkpoint = SingleFileCheckpoint.recover(
             sd,
             what="MiniMax-H3-Image",
-            header_layers=parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)),
+            header_layers=header_layers,
             int8_in_header=False,
             int8=True,
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=False,
             convert=minimax_h3_image_key_conversion(),
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
         with accelerate.init_empty_weights():
@@ -215,13 +203,12 @@ class MiniMaxH3ImageCheckpointModel(ModelLoader):
 
         # The class keeps these in float32 (the AdaLN projections are stored f16 but run float32, and `torch.lerp`
         # refuses a bf16 curve table against a float32 weight). A cast to the compute dtype would round them, so
-        # they are set aside before the install and put back, widened, just before the load.
+        # they are set aside before the install and put back, widened, just before the load. The key conversion has
+        # decoded the ones the file stores int8.
         fp32_islands = {
             key: tensor
             for key, tensor in checkpoint.state_dict.items()
-            if tensor.is_floating_point()
-            and key.rsplit(".", 1)[0] not in checkpoint.int8_layers
-            and any(pattern in key for pattern in model._keep_in_fp32_modules)
+            if any(pattern in key for pattern in model._keep_in_fp32_modules)
         }
         for key in fp32_islands:
             del checkpoint.state_dict[key]
@@ -234,7 +221,7 @@ class MiniMaxH3ImageCheckpointModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=False,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=self._logger,
             skip_patterns=(),
