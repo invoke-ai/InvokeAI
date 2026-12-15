@@ -1,0 +1,890 @@
+{
+  "schema_version": 1,
+  "provider": {
+    "id": "gemini",
+    "name": "Google Gemini",
+    "protocol": "gemini_generate_content",
+    "base_url": "https://generativelanguage.googleapis.com"
+  },
+  "models": [
+    {
+      "provider_model_id": "gemini-2.5-flash-image",
+      "name": "Gemini 2.5 Flash Image",
+      "description": "Google Gemini 2.5 Flash image generation model (external API). Requires a configured Gemini API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 1,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "2:3": {
+            "width": 832,
+            "height": 1248
+          },
+          "3:2": {
+            "width": 1248,
+            "height": 832
+          },
+          "3:4": {
+            "width": 864,
+            "height": 1184
+          },
+          "4:3": {
+            "width": 1184,
+            "height": 864
+          },
+          "4:5": {
+            "width": 896,
+            "height": 1152
+          },
+          "5:4": {
+            "width": 1152,
+            "height": 896
+          },
+          "9:16": {
+            "width": 768,
+            "height": 1344
+          },
+          "16:9": {
+            "width": 1344,
+            "height": 768
+          },
+          "21:9": {
+            "width": 1536,
+            "height": 672
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      }
+    },
+    {
+      "provider_model_id": "gemini-3-pro-image-preview",
+      "name": "Gemini 3 Pro Image Preview",
+      "description": "Google Gemini 3 Pro image generation preview model (external API). Supports up to 14 reference images, including up to 6 object references and up to 5 character references. Supports 1K/2K/4K resolution presets. Requires a configured Gemini API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 1,
+        "max_image_size": {
+          "width": 4096,
+          "height": 4096
+        },
+        "allowed_aspect_ratios": [
+          "1:1",
+          "1:4",
+          "1:8",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:1",
+          "4:3",
+          "4:5",
+          "5:4",
+          "8:1",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "resolution_presets": [
+          {
+            "label": "1:1 (1K) — 1024×1024",
+            "aspect_ratio": "1:1",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 1024
+          },
+          {
+            "label": "1:4 (1K) — 256×1024",
+            "aspect_ratio": "1:4",
+            "image_size": "1K",
+            "width": 256,
+            "height": 1024
+          },
+          {
+            "label": "1:8 (1K) — 128×1024",
+            "aspect_ratio": "1:8",
+            "image_size": "1K",
+            "width": 128,
+            "height": 1024
+          },
+          {
+            "label": "2:3 (1K) — 683×1024",
+            "aspect_ratio": "2:3",
+            "image_size": "1K",
+            "width": 683,
+            "height": 1024
+          },
+          {
+            "label": "3:2 (1K) — 1024×683",
+            "aspect_ratio": "3:2",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 683
+          },
+          {
+            "label": "3:4 (1K) — 768×1024",
+            "aspect_ratio": "3:4",
+            "image_size": "1K",
+            "width": 768,
+            "height": 1024
+          },
+          {
+            "label": "4:1 (1K) — 1024×256",
+            "aspect_ratio": "4:1",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 256
+          },
+          {
+            "label": "4:3 (1K) — 1024×768",
+            "aspect_ratio": "4:3",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 768
+          },
+          {
+            "label": "4:5 (1K) — 819×1024",
+            "aspect_ratio": "4:5",
+            "image_size": "1K",
+            "width": 819,
+            "height": 1024
+          },
+          {
+            "label": "5:4 (1K) — 1024×819",
+            "aspect_ratio": "5:4",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 819
+          },
+          {
+            "label": "8:1 (1K) — 1024×128",
+            "aspect_ratio": "8:1",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 128
+          },
+          {
+            "label": "9:16 (1K) — 576×1024",
+            "aspect_ratio": "9:16",
+            "image_size": "1K",
+            "width": 576,
+            "height": 1024
+          },
+          {
+            "label": "16:9 (1K) — 1024×576",
+            "aspect_ratio": "16:9",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 576
+          },
+          {
+            "label": "21:9 (1K) — 1024×439",
+            "aspect_ratio": "21:9",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 439
+          },
+          {
+            "label": "1:1 (2K) — 2048×2048",
+            "aspect_ratio": "1:1",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 2048
+          },
+          {
+            "label": "1:4 (2K) — 512×2048",
+            "aspect_ratio": "1:4",
+            "image_size": "2K",
+            "width": 512,
+            "height": 2048
+          },
+          {
+            "label": "1:8 (2K) — 256×2048",
+            "aspect_ratio": "1:8",
+            "image_size": "2K",
+            "width": 256,
+            "height": 2048
+          },
+          {
+            "label": "2:3 (2K) — 1365×2048",
+            "aspect_ratio": "2:3",
+            "image_size": "2K",
+            "width": 1365,
+            "height": 2048
+          },
+          {
+            "label": "3:2 (2K) — 2048×1365",
+            "aspect_ratio": "3:2",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1365
+          },
+          {
+            "label": "3:4 (2K) — 1536×2048",
+            "aspect_ratio": "3:4",
+            "image_size": "2K",
+            "width": 1536,
+            "height": 2048
+          },
+          {
+            "label": "4:1 (2K) — 2048×512",
+            "aspect_ratio": "4:1",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 512
+          },
+          {
+            "label": "4:3 (2K) — 2048×1536",
+            "aspect_ratio": "4:3",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1536
+          },
+          {
+            "label": "4:5 (2K) — 1638×2048",
+            "aspect_ratio": "4:5",
+            "image_size": "2K",
+            "width": 1638,
+            "height": 2048
+          },
+          {
+            "label": "5:4 (2K) — 2048×1638",
+            "aspect_ratio": "5:4",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1638
+          },
+          {
+            "label": "8:1 (2K) — 2048×256",
+            "aspect_ratio": "8:1",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 256
+          },
+          {
+            "label": "9:16 (2K) — 1152×2048",
+            "aspect_ratio": "9:16",
+            "image_size": "2K",
+            "width": 1152,
+            "height": 2048
+          },
+          {
+            "label": "16:9 (2K) — 2048×1152",
+            "aspect_ratio": "16:9",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1152
+          },
+          {
+            "label": "21:9 (2K) — 2048×878",
+            "aspect_ratio": "21:9",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 878
+          },
+          {
+            "label": "1:1 (4K) — 4096×4096",
+            "aspect_ratio": "1:1",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 4096
+          },
+          {
+            "label": "1:4 (4K) — 1024×4096",
+            "aspect_ratio": "1:4",
+            "image_size": "4K",
+            "width": 1024,
+            "height": 4096
+          },
+          {
+            "label": "1:8 (4K) — 512×4096",
+            "aspect_ratio": "1:8",
+            "image_size": "4K",
+            "width": 512,
+            "height": 4096
+          },
+          {
+            "label": "2:3 (4K) — 2731×4096",
+            "aspect_ratio": "2:3",
+            "image_size": "4K",
+            "width": 2731,
+            "height": 4096
+          },
+          {
+            "label": "3:2 (4K) — 4096×2731",
+            "aspect_ratio": "3:2",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 2731
+          },
+          {
+            "label": "3:4 (4K) — 3072×4096",
+            "aspect_ratio": "3:4",
+            "image_size": "4K",
+            "width": 3072,
+            "height": 4096
+          },
+          {
+            "label": "4:1 (4K) — 4096×1024",
+            "aspect_ratio": "4:1",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 1024
+          },
+          {
+            "label": "4:3 (4K) — 4096×3072",
+            "aspect_ratio": "4:3",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 3072
+          },
+          {
+            "label": "4:5 (4K) — 3277×4096",
+            "aspect_ratio": "4:5",
+            "image_size": "4K",
+            "width": 3277,
+            "height": 4096
+          },
+          {
+            "label": "5:4 (4K) — 4096×3277",
+            "aspect_ratio": "5:4",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 3277
+          },
+          {
+            "label": "8:1 (4K) — 4096×512",
+            "aspect_ratio": "8:1",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 512
+          },
+          {
+            "label": "9:16 (4K) — 2304×4096",
+            "aspect_ratio": "9:16",
+            "image_size": "4K",
+            "width": 2304,
+            "height": 4096
+          },
+          {
+            "label": "16:9 (4K) — 4096×2304",
+            "aspect_ratio": "16:9",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 2304
+          },
+          {
+            "label": "21:9 (4K) — 4096×1755",
+            "aspect_ratio": "21:9",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 1755
+          }
+        ],
+        "max_reference_images": 14
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      }
+    },
+    {
+      "provider_model_id": "gemini-3.1-flash-image-preview",
+      "name": "Gemini 3.1 Flash Image Preview",
+      "description": "Google Gemini 3.1 Flash image generation preview model (external API). Supports up to 14 reference images, including up to 10 object references and up to 4 character references. Supports 512/1K/2K/4K resolution presets. Requires a configured Gemini API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 1,
+        "max_image_size": {
+          "width": 4096,
+          "height": 4096
+        },
+        "allowed_aspect_ratios": [
+          "1:1",
+          "1:4",
+          "1:8",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:1",
+          "4:3",
+          "4:5",
+          "5:4",
+          "8:1",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "resolution_presets": [
+          {
+            "label": "1:1 (512) — 512×512",
+            "aspect_ratio": "1:1",
+            "image_size": "512",
+            "width": 512,
+            "height": 512
+          },
+          {
+            "label": "1:4 (512) — 128×512",
+            "aspect_ratio": "1:4",
+            "image_size": "512",
+            "width": 128,
+            "height": 512
+          },
+          {
+            "label": "1:8 (512) — 64×512",
+            "aspect_ratio": "1:8",
+            "image_size": "512",
+            "width": 64,
+            "height": 512
+          },
+          {
+            "label": "2:3 (512) — 341×512",
+            "aspect_ratio": "2:3",
+            "image_size": "512",
+            "width": 341,
+            "height": 512
+          },
+          {
+            "label": "3:2 (512) — 512×341",
+            "aspect_ratio": "3:2",
+            "image_size": "512",
+            "width": 512,
+            "height": 341
+          },
+          {
+            "label": "3:4 (512) — 384×512",
+            "aspect_ratio": "3:4",
+            "image_size": "512",
+            "width": 384,
+            "height": 512
+          },
+          {
+            "label": "4:1 (512) — 512×128",
+            "aspect_ratio": "4:1",
+            "image_size": "512",
+            "width": 512,
+            "height": 128
+          },
+          {
+            "label": "4:3 (512) — 512×384",
+            "aspect_ratio": "4:3",
+            "image_size": "512",
+            "width": 512,
+            "height": 384
+          },
+          {
+            "label": "4:5 (512) — 410×512",
+            "aspect_ratio": "4:5",
+            "image_size": "512",
+            "width": 410,
+            "height": 512
+          },
+          {
+            "label": "5:4 (512) — 512×410",
+            "aspect_ratio": "5:4",
+            "image_size": "512",
+            "width": 512,
+            "height": 410
+          },
+          {
+            "label": "8:1 (512) — 512×64",
+            "aspect_ratio": "8:1",
+            "image_size": "512",
+            "width": 512,
+            "height": 64
+          },
+          {
+            "label": "9:16 (512) — 288×512",
+            "aspect_ratio": "9:16",
+            "image_size": "512",
+            "width": 288,
+            "height": 512
+          },
+          {
+            "label": "16:9 (512) — 512×288",
+            "aspect_ratio": "16:9",
+            "image_size": "512",
+            "width": 512,
+            "height": 288
+          },
+          {
+            "label": "21:9 (512) — 512×219",
+            "aspect_ratio": "21:9",
+            "image_size": "512",
+            "width": 512,
+            "height": 219
+          },
+          {
+            "label": "1:1 (1K) — 1024×1024",
+            "aspect_ratio": "1:1",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 1024
+          },
+          {
+            "label": "1:4 (1K) — 256×1024",
+            "aspect_ratio": "1:4",
+            "image_size": "1K",
+            "width": 256,
+            "height": 1024
+          },
+          {
+            "label": "1:8 (1K) — 128×1024",
+            "aspect_ratio": "1:8",
+            "image_size": "1K",
+            "width": 128,
+            "height": 1024
+          },
+          {
+            "label": "2:3 (1K) — 683×1024",
+            "aspect_ratio": "2:3",
+            "image_size": "1K",
+            "width": 683,
+            "height": 1024
+          },
+          {
+            "label": "3:2 (1K) — 1024×683",
+            "aspect_ratio": "3:2",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 683
+          },
+          {
+            "label": "3:4 (1K) — 768×1024",
+            "aspect_ratio": "3:4",
+            "image_size": "1K",
+            "width": 768,
+            "height": 1024
+          },
+          {
+            "label": "4:1 (1K) — 1024×256",
+            "aspect_ratio": "4:1",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 256
+          },
+          {
+            "label": "4:3 (1K) — 1024×768",
+            "aspect_ratio": "4:3",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 768
+          },
+          {
+            "label": "4:5 (1K) — 819×1024",
+            "aspect_ratio": "4:5",
+            "image_size": "1K",
+            "width": 819,
+            "height": 1024
+          },
+          {
+            "label": "5:4 (1K) — 1024×819",
+            "aspect_ratio": "5:4",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 819
+          },
+          {
+            "label": "8:1 (1K) — 1024×128",
+            "aspect_ratio": "8:1",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 128
+          },
+          {
+            "label": "9:16 (1K) — 576×1024",
+            "aspect_ratio": "9:16",
+            "image_size": "1K",
+            "width": 576,
+            "height": 1024
+          },
+          {
+            "label": "16:9 (1K) — 1024×576",
+            "aspect_ratio": "16:9",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 576
+          },
+          {
+            "label": "21:9 (1K) — 1024×439",
+            "aspect_ratio": "21:9",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 439
+          },
+          {
+            "label": "1:1 (2K) — 2048×2048",
+            "aspect_ratio": "1:1",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 2048
+          },
+          {
+            "label": "1:4 (2K) — 512×2048",
+            "aspect_ratio": "1:4",
+            "image_size": "2K",
+            "width": 512,
+            "height": 2048
+          },
+          {
+            "label": "1:8 (2K) — 256×2048",
+            "aspect_ratio": "1:8",
+            "image_size": "2K",
+            "width": 256,
+            "height": 2048
+          },
+          {
+            "label": "2:3 (2K) — 1365×2048",
+            "aspect_ratio": "2:3",
+            "image_size": "2K",
+            "width": 1365,
+            "height": 2048
+          },
+          {
+            "label": "3:2 (2K) — 2048×1365",
+            "aspect_ratio": "3:2",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1365
+          },
+          {
+            "label": "3:4 (2K) — 1536×2048",
+            "aspect_ratio": "3:4",
+            "image_size": "2K",
+            "width": 1536,
+            "height": 2048
+          },
+          {
+            "label": "4:1 (2K) — 2048×512",
+            "aspect_ratio": "4:1",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 512
+          },
+          {
+            "label": "4:3 (2K) — 2048×1536",
+            "aspect_ratio": "4:3",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1536
+          },
+          {
+            "label": "4:5 (2K) — 1638×2048",
+            "aspect_ratio": "4:5",
+            "image_size": "2K",
+            "width": 1638,
+            "height": 2048
+          },
+          {
+            "label": "5:4 (2K) — 2048×1638",
+            "aspect_ratio": "5:4",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1638
+          },
+          {
+            "label": "8:1 (2K) — 2048×256",
+            "aspect_ratio": "8:1",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 256
+          },
+          {
+            "label": "9:16 (2K) — 1152×2048",
+            "aspect_ratio": "9:16",
+            "image_size": "2K",
+            "width": 1152,
+            "height": 2048
+          },
+          {
+            "label": "16:9 (2K) — 2048×1152",
+            "aspect_ratio": "16:9",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1152
+          },
+          {
+            "label": "21:9 (2K) — 2048×878",
+            "aspect_ratio": "21:9",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 878
+          },
+          {
+            "label": "1:1 (4K) — 4096×4096",
+            "aspect_ratio": "1:1",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 4096
+          },
+          {
+            "label": "1:4 (4K) — 1024×4096",
+            "aspect_ratio": "1:4",
+            "image_size": "4K",
+            "width": 1024,
+            "height": 4096
+          },
+          {
+            "label": "1:8 (4K) — 512×4096",
+            "aspect_ratio": "1:8",
+            "image_size": "4K",
+            "width": 512,
+            "height": 4096
+          },
+          {
+            "label": "2:3 (4K) — 2731×4096",
+            "aspect_ratio": "2:3",
+            "image_size": "4K",
+            "width": 2731,
+            "height": 4096
+          },
+          {
+            "label": "3:2 (4K) — 4096×2731",
+            "aspect_ratio": "3:2",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 2731
+          },
+          {
+            "label": "3:4 (4K) — 3072×4096",
+            "aspect_ratio": "3:4",
+            "image_size": "4K",
+            "width": 3072,
+            "height": 4096
+          },
+          {
+            "label": "4:1 (4K) — 4096×1024",
+            "aspect_ratio": "4:1",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 1024
+          },
+          {
+            "label": "4:3 (4K) — 4096×3072",
+            "aspect_ratio": "4:3",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 3072
+          },
+          {
+            "label": "4:5 (4K) — 3277×4096",
+            "aspect_ratio": "4:5",
+            "image_size": "4K",
+            "width": 3277,
+            "height": 4096
+          },
+          {
+            "label": "5:4 (4K) — 4096×3277",
+            "aspect_ratio": "5:4",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 3277
+          },
+          {
+            "label": "8:1 (4K) — 4096×512",
+            "aspect_ratio": "8:1",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 512
+          },
+          {
+            "label": "9:16 (4K) — 2304×4096",
+            "aspect_ratio": "9:16",
+            "image_size": "4K",
+            "width": 2304,
+            "height": 4096
+          },
+          {
+            "label": "16:9 (4K) — 4096×2304",
+            "aspect_ratio": "16:9",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 2304
+          },
+          {
+            "label": "21:9 (4K) — 4096×1755",
+            "aspect_ratio": "21:9",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 1755
+          }
+        ],
+        "max_reference_images": 14
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      }
+    }
+  ]
+}

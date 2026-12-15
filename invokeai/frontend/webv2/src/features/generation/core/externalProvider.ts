@@ -36,7 +36,10 @@ export const isGeminiThinkingLevel = (value: unknown): value is GeminiThinkingLe
 export const isExternalGenerationMode = (value: unknown): value is ExternalGenerationMode =>
   value === 'txt2img' || value === 'img2img' || value === 'inpaint';
 
-/** Inputs and outputs share one total; mirrors `_SEEDREAM_BATCH_*` in providers/seedream.py. */
+/**
+ * Inputs and outputs share one total. The prefixes mirror the backend's fallback rule in protocols/seedream.py, and the
+ * `batch` flag of the models in catalog/seedream.json must agree with them.
+ */
 const SEEDREAM_BATCH_MODEL_PREFIXES = [
   'seedream-5',
   'seedream-4.5',
@@ -64,7 +67,7 @@ export type ExternalProviderOptionKey = keyof Pick<
   | 'seedreamOptimizePrompt'
 >;
 
-/** OpenAI applies its options only to these models; mirrors `_GPT_IMAGE_MODELS` in `providers/openai.py`. */
+/** OpenAI applies its options only to these models; mirrors the `gpt_image` models in `catalog/openai.json`. */
 const OPENAI_GPT_IMAGE_MODEL_IDS: readonly unknown[] = [
   'gpt-image-1',
   'gpt-image-1.5',
