@@ -1,7 +1,7 @@
 ---
 title: Modelle für die Mediengenerierung verwalten
 description: Installieren, bearbeiten und pflegen Sie Bild- und Videomodelle im Model Manager und fügen Sie API-Schlüssel dafür hinzu.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-02
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -29,7 +29,7 @@ Invoke generiert mit Modellen: lokalen Modellen, die auf Ihrer eigenen Hardware 
     Vergrößern Bilder. Der Model Manager führt sie als **Image-to-Image**-Modelle auf.
   </Card>
   <Card title="Hilfsmodelle" icon="setting">
-    **VAEs** und Text-Encoder, meist zusammen mit dem Hauptmodell installiert, das sie benötigt. **LLaVA OneVision** beschreibt Bilder, und **Text LLMs** erweitern kurze Prompts.
+    **VAEs** und Text-Encoder, meist zusammen mit dem Hauptmodell installiert, das sie benötigt. **LLaVA OneVision** beschreibt Bilder, und **Text LLMs** erweitern kurze Prompts. **BiRefNet**-Modelle entfernen den Hintergrund eines Bildes; der Model Manager führt sie als **Background Removal**-Modelle auf.
   </Card>
 </CardGrid>
 

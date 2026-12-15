@@ -1,7 +1,7 @@
 ---
 title: Compatibilidad de formatos de modelo
 description: Qué formatos de archivo y cuantizaciones carga InvokeAI para cada familia de modelos, codificador de texto, VAE y adaptador.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -192,6 +192,10 @@ carpeta Qwen3-0.6B con post-entrenamiento condiciona de forma distinta.
 | Qwen-Image-2.1 | ✓ | ✓ | Qwen-Image-2.1 |
 | CogView4, LTX-2, MiniMax H3 | – | incluido | se toma de la propia carpeta del modelo |
 
+Los archivos únicos de VAE de Wan se cargan en el formato diffusers y en el formato original de Wan que usan los reempaquetados de
+ComfyUI. Un archivo de 48 canales es siempre el VAE de Wan 2.2. Un archivo de 16 canales se clasifica en Wan cuando su nombre
+contiene `wan`; si no, va a Anima (formato original) o a Qwen-Image (formato diffusers).
+
 Un VAE independiente de archivo único de LTX-2 o MiniMax H3, de video o de audio, no se identifica y queda como Unknown.
 
 Los archivos VAE cuantizados (fp8, int8, nvfp4) no son compatibles; usa el VAE sin cuantizar. Los VAE de SD 3, FLUX.2, Qwen-Image,
@@ -238,6 +242,43 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 - Una carpeta Diffusers `AutoencoderTiny` (por ejemplo, el repositorio `madebyollin/taesdxl` entero) se instala como
   VAE y no se usa para las vistas previas. Instala en su lugar el archivo único.
 
+## Eliminación de fondo
+
+Los modelos [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) recortan el primer plano de una imagen: el nodo **Remove Background
+(BiRefNet)** devuelve la imagen con un canal alfa suave, y ese alfa como máscara. El Model Manager los muestra como modelos
+**Background Removal**, bajo la base **Any**.
+
+| Formato | Se carga |
+|---|---|
+| Carpeta de Hugging Face (`config.json` que nombra la arquitectura `BiRefNet`, un archivo `.safetensors`) | ✓ |
+| Archivo `.safetensors` único | ✓ |
+| Archivos `.pth`, `.pt` o `.ckpt`, versiones ONNX y TensorRT | ✗ (no se reconocen) |
+
+- **Backbones:** Swin-L (BiRefNet, BiRefNet_HR, BiRefNet-matting, portrait, dynamic y las demás versiones de tamaño completo)
+  y Swin-T (BiRefNet_lite). Un BiRefNet con backbone Swin-S o Swin-B se rechaza (**R**) con un mensaje que nombra los
+  compatibles. Uno con backbone PVTv2, ResNet, VGG o DINO no se reconoce como BiRefNet: un archivo único
+  se instala como modelo desconocido, y una carpeta de ese tipo se rechaza (**R**) por no contener todas las partes de un BiRefNet con
+  backbone Swin.
+- **Almacenamiento:** los archivos float16, bfloat16 y float32 se cargan todos. Los pesos se ejecutan en float16 en una GPU (también cuando la
+  precisión configurada es bfloat16, que resultó inestable en imágenes ambiguas), en float32 donde se configura float32, y en
+  float32 en la CPU y en Apple Silicon (MPS), donde el modelo se ejecuta en la CPU. Los índices de posición relativa de Swin pueden
+  guardarse con cualquier tipo entero, siempre que sus valores sean correctos.
+- **R:** un archivo que tiene las partes de un BiRefNet pero le faltan o le sobran tensores, tiene tensores de otra forma, guarda
+  los pesos como enteros o float8, guarda los índices de posición de Swin con un tipo que no puede contenerlos, o contiene pesos
+  cuantizados o un tensor `.scale` suelto; un archivo `.safetensors` incompleto (una descarga interrumpida); una carpeta cuyo archivo
+  `.safetensors` no se puede leer, o que no tiene exactamente uno (por ejemplo, solo un `pytorch_model.bin`
+  o una segunda copia de los pesos). Un archivo único que no tiene todas las partes de un BiRefNet no se reconoce y
+  se instala como modelo desconocido.
+- **Resolución:** los pesos no dicen con qué tamaño se entrenó el modelo, así que el registro lo toma del nombre: 2048
+  para un nombre que contiene `BiRefNet` y `HR` o `2K` como token completo (`BiRefNet_HR`, `BiRefNet_HR-matting`), 1024
+  en los demás casos (`BiRefNet-HRSOD`, o una carpeta llamada `HR` que no dice BiRefNet, se quedan en 1024). La entrada **Resolution** del
+  nodo la anula (hasta 4096, en pasos de 32); 0 usa la del registro.
+
+Un BiRefNet instalado sin descripción recibe una que nombra su propósito a partir de su nombre (por ejemplo, "Soft edges such as hair, fur and glass. 1024 px, Swin-L."), y que muestra el menú de modelos de Remove Background.
+
+Modelos iniciales: BiRefNet, BiRefNet HR, BiRefNet Matting y BiRefNet Lite, todos con licencia MIT.
+
+
 ## LoRAs y adaptadores
 
 | Familia | LoRA | ControlNet | Otros adaptadores |
@@ -256,6 +297,10 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 | MOSS-Image | ✓ (archivos de diffusers/PEFT, ComfyUI/ai-toolkit y kohya y carpetas Diffusers; también LyCORIS LoKr y LoHa y DoRA, como se indica en la página de la familia) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
+En las carpetas LoRA de Diffusers compatibles, InvokeAI usa `pytorch_lora_weights.safetensors` tanto para identificar como para
+cargar. Si ese archivo no está, usa `pytorch_lora_weights.bin`. Ambos nombres se refieren a archivos del nivel superior de la
+carpeta. Los pesos copiados en subcarpetas `checkpoint-*/` se ignoran.
+
 FLUX.1 y FLUX.2 también aceptan LoRAs PEFT de ComfyUI/OneTrainer cuyos nombres de módulo empiezan por `diffusion_model.`.
 Los valores `.alpha` por capa de estos archivos `diffusion_model.` definen la escala del LoRA.
 
@@ -266,6 +311,12 @@ Los LoRAs de kohya de FLUX.1 y FLUX.2 (`lora_unet_…`) también pueden entrenar
 de paso de tiempo, texto y guidance, `norm_out` y el `proj_out` final; estos archivos también necesitan capas de bloque único.
 Un archivo de kohya que solo contiene esas capas, sin ningún bloque del transformer ni capa del codificador de texto, no se reconoce como FLUX,
 porque Qwen-Image y SD 3 nombran algunas de ellas igual. En FLUX.2, el embebedor de guidance solo existe en FLUX.2 [dev].
+
+Los LoRAs de SDXL que nombran la misma capa del UNet tanto en la convención de Stability AI (`input_blocks_…`) como en la de
+diffusers (`down_blocks_…`) se cargan. Las herramientas de fusión que concatenan dos LoRAs escriben estos archivos. Se aplican ambas
+copias (se suman), y las copias idénticas se aplican una sola vez. Por eso un LoRA así puede actuar con más fuerza que en las apps que
+aplican solo una copia, así que un peso menor puede ayudar. Las copias simples de LoRA con formas que no coinciden, por ejemplo de
+familias de modelos distintas, hacen que el LoRA falle al cargarse cuando una generación lo usa, con un error que nombra el LoRA.
 
 El entrenamiento LyCORIS de SimpleTuner escribe sus capas con los propios nombres de módulo del modelo aplanados tras un prefijo
 `lycoris_` (por ejemplo, `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`). Los archivos con este formato se reconocen
@@ -317,6 +368,14 @@ forma no se reconoce como tal. Consulta la [página de la familia](/users-guide/
 En Z-Image, Qwen-Image, Anima y MOSS-Image, el DoRA en el formato `lora_A`/`lora_B` (`dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) se aplica con su magnitud. DoRA funciona donde el peso del transformer se pueda descuantizar (GGUF, SDNQ, int8/int4-convrot, nvfp4, fp8), pero no
 en bases bitsandbytes NF4/LLM.int8.
+
+Las capas LoKr y LoHa de LyCORIS que llevan una magnitud DoRA (`dora_wd`, "DoKr" y "DoHa") la aplican dondequiera que el archivo se cargue
+como LoKr o LoHa: la magnitud normaliza el peso con la actualización sumada, igual que en un DoRA de bajo rango, y en los mismos formatos
+de peso. La excepción es bitsandbytes NF4 y LLM.int8, donde una capa así se aplica sin su magnitud, como un LoKr o LoHa simple, y un
+aviso lo indica una vez. Los archivos DoKr y DoHa se rechazan al instalarlos en las familias cuya columna LoRA de arriba rechaza los
+archivos DoRA, y en FLUX.3, MOSS-Image y Qwen-Image-2.1, que solo aceptan DoRA de bajo rango. En una proyección QKV fusionada de FLUX.2,
+una magnitud sobre el eje de salida se divide con exactitud; una sobre el eje de entrada no se puede repartir entre Q, K y V, así que esa
+capa se aplica como un LoKr o LoHa simple y la conversión registra un aviso con el número de esas capas.
 
 Los LoRAs Diffusers PEFT de Anima comparten nombres de capa con otros transformers (LTX-2, LTX-Video, CogView4, PixArt,
 Sana y otros). Un archivo cuyas anchuras de atención no son las de Anima no se reconoce como Anima. Si no coincide ninguna otra familia
