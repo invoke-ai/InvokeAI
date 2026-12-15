@@ -1,6 +1,7 @@
 """Real miniature-model regression against the native SenseNova editing equations."""
 
 import math
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 
 import pytest
@@ -435,11 +436,27 @@ def test_self_correction_interleaves_images(editing_model, cfg_scale, revise, mo
     monkeypatch.setattr(interleaved_sampling, "_release_denoise_cache", release)
 
     previews = []
+    active = set()
+    acquisitions = []
+
+    @contextmanager
+    def component_scope(name, component):
+        assert not active
+        active.add(name)
+        acquisitions.append(name)
+        try:
+            yield component
+        finally:
+            active.remove(name)
+
+    def preview(image, step, pixels):
+        assert not active
+        previews.append((image, step, pixels.clone()))
 
     actual = interleaved_sampling.generate_self_corrected_image(
         model,
-        head,
-        tower,
+        lambda _: component_scope("language", head),
+        lambda _: component_scope("vision", (tower, torch.device("cpu"))),
         tokenizer,
         "A red flower.",
         width=64,
@@ -450,7 +467,7 @@ def test_self_correction_interleaves_images(editing_model, cfg_scale, revise, mo
         device=torch.device("cpu"),
         max_images=2,
         max_new_tokens=8,
-        step_callback=lambda image, step, pixels: previews.append((image, step, pixels.clone())),
+        step_callback=preview,
     )
 
     expected_steps = [(1, 1), (1, 2)]
@@ -467,6 +484,9 @@ def test_self_correction_interleaves_images(editing_model, cfg_scale, revise, mo
 
     if revise:
         assert not torch.equal(previews[1][2], actual)
+
+    assert not active
+    assert acquisitions == ["language", "language", "vision", "language", "language"]
 
     assert head.calls == len(tokens)
     assert len(released) == (2 if cfg_scale > 1 else 1)
@@ -503,8 +523,8 @@ def test_self_correction_reports_missing_image(editing_model, stop_reason):
     with pytest.raises(RuntimeError, match="produced no image"):
         generate_self_corrected_image(
             model,
-            head,
-            tower,
+            lambda _: nullcontext(head),
+            lambda _: nullcontext((tower, torch.device("cpu"))),
             tokenizer,
             "A flower.",
             width=64,
@@ -545,8 +565,8 @@ def test_self_correction_releases_caches_on_cancellation(editing_model, monkeypa
     with pytest.raises(RuntimeError, match="Cancelled"):
         interleaved_sampling.generate_self_corrected_image(
             model,
-            head,
-            tower,
+            lambda _: nullcontext(head),
+            lambda _: nullcontext((tower, torch.device("cpu"))),
             tokenizer,
             "A flower.",
             width=64,
@@ -570,3 +590,135 @@ def test_self_correction_releases_caches_on_cancellation(editing_model, monkeypa
     assert backbone.current_index == original_index
     assert model.vision_model is None
     assert model.language_model.lm_head is None
+
+
+@pytest.mark.parametrize(
+    ("operation", "expected_component"),
+    [
+        ("encode_generated_image", "vision"),
+        ("append_image_feedback", "language"),
+    ],
+)
+@torch.no_grad()
+def test_self_correction_releases_component_on_failure(editing_model, monkeypatch, operation, expected_component):
+    from invokeai.backend.sensenova import interleaved_sampling
+
+    model, tower, tokenizer = editing_model
+
+    start_id = tokenizer.convert_tokens_to_ids("<img>")
+    head = _InterleavedScriptedHead([start_id], len(tokenizer))
+
+    active = set()
+    caches = []
+
+    @contextmanager
+    def component_scope(name, component):
+        assert not active
+        active.add(name)
+        try:
+            yield component
+        finally:
+            active.remove(name)
+
+    original_prepare = interleaved_sampling._prepare_denoise_cache
+
+    def prepare(cache, *args, **kwargs):
+        assert not active
+        caches.append(cache)
+        return original_prepare(cache, *args, **kwargs)
+
+    monkeypatch.setattr(interleaved_sampling, "_prepare_denoise_cache", prepare)
+
+    def fail(*args, **kwargs):
+        assert active == {expected_component}
+        raise RuntimeError("Component failed")
+
+    monkeypatch.setattr(interleaved_sampling, operation, fail)
+
+    with pytest.raises(RuntimeError, match="Component failed"):
+        interleaved_sampling.generate_self_corrected_image(
+            model,
+            lambda _: component_scope("language", head),
+            lambda _: component_scope("vision", (tower, torch.device("cpu"))),
+            tokenizer,
+            "A flower.",
+            width=64,
+            height=64,
+            steps=1,
+            cfg_scale=4.0,
+            seed=42,
+            device=torch.device("cpu"),
+        )
+
+    assert not active
+    assert len(caches) == 2
+
+    for cache in caches:
+        for layer in cache.layers:
+            assert layer.keys is None
+            assert layer.values is None
+            assert not hasattr(layer, "flash_k_cache")
+            assert not hasattr(layer, "flash_v_cache")
+
+    assert model.vision_model is None
+    assert model.language_model.lm_head is None
+
+
+@pytest.mark.parametrize("cfg_scale", [1.0, 4.0])
+def test_interleaved_prefix_tokenization(editing_model, cfg_scale):
+    from invokeai.backend.sensenova._vendor.utils import SYSTEM_MESSAGE_FOR_GEN
+    from invokeai.backend.sensenova.interleaved_sampling import (
+        tokenize_interleaved_prefixes,
+    )
+
+    model, _, tokenizer = editing_model
+    prompt = "A red flower."
+
+    positive_ids, image_ids = tokenize_interleaved_prefixes(
+        model,
+        tokenizer,
+        prompt,
+        cfg_scale=cfg_scale,
+    )
+
+    expected = tokenizer(
+        model._build_t2i_query(
+            prompt,
+            system_message=SYSTEM_MESSAGE_FOR_GEN,
+            append_text="<think>\n\n</think>\n\n",
+        ),
+        return_tensors="pt",
+    )["input_ids"]
+
+    torch.testing.assert_close(positive_ids, expected)
+
+    assert positive_ids.device.type == "cpu"
+    assert positive_ids.dtype == torch.long
+
+    if cfg_scale == 1:
+        assert image_ids is None
+    else:
+        expected = tokenizer(
+            model._build_t2i_query(""),
+            return_tensors="pt",
+        )["input_ids"]
+
+        torch.testing.assert_close(image_ids, expected)
+        assert image_ids.device.type == "cpu"
+
+
+@pytest.mark.parametrize("prompt", ["<image>", "<img>", "</img>", "<IMG_CONTEXT>"])
+def test_interleaved_prefix_rejects_image_markers(editing_model, prompt):
+    from invokeai.backend.sensenova.interleaved_sampling import (
+        tokenize_interleaved_prefixes,
+    )
+
+    model, _, tokenizer = editing_model
+
+    with pytest.raises(ValueError, match="text-only prompt"):
+        tokenize_interleaved_prefixes(
+            model,
+            tokenizer,
+            prompt,
+            cfg_scale=4.0,
+        )

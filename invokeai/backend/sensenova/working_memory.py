@@ -109,6 +109,145 @@ def estimate_working_memory_bytes(
     )
 
 
+def interleaved_prefix_limits(
+    *,
+    positive_tokens: int,
+    image_conditioned_tokens: int,
+    image_tokens: int,
+    max_images: int,
+    max_new_tokens: int,
+) -> tuple[int, int]:
+    """Bound retained prefixes before the final permitted image pass.
+
+    Each image adds a start token. Every completed feedback pass
+    additionally adds its image features and an image-end token.
+    Generated text is retained only in the positive branch.
+    """
+    if positive_tokens < 1 or image_conditioned_tokens < 0 or image_tokens < 1 or max_images < 1 or max_new_tokens < 0:
+        raise ValueError("Invalid SenseNova interleaved context lengths.")
+
+    feedback_tokens = (max_images - 1) * (image_tokens + 1)
+    shared_tokens = max_images + feedback_tokens
+
+    positive = positive_tokens + max_new_tokens + shared_tokens
+
+    image_conditioned = image_conditioned_tokens + shared_tokens if image_conditioned_tokens else 0
+
+    return positive, image_conditioned
+
+
+def estimate_interleaved_working_memory_bytes(
+    model: "NEOChatModel",
+    *,
+    width: int,
+    height: int,
+    positive_tokens: int,
+    image_conditioned_tokens: int,
+    max_images: int,
+    max_new_tokens: int,
+    device: torch.device,
+) -> int:
+    """Estimate uncalibrated BF16 interleaved inference workspace.
+
+    Model weights are accounted for separately by the model cache.
+    Reserve the maximum retained conversation and temporary denoising
+    storage, including generated-image feedback and cache migration.
+    """
+    merge_size = int(1 / model.downsample_ratio)
+    patch_size = model.patch_size
+    patch = patch_size * merge_size
+
+    if min(width, height) <= 0 or width % patch or height % patch:
+        raise ValueError("Invalid SenseNova interleaved image dimensions.")
+
+    image_tokens = (width // patch) * (height // patch)
+
+    positive_limit, image_limit = interleaved_prefix_limits(
+        positive_tokens=positive_tokens,
+        image_conditioned_tokens=image_conditioned_tokens,
+        image_tokens=image_tokens,
+        max_images=max_images,
+        max_new_tokens=max_new_tokens,
+    )
+
+    config = model.config.llm_config
+    branches = 1 + int(image_conditioned_tokens > 0)
+    longest_prefix = max(positive_limit, image_limit)
+    attended_tokens = longest_prefix + image_tokens
+
+    # Conservatively bound the physical context as well as the
+    # temporal positions used by the multimodal backbone.
+    if attended_tokens > config.max_position_embeddings:
+        raise ValueError("SenseNova interleaved context exceeds the model limit.")
+
+    # BF16 K and V across all language layers.
+    bytes_per_token = 2 * config.num_hidden_layers * config.num_key_value_heads * config.head_dim * 2
+
+    kv_bytes = bytes_per_token * (positive_limit + image_limit + branches * image_tokens)
+
+    # Allow one layer's additional K/V storage during cache growth,
+    # preparation or compaction.
+    migration_bytes = 2 * longest_prefix * config.num_key_value_heads * config.head_dim * 2
+
+    # Reuse the existing uncalibrated SenseNova activation allowance.
+    activation_bytes = attended_tokens * 512 * 1024
+
+    initial_prefix = max(positive_tokens, image_conditioned_tokens)
+
+    # Language inference includes the initial square prefix, single
+    # token decoding and rectangular image-feedback attention.
+    language_score_elements = max(
+        initial_prefix**2,
+        longest_prefix,
+    )
+
+    if max_images > 1:
+        language_score_elements = max(
+            language_score_elements,
+            (image_tokens + 1) * longest_prefix,
+        )
+
+    # Price materialized attention scores and explicit mask storage.
+    language_attention_bytes = (
+        config.num_attention_heads * SDPA_MATH_BYTES_PER_SCORE_ELEMENT + 8
+    ) * language_score_elements
+
+    # Native image denoising takes the Flash/SDPA path when no
+    # explicit attention mask is supplied. The language backbone's
+    # eager attention setting does not select this backend.
+    generation_attention_bytes = sdpa_score_matrix_bytes(
+        device=device,
+        dtype=torch.bfloat16,
+        num_heads=config.num_attention_heads,
+        head_dim=config.head_dim,
+        seq_len=attended_tokens,
+        has_attn_mask=False,
+    )
+
+    # Language and image attention execute in separate phases.
+    attention_bytes = max(
+        language_attention_bytes,
+        generation_attention_bytes,
+    )
+
+    feedback_bytes = 0
+
+    if max_images > 1:
+        vision = model.config.vision_config
+        vision_patches = (width // patch_size) * (height // patch_size)
+
+        rgb_bytes = 3 * width * height * 2
+
+        feedback_bytes = (
+            4 * rgb_bytes + 2 * vision_patches * vision.hidden_size * 2 + 2 * image_tokens * config.hidden_size * 2
+        )
+
+    return max(
+        4 * 2**30,
+        2**30 + kv_bytes + migration_bytes + activation_bytes + attention_bytes + feedback_bytes,
+    )
+
+
 def _tokens(features: Mapping[str, FeatureValue]) -> int:
     return (
         (cast(int, features["width"]) // 32) * (cast(int, features["height"]) // 32)

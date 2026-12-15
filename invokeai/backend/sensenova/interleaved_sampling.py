@@ -6,10 +6,12 @@
 
 import math
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 
 import torch
 from torch import nn
 from transformers import PreTrainedTokenizerBase
+from transformers.cache_utils import Cache
 
 from invokeai.backend.sensenova._vendor.conversation import get_conv_template
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
@@ -32,11 +34,56 @@ from invokeai.backend.sensenova.text_generation import (
 )
 
 
+def _retained_cache_bytes(*caches: Cache | None) -> int:
+    """Count retained KV tensor bytes before acquiring another model."""
+    return sum(
+        tensor.numel() * tensor.element_size()
+        for cache in caches
+        if cache is not None
+        for layer in cache.layers
+        for tensor in (layer.keys, layer.values)
+        if tensor is not None
+    )
+
+
+def tokenize_interleaved_prefixes(
+    model: NEOChatModel,
+    tokenizer: PreTrainedTokenizerBase,
+    prompt: str,
+    *,
+    cfg_scale: float,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Prepare native interleaved prefixes on CPU for memory planning."""
+    if not math.isfinite(cfg_scale) or cfg_scale < 1:
+        raise ValueError("SenseNova CFG scale must be finite and at least 1.")
+
+    if any(marker in prompt for marker in ("<image>", "<img>", "</img>", "<IMG_CONTEXT>")):
+        raise ValueError("SenseNova self-correction currently requires a text-only prompt.")
+
+    positive_query = model._build_t2i_query(
+        prompt,
+        system_message=SYSTEM_MESSAGE_FOR_GEN,
+        append_text="<think>\n\n</think>\n\n",
+    )
+
+    positive_ids = tokenizer(positive_query, return_tensors="pt")["input_ids"].cpu()
+
+    image_ids = None
+
+    if cfg_scale > 1:
+        image_ids = tokenizer(
+            model._build_t2i_query(""),
+            return_tensors="pt",
+        )["input_ids"].cpu()
+
+    return positive_ids, image_ids
+
+
 @torch.no_grad()
 def generate_self_corrected_image(
     model: NEOChatModel,
-    language_head: nn.Module,
-    vision_tower: NEOVisionModel,
+    language_head_context: Callable[[int], AbstractContextManager[nn.Module]],
+    vision_tower_context: Callable[[int], AbstractContextManager[tuple[NEOVisionModel, torch.device]]],
     tokenizer: PreTrainedTokenizerBase,
     prompt: str,
     *,
@@ -52,19 +99,13 @@ def generate_self_corrected_image(
     step_callback: Callable[[int, int, torch.Tensor], None] | None = None,
     check_cancel: Callable[[], None] | None = None,
 ) -> torch.Tensor:
-    """Generate and optionally revise an image using cache-locked components.
+    """Generate and optionally revise an image using phase-scoped components.
 
     This initial implementation supports text-only prompts and native
     text CFG. Explicit thinking and input references are not enabled.
     """
     if max_images < 1 or max_new_tokens < 1:
         raise ValueError("SenseNova interleaved generation requires positive limits.")
-
-    if not math.isfinite(cfg_scale) or cfg_scale < 1:
-        raise ValueError("SenseNova CFG scale must be finite and at least 1.")
-
-    if any(marker in prompt for marker in ("<image>", "<img>", "</img>", "<IMG_CONTEXT>")):
-        raise ValueError("SenseNova self-correction currently requires a text-only prompt.")
 
     merge_size = int(1 / model.downsample_ratio)
     image_patch_size = model.patch_size * merge_size
@@ -98,9 +139,6 @@ def generate_self_corrected_image(
         if check_cancel is not None:
             check_cancel()
 
-    def tokenize(query):
-        return tokenizer(query, return_tensors="pt")["input_ids"].to(device=device)
-
     positive_cache = None
     image_cache = None
     last_image = None
@@ -115,30 +153,33 @@ def generate_self_corrected_image(
     try:
         cancel()
 
-        positive_ids = tokenize(
-            model._build_t2i_query(
-                prompt,
-                system_message=SYSTEM_MESSAGE_FOR_GEN,
-                append_text="<think>\n\n</think>\n\n",
-            )
+        positive_ids, image_ids = tokenize_interleaved_prefixes(
+            model,
+            tokenizer,
+            prompt,
+            cfg_scale=cfg_scale,
         )
 
-        logits, positive_cache = forward_text_tokens(
-            backbone,
-            language_head,
-            positive_ids,
-            next_position=0,
-        )
+        positive_ids = positive_ids.to(device=device)
+
+        with language_head_context(_retained_cache_bytes(positive_cache, image_cache)) as language_head:
+            logits, positive_cache = forward_text_tokens(
+                backbone,
+                language_head,
+                positive_ids,
+                next_position=0,
+            )
+        del language_head
 
         assert logits is not None
 
         positive_position = positive_ids.shape[1]
         image_position = 0
 
-        if cfg_scale > 1:
+        if image_ids is not None:
             cancel()
 
-            image_ids = tokenize(model._build_t2i_query(""))
+            image_ids = image_ids.to(device=device)
 
             _, image_cache = forward_text_tokens(
                 backbone,
@@ -152,17 +193,19 @@ def generate_self_corrected_image(
         while image_count < max_images:
             cancel()
 
-            segment = generate_text_until(
-                backbone,
-                language_head,
-                logits,
-                cache=positive_cache,
-                next_position=positive_position,
-                eos_token_id=eos_id,
-                image_start_token_id=start_id,
-                max_new_tokens=max_new_tokens - generated_tokens,
-                cancel_callback=check_cancel,
-            )
+            with language_head_context(_retained_cache_bytes(positive_cache, image_cache)) as language_head:
+                segment = generate_text_until(
+                    backbone,
+                    language_head,
+                    logits,
+                    cache=positive_cache,
+                    next_position=positive_position,
+                    eos_token_id=eos_id,
+                    image_start_token_id=start_id,
+                    max_new_tokens=max_new_tokens - generated_tokens,
+                    cancel_callback=check_cancel,
+                )
+            del language_head
 
             generated_tokens += len(segment.token_ids)
             positive_cache = segment.cache
@@ -249,25 +292,32 @@ def generate_self_corrected_image(
 
             cancel()
 
-            features, grid_hw = encode_generated_image(
+            with vision_tower_context(_retained_cache_bytes(positive_cache, image_cache)) as (
                 vision_tower,
-                last_image,
-                device=device,
-            )
+                vision_device,
+            ):
+                features, grid_hw = encode_generated_image(
+                    vision_tower,
+                    last_image,
+                    device=vision_device,
+                )
+            del vision_tower
 
             cancel()
 
-            logits, positive_cache, positive_position = append_image_feedback(
-                backbone,
-                language_head,
-                features,
-                grid_hw,
-                merge_size=merge_size,
-                image_end_token_id=end_id,
-                next_position=positive_position,
-                cache=positive_cache,
-                device=device,
-            )
+            with language_head_context(_retained_cache_bytes(positive_cache, image_cache)) as language_head:
+                logits, positive_cache, positive_position = append_image_feedback(
+                    backbone,
+                    language_head,
+                    features,
+                    grid_hw,
+                    merge_size=merge_size,
+                    image_end_token_id=end_id,
+                    next_position=positive_position,
+                    cache=positive_cache,
+                    device=device,
+                )
+            del language_head
 
             assert logits is not None
 

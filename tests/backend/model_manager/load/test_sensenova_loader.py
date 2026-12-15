@@ -674,3 +674,176 @@ def test_language_head_is_cached_independently(tiny_checkpoint, tokenizer_checkp
         assert cached_model.language_model.lm_head is None
 
     assert cache.locks_held() == 0
+
+
+@pytest.mark.parametrize(
+    ("max_images", "cancel_phase"),
+    [
+        (1, None),
+        (2, None),
+        (2, "language"),
+        (2, "vision"),
+    ],
+)
+def test_self_correction_real_cache_lifecycle(tokenizer_checkpoint, monkeypatch, max_images, cancel_phase):
+    import logging
+    from types import SimpleNamespace
+
+    from invokeai.app.invocations.sensenova import self_correction
+    from invokeai.app.services.config.config_default import get_config
+    from invokeai.app.services.session_processor.session_processor_common import CanceledException
+    from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+    from invokeai.backend.model_manager.configs.main import Main_Diffusers_SenseNova_Config
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+    from invokeai.backend.model_manager.load.model_loaders.sensenova import SenseNovaModelLoader
+    from invokeai.backend.model_manager.taxonomy import SubModelType
+    from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
+
+    config = ModelConfigFactory.from_model_on_disk(tokenizer_checkpoint).config
+
+    assert isinstance(config, Main_Diffusers_SenseNova_Config)
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=True,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=2,
+        execution_device=torch.device("cpu"),
+        shared_cpu_weights=None,
+    )
+
+    loader = SenseNovaModelLoader(
+        app_config=get_config(),
+        logger=logging.getLogger(__name__),
+        ram_cache=cache,
+    )
+
+    loaded = []
+    cached_components = {}
+    cancelled = False
+
+    def load(identifier, submodel_type=None):
+        handle = loader.load_model(config, submodel_type)
+        loaded.append(submodel_type)
+
+        if submodel_type in cached_components:
+            assert handle.model is cached_components[submodel_type]
+        else:
+            cached_components[submodel_type] = handle.model
+
+        return handle
+
+    context = SimpleNamespace(
+        models=SimpleNamespace(
+            load=load,
+            get_config=lambda identifier: config,
+            get_absolute_path=lambda config: tokenizer_checkpoint,
+        ),
+    )
+
+    def check_cancel():
+        if cancelled:
+            raise CanceledException
+
+    # Keep this test focused on real checkpoint loading and cache
+    # ownership. The miniature checkpoint has a small context limit,
+    # so substitute short, valid prefix tensors.
+    monkeypatch.setattr(
+        self_correction,
+        "tokenize_interleaved_prefixes",
+        lambda *args, **kwargs: (
+            torch.ones((1, 16), dtype=torch.long),
+            torch.ones((1, 8), dtype=torch.long),
+        ),
+    )
+
+    def generate(model, language_context, vision_context, tokenizer, prompt, **kwargs):
+        nonlocal cancelled
+
+        # The tokenizer and main model are genuinely cache-locked.
+        assert cache.locks_held() == 2
+
+        assert loaded == [SubModelType.Tokenizer, None]
+
+        assert model.vision_model is None
+        assert model.language_model.lm_head is None
+
+        with language_context(0) as head:
+            assert isinstance(head, torch.nn.Linear)
+            assert head.weight.dtype == torch.bfloat16
+            assert cache.locks_held() == 3
+
+            if cancel_phase == "language":
+                cancelled = True
+                check_cancel()
+
+        assert cache.locks_held() == 2
+
+        if kwargs["max_images"] > 1:
+            with vision_context(4096) as (tower, device):
+                assert isinstance(tower, NEOVisionModel)
+                assert device.type == "cpu"
+                assert cache.locks_held() == 3
+
+                if cancel_phase == "vision":
+                    cancelled = True
+                    check_cancel()
+
+            assert cache.locks_held() == 2
+
+            # Reacquiring the language head must reuse the cached model.
+            with language_context(8192) as head:
+                assert head is cached_components[SubModelType.LanguageModelHead]
+                assert cache.locks_held() == 3
+
+            assert cache.locks_held() == 2
+
+        return torch.zeros((1, 3, 64, 64))
+
+    monkeypatch.setattr(
+        self_correction,
+        "generate_self_corrected_image",
+        generate,
+    )
+
+    def run():
+        return self_correction.run_self_correction(
+            context,
+            object(),
+            "A flower.",
+            width=64,
+            height=64,
+            steps=2,
+            cfg_scale=4.0,
+            seed=42,
+            max_images=max_images,
+            max_new_tokens=8,
+            check_cancel=check_cancel,
+        )
+
+    if cancel_phase is not None:
+        with pytest.raises(CanceledException):
+            run()
+    else:
+        assert run().shape == (1, 3, 64, 64)
+
+    assert cache.locks_held() == 0
+
+    if max_images == 1:
+        assert SubModelType.VisionEncoder not in loaded
+        assert SubModelType.VisionEncoder not in cached_components
+
+    # Verify the next request succeeds after cancellation or completion
+    # and reuses the previously admitted model components.
+    cancel_phase = None
+    cancelled = False
+    loaded.clear()
+
+    result = run()
+
+    assert result.device.type == "cpu"
+    assert result.shape == (1, 3, 64, 64)
+    assert cache.locks_held() == 0
+
+    assert cached_components[None].vision_model is None
+    assert cached_components[None].language_model.lm_head is None
