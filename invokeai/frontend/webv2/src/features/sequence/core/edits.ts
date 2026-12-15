@@ -1209,6 +1209,61 @@ export const discardCandidates = (
   );
 };
 
+/** The issue prefix when a region still has a part without an accepted take. */
+export const REGION_NOT_ACCEPTED = 'region not accepted';
+/** The issue prefix when a take is too short to play one sequence frame. */
+export const TAKE_TOO_SHORT = 'take too short';
+
+/**
+ * Replaces a region whose every part has an accepted take with ordinary clips on its track: each plays its take from
+ * the start for as long as the region showed it, linked to the take's sound when that is still where the take starts.
+ * Other takes and transitions made for the region go with it. `mediaTicks`: each take's length, where known.
+ */
+export const convertRegionToClips = (
+  doc: SequenceDocument,
+  regionId: string,
+  mediaTicks: Readonly<Record<string, number>>
+): EditResult => {
+  const region = doc.regions.find((candidate) => candidate.id === regionId);
+  if (!region) {
+    return notFound(regionId);
+  }
+  const accepted = acceptedSegments(region);
+  if (accepted.length !== region.segments.length) {
+    return invalid(`${REGION_NOT_ACCEPTED}: ${regionId}`);
+  }
+  const frame = frameTicks(doc);
+  if (accepted.some((segment) => segmentPlayTicks(segment, mediaTicks[segment.videoName], frame) <= 0)) {
+    return invalid(`${TAKE_TOO_SHORT}: ${regionId}`);
+  }
+  const links = new Map<string, string>();
+  const pictures = accepted.map((segment): Clip => {
+    const sound = doc.clips.find((clip) => isTakeSound(clip, segment.videoName, segment.start));
+    const linkId = sound ? createItemId('link') : null;
+    if (sound && linkId) {
+      links.set(sound.id, linkId);
+    }
+    return {
+      id: createItemId('clip'),
+      linkId,
+      source: {
+        in: 0,
+        out: segmentPlayTicks(segment, mediaTicks[segment.videoName], frame),
+        stream: 'video',
+        videoName: segment.videoName,
+      },
+      start: segment.start,
+      trackId: region.trackId,
+    };
+  });
+  return commit(doc, {
+    ...doc,
+    clips: [...doc.clips.map((clip) => ({ ...clip, linkId: links.get(clip.id) ?? clip.linkId })), ...pictures],
+    regions: doc.regions.filter((other) => other.id !== regionId),
+    transitions: doc.transitions.filter((transition) => transition.regionId !== regionId),
+  });
+};
+
 /** Free ticks on a track from `at` to the next clip or region; 0 when `at` is inside one. */
 export const roomAt = (doc: SequenceDocument, trackId: string, at: number): number => {
   const items = [

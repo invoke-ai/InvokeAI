@@ -1,4 +1,5 @@
 import type { Region, SequenceDocument } from '@features/sequence/core/document';
+import type { EditResult } from '@features/sequence/core/edits';
 import type { ModelFrameGrid } from '@features/sequence/core/regions';
 import type { VideoWidgetValues } from '@features/video';
 
@@ -97,6 +98,30 @@ const blocker = (port: SequenceGenerationPort, doc: SequenceDocument, region: Re
 };
 
 /** Runs one task at a time: a second request while frames or images are read does nothing. */
+/** Runs an edit that removes a region; once it is gone, quietly stops its runs still queued, as Accept does. */
+export const useRegionRemovingEdit = () => {
+  const edit = useTimelineEdit();
+  const store = useTimelineStore();
+  const port = useSequenceGeneration();
+  return useCallback(
+    (regionId: string, command: (document: SequenceDocument) => EditResult) => {
+      const segmentIds = new Set(
+        store
+          .getSnapshot()
+          .document.regions.find((region) => region.id === regionId)
+          ?.segments.map((segment) => segment.id)
+      );
+      const error = edit(command);
+      const runs = port.pending.filter((item) => segmentIds.has(item.segmentId)).map((item) => item.queueItemId);
+      if (!store.getSnapshot().document.regions.some((region) => region.id === regionId) && runs.length > 0) {
+        port.cancel(runs, true);
+      }
+      return error;
+    },
+    [edit, port, store]
+  );
+};
+
 export const useOneAtATime = () => {
   const busy = useRef(false);
   return useCallback(async (task: () => Promise<void>) => {

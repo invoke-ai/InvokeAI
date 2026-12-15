@@ -9,6 +9,7 @@ import { getGalleryItemDragData } from '@features/gallery/utility';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { addSegmentCandidates } from '@features/sequence';
 import {
+  acceptCandidate,
   addClip,
   addRegion,
   addTrack,
@@ -23,6 +24,7 @@ import {
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
 import { createDefaultVideoWidgetValues } from '@features/video';
 import { dragWithMouse } from '@platform/browser/mouseDrag.testing';
+import { createKeyedTransientStoreCore } from '@platform/state/externalStoreCore';
 import { toaster } from '@platform/ui/toaster';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -35,6 +37,7 @@ import { commands, userEvent } from 'vitest/browser';
 
 import { stubGenerationPort } from './generation.testing';
 import {
+  type RunProgress,
   type SequenceGenerationPort,
   SequenceGenerationProvider,
   SequenceProjectProvider,
@@ -1117,6 +1120,152 @@ describe('generation regions', () => {
     await vi.waitFor(() => expect(stored().regions[0]!.segments[0]!.candidates).toEqual([]));
     expect(stored().regions[0]!.segments[0]!.acceptedCandidateId).toBeNull();
     expect(stored().clips.some((clip) => clip.source.videoName === 'take.mp4')).toBe(false);
+  });
+
+  it('converts a region whose take is accepted into a clip linked to its sound, and undoes back to the region', async () => {
+    const regionId = withRegion();
+    const segmentId = doc().regions[0]!.segments[0]!.id;
+    store.edit((current) => ({
+      blockedRegionIds: [],
+      document: addSegmentCandidates(
+        current,
+        { regionId, segmentId, sequenceId: current.id },
+        'q',
+        [{ index: 0, videoName: 'take.mp4' }],
+        () => 1
+      ) as ReturnType<typeof doc>,
+      ok: true,
+    }));
+    await render();
+    const openMenu = () =>
+      act(() => regionElement().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+
+    await openMenu();
+    const waiting = await menuItem('Convert to clip');
+    expect(waiting.getAttribute('aria-disabled')).toBe('true');
+    expect(waiting.textContent).toContain('Accept a take for every part first');
+    await userEvent.keyboard('{Escape}');
+
+    store.edit((current) => acceptCandidate(current, regionId, segmentId, 'candidate-take.mp4', 3 * SECOND));
+    const before = doc();
+    await openMenu();
+    await userEvent.click(await menuItem('Convert to clip'));
+
+    await vi.waitFor(() => expect(doc().regions).toEqual([]));
+    const picture = clipsOf('video').find((clip) => clip.source.videoName === 'take.mp4')!;
+    const takeSound = clipsOf('audio').find((clip) => clip.source.videoName === 'take.mp4')!;
+    // The gallery says the take runs 4 s; the 5 s region showed all of it.
+    expect(picture).toMatchObject({ source: { in: 0, out: 4 * SECOND }, start: 5 * SECOND });
+    expect(picture.linkId).not.toBeNull();
+    expect(takeSound.linkId).toBe(picture.linkId);
+    expect(store.getSnapshot().selectedId).toBe(picture.id);
+
+    await run('timeline.undo');
+    expect(doc()).toEqual(before);
+  });
+
+  it('shows a running take’s preview and the queue’s message on its part, cut to fit, until the run ends', async () => {
+    const regionId = withRegion();
+    const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
+    const runProgress = createKeyedTransientStoreCore<string, RunProgress>();
+    runProgress.set('run-1', { image: null, message: null, waiting: true });
+    const port = stubGenerationPort({ pending: [{ queueItemId: 'run-1', segmentId }], runProgress });
+    // Its own provider: Harness reads `generation` once.
+    const renderWith = (value: SequenceGenerationPort) =>
+      act(() =>
+        root?.render(
+          <Harness>
+            <SequenceGenerationProvider value={value}>
+              <TimelineStoreProvider value={store}>
+                <TimelineEditor runtime={runtime} />
+              </TimelineStoreProvider>
+            </SequenceGenerationProvider>
+          </Harness>
+        )
+      );
+    await renderWith(port);
+    const badge = () => regionElement().querySelector<HTMLElement>('[data-segment-status]');
+    expect(badge()!.textContent).toBe('Waiting to start');
+
+    const message = 'Denoising step 12 of 40 on the high-noise expert with the long prompt still loading';
+    const dataUrl = 'data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=';
+    await act(() => runProgress.set('run-1', { image: { dataUrl, height: 90, width: 160 }, message, waiting: false }));
+    expect(badge()!.title).toBe(message);
+    const text = badge()!.querySelector('p')!;
+    expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
+    expect(getComputedStyle(text).textOverflow).toBe('ellipsis');
+    expect(regionElement().getAttribute('aria-describedby')).toBe(badge()!.id);
+    expect(regionElement().querySelector<HTMLImageElement>('[data-segment-progress]')!.src).toBe(dataUrl);
+
+    // The run finished: the queue no longer lists it.
+    runProgress.delete('run-1');
+    await renderWith({ ...port, pending: [] });
+    expect(regionElement().querySelector('[data-segment-progress]')).toBeNull();
+    expect(badge()).toBeNull();
+  });
+
+  it('shows the run that is running when a newer one waits behind it', async () => {
+    const regionId = withRegion();
+    const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
+    const runProgress = createKeyedTransientStoreCore<string, RunProgress>();
+    runProgress.set('newer', { image: null, message: null, waiting: true });
+    runProgress.set('older', { image: null, message: 'Denoising 5/30', waiting: false });
+    // The queue lists the newest run first.
+    generation = stubGenerationPort({
+      pending: [
+        { queueItemId: 'newer', segmentId },
+        { queueItemId: 'older', segmentId },
+      ],
+      runProgress,
+    });
+    store.select(regionId);
+    await render();
+
+    expect(regionElement().querySelector('[data-segment-status]')!.textContent).toBe('Denoising 5/30');
+    expect(host!.textContent).toContain('Denoising 5/30');
+    expect(host!.textContent).not.toContain('Waiting to start');
+  });
+
+  it('stops the region’s queued runs, quietly, once it is deleted or converted', async () => {
+    const regionId = withRegion();
+    const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
+    store.edit((current) => ({
+      blockedRegionIds: [],
+      document: addSegmentCandidates(
+        current,
+        { regionId, segmentId, sequenceId: current.id },
+        'q',
+        [{ index: 0, videoName: 'take.mp4' }],
+        () => 1
+      ) as ReturnType<typeof doc>,
+      ok: true,
+    }));
+    store.edit((current) => acceptCandidate(current, regionId, segmentId, 'candidate-take.mp4', null));
+    const cancel = vi.fn();
+    generation = stubGenerationPort({ cancel, pending: [{ queueItemId: 'run-1', segmentId }] });
+    await render();
+    const openMenu = () =>
+      act(() => regionElement().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+
+    await openMenu();
+    await userEvent.click(await menuItem('Convert to clip'));
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith(['run-1'], true));
+
+    await run('timeline.undo');
+    cancel.mockClear();
+    await openMenu();
+    await userEvent.click(await menuItem('Delete region'));
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith(['run-1'], true));
+  });
+
+  it('says to convert a region that follows a clip before adding a transition to it', async () => {
+    withRegion(4 * SECOND);
+    await render();
+
+    await act(() => videoClip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const dissolve = await menuItem('Dissolve');
+    expect(dissolve.getAttribute('aria-disabled')).toBe('true');
+    expect(dissolve.textContent).toContain('Convert the generation region to a clip to add a transition.');
   });
 });
 

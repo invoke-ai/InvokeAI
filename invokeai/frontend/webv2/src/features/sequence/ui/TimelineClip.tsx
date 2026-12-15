@@ -578,6 +578,9 @@ const ClipMenu = ({
   const transitionBlocker = useTimeline((state) => {
     const next = state.document.clips.find((other) => other.trackId === clip.trackId && other.start === clipEnd(clip));
     if (!next) {
+      if (state.document.regions.some((region) => region.trackId === clip.trackId && region.start === clipEnd(clip))) {
+        return 'transitionNextIsRegion';
+      }
       // A clip starting on another video track during or just after this one is usually the one meant.
       const elsewhere = state.document.clips.some(
         (other) =>

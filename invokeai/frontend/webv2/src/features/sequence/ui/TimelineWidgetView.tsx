@@ -30,6 +30,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { createClipFrameGrabber } from './clipFrameGrabber';
+import { useRegionRemovingEdit } from './regionGeneration';
 import { RegionStaging } from './RegionStaging';
 import { useSequenceProject } from './SequenceProjectContext';
 import { TimelineBody } from './TimelineBody';
@@ -141,6 +142,7 @@ const freeVideoTrack = (doc: SequenceDocument, start: number, length: number): s
 export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => {
   const store = useTimelineStore();
   const edit = useTimelineEdit();
+  const removingEdit = useRegionRemovingEdit();
   const { i18n, t } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
   const [frameGrabber] = useState(() => createClipFrameGrabber(videoUrl));
@@ -246,7 +248,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       } else if (id === 'timeline.deleteClip' && selected) {
         edit((doc) => removeClip(doc, selected.id));
       } else if (id === 'timeline.deleteClip' && region) {
-        edit((doc) => removeRegion(doc, region.id));
+        removingEdit(region.id, (doc) => removeRegion(doc, region.id));
       } else if (id === 'timeline.deleteClip' && transition && !edit((doc) => removeTransition(doc, transition.id))) {
         // The chip is gone; focus the playhead, which selects nothing, so a held Delete cannot reach a clip.
         rootRef.current?.querySelector<HTMLElement>(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`)?.focus();
@@ -256,7 +258,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
         edit((doc) => splitClip(doc, selected.id, playhead));
       }
     },
-    [edit, store]
+    [edit, removingEdit, store]
   );
 
   const clearSpan = useCallback(

@@ -8,11 +8,11 @@ import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { Button, IconButton } from '@platform/ui/Button';
 import { toaster } from '@platform/ui/toaster';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, SparklesIcon } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useOneAtATime, useRegionGenerate } from './regionGeneration';
-import { useSequenceGeneration } from './SequenceProjectContext';
+import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 /** The selected region's Generate and, per segment, its candidates to step through, accept or discard. */
@@ -43,7 +43,14 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
       py="1"
       role="group"
     >
-      <Button size="xs" unavailableReason={generate.unavailableReason} variant="outline" onClick={run}>
+      <Button
+        colorPalette="brand"
+        size="xs"
+        unavailableReason={generate.unavailableReason}
+        // Solid like the Invoke button: brand text alone is too faint on the light theme.
+        variant="solid"
+        onClick={run}
+      >
         <SparklesIcon />
         {generate.label}
       </Button>
@@ -74,7 +81,10 @@ const SegmentStaging = ({
   const edit = useTimelineEdit();
   const [chosenId, setChosenId] = useState<string | null>(null);
   const { candidates } = segment;
-  const inFlight = port.pending.filter((item) => item.segmentId === segment.id).map((item) => item.queueItemId);
+  const inFlight = useMemo(
+    () => port.pending.filter((item) => item.segmentId === segment.id).map((item) => item.queueItemId),
+    [port.pending, segment.id]
+  );
   const shown =
     candidates.find((candidate) => candidate.id === chosenId) ??
     candidates.find((candidate) => candidate.id === segment.acceptedCandidateId) ??
@@ -195,15 +205,27 @@ const SegmentStaging = ({
       {inFlight.length > 0 ? (
         <>
           <Spinner aria-hidden boxSize="3" />
-          <Text color="fg.muted" fontSize="sm">
-            {t('widgets.timeline.region.generating')}
-          </Text>
+          <RunStatus runs={inFlight} />
           <Button size="xs" variant="ghost" onClick={stop}>
             {t('widgets.timeline.region.stop')}
           </Button>
         </>
       ) : null}
     </HStack>
+  );
+};
+
+/** The queue's own message for a run, cut to fit; whole in its title. */
+const RunStatus = ({ runs }: { runs: readonly string[] }) => {
+  const { t } = useTranslation();
+  const progress = useRunProgress(useShownRun(runs));
+  const label = progress?.waiting
+    ? t('widgets.timeline.region.waiting')
+    : (progress?.message ?? t('widgets.timeline.region.generating'));
+  return (
+    <Text color="fg.muted" fontSize="sm" maxW="20rem" minW="0" title={label} truncate>
+      {label}
+    </Text>
   );
 };
 

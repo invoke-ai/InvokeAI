@@ -6,10 +6,12 @@ import type { EditResult } from './edits';
 import {
   acceptCandidate,
   addRegion,
+  convertRegionToClips,
   createFreeRegion,
   discardCandidates,
   fitRegion,
   moveRegion,
+  REGION_NOT_ACCEPTED,
   regenerateSpan,
   regenerateSpanProblem,
   removeClip,
@@ -20,10 +22,11 @@ import {
   setRegionEdge,
   setRegionPrompt,
   TAKE_SOUND_BLOCKED,
+  TAKE_TOO_SHORT,
   trimClip,
   updateTrack,
 } from './edits';
-import { FORMAT_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
+import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const expectDocument = (result: EditResult): SequenceDocument => {
   if (!result.ok) {
@@ -454,5 +457,88 @@ describe('take sound and blend-side sound after later edits', () => {
     const doc = makeDocument({ format: FORMAT_24, regions: [makeRegion('r')] });
     expect(setRegionEdge(doc, 'r', 'end', 5 * 3600 * SECOND)).toMatchObject({ error: { code: 'invalid' } });
     expect(setRegionEdge(doc, 'r', 'end', 3 * SECOND).ok).toBe(true);
+  });
+});
+
+describe('convertRegionToClips', () => {
+  /** A 4 s region at 1 s keyed at 0, 2 s and 4 s: two parts, t1 accepted with its sound, t3 accepted without. */
+  const twoParts = () => {
+    const keyed = makeRegion('r', {
+      duration: 4 * SECOND,
+      keyframes: [makeKeyframe('k0', 0), makeKeyframe('k1', 2 * SECOND), makeKeyframe('k2', 4 * SECOND)],
+      start: SECOND,
+    });
+    const [first, second] = keyed.segments;
+    const offered = makeDocument({
+      format: FORMAT_24,
+      regions: [
+        {
+          ...keyed,
+          segments: [
+            { ...first!, candidates: [take('t1'), take('t2')] },
+            { ...second!, candidates: [take('t3')] },
+          ],
+        },
+      ],
+    });
+    const one = expectDocument(acceptCandidate(offered, 'r', first!.id, 't1', 2 * SECOND));
+    return expectDocument(acceptCandidate(one, 'r', second!.id, 't3', null));
+  };
+  const pictures = (doc: SequenceDocument) => doc.clips.filter((clip) => clip.source.stream === 'video');
+
+  it('makes each accepted part a clip where it played, linked to its take’s sound, and drops the region', () => {
+    const doc = twoParts();
+    // t3 runs 1.5 s and a bit: its clip plays the whole frames it has, as the region did.
+    const converted = expectDocument(convertRegionToClips(doc, 'r', { 't1.mp4': 2 * SECOND, 't3.mp4': 1.51 * SECOND }));
+
+    expect(converted.regions).toEqual([]);
+    expect(pictures(converted)).toEqual([
+      expect.objectContaining({ source: { in: 0, out: 2 * SECOND, stream: 'video', videoName: 't1.mp4' } }),
+      expect.objectContaining({ source: { in: 0, out: 36 * FRAME_24, stream: 'video', videoName: 't3.mp4' } }),
+    ]);
+    expect(pictures(converted).map((clip) => [clip.start, clip.trackId])).toEqual([
+      [SECOND, 'v1'],
+      [3 * SECOND, 'v1'],
+    ]);
+    const t1Sound = converted.clips.find((clip) => clip.source.stream === 'audio')!;
+    expect(t1Sound).toMatchObject({ source: { videoName: 't1.mp4' }, start: SECOND });
+    expect(t1Sound.linkId).not.toBeNull();
+    expect(pictures(converted)[0]!.linkId).toBe(t1Sound.linkId);
+    expect(pictures(converted)[1]!.linkId).toBeNull();
+  });
+
+  it('drops a transition made for the region, and leaves others as they were', () => {
+    const doc = twoParts();
+    const a = makeClip('A', { start: 6 * SECOND });
+    const b = makeClip('B', { start: 8 * SECOND });
+    const withTransition = {
+      ...doc,
+      clips: [...doc.clips, a, b],
+      transitions: [{ duration: 0, fromClipId: 'A', id: 'g', regionId: 'r', toClipId: 'B', type: 'generate' as const }],
+    };
+    const converted = expectDocument(convertRegionToClips(withTransition, 'r', {}));
+    expect(converted.transitions).toEqual([]);
+  });
+
+  it('refuses, saying why, a take too short to play one frame', () => {
+    expect(convertRegionToClips(twoParts(), 'r', { 't1.mp4': 2 * SECOND, 't3.mp4': FRAME_24 / 2 })).toEqual({
+      error: { code: 'invalid', issues: [`${TAKE_TOO_SHORT}: r`] },
+      ok: false,
+    });
+  });
+
+  it('waits for a take in every part, and is refused on a locked track', () => {
+    const doc = twoParts();
+    const region = regionOf(doc);
+    const half = {
+      ...doc,
+      regions: [{ ...region, segments: [region.segments[0]!, { ...region.segments[1]!, acceptedCandidateId: null }] }],
+    };
+    expect(convertRegionToClips(half, 'r', {})).toEqual({
+      error: { code: 'invalid', issues: [`${REGION_NOT_ACCEPTED}: r`] },
+      ok: false,
+    });
+    const locked = expectDocument(updateTrack(doc, 'v1', { locked: true }));
+    expect(convertRegionToClips(locked, 'r', {})).toMatchObject({ error: { code: 'locked', trackId: 'v1' } });
   });
 });

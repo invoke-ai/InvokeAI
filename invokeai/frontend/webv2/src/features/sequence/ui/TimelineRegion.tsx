@@ -1,10 +1,32 @@
 import type { Keyframe, Region } from '@features/sequence/core/document';
 import type { FormEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
-import { Badge, Box, chakra, HoverCard, HStack, Image, Menu, Portal, Stack, Text, Textarea } from '@chakra-ui/react';
+import {
+  Badge,
+  Box,
+  chakra,
+  HoverCard,
+  HStack,
+  Icon,
+  Image,
+  Menu,
+  Portal,
+  Stack,
+  Text,
+  Textarea,
+} from '@chakra-ui/react';
+import { galleryItems } from '@features/gallery';
 import { galleryImageUrls, isSingleGalleryImageDragData, useGalleryItemDroppable } from '@features/gallery/utility';
-import { moveRegion, removeKeyframe, removeRegion, resizeRegion, setRegionPrompt } from '@features/sequence/core/edits';
-import { acceptedSegments } from '@features/sequence/core/regions';
+import {
+  convertRegionToClips,
+  moveRegion,
+  removeKeyframe,
+  removeRegion,
+  resizeRegion,
+  setRegionPrompt,
+} from '@features/sequence/core/edits';
+import { acceptedSegments, segmentBounds } from '@features/sequence/core/regions';
+import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { DRAG_THRESHOLD_PX, frameTicks } from '@features/sequence/core/timelineGesture';
 import { formatTimecode, pxToTicks, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
@@ -13,15 +35,16 @@ import { Button, CloseButton } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
 import { Field } from '@platform/ui/Field';
 import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
-import { MessageSquareTextIcon, SparklesIcon, Trash2Icon, XIcon } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { toaster } from '@platform/ui/toaster';
+import { FilmIcon, MessageSquareTextIcon, SparklesIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { TimelineRegionDropData } from './timelineDnd';
 
 import { AnchoredMenu } from './AnchoredMenu';
-import { useRegionGenerate } from './regionGeneration';
-import { useSequenceGeneration } from './SequenceProjectContext';
+import { useOneAtATime, useRegionGenerate, useRegionRemovingEdit } from './regionGeneration';
+import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
 import { ClipFrame, FRAME_TILE_HEIGHT } from './TimelineClip';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
@@ -44,6 +67,11 @@ const REGION_CSS = {
     top: 0,
     w: `${HANDLE_PX}px`,
   },
+} as const;
+
+// A region never reads as a clip: stripes where a part has no take yet, a purple tint over a take's frames.
+const NO_TAKE_CSS = {
+  bgImage: 'repeating-linear-gradient(135deg, var(--chakra-colors-purple-muted) 0 6px, transparent 6px 12px)',
 } as const;
 
 type Drag = { edge: 'move' | 'end'; delta: number };
@@ -86,6 +114,11 @@ export const TimelineRegion = ({
   const width = Math.max(2, ticksToPx(duration, pps) - 1);
   const style = useMemo(() => ({ left: ticksToPx(start, pps), width }), [pps, start, width]);
   const name = region.prompt.trim() || t('widgets.timeline.region.label');
+  const statusId = useId();
+  const runsOf = (segmentId: string) =>
+    pending.filter((item) => item.segmentId === segmentId).map((item) => item.queueItemId);
+  // The last part follows a resize drag.
+  const bounds = [...segmentBounds(region).slice(0, -1), duration];
   const tilePx = Math.round(FRAME_TILE_HEIGHT * (format ? format.width / format.height : 16 / 9));
 
   const handlePointerDown = useCallback(
@@ -184,17 +217,27 @@ export const TimelineRegion = ({
           start: formatTimecode(start, fps),
           track: trackName,
         })}
+        aria-describedby={
+          region.segments
+            .flatMap((segment, index) =>
+              runsOf(segment.id).length > 0 || segment.acceptedCandidateId !== null || segment.candidates.length > 0
+                ? [`${statusId}-${index}`]
+                : []
+            )
+            .join(' ') || undefined
+        }
         aria-pressed={isSelected}
         bg="purple.subtle"
         borderColor="purple.solid"
         borderStyle="dashed"
-        borderWidth="1px"
+        borderWidth="2px"
         bottom={collapsed ? '0.5' : '1'}
         css={REGION_CSS}
         cursor={locked ? 'not-allowed' : 'grab'}
         data-over={isOver || undefined}
         data-region-id={region.id}
         data-selected={isSelected || undefined}
+        overflow="hidden"
         position="absolute"
         px="2"
         role="button"
@@ -226,15 +269,28 @@ export const TimelineRegion = ({
                 videoName={segment.videoName}
               />
             ))}
+        {region.segments.map((segment, index) => (
+          <SegmentFill
+            key={segment.id}
+            accepted={segment.acceptedCandidateId !== null}
+            runs={runsOf(segment.id)}
+            left={ticksToPx(bounds[index]!, pps)}
+            width={ticksToPx(bounds[index + 1]! - bounds[index]!, pps)}
+          />
+        ))}
         <HStack gap="1" maxW="full" minW="0" position="relative" w="fit-content">
-          <Text bg="bg.panel/80" color="fg" fontSize={collapsed ? 'xs' : 'sm'} px="1" rounded="xs" truncate>
-            {name}
-          </Text>
-          {region.segments.map((segment) => (
+          <HStack bg="bg.panel/80" color="fg" gap="1" minW="0" px="1" rounded="xs">
+            <Icon as={SparklesIcon} boxSize="3" color="purple.fg" flex="none" />
+            <Text fontSize={collapsed ? 'xs' : 'sm'} truncate>
+              {name}
+            </Text>
+          </HStack>
+          {region.segments.map((segment, index) => (
             <SegmentBadge
               key={segment.id}
               accepted={segment.acceptedCandidateId !== null}
-              generating={pending.some((item) => item.segmentId === segment.id)}
+              id={`${statusId}-${index}`}
+              runs={runsOf(segment.id)}
               staged={segment.candidates.length}
             />
           ))}
@@ -269,18 +325,78 @@ export const TimelineRegion = ({
   );
 };
 
-const SegmentBadge = ({ accepted, generating, staged }: { accepted: boolean; generating: boolean; staged: number }) => {
+/** One part of the region: its live preview while a run makes it, tinted like an accepted take; stripes when empty. */
+const SegmentFill = ({
+  accepted,
+  left,
+  runs,
+  width,
+}: {
+  accepted: boolean;
+  left: number;
+  runs: readonly string[];
+  width: number;
+}) => {
+  const image = useRunProgress(useShownRun(runs))?.image ?? null;
+  const style = useMemo(() => ({ left, width }), [left, width]);
+  const tinted = accepted || image !== null;
+  return (
+    <Box
+      bottom="0"
+      css={tinted ? undefined : NO_TAKE_CSS}
+      data-segment-fill={image ? 'progress' : accepted ? 'take' : 'empty'}
+      overflow="hidden"
+      pointerEvents="none"
+      position="absolute"
+      style={style}
+      top="0"
+    >
+      {image ? (
+        <Image alt="" data-segment-progress="" draggable={false} fit="cover" h="full" src={image.dataUrl} />
+      ) : null}
+      {tinted ? <Box bg="purple.solid/30" inset="0" position="absolute" /> : null}
+    </Box>
+  );
+};
+
+/** A part's state; while a run makes it, the queue's own message, cut to fit and whole in its title. */
+const SegmentBadge = ({
+  accepted,
+  id,
+  runs,
+  staged,
+}: {
+  accepted: boolean;
+  id: string;
+  runs: readonly string[];
+  staged: number;
+}) => {
   const { t } = useTranslation();
-  const label = generating
-    ? t('widgets.timeline.region.generating')
-    : accepted
-      ? t('widgets.timeline.region.accepted')
-      : staged > 0
-        ? t('widgets.timeline.region.staged', { count: staged })
-        : null;
+  const queueItemId = useShownRun(runs);
+  const progress = useRunProgress(queueItemId);
+  const label = progress
+    ? progress.waiting
+      ? t('widgets.timeline.region.waiting')
+      : (progress.message ?? t('widgets.timeline.region.generating'))
+    : queueItemId !== null
+      ? t('widgets.timeline.region.generating')
+      : accepted
+        ? t('widgets.timeline.region.accepted')
+        : staged > 0
+          ? t('widgets.timeline.region.staged', { count: staged })
+          : null;
   return label ? (
-    <Badge colorPalette={accepted ? 'green' : 'purple'} data-segment-status="" variant="solid">
-      {label}
+    <Badge
+      colorPalette={accepted && queueItemId === null ? 'green' : 'purple'}
+      data-segment-status=""
+      flexShrink="1"
+      id={id}
+      maxW="12rem"
+      minW="0"
+      title={label}
+      variant="solid"
+    >
+      <Text truncate>{label}</Text>
     </Badge>
   ) : null;
 };
@@ -375,10 +491,14 @@ const RegionMenu = ({
   region: Region;
 }) => {
   const { t } = useTranslation();
-  const edit = useTimelineEdit();
   const generate = useRegionGenerate(region.id);
   const run = useCallback(() => void generate.run(), [generate]);
-  const remove = useCallback(() => edit((doc) => removeRegion(doc, region.id)), [edit, region.id]);
+  const removingEdit = useRegionRemovingEdit();
+  const remove = useCallback(
+    () => removingEdit(region.id, (doc) => removeRegion(doc, region.id)),
+    [region.id, removingEdit]
+  );
+  const convert = useConvertRegion(region);
   const first = region.keyframes.find((keyframe) => keyframe.at === 0);
   const last = region.keyframes.find((keyframe) => keyframe.at === region.duration && keyframe.at > 0);
 
@@ -399,6 +519,13 @@ const RegionMenu = ({
       />
       {first ? <RemoveKeyframeItem keyframeId={first.id} labelKey="removeStartKeyframe" regionId={region.id} /> : null}
       {last ? <RemoveKeyframeItem keyframeId={last.id} labelKey="removeEndKeyframe" regionId={region.id} /> : null}
+      <MenuActionItem
+        icon={FilmIcon}
+        label={t('widgets.timeline.region.convert')}
+        unavailableReason={convert.unavailableReason}
+        value="convert"
+        onSelect={convert.run}
+      />
       <Menu.Separator />
       <MenuActionItem
         icon={Trash2Icon}
@@ -409,6 +536,60 @@ const RegionMenu = ({
       />
     </AnchoredMenu>
   );
+};
+
+/** Convert to clip: each part's accepted take becomes a clip, measured from the gallery when not yet known. */
+const useConvertRegion = (region: Region) => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  const removingEdit = useRegionRemovingEdit();
+  const once = useOneAtATime();
+  const lockedTrack = useTimeline((state) => {
+    const track = state.document.tracks.find((candidate) => candidate.id === region.trackId);
+    return track?.locked ? track.name : null;
+  });
+  const accepted = useMemo(() => acceptedSegments(region), [region]);
+  const unavailableReason =
+    lockedTrack !== null
+      ? t('widgets.timeline.notices.locked', { track: lockedTrack })
+      : accepted.length < region.segments.length
+        ? t('widgets.timeline.region.convertNeedsTakes')
+        : undefined;
+  const run = useCallback(
+    () =>
+      void once(async () => {
+        const known = store.getSnapshot().mediaTicks;
+        const missing = accepted.map((segment) => segment.videoName).filter((name) => !Object.hasOwn(known, name));
+        const items = await Promise.all(
+          missing.map((name) => galleryItems.resolve({ kind: 'video', name }).catch(() => null))
+        );
+        for (const [index, item] of items.entries()) {
+          if (item?.kind !== 'video') {
+            toaster.create({ title: t('widgets.timeline.region.convertTakeMissing'), type: 'error' });
+            return;
+          }
+          store.rememberMedia(missing[index]!, Math.round(item.durationSeconds * TICKS_PER_SECOND));
+        }
+        const first = accepted[0];
+        if (
+          !first ||
+          removingEdit(region.id, (doc) => convertRegionToClips(doc, region.id, store.getSnapshot().mediaTicks))
+        ) {
+          return;
+        }
+        const clip = store
+          .getSnapshot()
+          .document.clips.find(
+            (other) =>
+              other.trackId === region.trackId && other.start === first.start && other.source.stream === 'video'
+          );
+        if (clip) {
+          store.select(clip.id);
+        }
+      }),
+    [accepted, once, region.id, region.trackId, removingEdit, store, t]
+  );
+  return { run, unavailableReason };
 };
 
 const RemoveKeyframeItem = ({
