@@ -2,7 +2,7 @@
 title: Introduction to the Model Manager
 sidebar:
   label: Model Manager
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-15
 ---
 
 import { FileTree, Code, Steps } from '@astrojs/starlight/components';
@@ -1037,7 +1037,7 @@ On integrated CUDA devices such as DGX Spark and RTX Spark, the CPU and GPU shar
 - **Pin withdrawal after trims.** A zero streaming reserve withdraws the holder's pin request, including when a trim freed no memory. This applies to discrete CUDA as well as integrated CUDA, so later streamed copies on a dedicated GPU may run synchronously.
 - **Paced locks.** For long partial loads, the loader targets 1 GiB per call and releases the global model load lock between calls to let queued model construction proceed. On each `ModelCache.continue_lock()`, the manager checks the budget again, so an intervening load can reduce final residency.
 - **Cold-load eviction on integrated CUDA.** With expandable segments or `cudaMallocAsync`, the allocator's unused bytes can overstate what it can return. Before refusing a load or evicting entries, `MemoryManager.make_room` can try a bounded allocator release and measure host headroom again. If a busy device defers `empty_cache()`, eviction continues until the cache has enough capacity and pending releases from the current release epoch cover any remaining host shortfall. Only measured host headroom counts toward admitting the load.
-- **All-or-nothing loads on integrated CUDA.** Full model placement and out-of-cache loads through `ModelCache.make_room_in_vram()` both require room for the whole request. On any platform, an eligible entry without a reliable size, such as a tokenizer or a zero-byte entry, disables the host eviction ceiling. On Windows a small mapped view can also make that ceiling inconclusive by keeping an entire file's commit charge alive. In either case the manager still checks the independent CUDA limit and may evict idle entries before a new measurement shows the request cannot fit.
+- **All-or-nothing loads on integrated CUDA.** Full model placement and out-of-cache loads through `ModelCache.make_room_in_vram()` both require room for the whole request. The manager checks host headroom and CUDA capacity separately before dropping idle models. A live handle keeps its entry attached. If the original candidates fall short, the manager can reconsider entries whose last handle died during the check. On Windows, even a small tensor can retain the commit charge for a whole mapped view. The host estimate counts each known view once by allocation base. Uncertain backing or an entry without a reliable size, such as a tokenizer, prevents ruling out a load on host bytes alone. Only measured room admits the load.
 
 #### Why Windows charges commit for the whole checkpoint
 

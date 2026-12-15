@@ -4,6 +4,7 @@ import gc
 import sys
 import time
 import weakref
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import chain
@@ -69,6 +70,14 @@ _MIN_FOLLOW_UP_OFFLOAD = 64 * MB
 
 # Stages of an integrated-CUDA offload, in the order `_offload_unlocked_models` walks them.
 _UNLOAD_SHORTFALL, _UNLOAD_REST, _DROP_IDLE, _REVISIT_CPU = range(4)
+
+
+@dataclass(frozen=True)
+class _EvictionCandidate:
+    pool_bytes: int
+    device_bytes: int
+    unmapped_bytes: int | None
+    mappings: dict[int, int]
 
 
 @dataclass(frozen=True)
@@ -654,17 +663,18 @@ class MemoryManager:
         return cached_model.total_bytes() > 0 and isinstance(cached_model.model, torch.nn.Module)
 
     @staticmethod
-    def _may_retain_file_mapping(cache_entry: CacheRecord) -> bool:
+    def _cpu_tensors(cache_entry: CacheRecord) -> Iterator[torch.Tensor | None]:
+        """Yield live CPU backing tensors, or None for uninspectable storage."""
         from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
         from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
-        from invokeai.backend.util._windows_weight_transfer import is_mapped
 
         # One view can keep the entire Windows mapping committed, even in a retained CPU copy.
         cached = cache_entry.cached_model
         shadow = cached.get_cpu_state_dict() or {}
         for tensor in chain(shadow.values(), cached.model.parameters(), cached.model.buffers()):
             if not isinstance(tensor, torch.Tensor):
-                return True
+                yield None
+                return
             if isinstance(tensor, SDNQTensor):
                 storage_tensors = tensor.storage_tensors()
             elif isinstance(tensor, GGMLTensor):
@@ -681,22 +691,62 @@ class MemoryManager:
                 if not storage_tensors:
                     continue
             else:
-                return True
+                yield None
+                return
 
             if not storage_tensors:
-                return True
+                yield None
+                return
             for storage_tensor in storage_tensors:
                 if not isinstance(storage_tensor, torch.Tensor):
-                    return True
+                    yield None
+                    return
                 if storage_tensor.device.type != "cpu":
                     continue
                 if storage_tensor.layout != torch.strided:
-                    return True
-                storage = storage_tensor.untyped_storage()
-                # Both mmap and pread have fixed-size storage. Only a known private allocation rules out a mapping.
-                if not storage.resizable() and is_mapped(storage.data_ptr(), storage.nbytes()) is not False:
-                    return True
+                    yield None
+                    return
+                yield storage_tensor
+
+    def _may_retain_file_mapping(self, cache_entry: CacheRecord) -> bool:
+        from invokeai.backend.util._windows_weight_transfer import is_mapped
+
+        for tensor in self._cpu_tensors(cache_entry):
+            if tensor is None:
+                return True
+            storage = tensor.untyped_storage()
+            if not storage.resizable() and is_mapped(storage.data_ptr(), storage.nbytes()) is not False:
+                return True
         return False
+
+    def _eviction_candidate(self, entry: CacheRecord, *, check_mappings: bool) -> _EvictionCandidate:
+        pool, device = self._integrated_eviction_bytes(entry)
+        if not self._has_sound_host_eviction_ceiling(entry):
+            return _EvictionCandidate(pool, device, None, {})
+        if not check_mappings:
+            return _EvictionCandidate(pool, device, pool, {})
+
+        from invokeai.backend.util._windows_weight_transfer import mapped_allocation
+
+        mappings: dict[int, int] = {}
+        private: dict[int, int] = {}
+        for tensor in self._cpu_tensors(entry):
+            if tensor is None:
+                return _EvictionCandidate(pool, device, None, {})
+            storage = tensor.untyped_storage()
+            start = storage.data_ptr()
+            allocation = False if storage.resizable() else mapped_allocation(start, storage.nbytes())
+            if allocation is None:
+                return _EvictionCandidate(pool, device, None, {})
+            if allocation is False:
+                private[start] = max(private.get(start, 0), storage.nbytes())
+            else:
+                base, size = allocation
+                mappings[base] = size
+        # Aliases and non-persistent buffers need not be charged at their view size. Count
+        # observed backing allocations directly when replacing tensor sizes with full mappings.
+        unmapped = device + sum(private.values()) if mappings else pool
+        return _EvictionCandidate(pool, device, unmapped, mappings)
 
     @staticmethod
     def reclaim_unused_memory(*, collect_cycles: bool = True, force: bool = False) -> EmptyCacheOutcome:
@@ -1318,9 +1368,9 @@ class MemoryManager:
 
         With `all_or_nothing`, the caller needs room for a full model or an out-of-cache load. On integrated CUDA,
         the eviction ceiling preserves idle entries when it shows the request cannot fit. An eligible entry without
-        a reliable size disables the host ceiling on any platform. On Windows a possible mapped view can also make
-        that ceiling inconclusive. The device ceiling still applies. The manager may drop idle entries and measure
-        again before the caller refuses the request.
+        a reliable size disables the host ceiling on any platform. On Windows we count each known mapping once.
+        Unknown backing disables only the host ceiling. The manager still checks the device ceiling and measures
+        actual headroom again after dropping idle entries.
 
         On integrated CUDA an offload can evict, because RAM and the device are one pool: an idle entry without a
         RAM copy can be dropped to return its pages. Entries with a RAM copy unload redundant device weights first.
@@ -1474,11 +1524,12 @@ class MemoryManager:
                     key for key in keys if cache._cached_models[key].cached_model.get_cpu_state_dict() is not None
                 ]
                 deferred_cpu: list[str] = []
-                remaining_pool_bytes: int | None = None
-                remaining_device_bytes = 0
-                pool_ceiling_is_sound = False
-                eligible_keys: set[str] | None = None
-                mapped_file_keys: set[str] | None = None
+                candidates: dict[str, _EvictionCandidate] | None = None
+                held: set[str] = set()
+                checked_mappings = False
+                registration_epoch = cache._handle_registration_epoch
+                remaining_pool_bytes = remaining_device_bytes = unknown_sizes = 0
+                mapping_owners: Counter[int] = Counter()
 
                 def can_offload(entry: CacheRecord) -> bool:
                     return entry is not protected and not entry.is_locked and not entry.in_first_use_window
@@ -1547,67 +1598,74 @@ class MemoryManager:
                         vram_bytes_freed += cache_entry_bytes_freed
                     return False
 
+                def snapshot(pending: list[str]) -> dict[str, _EvictionCandidate]:
+                    nonlocal remaining_pool_bytes, remaining_device_bytes, unknown_sizes
+                    nonlocal checked_mappings, registration_epoch
+                    assert host_room is not None
+                    refresh = sys.platform == "win32" and host_room < vram_bytes_required and not checked_mappings
+                    checked_mappings |= refresh
+                    estimates: dict[str, _EvictionCandidate] = {}
+                    for key in pending:
+                        entry = cache._cached_models.get(key)
+                        if entry is None:
+                            continue
+                        if not can_drop(entry):
+                            held.add(key)
+                            continue
+                        if candidates is not None and not refresh:
+                            estimates[key] = candidates[key]
+                        else:
+                            estimates[key] = self._eviction_candidate(entry, check_mappings=checked_mappings)
+                    # Residency and Windows probes can run callbacks. Publish only still-idle estimates.
+                    registration_epoch = cache._handle_registration_epoch
+                    mapping_owners.clear()
+                    remaining_pool_bytes = remaining_device_bytes = unknown_sizes = 0
+                    for key in list(estimates):
+                        if key not in cache._cached_models or not can_drop(cache._cached_models[key]):
+                            del estimates[key]
+                            held.add(key)
+                            continue
+                        held.discard(key)
+                        candidate = estimates[key]
+                        remaining_device_bytes += candidate.device_bytes
+                        unknown_sizes += candidate.unmapped_bytes is None
+                        remaining_pool_bytes += candidate.unmapped_bytes or 0
+                        for base, size in candidate.mappings.items():
+                            if not mapping_owners[base]:
+                                remaining_pool_bytes += size
+                            mapping_owners[base] += 1
+                    return estimates
+
                 def drop_entries(stage_keys: list[str], stage: int) -> bool:
-                    """Drop whole entries, smallest first, until the measured shortfall is met.
-                    `_DROP_IDLE` walks every key and defers a CPU-only entry to revisit once when
-                    only the host side can still cover the request; `_REVISIT_CPU` re-examines those
-                    deferrals. Returns whether the walk stops: the shortfall is met, or the
-                    all-or-nothing ceiling shows every eligible drop still cannot cover the request."""
+                    """Defer CPU-only drops while device room is short. Stop only on measured success."""
                     nonlocal vram_bytes_freed, models_cleared, integrated_bytes_freed
-                    nonlocal remaining_pool_bytes, remaining_device_bytes, pool_ceiling_is_sound
-                    nonlocal eligible_keys, mapped_file_keys
+                    nonlocal remaining_pool_bytes, remaining_device_bytes, unknown_sizes, candidates
                     for stage_index, key in enumerate(stage_keys):
                         cache_entry = cache._cached_models.get(key)
                         if cache_entry is None:
                             continue
-                        # We do not fully trust the count of bytes freed, so this measures again each time.
-                        vram_bytes_shortfall = shortfall()
-                        if vram_bytes_shortfall <= 0:
+                        if shortfall() <= 0:
                             return True
-                        # Detaching a live handle frees nothing and makes the next lookup rebuild a
-                        # model the handle still owns. Explicit invalidation can still detach it.
-                        # If a handle dies after the snapshot, dropping its newly idle entry would
-                        # subtract bytes the eviction ceiling never counted.
-                        if not can_drop(cache_entry) or (eligible_keys is not None and key not in eligible_keys):
+                        if not can_drop(cache_entry):
+                            if all_or_nothing:
+                                held.add(key)
                             continue
                         assert host_room is not None and device_room is not None
-                        entry_pool_bytes, cache_entry_bytes_freed = self._integrated_eviction_bytes(cache_entry)
                         if all_or_nothing:
-                            if eligible_keys is None:
-                                eligible_keys = {
-                                    candidate_key
-                                    for candidate_key in stage_keys[stage_index:]
-                                    if candidate_key in cache._cached_models
-                                    and can_drop(cache._cached_models[candidate_key])
-                                }
-                                pool_ceiling_is_sound = all(
-                                    self._has_sound_host_eviction_ceiling(cache._cached_models[eligible_key])
-                                    for eligible_key in eligible_keys
-                                )
-                                remaining_pool_bytes, remaining_device_bytes = self._integrated_eviction_ceiling(
-                                    cache._cached_models[eligible_key] for eligible_key in eligible_keys
-                                )
+                            if candidates is None:
+                                candidates = snapshot(stage_keys[stage_index:])
+                            elif registration_epoch != cache._handle_registration_epoch or (
+                                sys.platform == "win32" and not checked_mappings and host_room < vram_bytes_required
+                            ):
+                                candidates = snapshot(list(candidates))
+                            if key not in candidates:
+                                continue
+                            candidate = candidates[key]
+                            entry_pool_bytes, cache_entry_bytes_freed = candidate.pool_bytes, candidate.device_bytes
                             required_device_room = vram_bytes_required - remaining_device_bytes
-                            # An entry without a sound host-size estimate makes the host ceiling unreliable, but the
-                            # device ceiling remains useful: if every eligible device byte still cannot satisfy the
-                            # request, keep the cache intact.
                             missing = required_device_room - device_room
-                            if pool_ceiling_is_sound:
-                                assert remaining_pool_bytes is not None
-                                if (
-                                    sys.platform == "win32"
-                                    and mapped_file_keys is None
-                                    and host_room + remaining_pool_bytes < vram_bytes_required
-                                ):
-                                    mapped_file_keys = {
-                                        key
-                                        for key in eligible_keys
-                                        if key in cache._cached_models
-                                        and self._may_retain_file_mapping(cache._cached_models[key])
-                                    }
-                                # A mapped view defeats only the host-byte estimate; device room remains bounded.
-                                if not mapped_file_keys:
-                                    missing = max(vram_bytes_shortfall - remaining_pool_bytes, missing)
+                            if not unknown_sizes:
+                                missing = max(vram_bytes_required - host_room - remaining_pool_bytes, missing)
                             # A device entry can be the last live block in a native segment. Only its
                             # inactive splits are missing from the measured physical budget. A segment
                             # release cannot grow the cap. The caller measures again after the drop.
@@ -1617,26 +1675,31 @@ class MemoryManager:
                                 or (capped and required_device_room > self._get_vram_cap_room(working_mem_bytes))
                                 or missing > self._inactive_cuda_split_bytes()
                             ):
-                                return True
+                                return False
                             if cache_entry_bytes_freed == 0 and device_room < vram_bytes_required:
                                 # Only device-resident drops can cover this side of the request. If
                                 # those leave host/commit short, these CPU weights can still cover it.
                                 if stage == _DROP_IDLE:
                                     deferred_cpu.append(key)
                                 continue
-                            # A mapped weight may return fewer pages than its size. Recheck the next
-                            # measured shortfall against only the entries we can still drop.
-                            if pool_ceiling_is_sound:
-                                assert remaining_pool_bytes is not None
-                                remaining_pool_bytes -= entry_pool_bytes
-                            remaining_device_bytes -= cache_entry_bytes_freed
-                        if cache_entry_bytes_freed == 0 and device_room <= host_room:
-                            # Only the cap or CUDA pool is short; a CPU-only entry cannot increase either.
-                            continue
+                            del candidates[key]
+                            remaining_device_bytes -= candidate.device_bytes
+                            remaining_pool_bytes -= candidate.unmapped_bytes or 0
+                            unknown_sizes -= candidate.unmapped_bytes is None
+                            for base, size in candidate.mappings.items():
+                                mapping_owners[base] -= 1
+                                if not mapping_owners[base]:
+                                    remaining_pool_bytes -= size
+                        else:
+                            entry_pool_bytes, cache_entry_bytes_freed = self._integrated_eviction_bytes(cache_entry)
+                            if cache_entry_bytes_freed == 0 and device_room <= host_room:
+                                continue
                         epoch = TorchDevice.release_epoch()
+                        if not can_drop(cache_entry):
+                            if all_or_nothing:
+                                held.add(key)
+                            continue
                         cache._delete_cache_entry(cache_entry)
-                        if mapped_file_keys is not None:
-                            mapped_file_keys.discard(cache_entry.key)
                         del cache_entry
                         models_cleared += 1
                         integrated_bytes_freed += entry_pool_bytes
@@ -1649,10 +1712,15 @@ class MemoryManager:
                 room_met = unload_shadowed(_UNLOAD_SHORTFALL)
                 if not room_met:
                     room_met = unload_shadowed(_UNLOAD_REST)
-                if not room_met:
-                    room_met = drop_entries(keys, _DROP_IDLE)
-                if not room_met:
-                    drop_entries(deferred_cpu, _REVISIT_CPU)
+                if room_met or drop_entries(keys, _DROP_IDLE) or drop_entries(deferred_cpu, _REVISIT_CPU):
+                    return
+                # A last handle may have died during the walk. Give the remaining models one fresh
+                # ceiling only if the original candidates fell short and another became available.
+                if any(key in cache._cached_models and can_drop(cache._cached_models[key]) for key in held):
+                    candidates = None
+                    deferred_cpu.clear()
+                    if not drop_entries(keys, _DROP_IDLE):
+                        drop_entries(deferred_cpu, _REVISIT_CPU)
 
             offload_integrated_entries()
         else:
