@@ -485,6 +485,7 @@ class ZImageDiffusersModel(GenericDiffusersLoader):
 class ZImageCheckpointModel(ModelLoader):
     """Class to load Z-Image transformer models from single-file checkpoints (safetensors, etc)."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(
@@ -543,7 +544,7 @@ class ZImageCheckpointModel(ModelLoader):
             nvfp4=True,
             scaled_fp8=True,
             convert=_z_image_conversion(),
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
         # Create an empty model with the default Z-Image config
@@ -578,7 +579,7 @@ class ZImageCheckpointModel(ModelLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             source_tensors_mapped=source_tensors_mapped,
             load=lambda state_dict: load_state_dict_ignoring_extras(
                 model, state_dict, source="Z-Image transformer checkpoint", assign=True
@@ -974,6 +975,7 @@ class Qwen3EncoderCheckpointLoader(_Qwen3BundledTokenizerLoader):
     compute dtype. Embeddings are always folded; nvfp4 and int8 convrot layers stay packed.
     """
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
     _encoder_fp8_storage = True
 
@@ -1048,7 +1050,7 @@ class Qwen3EncoderCheckpointLoader(_Qwen3BundledTokenizerLoader):
             accept_int4=False,
             nvfp4=True,
             scaled_fp8=True,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
         # Count the number of layers by looking at layer keys
@@ -1210,7 +1212,7 @@ class Qwen3EncoderCheckpointLoader(_Qwen3BundledTokenizerLoader):
             model,
             model_dtype,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=logger,

@@ -242,22 +242,6 @@ export const ScrubberField = ({
       setTextExtents((current) => (isSameExtents(current, next) ? current : next));
     }
   }, []);
-  const observeText = useCallback(
-    (element: HTMLElement | null) => {
-      const root = element?.closest<HTMLElement>('[data-scope="scrubber"]');
-
-      if (!element || !root) {
-        return undefined;
-      }
-
-      const observer = new ResizeObserver(() => measureText(root));
-
-      observer.observe(element);
-
-      return () => observer.disconnect();
-    },
-    [measureText]
-  );
 
   // A log track needs a positive minimum; without one it falls back to linear rather than produce NaN.
   const isLog = scale === 'log' && min > 0;
@@ -323,6 +307,27 @@ export const ScrubberField = ({
           return { mark, state };
         }),
     [markEpsilon, markValues, max, min, value]
+  );
+  const hasMarks = (markEntries?.length ?? 0) > 0;
+  const textObserverRef = useRef<ResizeObserver | null>(null);
+  // Text extents only hide marks under the label and value, so a field without marks observes nothing. The root, label
+  // and value share one observer.
+  const observeText = useCallback(
+    (element: HTMLElement | null) => {
+      const root = element?.closest<HTMLElement>('[data-scope="scrubber"]');
+
+      if (!hasMarks || !element || !root) {
+        return undefined;
+      }
+
+      textObserverRef.current ??= new ResizeObserver(() => measureText(root));
+      const observer = textObserverRef.current;
+
+      observer.observe(element);
+
+      return () => observer.unobserve(element);
+    },
+    [hasMarks, measureText]
   );
 
   const commitValue = useCallback(

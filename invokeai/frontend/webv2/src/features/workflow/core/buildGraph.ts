@@ -38,6 +38,7 @@ import {
   createForLoopValidationReason,
   ForLoopGraphValidationError,
   getCanonicalWorkflowEdges,
+  hasCanonicalWorkflowCycle,
   validateForLoopGraph,
 } from './forLoops';
 import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
@@ -48,7 +49,6 @@ import {
   type WorkflowReadinessReason,
 } from './readinessIssues';
 import { isInvocationNode } from './types';
-import { hasAnyCycle } from './validation';
 
 /** Batch and generator nodes never reach the backend graph; the batch planner turns them into batch groups. */
 
@@ -144,7 +144,6 @@ export const getProjectGraphReadiness = (
 
   const templates = templatesSnapshot.templates;
   const invocationNodes = document.nodes.filter(isInvocationNode);
-  const canonicalEdges = getCanonicalWorkflowEdges(document);
 
   if (getExecutableNodes(document).length === 0) {
     return { batch: null, canInvoke: false, reasons: [createWorkflowIssue('noNodes')] };
@@ -204,19 +203,7 @@ export const getProjectGraphReadiness = (
     }
   }
 
-  if (
-    hasAnyCycle(
-      document.nodes,
-      canonicalEdges.map((edge) => ({
-        id: edge.id,
-        source: edge.source.node_id,
-        sourceHandle: edge.source.field,
-        target: edge.destination.node_id,
-        targetHandle: edge.destination.field,
-        type: edge.type,
-      }))
-    )
-  ) {
+  if (hasCanonicalWorkflowCycle(document)) {
     reasons.push(createWorkflowIssue('cycle'));
   }
 
