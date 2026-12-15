@@ -49,6 +49,7 @@ describe('queue transport mappers', () => {
         { fieldName: 'seed', nodePath: 'noise', value: 42 },
         { fieldName: 'image', nodePath: 'input', value: { imageName: 'input.png' } },
       ],
+      hydration: 'full',
       id: 7,
       origin: 'webv2:item-1',
       resultImageNames: ['first.png', 'second.png', 'single.png'],

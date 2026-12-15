@@ -1,12 +1,16 @@
+import logging
 from typing import Callable
+from unittest.mock import MagicMock
 
 import gguf
 import pytest
 import torch
 
+import invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load as full_load_module
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
@@ -15,7 +19,10 @@ from tests.backend.model_manager.load.model_cache.cached_model.utils import (
     TiedWeightsModule,
     parameterize_keep_ram_copy,
     parameterize_mps_and_cuda,
+    real_nf4_layer,
 )
+
+pytestmark = pytest.mark.usefixtures("stable_host_headroom")
 
 
 class NonTorchModel:
@@ -26,6 +33,24 @@ class NonTorchModel:
 
     def run_inference(self, x: torch.Tensor) -> torch.Tensor:
         return self.linear(x)
+
+
+class HookCheckingLinear(torch.nn.Linear):
+    """Child hook that requires a sibling key omitted by partial alias state dicts."""
+
+    def __init__(self):
+        super().__init__(64, 128, bias=False)
+        self.register_buffer("scale", torch.ones(1))
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if prefix + "scale" not in state_dict:
+            raise AssertionError("partial alias state dict reached child hook")
+        state_dict.pop(prefix + "scale")
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+
+class TaggedParameter(torch.nn.Parameter):
+    marker = "tagged"
 
 
 @parameterize_mps_and_cuda
@@ -73,6 +98,94 @@ def test_cached_model_full_load_and_unload(device: str, keep_ram_copy: bool):
     assert all(p.device.type == "cpu" for p in cached_model.model.parameters())
 
 
+@pytest.mark.parametrize("compress_statistics", [False, True], ids=["single-quant", "nested-quant"])
+def test_nf4_shadow_restore_keeps_serialized_quant_state_marker_on_cpu(monkeypatch, compress_statistics: bool):
+    layer = real_nf4_layer(compress_statistics)
+    model = torch.nn.Sequential(layer)
+    marker_key = "0.weight.quant_state.bitsandbytes__nf4"
+    cpu_shadow = model.state_dict()
+    if not compress_statistics:
+        assert cpu_shadow[marker_key].nbytes == 79
+
+    cached_model = CachedModelOnlyFullLoad(
+        model=model,
+        compute_device=torch.device("meta"),
+        total_bytes=layer.weight.nbytes,
+        keep_ram_copy=True,
+    )
+    restored_markers: list[torch.Tensor] = []
+    original_load_state_dict = model.load_state_dict
+
+    def track_restore(state_dict, *args, **kwargs):
+        restored_markers.append(state_dict[marker_key])
+        return original_load_state_dict(state_dict, *args, **kwargs)
+
+    monkeypatch.setattr(model, "load_state_dict", track_restore)
+
+    cached_model.full_load_to_vram()
+    assert restored_markers[0].device.type == "cpu"
+    assert model[0].weight.device.type == "meta"
+    loaded_offset = model[0].weight.quant_state.offset
+    if compress_statistics:
+        assert loaded_offset is not None and loaded_offset.device.type == "meta" and loaded_offset.nbytes == 4
+
+    cached_model.full_unload_from_vram()
+    assert restored_markers[1].device.type == "cpu"
+    assert model[0].weight.device.type == "cpu"
+    if compress_statistics:
+        unloaded_offset = model[0].weight.quant_state.offset
+        assert unloaded_offset is not None and unloaded_offset.device.type == "cpu" and unloaded_offset.nbytes == 4
+        assert unloaded_offset is not loaded_offset
+
+
+@parameterize_keep_ram_copy
+@pytest.mark.parametrize("shared_module", [True, False], ids=["repeated-module", "distinct-modules"])
+def test_shared_nf4_weight_survives_full_transfer(keep_ram_copy: bool, shared_module: bool):
+    first = real_nf4_layer(compress_statistics=True)
+    second = first if shared_module else type(first)(256, 256, bias=False)
+    second.weight = first.weight
+    model = torch.nn.Sequential(first, second)
+    original_data = first.weight.data
+    state = first.weight.quant_state
+    total_bytes = sum(
+        t.nbytes
+        for t in (original_data, state.code, state.absmax, state.offset, state.state2.code, state.state2.absmax)
+    )
+    # A shadow supports a real move to meta and back. CPU-only move mode keeps data available for the return trip.
+    device = torch.device("meta" if keep_ram_copy else "cpu:0")
+    cached_model = CachedModelOnlyFullLoad(model, device, total_bytes=total_bytes, keep_ram_copy=keep_ram_copy)
+
+    assert cached_model.full_load_to_vram() == total_bytes
+    assert first.weight is second.weight
+    assert first.weight.device.type == first.weight.quant_state.absmax.device.type == device.type
+    if not keep_ram_copy:
+        assert first.weight.data_ptr() != original_data.data_ptr()
+    # Each child load hook reconstructs its own four-byte offset before the two weights are retied.
+    assert cached_model.host_bytes_needed_for_full_unload() == (8 if keep_ram_copy else 0)
+    assert cached_model.full_unload_from_vram() == total_bytes
+    assert first.weight is second.weight
+    assert first.weight.device == first.weight.quant_state.absmax.device == torch.device("cpu")
+    torch.testing.assert_close(first.weight.data, original_data)
+
+
+@parameterize_keep_ram_copy
+def test_nf4_full_unload_preserves_ordinary_ties_without_serialization(keep_ram_copy: bool, monkeypatch):
+    model = TiedWeightsModule()
+    model.quantized = real_nf4_layer(compress_statistics=False)
+    model.register_buffer("tied_buffer", model.embed.weight.detach())
+    cached_model = CachedModelOnlyFullLoad(model, torch.device("cpu"), total_bytes=100, keep_ram_copy=keep_ram_copy)
+    cached_model.full_load_to_vram()
+    assert cached_model.host_bytes_needed_for_full_unload() == 0
+
+    def reject_serialization(*args, **kwargs):
+        pytest.fail("serializing NF4 would allocate a quant-state marker after unload admission")
+
+    monkeypatch.setattr(model, "state_dict", reject_serialization)
+    monkeypatch.setattr(type(model.quantized.weight.quant_state), "as_dict", reject_serialization)
+    assert cached_model.full_unload_from_vram() == 100
+    assert model.embed.weight.data_ptr() == model.head.weight.data_ptr() == model.tied_buffer.data_ptr()
+
+
 @parameterize_keep_ram_copy
 def test_a_tie_broken_by_the_move_is_restored(keep_ram_copy: bool):
     """A tied weight is in the state dict under both names, and `nn.Module.to()` copies each module's parameters
@@ -92,6 +205,291 @@ def test_a_tie_broken_by_the_move_is_restored(keep_ram_copy: bool):
     cached_model.full_load_to_vram()
 
     assert model.head.weight.data_ptr() == model.embed.weight.data_ptr()
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+def test_tied_full_load_without_ram_copy_moves_one_source_copy_before_module_to(monkeypatch, device: str):
+    """Moving a no-shadow model deduplicates tied tensors in both directions before normal module moves."""
+    model = TiedWeightsModule()
+    cached_model = CachedModelOnlyFullLoad(
+        model=model, compute_device=torch.device(device), total_bytes=100, keep_ram_copy=False
+    )
+    move_calls = []
+    original_move_shared = full_load_module.move_shared
+
+    def track_move_shared(tensor, device, moved):
+        before = len(moved)
+        result = original_move_shared(tensor, device, moved)
+        if len(moved) > before:
+            move_calls.append(tensor)
+        return result
+
+    monkeypatch.setattr(full_load_module, "move_shared", track_move_shared)
+    module_to = MagicMock(wraps=model.to)
+    monkeypatch.setattr(model, "to", module_to)
+
+    cached_model.full_load_to_vram()
+    assert model.head.weight.data_ptr() == model.embed.weight.data_ptr()
+    assert len(move_calls) == 1
+    module_to.assert_called_once()
+
+    move_calls.clear()
+    cached_model.full_unload_from_vram()
+    assert model.head.weight.data_ptr() == model.embed.weight.data_ptr()
+    assert len(move_calls) == 1
+    assert module_to.call_count == 2
+
+
+def test_cb_and_scb_sidecars_move_with_plain_parameter_on_load_and_unload():
+    model = torch.nn.Module()
+    model.weight = torch.nn.Parameter(torch.tensor([[1.0, 2.0], [3.0, 4.0]]), requires_grad=False)
+    model.weight.CB = model.weight.detach()
+    model.weight.SCB = torch.tensor([0.25, 0.5])
+    original_weight = model.weight.detach()
+    original_scb = model.weight.SCB
+    expected_weight = original_weight.clone()
+    expected_scb = original_scb.clone()
+
+    cached_model = CachedModelOnlyFullLoad(
+        model=model, compute_device=torch.device("cpu:0"), total_bytes=24, keep_ram_copy=False
+    )
+    cached_model._offload_device = torch.device("cpu:1")
+
+    cached_model.full_load_to_vram()
+
+    assert model.weight.data_ptr() != original_weight.data_ptr()
+    assert model.weight.SCB.data_ptr() != original_scb.data_ptr()
+    assert model.weight.CB.data_ptr() == model.weight.data_ptr()
+    assert torch.equal(model.weight, expected_weight)
+    assert torch.equal(model.weight.SCB, expected_scb)
+    loaded_weight = model.weight.detach()
+    loaded_scb = model.weight.SCB
+
+    cached_model.full_unload_from_vram()
+
+    assert model.weight.data_ptr() != loaded_weight.data_ptr()
+    assert isinstance(model.weight.SCB, torch.Tensor)
+    assert model.weight.SCB.data_ptr() != loaded_scb.data_ptr()
+    assert model.weight.CB.data_ptr() == model.weight.data_ptr()
+    assert torch.equal(model.weight, expected_weight)
+    assert torch.equal(model.weight.SCB, expected_scb)
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu:0",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+def test_tied_transfer_does_not_call_child_state_dict_hooks(device: str):
+    model = TiedWeightsModule()
+    model.head = HookCheckingLinear()
+    model.head.weight = model.embed.weight
+    cached_model = CachedModelOnlyFullLoad(
+        model=model, compute_device=torch.device(device), total_bytes=100, keep_ram_copy=False
+    )
+
+    cached_model.full_load_to_vram()
+    assert model.head.weight.data_ptr() == model.embed.weight.data_ptr()
+    cached_model.full_unload_from_vram()
+    assert model.head.weight.data_ptr() == model.embed.weight.data_ptr()
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu:0",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+def test_tied_transfer_preserves_parameter_subclass(device: str):
+    model = TiedWeightsModule()
+    ordinary = model.embed.weight
+    tagged = TaggedParameter(ordinary.detach())
+    model.head.weight = tagged
+    model.register_buffer("shared_buffer", ordinary.data)
+    cached_model = CachedModelOnlyFullLoad(
+        model=model, compute_device=torch.device(device), total_bytes=100, keep_ram_copy=False
+    )
+
+    cached_model.full_load_to_vram()
+    assert isinstance(model.embed.weight, torch.nn.Parameter)
+    assert isinstance(model.head.weight, TaggedParameter)
+    assert model.head.weight.marker == "tagged"
+    assert model.embed.weight is not model.head.weight
+    assert model.embed.weight.data_ptr() == model.head.weight.data_ptr()
+    assert model.shared_buffer.data_ptr() == model.embed.weight.data_ptr()
+    cached_model.full_unload_from_vram()
+    assert isinstance(model.embed.weight, torch.nn.Parameter)
+    assert isinstance(model.head.weight, TaggedParameter)
+    assert model.head.weight.marker == "tagged"
+    assert model.embed.weight is not model.head.weight
+    assert model.embed.weight.data_ptr() == model.head.weight.data_ptr()
+    assert model.shared_buffer.data_ptr() == model.embed.weight.data_ptr()
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu:0",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+@pytest.mark.parametrize("keep_ram_copy", [False, True])
+def test_tied_invoke_int8_parameter_uses_specialized_conversion(keep_ram_copy: bool, device: str):
+    """The specialized tie must reach BnB conversion and survive dtype restoration."""
+    pytest.importorskip("bitsandbytes")
+    from invokeai.backend.quantization.bnb_llm_int8 import InvokeInt8Params, InvokeLinear8bitLt
+
+    model = torch.nn.Module()
+    model.embed = torch.nn.Embedding(128, 64)
+    model.linear = InvokeLinear8bitLt(input_features=64, output_features=128, has_fp16_weights=False)
+    model.linear.weight = InvokeInt8Params(
+        data=model.embed.weight.data,
+        requires_grad=False,
+        has_fp16_weights=False,
+        CB=None,
+        SCB=None,
+    )
+    cached_model = CachedModelOnlyFullLoad(
+        model=model, compute_device=torch.device(device), total_bytes=100, keep_ram_copy=keep_ram_copy
+    )
+
+    inputs = torch.randn(2, 64, device=device)
+    expected = None
+    for _ in range(2):
+        cached_model.full_load_to_vram()
+        assert model.linear.weight.CB is not None
+        assert model.linear.weight.SCB is not None
+        cached_model.restore_counted_dtypes()
+        assert model.linear.weight.dtype == torch.int8
+        output = model.linear(inputs)
+        assert output.shape == (2, 128)
+        if expected is not None:
+            torch.testing.assert_close(output, expected)
+        expected = output
+        cached_model.full_unload_from_vram()
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu:0",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+def test_prequantized_int8_sidecars_move_with_weight_without_ram_copy(device: str):
+    """A no-shadow full transfer must move pre-quantized CB and SCB with the parameter and preserve inference."""
+    pytest.importorskip("bitsandbytes")
+    from invokeai.backend.quantization.bnb_llm_int8 import InvokeLinear8bitLt
+
+    torch.manual_seed(0)
+    source = torch.nn.Linear(64, 32)
+    layer = InvokeLinear8bitLt(input_features=64, output_features=32, has_fp16_weights=False)
+    layer.load_state_dict(source.state_dict())
+    layer.to(device)
+    inputs = torch.randn(2, 64, device=device)
+    expected = layer(inputs)
+
+    # Start from a pre-quantized CPU layer, as the model loader does.
+    cpu_state_dict = {key: value.to("cpu") for key, value in layer.state_dict().items()}
+    layer.load_state_dict(cpu_state_dict)
+
+    cached_model = CachedModelOnlyFullLoad(layer, torch.device(device), total_bytes=100, keep_ram_copy=False)
+    cached_model.full_load_to_vram()
+    assert layer.weight.device.type == torch.device(device).type
+    assert layer.weight.CB is not None and layer.weight.CB.device.type == torch.device(device).type
+    assert layer.weight.CB.data_ptr() == layer.weight.data.data_ptr()
+    assert layer.weight.SCB is not None and layer.weight.SCB.device.type == torch.device(device).type
+    assert torch.allclose(layer(inputs), expected, atol=1e-5)
+
+    cached_model.full_unload_from_vram()
+    assert layer.weight.device.type == "cpu"
+    assert layer.weight.CB is not None and layer.weight.CB.device.type == "cpu"
+    assert layer.weight.CB.data_ptr() == layer.weight.data.data_ptr()
+    assert layer.weight.SCB is not None and layer.weight.SCB.device.type == "cpu"
+
+    cached_model.full_load_to_vram()
+    assert layer.weight.CB is not None and layer.weight.CB.device.type == torch.device(device).type
+    assert layer.weight.CB.data_ptr() == layer.weight.data.data_ptr()
+    assert layer.weight.SCB is not None and layer.weight.SCB.device.type == torch.device(device).type
+    assert torch.allclose(layer(inputs), expected, atol=1e-5)
+
+
+@pytest.mark.parametrize("keep_ram_copy", [False, True])
+def test_last_unlock_preserves_tied_invoke_int8_state_for_reload(keep_ram_copy: bool):
+    """The unlock dtype restore must not replace quantized data under a live CB/SCB pair."""
+    if not torch.cuda.is_available():
+        pytest.skip("requires CUDA to exercise bitsandbytes conversion")
+    from invokeai.backend.quantization.bnb_llm_int8 import InvokeInt8Params, InvokeLinear8bitLt
+
+    model = torch.nn.Module()
+    model.embed = torch.nn.Embedding(128, 64)
+    model.linear = InvokeLinear8bitLt(input_features=64, output_features=128, has_fp16_weights=False)
+    model.linear.weight = InvokeInt8Params(
+        data=model.embed.weight.data,
+        requires_grad=False,
+        has_fp16_weights=False,
+        CB=None,
+        SCB=None,
+    )
+    cache = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=keep_ram_copy,
+        execution_device="cuda",
+        storage_device="cpu",
+        logger=logging.getLogger(__name__),
+        shared_cpu_weights=None,
+    )
+    try:
+        cache.put("model", model)
+        record = cache.get("model")
+        assert record is not None
+        assert cache.lock(record, None)
+        inputs = torch.randn(2, 64, device="cuda")
+        expected = model.linear(inputs)
+        cache.unlock(record)
+        assert model.linear.weight.data.dtype == torch.int8
+        assert model.linear.weight.CB is not None
+        assert model.linear.weight.SCB is not None
+        record.cached_model.full_unload_from_vram()
+        record.cached_model.full_load_to_vram()
+        actual = model.linear(inputs)
+        assert torch.allclose(actual, expected, atol=1e-5)
+    finally:
+        cache.shutdown()
+
+
+def test_restore_counted_dtypes_skips_untied_specialized_parameter():
+    class SpecializedParameter(torch.nn.Parameter):
+        def __new__(cls, data):
+            return super().__new__(cls, data, requires_grad=False)
+
+        def cuda(self, device=None):
+            return self
+
+    model = torch.nn.Module()
+    model.untied = SpecializedParameter(torch.randn(8, 8))
+    cached_model = CachedModelOnlyFullLoad(
+        model=model, compute_device=torch.device("cpu"), total_bytes=100, keep_ram_copy=False
+    )
+    model.untied.data = torch.ones_like(model.untied, dtype=torch.int8)
+    model.untied.CB = model.untied.data
+    model.untied.SCB = torch.ones(8)
+
+    cached_model.restore_counted_dtypes()
+
+    assert model.untied.data.dtype == torch.int8
+    assert model.untied.CB is not None
+    assert model.untied.SCB is not None
 
 
 @parameterize_mps_and_cuda

@@ -10,11 +10,11 @@ const MODULE_SOURCE_TYPES = new Set(['ImportDeclaration', 'ExportNamedDeclaratio
 const isFile = (filePath) => statSync(filePath, { throwIfNoEntry: false })?.isFile() ?? false;
 
 /**
- * Crowdin adds translated pages to `src/content/docs/<locale>/` but not the images beside them, so a translated
- * page's relative image paths (inline and reference-style) and MDX import and export sources, copied from the English
- * page, would lead nowhere. Point each one at the English page's file, unless the translation ships its own. Paths
- * that are not files, such as relative page links, stay as they are. Frontmatter is out of reach: a translated page's
- * frontmatter cannot use relative image paths.
+ * Translated pages in `src/content/docs/<locale>/` share the English page's images rather than copying them, so a
+ * translated page's relative image paths (inline and reference-style) and MDX import and export sources, copied from
+ * the English page, would lead nowhere. Point each one at the English page's file, unless the translation ships its
+ * own. Paths that are not files, such as relative page links, stay as they are. Frontmatter is out of reach: a
+ * translated page's frontmatter cannot use relative image paths.
  * @param {{ docsDir: string }} options
  */
 export function remarkLocalizeAssets({ docsDir }) {

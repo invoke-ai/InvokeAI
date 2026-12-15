@@ -1,3 +1,5 @@
+import type { components } from '@api/schema';
+
 import { apiFetch, apiFetchJson, REFRESHED_TOKEN_HEADER } from '@platform/transport/http';
 
 /** Keep auth transport DTO field names unchanged; session state and components own reshaping. */
@@ -125,3 +127,15 @@ export const generatePassword = async (): Promise<string> => {
 
   return body.password;
 };
+
+/** Work the internal `system` account owns from single-user mode, by kind. Administrators only. */
+export type SingleUserWork = components['schemas']['SingleUserWork'];
+
+export const getSingleUserWork = (signal?: AbortSignal): Promise<SingleUserWork> =>
+  apiFetchJson<SingleUserWork>(`${AUTH_BASE}/single-user-work`, { signal });
+
+/** What a transfer moved, and what stayed with `system` because the administrator already uses its key. */
+export type SingleUserWorkTransfer = components['schemas']['SingleUserWorkTransfer'];
+
+export const transferSingleUserWork = (): Promise<SingleUserWorkTransfer> =>
+  apiFetchJson<SingleUserWorkTransfer>(`${AUTH_BASE}/single-user-work/transfer`, { method: 'POST' });
