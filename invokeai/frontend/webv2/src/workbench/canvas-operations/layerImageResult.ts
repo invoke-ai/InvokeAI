@@ -29,7 +29,9 @@ export type SelectObjectRunResult =
 export interface SelectObjectRunnerDeps {
   exportSource(): Promise<ExportBakedLayerBlobResult>;
   uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ height: number; imageName: string; width: number }>;
-  runGraph(options: Pick<RunUtilityGraphOptions, 'graph' | 'outputNodeId' | 'signal'>): Promise<UtilityGraphResult>;
+  runGraph(
+    options: Pick<RunUtilityGraphOptions, 'graph' | 'outputNodeId' | 'prepend' | 'signal'>
+  ): Promise<UtilityGraphResult>;
 }
 
 const isAbortError = (error: unknown): boolean => error instanceof Error && error.name === 'AbortError';
@@ -146,13 +148,16 @@ export const processSelectObjectSource = async (
       applyPolygonRefinement: options.applyPolygonRefinement,
       imageName: options.source.imageName,
       input,
-      invert: options.invert,
+      // Background removal has no inverse; the toggle only belongs to the Segment Anything modes.
+      invert: input.type === 'automatic' ? false : options.invert,
       model: options.model,
     });
     options.onPhase?.('processing-sam');
     const output = await options.runGraph({
       graph: built.graph,
       outputNodeId: built.outputNodeId,
+      // A background cut is interactive: it must not wait behind queued generations.
+      ...(input.type === 'automatic' ? { prepend: true } : {}),
       signal: options.signal,
     });
     if (options.signal?.aborted) {

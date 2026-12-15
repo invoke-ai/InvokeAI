@@ -119,6 +119,7 @@ class ModelType(str, Enum):
     PiDDecoder = "pid_decoder"
     LTX2DurationHead = "ltx2_duration_head"
     TinyAutoencoder = "tiny_autoencoder"
+    BiRefNet = "birefnet"
     Unknown = "unknown"
 
 

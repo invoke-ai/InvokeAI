@@ -54,6 +54,16 @@ describe('getSamActionEligibility', () => {
     expect(getSamActionEligibility(snapshot({ input: { prompt: '  object  ', type: 'prompt' } }))).toMatchObject({
       canProcess: true,
     });
+    expect(getSamActionEligibility(snapshot({ input: { model: null, type: 'automatic' } }))).toMatchObject({
+      canProcess: false,
+    });
+    expect(
+      getSamActionEligibility(
+        snapshot({
+          input: { model: { base: 'any', hash: 'h', key: 'k', name: 'n', type: 'birefnet' }, type: 'automatic' },
+        })
+      )
+    ).toMatchObject({ canProcess: true });
   });
 
   it('permits Apply and Save only for a current ready preview', () => {

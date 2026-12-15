@@ -22,7 +22,11 @@ const layer: CanvasRasterLayerContractV2 = {
 };
 const guard: LayerExportGuard = { cacheVersion: 1, documentGeneration: 1, layer, layerId: layer.id, projectId: 'p1' };
 
-const createCoordinator = (readAutoUpdatePreference: () => boolean) => {
+const createCoordinator = (
+  readAutoUpdatePreference: () => boolean,
+  defaultBirefnetModel?: CanvasSelectObjectCoordinatorDeps['defaultBirefnetModel'],
+  subscribeModels?: CanvasSelectObjectCoordinatorDeps['subscribeModels']
+) => {
   const stores = createCanvasOperationStores();
   const deps: CanvasSelectObjectCoordinatorDeps = {
     captureGuard: () => guard,
@@ -31,6 +35,8 @@ const createCoordinator = (readAutoUpdatePreference: () => boolean) => {
     commitGenerated: vi.fn(),
     commitMask: vi.fn(),
     controller: createCanvasOperationController({ isGuardCurrent: (candidate) => candidate === guard }),
+    defaultBirefnetModel,
+    subscribeModels,
     decodePreview: vi.fn(),
     exportSource: vi.fn(),
     invalidateOverlay: vi.fn(),
@@ -73,6 +79,51 @@ describe('createSelectObjectOperationCoordinator', () => {
     expect(coordinator.start(layer.id)).toBe('started');
     expect(stores.samSession.get()?.autoProcess).toBe(false);
     coordinator.cancel();
+  });
+
+  it('starts in automatic mode with the default model, or without one when none is installed', () => {
+    const model = { base: 'any', hash: 'h1', key: 'bg-1', name: 'BiRefNet General', type: 'birefnet' as const };
+    const withModel = createCoordinator(
+      () => false,
+      () => model
+    );
+    expect(withModel.coordinator.start(layer.id, 'automatic')).toBe('started');
+    expect(withModel.stores.samSession.get()?.input).toEqual({ model, type: 'automatic' });
+    withModel.coordinator.update({ inputType: 'visual' });
+    withModel.coordinator.update({ inputType: 'automatic' });
+    expect(withModel.stores.samSession.get()?.input).toEqual({ model, type: 'automatic' });
+    withModel.coordinator.cancel();
+
+    const without = createCoordinator(
+      () => false,
+      () => null
+    );
+    without.coordinator.start(layer.id, 'automatic');
+    expect(without.stores.samSession.get()?.input).toEqual({ model: null, type: 'automatic' });
+    without.coordinator.cancel();
+  });
+
+  it('picks up the default model once the library loads after start, and stops listening on cancel', () => {
+    const model = { base: 'any', hash: 'h1', key: 'bg-1', name: 'BiRefNet General', type: 'birefnet' as const };
+    let installed: typeof model | null = null;
+    const listeners = new Set<() => void>();
+    const { coordinator, stores } = createCoordinator(
+      () => false,
+      () => installed,
+      (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      }
+    );
+    coordinator.start(layer.id, 'automatic');
+    expect(stores.samSession.get()?.input).toEqual({ model: null, type: 'automatic' });
+
+    installed = model;
+    listeners.forEach((listener) => listener());
+    expect(stores.samSession.get()?.input).toEqual({ model, type: 'automatic' });
+
+    coordinator.cancel();
+    expect(listeners.size).toBe(0);
   });
 
   it('starts on visual input, restores each input type across switches, and Reset empties both', () => {

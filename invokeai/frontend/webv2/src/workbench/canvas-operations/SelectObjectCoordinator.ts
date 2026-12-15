@@ -55,7 +55,9 @@ export const createSelectObjectOperationCoordinator = (
               includePoints: state.input.includePoints.map((point) => ({ ...point })),
               type: 'visual',
             }
-          : { prompt: state.input.prompt, type: 'prompt' },
+          : state.input.type === 'automatic'
+            ? { model: state.input.model, type: 'automatic' }
+            : { prompt: state.input.prompt, type: 'prompt' },
       invert: state.invert,
       isolatedPreview: state.isolatedPreview,
       model: state.model,
@@ -65,6 +67,20 @@ export const createSelectObjectOperationCoordinator = (
     });
     deps.invalidateOverlay();
   };
+
+  /**
+   * While automatic mode has no model it takes the default one: at start, on a mode switch, when the model library
+   * changes and when processing is asked for. The picker cannot be cleared, so a chosen model is never replaced.
+   */
+  const fillDefaultBirefnetModel = (): void => {
+    const input = session?.getSnapshot().input;
+    const model = input?.type === 'automatic' && input.model === null ? deps.defaultBirefnetModel?.() : null;
+    if (model) {
+      session?.update({ input: { model, type: 'automatic' } });
+    }
+  };
+
+  let modelsUnsubscribe: (() => void) | null = null;
 
   const revokeCommit = (): void => {
     commitToken += 1;
@@ -132,6 +148,8 @@ export const createSelectObjectOperationCoordinator = (
     unsubscribe = null;
     controllerUnsubscribe?.();
     controllerUnsubscribe = null;
+    modelsUnsubscribe?.();
+    modelsUnsubscribe = null;
     startContext = null;
     publishedGuard = null;
     pointLabel = 'include';
@@ -189,7 +207,7 @@ export const createSelectObjectOperationCoordinator = (
   };
 
   return {
-    start: (layerId) => {
+    start: (layerId, inputType) => {
       const prepared = deps.prepareStart(layerId);
       if (prepared.status !== 'ready') {
         return prepared.status;
@@ -228,6 +246,12 @@ export const createSelectObjectOperationCoordinator = (
         operation,
       });
       const installed = session;
+      if (inputType === 'automatic') {
+        installed.update({ input: { model: deps.defaultBirefnetModel?.() ?? null, type: 'automatic' } });
+      } else if (inputType === 'prompt') {
+        installed.update({ inputType });
+      }
+      modelsUnsubscribe = deps.subscribeModels?.(fillDefaultBirefnetModel) ?? null;
       unsubscribe = installed.subscribe(() => {
         if (
           commitOwner?.session === installed &&
@@ -269,10 +293,12 @@ export const createSelectObjectOperationCoordinator = (
         pointLabel = nextPointLabel;
       }
       session.update(sessionChanges);
+      fillDefaultBirefnetModel();
       syncStore();
       return 'updated';
     },
     process: () => {
+      fillDefaultBirefnetModel();
       invalidateCommit();
       return session?.process() ?? Promise.resolve('stale');
     },
