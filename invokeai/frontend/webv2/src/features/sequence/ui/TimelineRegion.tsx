@@ -531,7 +531,7 @@ const RegionMenu = ({
       />
       <MenuActionItem
         icon={region.hideName ? EyeIcon : EyeOffIcon}
-        label={t(region.hideName ? 'widgets.timeline.region.showTitle' : 'widgets.timeline.region.hideTitle')}
+        label={t(region.hideName ? 'widgets.timeline.region.showName' : 'widgets.timeline.region.hideName')}
         value="title"
         onSelect={toggleName}
       />

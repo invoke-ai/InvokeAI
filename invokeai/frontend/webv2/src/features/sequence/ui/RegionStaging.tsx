@@ -24,6 +24,8 @@ export const RegionStaging = () => {
   return region ? <RegionStagingBar region={region} /> : null;
 };
 
+type Candidate = Region['segments'][number]['candidates'][number];
+
 const RegionStagingBar = ({ region }: { region: Region }) => {
   const { t } = useTranslation();
   const generate = useRegionGenerate(region.id);
@@ -99,9 +101,9 @@ const SegmentStaging = ({
   const next = useCallback(() => step(1), [step]);
   const once = useOneAtATime();
   const accept = useCallback(
-    () =>
+    (shown: Candidate | undefined) =>
       once(async () => {
-        if (!shown?.videoName) {
+        if (!shown?.videoName || shown.id === segment.acceptedCandidateId) {
           return;
         }
         const video = await galleryItems.resolve({ kind: 'video', name: shown.videoName }).catch(() => null);
@@ -118,9 +120,14 @@ const SegmentStaging = ({
           port.cancel(inFlight, true);
         }
       }),
-    [edit, inFlight, once, port, regionId, segment.id, shown, store, t]
+    [edit, inFlight, once, port, regionId, segment.acceptedCandidateId, segment.id, store, t]
   );
-  const runAccept = useCallback(() => void accept(), [accept]);
+  const runAccept = useCallback(() => void accept(shown), [accept, shown]);
+  // A double-click on a take accepts that take.
+  const acceptById = useCallback(
+    (id: string) => void accept(candidates.find((candidate) => candidate.id === id)),
+    [accept, candidates]
+  );
   const discard = useCallback(
     () => shown && edit((doc) => discardCandidates(doc, regionId, segment.id, [shown.id])),
     [edit, regionId, segment.id, shown]
@@ -170,6 +177,7 @@ const SegmentStaging = ({
           label={t('widgets.timeline.region.candidate', { index: index + 1, seed: candidate.seed })}
           selected={candidate.id === shown?.id}
           videoName={candidate.videoName}
+          onAccept={acceptById}
           onSelect={setChosenId}
         />
       ))}
@@ -233,6 +241,7 @@ const CandidateThumb = ({
   accepted,
   id,
   label,
+  onAccept,
   onSelect,
   selected,
   videoName,
@@ -240,11 +249,13 @@ const CandidateThumb = ({
   accepted: boolean;
   id: string;
   label: string;
+  onAccept: (id: string) => void;
   onSelect: (id: string) => void;
   selected: boolean;
   videoName: string | null;
 }) => {
   const select = useCallback(() => onSelect(id), [id, onSelect]);
+  const accept = useCallback(() => onAccept(id), [id, onAccept]);
   return (
     <Button
       aria-label={label}
@@ -258,6 +269,7 @@ const CandidateThumb = ({
       size="xs"
       variant="ghost"
       onClick={select}
+      onDoubleClick={accept}
     >
       {videoName ? (
         <Image alt="" fit="cover" h="full" rounded="xs" src={galleryVideoUrls.thumbnail(videoName)} w="16" />
