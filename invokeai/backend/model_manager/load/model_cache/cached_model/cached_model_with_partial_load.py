@@ -11,7 +11,10 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict
     bnb_state_dict_metadata,
 )
 from invokeai.backend.model_manager.load.model_cache.counted_dtypes import return_to_counted_dtypes
-from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
+from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import (
+    SharedCpuWeightsLease,
+    SharedCpuWeightsStore,
+)
 from invokeai.backend.model_manager.load.model_cache.tensor_aliases import (
     StorageKey,
     analyze_state_dict,
@@ -24,6 +27,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
 )
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.weight_transfer import synchronous_transfer_reserve_bytes
 
 MB = 2**20
 
@@ -49,13 +53,7 @@ class CachedModelWithPartialLoad:
     ):
         self._model = model
         self._compute_device = compute_device
-        # When set, this model's CPU weights are a shared canonical copy owned by `shared_store`
-        # under `cache_key`; `release_shared_weights()` must be called exactly once on eviction.
-        self._shared_store: SharedCpuWeightsStore | None = None
-        self._shared_key: str | None = None
-        self._shared_release_finalizer: weakref.finalize | None = None
-        # Assigned for real at the end of __init__; initialized here so the acquire-failure path
-        # below can call release_shared_weights(), which reads it, before that assignment runs.
+        self._shared_weights: SharedCpuWeightsLease | None = None
         self._cpu_state_dict: dict[str, torch.Tensor] | None = None
         # The page-locked CPU weights this model streams with `async_weight_streaming`; created on the first load that
         # leaves streaming weights in RAM. `release_pinned_weights()` releases them on eviction, the finalizer if the
@@ -77,7 +75,9 @@ class CachedModelWithPartialLoad:
         self._locked_keys: frozenset | None = None
         self._ram_storages: list[torch.UntypedStorage] | None = None
         self._ram_keys: frozenset | None = None
-        self._registration_planned = True
+        # Standalone wrappers may pin directly. A cache lock starts at zero until it budgets for copies in flight.
+        self._streaming_reserve: int | None = None
+        self.pin_reserve_bytes = 0
 
         model_state_dict = model.state_dict()
         self._state_dict_keys = tuple(model_state_dict)
@@ -157,36 +157,24 @@ class CachedModelWithPartialLoad:
         # caches instead of keeping one copy per device (see SharedCpuWeightsStore). If another
         # device already registered this key, re-point our module's params at the shared tensors and
         # drop our freshly-built duplicate so the weights live once in RAM.
-        if cpu_state_dict is not None and shared_store is not None and cache_key is not None:
-            canonical = shared_store.acquire(cache_key, cpu_state_dict)
-            self._cpu_state_dict = canonical  # Release this exact entry if construction fails.
-            self._shared_store = shared_store
-            self._shared_key = cache_key
-            try:
+        try:
+            if cpu_state_dict is not None and shared_store is not None and cache_key is not None:
+                self._shared_weights = SharedCpuWeightsLease(self, shared_store, cache_key, cpu_state_dict)
+                canonical = self._shared_weights.state_dict
                 if canonical is not cpu_state_dict:
                     self._model.load_state_dict(canonical, assign=True)
                 cpu_state_dict = canonical
-                # A cache dropped without a shutdown() never routes its records through
-                # _delete_cache_entry, so nothing would call release_shared_weights() and the
-                # canonical tensors would stay resident (and counted by the RAM budget) forever.
-                # The finalizer must not reference `self` (its args are held strongly — that would
-                # make the wrapper immortal) and must not take the store's non-reentrant lock (it
-                # runs in GC context): release_deferred only enqueues; the store applies it on its
-                # next operation. release_shared_weights() detaches this on the normal eviction
-                # path, so the release happens exactly once either way. Registered inside this try
-                # so a failure here (e.g. MemoryError) releases the just-acquired reference too.
-                self._shared_release_finalizer = weakref.finalize(
-                    self, shared_store.release_deferred, cache_key, canonical
-                )
-                self._shared_release_finalizer.atexit = False
-            except BaseException:
-                # The re-point or finalizer registration failed after acquiring a reference;
-                # release it so the shared entry's refcount isn't leaked (this wrapper will never
-                # be inserted into the cache).
-                self.release_shared_weights()
-                raise
 
-        self._cpu_state_dict = cpu_state_dict
+            self._cpu_state_dict = cpu_state_dict
+            # Adoption can replace every storage. Price the canonical tensors and the buffers outside state_dict.
+            weights = cpu_state_dict if cpu_state_dict is not None else model_state_dict
+            self.transfer_scratch_bytes = synchronous_transfer_reserve_bytes(
+                chain(weights.values(), (buffer for _, _, buffer in self._non_persistent_buffers())), compute_device
+            )
+        except BaseException:
+            # A failed adoption or transfer classification never reaches cache eviction.
+            self.release_shared_weights()
+            raise
 
     def _group_is_on_device(self, state_dict: dict[str, torch.Tensor], key: str, device: torch.device) -> bool:
         return not self._group_off_device_keys(state_dict, key, device)
@@ -294,7 +282,9 @@ class CachedModelWithPartialLoad:
             for split_at in range(len(parts) - 1, -1, -1):
                 candidate = ".".join(parts[:split_at])
                 module = named_modules.get(candidate)
-                if module is not None and parts[split_at] in module._parameters | module._buffers:
+                # A TorchScript module's `_parameters` and `_buffers` don't support `|`, so test each one.
+                name = parts[split_at]
+                if module is not None and (name in module._parameters or name in module._buffers):
                     module_name = candidate
                     break
             if module_name is None:
@@ -421,24 +411,16 @@ class CachedModelWithPartialLoad:
         When True, its RAM is accounted by the store (counted once across devices); when False, its
         RAM is per-instance and must be counted by the RamBudget's non-shared total.
         """
-        return self._shared_store is not None
+        return self._shared_weights is not None and self._shared_weights.uses_shared_weights
 
-    def release_shared_weights(self) -> None:
-        """Release this model's reference to its shared canonical CPU weights, if any.
+    def release_shared_weights(self) -> int:
+        """Release this model's reference and return any canonical CPU bytes freed.
 
         Must be called exactly once when the cache entry is evicted. Idempotent: a second call is a
         no-op. After release, the shared store frees the canonical tensors once the last device that
         held this key releases it.
         """
-        if self._shared_release_finalizer is not None:
-            # The eviction path is releasing synchronously; the collection-time fallback must not
-            # release the same reference a second time.
-            self._shared_release_finalizer.detach()
-            self._shared_release_finalizer = None
-        if self._shared_store is not None and self._shared_key is not None:
-            self._shared_store.release(self._shared_key, self._cpu_state_dict)
-            self._shared_store = None
-            self._shared_key = None
+        return self._shared_weights.release() if self._shared_weights is not None else 0
 
     def release_pinned_weights(self) -> bool:
         """Release this model's page-locked CPU weights (see `pin_streamed_weights`); whether it had any. Called on
@@ -471,7 +453,7 @@ class CachedModelWithPartialLoad:
             ]
         return self._ram_storages
 
-    def begin_streaming_lock(self) -> None:
+    def begin_streaming_lock(self, reserve_bytes: int = 0) -> None:
         """Called by the cache as it takes a lock on this model, under its lock and before anything moves.
 
         While the lock lasts, the storages of the RAM copy are not unregistered (see `PinnedStorageRegistry`): the
@@ -481,18 +463,23 @@ class CachedModelWithPartialLoad:
         (`weight_streaming_reserve_bytes`) until this lock plans it again.
         """
         if self._streaming_locks == 0:
-            self._registration_planned = False
+            self._streaming_reserve = 0
             if weight_streaming.can_stream_weights_to(self._compute_device, self._cpu_state_dict is not None):
                 if self._ram_keys is None:
                     self._ram_keys = weight_streaming.storage_keys(self._streamable_ram_storages())
                 weight_streaming.PINNED_STORAGES.lock(self._ram_keys)
                 self._locked_keys = self._ram_keys
+        # Hold the largest request through overlapping locks, including a trim after a fully resident load.
+        self.pin_reserve_bytes = max(self.pin_reserve_bytes, reserve_bytes)
         self._streaming_locks += 1
 
     def end_streaming_lock(self) -> None:
         """Called by the cache as a lock on this model ends, whether or not it settled."""
         self._streaming_locks -= 1
-        if self._streaming_locks == 0 and self._locked_keys is not None:
+        if self._streaming_locks:
+            return
+        self.pin_reserve_bytes = 0
+        if self._locked_keys is not None:
             keys, self._locked_keys = self._locked_keys, None
             registry = weight_streaming.PINNED_STORAGES
             registry.unlock(keys)
@@ -500,26 +487,35 @@ class CachedModelWithPartialLoad:
             # when it releases it.
             registry.drain_deferred()
 
-    def weight_streaming_reserve_bytes(self) -> int:
+    @property
+    def active_streaming_reserve_bytes(self) -> int:
+        """Copies in flight planned for the current holder, without revising its plan."""
+        return self._streaming_reserve or 0
+
+    def weight_streaming_reserve_bytes(self, available_bytes: int | None = None) -> int:
         """VRAM a lock that leaves streamed weights in RAM needs beyond the model's resident weights and the working
         memory: the copies in flight, at most `weight_streaming.STREAM_BUDGET_BYTES`. The layer being computed needs
         no reserve, the synchronous path holds it as well.
 
-        The answer is the plan: when it is 0 (nothing streams, or the pinned-RAM cap leaves no room), this lock
-        registers nothing new, so no streaming starts that nobody reserved VRAM for.
+        Overlapping locks share this wrapper's latest plan. A zero reserve switches
+        them to blocking copies even for previously registered weights. A trim that moves no weights can
+        withdraw the plan but never starts a new stream.
         """
-        self._registration_planned = False
+        self._streaming_reserve = 0
         if self._streamable_bytes == 0 or not self._streams_weights():
+            return 0
+        reserve = min(weight_streaming.STREAM_BUDGET_BYTES, self._streamable_bytes)
+        if available_bytes is not None and reserve > available_bytes:
             return 0
         registry = weight_streaming.PINNED_STORAGES
         if not registry.can_register(self._compute_device):
             return 0
         if not registry.has_room_for_any(self._streamable_ram_storages()):
             return 0
-        self._registration_planned = True
-        return min(weight_streaming.STREAM_BUDGET_BYTES, self._streamable_bytes)
+        self._streaming_reserve = reserve
+        return self._streaming_reserve
 
-    def pin_streamed_weights(self) -> None:
+    def pin_streamed_weights(self, *, withdraw_only: bool = False) -> None:
         """Page-lock the CPU-resident weights the custom modules stream, so `cast_to_device` copies them
         asynchronously (`async_weight_streaming`), and mark them as streamed by this lock. What earlier locks pinned
         stays pinned (see `PinnedStorageRegistry`): models that take turns in VRAM pay for registration once.
@@ -530,8 +526,15 @@ class CachedModelWithPartialLoad:
 
         Only with a RAM copy: its tensors are the ones the parameters point to while offloaded, and they stay put
         across loads and unloads. Without one, offloaded weights are fresh allocations on every unload.
+
+        A trim that moved nothing can still withdraw a lock's streaming plan. In that case
+        `withdraw_only` clears existing demand without starting any new copies or registrations.
         """
         with self._pin_lock:
+            if withdraw_only:
+                holder = self._pin_holder
+                if self._streaming_reserve != 0 or holder is None or not holder.wanted:
+                    return
             self._pin_streamed_weights_locked()
 
     def mark_streamed_weights_idle(self) -> None:
@@ -551,6 +554,12 @@ class CachedModelWithPartialLoad:
                 self._pins_stale = True
             return
         holder = self._pin_holder
+        if self._streaming_reserve == 0:
+            # Even an existing registration would start copies in flight with no room set aside for them.
+            if holder is not None:
+                registry.update(holder, (), register_new=False)
+                self._pins_stale = True
+            return
         if not self._pins_stale and holder is not None and registry.activate(holder):
             return  # Nothing moved since the last lock, and all it streams is still pinned.
         if holder is None:
@@ -574,7 +583,12 @@ class CachedModelWithPartialLoad:
             and ram_copy[key].untyped_storage().data_ptr() == tensor.untyped_storage().data_ptr()
         ]
         try:
-            registry.update(holder, streamed, register_new=self._registration_planned)
+            registry.update(
+                holder,
+                streamed,
+                register_new=self._streaming_reserve != 0,
+                reserve_bytes=self.pin_reserve_bytes + (self._streaming_reserve or 0) + self.transfer_scratch_bytes,
+            )
         except BaseException:
             self._pins_stale = True
             raise

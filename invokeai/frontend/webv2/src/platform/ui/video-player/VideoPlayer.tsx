@@ -614,7 +614,13 @@ const VolumeControls = ({
         <VolumeSlider disabled={disabled} store={store} value={value} onScrim />
       </HStack>
       <Box css={VOLUME_POPOVER_CSS} flexShrink={0}>
-        <Popover.Root ids={ids} positioning={VOLUME_POPOVER_POSITIONING} onOpenChange={handleOpenChange}>
+        <Popover.Root
+          ids={ids}
+          lazyMount
+          positioning={VOLUME_POPOVER_POSITIONING}
+          unmountOnExit
+          onOpenChange={handleOpenChange}
+        >
           <Tooltip content={t('common.videoPlayer.volume')} ids={ids} placement="top" portalled={portalled}>
             <Popover.Trigger asChild>
               <IconButton

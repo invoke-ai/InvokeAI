@@ -50,7 +50,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContextDat
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import calibration_run_id
 from invokeai.app.util.profiler import Profiler
 from invokeai.app.util.startup_utils import log_attention_backends
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.attention import attention_caller
 from invokeai.backend.util.device_pool import (
     GENERATION_DEVICE_POOL,
@@ -1226,36 +1226,14 @@ class DefaultSessionProcessor(SessionProcessorBase):
                 return
 
     def _release_vram_after_session(self, worker: _SessionWorker, *, run_returned: bool) -> None:
-        """Return this worker's unoccupied cached VRAM to the driver now that its session is over.
-
-        A session that ended early -- canceled, failed in a node, or aborted by an error escaping the runner
-        (`run_returned` False) -- never ran the nodes that would release its working memory (a VAE decode, say). A
-        canceled or failed node also leaves its own working set orphaned in the caching allocator, so the GPU keeps
-        reporting the memory as used. Ask for the release explicitly. After an out-of-memory failure this matters
-        most: those blocks were the card's only headroom, and the next session can fail on its first device operation
-        that needs memory from the driver rather than from torch's allocator. On a multi-GPU box with a peer
-        mid-render the call is deferred (see `TorchDevice.empty_cache`) and runs at the first flush that finds no
-        other device mid-session. A session that ran to completion has released its own working memory along the way,
-        so it only flushes a release a peer deferred onto it -- a flag test when nothing is pending.
-
-        With `clear_vram_after_session`, every unlocked model on this worker's device also moves to
-        RAM first (it stays cached there), and the release is forced past a busy peer: deferred, it
-        would leave the freed memory with the allocator while this worker's next session budgets its
-        first load, which then loads at minimum residency. Once per session, and the user opted in.
-
-        Best effort: the session's outcome is already recorded, and neither the offload nor the forced release (which
-        raises when the device refuses it) on a sick device context may fail the worker.
-        """
+        """Release on the worker's pinned device. A cleanup failure must not change the recorded session outcome."""
         try:
             services = self._invoker.services
-            if services.configuration.clear_vram_after_session and services.model_manager.load is not None:
-                with MODEL_LOAD_LOCK.read_lock():
-                    services.model_manager.load.ram_cache.offload_models_from_vram_except(())
-                TorchDevice.empty_cache(force=True)
-            elif self._session_ended_early(worker, run_returned):
-                TorchDevice.empty_cache()
-            else:
-                TorchDevice.flush_deferred_empty_cache()
+            load = services.model_manager.load if services.configuration.clear_vram_after_session else None
+            MemoryManager.release_after_session(
+                offload_cache=load.ram_cache if load is not None else None,
+                interrupted=self._session_ended_early(worker, run_returned),
+            )
         except Exception:
             self._invoker.services.logger.warning(
                 f"Could not release cached VRAM after the session on {worker.label}", exc_info=True

@@ -10,19 +10,38 @@ through to the HF fetch, which raises `RuntimeError` when offline.
 """
 
 import base64
+import errno
 import json
+import os
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import gguf
+import numpy as np
 import pytest
 import torch
 from safetensors.torch import save_file
-from transformers import AutoProcessor, AutoTokenizer, PreTrainedTokenizerBase
+from transformers import AutoProcessor, AutoTokenizer, PreTrainedTokenizerBase, Qwen2Tokenizer
 
+from invokeai.backend.model_manager.configs.mistral_encoder import (
+    MistralEncoder_Checkpoint_Config,
+    MistralEncoder_Diffusers_Config,
+    MistralEncoder_GGUF_Config,
+)
 from invokeai.backend.model_manager.load.model_loaders import mistral_encoder
-from invokeai.backend.model_manager.taxonomy import MistralVariantType
+from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import (
+    MistralEncoderCheckpointLoader,
+    MistralEncoderDiffusersLoader,
+    MistralEncoderGGUFLoader,
+)
+from invokeai.backend.model_manager.taxonomy import MistralVariantType, SubModelType
+from tests.fixtures.safetensors_files import record_reads
+from tests.fixtures.tokenizer_admission import AdmissionCache, make_loader
+
+MIB = 2**20
 
 # These rungs exist for the encoders that consume FLUX.2's template, so that is the variant they
 # are exercised with. `Ministral3B` takes a different route through the same ladder — see the
@@ -75,7 +94,7 @@ def test_root_directory_falls_back_to_autotokenizer(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(mistral_encoder, "_TOKENIZER_LOADER_CLASSES", (processor, auto_tokenizer))
     _no_hf_fallback(monkeypatch)
 
-    assert mistral_encoder._mistral_tokenizer_size(model_dir) == sum(
+    assert mistral_encoder._mistral_tokenizer_estimates(model_dir, include_host=False)[0] == sum(
         file.stat().st_size for file in model_dir.iterdir()
     )
     assert mistral_encoder._load_tokenizer_for_model(model_dir, MagicMock(), FLUX2_VARIANT) is tokenizer
@@ -348,37 +367,63 @@ def test_folder_with_local_tokenizer_does_not_size_encoder_shard_headers(
     monkeypatch.setattr(safetensors, "safe_open", open_header)
     _no_hf_fallback(monkeypatch)
 
-    assert mistral_encoder._mistral_tokenizer_size(root) == expected_bytes
+    assert mistral_encoder._mistral_tokenizer_estimates(root, include_host=False)[0] == expected_bytes
     open_header.assert_not_called()
     tokenizer = mistral_encoder._load_tokenizer_for_model(root, MagicMock(), FLUX2_VARIANT)
     assert tokenizer is not None
     open_header.assert_not_called()
 
 
+@pytest.mark.parametrize("integrated", [True, False], ids=["integrated", "dedicated"])
 def test_embedded_folder_fallback_keeps_dynamic_host_admission(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, embedded_tekken_file: Path
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, embedded_tekken_file: Path, integrated: bool
 ) -> None:
     root = tmp_path / "encoder"
     tokenizer_dir = root / "tokenizer"
     tokenizer_dir.mkdir(parents=True)
-    (tokenizer_dir / "tekken.json").write_text("not valid Tekken", encoding="utf-8")
+    local_vocab = tokenizer_dir / "tekken.json"
+    local_vocab.write_text("not valid Tekken", encoding="utf-8")
     weights_dir = root / "text_encoder"
     weights_dir.mkdir()
     embedded = embedded_tekken_file.rename(weights_dir / "model.safetensors")
     assert mistral_encoder._embedded_tekken_size(embedded) > 0
 
-    # Bound an arbitrarily larger serialized blob without allocating it in a unit test.
-    large_payload = 32 * 2**20
-    monkeypatch.setattr(mistral_encoder, "_embedded_tekken_size", lambda file: large_payload if file == embedded else 0)
-    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(root) == 8 * large_payload
+    # Bound a larger serialized blob without allocating it in this fallback test.
+    large_payload = 32 * MIB
+    size_header = MagicMock(return_value=large_payload)
+    monkeypatch.setattr(mistral_encoder, "_embedded_tekken_size", size_header)
     _no_hf_fallback(monkeypatch)
-    tokenizer = mistral_encoder._load_tokenizer_for_model(root, MagicMock(), FLUX2_VARIANT)
-    assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
+    config = MistralEncoder_Diffusers_Config.model_construct(
+        path=str(root), name="Mistral", key="mistral", variant=FLUX2_VARIANT
+    )
+    cache = AdmissionCache(integrated=integrated, headroom=256 * MIB - 1)
+    loader = make_loader(MistralEncoderDiffusersLoader, cache)
+    decode = MagicMock(wraps=mistral_encoder._extract_tekken_bytes)
+    monkeypatch.setattr(mistral_encoder, "_extract_tekken_bytes", decode)
+    if integrated:
+        with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+            loader._load_and_cache(config, SubModelType.Tokenizer)
+        size_header.assert_called_once_with(embedded)
+        decode.assert_not_called()
+        size_header.reset_mock()
 
-    # Metadata alone is not enough to skip the embedded rung for disk sizing.
-    (tokenizer_dir / "tekken.json").unlink()
+    cache.headroom = 256 * MIB
+    tokenizer, _ = loader._load_and_cache(config, SubModelType.Tokenizer)
+    assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
+    disk_bytes = local_vocab.stat().st_size
+    assert cache.requests[-1] == (disk_bytes, 256 * MIB if integrated else disk_bytes)
+    assert size_header.call_count == (1 if integrated else 0)
+    decode.assert_called_once_with(embedded)
+
+    # Metadata alone is not a local vocab. Both estimates must share the same header probe.
+    local_vocab.unlink()
     (tokenizer_dir / "tokenizer_config.json").write_text("{}", encoding="utf-8")
-    assert mistral_encoder._mistral_tokenizer_size(root) == large_payload
+    size_header.reset_mock()
+    cache = AdmissionCache(integrated=integrated, headroom=256 * MIB)
+    loader = make_loader(MistralEncoderDiffusersLoader, cache)
+    assert isinstance(loader._load_and_cache(config, SubModelType.Tokenizer)[0], mistral_encoder._TekkenRawTextAdapter)
+    assert cache.requests == [(large_payload, 256 * MIB if integrated else large_payload)]
+    size_header.assert_called_once_with(embedded)
 
 
 def test_the_embedded_blob_rung_serves_each_family_its_own_form(
@@ -427,3 +472,332 @@ def test_ministral_keeps_a_mistral_common_probe_result_as_is(monkeypatch: pytest
     tokenizer = mistral_encoder._load_tokenizer_for_model(model_dir, MagicMock(), MistralVariantType.Ministral3B)
 
     assert tokenizer is probe_result
+
+
+@pytest.mark.parametrize("integrated", [True, False], ids=["integrated", "dedicated"])
+@pytest.mark.parametrize("layout", ["root-vocab", "tokenizer-subdirectory", "single-file"])
+def test_tokenizer_load_sizes_embedded_headers_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, embedded_tekken_file: Path, layout: str, integrated: bool
+) -> None:
+    import safetensors
+
+    _no_hf_fallback(monkeypatch)
+    payload_bytes = len((tmp_path / "vocab.json").read_bytes())
+    if layout == "single-file":
+        loader_cls, config_cls = MistralEncoderCheckpointLoader, MistralEncoder_Checkpoint_Config
+        model_path = embedded_tekken_file
+        disk_bytes = payload_bytes
+        # One header probe for sizing and one read of the embedded payload.
+        expected_opens = 2
+        host_bytes = 108 * MIB
+    else:
+        loader_cls, config_cls = MistralEncoderDiffusersLoader, MistralEncoder_Diffusers_Config
+        model_path = tmp_path / "encoder"
+        tokenizer_dir = model_path if layout == "root-vocab" else model_path / "tokenizer"
+        tokenizer_dir.mkdir(parents=True)
+        weights_dir = model_path / "text_encoder"
+        weights_dir.mkdir()
+        for i in range(3):
+            save_file({"weight": torch.ones(2)}, str(weights_dir / f"model-{i}.safetensors"))
+        if layout == "root-vocab":
+            # A usable root vocabulary must not trigger any disk-sizing shard scans.
+            Qwen2Tokenizer(vocab={"<|endoftext|>": 0, "a": 1}).save_pretrained(tokenizer_dir)
+            # The root HF rung follows the embedded shard probes.
+            expected_opens = 3 + (3 if integrated else 0)
+        else:
+            _write_valid_tekken(tokenizer_dir / "tekken.json")
+            # A valid sibling Tekken vocab wins; only integrated host admission needs fallback estimates.
+            expected_opens = 3 if integrated else 0
+        disk_bytes = sum(file.stat().st_size for file in tokenizer_dir.iterdir() if file.is_file())
+        host_bytes = disk_bytes + 130 * MIB
+
+    open_header = MagicMock(wraps=safetensors.safe_open)
+    monkeypatch.setattr(safetensors, "safe_open", open_header)
+    config = config_cls.model_construct(path=str(model_path), name="Mistral", key="mistral", variant=FLUX2_VARIANT)
+    cache = AdmissionCache(integrated=integrated, headroom=160 * MIB)
+    loader = make_loader(loader_cls, cache)
+
+    tokenizer, _ = loader._load_and_cache(config, SubModelType.Tokenizer)
+    if layout == "root-vocab":
+        assert tokenizer.encode("a", add_special_tokens=False) == [1]
+    else:
+        assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
+    assert cache.requests == [(disk_bytes, host_bytes if integrated else disk_bytes)]
+    assert open_header.call_count == expected_opens
+    cache.headroom = 0
+    assert loader._load_and_cache(config, SubModelType.Tokenizer)[0] is tokenizer
+    assert len(cache.requests) == 1
+    assert open_header.call_count == expected_opens
+
+
+@pytest.mark.parametrize("payload_mib", [20, 21])
+def test_gguf_f16_tekken_decode_requires_scratch_before_payload_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload_mib: int
+) -> None:
+    # A real F16 blob. Whitespace padding keeps the valid Tekken
+    # vocabulary small while exercising the same full-size NumPy decode and temporary buffers.
+    vocab = tmp_path / "tekken.json"
+    _write_valid_tekken(vocab)
+    path = tmp_path / "encoder.gguf"
+    blob = vocab.read_bytes().ljust(payload_mib * MIB, b" ")
+    writer = gguf.GGUFWriter(str(path), "cow")
+    writer.add_tensor("tekken_model", np.frombuffer(blob, dtype=np.uint8).astype(np.float16))
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+    del blob, writer
+    _no_hf_fallback(monkeypatch)
+
+    config = MistralEncoder_GGUF_Config.model_construct(
+        path=str(path), name="Mistral", key="mistral", variant=FLUX2_VARIANT
+    )
+    cache = AdmissionCache(integrated=True, headroom=108 * MIB)
+    loader = make_loader(MistralEncoderGGUFLoader, cache)
+    decode = MagicMock(wraps=mistral_encoder._extract_tekken_bytes)
+    monkeypatch.setattr(mistral_encoder, "_extract_tekken_bytes", decode)
+    with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+    decode.assert_not_called()
+    assert cache.model is None
+
+    needed = 8 * payload_mib * MIB
+    cache.headroom = needed - 1
+    with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+    decode.assert_not_called()
+
+    cache.headroom = needed
+    tokenizer, _ = loader._load_and_cache(config, SubModelType.Tokenizer)
+    assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
+    assert tokenizer("hello", padding=False)["input_ids"].numel() > 0
+    decode.assert_called_once_with(path)
+    assert cache.requests == [(108 * MIB, needed)] * 3
+
+
+@pytest.mark.parametrize("error_type", [MemoryError, torch.OutOfMemoryError, OSError], ids=["host", "torch", "enomem"])
+def test_gguf_sizing_memory_error_aborts_before_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]
+) -> None:
+    path = tmp_path / "encoder.gguf"
+    path.touch()
+    config = MistralEncoder_GGUF_Config.model_construct(
+        path=str(path), name="Mistral", key="mistral", variant=FLUX2_VARIANT
+    )
+    cache = AdmissionCache(integrated=True, headroom=256 * MIB)
+    loader = make_loader(MistralEncoderGGUFLoader, cache)
+    error = _allocation_error(error_type, "header allocation failed")
+    # A one-shot failure: another open would succeed, so retrying with the default
+    # estimate would hide the allocation failure instead of aborting the load.
+    reader = MagicMock(side_effect=[error, SimpleNamespace(tensors=[])])
+    monkeypatch.setattr(gguf, "GGUFReader", reader)
+    decode = MagicMock(wraps=mistral_encoder._extract_tekken_bytes)
+    monkeypatch.setattr(mistral_encoder, "_extract_tekken_bytes", decode)
+    fallback = MagicMock(return_value=object())
+    monkeypatch.setattr(mistral_encoder, "_load_tokenizer_from_hf", fallback)
+
+    with pytest.raises(torch.OutOfMemoryError, match="header allocation failed") as exc_info:
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+    _assert_allocation_error(exc_info.value, error)
+    reader.assert_called_once_with(str(path))
+    decode.assert_not_called()
+    fallback.assert_not_called()
+    assert cache.requests == []
+    assert cache.model is None
+
+
+def _allocation_error(error_type: type[Exception], message: str) -> Exception:
+    return OSError(errno.ENOMEM, message) if error_type is OSError else error_type(message)
+
+
+def _assert_allocation_error(actual: torch.OutOfMemoryError, error: Exception) -> None:
+    assert type(actual) is torch.OutOfMemoryError
+    if isinstance(error, torch.OutOfMemoryError):
+        assert actual is error
+    else:
+        assert "Loading model 'Mistral (tokenizer)' failed" in str(actual)
+        if isinstance(error, OSError):
+            assert type(actual.__cause__) is MemoryError
+            assert actual.__cause__.__cause__ is error
+        else:
+            assert actual.__cause__ is error
+
+
+def test_non_u8_embedded_safetensors_falls_back_without_reading_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "encoder.safetensors"
+    save_file({"tekken_model": torch.zeros(1024, dtype=torch.float32)}, str(path))
+    reads = record_reads(monkeypatch)
+    fallback = Qwen2Tokenizer(vocab={"<|endoftext|>": 0, "a": 1})
+    monkeypatch.setattr(mistral_encoder, "_load_tokenizer_from_hf", lambda *_args, **_kwargs: fallback)
+    config = MistralEncoder_Checkpoint_Config.model_construct(
+        path=str(path), name="Mistral", key="mistral", variant=FLUX2_VARIANT
+    )
+    cache = AdmissionCache(integrated=True, headroom=108 * MIB)
+    loader = make_loader(MistralEncoderCheckpointLoader, cache)
+
+    loaded, _ = loader._load_and_cache(config, SubModelType.Tokenizer)
+    assert loaded is fallback
+    assert loaded.encode("a", add_special_tokens=False) == [1]
+    assert cache.requests == [(0, 108 * MIB)]
+    assert reads.tensors == {}
+
+
+@pytest.mark.parametrize(
+    ("directory", "fail_at"),
+    [("additional_chat_templates", 1), ("text_encoder", 1), ("text_encoder", 2)],
+    ids=["template-sizing", "shard-sizing", "shard-loading"],
+)
+def test_mistral_scandir_enomem_aborts_before_decode_or_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str, fail_at: int
+) -> None:
+    vocab_path = tmp_path / "vocab.json"
+    _write_valid_tekken(vocab_path)
+    vocab_bytes = vocab_path.read_bytes()
+    if directory == "text_encoder" and fail_at == 1:
+        # Losing this header would admit a 144 MiB decode with only 132 MiB available.
+        vocab_bytes = vocab_bytes.ljust(18 * MIB, b" ")
+    model_path = tmp_path / "encoder"
+    templates = model_path / "additional_chat_templates"
+    templates.mkdir(parents=True)
+    (templates / "x.jinja").write_text("template", encoding="utf-8")
+    text_encoder_dir = model_path / "text_encoder"
+    text_encoder_dir.mkdir()
+    embedded = text_encoder_dir / "model.safetensors"
+    save_file({"tekken_model": torch.frombuffer(bytearray(vocab_bytes), dtype=torch.int8)}, str(embedded))
+    fallback = _FakeLoader("AutoTokenizer", result=object())
+    monkeypatch.setattr(mistral_encoder, "_TOKENIZER_LOADER_CLASSES", (fallback,))
+    _no_hf_fallback(monkeypatch)
+
+    original_scandir = os.scandir
+    scandir_calls = 0
+    error = OSError(errno.ENOMEM, "injected scandir allocation failure")
+
+    def fail_once(path):
+        nonlocal scandir_calls
+        if isinstance(path, (str, os.PathLike)) and Path(path) == model_path / directory:
+            scandir_calls += 1
+            if scandir_calls == fail_at:
+                raise error
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", fail_once)
+    config = MistralEncoder_Diffusers_Config.model_construct(
+        path=str(model_path), name="Mistral", key="mistral", variant=FLUX2_VARIANT
+    )
+    cache = AdmissionCache(integrated=True, headroom=132 * MIB)
+    loader = make_loader(MistralEncoderDiffusersLoader, cache)
+    decode = MagicMock(wraps=mistral_encoder._extract_tekken_bytes)
+    monkeypatch.setattr(mistral_encoder, "_extract_tekken_bytes", decode)
+
+    with pytest.raises(torch.OutOfMemoryError, match="injected scandir allocation failure") as exc_info:
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+
+    _assert_allocation_error(exc_info.value, error)
+    assert scandir_calls == fail_at
+    decode.assert_not_called()
+    assert fallback.calls == []
+    assert len(cache.requests) == fail_at - 1
+    assert cache.model is None
+
+
+def test_i8_embedded_safetensors_loads_original_tekken_bytes_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vocab_path = tmp_path / "vocab.json"
+    _write_valid_tekken(vocab_path)
+    expected_bytes = vocab_path.read_bytes()
+    path = tmp_path / "encoder.safetensors"
+    save_file({"tekken_model": torch.frombuffer(bytearray(expected_bytes), dtype=torch.int8)}, str(path))
+    _no_hf_fallback(monkeypatch)
+
+    assert mistral_encoder._embedded_tekken_size(path) == len(expected_bytes)
+    assert mistral_encoder._extract_tekken_bytes(path) == expected_bytes
+
+    config = MistralEncoder_Checkpoint_Config.model_construct(
+        path=str(path), name="Mistral", key="mistral", variant=FLUX2_VARIANT
+    )
+    cache = AdmissionCache(integrated=True, headroom=108 * MIB)
+    loader = make_loader(MistralEncoderCheckpointLoader, cache)
+    tokenizer, _ = loader._load_and_cache(config, SubModelType.Tokenizer)
+
+    assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
+    unsigned_path = tmp_path / "encoder-u8.safetensors"
+    save_file({"tekken_model": torch.frombuffer(bytearray(expected_bytes), dtype=torch.uint8)}, str(unsigned_path))
+    unsigned_tokenizer = mistral_encoder._load_tokenizer_for_model(unsigned_path, MagicMock(), FLUX2_VARIANT)
+    assert isinstance(unsigned_tokenizer, mistral_encoder._TekkenRawTextAdapter)
+    assert tokenizer._encode("a") == unsigned_tokenizer._encode("a")
+    assert cache.requests == [
+        (len(expected_bytes), max(len(expected_bytes) * 8, mistral_encoder._TEKKEN_RUNTIME_MEMORY_BYTES))
+    ]
+
+
+@pytest.mark.parametrize("error_type", [MemoryError, torch.OutOfMemoryError, OSError], ids=["host", "torch", "enomem"])
+@pytest.mark.parametrize(
+    "rung", ["embedded-read", "embedded-parser", "local-tekken", "local-backend", "local-auto", "hf"]
+)
+def test_tokenizer_allocation_failure_aborts_fallback_ladder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    embedded_tekken_file: Path,
+    error_type: type[Exception],
+    rung: str,
+) -> None:
+    import safetensors
+    from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+
+    error = _allocation_error(error_type, "tokenizer allocation failed")
+    fail = MagicMock(side_effect=error)
+    fallback_tokenizer = Qwen2Tokenizer(vocab={"<|endoftext|>": 0, "a": 1})
+    fallback = _FakeLoader("AutoTokenizer", result=fallback_tokenizer)
+    failed_loader = SimpleNamespace(__name__="AutoProcessor", from_pretrained=fail)
+    monkeypatch.setattr(mistral_encoder, "_TOKENIZER_LOADER_CLASSES", (fallback,))
+    variant = FLUX2_VARIANT
+    if rung in ("embedded-read", "embedded-parser", "hf"):
+        model_path = embedded_tekken_file
+        config_cls, loader_cls = MistralEncoder_Checkpoint_Config, MistralEncoderCheckpointLoader
+        if rung == "embedded-read":
+            # Sizing succeeds; the second open (at decode) fails.
+            original_open = safetensors.safe_open
+            calls = 0
+
+            def open_then_fail(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    return fail(*args, **kwargs)
+                return original_open(*args, **kwargs)
+
+            monkeypatch.setattr(safetensors, "safe_open", open_then_fail)
+        elif rung == "embedded-parser":
+            monkeypatch.setattr(MistralTokenizer, "from_file", fail)
+        else:
+            # No embedded blob: first HF probe fails; a second would succeed.
+            save_file({"weight": torch.ones(1)}, str(model_path))
+            monkeypatch.setattr(mistral_encoder, "_TOKENIZER_LOADER_CLASSES", (failed_loader, fallback))
+    else:
+        model_path = tmp_path / "encoder"
+        model_path.mkdir()
+        config_cls, loader_cls = MistralEncoder_Diffusers_Config, MistralEncoderDiffusersLoader
+        if rung == "local-auto":
+            (model_path / "tokenizer.json").write_text("{}", encoding="utf-8")
+            monkeypatch.setattr(mistral_encoder, "_TOKENIZER_LOADER_CLASSES", (failed_loader, fallback))
+        else:
+            _write_valid_tekken(model_path / "tekken.json")
+            if rung == "local-tekken":
+                monkeypatch.setattr(MistralTokenizer, "from_file", fail)
+            else:
+                variant = MistralVariantType.Ministral3B
+                monkeypatch.setattr(mistral_encoder.MistralCommonBackend, "from_pretrained", fail)
+
+    cache = AdmissionCache(integrated=True, headroom=512 * MIB)
+    loader = make_loader(loader_cls, cache)
+    config = config_cls.model_construct(path=str(model_path), name="Mistral", key="mistral", variant=variant)
+    with pytest.raises(torch.OutOfMemoryError, match="tokenizer allocation failed") as exc_info:
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+    _assert_allocation_error(exc_info.value, error)
+    fail.assert_called_once()
+    assert fallback.calls == []
+    assert len(cache.requests) == 1
+    assert cache.model is None

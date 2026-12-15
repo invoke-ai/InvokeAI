@@ -33,6 +33,7 @@ from invokeai.app.services.image_records.image_records_common import (
 )
 from invokeai.app.services.shared.database.dialect import (
     CaseInsensitiveLike,
+    LikePattern,
     fixed_limit,
     insert_ignore,
     like_contains,
@@ -141,7 +142,8 @@ class _Shape(NamedTuple):
     board: str
     # Whether the listing is limited to what one account may see; else everything, as for an administrator.
     scoped: bool
-    search: bool
+    # The number of GLOB patterns of the search pattern (`LikePattern.globs`, 0: LIKE); None without a search.
+    search: Optional[int]
     created_from: bool
     created_to: bool
 
@@ -152,7 +154,7 @@ def _shape(
     categories: Optional[Sequence[ImageCategory]],
     is_intermediate: Optional[bool],
     board_id: Optional[str],
-    search_term: Optional[str],
+    pattern: Optional[LikePattern],
     created_from: Optional[str],
     created_to: Optional[str],
     user_id: Optional[str],
@@ -165,7 +167,7 @@ def _shape(
         intermediate=is_intermediate is not None,
         board=board,
         scoped=user_id is not None and not is_admin,
-        search=bool(search_term),
+        search=pattern.globs if pattern is not None else None,
         created_from=created_from is not None,
         created_to=created_to is not None,
     )
@@ -173,10 +175,11 @@ def _shape(
 
 def _parameters(
     *,
+    shape: _Shape,
     image_origin: Optional[ResourceOrigin],
     is_intermediate: Optional[bool],
     board_id: Optional[str],
-    search_term: Optional[str],
+    pattern: Optional[LikePattern],
     created_from: Optional[str],
     created_to: Optional[str],
     user_id: Optional[str],
@@ -185,8 +188,7 @@ def _parameters(
         "image_origin": image_origin.value if image_origin is not None else None,
         "is_intermediate": is_intermediate,
         "board_id": board_id,
-        # Lowered here, as the legacy storage did: SQLite's LIKE folds the case of ASCII letters only.
-        "pattern": like_contains(search_term.lower()) if search_term else None,
+        **(pattern.bind("pattern", shape.search) if pattern is not None else {}),
         "created_from": created_from,
         "created_before": day_after(created_to) if created_to is not None else None,
         "user_id": user_id,
@@ -228,9 +230,13 @@ def _conditions(shape: _Shape, joined: bool) -> list[ColumnElement[bool]]:
     elif shape.scoped:
         conditions.append(own)
 
-    if shape.search:
-        pattern: ColumnElement[str] = bindparam("pattern")
-        conditions.append(or_(CaseInsensitiveLike(_I.metadata, pattern), CaseInsensitiveLike(_I.created_at, pattern)))
+    if shape.search is not None:
+        conditions.append(
+            or_(
+                CaseInsensitiveLike(_I.metadata, "pattern", shape.search),
+                CaseInsensitiveLike(_I.created_at, "pattern", shape.search),
+            )
+        )
     if shape.created_from:
         conditions.append(_I.created_at >= bindparam("created_from"))
     if shape.created_to:
@@ -354,22 +360,24 @@ class ImageQueries(QueryModule):
         is_admin: bool,
     ) -> tuple[Sequence[Row[Any]], int]:
         """A page of the records that match, and how many match in all."""
+        pattern = like_contains(search_term, conn.dialect.name) if search_term else None
         shape = _shape(
             image_origin=image_origin,
             categories=categories,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            search_term=search_term,
+            pattern=pattern,
             created_from=created_from,
             created_to=created_to,
             user_id=user_id,
             is_admin=is_admin,
         )
         parameters = _parameters(
+            shape=shape,
             image_origin=image_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            search_term=search_term,
+            pattern=pattern,
             created_from=created_from,
             created_to=created_to,
             user_id=user_id,
@@ -398,22 +406,24 @@ class ImageQueries(QueryModule):
     ) -> tuple[list[str], int]:
         """The names of the images that match, in order, and how many of them are starred (with `starred_first`;
         else 0)."""
+        pattern = like_contains(search_term, conn.dialect.name) if search_term else None
         shape = _shape(
             image_origin=image_origin,
             categories=categories,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            search_term=search_term,
+            pattern=pattern,
             created_from=created_from,
             created_to=created_to,
             user_id=user_id,
             is_admin=is_admin,
         )
         parameters = _parameters(
+            shape=shape,
             image_origin=image_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            search_term=search_term,
+            pattern=pattern,
             created_from=created_from,
             created_to=created_to,
             user_id=user_id,

@@ -59,6 +59,65 @@ describe('ThumbnailController budget', () => {
   });
 });
 
+describe('ThumbnailController rasterization', () => {
+  it('rasterizes at most three layers at once and revalidates queued requests when their turn comes', async () => {
+    const layer = (id: string) => ({
+      blendMode: 'normal' as const,
+      id,
+      isEnabled: true,
+      isLocked: false,
+      name: id,
+      opacity: 1,
+      source: { image: { height: 10, imageName: `${id}.png`, width: 10 }, type: 'image' as const },
+      transform: { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 },
+      type: 'raster' as const,
+    });
+    let document: CanvasDocumentContractV3 = {
+      background: 'transparent',
+      bbox: { height: 10, width: 10, x: 0, y: 0 },
+      height: 10,
+      stacks: stacksFrom(['a', 'b', 'c', 'd', 'e'].map(layer)),
+      selectedLayerId: null,
+      version: 3,
+      width: 10,
+    };
+    const finish: (() => void)[] = [];
+    const rasterize = vi.fn(
+      (_layer: unknown) =>
+        new Promise<'published'>((resolve) => {
+          finish.push(() => resolve('published'));
+        })
+    );
+    const controller = new ThumbnailController({
+      backend: createTestStubRasterBackend(),
+      getActiveProjectId: () => 'p',
+      getCheckerboard: vi.fn(),
+      getDocument: () => document,
+      getEntry: () => undefined,
+      getMaskPattern: () => null,
+      isDisposed: () => false,
+      isSupportedSource: () => true,
+      peekDisplayedSurface: () => null,
+      projectId: 'p',
+      rasterize,
+      reportError: vi.fn(),
+      setStatus: vi.fn(),
+    });
+
+    const results = ['a', 'b', 'c', 'd', 'e'].map((id) => controller.request(id));
+    expect(rasterize.mock.calls.map(([started]) => (started as { id: string }).id)).toEqual(['a', 'b', 'c']);
+
+    document = { ...document, stacks: stacksFrom(['a', 'b', 'c', 'e'].map(layer)) };
+    finish[0]!();
+    finish[1]!();
+    await vi.waitFor(() => expect(rasterize).toHaveBeenCalledTimes(4));
+    expect(rasterize.mock.calls.map(([started]) => (started as { id: string }).id)).toEqual(['a', 'b', 'c', 'e']);
+    finish[2]!();
+    finish[3]!();
+    await expect(Promise.all(results)).resolves.toEqual(['ready', 'ready', 'ready', 'missing', 'ready']);
+  });
+});
+
 describe('ThumbnailController adjusted rasters', () => {
   const grain: CanvasAdjustmentEntry = {
     amount: 0.4,

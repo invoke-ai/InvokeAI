@@ -7,7 +7,12 @@ import { chromium } from 'playwright';
 
 import { assertNoAxeViolations } from './accessibility/axe.mjs';
 import { startAssetFaultProxy } from './asset-fault-proxy.mjs';
-import { observeBrowserDiagnostics, waitForRenderedMedia, withBrowserNavigation } from './browser-validation.mjs';
+import {
+  observeBrowserDiagnostics,
+  waitForEmptyProjectInbox,
+  waitForRenderedMedia,
+  withBrowserNavigation,
+} from './browser-validation.mjs';
 import { MOCK_BACKEND_REPRESENTATIVE_VIDEO_NAME } from './mock-backend-fixtures.mjs';
 import { startMockBackend } from './mock-backend.mjs';
 import { killPreview, spawnPreview } from './preview-server.mjs';
@@ -908,6 +913,7 @@ const runTopbarMenuJourney = async (browser) => {
     await projectSwitcher.click();
     await page.getByRole('menuitem', { exact: true, name: 'New project' }).click();
     await page.getByRole('main', { name: /^Project Name #\d+$/ }).waitFor();
+    await waitForEmptyProjectInbox(page);
 
     await projectSwitcher.click();
     const openProjects = page.getByRole('menuitemradio');

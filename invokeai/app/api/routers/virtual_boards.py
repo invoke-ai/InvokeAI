@@ -3,6 +3,7 @@ from fastapi.routing import APIRouter
 
 from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.routers._limits import MAX_SEARCH_TEXT_LENGTH
 from invokeai.app.api.routers.gallery import MediaKindQuery
 from invokeai.app.services.gallery.gallery_base import GalleryMediaKind
 from invokeai.app.services.gallery.gallery_common import GalleryItemNamesResult
@@ -43,7 +44,9 @@ def list_virtual_board_image_names_by_date(
     starred_first: bool = Query(default=True, description="Whether to sort starred images first"),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The sort direction"),
     categories: list[ImageCategory] | None = Query(default=None, description="The categories of images to include"),
-    search_term: str | None = Query(default=None, description="Search term to filter images"),
+    search_term: str | None = Query(
+        default=None, description="Search term to filter images", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
 ) -> ImageNamesResult:
     """Gets ordered image names for a specific date. Image-only.
 
@@ -80,7 +83,9 @@ def list_virtual_board_item_names_by_date(
     ),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The sort direction"),
     categories: list[ImageCategory] | None = Query(default=None, description="The categories of items to include"),
-    search_term: str | None = Query(default=None, description="Search term to filter items"),
+    search_term: str | None = Query(
+        default=None, description="Search term to filter items", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     media_kind: GalleryMediaKind | None = MediaKindQuery,
 ) -> GalleryItemNamesResult:
     """Gets ordered polymorphic (image + video) item refs for a specific date.
