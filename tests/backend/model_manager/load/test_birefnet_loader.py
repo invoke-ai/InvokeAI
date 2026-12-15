@@ -203,7 +203,8 @@ def test_correct_position_indices_stored_in_a_narrower_integer_type_load_as_int6
     indices = {n: t.dtype for n, t in model.state_dict().items() if n.endswith("relative_position_index")}
     assert indices and set(indices.values()) == {torch.int64}
     with torch.no_grad():
-        torch.testing.assert_close(model(x)[-1], reference(x)[-1], rtol=0, atol=0)
+        # Two loads of the same weights may differ by rounding (2e-8 seen on Linux); flipped indices differ by 3.5e-5.
+        torch.testing.assert_close(model(x)[-1], reference(x)[-1], rtol=0, atol=1e-6)
 
 
 def test_a_position_index_stored_as_floats_is_refused(tmp_path: Path, tiny_backbone) -> None:  # noqa: F811
