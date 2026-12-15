@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "coefficients": [
+    {
+      "estimator": "sam3.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "values": {
+        "k_forward": 572522496.0,
+        "b_forward": 0.0
+      },
+      "stand_ins": [
+        "b_forward",
+        "k_forward"
+      ],
+      "provenance": "Declared stand-in: the forward needs the same bytes whatever the input (the processor resizes to 1008x1008), so no size spans a fit. One bf16 forward with fused SDPA on an RTX 4090 (CUDA, cuDNN, native allocator, torch 2.13+cu130) peaked at 520 MiB of device memory above the resident weights (device_peak; 298 MiB allocated), rounded up with the margin to a whole MiB. The value is a forward on a fused SDPA kernel, the margin of 5 % included; the score matrices of a build without one are the estimate's `attention_scores` term."
+    },
+    {
+      "estimator": "sam3.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "values": {
+        "k_forward": 572522496.0,
+        "b_forward": 0.0
+      },
+      "stand_ins": [
+        "b_forward",
+        "k_forward"
+      ],
+      "provenance": "Declared stand-in, not measured: priced as the native allocator, which needs more than cudaMallocAsync on every measured estimator. Declared stand-in: the forward needs the same bytes whatever the input (the processor resizes to 1008x1008), so no size spans a fit. One bf16 forward with fused SDPA on an RTX 4090 (CUDA, cuDNN, native allocator, torch 2.13+cu130) peaked at 520 MiB of device memory above the resident weights (device_peak; 298 MiB allocated), rounded up with the margin to a whole MiB. The value is a forward on a fused SDPA kernel, the margin of 5 % included; the score matrices of a build without one are the estimate's `attention_scores` term."
+    },
+    {
+      "estimator": "sam3.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "values": {
+        "k_forward": 638582784.0,
+        "b_forward": 0.0
+      },
+      "stand_ins": [
+        "b_forward",
+        "k_forward"
+      ],
+      "provenance": "Declared stand-in: the forward needs the same bytes whatever the input, so no size spans a fit. One bf16 forward on an RX 9060 XT (ROCm 10.1 on Windows, torch 2.13+rocm10.1, MIOpen, expandable segments, the app's ROCm SDPA guard active) in a fresh process, the first measurement after loading the weights, peaked at 540 MiB of device memory above the resident weights (device_peak; 579 MiB allocated), the same with AOTriton on and off. The allocated figure, with the margin, rounded up to a whole MiB. The value is a forward on a fused SDPA kernel, the margin of 5 % included; the score matrices of a build without one are the estimate's `attention_scores` term."
+    },
+    {
+      "estimator": "sam3.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "values": {
+        "k_forward": 638582784.0,
+        "b_forward": 0.0
+      },
+      "stand_ins": [
+        "b_forward",
+        "k_forward"
+      ],
+      "provenance": "Declared stand-in, not measured: priced as expandable segments, Invoke's default on Windows. Declared stand-in: the forward needs the same bytes whatever the input, so no size spans a fit. One bf16 forward on an RX 9060 XT (ROCm 10.1 on Windows, torch 2.13+rocm10.1, MIOpen, expandable segments, the app's ROCm SDPA guard active) in a fresh process, the first measurement after loading the weights, peaked at 540 MiB of device memory above the resident weights (device_peak; 579 MiB allocated), the same with AOTriton on and off. The allocated figure, with the margin, rounded up to a whole MiB. The value is a forward on a fused SDPA kernel, the margin of 5 % included; the score matrices of a build without one are the estimate's `attention_scores` term."
+    },
+    {
+      "estimator": "sam3.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native"
+      },
+      "values": {
+        "k_forward": 638582784.0,
+        "b_forward": 0.0
+      },
+      "stand_ins": [
+        "b_forward",
+        "k_forward"
+      ],
+      "provenance": "Declared stand-in, not measured: priced as expandable segments on Windows. Declared stand-in: the forward needs the same bytes whatever the input, so no size spans a fit. One bf16 forward on an RX 9060 XT (ROCm 10.1 on Windows, torch 2.13+rocm10.1, MIOpen, expandable segments, the app's ROCm SDPA guard active) in a fresh process, the first measurement after loading the weights, peaked at 540 MiB of device memory above the resident weights (device_peak; 579 MiB allocated), the same with AOTriton on and off. The allocated figure, with the margin, rounded up to a whole MiB. The value is a forward on a fused SDPA kernel, the margin of 5 % included; the score matrices of a build without one are the estimate's `attention_scores` term."
+    }
+  ],
+  "points": [
+    {
+      "estimator": "sam3.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "images": 1,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 545259520,
+      "method": "device_peak",
+      "device": "RTX 4090",
+      "provenance": "RTX 4090, bf16, the real facebook/sam3 detector fully resident, one image with a text prompt as sam3_segment runs it (every query kept), fused SDPA; peak drop in torch.cuda.mem_get_info polled every 2 ms during the forward and the selection after it, below the pre-forward baseline, warm process. Recorded in MiB."
+    },
+    {
+      "estimator": "sam3.forward",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "images": 1,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 566231040,
+      "method": "device_peak",
+      "device": "RX 9060 XT",
+      "provenance": "RX 9060 XT, ROCm 10.1 on Windows, torch 2.13+rocm10.1, expandable segments, bf16, the real facebook/sam3 detector fully resident, one image with a text prompt as sam3_segment runs it (every query kept), the app's ROCm SDPA guard installed; a fresh process, the first forward after loading the weights; peak drop in torch.cuda.mem_get_info polled during the forward and the selection after it, below the pre-forward baseline. Recorded in MiB. The allocated peak was 579 MiB. The same with AOTriton on and off."
+    }
+  ]
+}
