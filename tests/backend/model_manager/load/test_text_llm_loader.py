@@ -7,6 +7,7 @@ through the loader's own entry point, with the vendored config swapped for the t
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -36,6 +37,7 @@ from invokeai.backend.model_manager.load.model_loaders.text_llm import (
     qwen3_5_vl_from_state_dict,
 )
 from invokeai.backend.model_manager.taxonomy import ModelType, SubModelType
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.qwen3_5.qwen3_5_encoder import load_bundled_qwen3_5_tokenizer
 from tests.backend.model_manager.load.state_dicts import flux3_pup_bf16_keys, flux3_pup_int8_convrot_keys
@@ -73,7 +75,11 @@ class TestTheReleasedLayouts:
         reserved: list[int] = []
 
         model = qwen3_5_vl_from_state_dict(
-            _meta_state_dict(keys, markers), torch.bfloat16, reserve=reserved.append, what="pup", logger=MagicMock()
+            _meta_state_dict(keys, markers),
+            torch.bfloat16,
+            reserve=lambda n, **_kwargs: reserved.append(n),
+            what="pup",
+            logger=MagicMock(),
         )
 
         kept = {name: module for name, module in model.named_modules() if isinstance(module, Int8ConvrotLinear)}
@@ -107,7 +113,11 @@ class TestTheReleasedLayouts:
         reserved: list[int] = []
 
         model = qwen3_5_vl_from_state_dict(
-            _meta_state_dict(keys, {}), torch.bfloat16, reserve=reserved.append, what="pup", logger=MagicMock()
+            _meta_state_dict(keys, {}),
+            torch.bfloat16,
+            reserve=lambda n, **_kwargs: reserved.append(n),
+            what="pup",
+            logger=MagicMock(),
         )
 
         assert not any(isinstance(module, Int8ConvrotLinear) for module in model.modules())
@@ -219,7 +229,8 @@ FOLDER_SEAM = _seam(TextLLMModelLoader, torch.float32)
 
 def _config(tmp_path: Path, cpu_only: bool | None = None) -> TextLLM_Checkpoint_Config:
     path = tmp_path / "qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors"
-    path.write_bytes(b"\0" * 64)
+    # The loader seam replaces the checkpoint payload, but ownership selection still reads the real header.
+    save_file({"_fixture": torch.zeros(1)}, path)
     return TextLLM_Checkpoint_Config.model_construct(path=str(path), name=path.stem, cpu_only=cpu_only)
 
 
@@ -246,10 +257,19 @@ class TestTheCheckpointLoader:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         reference = _reference()
+        seen: dict[str, bool] = {}
+        original_install = single_file_checkpoint.install_int8_convrot_layers
+
+        def install(*args, **kwargs):
+            seen["source_tensors_mapped"] = kwargs["source_tensors_mapped"]
+            return original_install(*args, **kwargs)
+
+        monkeypatch.setattr(single_file_checkpoint, "install_int8_convrot_layers", install)
         run = prepare(SEAM, monkeypatch, state_dict=_int8_checkpoint(reference), geometry=_tiny_geometry)
 
         model = run.load(_config(tmp_path), None)
 
+        assert seen["source_tensors_mapped"] is True
         kept = {name for name, module in model.named_modules() if isinstance(module, Int8ConvrotLinear)}
         assert kept == set(_QUANTIZED) - _WIDENED
         assert not any(name.startswith("mtp") for name in model.state_dict())
@@ -300,9 +320,27 @@ class TestTheCheckpointLoader:
 
         model = run.load(_config(tmp_path), None)
 
+        assert run.reservation_kwargs[-1]["source_tensors_mapped"] is True
         assert not any(isinstance(module, Int8ConvrotLinear) for module in model.modules())
         torch.testing.assert_close(_text_logits(model), _text_logits(reference))
         assert run.reserved == [_nbytes(model.state_dict())]
+
+    def test_owned_dense_state_dict_reserves_as_unmapped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _tiny_geometry(monkeypatch)
+        state_dict = {key: value.detach().clone() for key, value in _reference().state_dict().items()}
+        seen: dict[str, bool] = {}
+        original_reserve_for_load = single_file_checkpoint.reserve_for_load
+
+        def reserve_for_load(*args, **kwargs):
+            seen["source_tensors_mapped"] = kwargs["source_tensors_mapped"]
+            return original_reserve_for_load(*args, **kwargs)
+
+        monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", reserve_for_load)
+        qwen3_5_vl_from_state_dict(
+            state_dict, torch.float32, reserve=lambda _nbytes, **_kwargs: None, what="owned", logger=MagicMock()
+        )
+
+        assert seen["source_tensors_mapped"] is False
 
     @pytest.mark.parametrize(
         ("cpu_only", "expected"), [(None, torch.bfloat16), (True, torch.float32)], ids=["on the device", "cpu only"]
@@ -510,6 +548,23 @@ class TestTheFolderLoader:
         expected = ([7, 8], 9) if ships_one else ([248046, 248044], 248044)
         assert (model.generation_config.eos_token_id, model.generation_config.pad_token_id) == expected
 
+    def test_qwen3_5_moe_without_generation_config_keeps_custom_end_of_turn_ids(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        folder = _tiny_qwen3_5_folder(tmp_path / "qwen3.5-moe")
+        (folder / "generation_config.json").unlink()
+        hf_config = SimpleNamespace(model_type="qwen3_5_moe", architectures=["Qwen3_5ForConditionalGeneration"])
+        model = SimpleNamespace(generation_config=SimpleNamespace(eos_token_id=[71, 72], pad_token_id=73))
+        monkeypatch.setattr(loader_module.AutoConfig, "from_pretrained", lambda *_args, **_kwargs: hf_config)
+        monkeypatch.setattr(
+            loader_module.AutoModelForImageTextToText, "from_pretrained", lambda *_args, **_kwargs: model
+        )
+
+        loaded = prepare(FOLDER_SEAM, monkeypatch).load(_folder_config(folder), None)
+
+        assert loaded.generation_config.eos_token_id == [71, 72]
+        assert loaded.generation_config.pad_token_id == 73
+
     def test_any_other_causal_lm_keeps_the_configured_dtype_and_its_own_end_of_turn(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -534,8 +589,13 @@ class TestTheFolderLoader:
         folder.mkdir()
         (folder / "config.json").write_text("{}")
         (folder / "model.safetensors").write_bytes(b"\0" * 1024)
+        (folder / "tokenizer.json").write_bytes(b"tokenizer")
+        (folder / "tokenizer_config.json").write_bytes(b"config")
         config = _folder_config(folder)
         loader = prepare(FOLDER_SEAM, monkeypatch).loader
 
-        assert loader.get_size_fs(config, folder, submodel) == 0
+        tokenizer_bytes = sum(
+            (folder / name).stat().st_size for name in ("tokenizer.json", "tokenizer_config.json", "config.json")
+        )
+        assert loader.get_size_fs(config, folder, submodel) == tokenizer_bytes
         assert loader.get_size_fs(config, folder, None) == 1024

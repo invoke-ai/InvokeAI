@@ -5,12 +5,11 @@ import { useProjectLibrarySelector } from '@workbench/projects/library';
 import { serializeProjectDocumentV3Json } from '@workbench/projects/projectDocument';
 import { useProjectSyncSelector } from '@workbench/projects/syncStore';
 import {
-  useActiveProject,
   useActiveProjectId,
-  useActiveProjectName,
   useWorkbenchCommands,
   useWorkbenchPersistenceAdapter,
   useWorkbenchPersistenceService,
+  useWorkbenchQueries,
 } from '@workbench/WorkbenchContext';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -28,8 +27,7 @@ const getExportName = (name: string): string =>
 export const ProjectConflictBanner = () => {
   const { t } = useTranslation();
   const projectId = useActiveProjectId();
-  const project = useActiveProject();
-  const projectName = useActiveProjectName();
+  const queries = useWorkbenchQueries();
   const sync = useProjectSyncSelector((snapshot) => snapshot.projects[projectId]);
   const localDraftStatus = useProjectSyncSelector((snapshot) => snapshot.localDraftStatus);
   const recoverableDrafts = useProjectSyncSelector((snapshot) => snapshot.recoverableDrafts);
@@ -67,16 +65,18 @@ export const ProjectConflictBanner = () => {
   const exportDraft = useCallback(
     () =>
       run('export', () => {
+        const project = queries.getSnapshot().activeProject;
         const { documentJson } = serializeProjectDocumentV3Json(project);
-        downloadText(documentJson, getExportName(projectName), 'application/json');
+        downloadText(documentJson, getExportName(project.name), 'application/json');
         return Promise.resolve();
       }),
-    [project, projectName, run]
+    [queries, run]
   );
 
   const saveAsNew = useCallback(
     () =>
       run('save-as-new', async () => {
+        const project = queries.getSnapshot().activeProject;
         const result = await persistence.resolveConflictSaveAsNew(project);
         const retargeted = persistenceAdapter.retargetProject({
           boardId: result.boardId,
@@ -92,7 +92,7 @@ export const ProjectConflictBanner = () => {
         }
         persistence.acknowledgeProjectResolution(project.id);
       }),
-    [persistence, persistenceAdapter, project, run, t]
+    [persistence, persistenceAdapter, queries, run, t]
   );
   const exportRecoverableDraft = useCallback(
     () =>

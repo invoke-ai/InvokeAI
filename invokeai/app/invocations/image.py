@@ -644,7 +644,7 @@ class ImageNSFWBlurInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         logger = context.logger
         logger.debug("Running NSFW checker")
-        image = SafetyChecker.blur_if_nsfw(image)
+        image = SafetyChecker.blur_if_nsfw(image, models=context.models)
 
         image_dto = context.images.save(image=image)
 

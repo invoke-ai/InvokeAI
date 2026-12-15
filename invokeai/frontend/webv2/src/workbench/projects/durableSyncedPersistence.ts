@@ -196,6 +196,9 @@ const mapConcurrent = async <T, R>(
   return results;
 };
 
+/** Startup loads of open projects; each is one record read plus local draft work, independent of the others. */
+const PROJECT_LOAD_CONCURRENCY = 4;
+
 const forEachConcurrent = async <T>(items: readonly T[], limit: number, visit: (item: T) => Promise<void>) => {
   await mapConcurrent(items, limit, visit);
 };
@@ -2250,6 +2253,9 @@ export const createDurableSyncedWorkbenchPersistence = (
 
   const hydrateProjectWithDraft = async (projectId: string, projectName: string): Promise<ProjectLoadResult> => {
     assertOwner();
+    // The record read touches no local state, so it overlaps the draft lookup; its outcome is read after adoption.
+    const recordRead = api.getProject(projectId, owner.signal);
+    recordRead.catch(() => undefined);
     const [store, session] = await Promise.all([getDraftStore(), getEditorSessionForService()]);
     const draftSummaries = await listProjectDraftCandidates(store, projectId, session.id);
     const draft = await adoptNewestDraft(store, projectId, session.id, draftSummaries);
@@ -2275,7 +2281,7 @@ export const createDurableSyncedWorkbenchPersistence = (
 
     let record: ProjectWithWorkspaceDTO;
     try {
-      record = await api.getProject(projectId, owner.signal);
+      record = await recordRead;
       assertOwner();
     } catch (error) {
       assertOwner();
@@ -2843,10 +2849,17 @@ export const createDurableSyncedWorkbenchPersistence = (
       const loading = (async () => {
         assertOwner();
         clearLegacyStorage();
-        const store = await getDraftStore();
-        const session = await getEditorSessionForService();
+        // Backend reads touch no local recovery state, so they overlap opening it; their outcome is read only after
+        // reconciliation, which still precedes every lineage claim.
+        const backendReads = Promise.all([
+          api.listProjects(owner.signal),
+          api.loadSession(owner.signal),
+          listQueueRunProjectIds(),
+        ]);
+        backendReads.catch(() => undefined);
+        const [store, session] = await Promise.all([getDraftStore(), getEditorSessionForService()]);
         assertOwner();
-        // Reconcile before claiming lineages or asking the backend; a still-running page's journal is left to it.
+        // Reconcile before claiming lineages; a still-running page's journal is left to it.
         const reconciledJournal =
           owner.accountId === null
             ? ({ kind: 'unavailable' } as const)
@@ -2859,11 +2872,7 @@ export const createDurableSyncedWorkbenchPersistence = (
         let sessionBlob: WorkbenchSessionBlob | null;
         let queueRunProjects: Awaited<ReturnType<typeof listQueueRunProjectIds>>;
         try {
-          [summaries, sessionBlob, queueRunProjects] = await Promise.all([
-            api.listProjects(owner.signal),
-            api.loadSession(owner.signal),
-            listQueueRunProjectIds(),
-          ]);
+          [summaries, sessionBlob, queueRunProjects] = await backendReads;
         } catch (error) {
           throw new WorkbenchBackendUnavailableError(error);
         }
@@ -2996,20 +3005,28 @@ export const createDurableSyncedWorkbenchPersistence = (
         const draftIds = selectAutoOpenDraftProjectIds(draftCandidates, alwaysOpenProjectIds);
         const loadRetargets = new Map<string, string>();
         const previousEditorSessionId = sessionBlob?.editorSessionId;
-        for (const projectId of sessionProjectIds) {
-          if (!previousEditorSessionId || projectId === options?.openProjectId) {
+        const retargetTargetIds = await mapConcurrent(
+          sessionProjectIds,
+          PROJECT_LOAD_CONCURRENCY,
+          async (projectId) => {
+            if (!previousEditorSessionId || projectId === options?.openProjectId) {
+              return null;
+            }
+            const result = await store.get(
+              projectId,
+              sessionBlob?.draftEditorSessionIds?.[projectId] ?? previousEditorSessionId
+            );
+            return result.kind === 'retargeted' ? result.projectId : null;
+          }
+        );
+        for (const [index, projectId] of sessionProjectIds.entries()) {
+          const targetProjectId = retargetTargetIds[index];
+          if (!targetProjectId) {
             continue;
           }
-          const result = await store.get(
-            projectId,
-            sessionBlob?.draftEditorSessionIds?.[projectId] ?? previousEditorSessionId
-          );
-          if (result.kind !== 'retargeted') {
-            continue;
-          }
-          const target = summaryById.get(result.projectId);
+          const target = summaryById.get(targetProjectId);
           if (target) {
-            loadRetargets.set(projectId, result.projectId);
+            loadRetargets.set(projectId, targetProjectId);
             retargetedProjects.set(projectId, {
               boardId: target.board_id,
               name: target.name,
@@ -3026,9 +3043,12 @@ export const createDurableSyncedWorkbenchPersistence = (
           ...(options?.openProjectId ? [options.openProjectId] : []),
         ]);
         const loadedProjects = new Map<string, Project>();
-        const refusedProjects: RefusedWorkbenchProject[] = [];
+        // Collected per project so refusals keep the request order however the loads interleave.
+        const refusalsByProject = new Map<string, RefusedWorkbenchProject[]>();
 
-        await forEachConcurrent([...requestedIds], 1, async (projectId) => {
+        await forEachConcurrent([...requestedIds], PROJECT_LOAD_CONCURRENCY, async (projectId) => {
+          const refusedProjects: RefusedWorkbenchProject[] = [];
+          refusalsByProject.set(projectId, refusedProjects);
           const draft = await adoptNewestDraft(
             store,
             projectId,
@@ -3264,6 +3284,7 @@ export const createDurableSyncedWorkbenchPersistence = (
           loadedProjects.set(projectId, localProject);
         });
         assertOwner();
+        const refusedProjects = [...requestedIds].flatMap((projectId) => refusalsByProject.get(projectId) ?? []);
 
         for (const projectId of queueRunProjectIds) {
           if (!loadedProjects.has(projectId)) {

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -78,7 +79,10 @@ def job_env(database: Database, mock_invoker: Any, monkeypatch: pytest.MonkeyPat
 
     image_paths: dict[str, Path] = {}
     mock_invoker.services.image_files = SimpleNamespace(
-        get_path=lambda image_name, thumbnail=False, image_subfolder="": image_paths[image_name]
+        get_path=lambda image_name, thumbnail=False, image_subfolder="": image_paths[image_name],
+        validate_path=lambda path: Path(path).is_file(),
+        image_root=tmp_path,
+        thumbnail_root=tmp_path,
     )
     mock_invoker.services.urls = LocalUrlService()
     images = mock_invoker.services.images
@@ -552,8 +556,9 @@ def test_status_and_results_hide_foreign_mismatched_and_pruned_items(job_env: Si
                 assert result.content == []
 
 
+@pytest.mark.parametrize("missing_storage_root", [None, "image_root", "thumbnail_root"])
 def test_results_mark_deleted_and_unreadable_images_unavailable_but_keep_other_outputs(
-    job_env: SimpleNamespace,
+    job_env: SimpleNamespace, missing_storage_root: str | None
 ) -> None:
     _save_image(job_env, "good.png", b"good")
     _save_image(job_env, "missing-file.png", b"gone")
@@ -562,6 +567,8 @@ def test_results_mark_deleted_and_unreadable_images_unavailable_but_keep_other_o
     _save_image(job_env, "foreign.png", b"private", user_id="other-user")
     job_env.image_paths["missing-file.png"].unlink()
     job_env.invoker.services.image_records.delete("missing-record.png")
+    if missing_storage_root is not None:
+        setattr(job_env.invoker.services.image_files, missing_storage_root, job_env.tmp_path / "offline-storage")
 
     batch_id, item_ids = _enqueue(job_env)
     item_id = item_ids[0]
@@ -591,6 +598,90 @@ def test_results_mark_deleted_and_unreadable_images_unavailable_but_keep_other_o
     assert "image_url" not in images[1]
     assert "foreign.png" not in str(result.structured_content)
     assert len(result.content) == 1
+
+
+def test_results_recheck_image_path_after_mutation_lock(job_env: SimpleNamespace) -> None:
+    image_name = "appearing-output.png"
+    image_bytes = b"appeared during mutation"
+    _save_image(job_env, image_name, image_bytes)
+    image_path = job_env.image_paths[image_name]
+    image_path.unlink()
+    batch_id, item_ids = _enqueue(job_env)
+    _set_results(
+        job_env,
+        item_ids[0],
+        {"final-node": ImageOutput(image=ImageField(image_name=image_name), width=8, height=8)},
+    )
+    job_env.queue.complete_queue_item(item_ids[0])
+
+    def validate_path(path: str | Path) -> bool:
+        exists = Path(path).is_file()
+        if not exists:
+            image_path.write_bytes(image_bytes)
+        return exists
+
+    job_env.invoker.services.image_files.validate_path = validate_path
+
+    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
+
+    image = result.structured_content["items"][0]["images"][0]
+    assert image["status"] == "available"
+    assert image["embedded"] is True
+    assert base64.b64decode(result.content[0].data) == image_bytes
+
+
+def test_results_bound_cumulative_image_lock_waits_and_keep_readable_siblings(
+    job_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.app.services.images.images_default import MISS_LOCK_TIMEOUT_SECONDS
+
+    _save_image(job_env, "missing-one.png", b"one")
+    _save_image(job_env, "missing-two.png", b"two")
+    _save_image(job_env, "readable.png", b"readable")
+    job_env.image_paths["missing-one.png"].unlink()
+    job_env.image_paths["missing-two.png"].unlink()
+    batch_id, item_ids = _enqueue(job_env)
+    _set_results(
+        job_env,
+        item_ids[0],
+        {
+            "first-missing": ImageOutput(image=ImageField(image_name="missing-one.png"), width=8, height=8),
+            "second-missing": ImageOutput(image=ImageField(image_name="missing-two.png"), width=8, height=8),
+            "readable": ImageOutput(image=ImageField(image_name="readable.png"), width=8, height=8),
+        },
+    )
+    job_env.queue.complete_queue_item(item_ids[0])
+
+    now = 0.0
+    waits: list[float] = []
+
+    def monotonic() -> float:
+        return now
+
+    @contextmanager
+    def contend_for_lock(*, timeout: float) -> Any:
+        nonlocal now
+        waits.append(timeout)
+        now += timeout
+        yield False
+
+    monkeypatch.setattr("invokeai.mcp.jobs.monotonic", monotonic, raising=False)
+    monkeypatch.setattr("invokeai.app.services.images.images_default.monotonic", monotonic, raising=False)
+    job_env.invoker.services.image_moves = SimpleNamespace(
+        is_maintenance_active=lambda: False,
+        image_mutation_lock=contend_for_lock,
+    )
+
+    result = _call_tool("get_job_results", {"batch_id": batch_id, "item_ids": item_ids})
+    images = result.structured_content["items"][0]["images"]
+
+    assert waits == [MISS_LOCK_TIMEOUT_SECONDS, 0]
+    assert [(image["node_id"], image["status"]) for image in images] == [
+        ("first-missing", "unavailable"),
+        ("second-missing", "unavailable"),
+        ("readable", "available"),
+    ]
+    assert base64.b64decode(result.content[0].data) == b"readable"
 
 
 def test_results_embed_at_most_four_images_and_keep_urls_for_the_rest(job_env: SimpleNamespace) -> None:

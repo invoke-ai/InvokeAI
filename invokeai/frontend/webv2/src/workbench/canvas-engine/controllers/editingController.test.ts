@@ -71,6 +71,7 @@ const createSelectionPixelOptions = () => ({
   getTransformSessionLayerId: () => null,
   invalidateLayer: vi.fn(),
   isRasterCacheReady: () => true,
+  refusesUnderStagedResult: () => false,
   isGestureActive: () => false,
   layers: {} as never,
   markDirty: vi.fn(),

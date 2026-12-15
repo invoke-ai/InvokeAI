@@ -6,6 +6,7 @@ import mimetypes
 import types
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from time import monotonic
 from typing import Annotated, Any, Union, get_args, get_origin
 
 from fastapi import HTTPException
@@ -21,6 +22,10 @@ from invokeai.app.api.routers.image_move_maintenance import assert_image_move_ma
 from invokeai.app.invocations.baseinvocation import BaseInvocationOutput, InvocationRegistry
 from invokeai.app.invocations.fields import ImageField
 from invokeai.app.invocations.workflow_return import WorkflowReturnOutput
+from invokeai.app.services.image_files.image_files_common import (
+    ImageFileNotFoundException,
+    ImageStorageUnavailableException,
+)
 from invokeai.app.services.image_records.image_records_common import ImageRecordNotFoundException
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
@@ -179,6 +184,7 @@ def _append_image_result(
     content: list[ImageContent],
     embedded_count: int,
     embedded_bytes: int,
+    batch_started_at: float,
 ) -> tuple[dict[str, Any] | None, ImageContent | None, int]:
     try:
         assert_image_read_access(image_name, user)
@@ -198,9 +204,15 @@ def _append_image_result(
     _assert_image_read_maintenance_inactive()
 
     try:
-        image_path = Path(services.images.get_path(image_name))
+        image_path = Path(services.images.get_served_path(image_name, batch_started_at=batch_started_at))
         file_size = image_path.stat().st_size
-    except (ImageRecordNotFoundException, FileNotFoundError, OSError, ValueError):
+    except (
+        ImageFileNotFoundException,
+        ImageRecordNotFoundException,
+        ImageStorageUnavailableException,
+        OSError,
+        ValueError,
+    ):
         return _unavailable_image(node_id, image_index), None, embedded_bytes
     if file_size <= 0:
         return _unavailable_image(node_id, image_index), None, embedded_bytes
@@ -245,6 +257,7 @@ def _build_job_results(
     user: Any,
     scope: Mapping[str, Any],
 ) -> CallToolResult:
+    batch_started_at = monotonic()
     content: list[ImageContent] = []
     structured_items: list[dict[str, Any]] = []
     embedded_count = 0
@@ -266,6 +279,7 @@ def _build_job_results(
                     content=content,
                     embedded_count=embedded_count,
                     embedded_bytes=embedded_bytes,
+                    batch_started_at=batch_started_at,
                 )
                 if image_result is None:
                     continue
