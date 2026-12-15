@@ -15,6 +15,7 @@ import {
   isConfirmedExternalCatalogAction,
   type ExternalCatalogAction,
 } from '@features/models/ui/credentials/externalCatalogActions';
+import { getExternalCatalogRevisionLabel } from '@features/models/ui/credentials/externalCatalogRevision';
 import { useNotify } from '@features/models/ui/useModelsNotify';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useScopedAction } from '@platform/react/useScopedAction';
@@ -240,13 +241,13 @@ const CatalogFileRow = ({
   onAction: (file: ExternalCatalogFile, action: ExternalCatalogAction) => void;
 }) => {
   const { t } = useTranslation();
-  const { local_revision: local, online_revision: online } = file;
+  const label = getExternalCatalogRevisionLabel(file);
   const revision =
-    typeof local === 'number' && typeof online === 'number' && online !== local
-      ? t('models.externalCatalog.revisionChange', { local, online })
-      : typeof (local ?? online) === 'number'
-        ? t('models.externalCatalog.revision', { local: local ?? online })
-        : null;
+    label === null
+      ? null
+      : label.kind === 'change'
+        ? t('models.externalCatalog.revisionChange', { local: label.local, online: label.target })
+        : t('models.externalCatalog.revision', { local: label.revision });
   const actions = getExternalCatalogActions(file);
 
   return (

@@ -89,6 +89,7 @@ describe('ExternalCatalogNotice', () => {
         online_revision: 3,
         status: 'update_available',
         update_available: true,
+        update_revision: 3,
         update_source: 'bundled',
       }),
       file('odd.json', { errors: [{ location: 'index.json', message: 'bad entry' }] }),
@@ -103,6 +104,14 @@ describe('ExternalCatalogNotice', () => {
     expect(host.textContent).toContain('models.externalCatalog.source.bundled');
     expect(host.textContent).toContain('index.json: bad entry');
     expect(buttonFor('future.json')).toBeNull();
+  });
+
+  it('shows an arrow only for the revision an action would install', async () => {
+    await render([file('ahead.json', { local_revision: 5, online_revision: 3 })]);
+
+    await vi.waitFor(() => expect(host.textContent).toContain('ahead.json'));
+    expect(host.textContent).toContain('models.externalCatalog.revision');
+    expect(host.textContent).not.toContain('models.externalCatalog.revisionChange');
   });
 
   it('checks online, then updates every file with an update and reloads what that changes', async () => {

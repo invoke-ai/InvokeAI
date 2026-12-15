@@ -292,6 +292,8 @@ export interface ExternalCatalogFile {
   online_revision?: number | null;
   /** Where the newer revision comes from: this Invoke release, or the online catalog. */
   update_source?: 'bundled' | 'online' | null;
+  /** The revision that applying `update_source` would install; null when there is no such action. */
+  update_revision?: number | null;
   /** With `needs_newer_invoke`: the Invoke version the online file asks for. */
   required_version?: string | null;
   errors: { location: string; message: string }[];
