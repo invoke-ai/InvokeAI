@@ -2162,6 +2162,9 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
 
   const resize = (cssWidth: number, cssHeight: number, dpr: number): void => {
+    // A relayout that resizes the surface can also move it; input re-reads its origin on the next event.
+    pipeline.dropHeldOrigin();
+    wheelInput.endBurst();
     suppressViewportInvalidate = true;
     viewport.setViewportSize(cssWidth, cssHeight, dpr);
     suppressViewportInvalidate = false;

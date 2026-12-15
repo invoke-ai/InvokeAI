@@ -1920,6 +1920,62 @@ const putImageDataCalls = (surfaces: StubRasterSurface[]): { image: unknown; x: 
       .map((entry) => ({ image: entry.args[0], x: entry.args[1], y: entry.args[2] }))
   );
 
+describe('surface moves during input', () => {
+  const attachMovable = () => {
+    const { engine } = createEngine();
+    const overlay = createInputCanvas();
+    const layout = { left: 0 };
+    overlay.element.getBoundingClientRect = () => ({ left: layout.left, top: 0 }) as DOMRect;
+    engine.surface.attach(createInputCanvas().element, overlay.element);
+    engine.surface.resize(100, 100, 1);
+    const moveSurface = (left: number) => {
+      layout.left = left;
+      engine.surface.resize(100 + left, 100, 1);
+    };
+    return { engine, moveSurface, overlay, view: engine.viewport.getViewport() };
+  };
+
+  it('re-reads the origin mid-gesture after a resize', () => {
+    const { engine, moveSurface, overlay, view } = attachMovable();
+    engine.tools.setTool('view');
+    overlay.fire('pointerdown', pointerAt(50, 50));
+    overlay.fire('pointermove', pointerAt(60, 50));
+    const panX = view.getState().pan.x;
+
+    moveSurface(30);
+    overlay.fire('pointermove', pointerAt(60, 50));
+    expect(view.getState().pan.x).toBe(panX - 30);
+    engine.lifecycle.dispose();
+  });
+
+  it('re-reads the zoom anchor within a wheel burst after a resize', () => {
+    const { engine, moveSurface, overlay, view } = attachMovable();
+    const notch = (timeStamp: number) =>
+      overlay.fire('wheel', {
+        clientX: 50,
+        clientY: 50,
+        ctrlKey: false,
+        deltaMode: 0,
+        deltaX: 0,
+        deltaY: -100,
+        metaKey: false,
+        timeStamp,
+        wheelDeltaY: 120,
+      } as Partial<WheelEvent> as Partial<PointerEvent>);
+    notch(1000);
+
+    moveSurface(30);
+    const anchored = view.screenToDocument({ x: 20, y: 50 });
+    const zoom = view.getZoom();
+    notch(1050);
+    expect(view.getZoom()).not.toBe(zoom);
+    const after = view.screenToDocument({ x: 20, y: 50 });
+    expect(after.x).toBeCloseTo(anchored.x);
+    expect(after.y).toBeCloseTo(anchored.y);
+    engine.lifecycle.dispose();
+  });
+});
+
 describe('engine-owned pixel editing', () => {
   it.each(['eraser', 'brush'] as const)(
     'materializes an image layer plus %s stroke as one reversible edit',

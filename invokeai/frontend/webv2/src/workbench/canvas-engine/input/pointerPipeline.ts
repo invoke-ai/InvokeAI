@@ -63,6 +63,7 @@ export interface PointerPipeline {
   /** Records whether focus arrived by pointer, which decides hold-key ownership. */
   onFocusIn(event: FocusEvent): void;
   isGestureActive(): boolean;
+  dropHeldOrigin(): void;
   /** CSS pixels, including middle-pan moves; null once it left outside a gesture. */
   hoverPoint(): Vec2 | null;
   /** `unknown` until a key or a focused pointer or plain wheel event shows it, and again once focus may have moved. */
@@ -179,8 +180,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
   // This pipeline acted on the Alt now down, so its release is prevented too.
   let altClaimed = false;
 
-  // Held through a drag: the surface does not move under its own gesture, and React commits between moves would turn
-  // every read into a forced layout.
+  // Held through a drag until the surface is resized: React commits between moves would make each read a forced layout.
   let heldOrigin: { left: number; top: number } | null = null;
   /** One layout read per coalesced batch, and per gesture while one is active. */
   const inputOrigin = (): { left: number; top: number } => {
@@ -518,6 +518,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       if (gestureActive || middlePanning) {
         return;
       }
+      heldOrigin = null;
       const el = deps.getInputElement();
       if (event.button === 1) {
         el?.setPointerCapture?.(event.pointerId);
@@ -626,6 +627,9 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       if (restoreTempAfterGesture && tempHold) {
         endTempTool();
       }
+    },
+    dropHeldOrigin: () => {
+      heldOrigin = null;
     },
     onWheelWithoutControl: observeControlUp,
     onWindowFocus: () => {

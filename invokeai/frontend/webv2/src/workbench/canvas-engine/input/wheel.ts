@@ -42,6 +42,7 @@ export interface WheelInputHandlers {
   /** Safari sends a trackpad pinch as these instead of ctrl+wheel; unhandled, it magnifies the page. */
   onPinchGestureStart(event: Event): void;
   onPinchGestureChange(event: Event): void;
+  endBurst(): void;
 }
 
 /** Safari's non-standard `GestureEvent`, absent from lib.dom; `scale` is relative to the gesture's start. */
@@ -124,6 +125,9 @@ export const createWheelInput = (deps: WheelHandlerDeps): WheelInputHandlers => 
   };
 
   return {
+    endBurst: () => {
+      burst = null;
+    },
     onPinchGestureChange: (event) => {
       event.preventDefault();
       if (gestureStartZoom === null) {
