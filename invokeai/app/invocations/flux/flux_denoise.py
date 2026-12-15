@@ -418,9 +418,7 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
                 raise ValueError("fill_conditioning was provided, but the model is not a FLUX Fill model.")
 
             if self.control_lora is not None:
-                img_cond = self._prep_structural_control_img_cond(context)
-                if img_cond is not None:
-                    img_cond = img_cond.to(device=device, dtype=inference_dtype)
+                img_cond = self._prep_structural_control_img_cond(context, device=device, dtype=inference_dtype)
 
         inpaint_mask = self._prep_inpaint_mask(context, x)
 
@@ -897,7 +895,9 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
 
         return controlnet_extensions
 
-    def _prep_structural_control_img_cond(self, context: InvocationContext) -> torch.Tensor | None:
+    def _prep_structural_control_img_cond(
+        self, context: InvocationContext, device: torch.device, dtype: torch.dtype
+    ) -> torch.Tensor | None:
         if self.control_lora is None:
             return None
 
@@ -920,7 +920,9 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
         vae_info = context.models.load(self.controlnet_vae.vae)
         img_cond = FluxVaeEncodeInvocation.vae_encode(vae_info=vae_info, image_tensor=img_cond)
 
-        return pack(img_cond)
+        # The VAE encodes in its own dtype and on its own device (float32 under `precise_image_storage`); the transformer
+        # takes this concatenated onto its image tokens.
+        return pack(img_cond).to(device=device, dtype=dtype)
 
     def _prep_flux_fill_img_cond(
         self, context: InvocationContext, device: torch.device, dtype: torch.dtype

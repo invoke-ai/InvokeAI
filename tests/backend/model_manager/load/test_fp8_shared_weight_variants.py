@@ -56,7 +56,7 @@ def _loader(cls, store, budget, device, tmp_path):
     loader._torch_device = torch.device(device)
     loader._torch_dtype = torch.float32
     loader._logger = InvokeAILogger.get_logger("test")
-    loader._app_config = MagicMock(log_memory_usage=False, models_path=tmp_path)
+    loader._app_config = MagicMock(log_memory_usage=False, models_path=tmp_path, precise_image_storage=False)
     return loader
 
 

@@ -13,7 +13,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createContext, use, useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import type { GalleryReadState, GalleryStateView } from './galleryStateView';
-import type { GalleryItemActions, GalleryWidgetProps, GalleryWidgetRuntime } from './GalleryUiContext';
+import type {
+  GalleryArchiveOptions,
+  GalleryItemActions,
+  GalleryWidgetProps,
+  GalleryWidgetRuntime,
+} from './GalleryUiContext';
 import type { GalleryListingState, GallerySparseListing } from './useGalleryData';
 import type { GallerySelectAll } from './useGallerySelectAll';
 
@@ -24,7 +29,7 @@ export interface GalleryActions {
   /** In the project, or the Library for null; resolves `true` once the board exists and is selected. */
   createBoard: (boardName: string, projectId: string | null) => Promise<boolean>;
   deleteBoard: (boardId: string, includeImages: boolean) => Promise<void>;
-  downloadBoard: (boardId: string) => Promise<void>;
+  downloadBoard: (boardId: string, options?: GalleryArchiveOptions) => Promise<void>;
   getBoardMediaUsage: (boardId: string, signal: AbortSignal) => Promise<GalleryMediaUsageReport>;
   exportProject: (projectId: string, projectName: string) => void;
   loadMore: () => void;

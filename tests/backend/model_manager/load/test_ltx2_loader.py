@@ -206,6 +206,8 @@ def _folder_loader(reserved: list[int] | None = None) -> LTX2FolderModel:
     )
     loader._logger = SimpleNamespace(info=lambda *_a, **_k: None)
     loader._torch_device = torch.device("cpu")
+    loader._torch_dtype = torch.float32
+    loader._app_config = SimpleNamespace(precise_image_storage=False)
     return loader
 
 

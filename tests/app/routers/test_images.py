@@ -88,6 +88,16 @@ def prepare_download_images_test(monkeypatch: Any, mock_invoker: Invoker) -> Non
 
     monkeypatch.setattr(BackgroundTasks, "add_task", mock_add_task)
 
+    # The job never runs: the download is only registered, as when the client polls before its thread has started.
+    bulk_download = mock_invoker.services.bulk_download
+    monkeypatch.setattr(
+        bulk_download,
+        "start_job",
+        lambda image_names, board_id, item_id, user_id, *args, **kwargs: bulk_download.register(
+            item_id + ".zip", user_id
+        ),
+    )
+
 
 def prepare_image_maintenance_test(monkeypatch: Any, mock_invoker: Invoker) -> None:
     mock_deps = MockApiDependencies(mock_invoker)

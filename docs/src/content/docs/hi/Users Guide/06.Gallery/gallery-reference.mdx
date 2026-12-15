@@ -82,6 +82,16 @@ Preview के **Details** टैब में, **Use positive prompt** और *
 
 InvokeAI द्वारा जनरेट की गई हर इमेज अपना जनरेशन metadata फ़ाइल के अंदर भी स्टोर करती है, इसलिए डाउनलोड करने पर prompt और सेटिंग्स उसके साथ जाते हैं।
 
+### Precise images
+
+Gallery images are 8-bit PNGs. When [precise image storage](/configuration/invokeai-yaml/#precise-image-storage) is on, nodes that compute more than 8 bits (16-bit color, floating-point values) also keep the exact pixels in a separate file next to the PNG. The image you see in the Gallery, its thumbnail, **Download** and **Copy to clipboard** are always the 8-bit PNG. Only nodes that read the exact pixels, and the 16-bit downloads below, use the precise file.
+
+* **Download 16-bit PNG** — one image, from its menu. Offered for any image that has a precise file, also when precise image storage is off.
+* **Download selection (16-bit PNG)** — with several images selected. The archive holds each image that has a precise file as `<name>-16bit.png` in a folder named after its category, and every other image as its usual file.
+* **Download board (16-bit PNG)** — the same for a whole board.
+
+The two archive actions appear only while precise image storage is on. If one image's 16-bit PNG cannot be made, the archive holds that image's gallery file instead and still completes. A 16-bit PNG is roughly 4 to 5 times the size of the 8-bit one, so these archives are larger and take longer to prepare. The server builds one 16-bit archive at a time and asks you to try again in a moment if another is running. Pipelines keep their precision only through nodes that support it; see the [limits](/configuration/invokeai-yaml/#precise-image-storage) in the configuration reference.
+
 ## Gallery सेटिंग्स
 
 Gallery header में gear बटन उसकी सेटिंग्स खोलता है:

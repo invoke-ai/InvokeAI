@@ -83,6 +83,7 @@ def _context() -> MagicMock:
     context = MagicMock()
     context.config.get.return_value.force_tiled_decode = False
     context.config.get.return_value.auto_tiled_decode = False
+    context.images.precise_storage_enabled = False
     return context
 
 

@@ -12,17 +12,25 @@ export interface GalleryArchive {
 const BULK_DOWNLOAD_POLL_INTERVAL_MS = 2000;
 const BULK_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 
+/** The server's 16-bit PNG export of images with precise data; the others keep their gallery file. */
+export type GalleryArchiveExportFormat = components['schemas']['ImageExportFormat'];
+
 const downloadLogger = createLogger({ area: 'bulk-download', namespace: 'gallery' });
 
-/** Polls until the server serves the archive; null when the server no longer knows it (failed, fetched, restarted). */
+/**
+ * Polls until the server serves the archive; null when the server no longer knows it (failed, fetched, restarted).
+ * A 404 means the archive is still being built. A 16-bit archive takes as long as its encodes, so its wait has no bound:
+ * only the user or an account change cancels it.
+ */
 const pollGalleryArchive = async (
   fileName: string,
   owner: AccountScope,
-  requestSignal: AbortSignal
+  requestSignal: AbortSignal,
+  timeoutMs = BULK_DOWNLOAD_TIMEOUT_MS
 ): Promise<Blob | null> => {
   const startedAt = Date.now();
 
-  while (Date.now() - startedAt < BULK_DOWNLOAD_TIMEOUT_MS) {
+  while (Date.now() - startedAt < timeoutMs) {
     const response = await apiFetchRaw(`/api/v1/images/download/${encodeURIComponent(fileName)}`, {
       signal: requestSignal,
     });
@@ -55,10 +63,12 @@ const pollGalleryArchive = async (
 
 export const downloadGalleryArchive = async ({
   boardId,
+  exportFormat,
   imageNames,
   signal,
 }: {
   boardId?: string;
+  exportFormat?: GalleryArchiveExportFormat;
   imageNames?: string[];
   signal?: AbortSignal;
 }): Promise<GalleryArchive> => {
@@ -67,7 +77,7 @@ export const downloadGalleryArchive = async ({
   const { bulk_download_item_name: fileName } = await apiFetchJson<{ bulk_download_item_name?: string | null }>(
     '/api/v1/images/download',
     {
-      body: JSON.stringify({ board_id: boardId, image_names: imageNames }),
+      body: JSON.stringify({ board_id: boardId, export_format: exportFormat, image_names: imageNames }),
       method: 'POST',
       signal: requestSignal,
     }
@@ -79,7 +89,12 @@ export const downloadGalleryArchive = async ({
     throw new Error('The bulk download failed to start.');
   }
 
-  const blob = await pollGalleryArchive(fileName, owner, requestSignal);
+  const blob = await pollGalleryArchive(
+    fileName,
+    owner,
+    requestSignal,
+    exportFormat === undefined ? BULK_DOWNLOAD_TIMEOUT_MS : Number.POSITIVE_INFINITY
+  );
 
   if (!blob) {
     throw new Error('The download is no longer available.');

@@ -58,3 +58,13 @@ Gallery maintenance, gallery के records और disk पर मौजूद �
 - **Archive** (सिर्फ़ **Remove records for missing images** और **Archive untracked files**): हर run के लिए एक नया फ़ोल्डर, `outputs/images-archive/gallery-maintenance/<action>-<id>/`।
 
 दोनों को तब तक रखें जब तक आपको पक्का न हो जाए कि हटाए गए records या archived फ़ाइलों की ज़रूरत नहीं पड़ेगी। Maintenance, archived फ़ाइलों को वापस gallery में import नहीं करता।
+
+## Precise files in backups, deletes and recovery
+
+An image saved with [precise image storage](/configuration/invokeai-yaml/#precise-image-storage) has its exact pixels in `outputs/images/precise/`. Which images have such a file is recorded in the database, so the folder and the database belong together.
+
+- **Backup.** Back up `outputs/images/precise/` together with `outputs/images` and the database. A backup without the folder keeps every gallery image, but nodes that read an image's exact pixels fail for the images that had one, and so does their 16-bit download.
+- **Moves.** A move relocates the precise file of each image that has one, in the same step as its image and thumbnail, and keeps the folder on the same volume.
+- **Delete.** Deleting an image deletes its precise file with it. Deleting the folder yourself does not remove the records: the images stay in the Gallery without their exact pixels.
+- **Restoring an older database.** Precise files that no restored record names are not part of any image. Gallery maintenance archives them instead of deleting them.
+- **Turning the setting off.** Existing precise files and the images that own them keep working; only new precise saves stop.

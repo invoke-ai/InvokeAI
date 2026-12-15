@@ -1,4 +1,5 @@
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -62,6 +63,45 @@ describe('downloadGalleryArchive', () => {
     mocks.apiFetchRaw.mockResolvedValue(new Response(null, { status: 410 }));
 
     await expect(downloadGalleryArchive({ imageNames: ['a.png'] })).rejects.toThrow('no longer available');
+  });
+
+  it('sends the export format and keeps polling a 16-bit archive with no time bound, unlike a plain one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      mocks.apiFetchJson.mockResolvedValue({ bulk_download_item_name: 'hdr.zip' });
+      // Each wait advances the clock two hours: no elapsed time ends an archive that is still being built.
+      mocks.sleep.mockImplementation(() => {
+        vi.advanceTimersByTime(2 * 60 * 60 * 1000);
+
+        return Promise.resolve();
+      });
+      mocks.apiFetchRaw
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response('zip'));
+
+      const { fileName } = await downloadGalleryArchive({ boardId: 'board-1', exportFormat: 'png16' });
+
+      expect(fileName).toBe('hdr.zip');
+      const init = mocks.apiFetchJson.mock.calls[0]?.[1] as RequestInit;
+      expect(JSON.parse(init.body as string)).toEqual({ board_id: 'board-1', export_format: 'png16' });
+      expect(mocks.apiFetchRaw).toHaveBeenCalledTimes(3);
+
+      mocks.apiFetchRaw.mockReset();
+      mocks.apiFetchRaw.mockResolvedValue(new Response(null, { status: 404 }));
+      await expect(downloadGalleryArchive({ boardId: 'board-1' })).rejects.toThrow('Timed out');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('passes the 503 for a busy 16-bit archive on as an ApiError without polling', async () => {
+    mocks.apiFetchJson.mockRejectedValue(new ApiError('{"detail":"busy"}', 503, { 'Retry-After': '30' }));
+
+    await expect(downloadGalleryArchive({ boardId: 'board-1', exportFormat: 'png16' })).rejects.toMatchObject({
+      status: 503,
+    });
+    expect(mocks.apiFetchRaw).not.toHaveBeenCalled();
   });
 
   it('resumes claimed archives once ready and skips ones that are gone', async () => {

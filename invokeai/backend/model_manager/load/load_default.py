@@ -352,9 +352,16 @@ class ModelLoader(ModelLoaderBase):
         model_base = self._app_config.models_path
         return (model_base / config.path).resolve()
 
-    def _torch_dtype_avoiding_float16(self) -> torch.dtype:
-        """The configured dtype on this loader's device, except float16 (`TorchDevice.dtype_avoiding_float16`)."""
-        return TorchDevice.dtype_avoiding_float16(self._torch_dtype, self._torch_device)
+    def _autoencoder_dtype(self, otherwise: Optional[torch.dtype] = None) -> torch.dtype:
+        """The dtype a VAE decoder covered by `precise_image_storage` loads in (`TorchDevice.autoencoder_dtype`).
+
+        Float32 under the setting. Off: `otherwise`, the dtype the loader gave this VAE before the setting existed,
+        or when it gave none the configured dtype except float16. Only a VAE's loader asks; a transformer or text
+        encoder keeps the dtype it has.
+        """
+        return TorchDevice.autoencoder_dtype(
+            self._torch_dtype, self._torch_device, self._app_config.precise_image_storage, otherwise
+        )
 
     def _get_execution_device(
         self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None
@@ -447,6 +454,10 @@ class ModelLoader(ModelLoaderBase):
             self._fp8_storage_asked_for(config, submodel_type)
             and fp8_storage_verdict(config.base, config.type, config.format).supported
         )
+        dtype = self._select_model_dtype(config, submodel_type, device)
+        if submodel_type is SubModelType.VAE:
+            # A pipeline's VAE decodes in float32 under `precise_image_storage`; off, it keeps the loader's dtype.
+            dtype = self._autoencoder_dtype(dtype)
         compute = checkpoint and should_keep_fp8_weights(device)
         # Do not initialize accelerator runtimes for unrelated components. A failed probe gives this
         # load a conservative full-width key; a later load may retry and keep a separate copy until eviction.
@@ -457,7 +468,7 @@ class ModelLoader(ModelLoaderBase):
             config=config,
             submodel_type=submodel_type,
             device=device,
-            dtype=self._select_model_dtype(config, submodel_type, device),
+            dtype=dtype,
             fp8_compute=compute,
             storage_supported=storage,
             layerwise_storage=layerwise_requested and storage,

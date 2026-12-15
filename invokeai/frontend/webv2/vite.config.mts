@@ -145,6 +145,10 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/platform/react/isEventFromOwnDom.ts',
   '/features/gallery/ui/GalleryItemSearch.tsx',
   '/workbench/image-actions/GalleryBoardDestinationGroups.tsx',
+  // The image menus (editor boot), the Gallery's board menu and the lazy app/help menus share the deployment config
+  // query and the export-format probe; alone each costs a request.
+  '/platform/runtime/frontendConfig.ts',
+  '/workbench/image-actions/useImageExportFormats.ts',
   '/workbench/widgets/layers/layerTypeIcon.ts',
   '/platform/ui/ScrollableMenuContent.tsx',
   '/app/GalleryUiAdapter.tsx',

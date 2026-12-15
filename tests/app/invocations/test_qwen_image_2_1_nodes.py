@@ -351,7 +351,7 @@ def test_a_decode_reads_and_writes_exactly_what_the_pipeline_does() -> None:
 
     context = SimpleNamespace(
         tensors=SimpleNamespace(load=lambda _name: latents),
-        images=SimpleNamespace(save=save),
+        images=SimpleNamespace(save=save, precise_storage_enabled=False),
         models=SimpleNamespace(
             load=lambda _identifier: SimpleNamespace(
                 compute_device=torch.device("cpu"), model=vae, model_on_device=on_device
@@ -440,7 +440,9 @@ def test_a_decode_reserves_its_estimate_on_the_vaes_compute_device(meta_is_miope
         vae,
         reservations,
         tensors=SimpleNamespace(load=lambda _name: torch.zeros(1, LATENT_CHANNELS, 96, 96)),
-        images=SimpleNamespace(save=lambda image: SimpleNamespace(image_name="out.png", width=64, height=64)),
+        images=SimpleNamespace(
+            precise_storage_enabled=False, save=lambda image: SimpleNamespace(image_name="out.png", width=64, height=64)
+        ),
     )
     QwenImage21LatentsToImageInvocation.model_construct(
         latents=LatentsField(latents_name="latents"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
@@ -491,7 +493,9 @@ def test_an_encode_reserves_its_estimate_on_the_vaes_compute_device(
     context = _vae_context(
         _EncodingVAE(),
         reservations,
-        images=SimpleNamespace(get_pil=lambda _name: Image.new("RGB", (side, side))),
+        images=SimpleNamespace(
+            has_precise_asset=lambda _name: False, get_pil=lambda _name: Image.new("RGB", (side, side))
+        ),
         tensors=SimpleNamespace(save=lambda tensor: "latents"),
     )
     QwenImage21ImageToLatentsInvocation.model_construct(
@@ -1183,7 +1187,9 @@ def test_a_reference_encodes_at_its_reading_size_with_its_alpha_normalized_in_bf
         yield ({}, vae)
 
     context = SimpleNamespace(
-        images=SimpleNamespace(get_pil=lambda _name: Image.new("RGBA", (500, 300), (255, 0, 0, 64))),
+        images=SimpleNamespace(
+            get_pil=lambda _name: Image.new("RGBA", (500, 300), (255, 0, 0, 64)), has_precise_asset=lambda _name: False
+        ),
         models=SimpleNamespace(
             load=lambda _identifier: SimpleNamespace(
                 compute_device=torch.device("cpu"), model=vae, model_on_device=on_device

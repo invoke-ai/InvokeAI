@@ -23,3 +23,11 @@ class BulkDownloadParametersException(BulkDownloadException):
     def __init__(self, message="No image names or board ID provided"):
         super().__init__(message)
         self.message = message
+
+
+class BulkDownloadBusyError(BulkDownloadException):
+    """Exception raised when a 16-bit download is requested while another one is being built."""
+
+    def __init__(self, message="Another 16-bit bulk download is being prepared"):
+        super().__init__(message)
+        self.message = message

@@ -1,5 +1,5 @@
 import type { GalleryMediaUsageReport } from '@features/gallery/mediaUsage';
-import type { GalleryItemActionContext, GalleryItemActions } from '@features/gallery/react';
+import type { GalleryArchiveOptions, GalleryItemActionContext, GalleryItemActions } from '@features/gallery/react';
 import type { VaeModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 import type { VideoConditioningRole } from '@features/video';
@@ -58,7 +58,7 @@ import {
   type AccountScope,
 } from '@platform/state/accountLifecycle';
 import { useExternalStoreSelector } from '@platform/state/selectors';
-import { getApiErrorMessage } from '@platform/transport/http';
+import { ApiError, getApiErrorMessage } from '@platform/transport/http';
 import { socketHub } from '@platform/transport/socketHub';
 import { toaster } from '@platform/ui/toaster';
 import { useQueryClient } from '@tanstack/react-query';
@@ -125,7 +125,9 @@ export interface ImageActions extends GalleryItemActions {
     metadata: GalleryImageMetadata | null
   ) => ImageRecallCapabilities;
   downloadImage: (image: GalleryImage) => Promise<void>;
-  downloadImages: (imageNames: string[]) => Promise<void>;
+  downloadImages: (imageNames: string[], options?: GalleryArchiveOptions) => Promise<void>;
+  /** Saves the 16-bit PNG the server exports from the image's precise asset, not a copy of the gallery PNG. */
+  downloadImagePng16: (image: GalleryImage) => Promise<void>;
   generatePbrMaps: (image: GalleryImage) => Promise<void>;
   loadImageWorkflow: (image: GalleryImage) => Promise<void>;
   loadVideoWorkflow: (item: GalleryVideoItem) => Promise<void>;
@@ -1028,7 +1030,11 @@ export const useImageActions = ({
         }
       }
     };
-    const downloadItems = async (items: GalleryItemRef[], loadedItems: GalleryItem[] = []): Promise<void> => {
+    const downloadItems = async (
+      items: GalleryItemRef[],
+      loadedItems: GalleryItem[] = [],
+      options: GalleryArchiveOptions = {}
+    ): Promise<void> => {
       const owner = captureAccountScope();
       const loadedByKey = new Map(loadedItems.map((item) => [toGalleryItemKey(item), item]));
       const imageNames = items.filter((item) => item.kind === 'image').map((item) => item.name);
@@ -1046,25 +1052,53 @@ export const useImageActions = ({
         });
       }
 
-      for (let offset = 0; offset < imageNames.length; offset += GALLERY_REQUEST_MAX_NAMES) {
-        const archiveNames = imageNames.slice(offset, offset + GALLERY_REQUEST_MAX_NAMES);
+      // The archives are built on the server before they can be saved; a toast shows the wait and closes with the
+      // result.
+      const progressToast =
+        imageNames.length > 0
+          ? toaster.create({
+              duration: Number.POSITIVE_INFINITY,
+              title: t(
+                options.exportFormat === 'png16'
+                  ? 'widgets.gallery.itemActions.download.preparingPng16'
+                  : 'widgets.gallery.itemActions.download.preparing'
+              ),
+              type: 'loading',
+            })
+          : undefined;
 
-        try {
-          const { blob, fileName } = await galleryTransfers.downloadArchive({
-            imageNames: archiveNames,
-            signal: owner.signal,
-          });
+      try {
+        for (let offset = 0; offset < imageNames.length; offset += GALLERY_REQUEST_MAX_NAMES) {
+          const archiveNames = imageNames.slice(offset, offset + GALLERY_REQUEST_MAX_NAMES);
 
-          assertAccountScopeCurrent(owner);
-          downloadBlob(blob, fileName);
-          savedFileCount += 1;
-          succeededCount += archiveNames.length;
-        } catch {
-          if (!isAccountScopeCurrent(owner)) {
-            return;
+          try {
+            const { blob, fileName } = await galleryTransfers.downloadArchive({
+              exportFormat: options.exportFormat,
+              imageNames: archiveNames,
+              signal: owner.signal,
+            });
+
+            assertAccountScopeCurrent(owner);
+            downloadBlob(blob, fileName);
+            savedFileCount += 1;
+            succeededCount += archiveNames.length;
+          } catch (error: unknown) {
+            if (!isAccountScopeCurrent(owner)) {
+              return;
+            }
+
+            if (error instanceof ApiError && error.status === 503) {
+              recordError(new Error(t('widgets.gallery.archiveBusy')));
+              return;
+            }
+
+            failedCount += archiveNames.length;
           }
-
-          failedCount += archiveNames.length;
+        }
+      } finally {
+        // Without an id, dismiss would close every toast.
+        if (progressToast) {
+          toaster.dismiss(progressToast);
         }
       }
 
@@ -1189,7 +1223,63 @@ export const useImageActions = ({
           recordError(error);
         }
       },
-      downloadImages: (imageNames) => downloadItems(imageNames.map((name) => ({ kind: 'image', name }))),
+      downloadImages: (imageNames, options) =>
+        downloadItems(
+          imageNames.map((name) => ({ kind: 'image', name })),
+          [],
+          options
+        ),
+      downloadImagePng16: async (image) => {
+        const owner = captureAccountScope();
+
+        // Exports take seconds and nothing else shows them running. A toast only: the notification center keeps the
+        // result, not the wait. It closes with the result below, an account change included.
+        const progressToast = toaster.create({
+          duration: Number.POSITIVE_INFINITY,
+          title: t('widgets.gallery.itemActions.exportPng16.preparing'),
+          type: 'loading',
+        });
+        // Without an id, dismiss would close every toast.
+        const closeProgress = () => toaster.dismiss(progressToast);
+
+        try {
+          const { blob, fileName } = await galleryTransfers.exportImage({
+            format: 'png16',
+            imageName: image.imageName,
+            signal: owner.signal,
+          });
+
+          assertAccountScopeCurrent(owner);
+          downloadBlob(blob, fileName);
+          closeProgress();
+          recordSuccess(t('widgets.gallery.itemActions.exportPng16.success'), fileName);
+        } catch (error: unknown) {
+          closeProgress();
+
+          if (!isAccountScopeCurrent(owner)) {
+            return;
+          }
+
+          // The server is single-flight and gives a reason when the image cannot be exported; retrying is the user's choice.
+          const status = error instanceof ApiError ? error.status : null;
+          const reason =
+            status === 503
+              ? t('widgets.gallery.itemActions.exportPng16.busy')
+              : status === 409
+                ? getApiErrorMessage(error, t('widgets.gallery.itemActions.exportPng16.unavailable'))
+                : status === 404
+                  ? t('widgets.gallery.itemActions.exportPng16.notFound')
+                  : status === 403
+                    ? t('widgets.gallery.itemActions.exportPng16.forbidden')
+                    : t('widgets.gallery.itemActions.exportPng16.failed');
+
+          notifications.add({
+            kind: 'error',
+            title: t('widgets.gallery.itemActions.exportPng16.failedTitle'),
+            message: reason,
+          });
+        }
+      },
       generatePbrMaps: async (image) => {
         const owner = captureAccountScope();
         const galleryValues = getLatestWidgetValues('gallery');

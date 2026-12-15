@@ -18,12 +18,12 @@ from invokeai.app.services.model_records.missing_models import is_model_missing
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_default import _vae_dtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import (
     DECODE_LINES,
-    FLUX_PIPELINE_VAE_DTYPE,
     FORCE_TILED_BASES,
     VAE_WEIGHTS_ALLOWANCE_BYTES,
     VaeDtypes,
     build_plan,
     case_sides,
+    own_vae_dtype,
     vae_source,
 )
 from invokeai.backend.model_manager.configs.base import ModelRole
@@ -162,7 +162,7 @@ def test_each_covered_base_plans_the_lines_its_decode_runs(base, precision, esti
     assert all(bool(case.settings) == (base == BaseModelType.StableDiffusion1) for case in plan.cases)
 
 
-FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16")
+FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16", flux_pipeline="bf16")
 """`precision: float32`: the standalone FLUX VAE loaders keep it; a Z-Image pipeline's own VAE still loads in bf16."""
 
 
@@ -251,7 +251,7 @@ def test_a_pipeline_decodes_in_the_dtype_its_own_vae_loads_in(pipeline, line) ->
         _model("a-cpu-vae", vae_base, ModelType.VAE, cpu_only=True),
         _model("b-gpu-vae", vae_base, ModelType.VAE, cpu_only=False),
     ]
-    vaes = VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp16")
+    vaes = VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp16", flux_pipeline="bf16")
 
     assert _lines_of(_plan(pipeline, standalone, vae_dtypes=vaes)) == {(line, ())}
 
@@ -290,7 +290,7 @@ def test_a_flux2_model_without_its_own_vae_decodes_with_its_component_source_vae
     """Generate gives a GGUF or checkpoint FLUX.2 model an installed FLUX.2 pipeline as its component source
     (`getAutoFlux2ComponentSourceModel`), and the FLUX.2 model loader node decodes with that pipeline's VAE. A standalone
     Qwen3 8B encoder is installed, as one that fits no pipeline needs."""
-    vaes = VaeDtypes(standalone_flux="fp16", z_image_pipeline="bf16")
+    vaes = VaeDtypes(standalone_flux="fp16", z_image_pipeline="bf16", flux_pipeline="bf16")
 
     assert _lines_of(_plan(GGUF_KLEIN_9B, [*sources, QWEN3_8B], vae_dtypes=vaes)) == {(line, ())}
 
@@ -309,13 +309,13 @@ FLUX2_VAE = _model("flux2-vae", BaseModelType.Flux2, ModelType.VAE)
 GGUF_DEV = _model("dev-gguf", BaseModelType.Flux2, format="gguf_quantized", variant=Flux2VariantType.Dev)
 SDNQ_DEV = _sdnq_pipeline("dev-sdnq", BaseModelType.Flux2, variant=Flux2VariantType.Dev)
 MISTRAL = _model("mistral", BaseModelType.Any, ModelType.MistralEncoder, variant=MistralVariantType.Mistral24B)
-FP16_VAES = VaeDtypes(standalone_flux="fp16", z_image_pipeline="bf16")
+FP16_VAES = VaeDtypes(standalone_flux="fp16", z_image_pipeline="bf16", flux_pipeline="bf16")
 """A standalone FLUX.2 VAE decodes in fp16, apart from a pipeline's own bf16."""
 
 
 @pytest.mark.parametrize(
     "target, line",
-    [(GGUF_KLEIN_9B, f"decode_{FLUX_PIPELINE_VAE_DTYPE}"), (GGUF_DEV, "decode_fp16")],
+    [(GGUF_KLEIN_9B, "decode_bf16"), (GGUF_DEV, "decode_fp16")],
     ids=["klein-takes-the-sdnq-pipelines-vae", "dev-decodes-with-the-standalone-vae"],
 )
 def test_an_sdnq_flux2_pipeline_is_a_component_source_for_klein_only(target, line) -> None:
@@ -343,7 +343,7 @@ def test_a_diffusers_klein_pipeline_gives_a_dev_model_its_vae_beside_a_mistral_e
     plan = _plan(GGUF_DEV, models, vae_dtypes=FP16_VAES)
 
     assert vae_source(GGUF_DEV, models) is klein
-    assert _lines_of(plan) == {(f"decode_{FLUX_PIPELINE_VAE_DTYPE}", ())}
+    assert _lines_of(plan) == {("decode_bf16", ())}
 
 
 def test_an_sdnq_dev_model_decodes_with_a_standalone_vae_not_its_own() -> None:
@@ -352,7 +352,7 @@ def test_an_sdnq_dev_model_decodes_with_a_standalone_vae_not_its_own() -> None:
     dev = _model("dev-diffusers", BaseModelType.Flux2, format="diffusers", variant=Flux2VariantType.Dev)
 
     assert _lines_of(_plan(SDNQ_DEV, [FLUX2_VAE, MISTRAL], vae_dtypes=FP16_VAES)) == {("decode_fp16", ())}
-    assert _lines_of(_plan(SDNQ_DEV, [dev], vae_dtypes=FP16_VAES)) == {(f"decode_{FLUX_PIPELINE_VAE_DTYPE}", ())}
+    assert _lines_of(_plan(SDNQ_DEV, [dev], vae_dtypes=FP16_VAES)) == {("decode_bf16", ())}
 
 
 @pytest.mark.parametrize(
@@ -733,8 +733,8 @@ def test_a_flux_sdnq_pipeline_decodes_with_its_own_vae_whatever_its_default_vae(
 
     plan = _plan(sdnq, [cpu], vae_dtypes=FP32_VAES)
 
-    assert plan.supported and _lines_of(plan) == {(f"decode_{FLUX_PIPELINE_VAE_DTYPE}", ())}
-    assert _lines_of(_plan(sdnq, [cpu])) == {(f"decode_{FLUX_PIPELINE_VAE_DTYPE}", ())}
+    assert plan.supported and _lines_of(plan) == {("decode_bf16", ())}
+    assert _lines_of(_plan(sdnq, [cpu])) == {("decode_bf16", ())}
 
 
 @pytest.mark.parametrize(
@@ -1000,17 +1000,25 @@ def _dtype_of(model: torch.nn.Module) -> str:
     return dtype_name(next(model.parameters()).dtype)
 
 
+def _precise_off(loader):
+    """The state a loader reads its VAE dtype from, with `precise_image_storage` off."""
+    loader._app_config = SimpleNamespace(precise_image_storage=False)
+    loader._torch_dtype = torch.float16
+    loader._torch_device = torch.device("cpu")
+    return loader
+
+
 @pytest.mark.parametrize("on_disk", [torch.bfloat16, torch.float32], ids=["bf16-on-disk", "fp32-on-disk"])
 @pytest.mark.parametrize(
     "vae_class", [AutoencoderKLFlux2, AutoencoderKL], ids=["flux2-autoencoder", "generic-autoencoder-fallback"]
 )
 def test_a_flux2_sdnq_pipelines_own_vae_loads_in_the_dtype_the_plan_sizes_for(tmp_path: Path, vae_class, on_disk):
     _save_tiny_vae(tmp_path / "vae", vae_class, on_disk)
-    loader = Flux2SDNQCheckpointModel.__new__(Flux2SDNQCheckpointModel)
+    loader = _precise_off(Flux2SDNQCheckpointModel.__new__(Flux2SDNQCheckpointModel))
 
     vae = loader._load_vae(SimpleNamespace(path=str(tmp_path), submodels=None))
 
-    assert _dtype_of(vae) == FLUX_PIPELINE_VAE_DTYPE
+    assert _dtype_of(vae) == "bf16"
 
 
 @pytest.mark.parametrize("safe_dtype", [torch.bfloat16, torch.float16], ids=["bf16-safe", "no-bf16"])
@@ -1019,18 +1027,18 @@ def test_a_z_image_sdnq_pipelines_own_vae_loads_in_the_bf16_safe_dtype_the_plan_
 ):
     _save_tiny_vae(tmp_path / "vae", AutoencoderKL, torch.bfloat16)
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", classmethod(lambda cls, device=None: safe_dtype))
-    loader = ZImageSDNQCheckpointModel.__new__(ZImageSDNQCheckpointModel)
+    loader = _precise_off(ZImageSDNQCheckpointModel.__new__(ZImageSDNQCheckpointModel))
 
     vae = loader._load_vae(SimpleNamespace(path=str(tmp_path), submodels=None))
 
-    assert _dtype_of(vae) == _vae_dtypes(torch.device("cpu")).z_image_pipeline == dtype_name(safe_dtype)
+    assert _dtype_of(vae) == _vae_dtypes(torch.device("cpu"), False).z_image_pipeline == dtype_name(safe_dtype)
 
 
 def test_a_flux_sdnq_pipelines_plain_vae_loads_in_the_dtype_the_plan_sizes_for(tmp_path: Path):
     _save_tiny_vae(tmp_path / "vae", AutoencoderKL, torch.float32)
-    loader = FluxSDNQDiffusersModel.__new__(FluxSDNQDiffusersModel)
+    loader = _precise_off(FluxSDNQDiffusersModel.__new__(FluxSDNQDiffusersModel))
 
-    assert _dtype_of(loader._load_vae(tmp_path / "vae")) == FLUX_PIPELINE_VAE_DTYPE
+    assert _dtype_of(loader._load_vae(tmp_path / "vae")) == "bf16"
 
 
 def test_a_flux2_diffusers_pipelines_own_vae_loads_in_the_dtype_the_plan_sizes_for(tmp_path: Path):
@@ -1040,10 +1048,11 @@ def test_a_flux2_diffusers_pipelines_own_vae_loads_in_the_dtype_the_plan_sizes_f
     loader._torch_device = torch.device("cpu")
     loader._torch_dtype = torch.float32
     loader._apply_fp8_layerwise_casting = lambda model, config, submodel_type: model
+    loader._app_config = SimpleNamespace(precise_image_storage=False)
 
     vae = loader._load_model(SimpleNamespace(path=str(tmp_path), repo_variant=None), SubModelType.VAE)
 
-    assert _dtype_of(vae) == FLUX_PIPELINE_VAE_DTYPE
+    assert _dtype_of(vae) == "bf16"
 
 
 @pytest.mark.parametrize("precision, expected", [("float32", "fp32"), ("bfloat16", "bf16"), ("auto", "bf16")])
@@ -1058,7 +1067,39 @@ def test_the_service_reads_a_standalone_flux_vaes_dtype_from_the_precision_setti
     # The bf16 probe on a card that has it; no CUDA device is needed for the answer.
     monkeypatch.setattr(torch, "empty", lambda *args, dtype, device: empty(0, dtype=dtype))
 
-    assert _vae_dtypes(GPU).standalone_flux == expected
+    assert _vae_dtypes(GPU, False).standalone_flux == expected
+
+
+@pytest.mark.parametrize("precision", ["auto", "bfloat16", "float32"])
+def test_the_service_sizes_every_covered_flux_vae_decode_in_float32_under_precise_storage(
+    monkeypatch: pytest.MonkeyPatch, precision: str
+):
+    """The loaders run these VAEs in float32 then, whatever the precision setting, and the Diffusers pipelines that
+    force bfloat16 on every submodel give their VAE the same: the plan must size that."""
+    monkeypatch.setattr(get_config(), "precision", precision)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda device=None: "NVIDIA GeForce RTX 4090")
+    empty = torch.empty
+    monkeypatch.setattr(torch, "empty", lambda *args, dtype, device: empty(0, dtype=dtype))
+
+    vaes = _vae_dtypes(GPU, True)
+
+    assert (vaes.standalone_flux, vaes.z_image_pipeline, vaes.flux_pipeline) == ("fp32", "fp32", "fp32")
+
+
+def test_a_diffusers_flux2_pipeline_and_a_z_image_pipeline_decode_in_the_dtype_their_vae_loads_in() -> None:
+    """Through `own_vae_dtype`: the pipelines' own VAEs, bf16 off and fp32 on, and Ideogram 4's stays as it is."""
+    klein = _model("klein-diffusers", BaseModelType.Flux2, format="diffusers", variant=Flux2VariantType.Klein4B)
+    z_image = _model("z-image", BaseModelType.ZImage, format="diffusers")
+    ideogram = _model("ideogram", BaseModelType.Ideogram4, format="diffusers")
+    off = VaeDtypes(standalone_flux="bf16", z_image_pipeline="bf16", flux_pipeline="bf16")
+    on = VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp32", flux_pipeline="fp32")
+
+    assert [own_vae_dtype(model, off) for model in (klein, z_image, ideogram)] == ["bf16", "bf16", "bf16"]
+    assert [own_vae_dtype(model, on) for model in (klein, z_image, ideogram)] == ["fp32", "fp32", "bf16"]
+    for pipeline in (_model("klein", BaseModelType.Flux2, format="diffusers"), z_image):
+        assert _lines_of(_plan(pipeline, vae_dtypes=on)) == {("decode_fp32", ())}
+    assert _lines_of(_plan(z_image, vae_dtypes=on)) == {("decode_fp32", ())}
 
 
 def _with_default_components(model: SimpleNamespace, **components: str) -> SimpleNamespace:

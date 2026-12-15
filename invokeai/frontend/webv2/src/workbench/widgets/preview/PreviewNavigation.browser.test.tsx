@@ -287,6 +287,11 @@ vi.mock('@workbench/projects/api', async (importOriginal) => ({
 vi.mock('@workbench/hotkeys/firstPartyCommands', () => ({ useRegisterFirstPartyCommands: () => {} }));
 
 vi.mock('@features/gallery/queries', () => ({
+  galleryImageExportFormatsOptions: (_owner: unknown, imageName: string) => ({
+    queryFn: () => [],
+    queryKey: ['test-image-export-formats', imageName],
+    staleTime: 0,
+  }),
   galleryImageMetadataOptions: (_owner: unknown, imageName: string) => ({
     queryFn: () => null,
     queryKey: ['test-image-metadata', imageName],
@@ -2193,6 +2198,7 @@ const createItemMenuActions = (overrides: Partial<ImageActions>): ImageActions =
   downloadItem: vi.fn(() => Promise.resolve()),
   downloadItems: vi.fn(() => Promise.resolve()),
   downloadImage: vi.fn(() => Promise.resolve()),
+  downloadImagePng16: vi.fn(() => Promise.resolve()),
   downloadImages: vi.fn(() => Promise.resolve()),
   generatePbrMaps: vi.fn(() => Promise.resolve()),
   loadImageWorkflow: vi.fn(() => Promise.resolve()),

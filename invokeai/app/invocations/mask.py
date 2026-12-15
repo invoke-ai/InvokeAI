@@ -16,7 +16,10 @@ from invokeai.app.invocations.fields import (
     WithBoard,
     WithMetadata,
 )
+from invokeai.app.invocations.precise_ops import save_precise, unit_pixels, writable
 from invokeai.app.invocations.primitives import BoundingBoxOutput, ImageOutput, MaskOutput
+from invokeai.backend.image_util.raster.composite import convert_channels, unit_srgb_raster
+from invokeai.backend.image_util.raster.descriptor import RasterChannels
 from invokeai.backend.image_util.util import pil_to_np
 
 
@@ -187,7 +190,10 @@ class ApplyMaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
     invert: bool = InputField(default=False, description="Whether to invert the mask.")
 
     def invoke(self, context: InvocationContext) -> ImageOutput:
-        image = context.images.get_pil(self.image.image_name, mode="RGBA")
+        precise = context.images.has_precise_asset(self.image.image_name)
+        image = None if precise else context.images.get_pil(self.image.image_name, mode="RGBA")
+        pixels, channels = unit_pixels(context, self.image.image_name) if precise else (None, None)
+        height, width = pixels.shape[:2] if pixels is not None else (image.height, image.width)
         mask = context.tensors.load(self.mask.tensor_name)
 
         # Squeeze the channel dimension if it exists.
@@ -195,9 +201,9 @@ class ApplyMaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             mask = mask.squeeze(0)
 
         # The mask must cover the image exactly, or numpy would broadcast it (e.g. a one-row mask across every row).
-        if tuple(mask.shape) != (image.height, image.width):
+        if tuple(mask.shape) != (height, width):
             raise ValueError(
-                f"Expected a mask with shape {(image.height, image.width)} (height, width) to match the image, "
+                f"Expected a mask with shape {(height, width)} (height, width) to match the image, "
                 f"got {tuple(mask.shape)}"
             )
 
@@ -211,8 +217,16 @@ class ApplyMaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         # Apply the mask to the alpha channel only. Multiplying by True keeps the original alpha inside the mask and
         # multiplying by False clears it outside. This preserves the image's transparency, including partially
         # transparent pixels such as anti-aliased edges, instead of making them opaque.
+        coverage = mask.cpu().numpy()
+
+        if precise:
+            # The image keeps its precise color; only the alpha takes the mask. No alpha channel means opaque.
+            masked = writable(convert_channels(pixels, channels, RasterChannels.RGBA))
+            masked[..., 3] *= coverage
+            return ImageOutput.build(save_precise(context, unit_srgb_raster(masked)))
+
         masked_image_np = pil_to_np(image)
-        masked_image_np[..., 3] *= mask.cpu().numpy()
+        masked_image_np[..., 3] *= coverage
 
         masked_image = Image.fromarray(masked_image_np, "RGBA")
         image_dto = context.images.save(image=masked_image)

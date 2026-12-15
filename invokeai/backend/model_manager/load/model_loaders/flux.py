@@ -223,7 +223,7 @@ class FluxVAELoader(ModelLoader):
             raise ValueError(f"{model_path.name} is not a FLUX.1 autoencoder: it has no '{_FLUX_VAE_BFL_MARKER}'.")
 
         load_state_dict_ignoring_extras(model, payload, source="FLUX VAE checkpoint", assign=True)
-        model.to(self._torch_dtype_avoiding_float16())
+        model.to(self._autoencoder_dtype())
 
         return model
 
@@ -241,7 +241,7 @@ class Flux2VAEDiffusersLoader(ModelLoader):
 
         model_path = Path(config.path)
 
-        vae_dtype = self._torch_dtype_avoiding_float16()
+        vae_dtype = self._autoencoder_dtype()
 
         model = AutoencoderKLFlux2.from_pretrained(
             model_path,
@@ -328,13 +328,15 @@ class Flux2VAELoader(ModelLoader):
                         mid_block_add_attention=cfg.mid_block_add_attention,
                     )
 
-        # Convert to bfloat16 and load
-        for k in sd.keys():
-            sd[k] = sd[k].to(torch.bfloat16)
+        # Rounded to bfloat16 first, unless this VAE serves a precise image: rounding the weights and widening them
+        # after would give a float32 VAE of bfloat16 weights.
+        if not self._app_config.precise_image_storage:
+            for k in sd.keys():
+                sd[k] = sd[k].to(torch.bfloat16)
 
         load_state_dict_ignoring_extras(model, sd, source="FLUX.2 VAE checkpoint", assign=True)
 
-        model.to(self._torch_dtype_avoiding_float16())
+        model.to(self._autoencoder_dtype())
 
         model = self._apply_fp8_layerwise_casting(model, config, submodel_type)
         return model
@@ -1579,10 +1581,11 @@ class Flux2SDNQCheckpointModel(ModelLoader):
         except Exception:
             cls_name = ""
         # bf16 like `Flux2DiffusersModel`, which forces it for every FLUX.2 pipeline component; without a dtype
-        # diffusers would load the bf16 weights on disk as fp32.
+        # diffusers would load the bf16 weights on disk as fp32. fp32 under `precise_image_storage`.
+        dtype = self._autoencoder_dtype(torch.bfloat16)
         if cls_name == "AutoencoderKLFlux2":
-            return AutoencoderKLFlux2.from_pretrained(vae_dir, torch_dtype=torch.bfloat16, local_files_only=True)
-        return AutoencoderKL.from_pretrained(vae_dir, torch_dtype=torch.bfloat16, local_files_only=True)
+            return AutoencoderKLFlux2.from_pretrained(vae_dir, torch_dtype=dtype, local_files_only=True)
+        return AutoencoderKL.from_pretrained(vae_dir, torch_dtype=dtype, local_files_only=True)
 
     def _load_from_singlefile(self, config: Main_SDNQ_Flux2_Config) -> AnyModel:
         from diffusers import Flux2Transformer2DModel
@@ -2279,14 +2282,17 @@ class FluxSDNQDiffusersModel(ModelLoader):
         """Load VAE - SDNQ or normal."""
         if _is_sdnq_folder(vae_path):
             return self._load_sdnq_vae(vae_path)
-        # Normal VAE, in bf16 like every component of `FluxDiffusersModel`.
-        return AutoencoderKL.from_pretrained(vae_path, torch_dtype=torch.bfloat16, local_files_only=True)
+        # Normal VAE, in bf16 like every component of `FluxDiffusersModel`; fp32 under `precise_image_storage`.
+        return AutoencoderKL.from_pretrained(
+            vae_path, torch_dtype=self._autoencoder_dtype(torch.bfloat16), local_files_only=True
+        )
 
     def _load_sdnq_vae(self, vae_path: Path) -> AnyModel:
         """Load SDNQ-quantized VAE."""
         # Load SDNQ state dict
-        sd = sdnq_sd_loader(vae_path, compute_dtype=torch.bfloat16)
-        cast_unpacked_floats(sd, torch.bfloat16)
+        dtype = self._autoencoder_dtype(torch.bfloat16)
+        sd = sdnq_sd_loader(vae_path, compute_dtype=dtype)
+        cast_unpacked_floats(sd, dtype)
 
         # Load config and create model
         with accelerate.init_empty_weights():

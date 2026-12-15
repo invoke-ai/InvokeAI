@@ -135,8 +135,10 @@ def _decode_ernie(vae_info, packed_latents: torch.Tensor):
     context = SimpleNamespace(
         models=SimpleNamespace(load=lambda _: vae_info),
         tensors=SimpleNamespace(load=lambda _: packed_latents),
+        config=SimpleNamespace(get=lambda: SimpleNamespace(force_tiled_decode=False, auto_tiled_decode=False)),
         images=SimpleNamespace(
-            save=lambda image: SimpleNamespace(image_name="decoded.png", width=image.width, height=image.height)
+            precise_storage_enabled=False,
+            save=lambda image: SimpleNamespace(image_name="decoded.png", width=image.width, height=image.height),
         ),
     )
     invocation = ErnieImageVaeDecodeInvocation.model_construct(
