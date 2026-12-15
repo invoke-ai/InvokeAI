@@ -565,22 +565,6 @@ describe('component policies', () => {
     );
   });
 
-  it('rejects external image generators without a registered invocation node', () => {
-    const model: GenerateModelConfig = {
-      base: 'external',
-      capabilities: { modes: ['txt2img'] },
-      format: 'external_api',
-      key: 'external-unknown',
-      name: 'Unknown External Provider',
-      provider_id: 'future-provider',
-      type: 'external_image_generator',
-    };
-
-    expect(getGenerationValidationReasons(model, createSettings(model))).toContain(
-      "No invocation node registered for external provider 'future-provider'."
-    );
-  });
-
   it('rejects dimensions above the provider maximum on either axis', () => {
     const model: GenerateModelConfig = {
       ...externalModel,
@@ -602,7 +586,12 @@ describe('component policies', () => {
       ...externalModel,
       provider_id: 'seedream',
       provider_model_id: 'seedream-4-5-251128',
-      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true, max_reference_images: 14 },
+      capabilities: {
+        modes: ['txt2img', 'img2img'],
+        supports_reference_images: true,
+        max_reference_images: 14,
+        max_total_images: 15,
+      },
     };
     const settings = createSettings(model, {
       referenceImages: Array.from({ length: 14 }, (_, i) => ({

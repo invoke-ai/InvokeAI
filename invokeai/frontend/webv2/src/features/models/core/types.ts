@@ -157,11 +157,40 @@ export interface ExternalModelCapabilities {
   max_images_per_request?: number | null;
   max_image_size?: ExternalImageSize | null;
   max_reference_images?: number | null;
+  /** Init, reference and output images of one request together. */
+  max_total_images?: number | null;
   allowed_aspect_ratios?: string[] | null;
   aspect_ratio_sizes?: Record<string, ExternalImageSize> | null;
   resolution_presets?: unknown[] | null;
   mask_format?: string;
   input_image_required_for?: ExternalGenerationMode[] | null;
+}
+
+export type ExternalModelOptionValue = string | number | boolean;
+
+/** Per-language overrides of an option's texts (`ExternalModelOption.translations`). */
+export interface ExternalModelOptionTexts {
+  label?: string | null;
+  description?: string | null;
+  value_labels?: Record<string, string> | null;
+}
+
+/** A model-specific request option declared in the external catalog (`ExternalModelOption`). */
+export interface ExternalModelOption {
+  key: string;
+  type: 'enum' | 'boolean' | 'integer' | 'number' | 'string';
+  values?: string[] | null;
+  min?: number | null;
+  max?: number | null;
+  step?: number | null;
+  default?: ExternalModelOptionValue | null;
+  /** Null means the provider decides: nothing is sent. */
+  nullable?: boolean;
+  requires_image_inputs?: boolean;
+  label: string;
+  description?: string | null;
+  value_labels?: Record<string, string> | null;
+  translations?: Record<string, ExternalModelOptionTexts> | null;
 }
 
 /** Another model type the same files serve as, besides the record's primary `type`. */
@@ -217,6 +246,8 @@ export interface ModelConfig {
   provider_id?: string;
   provider_model_id?: string;
   capabilities?: ExternalModelCapabilities | null;
+  /** Catalog-declared request options; null or absent when the model declares none. */
+  options?: ExternalModelOption[] | null;
   [key: string]: unknown;
 }
 

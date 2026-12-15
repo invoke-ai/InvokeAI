@@ -10,6 +10,7 @@ import {
   migrateMiniMaxH3NumFramesValue,
   nodeAcceptsExtraInputs,
 } from './document';
+import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE } from './externalImageOptions';
 import { isHiDiffusionNode, normalizeHiDiffusionInputs } from './fields';
 import { getLayeredPositions } from './graphLayout';
 import { isInvocationNode } from './types';
@@ -87,7 +88,10 @@ export const previewGraphToDocument = (
 
       if (instance) {
         instance.value = structuredClone(value);
-      } else if (nodeAcceptsExtraInputs(graphNode.type)) {
+      } else if (
+        nodeAcceptsExtraInputs(graphNode.type) ||
+        (graphNode.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE && key === 'provider_options')
+      ) {
         Object.defineProperty(node.data.inputs, key, {
           configurable: true,
           enumerable: true,
