@@ -28,8 +28,11 @@ def patch_integrated_cuda(
     monkeypatch.setattr(devices_module, "device_is_integrated", lambda _device: True)
     monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(torch.version, "hip", None)
+    # Integrated CUDA parts are Ampere or newer, so bf16 dtype choices reach the probe.
     monkeypatch.setattr(
-        torch.cuda, "get_device_properties", lambda _device: SimpleNamespace(total_memory=device_total_bytes)
+        torch.cuda,
+        "get_device_properties",
+        lambda _device: SimpleNamespace(total_memory=device_total_bytes, major=8, minor=7),
     )
     monkeypatch.setattr(
         TorchDevice,

@@ -205,6 +205,8 @@ def test_native_constructor_key_matches_real_bfloat_rejection_fallback(family, r
 
     # Exercise the real choose_bfloat16_safe_dtype, including its device-specific TypeError fallback.
     monkeypatch.setattr(torch, "empty", reject_bfloat)
+    # The fixture GPUs are bf16-class, so only the probe decides; real CUDA cannot describe cuda:1.
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (8, 0))
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: True)
     half, full, peer = _device_loaders(cls, tmp_path, ["cuda:0", "xpu:0", "cuda:1"])
     for loader in (half, full, peer):
