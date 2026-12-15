@@ -1,9 +1,10 @@
+from collections.abc import Set
 from logging import Logger
 from typing import TYPE_CHECKING
 
+from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
-from invokeai.backend.model_manager.starter_models import STARTER_MODELS
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 
 if TYPE_CHECKING:
@@ -11,34 +12,41 @@ if TYPE_CHECKING:
 
 
 def sync_configured_external_starter_models(
+    catalog: ExternalCatalog,
     configured_provider_ids: set[str],
     model_manager: "ModelManagerServiceBase",
     logger: Logger,
+    dismissed: Set[str],
 ) -> list[str]:
-    """Queue missing external starter models for configured providers."""
+    """Queue the catalog's models that are not installed yet, for configured providers.
+
+    A model counts as installed when a record has its provider and model IDs, or its source: the same entry by either
+    reading. Sources in `dismissed` are models the admin deleted on purpose; they are not queued again.
+    """
 
     if not configured_provider_ids:
         return []
 
-    installed_sources = {
-        model.source
+    installed = [
+        model
         for model in model_manager.store.search_by_attr(
             base_model=BaseModelType.External,
             model_type=ModelType.ExternalImageGenerator,
         )
-        if isinstance(model, ExternalApiModelConfig) and model.source
-    }
+        if isinstance(model, ExternalApiModelConfig)
+    ]
+    installed_sources = {model.source for model in installed if model.source}
+    installed_ids = {(model.provider_id, model.provider_model_id) for model in installed}
 
     queued_sources: list[str] = []
-    for starter_model in STARTER_MODELS:
-        if not starter_model.source.startswith("external://"):
+    for model in catalog.models:
+        if model.provider_id not in configured_provider_ids:
             continue
+        starter_model = model.to_starter_model()
 
-        provider_id = starter_model.source.removeprefix("external://").split("/", 1)[0]
-        if provider_id not in configured_provider_ids:
+        if starter_model.source in installed_sources or (model.provider_id, model.provider_model_id) in installed_ids:
             continue
-
-        if starter_model.source in installed_sources:
+        if starter_model.source in dismissed:
             continue
 
         model_manager.install.heuristic_import(
