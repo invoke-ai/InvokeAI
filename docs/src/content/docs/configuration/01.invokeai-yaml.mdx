@@ -230,6 +230,22 @@ attention_backend 'flash' is not possible for attention in flux_denoise: this Py
 
 The PiD decoder's attention is ranked the same way, but not reported. Images can differ slightly between kernels at the same seed. On the CPU and on Apple Silicon, PyTorch picks its kernels itself and the ranking does not apply.
 
+#### SD1.5 and SDXL Speed
+
+Two opt-in settings speed up SD1.5 and SDXL, and can change the image at the same seed. [SD1.5 and SDXL Speed](/configuration/optimization/sd-speed/) has the measurements and the details.
+
+`fp16_accumulation` runs the float16 matrix multiplications of the SD1.5, SDXL and SDXL refiner UNet with float16 accumulation, measured 1.15 to 1.2 times faster per denoising step on an RTX 4090. It affects only float16 models on NVIDIA GPUs: not bfloat16 models, SD2, AMD (ROCm), the CPU or Apple Silicon. PyTorch's flag is process-wide, so other work in the same process that runs while an SD1.5 or SDXL denoise is in progress (another session, a prompt-expansion model) also accumulates in float16 for that time.
+
+```yaml
+fp16_accumulation: false # default value
+```
+
+`sd_vae_half_precision` chooses the half-precision dtype of the SD1.5 and SDXL VAE nodes (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask) when they do not run in float32. The Invoke interface runs them in float32 unless VAE Precision is set to FP16, so the setting acts there once it is; under `bfloat16` that FP16 means bfloat16. `float16` is the default and the more precise; some VAEs overflow in it and produce black images. `bfloat16` has float32's range, so that overflow does not happen, and is slightly less precise. Either way, a VAE that overflows in float16 is rerun once in bfloat16 and remembered until restart; the fallback and `bfloat16` itself are float32 on the CPU and on devices without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)). On AMD with MIOpen, bfloat16 can need more working memory than float16: up to about 3x for decodes on Windows. AMD GPUs of every generation keep bfloat16; it is not measured on older ones such as the RX 6000 series.
+
+```yaml
+sd_vae_half_precision: float16 # default value
+```
+
 #### Image Subfolder Strategy
 
 By default, generated images are stored in a single flat directory under `outputs/images/`. The `image_subfolder_strategy` setting lets you organize newly-created images into subfolders automatically. You can edit this setting in `invokeai.yaml` or, as an admin user, under **Settings → Server → Image storage**.

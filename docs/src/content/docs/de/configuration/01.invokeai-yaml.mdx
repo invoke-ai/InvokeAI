@@ -230,6 +230,22 @@ attention_backend 'flash' is not possible for attention in flux_denoise: this Py
 
 Die Attention des PiD-Decoders wird genauso eingereiht, aber nicht gemeldet. Bilder können sich zwischen Kerneln beim selben Seed leicht unterscheiden. Auf der CPU und auf Apple Silicon wählt PyTorch seine Kernel selbst, und die Rangfolge gilt nicht.
 
+#### SD1.5- und SDXL-Geschwindigkeit
+
+Zwei optionale Einstellungen beschleunigen SD1.5 und SDXL und können das Bild beim selben Seed verändern. [SD1.5- und SDXL-Geschwindigkeit](/configuration/optimization/sd-speed/) enthält die Messungen und die Details.
+
+`fp16_accumulation` führt die float16-Matrixmultiplikationen des UNet von SD1.5, SDXL und dem SDXL-Refiner mit float16-Akkumulation aus, gemessen 1,15- bis 1,2-mal schneller pro Entrauschungsschritt auf einer RTX 4090. Sie betrifft nur float16-Modelle auf NVIDIA-GPUs: keine bfloat16-Modelle, kein SD2, kein AMD (ROCm), keine CPU und kein Apple Silicon. Das Flag von PyTorch gilt für den ganzen Prozess, daher akkumuliert auch andere Arbeit im selben Prozess, die läuft, während ein SD1.5- oder SDXL-Denoise läuft (eine andere Sitzung, ein Modell zur Prompt-Erweiterung), für diese Zeit in float16.
+
+```yaml
+fp16_accumulation: false # default value
+```
+
+`sd_vae_half_precision` wählt den Datentyp halber Genauigkeit der SD1.5- und SDXL-VAE-Nodes (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask), wenn sie nicht in float32 laufen. Die Invoke-Oberfläche führt sie in float32 aus, solange VAE Precision nicht auf FP16 steht, dort wirkt die Einstellung also erst dann; unter `bfloat16` bedeutet dieses FP16 bfloat16. `float16` ist der Standard und der genauere; manche VAEs laufen darin über und erzeugen schwarze Bilder. `bfloat16` hat den Wertebereich von float32, sodass dieser Überlauf nicht vorkommt, und ist etwas ungenauer. In beiden Fällen wird ein VAE, der in float16 überläuft, einmal in bfloat16 wiederholt, und das bleibt bis zum Neustart gemerkt; der Fallback und `bfloat16` selbst sind float32 auf der CPU und auf Geräten ohne bfloat16-Hardware (NVIDIA-GPUs vor Ampere (RTX-30-Serie, A100)). Auf AMD mit MIOpen kann bfloat16 mehr VRAM für Berechnungen brauchen als float16: unter Windows beim Dekodieren bis etwa das Dreifache. AMD-GPUs aller Generationen behalten bfloat16; auf älteren wie der RX-6000-Serie ist das nicht gemessen.
+
+```yaml
+sd_vae_half_precision: float16 # default value
+```
+
 #### Strategie für Bild-Unterordner
 
 Standardmäßig werden generierte Bilder in einem einzigen flachen Verzeichnis unter `outputs/images/` gespeichert. Mit der Einstellung `image_subfolder_strategy` können Sie neu erstellte Bilder automatisch in Unterordnern organisieren. Sie können diese Einstellung in `invokeai.yaml` bearbeiten oder als Administrator unter **Settings → Server → Image storage**.
