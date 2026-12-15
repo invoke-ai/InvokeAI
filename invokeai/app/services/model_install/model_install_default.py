@@ -1813,13 +1813,13 @@ class ModelInstallService(ModelInstallServiceBase):
         # setting the entry aside just then.
         #
         # A source directory, `.staging` or `.locks` that is a symlink or junction is checked right before anything in
-        # the cache is renamed or removed through it, and again under the lock before publishing (a link made in
-        # between is not guarded against). Under the lock, publishing first checks that the staging directory is still
-        # the one this call made, and refuses a download that is itself a link. Hits write nothing, so a linked source
-        # directory holding a finished entry is served. A link to a repo directory or file is served only if what it
-        # leads to is finished; otherwise it fails the call like any entry that cannot be read. The cleanup removes the staging directory (and its lock
-        # file) only if it is still the one this call created, reached through a real `.staging`: a swapped one is
-        # left alone.
+        # the cache is renamed or removed through it, and again under the lock before publishing (a link made in between
+        # is not guarded against). Under the lock, publishing first checks that the staging directory is still the one
+        # this call made, and refuses a download that is itself a link. Hits write nothing, so a linked source directory
+        # holding a finished entry is served. A link to a repo directory or file is served only if what it leads to is
+        # finished; otherwise it fails the call like any entry that cannot be read. The cleanup removes the staging
+        # directory (and its lock file) only if it is still the one this call created, reached through a real
+        # `.staging`: a swapped one is left alone.
         #
         # The per-process lock only avoids downloading the same source twice in one process (parallel multi-GPU
         # sessions requesting the same model, e.g. the LaMa infill model). It is keyed by the cache directory, so
