@@ -1,12 +1,27 @@
 import type * as GalleryQueries from '@features/gallery/queries';
+import type { ModelConfig } from '@features/models';
 import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, KeyboardSensor, MouseSensor, useDraggable, useSensor, useSensors } from '@dnd-kit/core';
 import { getGalleryItemDragData } from '@features/gallery/utility';
-import { addClip, addTrack, addTransition, moveClip, placeVideo, unlinkClip } from '@features/sequence/core/edits';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { addSegmentCandidates } from '@features/sequence';
+import {
+  addClip,
+  addRegion,
+  addTrack,
+  addTransition,
+  createFreeRegion,
+  moveClip,
+  placeVideo,
+  setKeyframe,
+  unlinkClip,
+  updateTrack,
+} from '@features/sequence/core/edits';
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
+import { createDefaultVideoWidgetValues } from '@features/video';
 import { dragWithMouse } from '@platform/browser/mouseDrag.testing';
 import { toaster } from '@platform/ui/toaster';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -18,7 +33,12 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commands, userEvent } from 'vitest/browser';
 
-import { SequenceProjectProvider } from './SequenceProjectContext';
+import { stubGenerationPort } from './generation.testing';
+import {
+  type SequenceGenerationPort,
+  SequenceGenerationProvider,
+  SequenceProjectProvider,
+} from './SequenceProjectContext';
 import { TimelineStoreProvider } from './TimelineContext';
 import { TimelineEditor, type TimelineRuntimeApi, TimelineWidgetView } from './TimelineWidgetView';
 
@@ -46,7 +66,12 @@ const FOX = {
 };
 
 /** What the gallery says of the dropped video's sound; unset, as for a video saved before it was recorded. */
-const sound = vi.hoisted(() => ({ hasAudio: undefined as boolean | undefined }));
+const sound = vi.hoisted(() => ({ hasAudio: undefined as boolean | undefined, unreachable: false }));
+const uploads = vi.hoisted(() => ({ count: 0 }));
+/** Held open, frame grabs wait on it, so a test can edit the timeline while they run. */
+const frameGate = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
+/** The gallery's answer for an image, held the same way. */
+const imageGate = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
 /** The gallery's answer for a video's audio peaks: fox.mp4 at full scale throughout, unless a test holds it. */
 const peaks = vi.hoisted(() => {
   const loud = (_videoName: string) => Promise.resolve({ peaks: new Uint8Array(400).fill(255), peaksPerSecond: 100 });
@@ -56,11 +81,27 @@ vi.mock('@features/gallery', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   galleryItems: {
     resolve: (ref: { name: string }) =>
-      Promise.resolve({
+      (sound.unreachable ? Promise.reject(new Error('offline')) : Promise.resolve()).then(() => ({
         ...FOX,
         ...(sound.hasAudio === undefined ? {} : { hasAudio: sound.hasAudio }),
         name: ref.name,
-      }),
+      })),
+  },
+  galleryImages: {
+    resolve: async (imageName: string) => {
+      await imageGate.wait;
+      return { height: 720, imageName, width: 1280 };
+    },
+  },
+  // Each kept frame gets the next name, so a test can tell the frame before a cut from the one after.
+  galleryTransfers: {
+    upload: () => Promise.resolve({ imageName: `frame-${(uploads.count += 1)}.png` }),
+  },
+}));
+vi.mock('./grabVideoFrame', () => ({
+  grabVideoFrame: async () => {
+    await frameGate.wait;
+    return new Blob(['png']);
   },
 }));
 vi.mock('@features/gallery/queries', async (importOriginal) => {
@@ -97,6 +138,7 @@ let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 let store: TimelineStore;
 let queryClient: QueryClient;
+let generation: SequenceGenerationPort;
 const commandHandlers = new Map<string, () => unknown>();
 const hotkeyKeys = new Map<string, string[]>();
 const repeatIgnored = new Set<string>();
@@ -134,6 +176,19 @@ const DraggedVideo = () => {
   );
 };
 
+const DraggedImage = () => {
+  const { listeners, setNodeRef } = useDraggable({
+    data: getGalleryItemDragData([{ kind: 'image', name: 'key.png' }]),
+    id: 'image',
+  });
+
+  return (
+    <button ref={setNodeRef} type="button" {...listeners}>
+      key
+    </button>
+  );
+};
+
 const Harness = ({ children }: { children?: ReactNode }) => {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -145,14 +200,17 @@ const Harness = ({ children }: { children?: ReactNode }) => {
       <ChakraProvider value={system}>
         <QueryClientProvider client={queryClient}>
           <DndContext sensors={sensors}>
-            <DraggedVideo />
-            <div style={{ display: 'flex', height: 360, width: 960 }}>
-              {children ?? (
-                <TimelineStoreProvider value={store}>
-                  <TimelineEditor runtime={runtime} />
-                </TimelineStoreProvider>
-              )}
-            </div>
+            <SequenceGenerationProvider value={generation}>
+              <DraggedVideo />
+              <DraggedImage />
+              <div style={{ display: 'flex', height: 360, width: 960 }}>
+                {children ?? (
+                  <TimelineStoreProvider value={store}>
+                    <TimelineEditor runtime={runtime} />
+                  </TimelineStoreProvider>
+                )}
+              </div>
+            </SequenceGenerationProvider>
           </DndContext>
         </QueryClientProvider>
       </ChakraProvider>
@@ -174,6 +232,21 @@ const withFox = () => {
   store.load(result.document);
   store.rememberMedia('fox.mp4', 4 * SECOND);
   store.setSnap(false);
+};
+
+seedArchitectureCapabilities();
+const WAN: ModelConfig = {
+  base: 'wan',
+  file_size: 1,
+  format: 'diffusers',
+  hash: 'wan-t2v-hash',
+  key: 'wan-t2v_a14b-diffusers',
+  name: 'Wan 2.2 t2v_a14b',
+  path: 'wan-t2v_a14b-diffusers',
+  source: 'wan-t2v_a14b-diffusers',
+  source_type: 'path',
+  type: 'main',
+  variant: 't2v_a14b',
 };
 
 const doc = () => store.getSnapshot().document;
@@ -215,8 +288,12 @@ const lane = (index: number) => host!.querySelector(`[data-timeline-lane="${doc(
 
 beforeEach(() => {
   sound.hasAudio = undefined;
+  sound.unreachable = false;
+  frameGate.wait = Promise.resolve();
+  imageGate.wait = Promise.resolve();
   peaks.fetch = peaks.loud;
   queryClient = new QueryClient();
+  generation = stubGenerationPort();
   store = createTimelineStore();
   host = document.createElement('div');
   document.body.append(host);
@@ -904,5 +981,473 @@ describe('timeline', () => {
     expect(host!.querySelector('[data-timeline-lane]')).toBeNull();
     expect(commandHandlers.size).toBe(0);
     expect(project.port.read()).toEqual({ schemaVersion: 2, tracks: 'newer' });
+  });
+});
+
+describe('generation regions', () => {
+  const regionElement = () => host!.querySelector<HTMLElement>('[data-region-id]')!;
+  const menuItem = (text: string) =>
+    vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.startsWith(text)
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+  const buttonNamed = (name: string) =>
+    vi.waitFor(() => {
+      const found = [...host!.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent?.trim() === name || button.getAttribute('aria-label') === name
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+  /** fox.mp4 on V1 and A1 (0-4 s) and a region on V1 from 5 s; or, at 0, a 2 s region alone, in view. */
+  const withRegion = (at = 5 * SECOND) => {
+    if (at > 0) {
+      withFox();
+    }
+    const region = createFreeRegion(doc().tracks[0]!.id, at, at > 0 ? 5 * SECOND : 2 * SECOND);
+    store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
+    return region.id;
+  };
+
+  it('adds a region from the menu of an empty spot on a video lane', async () => {
+    withFox();
+    await render();
+    const lane = host!.querySelector<HTMLElement>(`[data-timeline-lane="${doc().tracks[0]!.id}"]`)!;
+    const x = lane.getBoundingClientRect().left + (5 * SECOND * store.getSnapshot().pps) / SECOND;
+    const y = lane.getBoundingClientRect().top + 4;
+
+    await act(() =>
+      lane.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
+    );
+    await userEvent.click(await menuItem('New generation region'));
+
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
+    const [region] = doc().regions;
+    expect(region).toMatchObject({ duration: 5 * SECOND, trackId: doc().tracks[0]!.id });
+    expect(Math.abs(region!.start - 5 * SECOND)).toBeLessThan(SECOND / 10);
+    expect(store.getSnapshot().selectedId).toBe(region!.id);
+    expect(regionElement()).not.toBeNull();
+  });
+
+  it('keys a region from an image dropped on it, then removes the keyframe from its menu', async () => {
+    const regionId = withRegion(0);
+    await render();
+
+    // Dropped at the region's right edge, the image becomes its end keyframe.
+    await dragWithMouse(await buttonNamed('key'), regionElement().querySelector('[data-handle]')!);
+    await vi.waitFor(() =>
+      expect(doc().regions[0]!.keyframes).toEqual([
+        expect.objectContaining({ at: 2 * SECOND, image: { imageName: 'key.png' } }),
+      ])
+    );
+    expect(host!.querySelector('[data-keyframe-id]')).not.toBeNull();
+
+    await act(() => regionElement().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    await userEvent.click(await menuItem('Remove end keyframe'));
+    await vi.waitFor(() => expect(doc().regions.find((region) => region.id === regionId)!.keyframes).toEqual([]));
+  });
+
+  it('queues one run per segment, aimed at that segment, with the Video panel model', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({
+      submit,
+      videoValues: { ...createDefaultVideoWidgetValues([WAN]), positivePrompt: 'a fox runs' },
+    });
+    const regionId = withRegion();
+    store.select(regionId);
+    await render();
+
+    await userEvent.click(await buttonNamed('Generate 1 candidate'));
+
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const region = doc().regions[0]!;
+    expect(submit.mock.calls[0]![0]).toEqual([
+      {
+        target: { regionId, segmentId: region.segments[0]!.id, sequenceId: doc().id },
+        values: expect.objectContaining({ firstFrameImage: null, positivePrompt: 'a fox runs' }),
+      },
+    ]);
+  });
+
+  it('stages a routed take, accepts it with its sound, and discards it again', async () => {
+    withRegion();
+    const project = storedProject(doc());
+    await act(() =>
+      root?.render(
+        <Harness>
+          <SequenceProjectProvider value={project.port}>
+            <TimelineWidgetView runtime={runtime} />
+          </SequenceProjectProvider>
+        </Harness>
+      )
+    );
+    const stored = () => project.port.read() as ReturnType<typeof doc>;
+    const region = stored().regions[0]!;
+    await act(() => regionElement().focus());
+
+    // What the workbench does when the run's video arrives.
+    project.replace(
+      addSegmentCandidates(
+        stored(),
+        { regionId: region.id, segmentId: region.segments[0]!.id, sequenceId: stored().id },
+        'queue-1',
+        [{ index: 0, videoName: 'take.mp4' }],
+        (index) => 7 + index
+      )
+    );
+    await buttonNamed('Candidate 1, seed 7');
+    expect(regionElement().textContent).toContain('1 staged');
+
+    sound.hasAudio = true;
+    await userEvent.click(await buttonNamed('Accept'));
+    await vi.waitFor(() => expect(stored().regions[0]!.segments[0]!.acceptedCandidateId).toBe('candidate-take.mp4'));
+    expect(stored().clips.filter((clip) => clip.source.videoName === 'take.mp4')).toEqual([
+      expect.objectContaining({
+        linkId: null,
+        source: expect.objectContaining({ stream: 'audio' }),
+        start: 5 * SECOND,
+      }),
+    ]);
+    expect(regionElement().textContent).toContain('Accepted');
+
+    await userEvent.click(await buttonNamed('Discard all'));
+    await vi.waitFor(() => expect(stored().regions[0]!.segments[0]!.candidates).toEqual([]));
+    expect(stored().regions[0]!.segments[0]!.acceptedCandidateId).toBeNull();
+    expect(stored().clips.some((clip) => clip.source.videoName === 'take.mp4')).toBe(false);
+  });
+});
+
+describe('range spans', () => {
+  const field = (name: string) => host!.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`);
+  const typeInto = async (name: string, text: string) => {
+    await userEvent.clear(field(name)!);
+    await userEvent.type(field(name)!, `${text}{Enter}`);
+  };
+
+  it('selects part of a clip with the range tool, shows and takes its exact edges, and lets Escape clear it', async () => {
+    withFox();
+    await render();
+    await userEvent.click(button('Range'));
+    const rect = videoClip().getBoundingClientRect();
+    const pps = store.getSnapshot().pps;
+    await dragBy({ x: rect.left + pps, y: rect.top + rect.height / 2 }, pps);
+
+    await vi.waitFor(() =>
+      expect(store.getSnapshot().span).toEqual({ clipId: clipsOf('video')[0]!.id, end: 2 * SECOND, start: SECOND })
+    );
+    expect(doc().clips).toHaveLength(2);
+    expect(field('Selection start')!.value).toBe('00:01.00');
+    expect(field('Selection end')!.value).toBe('00:02.00');
+
+    await typeInto('Selection end', '00:02.12');
+    await vi.waitFor(() => expect(store.getSnapshot().span?.end).toBe(2.5 * SECOND));
+    expect(field('Selection end')!.value).toBe('00:02.12');
+    await typeInto('Selection end', 'soon');
+    expect(store.getSnapshot().span?.end).toBe(2.5 * SECOND);
+    expect(field('Selection end')!.value).toBe('00:02.12');
+    expect(store.getSnapshot().past).toHaveLength(0);
+
+    await act(() => videoClip().focus());
+    await userEvent.keyboard('{Escape}');
+    expect(store.getSnapshot().span).toBeNull();
+    expect(field('Selection start')).toBeNull();
+  });
+
+  it('regenerates the selection: the picture is cut, the sound kept, and a take in it brings no sound', async () => {
+    withFox();
+    const audio = clipsOf('audio')[0]!;
+    const video = clipsOf('video')[0]!;
+    store.setSpan({ clipId: video.id, end: 2 * SECOND, start: SECOND });
+    await render();
+    const first = uploads.count;
+
+    await act(() =>
+      host!
+        .querySelector('[data-span]')!
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    );
+    const item = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.startsWith('Regenerate selection')
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await userEvent.click(item);
+
+    await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
+    // The sound plays on as it was, unlinked so neither picture piece carries it off.
+    expect(clipsOf('audio')).toEqual([{ ...audio, linkId: null }]);
+    const [left, right] = clipsOf('video');
+    expect(left).toMatchObject({ id: video.id, linkId: null, source: { in: 0, out: SECOND } });
+    expect(right).toMatchObject({ linkId: null, source: { in: 2 * SECOND, out: 4 * SECOND }, start: 2 * SECOND });
+    const region = doc().regions[0]!;
+    expect(region).toMatchObject({
+      duration: SECOND,
+      keepsSound: true,
+      keyframes: [
+        { at: 0, link: { clipId: video.id, edge: 'last' } },
+        { at: SECOND, link: { clipId: right!.id, edge: 'first' } },
+      ],
+      start: SECOND,
+    });
+    expect(region.keyframes.map((keyframe) => keyframe.image.imageName).sort()).toEqual([
+      `frame-${first + 1}.png`,
+      `frame-${first + 2}.png`,
+    ]);
+    expect(store.getSnapshot().span).toBeNull();
+    expect(store.getSnapshot().selectedId).toBe(region.id);
+    // The cut and its region are one step.
+    await run('timeline.undo');
+    expect(doc().regions).toEqual([]);
+    expect(clipsOf('video')).toEqual([video]);
+    await run('timeline.redo');
+
+    store.edit((current) => ({
+      blockedRegionIds: [],
+      document: addSegmentCandidates(
+        current,
+        { regionId: region.id, segmentId: region.segments[0]!.id, sequenceId: current.id },
+        'queue-1',
+        [{ index: 0, videoName: 'take.mp4' }],
+        (index) => 1 + index
+      ) as ReturnType<typeof doc>,
+      ok: true,
+    }));
+    sound.hasAudio = true;
+    await act(() => store.select(region.id));
+    const accept = await vi.waitFor(() => {
+      const found = [...host!.querySelectorAll<HTMLButtonElement>('button')].find(
+        (candidate) => candidate.textContent?.trim() === 'Accept'
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await userEvent.click(accept);
+    await vi.waitFor(() => expect(doc().regions[0]!.segments[0]!.acceptedCandidateId).toBe('candidate-take.mp4'));
+    expect(clipsOf('audio')).toEqual([{ ...audio, linkId: null }]);
+  });
+
+  it('moves either edge of a selected region from its field', async () => {
+    store.edit((current) =>
+      addRegion(current, createFreeRegion(current.tracks[0]!.id, SECOND, 2 * SECOND), {
+        fps: 24,
+        height: 720,
+        width: 1280,
+      })
+    );
+    store.select(doc().regions[0]!.id);
+    await render();
+
+    await typeInto('Region end', '00:04.00');
+    await vi.waitFor(() => expect(doc().regions[0]).toMatchObject({ duration: 3 * SECOND, start: SECOND }));
+    await typeInto('Region start', '00:00.12');
+    await vi.waitFor(() => expect(doc().regions[0]).toMatchObject({ duration: 3.5 * SECOND, start: SECOND / 2 }));
+    await run('timeline.undo');
+    expect(doc().regions[0]).toMatchObject({ duration: 3 * SECOND, start: SECOND });
+  });
+});
+
+describe('edits made while frames are read', () => {
+  const hold = (gate: { wait: Promise<void> }) => {
+    let release = () => {};
+    gate.wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return () => release();
+  };
+  const menuItem = (text: string) =>
+    vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.startsWith(text)
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+
+  it('regenerates nothing when the clip moved during the grab, and ignores a second request meanwhile', async () => {
+    withFox();
+    const video = clipsOf('video')[0]!;
+    store.setSpan({ clipId: video.id, end: 2 * SECOND, start: SECOND });
+    await render();
+    const release = hold(frameGate);
+    const uploaded = uploads.count;
+    const span = () => host!.querySelector('[data-span]')!;
+
+    await act(() => span().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    await userEvent.click(await menuItem('Regenerate selection'));
+    await act(() => span().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    await userEvent.click(await menuItem('Regenerate selection'));
+    await act(() => void store.edit((current) => moveClip(current, video.id, 10 * (SECOND / 24))));
+    await act(() => release());
+
+    await vi.waitFor(() => expect(uploads.count).toBe(uploaded + 2));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(doc().regions).toEqual([]);
+    expect(clipsOf('video')).toHaveLength(1);
+  });
+
+  it('queues nothing when the region changed while its keyframe images were looked up', async () => {
+    const submit = vi.fn();
+    const i2v = { ...WAN, key: 'wan-i2v', variant: 'i2v_a14b' } as ModelConfig;
+    generation = stubGenerationPort({
+      submit,
+      videoValues: { ...createDefaultVideoWidgetValues([i2v]), positivePrompt: 'p' },
+    });
+    const region = createFreeRegion(doc().tracks[0]!.id, 0, 2 * SECOND, [
+      { at: 0, id: 'k0', image: { imageName: 'a.png' }, link: null, sourceChanged: false },
+    ]);
+    store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
+    store.select(region.id);
+    await render();
+    const release = hold(imageGate);
+
+    const generate = [...host!.querySelectorAll<HTMLButtonElement>('button')].find((candidate) =>
+      candidate.textContent?.startsWith('Generate')
+    )!;
+    await userEvent.click(generate);
+    await act(() => void store.edit((current) => setKeyframe(current, region.id, 'start', { imageName: 'b.png' })));
+    await act(() => release());
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe('refusals said up front', () => {
+  const menuItem = (text: string) =>
+    vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.startsWith(text)
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+
+  it('offers no regeneration or extension on a locked track, saying why', async () => {
+    withFox();
+    store.edit((current) => updateTrack(current, current.tracks[0]!.id, { locked: true }));
+    store.setSpan({ clipId: clipsOf('video')[0]!.id, end: 2 * SECOND, start: SECOND });
+    await render();
+
+    await act(() =>
+      host!
+        .querySelector('[data-span]')!
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    );
+    const regenerate = await menuItem('Regenerate selection');
+    expect(regenerate.getAttribute('aria-disabled')).toBe('true');
+    expect(regenerate.textContent).toContain('V1 is locked');
+    await userEvent.keyboard('{Escape}');
+    await act(() => videoClip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const after = await menuItem('Generate after this clip');
+    expect(after.getAttribute('aria-disabled')).toBe('true');
+    expect(after.textContent).toContain('V1 is locked');
+  });
+});
+
+describe('accepting a take', () => {
+  const offerTake = () => {
+    const region = createFreeRegion(doc().tracks[0]!.id, 0, 2 * SECOND);
+    store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
+    const segmentId = doc().regions[0]!.segments[0]!.id;
+    store.edit((current) => ({
+      blockedRegionIds: [],
+      document: addSegmentCandidates(
+        current,
+        { regionId: region.id, segmentId, sequenceId: current.id },
+        'q',
+        [{ index: 0, videoName: 'take.mp4' }],
+        () => 1
+      ) as ReturnType<typeof doc>,
+      ok: true,
+    }));
+    store.select(region.id);
+  };
+  const acceptButton = () =>
+    vi.waitFor(() => {
+      const found = [...host!.querySelectorAll<HTMLButtonElement>('button')].find(
+        (candidate) => candidate.textContent?.trim() === 'Accept'
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+
+  it('keeps the sound of a take the gallery has not said is silent', async () => {
+    offerTake();
+    await render();
+    await userEvent.click(await acceptButton());
+    await vi.waitFor(() => expect(doc().regions[0]!.segments[0]!.acceptedCandidateId).toBe('candidate-take.mp4'));
+    expect(clipsOf('audio').map((clip) => clip.source.videoName)).toEqual(['take.mp4']);
+  });
+
+  it('accepts nothing, and says so, when the gallery cannot be reached', async () => {
+    offerTake();
+    sound.unreachable = true;
+    const toast = vi.spyOn(toaster, 'create');
+    await render();
+    await userEvent.click(await acceptButton());
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })));
+    expect(doc().regions[0]!.segments[0]!.acceptedCandidateId).toBeNull();
+    toast.mockRestore();
+  });
+});
+
+describe('edge fields', () => {
+  it('apply a typed time to the region it was typed for, even once another is selected', async () => {
+    store.edit((current) => addTrack(current, 'video'));
+    const [v1, v2] = doc().tracks.filter((track) => track.kind === 'video');
+    const first = createFreeRegion(v1!.id, SECOND, 2 * SECOND);
+    const second = createFreeRegion(v2!.id, 2 * SECOND, SECOND);
+    const format = { fps: 24, height: 720, width: 1280 };
+    store.edit((current) => addRegion(current, first, format));
+    store.edit((current) => addRegion(current, second, format));
+    store.select(first.id);
+    await render();
+
+    const end = host!.querySelector<HTMLInputElement>('input[aria-label="Region end"]')!;
+    await userEvent.clear(end);
+    await userEvent.type(end, '00:04.00');
+    // Both regions end at 3 s, so the field stays as typed while the selection moves.
+    await act(() => store.select(second.id));
+    await act(() => end.blur());
+
+    const regionById = (id: string) => doc().regions.find((region) => region.id === id)!;
+    expect(regionById(first.id)).toMatchObject({ duration: 3 * SECOND, start: SECOND });
+    expect(regionById(second.id)).toMatchObject({ duration: SECOND, start: 2 * SECOND });
+  });
+});
+
+describe('keyboard and nesting', () => {
+  it('lets the keyboard reach the span menu, and keeps it and keyframes out of other controls', async () => {
+    withFox();
+    store.setSpan({ clipId: clipsOf('video')[0]!.id, end: 2 * SECOND, start: SECOND });
+    const region = createFreeRegion(doc().tracks[0]!.id, 5 * SECOND, 2 * SECOND, [
+      { at: 0, id: 'k0', image: { imageName: 'a.png' }, link: null, sourceChanged: false },
+    ]);
+    store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
+    await render();
+
+    const span = host!.querySelector<HTMLElement>('[data-span]')!;
+    expect(span.parentElement!.closest('[role="button"]')).toBeNull();
+    expect(host!.querySelector('[data-keyframe-id="k0"]')!.parentElement!.closest('[role="button"]')).toBeNull();
+    await act(() => span.focus());
+    expect(document.activeElement).toBe(span);
+    // What the Context Menu key sends to the focused element.
+    await act(() => span.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: -1, cancelable: true })));
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll('[role="menuitem"]')].some((item) =>
+          item.textContent?.startsWith('Regenerate selection')
+        )
+      ).toBe(true)
+    );
   });
 });

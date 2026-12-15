@@ -1,0 +1,377 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Region, SequenceDocument } from './document';
+import type { EditResult } from './edits';
+
+import {
+  acceptCandidate,
+  addRegion,
+  createFreeRegion,
+  discardCandidates,
+  fitRegion,
+  moveRegion,
+  regenerateSpan,
+  regenerateSpanProblem,
+  removeClip,
+  removeKeyframe,
+  removeRegion,
+  resizeRegion,
+  setKeyframe,
+  setRegionEdge,
+  setRegionPrompt,
+  trimClip,
+  updateTrack,
+} from './edits';
+import { FORMAT_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
+
+const expectDocument = (result: EditResult): SequenceDocument => {
+  if (!result.ok) {
+    throw new Error(JSON.stringify(result.error));
+  }
+  return result.document;
+};
+
+const regionOf = (doc: SequenceDocument): Region => doc.regions[0]!;
+
+const take = (id: string) => ({ id, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });
+
+/** A 2 s region at 1 s on V1 whose one segment holds takes t1 and t2. */
+const offered = () => {
+  const region = makeRegion('r', { start: SECOND });
+  return makeDocument({
+    format: FORMAT_24,
+    regions: [{ ...region, segments: [{ ...region.segments[0]!, candidates: [take('t1'), take('t2')] }] }],
+  });
+};
+
+describe('region edits', () => {
+  it('creates a free region with one segment, taking the format from the model when it is first', () => {
+    const doc = expectDocument(
+      addRegion(makeDocument(), createFreeRegion('v1', 0, 5 * SECOND), {
+        fps: 16,
+        height: 480,
+        width: 832,
+      })
+    );
+
+    expect(doc.format).toMatchObject({ fps: { den: 1, num: 16 }, height: 480, width: 832 });
+    expect(regionOf(doc)).toMatchObject({ duration: 5 * SECOND, kind: 'free', prompt: '', start: 0 });
+    expect(regionOf(doc).segments).toHaveLength(1);
+  });
+
+  it('puts a keyframe at the start or end, replacing the one there, and removes it', () => {
+    const doc = makeDocument({ format: FORMAT_24, regions: [makeRegion('r')] });
+    const first = expectDocument(setKeyframe(doc, 'r', 'start', { imageName: 'a.png' }));
+    const both = expectDocument(setKeyframe(first, 'r', 'end', { imageName: 'b.png' }));
+    const replaced = expectDocument(setKeyframe(both, 'r', 'start', { imageName: 'c.png' }));
+
+    expect(regionOf(both).keyframes.map((keyframe) => [keyframe.at, keyframe.image.imageName])).toEqual([
+      [0, 'a.png'],
+      [2 * SECOND, 'b.png'],
+    ]);
+    expect(regionOf(replaced).keyframes.map((keyframe) => keyframe.image.imageName)).toEqual(['c.png', 'b.png']);
+    expect(regionOf(replaced).segments).toHaveLength(1);
+
+    const removed = expectDocument(removeKeyframe(replaced, 'r', regionOf(replaced).keyframes[0]!.id));
+    expect(regionOf(removed).keyframes.map((keyframe) => keyframe.image.imageName)).toEqual(['b.png']);
+  });
+
+  it('sets the prompt, moves, resizes keeping an end keyframe at the end, and refuses a locked track', () => {
+    const doc = makeDocument({
+      format: FORMAT_24,
+      regions: [makeRegion('r', { keyframes: [makeKeyframe('k0', 0), makeKeyframe('k1', 2 * SECOND)] })],
+    });
+    const prompted = expectDocument(setRegionPrompt(doc, 'r', 'a fox runs'));
+    const moved = expectDocument(moveRegion(prompted, 'r', 3 * SECOND));
+    const resized = expectDocument(resizeRegion(moved, 'r', 4 * SECOND));
+
+    expect(regionOf(resized)).toMatchObject({ duration: 4 * SECOND, prompt: 'a fox runs', start: 3 * SECOND });
+    expect(regionOf(resized).keyframes.map((keyframe) => keyframe.at)).toEqual([0, 4 * SECOND]);
+    expect(moveRegion(expectDocument(updateTrack(doc, 'v1', { locked: true })), 'r', SECOND)).toMatchObject({
+      error: { code: 'locked', trackId: 'v1' },
+    });
+  });
+
+  it('refuses a move onto a clip', () => {
+    const doc = makeDocument({
+      clips: [makeClip('c', { start: 3 * SECOND })],
+      format: FORMAT_24,
+      regions: [makeRegion('r')],
+    });
+    expect(moveRegion(doc, 'r', 2 * SECOND)).toMatchObject({ error: { code: 'invalid' } });
+  });
+
+  it('fits a region to the model, keeping its keyframes at its ends', () => {
+    const doc = makeDocument({
+      format: FORMAT_24,
+      regions: [
+        makeRegion('r', { duration: 10 * SECOND, keyframes: [makeKeyframe('k0', 0), makeKeyframe('k1', 10 * SECOND)] }),
+      ],
+    });
+    // 81 frames at 16 fps is 5.0625 s: 121 whole frames at 24 fps.
+    const fitted = expectDocument(fitRegion(doc, 'r', { fps: 16, maxFrames: 81, snap: (frames) => frames }));
+
+    expect(regionOf(fitted).duration).toBe(121 * 30_000);
+    expect(regionOf(fitted).keyframes.map((keyframe) => keyframe.at)).toEqual([0, 121 * 30_000]);
+  });
+
+  it('accepts a take with its sound on a free audio track, replacing the sound of the take accepted before', () => {
+    const doc = { ...offered(), clips: [makeClip('busy', { start: 0 }, 'audio')] };
+    const first = expectDocument(acceptCandidate(doc, 'r', 'r-seg0', 't1', 3 * SECOND));
+    const sound = first.clips.find((clip) => clip.source.videoName === 't1.mp4')!;
+
+    expect(regionOf(first).segments[0]!.acceptedCandidateId).toBe('t1');
+    // A1 holds a clip at 0-2 s, so the 2 s sound at 1 s goes on a new audio track; cut to the segment.
+    expect(sound).toMatchObject({ linkId: null, source: { in: 0, out: 2 * SECOND, stream: 'audio' }, start: SECOND });
+    expect(first.tracks.map((track) => track.name)).toEqual(['V1', 'A1', 'A2']);
+
+    const second = expectDocument(acceptCandidate(first, 'r', 'r-seg0', 't2', null));
+    expect(regionOf(second).segments[0]!.acceptedCandidateId).toBe('t2');
+    expect(second.clips.map((clip) => clip.source.videoName)).toEqual(['busy.mp4']);
+  });
+
+  it('discards takes; discarding the accepted one un-accepts it and removes its sound', () => {
+    const accepted = expectDocument(acceptCandidate(offered(), 'r', 'r-seg0', 't1', 2 * SECOND));
+    const other = expectDocument(discardCandidates(accepted, 'r', 'r-seg0', ['t2']));
+    const all = expectDocument(discardCandidates(accepted, 'r', 'r-seg0', ['t1', 't2']));
+
+    expect(regionOf(other).segments[0]).toMatchObject({ acceptedCandidateId: 't1', candidates: [take('t1')] });
+    expect(other.clips).toHaveLength(1);
+    expect(regionOf(all).segments[0]).toMatchObject({ acceptedCandidateId: null, candidates: [] });
+    expect(all.clips).toEqual([]);
+  });
+
+  it('removes a region, resetting the format once the sequence is empty', () => {
+    const removed = expectDocument(removeRegion(offered(), 'r'));
+    expect(removed).toMatchObject({ format: null, regions: [] });
+  });
+});
+
+describe('regenerateSpan', () => {
+  const FRAME = SECOND / 24;
+  /** A 4 s video with its linked sound, both from 0 s on V1 and A1, fading in and out over half a second. */
+  const linked = () =>
+    makeDocument({
+      clips: [
+        makeClip('v', {
+          fadeIn: SECOND / 2,
+          fadeOut: SECOND / 2,
+          linkId: 'l',
+          source: { in: 0, out: 4 * SECOND, stream: 'video', videoName: 'v.mp4' },
+        }),
+        makeClip(
+          'a',
+          { linkId: 'l', source: { in: 0, out: 4 * SECOND, stream: 'audio', videoName: 'v.mp4' } },
+          'audio'
+        ),
+      ],
+      format: FORMAT_24,
+    });
+
+  it('cuts the picture out, keeps the sound whole and fills the gap with a region between the frames around it', () => {
+    const before = linked();
+    const doc = expectDocument(
+      regenerateSpan(before, 'v', SECOND, 2 * SECOND, { after: 'after.png', before: 'before.png' })
+    );
+    const [left, right] = doc.clips.filter((clip) => clip.source.stream === 'video');
+
+    // The sound plays on unchanged; unlinked, so neither picture piece takes it along.
+    expect(doc.clips.find((clip) => clip.id === 'a')).toEqual({ ...before.clips[1], linkId: null });
+    expect(left).toMatchObject({ fadeIn: SECOND / 2, id: 'v', linkId: null, source: { in: 0, out: SECOND }, start: 0 });
+    expect(left!.fadeOut).toBeUndefined();
+    expect(right).toMatchObject({
+      fadeOut: SECOND / 2,
+      linkId: null,
+      source: { in: 2 * SECOND, out: 4 * SECOND },
+      start: 2 * SECOND,
+    });
+    expect(regionOf(doc)).toMatchObject({
+      duration: SECOND,
+      keepsSound: true,
+      keyframes: [
+        { at: 0, image: { imageName: 'before.png' }, link: { clipId: 'v', edge: 'last', sourceAt: SECOND } },
+        {
+          at: SECOND,
+          image: { imageName: 'after.png' },
+          link: { clipId: right!.id, edge: 'first', sourceAt: 2 * SECOND },
+        },
+      ],
+      start: SECOND,
+      trackId: 'v1',
+    });
+    expect(regionOf(doc).segments).toHaveLength(1);
+  });
+
+  it('hands what follows the clip to its right piece', () => {
+    const doc = linked();
+    const next = makeClip('n', { start: 4 * SECOND });
+    const withNext = {
+      ...doc,
+      clips: [...doc.clips, next],
+      transitions: [{ duration: 0, fromClipId: 'v', id: 'cut', regionId: null, toClipId: 'n', type: 'cut' as const }],
+    };
+    const cut = expectDocument(regenerateSpan(withNext, 'v', SECOND, 2 * SECOND, { after: 'b.png', before: 'a.png' }));
+    const right = cut.clips.find((clip) => clip.source.in === 2 * SECOND)!;
+    expect(cut.transitions[0]!.fromClipId).toBe(right.id);
+  });
+
+  it('refuses a span that reaches an edge of the clip or a locked track', () => {
+    const images = { after: 'b.png', before: 'a.png' };
+    expect(regenerateSpan(linked(), 'v', 0, SECOND, images).ok).toBe(false);
+    expect(regenerateSpan(linked(), 'v', 3 * SECOND, 4 * SECOND, images).ok).toBe(false);
+    expect(regenerateSpan(linked(), 'v', SECOND, 4 * SECOND - FRAME, images).ok).toBe(true);
+    const locked = expectDocument(updateTrack(linked(), 'v1', { locked: true }));
+    expect(regenerateSpan(locked, 'v', SECOND, 2 * SECOND, images)).toMatchObject({ error: { code: 'locked' } });
+  });
+
+  it('accepts a take in the cut without adding its sound', () => {
+    const cut = expectDocument(regenerateSpan(linked(), 'v', SECOND, 2 * SECOND, { after: 'b.png', before: 'a.png' }));
+    const region = regionOf(cut);
+    const offeredCut = {
+      ...cut,
+      regions: [{ ...region, segments: [{ ...region.segments[0]!, candidates: [take('t1')] }] }],
+    };
+    const accepted = expectDocument(acceptCandidate(offeredCut, region.id, region.segments[0]!.id, 't1', SECOND));
+    expect(regionOf(accepted).segments[0]!.acceptedCandidateId).toBe('t1');
+    expect(accepted.clips).toEqual(cut.clips);
+  });
+});
+
+describe('setRegionEdge', () => {
+  /** Clips at 0-1 s and 5-6 s on V1 around a 2 s region from 2 s keyed at both ends. */
+  const between = () =>
+    makeDocument({
+      clips: [
+        makeClip('l', { source: { in: 0, out: SECOND, stream: 'video', videoName: 'l.mp4' } }),
+        makeClip('r', { start: 5 * SECOND, source: { in: 0, out: SECOND, stream: 'video', videoName: 'r.mp4' } }),
+      ],
+      format: FORMAT_24,
+      regions: [
+        makeRegion('g', {
+          duration: 2 * SECOND,
+          keyframes: [makeKeyframe('k0', 0), makeKeyframe('k1', 2 * SECOND)],
+          start: 2 * SECOND,
+        }),
+      ],
+    });
+
+  it('moves the start edge only, keeping keyframes at both ends', () => {
+    const doc = expectDocument(setRegionEdge(between(), 'g', 'start', 1.5 * SECOND));
+    expect(regionOf(doc)).toMatchObject({ duration: 2.5 * SECOND, start: 1.5 * SECOND });
+    expect(regionOf(doc).keyframes.map((keyframe) => keyframe.at)).toEqual([0, 2.5 * SECOND]);
+  });
+
+  it('stops each edge at its neighbour and a frame short of the other edge', () => {
+    expect(regionOf(expectDocument(setRegionEdge(between(), 'g', 'start', 0)))).toMatchObject({ start: SECOND });
+    expect(regionOf(expectDocument(setRegionEdge(between(), 'g', 'end', 9 * SECOND)))).toMatchObject({
+      duration: 3 * SECOND,
+    });
+    expect(regionOf(expectDocument(setRegionEdge(between(), 'g', 'end', 0)))).toMatchObject({ duration: SECOND / 24 });
+  });
+
+  it('is refused on a locked track', () => {
+    const locked = expectDocument(updateTrack(between(), 'v1', { locked: true }));
+    expect(setRegionEdge(locked, 'g', 'end', 3 * SECOND)).toMatchObject({ error: { code: 'locked' } });
+  });
+});
+
+describe('regenerateSpan around transitions and later edits', () => {
+  const FRAME = SECOND / 24;
+  const images = { after: 'b.png', before: 'a.png' };
+  const video = (id: string, start: number, length: number, linkId: string) =>
+    makeClip(id, { linkId, source: { in: 0, out: length, stream: 'video', videoName: `${id}.mp4` }, start });
+  const sound = (id: string, start: number, length: number, linkId: string) =>
+    makeClip(id, { linkId, source: { in: 0, out: length, stream: 'audio', videoName: `${id}.mp4` }, start }, 'audio');
+  /** A (0-2 s) dissolves into B (1.5-3.5 s) over half a second; each has its linked sound on A1. */
+  const dissolving = () =>
+    makeDocument({
+      clips: [
+        video('A', 0, 2 * SECOND, 'la'),
+        sound('aA', 0, 2 * SECOND, 'la'),
+        video('B', 1.5 * SECOND, 2 * SECOND, 'lb'),
+        sound('aB', 1.5 * SECOND, 2 * SECOND, 'lb'),
+      ],
+      format: FORMAT_24,
+      transitions: [
+        { duration: SECOND / 2, fromClipId: 'A', id: 't', regionId: null, toClipId: 'B', type: 'dissolve' },
+      ],
+    });
+
+  it('works before a dissolve, leaving both sounds as they were', () => {
+    const before = dissolving();
+    const doc = expectDocument(regenerateSpan(before, 'A', 12 * FRAME, 24 * FRAME, images));
+    const sounds = (d: SequenceDocument) =>
+      d.clips.filter((clip) => clip.source.stream === 'audio').map(({ linkId: _link, ...clip }) => clip);
+    expect(sounds(doc)).toEqual(sounds(before));
+  });
+
+  it('leaves the sound alone when the piece before the cut is trimmed or deleted', () => {
+    const doc = expectDocument(
+      regenerateSpan(
+        makeDocument({ clips: [video('v', 0, 4 * SECOND, 'l'), sound('a', 0, 4 * SECOND, 'l')], format: FORMAT_24 }),
+        'v',
+        SECOND,
+        2 * SECOND,
+        images
+      )
+    );
+    const audio = doc.clips.find((clip) => clip.id === 'a')!;
+    const { linkId: _link, ...kept } = audio;
+    expect(expectDocument(trimClip(doc, 'v', 'in', 0.5 * SECOND)).clips.find((clip) => clip.id === 'a')).toMatchObject(
+      kept
+    );
+    expect(expectDocument(removeClip(doc, 'v')).clips.find((clip) => clip.id === 'a')).toMatchObject(kept);
+  });
+
+  it('names why a span cannot be cut: inside a dissolve, or a clip blending at both ends', () => {
+    expect(regenerateSpanProblem(dissolving(), 'A', SECOND, 40 * FRAME)).toBe('transition');
+    const both = {
+      ...dissolving(),
+      clips: [...dissolving().clips, video('C', 3 * SECOND, 2 * SECOND, 'lc')],
+      transitions: [
+        ...dissolving().transitions,
+        { duration: SECOND / 2, fromClipId: 'B', id: 't2', regionId: null, toClipId: 'C', type: 'dissolve' as const },
+      ],
+    };
+    expect(regenerateSpanProblem(both, 'B', 54 * FRAME, 66 * FRAME)).toBe('bothEnds');
+    expect(regenerateSpanProblem(dissolving(), 'A', 0, SECOND)).toBe('edge');
+    expect(regenerateSpanProblem(dissolving(), 'A', 12 * FRAME, 24 * FRAME)).toBeNull();
+    const locked = expectDocument(updateTrack(dissolving(), 'v1', { locked: true }));
+    expect(regenerateSpanProblem(locked, 'A', 12 * FRAME, 24 * FRAME)).toBe('locked');
+  });
+});
+
+describe('a region carries its accepted sound', () => {
+  /** A 2 s region at 1 s on V1 with take t1 accepted, its sound on A1 from 1 s. */
+  const acceptedWithSound = () => {
+    const region = makeRegion('r', { start: SECOND });
+    const offered = makeDocument({
+      format: FORMAT_24,
+      regions: [{ ...region, segments: [{ ...region.segments[0]!, candidates: [take('t1'), take('t2')] }] }],
+    });
+    return expectDocument(acceptCandidate(offered, 'r', region.segments[0]!.id, 't1', 2 * SECOND));
+  };
+  const soundOf = (doc: SequenceDocument, name: string) => doc.clips.filter((clip) => clip.source.videoName === name);
+
+  it('moves the sound with the region, and a later accept replaces it there', () => {
+    const doc = acceptedWithSound();
+    const moved = expectDocument(moveRegion(doc, 'r', 3 * SECOND));
+    expect(soundOf(moved, 't1.mp4')).toEqual([expect.objectContaining({ start: 3 * SECOND })]);
+    const segmentId = regionOf(moved).segments[0]!.id;
+    const replaced = expectDocument(acceptCandidate(moved, 'r', segmentId, 't2', 2 * SECOND));
+    expect(soundOf(replaced, 't1.mp4')).toEqual([]);
+    expect(soundOf(replaced, 't2.mp4')).toEqual([expect.objectContaining({ start: 3 * SECOND })]);
+  });
+
+  it('follows a start edge moved from its field', () => {
+    const moved = expectDocument(setRegionEdge(acceptedWithSound(), 'r', 'start', 0.5 * SECOND));
+    expect(soundOf(moved, 't1.mp4')).toEqual([expect.objectContaining({ start: 0.5 * SECOND })]);
+  });
+
+  it('cannot move while its sound sits on a locked track', () => {
+    const doc = acceptedWithSound();
+    const trackId = soundOf(doc, 't1.mp4')[0]!.trackId;
+    const locked = expectDocument(updateTrack(doc, trackId, { locked: true }));
+    expect(moveRegion(locked, 'r', 3 * SECOND)).toMatchObject({ error: { code: 'locked', trackId } });
+  });
+});

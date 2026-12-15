@@ -7185,11 +7185,25 @@
       "noFormat": "No format",
       "selectTool": "Select",
       "splitTool": "Split",
+      "rangeTool": "Range",
+      "span": {
+        "label": "Selected range",
+        "regenerate": "Regenerate selection",
+        "edge": "Leave at least a frame of the clip on each side",
+        "transition": "Keep the selection clear of the clip's transitions",
+        "bothEnds": "This clip blends into the clips on both sides; remove one of those transitions first, so its sound can stay with one piece",
+        "noFit": "The Video panel model cannot make a run that fits here"
+      },
+      "edges": {
+        "selection": { "start": "Selection start", "end": "Selection end" },
+        "region": { "start": "Region start", "end": "Region end" }
+      },
       "addVideo": "Add video",
       "commands": {
         "undo": "Timeline: Undo",
         "redo": "Timeline: Redo",
         "deleteClip": "Timeline: Delete clip",
+        "rangeTool": "Timeline: Range tool",
         "split": "Timeline: Split clip at playhead"
       },
       "playhead": "Playhead",
@@ -7233,8 +7247,8 @@
         "hiddenTracks": "Hidden tracks are left out: {{tracks}}",
         "mutedTracks": "Muted tracks are left out: {{tracks}}",
         "unsoloedTracks": "An audio track is soloed, so these are left out: {{tracks}}",
-        "gapRegions_one": "{{count}} region renders as a gap: generated regions are not rendered yet",
-        "gapRegions_other": "{{count}} regions render as gaps: generated regions are not rendered yet",
+        "gapRegions_one": "{{count}} region has no accepted take and renders as a gap",
+        "gapRegions_other": "{{count}} regions have no accepted take and render as gaps",
         "submit": "Render",
         "queueLabel": "Sequence render",
         "blockers": {
@@ -7276,7 +7290,9 @@
         "transitionTaken": "This clip or the next one already has a transition",
         "transitionTooShort": "This clip or the next one is too short for a transition",
         "hideName": "Hide name",
-        "showName": "Show name"
+        "showName": "Show name",
+        "generateAfter": "Generate after this clip",
+        "generateAfterNoRoom": "Make room after this clip on its track first"
       },
       "transitionLabel": "{{type}} from {{from}} to {{to}}, {{start}} to {{end}}",
       "transitionTypes": {
@@ -7305,6 +7321,46 @@
         "unreadableDescription": "It is kept as it was saved. Open the project in a newer version of Invoke to edit it.",
         "wholeProject": "This project can't hold a sequence yet",
         "wholeProjectDescription": "One of its workflows repeats an item id, so the project is saved in an older format that could lose a sequence. Delete that workflow or save it again as a new one to use the timeline here."
+      },
+      "region": {
+        "label": "Generation region",
+        "regionLabel": "{{name}} on {{track}}, {{start}} to {{end}}",
+        "new": "New generation region",
+        "newAtPlayhead": "New generation region at playhead",
+        "noRoom": "No room for a region here",
+        "needsModel": "Choose a model in the Video panel first",
+        "modeUnsupported": "The Video panel model cannot make this region ({{mode}})",
+        "generate_one": "Generate {{count}} candidate",
+        "generate_other": "Generate {{count}} candidates",
+        "generateSegments": "Generate {{segments}} segments × {{count}} candidates",
+        "keyframeMissing": "A keyframe image is no longer in the gallery",
+        "cannotGenerate": "This region cannot generate yet",
+        "grabFailed": "The clip's last frame could not be read",
+        "takeMissing": "That take could not be read from the gallery, so it was not accepted.",
+        "changedDuringGrab": "The timeline changed while frames were being read, so nothing was made. Try again.",
+        "prompt": "Prompt…",
+        "promptTitle": "Region prompt",
+        "promptHint": "Leave empty to use the Video panel prompt.",
+        "save": "Save",
+        "removeStartKeyframe": "Remove start keyframe",
+        "removeEndKeyframe": "Remove end keyframe",
+        "removeKeyframe": "Remove",
+        "keyframeLabel": "Keyframe at {{time}}",
+        "delete": "Delete region",
+        "staged_one": "{{count}} staged",
+        "staged_other": "{{count}} staged",
+        "generating": "Generating",
+        "accepted": "Accepted",
+        "staging": "Candidates for {{name}}",
+        "segment": "Segment {{index}}",
+        "noCandidates": "No candidates yet",
+        "candidate": "Candidate {{index}}, seed {{seed}}",
+        "previous": "Previous candidate",
+        "next": "Next candidate",
+        "accept": "Accept",
+        "discard": "Discard",
+        "discardAll": "Discard all",
+        "stop": "Stop"
       }
     }
   },

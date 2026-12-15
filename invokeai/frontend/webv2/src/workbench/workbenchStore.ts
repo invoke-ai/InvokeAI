@@ -327,6 +327,12 @@ const createCommands = (
           type: 'submitModelOnlyUpscale',
         }),
       submitPrebuiltGraph: command('submitPrebuiltGraph'),
+      submitSequenceSegments: (payload: Omit<ActionPayload<'submitSequenceSegments'>, 'runtime'>) =>
+        dispatch({
+          ...payload,
+          runtime: { boardDestinationIds: getGalleryBoardDestinationIds() },
+          type: 'submitSequenceSegments',
+        }),
       submitResolved: command('submitResolvedInvocationSnapshot'),
       toggleDestinationLock: command('toggleDestinationLock'),
       toggleRoutingLock: command('toggleRoutingLock'),

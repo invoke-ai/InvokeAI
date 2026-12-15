@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SequenceDocument } from './document';
 
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, SECOND } from './sequence.testing';
-import { gesturePreview, trimRange } from './timelineGesture';
+import { gesturePreview, moveSpanEdge, spanBetween, trimRange } from './timelineGesture';
 
 const view = (document: SequenceDocument, overrides = {}) => ({
   document,
@@ -81,5 +81,31 @@ describe('gesturePreview', () => {
   it('keeps the dragged clip on its track unless a lane of its kind is under the pointer', () => {
     expect(gesturePreview(view(offsetPair), { clipId: 'v', edge: 'move' }, 40, 'v2')!.trackId).toBe('v2');
     expect(gesturePreview(view(offsetPair), { clipId: 'v', edge: 'in' }, 40, 'v2')!.trackId).toBe('v1');
+  });
+});
+
+describe('range spans', () => {
+  const doc = makeDocument({ clips: [makeClip('v', { start: SECOND })], format: FORMAT_24 });
+  const clip = doc.clips[0]!;
+
+  it('snap a drag either way to frames inside the clip, at least a frame long', () => {
+    expect(spanBetween(doc, clip, 2.5 * SECOND + 100, 1.5 * SECOND - 100)).toEqual({
+      clipId: 'v',
+      end: 2.5 * SECOND,
+      start: 1.5 * SECOND,
+    });
+    expect(spanBetween(doc, clip, 0, 9 * SECOND)).toEqual({ clipId: 'v', end: 3 * SECOND, start: SECOND });
+    expect(spanBetween(doc, clip, 2 * SECOND, 2 * SECOND)).toEqual({
+      clipId: 'v',
+      end: 2 * SECOND + FRAME_24,
+      start: 2 * SECOND,
+    });
+  });
+
+  it('move one edge, never past the other or out of the clip', () => {
+    const span = { clipId: 'v', end: 2.5 * SECOND, start: 1.5 * SECOND };
+    expect(moveSpanEdge(doc, span, 'end', 9 * SECOND)).toEqual({ ...span, end: 3 * SECOND });
+    expect(moveSpanEdge(doc, span, 'start', 9 * SECOND)).toEqual({ ...span, start: 2.5 * SECOND - FRAME_24 });
+    expect(moveSpanEdge(doc, span, 'start', 0)).toEqual({ ...span, start: SECOND });
   });
 });

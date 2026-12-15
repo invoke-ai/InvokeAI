@@ -13,12 +13,14 @@ import {
   EyeIcon,
   HeadphonesIcon,
   LockIcon,
+  SparklesIcon,
   Trash2Icon,
   VolumeXIcon,
 } from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useNewRegion } from './regionActions';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 import { TRACK_HEADER_WIDTH } from './TimelineToolbar';
 
@@ -44,6 +46,8 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
   const moveUp = useCallback(() => edit((doc) => moveTrack(doc, track.id, -1)), [edit, track.id]);
   const moveDown = useCallback(() => edit((doc) => moveTrack(doc, track.id, 1)), [edit, track.id]);
   const remove = useCallback(() => edit((doc) => removeTrack(doc, track.id)), [edit, track.id]);
+  const newRegion = useNewRegion();
+  const addRegion = useCallback(() => newRegion(track.id, store.getSnapshot().playhead), [newRegion, store, track.id]);
 
   return (
     <HStack
@@ -69,6 +73,14 @@ export const TrackHeader = ({ collapsed, track }: { collapsed: boolean; track: T
         <Portal>
           <Menu.Positioner>
             <MenuContent minW="10rem">
+              {track.kind === 'video' ? (
+                <MenuActionItem
+                  icon={SparklesIcon}
+                  label={t('widgets.timeline.region.newAtPlayhead')}
+                  value="newRegion"
+                  onSelect={addRegion}
+                />
+              ) : null}
               <MenuActionItem
                 disabled={!canMoveUp}
                 icon={ArrowUpIcon}

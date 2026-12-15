@@ -31,10 +31,12 @@ const project = {
   widgetInstances: {
     'gallery-1': { state: { values: { autoAddBoardId: 'shared', projectBoardId: 'inbox' } }, typeId: 'gallery' },
   },
+  queue: { items: [] },
   workflows: { entries: [] },
 };
 vi.mock('@workbench/WorkbenchContext', () => ({
   useActiveProjectId: () => 'project-1',
+  useActiveProjectSelector: <Selected,>(selector: (value: never) => Selected) => selector(project as never),
   useWorkbenchInternalStore: () => ({
     commands: { generation: { submitPrebuiltGraph } },
     getSnapshot: () => ({ scopedDefaults: {} }),

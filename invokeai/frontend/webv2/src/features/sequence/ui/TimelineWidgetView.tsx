@@ -1,11 +1,20 @@
 import type { SequenceDocument } from '@features/sequence/core/document';
+import type { KeyboardEvent } from 'react';
 
 import { Flex } from '@chakra-ui/react';
 import { type DragEndEvent, useDndMonitor } from '@dnd-kit/core';
 import { type GalleryItem, galleryItems, type GalleryItemRef } from '@features/gallery';
-import { isGalleryItemDragData } from '@features/gallery/utility';
+import { isGalleryItemDragData, isSingleGalleryImageDragData } from '@features/gallery/utility';
 import { clipEnd } from '@features/sequence/core/document';
-import { type PlacedVideo, placeVideos, removeClip, removeTransition, splitClip } from '@features/sequence/core/edits';
+import {
+  type PlacedVideo,
+  placeVideos,
+  removeClip,
+  removeRegion,
+  removeTransition,
+  setKeyframe,
+  splitClip,
+} from '@features/sequence/core/edits';
 import {
   createTimelineProjectSync,
   type MeasureMedia,
@@ -21,6 +30,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { createClipFrameGrabber } from './clipFrameGrabber';
+import { RegionStaging } from './RegionStaging';
 import { useSequenceProject } from './SequenceProjectContext';
 import { TimelineBody } from './TimelineBody';
 import {
@@ -30,7 +40,7 @@ import {
   useTimelineEdit,
   useTimelineStore,
 } from './TimelineContext';
-import { isTimelineLaneDropData, TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
+import { isTimelineLaneDropData, isTimelineRegionDropData, TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
 import { TimelineToolbar } from './TimelineToolbar';
 
 /** The slice of the widget runtime the timeline registers its rebindable keys with. */
@@ -58,6 +68,7 @@ const TIMELINE_HOTKEYS = [
     titleKey: 'widgets.timeline.commands.deleteClip',
   },
   { defaultKeys: ['s'], id: 'timeline.split', titleKey: 'widgets.timeline.commands.split' },
+  { defaultKeys: ['r'], id: 'timeline.rangeTool', titleKey: 'widgets.timeline.commands.rangeTool' },
 ] as const;
 
 type TimelineCommandId = (typeof TIMELINE_HOTKEYS)[number]['id'];
@@ -179,7 +190,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       const target = event.over?.data.current;
       const dragged = event.active.data.current;
       const origin = rootRef.current?.querySelector(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`);
-      if (!isTimelineLaneDropData(target) || !isGalleryItemDragData(dragged) || !origin) {
+      if (!origin || !event.over) {
         return;
       }
       // A pointer drop lands under the pointer; a keyboard drop has no pointer, so it lands at the dragged item's edge.
@@ -187,12 +198,24 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       const dropX =
         activator instanceof MouseEvent
           ? activator.clientX + event.delta.x
-          : (event.active.rect.current.translated?.left ?? event.over!.rect.left);
+          : (event.active.rect.current.translated?.left ?? event.over.rect.left);
       const x = dropX - origin.getBoundingClientRect().left;
+      if (isTimelineRegionDropData(target) && isSingleGalleryImageDragData(dragged)) {
+        const { document, pps } = store.getSnapshot();
+        const region = document.regions.find((candidate) => candidate.id === target.regionId);
+        if (region) {
+          const edge = pxToTicks(x, pps) - region.start < region.duration / 2 ? 'start' : 'end';
+          edit((doc) => setKeyframe(doc, region.id, edge, { imageName: dragged.items[0].name }));
+        }
+        return;
+      }
+      if (!isTimelineLaneDropData(target) || !isGalleryItemDragData(dragged)) {
+        return;
+      }
       const videos = dragged.items.filter((item) => item.kind === 'video');
       void place(videos, target.trackId, pxToTicks(Math.max(0, x), store.getSnapshot().pps));
     },
-    [place, store]
+    [edit, place, store]
   );
   useDndMonitor({ onDragEnd: handleDragEnd });
 
@@ -215,20 +238,35 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       const { document, playhead, selectedId } = store.getSnapshot();
       const selected = document.clips.find((clip) => clip.id === selectedId);
       const transition = document.transitions.find((candidate) => candidate.id === selectedId);
+      const region = document.regions.find((candidate) => candidate.id === selectedId);
       if (id === 'timeline.undo') {
         store.undo();
       } else if (id === 'timeline.redo') {
         store.redo();
       } else if (id === 'timeline.deleteClip' && selected) {
         edit((doc) => removeClip(doc, selected.id));
+      } else if (id === 'timeline.deleteClip' && region) {
+        edit((doc) => removeRegion(doc, region.id));
       } else if (id === 'timeline.deleteClip' && transition && !edit((doc) => removeTransition(doc, transition.id))) {
         // The chip is gone; focus the playhead, which selects nothing, so a held Delete cannot reach a clip.
         rootRef.current?.querySelector<HTMLElement>(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`)?.focus();
+      } else if (id === 'timeline.rangeTool') {
+        store.setTool(store.getSnapshot().tool === 'range' ? 'select' : 'range');
       } else if (id === 'timeline.split' && selected && selected.start < playhead && playhead < clipEnd(selected)) {
         edit((doc) => splitClip(doc, selected.id, playhead));
       }
     },
     [edit, store]
+  );
+
+  const clearSpan = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      // Escape in a portalled menu closes the menu, not the span.
+      if (event.key === 'Escape' && store.getSnapshot().span && event.currentTarget.contains(event.target as Node)) {
+        store.setSpan(null);
+      }
+    },
+    [store]
   );
 
   return (
@@ -242,10 +280,12 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       pt="var(--wb-center-chrome-inset, 0px)"
       role="region"
       w="full"
+      onKeyDown={clearSpan}
     >
       {/* Remounted per language so titles and the captured `edit`'s toasts follow it. */}
       <TimelineHotkeys key={i18n.language} run={runCommand} runtime={runtime} />
       <TimelineToolbar onAddVideo={addAtPlayhead} />
+      <RegionStaging />
       <ClipFrameGrabberProvider value={frameGrabber}>
         <TimelineBody />
       </ClipFrameGrabberProvider>

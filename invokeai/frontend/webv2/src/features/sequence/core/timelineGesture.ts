@@ -1,8 +1,8 @@
 import type { Clip, SequenceDocument } from './document';
-import type { ClipPreview, TimelineState } from './timelineStore';
+import type { ClipPreview, TimelineSpan, TimelineState } from './timelineStore';
 
 import { clipEnd } from './document';
-import { TICKS_PER_SECOND } from './ticks';
+import { snapToFrame, TICKS_PER_SECOND } from './ticks';
 import { pxToTicks, snapDelta } from './timelineScale';
 
 /** A press moves less than this before it becomes a drag, so a click never snaps a clip. */
@@ -16,6 +16,36 @@ export const partnerOf = (clips: readonly Clip[], clip: Clip): Clip | undefined 
 
 export const frameTicks = (doc: SequenceDocument): number =>
   doc.format ? (TICKS_PER_SECOND * doc.format.fps.den) / doc.format.fps.num : 1;
+
+const onFrame = (doc: SequenceDocument, ticks: number) => (doc.format ? snapToFrame(ticks, doc.format.fps) : ticks);
+
+/** The span of a range drag from `a` to `b` over a clip: frame-snapped, inside the clip, at least a frame long. */
+export const spanBetween = (doc: SequenceDocument, clip: Clip, a: number, b: number): TimelineSpan => {
+  const frame = frameTicks(doc);
+  const start = clamp(onFrame(doc, Math.min(a, b)), { max: clipEnd(clip) - frame, min: clip.start });
+  return {
+    clipId: clip.id,
+    end: clamp(onFrame(doc, Math.max(a, b)), { max: clipEnd(clip), min: start + frame }),
+    start,
+  };
+};
+
+/** Moves one edge of a span, keeping the other where it is and the span inside its clip; null without the clip. */
+export const moveSpanEdge = (
+  doc: SequenceDocument,
+  span: TimelineSpan,
+  edge: 'start' | 'end',
+  at: number
+): TimelineSpan | null => {
+  const clip = doc.clips.find((candidate) => candidate.id === span.clipId);
+  if (!clip) {
+    return null;
+  }
+  const frame = frameTicks(doc);
+  return edge === 'start'
+    ? { ...span, start: clamp(onFrame(doc, at), { max: span.end - frame, min: clip.start }) }
+    : { ...span, end: clamp(onFrame(doc, at), { max: clipEnd(clip), min: span.start + frame }) };
+};
 
 /** Room on the clip's own track before and after it, ignoring the clips that move with it. */
 const neighbours = (doc: SequenceDocument, clip: Clip, moving: ReadonlySet<string>) => {

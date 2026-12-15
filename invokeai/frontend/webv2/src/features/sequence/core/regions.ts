@@ -6,8 +6,8 @@ import { floorToFrame, TICKS_PER_SECOND } from './ticks';
 
 export type RegionMode = 'txt2vid' | 'first-frame' | 'last-frame' | 'first-last' | 'extend';
 
-/** A model's frame rate and the frame counts it accepts: `multiple * k + offset` (LTX-2 8k+1, Wan 4k+1). */
-export type ModelFrameGrid = { fps: number; frameGrid: { multiple: number; offset: number }; maxFrames: number };
+/** A model's frame rate, longest run, and its frame-count rule: `snap` returns the accepted count nearest a request. */
+export type ModelFrameGrid = { fps: number; maxFrames: number; snap: (frames: number) => number };
 
 export const regionMode = (region: Region): RegionMode => {
   if (region.kind !== 'free') {
@@ -24,16 +24,14 @@ export const regionMode = (region: Region): RegionMode => {
 };
 
 /** Segment boundaries in region ticks: keyframe positions when each gap is a segment, else the whole region. */
-const segmentBounds = (region: Region): number[] =>
+export const segmentBounds = (region: Region): number[] =>
   segmentCount(region) > 1 ? region.keyframes.map((keyframe) => keyframe.at) : [0, region.duration];
-
-// At least one grid step, so no segment asks the model for a still image.
-const gridFrames = (ticks: number, { fps, frameGrid: { multiple, offset } }: ModelFrameGrid): number =>
-  Math.max(1, Math.round(((ticks / TICKS_PER_SECOND) * fps - offset) / multiple)) * multiple + offset;
 
 export const segmentFrameCounts = (region: Region, grid: ModelFrameGrid): number[] => {
   const bounds = segmentBounds(region);
-  return bounds.slice(1).map((end, index) => Math.min(gridFrames(end - bounds[index]!, grid), grid.maxFrames));
+  return bounds
+    .slice(1)
+    .map((end, index) => Math.min(grid.snap(((end - bounds[index]!) / TICKS_PER_SECOND) * grid.fps), grid.maxFrames));
 };
 
 /**
@@ -54,4 +52,54 @@ export const fitRegionToModel = (region: Region, grid: ModelFrameGrid, sequenceF
     duration: region.duration - total,
     keyframes: region.keyframes.map((keyframe) => ({ ...keyframe, at: keyframe.at - shiftAt(keyframe.at) })),
   };
+};
+
+/** An accepted segment's video and where it plays: from sequence time `start`, for at most `span` ticks. */
+export interface AcceptedSegment {
+  segmentId: string;
+  span: number;
+  start: number;
+  videoName: string;
+}
+
+export const acceptedSegments = (region: Region): AcceptedSegment[] => {
+  const bounds = segmentBounds(region);
+  return region.segments.flatMap((segment, index) => {
+    const videoName = segment.candidates.find((candidate) => candidate.id === segment.acceptedCandidateId)?.videoName;
+    return videoName
+      ? [
+          {
+            segmentId: segment.id,
+            span: bounds[index + 1]! - bounds[index]!,
+            start: region.start + bounds[index]!,
+            videoName,
+          },
+        ]
+      : [];
+  });
+};
+
+/** How long an accepted segment plays: its span, cut to its video floored to whole sequence frames once known. */
+export const segmentPlayTicks = (segment: AcceptedSegment, videoTicks: number | undefined, frame: number): number =>
+  videoTicks === undefined ? segment.span : Math.min(segment.span, Math.floor(videoTicks / frame) * frame);
+
+/**
+ * The length nearest `length` ticks that the model makes as a whole run and that fits in `room` ticks, in sequence
+ * frames; null when none fits. A first-to-last-frame run lands on its last keyframe only at its own length.
+ */
+export const modelSpanTicks = (length: number, room: number, grid: ModelFrameGrid, fps: FrameRate): number | null => {
+  let best: number | null = null;
+  for (let count = 1; count <= grid.maxFrames; count += 1) {
+    const frames = grid.snap(count);
+    // Floored: a span longer than the run would show a black frame before the picture after it.
+    const ticks = floorToFrame(frames / grid.fps, fps);
+    if (
+      frames <= grid.maxFrames &&
+      ticks <= room &&
+      (best === null || Math.abs(ticks - length) < Math.abs(best - length))
+    ) {
+      best = ticks;
+    }
+  }
+  return best;
 };

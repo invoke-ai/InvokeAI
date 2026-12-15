@@ -27,6 +27,7 @@ from invokeai.app.util.sequence_render_graph import (
     build_render_plan,
     output_size,
     parse_sequence,
+    place_regions,
     render_span,
     render_tracks,
 )
@@ -81,14 +82,13 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
         if self.range_start is not None and self.range_end is not None:
             render_range = (self.range_start, self.range_end)
         mode: RenderMode = self.mode
-        start, end = render_span(parsed, render_range)
         metadata = MetadataField(
             {
                 "sequence_render": {
                     "sequence_id": parsed.doc.id,
                     "range": list(render_range) if render_range else None,
                     "mode": mode,
-                    "sequence": parsed.doc.model_dump(mode="json", by_alias=True, exclude_unset=True),
+                    "sequence": parsed.saved.model_dump(mode="json", by_alias=True, exclude_unset=True),
                 }
             }
         )
@@ -96,13 +96,15 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
         if len(metadata.model_dump_json().encode("utf-8")) > MAX_TAG_BYTES:
             raise ValueError("The sequence is too large to save with its render")
 
-        # Only the sources of rendered tracks are opened, probed and required to have a picture.
+        # Only the sources of rendered tracks, accepted region videos included, are required to have a picture.
+        # Accepted region videos on hidden tracks are opened and probed too: their picture sets the sequence end.
         rendered = {track.id for tracks in render_tracks(parsed.doc) for track in tracks}
         clips = [clip for clip in parsed.doc.clips if clip.trackId in rendered]
+        opened = [*clips, *(clip for clip in parsed.doc.clips if clip.id in parsed.region_clip_ids)]
         paths: dict[str, Path] = {}
         probes: dict[str, MediaProbe] = {}
         picture_ends: dict[str, int] = {}
-        for name in sorted({clip.source.videoName for clip in clips}):
+        for name in sorted({clip.source.videoName for clip in opened}):
             if context.util.is_canceled():
                 raise CanceledException
             paths[name] = context.videos.get_path(name)
@@ -121,6 +123,8 @@ class SequenceRenderInvocation(BaseInvocation, WithBoard):
             )
             if source_end is not None and clip.source.in_ >= source_end:
                 raise ValueError(f"Clip {clip.id} starts past the end of {clip.source.videoName}")
+        parsed = place_regions(parsed, picture_ends)
+        start, end = render_span(parsed, render_range)
 
         duration = (end - start) / TICKS_PER_SECOND
         assert parsed.doc.format is not None

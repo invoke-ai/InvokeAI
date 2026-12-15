@@ -1,4 +1,4 @@
-import type { SequenceProjectPort, SequenceRenderPort } from '@features/sequence';
+import type { SequenceGenerationPort, SequenceProjectPort, SequenceRenderPort } from '@features/sequence';
 import type { ReactNode } from 'react';
 
 import { getGalleryAutoAddBoardId } from '@features/gallery/contracts';
@@ -7,13 +7,19 @@ import {
   getCachedGalleryBoard,
   getGalleryBoardDestinationIds,
 } from '@features/gallery/queries';
-import { SequenceProjectProvider, SequenceRenderProvider } from '@features/sequence';
+import { useModelsSelector } from '@features/models';
+import { SequenceGenerationProvider, SequenceProjectProvider, SequenceRenderProvider } from '@features/sequence';
+import {
+  getVideoWidgetValidationReasons,
+  normalizeVideoWidgetValues,
+  syncVideoWidgetValuesWithModels,
+} from '@features/video';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { getCachedAutoBoardId } from '@workbench/invocationPreparation';
 import { findRepeatedWorkflowItem } from '@workbench/projects/projectHalves';
-import { getResolvedProjectWidgetValues } from '@workbench/widgetState';
-import { useActiveProjectId, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
-import { useMemo } from 'react';
+import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
+import { useActiveProjectId, useActiveProjectSelector, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
+import { useDeferredValue, useMemo } from 'react';
 
 /** The active project's sequence, bound to that project so a late write never lands in the next one. */
 export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode }) => {
@@ -73,9 +79,57 @@ export const SequenceUiAdapterProvider = ({ children }: { children: ReactNode })
     [projectId, store]
   );
 
+  const generationPort = useSequenceGenerationPort(projectId);
+
   return (
     <SequenceProjectProvider value={port}>
-      <SequenceRenderProvider value={renderPort}>{children}</SequenceRenderProvider>
+      <SequenceRenderProvider value={renderPort}>
+        <SequenceGenerationProvider value={generationPort}>{children}</SequenceGenerationProvider>
+      </SequenceRenderProvider>
     </SequenceProjectProvider>
   );
+};
+
+const samePending = (left: SequenceGenerationPort['pending'], right: SequenceGenerationPort['pending']) =>
+  left.length === right.length &&
+  left.every(
+    (item, index) => item.queueItemId === right[index]!.queueItemId && item.segmentId === right[index]!.segmentId
+  );
+
+/** Region runs read the Video panel's values and queue through the same reducer path as its Invoke. */
+const useSequenceGenerationPort = (projectId: string): SequenceGenerationPort => {
+  const store = useWorkbenchInternalStore();
+  // Deferred: each keystroke in the Video panel re-renders every region's Generate, which typing need not wait for.
+  const rawVideoValues = useDeferredValue(
+    useActiveProjectSelector((project) => getProjectWidgetValues(project, 'video'), Object.is)
+  );
+  const models = useModelsSelector(
+    (snapshot) => (snapshot.status === 'loaded' ? snapshot.models : undefined),
+    Object.is
+  );
+  const pending = useActiveProjectSelector(
+    (project) =>
+      project.queue.items.flatMap((item) =>
+        item.snapshot.sequenceTarget && (item.status === 'pending' || item.status === 'running')
+          ? [{ queueItemId: item.id, segmentId: item.snapshot.sequenceTarget.segmentId }]
+          : []
+      ),
+    samePending
+  );
+
+  return useMemo<SequenceGenerationPort>(() => {
+    const values = normalizeVideoWidgetValues(rawVideoValues);
+    const videoValues = values && models ? syncVideoWidgetValuesWithModels(values, models) : values;
+    return {
+      cancel: (queueItemIds, quiet) =>
+        queueItemIds.forEach((queueItemId) =>
+          store.commands.queue.cancel(projectId, queueItemId, quiet ? null : undefined)
+        ),
+      pending,
+      submit: (segments) =>
+        store.commands.generation.submitSequenceSegments({ backendSupportsCancellation: true, projectId, segments }),
+      validate: (candidate) => getVideoWidgetValidationReasons(candidate, models),
+      videoValues: videoValues?.model ? videoValues : null,
+    };
+  }, [models, pending, projectId, rawVideoValues, store]);
 };

@@ -8,7 +8,7 @@ from typing import Any, Optional
 import pytest
 
 from invokeai.app.util import sequence_render_graph
-from invokeai.app.util.sequence_render_graph import RenderPlan, build_render_plan, parse_sequence
+from invokeai.app.util.sequence_render_graph import RenderPlan, build_render_plan, parse_sequence, place_regions
 from invokeai.app.util.video_ingest import MediaProbe
 
 T = 720_000  # ticks per second
@@ -62,14 +62,15 @@ def _plan(
     render_range: Optional[tuple[int, int]] = None,
     mode: str = "high_quality",
     silent: frozenset[str] = frozenset(),
+    picture_ends: Optional[dict[str, int]] = None,
 ) -> RenderPlan:
-    parsed = parse_sequence(json.dumps(doc))
-    names = {clip["source"]["videoName"] for clip in doc["clips"]}
+    parsed = place_regions(parse_sequence(json.dumps(doc)), picture_ends or {})
+    names = {clip.source.videoName for clip in parsed.doc.clips}
     return build_render_plan(
         parsed,
         {name: f"/media/{name}.mp4" for name in names},
         {name: MediaProbe("h264", None if name in silent else "aac", 3600.0) for name in names},
-        {},
+        picture_ends or {},
         render_range,
         mode,  # type: ignore[arg-type]
         "/work",
@@ -82,10 +83,11 @@ def _render(
     render_range: Optional[tuple[int, int]] = None,
     mode: str = "high_quality",
     silent: frozenset[str] = frozenset(),
+    picture_ends: Optional[dict[str, int]] = None,
 ) -> tuple[list[str], str]:
     """A one-segment render as one view: the segment's then the soundtrack's then the join's arguments, and the
     segment's then the soundtrack's graph."""
-    plan = _plan(doc, render_range, mode, silent)
+    plan = _plan(doc, render_range, mode, silent, picture_ends)
     assert len(plan.segments) == 1
     steps = {os.path.basename(step.args[-1]): step for step in plan.steps}
     args = [arg for name in ("segment0.mp4", "sound0.wav", "out.mp4") if name in steps for arg in steps[name].args]
@@ -252,6 +254,12 @@ class TestRangeAndMode:
         assert _inputs(args)[0] == ("1.500000", "0.500000", "/media/a.mp4")
         assert "xfade=transition=fade:duration=0.500000:offset=0.000000" in graph
         assert "trim=start=0.250000:end=1.500000,setpts=PTS-STARTPTS+0.000000/TB" in graph
+
+    def test_range_ending_past_the_sequence_end_stops_at_the_end(self) -> None:
+        # The client may measure a take by its container and ask for a frame more than the picture gives.
+        doc = _doc([_clip("A", "v1", 0, "a", 0, 2 * T)])
+        plan = _plan(doc, render_range=(T, 2 * T + T // 24))
+        assert plan.frames == 24
 
     def test_preview_renders_half_size_fast(self) -> None:
         args, graph = _render(_doc([_clip("A", "a1", 0, "a", 0, T, stream="audio"), _clip("V", "v1", 0, "a", 0, T)]))
@@ -451,6 +459,90 @@ class TestRefusals:
     def test_huge_tick_values_are_refused_not_overflowed(self) -> None:
         self._refuses(_doc([_clip("A", "v1", 10**400, "a", 0, T)]), "less than or equal")
 
-    @pytest.mark.parametrize("render_range", [(0, 3 * T), (T, T), (T // 2, 0)])
+    @pytest.mark.parametrize("render_range", [(2 * T, 3 * T), (T, T), (T // 2, 0)])
     def test_bad_range(self, render_range: tuple[int, int]) -> None:
         self._refuses(_doc([_clip("A", "v1", 0, "a", 0, 2 * T)]), "range", render_range=render_range)
+
+
+def _region(
+    region_id: str, track: str, start: int, duration: int, ats: list[int], videos: list[Optional[str]]
+) -> dict[str, Any]:
+    """A free region; segment ``i`` has one candidate, accepted, with video ``videos[i]`` (``None``: nothing accepted)."""
+    return {
+        "id": region_id,
+        "kind": "free",
+        "attach": None,
+        "prompt": "",
+        "settings": None,
+        "trackId": track,
+        "start": start,
+        "duration": duration,
+        "keyframes": [
+            {"id": f"{region_id}-k{i}", "at": at, "image": {"imageName": "x.png"}} for i, at in enumerate(ats)
+        ],
+        "segments": [
+            {
+                "id": f"{region_id}-s{i}",
+                "acceptedCandidateId": f"{region_id}-c{i}" if video else None,
+                "candidates": [{"id": f"{region_id}-c{i}", "queueItemId": "q", "seed": 1, "videoName": video}],
+            }
+            for i, video in enumerate(videos)
+        ],
+    }
+
+
+class TestRegions:
+    def _placed(self, doc: dict[str, Any], picture_ends: dict[str, int]) -> dict[str, tuple[int, int, int, str]]:
+        parsed = place_regions(parse_sequence(json.dumps(doc)), picture_ends)
+        return {c.id: (c.start, c.source.in_, c.source.out, c.source.videoName) for c in parsed.doc.clips}
+
+    def test_accepted_segment_plays_its_video_from_0_at_the_region_start(self) -> None:
+        doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", T, 2 * T, [], ["g"])])
+        assert self._placed(doc, {"g": 5 * T})["R-s0"] == (T, 0, 2 * T, "g")
+        args, _ = _render(doc, picture_ends={"g": 5 * T})
+        assert ("0.000000", "2.000000", "/media/g.mp4") in _inputs(args)
+        assert parse_sequence(json.dumps(doc)).end == 3 * T
+
+    def test_only_the_accepted_second_segment_renders(self) -> None:
+        doc = _doc(
+            [_clip("A", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", 2 * T, 3 * T, [0, T, 3 * T], [None, "g"])]
+        )
+        placed = self._placed(doc, {"g": 5 * T})
+        assert "R-s0" not in placed and placed["R-s1"] == (3 * T, 0, 2 * T, "g")
+        args, _ = _render(doc, picture_ends={"g": 5 * T})
+        assert [path for _, _, path in _inputs(args)] == ["/media/a.mp4", "/media/g.mp4"]
+
+    def test_short_video_plays_its_whole_frames_then_a_gap(self) -> None:
+        # 24 fps: a frame is 30000 ticks; 1.5 s plus a part of a frame floors to 36 frames.
+        doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", T, 2 * T, [], ["g"])])
+        parsed = place_regions(parse_sequence(json.dumps(doc)), {"g": 1_080_000 + 12_345})
+        clip = next(c for c in parsed.doc.clips if c.id == "R-s0")
+        assert (clip.start, clip.source.out, parsed.end) == (T, 1_080_000, T + 1_080_000)
+
+    def test_unaccepted_region_is_a_gap_that_does_not_extend_the_sequence(self) -> None:
+        region = _region("R", "v1", 2 * T, 2 * T, [], ["g"])
+        region["segments"][0]["acceptedCandidateId"] = "gone"
+        unrendered = _region("S", "v1", 5 * T, T, [], [None])
+        doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[region, unrendered])
+        parsed = parse_sequence(json.dumps(doc))
+        assert [c.id for c in parsed.doc.clips] == ["A"] and parsed.end == T
+
+    def test_region_on_a_hidden_track_is_not_drawn(self) -> None:
+        tracks = [_track("v1", "video"), _track("v2", "video", off=True), _track("a1", "audio")]
+        doc = _doc([_clip("A", "v1", 0, "a", 0, 2 * T)], tracks=tracks, regions=[_region("R", "v2", 0, T, [], ["g"])])
+        args, _ = _render(doc)
+        assert [path for _, _, path in _inputs(args)] == ["/media/a.mp4"]
+
+    def test_saved_document_has_no_region_clips(self) -> None:
+        doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", T, T, [], ["g"])])
+        assert [c.id for c in parse_sequence(json.dumps(doc)).saved.clips] == ["A"]
+
+    def test_wrong_segment_count_is_refused(self) -> None:
+        doc = _doc([_clip("A", "v1", 0, "a", 0, T)], regions=[_region("R", "v1", T, 2 * T, [0, T, 2 * T], ["g"])])
+        with pytest.raises(ValueError, match="needs 2 segments"):
+            parse_sequence(json.dumps(doc))
+
+    def test_region_over_a_clip_is_refused(self) -> None:
+        doc = _doc([_clip("A", "v1", 0, "a", 0, 2 * T)], regions=[_region("R", "v1", T, 2 * T, [], ["g"])])
+        with pytest.raises(ValueError, match="overlaps"):
+            parse_sequence(json.dumps(doc))
