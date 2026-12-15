@@ -62,6 +62,8 @@ export type ModelTaxonomyType =
   | 'tiny_autoencoder'
   | 'siglip'
   | 'spandrel_image_to_image'
+  | 'birefnet'
+  | 'sam3'
   | 'flux_redux'
   | 'llava_onevision'
   | 'text_llm'

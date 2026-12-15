@@ -22,6 +22,7 @@ describe('label fallbacks', () => {
     expect(getModelTypeLabel('qwen3_vl_vision_tower')).toBe('Qwen3 VL Vision Tower');
     expect(getModelTypeLabel('gemma2_encoder')).toBe('Gemma 2 Encoder');
     expect(getModelTypeLabel('pid_decoder')).toBe('PiD Decoder');
+    expect(getModelTypeLabel('sam3')).toBe('SAM 3');
     expect(getModelFormatLabel('gguf_quantized')).toBe('GGUF');
     expect(getModelFormatLabel('sdnq_quantized')).toBe('SDNQ');
   });
