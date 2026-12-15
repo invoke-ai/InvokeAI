@@ -39,6 +39,10 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
     reject_float8_weights,
     reject_formats_declared_in_the_header,
 )
+from invokeai.backend.model_manager.load.model_util import (
+    TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    TokenizerSizing,
+)
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -91,6 +95,13 @@ def _raise_if_no_weight_shards(submodel_path: Path, submodel_label: str) -> None
 )
 class MiniMaxH3DiffusersModel(ModelLoader):
     """Loader for MiniMax H3 diffusers-format models (FL2VA)."""
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return TokenizerSizing(model_path / submodel_type.value, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -179,10 +190,11 @@ class MiniMaxH3CheckpointModel(ModelLoader):
     """Loader for MiniMax H3 single-file transformer checkpoints (bf16 or Comfy int8-convrot,
     full or AdaLN-pruned).
 
-    The file holds ONLY the transformer. Quantized linears keep their int8 weights + per-channel
-    scales resident (`Int8ConvrotLinear` dequantizes and derotates per forward call); everything
-    else loads at the dtype stored in the file (the fp32 patch projections / output heads and the
-    bf16 block stack mirror the diffusers folder's mixed-precision islands).
+    The file holds ONLY the transformer. The modules in the model class's `_keep_in_fp32_modules`
+    load float32 whatever the file stores, decoded if it quantizes them, as on the diffusers-folder
+    path. Every other quantized linear keeps its int8 weight + per-channel scale resident
+    (`Int8ConvrotLinear` dequantizes and derotates per forward call), and everything else, the block
+    stack included, loads at the dtype stored in the file.
     """
 
     def _load_model(
@@ -217,6 +229,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         )
         from invokeai.backend.quantization.int8_convrot import (
             INT8_TENSORWISE_FORMAT,
+            install_int8_convrot_layers,
             swap_in_int8_linears,
         )
 
@@ -231,23 +244,6 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         _reject_float8_weights(sd, "MiniMax H3 checkpoint", model_path)
         rope_freq_dim = sd["rope.inv_freq"].shape[0] if "rope.inv_freq" in sd else 16
         sd, quant_markers = convert_minimax_h3_checkpoint_to_diffusers(sd)
-
-        # The class's float32 islands (patch projections, output heads, the full model's timestep MLP,
-        # the pruned model's AdaLN curve table and projections) must load float32 whatever the file
-        # stores: `assign=True` below keeps the file's dtype. A bf16 curve table makes `torch.lerp`
-        # refuse the first denoise step; bf16 heads run silently at lower precision. Matched by name
-        # component, as diffusers matches the list on the folder path. Quantized layers keep their
-        # int8 payload and scale as stored.
-        model_class = MiniMaxH3PrunedTransformer3DModel if config.pruned else MiniMaxH3Transformer3DModel
-        for key, tensor in sd.items():
-            if (
-                tensor.is_floating_point()
-                and key.rsplit(".", 1)[0] not in quant_markers
-                and any(m in key.split(".") for m in model_class._keep_in_fp32_modules)
-            ):
-                sd[key] = tensor.to(torch.float32)
-
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
 
         # Architecture from tensor shapes; patch_size is not recoverable from shapes and is
         # constant across every released H3 checkpoint.
@@ -293,6 +289,31 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         for module_name, marker in quant_markers.items():
             if marker.get("format") != INT8_TENSORWISE_FORMAT:
                 raise ValueError(f"Unsupported comfy_quant format {marker!r} on {module_name}")
+
+        # `assign=True` below keeps the file's dtype, so the float32 islands are widened here. Stored bf16,
+        # the curve table makes `torch.lerp` refuse the first denoise step and the heads lose precision
+        # silently. Stored int8, an island's forward would cast its input to the weight's dtype, int8, so
+        # those are decoded instead of kept packed. Reserves for the whole model before it allocates.
+        fp32_modules = model._keep_in_fp32_modules
+        islands = {key: sd.pop(key) for key in list(sd) if any(m in key.split(".") for m in fp32_modules)}
+        island_markers = {
+            path: quant_markers.pop(path)
+            for path in list(quant_markers)
+            if any(m in path.split(".") for m in fp32_modules)
+        }
+        install_int8_convrot_layers(
+            model,
+            islands,
+            island_markers,
+            torch.float32,
+            architecture="MiniMax H3",
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            skip_patterns=fp32_modules,
+            extra_reserved_bytes=sum(t.nelement() * t.element_size() for t in sd.values()),
+            source_tensors_mapped=True,
+        )
+        sd.update(islands)
+
         swap_in_int8_linears(model, sd, quant_markers)
 
         model.load_state_dict(sd, strict=True, assign=True)
@@ -328,6 +349,8 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
     residency is all-or-nothing: the int8 file needs ~26 GiB free VRAM while encoding (it
     idle-offloads afterwards); graceful partial-load degradation is the folder encoder's job.
     """
+
+    _safetensors_readers = {SubModelType.TextEncoder: "mmap"}
 
     def _load_model(
         self,
@@ -371,7 +394,8 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         _reject_float8_weights(sd, "MiniMax H3 text encoder", model_path)
         sd, quant_markers = convert_minimax_h3_text_encoder_checkpoint(sd)
 
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
+        reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=0)
 
         layer_prefix = "model.language_model.layers."
         num_layers = 1 + max(int(k.removeprefix(layer_prefix).split(".")[0]) for k in sd if k.startswith(layer_prefix))

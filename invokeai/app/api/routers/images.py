@@ -2,7 +2,7 @@ import asyncio
 import io
 import json
 import traceback
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, ClassVar, Optional
 
 from fastapi import BackgroundTasks, Body, HTTPException, Path, Query, Request, Response, UploadFile
@@ -32,11 +32,18 @@ from invokeai.app.api.routers._access import (
     partition_image_action,
     redact_project_ids,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE
+from invokeai.app.api.routers._limits import (
+    MAX_COPY_BATCH_SIZE,
+    MAX_IMAGE_BATCH_SIZE,
+    MAX_SEARCH_TEXT_LENGTH,
+)
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
-from invokeai.app.services.image_files.image_files_common import ImageFileNotFoundException
+from invokeai.app.services.image_files.image_files_common import (
+    ImageFileNotFoundException,
+    ImageStorageUnavailableException,
+)
 from invokeai.app.services.image_records.image_records_common import (
     ImageCategory,
     ImageNamesResult,
@@ -53,11 +60,15 @@ from invokeai.app.services.images.images_common import (
     UnstarredImagesResult,
 )
 from invokeai.app.services.intermediates.intermediates_base import IntermediatesCaller
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.util.controlnet_utils import heuristic_resize_fast
 from invokeai.backend.image_util.util import np_to_pil, pil_to_np
 
 images_router = APIRouter(prefix="/v1/images", tags=["images"])
+
+# Missing-file answers describe the current state of the disk and must never be reused by a cache.
+_NO_STORE = {"Cache-Control": "no-store"}
 
 
 # images are immutable; set a high max-age
@@ -113,6 +124,14 @@ async def upload_image(
         description="The caller's project this upload originates in, if any; recorded for intermediates cleanup",
     ),
     crop_visible: Optional[bool] = Query(default=False, description="Whether to crop the image"),
+    created_at: Optional[datetime] = Query(
+        default=None,
+        description=(
+            "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the"
+            " gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself"
+            " above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
+        ),
+    ),
     resize_to: Optional[str] = Body(
         default=None,
         description=(
@@ -132,7 +151,6 @@ async def upload_image(
     await asyncio.to_thread(assert_project_owned, project_id, current_user)
 
     await asyncio.to_thread(assert_image_move_maintenance_inactive)
-
     if not file.content_type or not file.content_type.startswith("image"):
         raise HTTPException(status_code=415, detail="Not an image")
 
@@ -204,7 +222,10 @@ async def upload_image(
             is_intermediate=is_intermediate,
             user_id=current_user.user_id,
             project_id=project_id,
+            created_at=created_at,
         )
+    except InvalidCreatedAtError as error:
+        raise HTTPException(status_code=422, detail=str(error))
     except Exception:
         ApiDependencies.invoker.services.logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail="Failed to create image")
@@ -423,6 +444,10 @@ def get_image_workflow(
             "content": {"image/png": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 @images_router.head(
@@ -435,6 +460,10 @@ def get_image_workflow(
             "content": {"image/png": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 def get_image_full(
@@ -444,19 +473,24 @@ def get_image_full(
     """Gets a full-resolution image file.
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-    Returns 409 while image storage maintenance is active.
+    Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+    when the image storage folder itself is unavailable.
     """
     _assert_image_read_access(image_name, current_user)
     assert_image_move_maintenance_inactive()
 
     try:
-        path = ApiDependencies.invoker.services.images.get_path(image_name)
+        path = ApiDependencies.invoker.services.images.get_served_path(image_name)
         with open(path, "rb") as f:
             content = f.read()
         response = Response(content, media_type="image/png")
         response.headers["Cache-Control"] = _get_image_cache_control()
         response.headers["Content-Disposition"] = f'inline; filename="{image_name}"'
         return response
+    except ImageFileNotFoundException:
+        raise HTTPException(status_code=410, detail="Image file missing", headers=_NO_STORE)
+    except ImageStorageUnavailableException:
+        raise HTTPException(status_code=503, detail="Image storage unavailable", headers=_NO_STORE)
     except Exception:
         raise HTTPException(status_code=404)
 
@@ -471,6 +505,10 @@ def get_image_full(
             "content": {"image/webp": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 def get_image_thumbnail(
@@ -480,18 +518,23 @@ def get_image_thumbnail(
     """Gets a thumbnail image file.
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-    Returns 409 while image storage maintenance is active.
+    Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+    when the image storage folder itself is unavailable.
     """
     _assert_image_read_access(image_name, current_user)
     assert_image_move_maintenance_inactive()
 
     try:
-        path = ApiDependencies.invoker.services.images.get_path(image_name, thumbnail=True)
+        path = ApiDependencies.invoker.services.images.get_served_path(image_name, thumbnail=True)
         with open(path, "rb") as f:
             content = f.read()
         response = Response(content, media_type="image/webp")
         response.headers["Cache-Control"] = _get_image_cache_control()
         return response
+    except ImageFileNotFoundException:
+        raise HTTPException(status_code=410, detail="Image file missing", headers=_NO_STORE)
+    except ImageStorageUnavailableException:
+        raise HTTPException(status_code=503, detail="Image storage unavailable", headers=_NO_STORE)
     except Exception:
         raise HTTPException(status_code=404)
 
@@ -545,7 +588,9 @@ def list_image_dtos(
     limit: int = Query(default=10, ge=0, le=MAX_PAGE_SIZE, description="The number of images per page"),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred images first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
     ),
@@ -683,7 +728,7 @@ def copy_images_to_board(
 
     The pixels never leave the server, and never leave the disk either: `images.copy` clones the
     record and copies the file byte for byte, so the embedded metadata, workflow and graph travel
-    without being parsed and rewritten. Category and origin travel; the originating session and
+    without being parsed and rewritten. Category, origin and creation time travel; the originating session and
     node do not. Starring is not copied — callers that want it use `POST /images/star`, the same
     path an import uses.
 
@@ -913,7 +958,9 @@ def get_image_names(
     ),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred images first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
     ),

@@ -128,8 +128,9 @@ class ImageRecordStorageBase(ABC):
         user_id: Optional[str] = None,
         image_subfolder: str = "",
         project_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
     ) -> datetime:
-        """Saves an image record."""
+        """Saves an image record, created now unless `created_at`, a UTC moment, says when."""
         pass
 
     @abstractmethod

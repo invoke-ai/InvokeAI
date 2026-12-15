@@ -4,11 +4,6 @@ import test from 'node:test';
 
 import { executeProjectFileJourney, observeBrowserErrors } from './run-project-file-journey.mjs';
 
-const delay = (durationMs) =>
-  new Promise((resolve) => {
-    setTimeout(resolve, durationMs);
-  });
-
 const createPreview = () => {
   const preview = new EventEmitter();
 
@@ -52,29 +47,27 @@ const createSuccessfulDependencies = (events, overrides = {}) => {
   return { dependencies, preview };
 };
 
-test('the deadline starts before setup and disposes a backend that resolves after timeout', async () => {
+test('the deadline starts before setup and disposes a backend that resolves after timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const events = [];
+  const starting = Promise.withResolvers();
+  const backend = Promise.withResolvers();
   const { dependencies } = createSuccessfulDependencies(events, {
-    startBackend: async () => {
-      events.push('backend:start');
-      await delay(25);
-
-      return {
-        close: () => {
-          events.push('backend:close');
-        },
-      };
+    startBackend: ({ signal }) => {
+      starting.resolve(signal);
+      return backend.promise;
     },
   });
-  const startedAt = performance.now();
+  const journey = executeProjectFileJourney({ dependencies, timeoutMs: 1_000 });
+  const signal = await starting.promise;
+  t.mock.timers.tick(999);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(signal.aborted, true);
 
-  await assert.rejects(
-    executeProjectFileJourney({ cleanupTimeoutMs: 50, dependencies, timeoutMs: 5 }),
-    /exceeded its 0\.005-second timeout/
-  );
-
-  assert.ok(performance.now() - startedAt < 100);
-  assert.deepEqual(events, ['temp:create', 'backend:start', 'backend:close', 'temp:remove']);
+  backend.resolve({ close: () => events.push('backend:close') });
+  await assert.rejects(journey, /exceeded its 1-second timeout/);
+  assert.deepEqual(events, ['temp:create', 'backend:close', 'temp:remove']);
 });
 
 test('teardown attempts every owned resource and preserves the primary failure', async () => {
@@ -98,7 +91,8 @@ test('teardown attempts every owned resource and preserves the primary failure',
     },
     runRoundTrip: ({ contexts }) => {
       contexts.add({
-        close: () => {
+        close: async () => {
+          await Promise.resolve();
           events.push('context:close');
           throw new Error('context cleanup failed');
         },
@@ -121,8 +115,10 @@ test('teardown attempts every owned resource and preserves the primary failure',
     return true;
   });
 
-  assert.equal(events.includes('context:close'), true);
-  assert.equal(events.includes('browser:close'), true);
+  assert.deepEqual(
+    events.filter((event) => event.endsWith(':close') && event !== 'backend:close'),
+    ['context:close', 'browser:close']
+  );
   assert.equal(events.includes('preview:SIGTERM'), true);
   assert.equal(events.includes('preview:SIGKILL'), true);
   assert.equal(events.includes('backend:close'), true);

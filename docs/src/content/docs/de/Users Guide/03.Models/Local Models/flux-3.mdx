@@ -1,0 +1,410 @@
+---
+title: FLUX.3
+description: Generieren und bearbeiten Sie Bilder mit FLUX.3 Image Klein (schrittdestilliert) und Klein Base, einschließlich Bearbeitung mit bis zu zehn Referenzbildern, LoRAs, Layout-Boxen aus der regionalen Guidance des Canvas sowie GGUF-, Einzeldatei- und quantisierten Builds.
+lastUpdated: 2026-11-15
+sidebar:
+  order: 6
+---
+
+FLUX.3 Image Klein ist ein 5.6B-Diffusion-Transformer von Black Forest Labs, der Bilder aus Text generiert
+und bis zu zehn Referenzbilder bearbeitet oder kombiniert. InvokeAI unterstützt beide veröffentlichten Checkpoints:
+
+- **FLUX.3 Klein**: schrittdestilliert, für den Alltag. Läuft mit **16 Schritten** bei **ausgeschaltetem CFG** (CFG Scale `1.0`).
+  Es sampelt immer ohne CFG, daher ist Invoke nicht verfügbar, solange CFG Scale über 1 liegt.
+- **FLUX.3 Klein Base**: der undestillierte Checkpoint. Läuft mit **50 Schritten** bei **CFG 3.5** und einem negativen
+  Prompt. Er ist vor allem für Fine-Tuning und LoRA-Training gedacht, generiert aber auch normal.
+
+Die Variante wird bei der Installation erkannt. Ein neues FLUX.3-Modell startet mit den Standardwerten seiner Variante (Schritte, CFG,
+1024×1024); wenn Sie von einer Variante zur anderen wechseln, verwenden Sie **Apply model defaults** im
+↺-Menü der Kopfzeile des Panels Generate, um die neuen Standardwerte zu übernehmen.
+
+## Lizenz
+
+Beide Checkpoints werden unter der **FLUX Kommunity License v1.0** veröffentlicht: nicht kommerzielle Nutzung oder kommerzielle Nutzung
+für Unternehmen mit weniger als 5 Mio. US$ Jahresumsatz. Die Repositorys von Black Forest Labs sind zugangsbeschränkt: Akzeptieren Sie die Lizenz auf
+der HuggingFace-Seite des Modells und fügen Sie Ihr HuggingFace-Token unter **API Keys** im Model Manager hinzu. Die GGUF-Kopien
+sind nicht zugangsbeschränkt, aber es gilt dieselbe Lizenz.
+
+Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell
+kommerziell nutzen.
+
+## Hardware
+
+| Transformer-Build           | Transformer-Größe | Hinweise                                |
+| --------------------------- | ---------------- | --------------------------------------- |
+| bf16 (Diffusers oder Einzeldatei) | ≈ 10,3 GiB | Referenzqualität                        |
+| int8 (Starter-Modell)       | ≈ 5,4 GiB        | bleibt auf jeder GPU int8               |
+| fp8r (Black Forest Labs)    | ≈ 5,8 GiB        | mit FP8 Storage (bei der Installation aktiviert) oder `fp8_compute`; sonst ≈ 10,3 GiB |
+| nvfp4 (Starter-Modell oder Black Forest Labs) | ≈ 4,9 GiB | 4-Bit-Gewichte, bei jedem Schritt dekodiert |
+| GGUF Q8_0 (Starter-Modell)  | ≈ 5,6 GiB        | nahe an bf16                            |
+| GGUF Q4_K_M (Starter-Modell) | ≈ 3,1 GiB       | geringster VRAM-Bedarf; feine Details weichen von bf16 ab |
+
+Hinzu kommen der Qwen3-VL-4B-Encoder (≈ 8,5 GB als bf16, etwa die Hälfte als fp8) und das FLUX.2-VAE. Der Encoder läuft
+vor dem Transformer, daher müssen die beiden nicht gleichzeitig auf die GPU passen.
+
+Referenzbilder erhöhen den Aufwand pro Schritt. Gemessen auf einer RTX 4090 mit bereits geladenen Modellen dauert ein vollständiges 1024²-Bild
+(Text-Encoder, Denoising und Dekodierung) mit Klein bf16 bei den Standardwerten 6,5 s ohne Referenz, 13,5 s mit
+einer 1-MP-Referenz und 31,7 s mit dreien. Klein Base dauert bei 50 Schritten und CFG 3.5 36,7 s.
+
+### Geschwindigkeit und Qualität je Build
+
+Gemessen auf derselben RTX 4090 (24 GB) mit Klein bei den Standardwerten (16 Schritte, CFG 1.0) und 1024², drei Prompts mit
+je drei Seeds:
+
+| Build | Denoising pro Bild | Mit int8 Compute / `fp8_compute` | VRAM-Spitze | PSNR gegenüber bf16 |
+| --- | --- | --- | --- | --- |
+| bf16 | 6,22 s | 6,20 s | 19,5 GiB | Referenz |
+| int8 | 7,01 s | 4,07 s | 14,4 GiB | 33,2 dB; 34,5 dB mit int8 Compute |
+| GGUF Q8_0 | 6,78 s | nicht betroffen | 14,5 GiB | 34,4 dB |
+| fp8r (FP8 Storage aktiviert, wie installiert) | 6,61 s | 5,35 s | 15,0 GiB | 26,8 dB; 25,4 dB mit `fp8_compute` |
+| nvfp4 (Comfy-Org oder Black Forest Labs: identische Bilder) | 6,82–6,84 s | nicht betroffen | 14,1–14,3 GiB | 22,8 dB |
+
+Die VRAM-Spitze ist der Wert, den `nvidia-smi` meldet, einschließlich Text-Encoder und Desktop. Der PSNR ist der Mittelwert über die neun
+Bilder. Mit aktiviertem `fp8_compute` rechnet der hier verwendete Text-Encoder (ein Scaled-fp8-Checkpoint) ebenfalls in fp8, daher werden die PSNR-Werte
+mit aktivierten Schaltern mit bf16-Bildern verglichen, die mit demselben Encoder erstellt wurden.
+
+- **Am nächsten an bf16** sind int8 und GGUF Q8_0, dann fp8r, dann nvfp4. Beim Prompt mit einem Schild hat jeder Build den
+  Text in allen drei Seeds korrekt geschrieben, mit und ohne die Compute-Schalter. Ohne die Schalter erzielt jeder quantisierte Build
+  seinen niedrigsten PSNR pro Bild beim selben Seed des Schild-Prompts, dessen Buchstabenfarben sich bei allen verschieben,
+  Q8_0 eingeschlossen.
+- **Geschwindigkeit:** Ohne Compute-Schalter wird jede quantisierte Schicht bei jedem Forward-Durchlauf dequantisiert, daher brauchen die
+  quantisierten Builds auf dieser Karte bis zu 13 % länger als bf16. [int8 Compute](/configuration/optimization/int8-compute/) macht
+  den int8-Build zum schnellsten, 1,52-mal so schnell wie bf16, und
+  [`fp8_compute`](/configuration/optimization/fp8-compute/) macht fp8r 1,16-mal so schnell wie bf16. Keiner der beiden
+  wirkt sich auf nvfp4 oder GGUF aus.
+- **Speicher:** Die Spitze der quantisierten Builds liegt etwa 5 GiB unter bf16.
+
+## Installation
+
+Das Bundle **FLUX.3** im Model Manager installiert den GGUF-Q4_K_M-Transformer, den Qwen3-VL-4B-Encoder
+und das FLUX.2-VAE. Keines davon ist zugangsbeschränkt.
+
+FLUX.3 benötigt drei Komponenten:
+
+| Komponente                | Diffusers-Installation  | GGUF- / Einzeldatei-Installation |
+| ------------------------- | ----------------------- | -------------------------- |
+| Transformer               | enthalten               | die `.gguf`- oder `.safetensors`-Datei |
+| VAE (FLUX.2)              | enthalten               | separat installiert        |
+| Text-Encoder (Qwen3-VL 4B) | enthalten              | separat installiert        |
+
+- **Diffusers** (`black-forest-labs/flux-3-image-klein`, `black-forest-labs/flux-3-image-klein-base`): eine Installation
+  von etwa 20 GB, die das VAE und den Text-Encoder enthält. Bei der Installation über die Repository-ID werden nur die
+  Diffusers-Ordner heruntergeladen, nicht die Einzeldatei-Kopie, die daneben im Repository liegt.
+- **GGUF / Einzeldatei**: Die Datei enthält nur den Transformer. Installieren Sie außerdem das **FLUX.2-VAE** und den **Qwen3-VL-4B-Encoder**.
+  Es sind dieselben Modelle, die FLUX.2 und Krea-2 verwenden, daher dient eine vorhandene Installation auch FLUX.3.
+
+Wenn Sie ein GGUF- oder Einzeldatei-Modell von FLUX.3 auswählen, wählen Sie das VAE und den Qwen3-VL-Encoder unter **Components** aus, falls
+sie nicht ausgefüllt sind. Ein Diffusers-Modell verwendet seine enthaltenen Komponenten, sofern Sie sie dort nicht überschreiben.
+
+### Quantisierte Einzeldateien
+
+Die int8- und nvfp4-Builds beider Checkpoints von Comfy-Org sind Starter-Modelle. Black Forest Labs veröffentlicht außerdem von jedem einen fp8-Build
+(`fp8r`) und einen nvfp4-Build im Ordner `variants/` seiner Repositorys. Diese sind keine Starter-Modelle,
+weil die Dateien von Klein und Klein Base beide `model.safetensors` heißen. Installieren Sie einen über die URL im Model Manager
+und benennen Sie ihn dann um, damit sich die Modelle unterscheiden lassen. Die URLs sind auf die Revisionen festgelegt, gegen die InvokeAI geprüft wurde:
+Die Klein-Datei wurde vollständig geladen, die Klein-Base-Datei anhand ihres Headers mit ihr verglichen.
+
+- Klein: `https://huggingface.co/black-forest-labs/flux-3-image-klein/resolve/337337621b8526e120f2275d250242f4a6bedd75/variants/fp8r/model.safetensors`
+- Klein Base: `https://huggingface.co/black-forest-labs/flux-3-image-klein-base/resolve/3f7fa5ee22ca1d5a5cc095ac7cc96e6a173b4c86/variants/fp8r/model.safetensors`
+
+Wie jedes Repository von Black Forest Labs benötigen diese Ihr HuggingFace-Token. Bevorzugen Sie für nvfp4 das Starter-Modell von Comfy-Org
+gegenüber `variants/nvfp4/`: InvokeAI wandelt die Datei von Black Forest Labs beim Laden in genau die Bytes von Comfy-Org um, ein
+zusätzlicher Durchgang über die Gewichte bei jedem Laden.
+
+- **int8** behält seine quantisierten Schichten auf jeder GPU in int8 und dekodiert sie bei jedem Schritt. Auf einer RTX 30-Serie oder
+  neuer multipliziert [int8 Compute](/configuration/optimization/int8-compute/) sie stattdessen in int8.
+- **nvfp4** behält 33 der 43 Transformer-Blöcke in 4 Bit und dekodiert sie bei jedem Schritt, auf jeder GPU.
+- **fp8r** speichert fp8-Gewichte mit einem Skalierungsfaktor pro Zeile. Mit [FP8 Storage](/configuration/optimization/fp8-storage/), das
+  bei der Installation aktiviert wird, oder mit `fp8_compute` bleiben die Gewichte fp8; andernfalls werden sie beim Laden des
+  Modells auf bf16 erweitert.
+
+- **Der FP8-Build von unsloth** (`flux-3-image-klein-FP8.safetensors`, nur Klein) ist fp8 mit einem Skalierungsfaktor pro Ausgabezeile,
+  gespeichert unter den Schlüsselnamen von Diffusers, und verhält sich wie fp8r: Auf einer GPU mit fp8-Unterstützung bleibt er mit FP8 Storage oder
+  [`fp8_compute`](/configuration/optimization/fp8-compute/) fp8 (mit `fp8_compute` auf fp8-Hardware läuft die
+  Matrixmultiplikation direkt auf den fp8-Gewichten), andernfalls wird er beim Laden des Modells auf bf16 erweitert. Der INT8-Build von unsloth und andere
+  torchao-Layouts, etwa fp8 pro Tensor oder blockweise, werden bei der Installation mit einer Meldung abgelehnt, die den Grund nennt. Eine
+  Datei mit Diffusers-Namen, die kein torchao-Export ist, wird nicht erkannt.
+
+FP8 Storage gilt nicht für die int8- und nvfp4-Builds: Ihre quantisierten Schichten sind bereits kleiner, und die Schichten,
+die sie in bf16 behalten, bleiben bf16. Der Schalter wird für diese Builds trotzdem angezeigt und kann aktiviert sein; er hat dort keine
+Wirkung. Andere quantisierte Dateien, etwa AWQ- oder bitsandbytes-Exporte oder nvfp4-Dateien aus anderen Tools, werden bei der Installation
+mit einer Meldung abgelehnt, die den Grund nennt.
+
+## Referenzbilder
+
+Fügen Sie im Tab Generate oder auf dem Canvas bis zu **zehn** Referenzbilder hinzu und beschreiben Sie die Bearbeitung im Prompt. Es wird kein zusätzliches
+Modell benötigt. Eine einzelne Referenz wird mit bis zu 4 MP verwendet; bei mehreren ist jede auf 1 MP begrenzt.
+
+FLUX.3 benennt seine Referenzen im Prompt als `<ref_image_0>`, `<ref_image_1>` usw., zum Beispiel
+`The fox from <ref_image_0> sitting next to the fox from <ref_image_1>`. Jede Referenzzeile zeigt ihr Tag an; klicken Sie
+auf das Tag, um es zu kopieren. Nur aktivierte Referenzen mit einem Bild werden nummeriert, daher werden beim Ausschalten einer Referenz die darunterliegenden
+neu nummeriert. Der Name einer Referenz ist nur eine Bezeichnung: Das Tag richtet sich nach ihrer Position.
+
+Umschließen Sie im Workflow-Editor jedes Bild mit einem Node **Kontext Conditioning - FLUX** und verbinden Sie diese Nodes, oder eine Sammlung
+davon, mit dem Eingang **Reference Images** von **Denoise - FLUX.3**.
+
+Auf Nvidia-GPUs werden Referenzbilder wie in den Referenz-Pipelines als Ganzes kodiert, es sei denn, die Karte ist für eine
+große Referenz zu klein (eine 4-MP-Referenz benötigt zum Kodieren als Ganzes etwa 8,5 GB, daher wird sie auf Karten unter 24 GB gekachelt). Auf AMD-GPUs und
+Apple Silicon, wo die Attention des Encoders Speicher bräuchte, der mit dem Quadrat der Bildgröße wächst, werden sie
+immer in Kacheln von 512 px kodiert. Das Kacheln hält den Speicherbedarf begrenzt, verändert die Bearbeitung aber leicht.
+
+## LoRAs
+
+FLUX.3-LoRAs werden wie alle anderen installiert und erscheinen unter **Concepts** im Panel Generate. Installieren Sie die
+`.safetensors`-Datei der LoRA, zum Beispiel indem Sie ihre Download-URL in den Model Manager einfügen, oder einen Diffusers-LoRA-Ordner
+(`pytorch_lora_weights.safetensors`). Eine LoRA kann die Schichten des Transformers auf zwei Arten benennen:
+
+- mit den Modulnamen von diffusers: unter `transformer.`, wie die Trainer von diffusers und SimpleTuner die LoRA einer Pipeline speichern;
+  ohne Präfix, wie diffusers den eigenen Adapter des Transformers (`save_lora_adapter`) und PEFT das State-Dict eines Modells speichert,
+  das den Namen des Adapters in jedem Schlüssel trägt (`lora_A.default.weight`); oder unter `base_model.model.`, wie PEFT
+  einen Adapter speichert;
+- mit den nativen Modulnamen von Black Forest Labs, unter `diffusion_model.`, wie ai-toolkit sie schreibt und ComfyUI-Konvertierungen
+  sie speichern.
+
+Ein `.alpha` pro Schicht in der Datei legt die Skalierung dieser Schicht fest. Eine Schicht ohne diesen Wert erhält die Skalierung, die PEFT ihr anhand der
+PEFT-Einstellungen gibt, die diffusers im Header der Datei speichert: `lora_alpha` geteilt durch den Rang oder, bei rsLoRA, durch die Quadratwurzel
+des Rangs. Beim Speichern einer Pipeline heißen die Schlüssel `transformer.r`, `transformer.lora_alpha` usw., und das eigene
+Speichern des Transformers schreibt sie ohne das Präfix. Ein Header mit beiden wird anhand seiner `transformer.`-Einstellungen gelesen. Eine Datei, deren Header
+den Rang oder Alpha pro Schicht festlegt (`rank_pattern`, `alpha_pattern`), wird abgelehnt.
+
+Klein und Klein Base teilen sich einen Transformer, daher läuft eine auf einem der beiden trainierte LoRA auf beiden; die meisten veröffentlichten FLUX.3-LoRAs
+sind auf Klein Base trainiert. Wie gut eine LoRA bei der Schrittzahl von Klein standhält, hängt von der LoRA ab.
+
+- LoRAs verändern nur den Transformer. Eine Datei, die auch Text-Encoder-Schichten enthält, wird abgelehnt.
+- Low-Rank- (`lora_A`/`lora_B` oder `lora_down`/`lora_up`), DoRA-, LoKR- und LoHA-Schichten werden erkannt, ebenso vollständige
+  Gewichtsdifferenzen (`diff`) auf den linearen Schichten des Transformers. LoKR- und LoHA-Schichten (Parameter `lokr_*` und `hada_*`)
+  werden unter den oben genannten Modulnamen von diffusers oder Black Forest Labs geladen, in einer Datei ohne den PEFT-Header von diffusers.
+  Die eigenen abgeflachten Schlüsselnamen von LyCORIS (`lycoris_…`, wie die LyCORIS-Ausgabe von SimpleTuner sie schreibt) werden nicht
+  erkannt, daher wird eine solche Datei nicht als FLUX.3-LoRA installiert. Ein PEFT-LoKr- oder -LoHa-Adapter, der mit dem Header von diffusers
+  gespeichert wurde (`peft_type` LOKR oder LOHA), wird bei der Installation abgelehnt: Wie PEFT diese Schichten skaliert, ist nicht gegen die
+  Skalierung von InvokeAI verifiziert.
+- Eine Schicht auf dem Flow-Map-Embedder von Klein (`ref_time_in`) hat in Klein Base kein Gegenstück und wird dort übersprungen, mit einer
+  Warnung im Log.
+- Auf GGUF-Transformern und mit aktiviertem FP8 Storage läuft eine LoRA neben den Gewichten, statt in sie eingerechnet zu werden.
+- Eine FLUX.3-LoRA wird nur installiert, wenn sie vollständig anwendbar ist: Jede Schicht, auf die sie zielt, existiert im FLUX.3-Transformer, ist
+  vollständig und hat die Form des Gewichts, das sie verändert. Eine mit irgendeinem anderen Teil wird bei der Installation abgelehnt, mit einer Meldung,
+  die nennt, was nicht anwendbar ist. Dazu gehören Destillations-Extrakte, die Norm-Skalierungen ändern oder den Flow-Map-Embedder hinzufügen
+  (`delta.*`-Tensoren, `set_weight`), etwa der Klein-Extrakt von terminusresearch: Um mit destillierten Gewichten zu sampeln,
+  installieren Sie FLUX.3 Klein selbst.
+- Eine LoRA wird als FLUX.3-LoRA erkannt, wenn sie mindestens ein Modul enthält, das nur der Transformer von FLUX.3 hat: seine Mode-Blöcke,
+  Modulationen, Embedder oder die Feed-Forward-Schichten (`ff.linear_in`, `ff.linear_out`) seiner Single-Blöcke. Eine LoRA, die
+  nur Module verändert, die auch andere Transformer haben, etwa die Attention-Schichten der Single-Blöcke (`attn.to_q` und
+  ähnliche), wird nicht als FLUX.3-LoRA erkannt. Sie wird als unbekanntes Modell registriert, das nicht als LoRA verwendet werden kann,
+  oder, wenn `allow_unknown_models` ausgeschaltet ist, bei der Installation abgelehnt.
+- PDD-Few-Step-LoRAs enthalten Ausgabe-Heads pro Schritt (`proj_out.weight` oder `pdd.heads`), die der eigene Sampler von PDD pro
+  Sprung verrechnet. InvokeAI lädt eine solche LoRA ohne sie und weist im Log darauf hin. Verwenden Sie sie auf Klein Base mit CFG Scale `1.0` und
+  4 bis 8 Schritten; die Ergebnisse weichen von denen des eigenen Samplers von PDD ab.
+- LoRAs, die mit einer früheren Version von InvokeAI installiert wurden, wurden als FLUX.1-LoRAs oder als unbekannte Modelle registriert. Wählen Sie eine
+  im Model Manager aus und verwenden Sie **Re-identify model**, um sie als FLUX.3-LoRA zu registrieren.
+
+## Canvas
+
+Bild-zu-Bild, Inpainting und Outpainting funktionieren auf dem Canvas wie bei FLUX.2. Den Canvas selbst als
+Referenzbild zu verwenden, ist ein manueller Schritt: Erstellen Sie ein Referenzbild aus dem Generierungsrahmen.
+
+### Layout-Boxen aus regionaler Guidance
+
+Auf dem Canvas wird jeder aktivierte **Regional Guidance**-Layer zu einer Box im Prompt. Der **Positive prompt** des Layers
+beschreibt, was in die Box gehört, und die Box ist das Rechteck um alles, was auf dem Layer innerhalb des
+Generierungsrahmens gemalt ist. Die Form spielt keine Rolle, und getrennte bemalte Bereiche auf einem Layer teilen sich eine Box. Ein Layer ohne
+positiven Prompt wird ausgelassen.
+
+Ohne Referenzbilder platziert jede Box ein Objekt. Mit Referenzbildern bearbeitet FLUX.3 diese, und jede Box gibt an,
+wohin ihr Inhalt in der Ausgabe kommt: Die Boxen werden zu Bearbeitungszeilen mit `"from": "target"` (siehe unten).
+
+FLUX.3 kennt nur eine Art von Box, daher bietet der Layer keinen **Region type** an. Regionale negative Prompts, Auto-Negative und
+regionale Referenzbilder werden mit FLUX.3 nicht verwendet; der Layer blendet seine Bedienelemente für negativen Prompt und Auto-Negative aus.
+Wenn ein Layer mit positivem Prompt innerhalb des Generierungsrahmens bemalt ist, darf der Haupt-Prompt nicht leer sein: Invoke ist
+deaktiviert mit *FLUX.3 needs a prompt to place regional guidance in its layout. Enter a prompt or disable the regional
+guidance layers.*
+
+Die Boxen werden hinzugefügt, wenn die Generierung läuft, als die unten beschriebene Box-Tabelle, daher variieren Dynamic Prompts und Batches
+den Prompt davor. Wenn der [Prompt-Upsampler](#prompt-upsampler-in-generation) aktiviert ist, erhält stattdessen der Upsampler
+die Boxen und behält sie in der Box-Tabelle bei, die er schreibt. Die von FLUX.3 kodierte Beschreibung wird in den Metadaten des Bildes als `flux3_caption` gespeichert; wenn Sie
+das Bild übernehmen, wird der Prompt wiederhergestellt, den Sie eingegeben haben.
+
+## Layout- und Box-Bearbeitungen im Prompt
+
+FLUX.3 liest ein Layout als die Beschreibung, ein Leerzeichen und eine JSON-Liste von Zeilen, die Box-Tabelle, am Ende des Prompts.
+
+:::caution[Handgeschriebene Tabellen und Dynamic Prompts]
+Eine von Hand in den Prompt geschriebene Tabelle erreicht FLUX.3 aus dem Workflow-Editor und über die API. Im Panel Generate
+und auf dem Canvas durchläuft jeder Prompt, der `{` und `}` enthält, Dynamic Prompts, die die geschweiften Klammern als
+Variantensyntax lesen und entfernen. Eine dort geschriebene Tabelle erreicht FLUX.3 daher nicht als Tabelle, und Boxen aus regionaler
+Guidance beginnen danach eine eigene Tabelle. Diese Boxen werden hinzugefügt, nachdem Dynamic Prompts gelaufen sind, und sind nicht
+betroffen.
+:::
+
+Boxen sind `[y_min, x_min, y_max, x_max]` in ganzen Zahlen von 0 bis 1000 über das Bild, mit (0, 0) oben
+links. Eine Objektzeile platziert ein Objekt:
+
+```text
+A misty coast at dawn. [{"id": "obj_1", "bbox": [80, 100, 450, 420], "desc": "a red hot-air balloon"}, {"id": "obj_2", "bbox": [300, 600, 950, 900], "desc": "a lighthouse on a cliff"}]
+```
+
+Eine Bearbeitungszeile, `{"id", "from", "src_bbox", "tgt_bbox", "desc"}`, übernimmt ein Objekt aus einem Referenzbild
+(`"from": "ref_image_0"`) oder fügt ein neues hinzu (`"from": "target"`, mit `"src_bbox": null`): `src_bbox` gibt an, wo es sich in
+der Referenz befindet, `tgt_bbox`, wohin es in der Ausgabe kommt. Regionale Guidance schreibt nur Objektzeilen und Zielzeilen.
+
+Ohne regionale Guidance fügt InvokeAI dem Prompt nichts hinzu. Eine Liste am Ende des Prompts, deren Elemente nicht
+alle solche Zeilen sind, etwa `["SALE"]`, ist Teil der Beschreibung. Wenn Boxen zu einem Prompt hinzugefügt werden, der bereits mit
+einer Box-Tabelle endet, bleiben deren Zeilen erhalten, Bearbeitungszeilen eingeschlossen, und die neuen Zeilen folgen ihnen mit IDs, die nach der
+höchsten `obj_N` nummeriert sind.
+
+## Prompt-Upsampler-Modell
+
+FLUX.3 Klein funktioniert am besten mit langen, detaillierten Beschreibungen. Black Forest Labs veröffentlicht einen Prompt-Upsampler, der sie schreibt:
+ein 9B-Vision-Language-Modell, feinabgestimmt aus Qwen3.5-9B und unter Apache-2.0 veröffentlicht. InvokeAI installiert es als
+**Text LLM**:
+
+| Starter-Modell | Download | Quelle |
+| --- | --- | --- |
+| **FLUX.3 Prompt Upsampler** | ≈ 17,5 GiB (bf16) | `black-forest-labs/flux-3-image-klein-pup`, nicht zugangsbeschränkt |
+| **FLUX.3 Prompt Upsampler (int8)** | ≈ 9,1 GiB | die `int8_convrot`-Datei von ComfyUI aus dem zugangsbeschränkten Repository `flux-3-image-klein-comfy` |
+
+Sie verwenden ihn an zwei Stellen. [Expand Prompt](/users-guide/image-generation/prompt-tools/#the-flux3-prompt-upsampler) hat einen
+integrierten System-Prompt dafür und schreibt Ihren Text-Prompt im Prompt-Feld um, bevor Sie generieren; im Panel Generate
+sendet es dem Upsampler Ihre Referenzbilder nicht. Der
+[Prompt-Upsampler bei der Generierung](#prompt-upsampler-in-generation) führt ihn bei jeder Generierung aus, mit den Referenzbildern
+und den Boxen aus Regional Guidance.
+
+Die int8-Datei belegt geladen etwa 10,7 GiB, gegenüber 17,5 GiB beim bf16-Modell, weil ihr Sprachmodell seine
+Gewichte in int8 behält; es dequantisiert sie für jedes Token, das es generiert. Mit aktiviertem
+[int8 Compute](/configuration/optimization/int8-compute/) führt eine NVIDIA-GPU die Schichten des Sprachmodells stattdessen auf ihren
+int8-Tensor-Cores aus. Die Schichten des Vision Towers, 108 der 308 int8-Schichten, werden immer dequantisiert; sie laufen einmal pro
+Prompt mit einem Bild. Gemessen auf einer RTX 4090 (24 GB) über Expand Prompt mit den System-Prompts `t2i` und `i2i` von Black Forest Labs,
+Beschreibungen mit 237–305 Tokens, bereits geladenem Modell, den standardmäßigen 3 GB VRAM für Berechnungen und
+`reserve_vram_gb: 1`:
+
+| Build | Geladen, vollständig auf der GPU | Tokens/s, Text-Prompt | Tokens/s, Prompt mit Bild | VRAM-Spitze (nvidia-smi, mit Desktop) |
+| --- | --- | --- | --- | --- |
+| bf16-Ordner | 17,5 GiB | 21,3 | 18,7 | 19,7 GiB |
+| int8-Datei | 10,7 GiB | 8,9 | 8,6 | 12,8 GiB |
+| int8-Datei, int8 Compute aktiviert | 10,7 GiB | 14,5 | 14,4 | 12,8 GiB |
+
+Die erste Erweiterung nach einem Start lädt auch das Modell: Sie dauerte für dieselbe Beschreibung 21,3 s statt 13,0 s mit dem
+bf16-Modell und 45 s statt 34 s mit der int8-Datei. Nachdem int8 Compute aktiviert worden war, dauerte der erste Prompt mit einem
+Bild etwa 8 s länger, während die Kernel für seinen längeren Prompt
+[abgestimmt](/configuration/optimization/int8-compute/#turning-it-on) wurden; die Abstimmung wird
+auf der Festplatte gespeichert.
+
+Das bf16-Modell ist nur schnell, solange es vollständig auf der GPU liegt: Was nicht passt, wird für jedes Token nachgeladen. Auf derselben
+Karte mit 5 GB VRAM für Berechnungen und derselben Reserve von 1 GB passten nur 89 % davon, und es generierte 4,2 Tokens/s statt
+21,3. Um das Modell vollständig auf der GPU zu halten, verringern Sie
+[`device_working_mem_gb`](/configuration/optimization/low-vram-mode/#settings) (auf der 4090 ließen die standardmäßigen 3 GB
+Platz für das bf16-Modell) oder verwenden Sie die int8-Datei, die in beiden Durchläufen vollständig passte.
+
+Der w4a8-Build von ComfyUI und Einzeldateien in fp8 scaled, nvfp4 oder mxfp8 werden bei der Installation abgelehnt, und ein GGUF des
+Upsamplers wird nicht erkannt; [Unterstützung von Modellformaten](/users-guide/models/model-format-support/#text-llms) listet auf, was
+geladen wird.
+
+Die beiden Einzeldateien von ComfyUI dienen auch als Qwen3.5-9B-Encoder, daher listet die Encoder-Auswahl von MOSS-Image sie auf. MOSS-Image
+wurde mit dem Standard-Encoder trainiert, verwenden Sie dafür also die MOSS-Image-Encoder-Datei von Comfy-Org. Eine Upsampler-Datei, die als
+Qwen3.5 Encoder installiert ist, dient auch als Text LLM, sobald sie erneut identifiziert wurde (**Re-identify** im Model Manager).
+
+## Prompt-Upsampler bei der Generierung
+
+Der Prompt-Upsampler kann als Teil jeder FLUX.3-Generierung laufen. Er schreibt Ihren Prompt in die lange Beschreibung um, mit der FLUX.3
+trainiert wurde, und der Text-Encoder kodiert dann diese Beschreibung. Installieren Sie zuerst eines der
+[Upsampler-Modelle](#prompt-upsampler-model).
+
+**Verwendung:** Schalten Sie **Prompt upsampler** im Abschnitt **Render** des Panels Generate für ein FLUX.3-Modell ein. Er
+ist standardmäßig ausgeschaltet. Das Feld **Prompt Upsampler** gehört bei FLUX.3-Modellen immer zu **Components** und ist nur
+erforderlich, solange der Schalter eingeschaltet ist: Invoke ist blockiert, bis Sie dort ein Text LLM auswählen, das Bilder liest. Wenn Sie eine andere
+Modellfamilie wählen, wird die Auswahl wie bei jeder anderen Komponente geleert; die Schalterstellung bleibt erhalten. Das Feld listet jedes installierte Text
+LLM auf, das Bilder liest, aber die System-Prompts sind diejenigen, mit denen der Upsampler von Black Forest Labs trainiert wurde, wählen Sie also
+**FLUX.3 Prompt Upsampler** oder **FLUX.3 Prompt Upsampler (int8)**. Der Schalter funktioniert in Generate und auf dem Canvas.
+
+Nur der positive Prompt wird umgeschrieben. Der negative Prompt von Klein Base mit CFG wird so kodiert, wie Sie ihn geschrieben haben.
+
+### Was der Upsampler sieht
+
+Der Upsampler erhält, was die Generierung hat, und der Modus richtet sich danach:
+
+- **Nur Prompt**: Er erweitert den Prompt zu einer Beschreibung.
+- **Prompt und Referenzbilder**: eine Bearbeitung. Er schreibt die Bearbeitungsanweisung anhand der Bilder, die er in der
+  Reihenfolge sieht, in der sie angehängt sind. Sie werden wie bei Black Forest Labs vorbereitet: auf Weiß, 1 MP bei einem Bild, je 724² bei
+  zweien, je 512² ab drei, gespeichert als JPEG mit Qualität 92.
+- **Eines davon mit einem Layout**: Auf dem Canvas gibt es Regional-Guidance-Layer, oder der Prompt endet mit einer
+  [Box-Tabelle](#layout-and-box-edits-in-the-prompt).
+
+Mit einem Layout bleiben die IDs und Boxen der Regionen und der Zeilen einer Box-Tabelle, die Sie am Ende des Prompts eingegeben haben,
+in der Box-Tabelle, die der Upsampler zurückgibt, exakt erhalten. Die Beschreibungen stammen vom Upsampler: Der Text, den Sie für eine
+Region eingegeben haben, sagt ihm, was dort hingehört, aber was in der Zeile der Beschreibung steht, hat er selbst geschrieben. Er kann eigene Zeilen
+für andere Elemente der Szene hinzufügen. Ohne Referenzbilder sind die Regionen Objektzeilen; mit Referenzbildern sind sie
+Zeilen, die neuen Inhalt in der Ausgabe platzieren, nach derselben Regel wie ohne den Upsampler. Ein leerer Prompt mit Regionen wird
+abgelehnt, genau wie ohne den Upsampler.
+
+### Metadaten und Übernahme
+
+Die kodierte Beschreibung wird in den Metadaten des Bildes als `flux3_caption` gespeichert, das Upsampler-Modell als
+`flux3_prompt_upsampler`. Wenn Sie das Bild übernehmen, wird der eingegebene Prompt wiederhergestellt, nicht die Beschreibung, der Schalter eingeschaltet und
+das Modell ausgewählt, sofern es installiert ist. Wenn Sie ein FLUX.3-Bild übernehmen, das ohne den Upsampler erstellt wurde, wird der Schalter ausgeschaltet und
+Ihre Modellauswahl bleibt erhalten.
+
+### Wiederholbarkeit und Kosten
+
+Die Dekodierung ist greedy, daher ergeben auf demselben Rechner mit denselben Einstellungen derselbe Prompt, dieselben Bilder, Regionen und dasselbe Modell dieselbe
+Beschreibung. Eine andere GPU, ein anderer Treiber oder eine andere torch-Version oder ein anderes `attention_backend` kann eine Beschreibung nach einigen Tokens verändern
+und damit auch das Bild, das die übernommenen Einstellungen ergeben. Wenn sich nur der Seed oder eine andere Einstellung außerhalb der Eingaben des Upsamplers
+ändert, kommt die Beschreibung aus dem Node-Cache, und der Upsampler läuft nicht erneut. Jeder neue Prompt ist ein
+Upsampler-Durchlauf, jede Variante von [Dynamic Prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts)
+eingeschlossen.
+
+Der Upsampler wird nach seinem Durchlauf aus dem VRAM entfernt, sodass der Text-Encoder und der Transformer den VRAM nicht mit ihm
+teilen. Er bleibt im RAM, wenn der RAM-Cache Platz hat. Sobald der Upsampler schreibt, stoppt ein Abbruch ihn zwischen zwei Tokens; ein
+Abbruch, während sein Modell noch lädt, wird wirksam, wenn das Laden abgeschlossen ist.
+
+Gemessen auf einer RTX 4090 (24 GB) unter Windows mit Klein bf16 als Einzeldatei bei 1024 × 1024 und 16 Schritten, dem fp8-Qwen3-VL-4B-Encoder, der standardmäßig für Berechnungen reservierten VRAM-Menge, `reserve_vram_gb: 1` und ohne ein anderes Programm, das auf der GPU rechnete (ihre
+Auslastung lag vor jedem Durchlauf bei 0-6 %). Der Desktop und andere geöffnete Programme belegten trotzdem etwas VRAM. Jeder Wert ist der
+Median aus drei Durchläufen nach einem Aufwärmdurchlauf.
+
+- **Nur der Upsampler-Node, bf16-Modell bereits im RAM-Cache:** 15,9 s für einen Text-Prompt (eine Beschreibung mit 300
+  Tokens), 13,6 s mit einem Referenzbild (224 Tokens), 14,0 s mit zweien (228 Tokens), 27,0 s für ein Layout mit zwei
+  Regionen (649 Tokens) und 16,2 s für ein Layout mit einem Referenzbild und einer Region (287 Tokens). Jeder Wert enthält
+  etwa 2,5 s, um das Modell aus dem RAM in den VRAM zu verschieben. Die VRAM-Spitze lag laut `nvidia-smi` bei 19,5-20,3 GiB, wovon etwa 1,8
+  GiB vom Desktop belegt waren.
+- **Nur der Upsampler-Node, int8-Datei, ohne int8 Compute:** 34,5 s für den Text-Prompt, 32,8 s mit einem Referenzbild
+  und 64,0 s für das Layout mit zwei Regionen. Die VRAM-Spitze lag bei 13,5-14,3 GiB, wovon etwa 2,4 GiB vom
+  Desktop und anderen geöffneten Programmen belegt waren.
+- **Eine vollständige Generierung mit dem bf16-Upsampler** und `max_cache_ram_gb: 40`: Ein Text-Prompt dauerte ohne den
+  Upsampler 8,4 s und mit ihm 28,6 s; eine Bearbeitung eines Referenzbildes dauerte ohne ihn 15,6 s und mit ihm 33,7 s. Der Upsampler
+  kostete pro neuem Prompt etwa 18-20 s zusätzlich.
+- Ein Abbruch wurde 0,5 s nach der Anforderung wirksam. Eine Wiederholung mit unveränderten Eingaben kam in weniger als einer
+  Sekunde aus dem Node-Cache, ohne das Modell zu laden.
+
+Die Modelle, die Sie zusammen verwenden, sollten in den RAM-Cache passen. Ohne Angabe beträgt `max_cache_ram_gb` die Hälfte des System-RAM minus 2 GB,
+bei einer dedizierten GPU ist es jedoch auf den VRAM der GPU minus `device_working_mem_gb` begrenzt: etwa 21 GB auf einer 24-GB-Karte mit
+der standardmäßig für Berechnungen reservierten VRAM-Menge. Auf einer solchen Karte fasst der Standardwert keine der im Folgenden genannten Kombinationen, und Modelle werden für jeden neuen Prompt
+erneut von der Festplatte gelesen, bis Sie `max_cache_ram_gb` höher setzen, sofern der System-RAM es zulässt. Geladen belegt der bf16-Upsampler 17,5 GiB, der bf16-Transformer 10,3 GiB, der fp8-Text-Encoder 4,1 GiB und das VAE 0,2 GiB: zusammen 32,1 GiB
+oder 25,3 GiB mit dem int8-Upsampler (10,7 GiB). Mit `max_cache_ram_gb: 24` passte die bf16-Kombination nicht: Modelle
+wurden aus dem RAM-Cache entfernt und für jeden neuen Prompt erneut von der Festplatte gelesen, und dieselbe Text-Prompt-Generierung dauerte
+40,5 s statt 28,6 s. Bemessen Sie [`max_cache_ram_gb`](/configuration/optimization/low-vram-mode/#settings) für die Modelle,
+die Sie zusammen verwenden, oder verwenden Sie den int8-Upsampler oder einen kleineren Transformer-Build.
+
+### Treue zur Referenz
+
+Der Node folgt der Implementierung von diffusers: greedy Dekodierung und keine Presence Penalty, die die eigene Referenz von Black Forest Labs
+für Text-zu-Bild anwendet. Bei einem Text-Prompt, bei einem und zwei Referenzbildern sowie bei einem Layout mit und ohne
+Referenzbild stimmte die Beschreibung Token für Token mit der von diffusers überein, wenn diffusers mit derselben Reihenfolge der Attention-Kernel
+lief wie InvokeAI.
+
+## PiD-Super-Resolution-Dekodierung
+
+FLUX.3-Latents sind FLUX.2-Latents, daher dekodieren die PiD-Decoder von FLUX.2 sie. Siehe
+[PiD-Super-Resolution-Dekodierung](/users-guide/image-generation/advanced-topics/pid-decode/).
+
+## Workflow-Nodes
+
+| Node | Zweck |
+| --- | --- |
+| **Main Model - FLUX.3** | Lädt den Transformer, den Encoder und das VAE |
+| **Apply LoRA - FLUX.3** / **Apply LoRA Collection - FLUX.3** | Wendet eine LoRA oder eine Sammlung davon auf den Transformer an |
+| **Prompt Upsampler - FLUX.3** | Schreibt die Beschreibung, die FLUX.3 kodiert, mit dem [Prompt-Upsampler](#prompt-upsampler-in-generation). Nimmt den Prompt, das Upsampler-Modell, optionale Referenzbilder und optionale Regionen an. Er ersetzt **Layout Prompt - FLUX.3**, und sein Eingang **Reference Images** nimmt dieselbe Sammlung an wie der des Denoise-Nodes |
+| **Layout Prompt - FLUX.3** | Fügt einem Prompt Boxen als Box-Tabelle hinzu oder ergänzt die Tabelle, mit der er bereits endet: Objektzeilen oder, wenn **Edit Targets** aktiviert ist, Zeilen, die neuen Inhalt in der Ausgabe einer Bearbeitung platzieren. Jede Region ist eine Beschreibung und eine Box `[y_min, x_min, y_max, x_max]` von 0 bis 1000. Die Graphen von Generate und Canvas leiten den Prompt durch diesen Node, aktivieren Edit Targets, wenn Referenzbilder angehängt sind, und füllen seine Regionen aus der regionalen Guidance auf dem Canvas; der Eingang für Regionen hat kein Editor-Widget |
+| **Prompt - FLUX.3** | Kodiert den Prompt |
+| **Denoise - FLUX.3** | Führt die Diffusion aus; nimmt das VAE, optionale Referenzbilder und, bei Klein Base, CFG und einen negativen Prompt an |
+| **Latents to Image - FLUX2** / **Image to Latents - FLUX2** | VAE-Dekodierung / -Kodierung |
+
+**Denoise - FLUX.3** hat keinen Scheduler-Eingang: Klein durchläuft seine eigene Flow Map, und Klein Base sampelt mit Euler, wie in
+der Referenzimplementierung.

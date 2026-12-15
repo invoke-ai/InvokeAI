@@ -292,6 +292,7 @@ export const createLayerRasterizer = (deps: CreateLayerRasterizerDeps): LayerRas
         }
         return kind === 'unavailable' ? 'unavailable' : 'error';
       } finally {
+        scratch.resize(0, 0);
         signal?.removeEventListener('abort', abort);
         jobs.finish(layer.id, job);
       }

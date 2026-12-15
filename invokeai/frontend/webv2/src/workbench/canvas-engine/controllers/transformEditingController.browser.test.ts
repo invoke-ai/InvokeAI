@@ -139,7 +139,6 @@ describe('Transform adjustment bakes', () => {
           hasFloatingSelection: () => false,
           getFloatingSelection: () => null,
           setFloatingTransform: () => false,
-          invalidate: vi.fn(),
           isGestureActive: () => false,
           peekCacheRect: (id) => h.layers.peek(id)?.rect,
           pending: { get: () => null, set: vi.fn() },
