@@ -61,6 +61,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     iter_weight_scale_pairs,
 )
 from invokeai.backend.quantization.int8_convrot import parse_comfy_quant_marker
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 NVFP4_FORMAT = "nvfp4"
 NVFP4_BLOCK_SIZE = 16
@@ -137,8 +138,10 @@ def _decode(
     """
     device = weight.device
     out_features, blocks = scale_bytes.shape
-    grid = F.embedding(unblock_scale_grid(scale_bytes.to(device)).to(torch.int32), _e4m3_values_on(device))
-    grid = grid.mul_(weight_scale_2.to(device=device, dtype=torch.float32).reshape(())).to(dtype)
+    grid = F.embedding(
+        unblock_scale_grid(copy_weight_to_device(scale_bytes, device)).to(torch.int32), _e4m3_values_on(device)
+    )
+    grid = grid.mul_(copy_weight_to_device(weight_scale_2, device, dtype=torch.float32).reshape(())).to(dtype)
     values = F.embedding(weight.to(torch.int32), _e2m1_pairs_on(device, dtype))
     values = values.view(out_features, blocks, NVFP4_BLOCK_SIZE).mul_(grid)
     return values.view(out_features, blocks * NVFP4_BLOCK_SIZE)
@@ -181,9 +184,7 @@ class NVFP4Linear(DequantizingLinear):
             self.bias = None
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        # `.to(device)` is a no-op when the module is resident; under partial load it streams the packed payload
-        # to the compute device for this call.
-        return _decode(self.weight.to(device), self.weight_scale, self.weight_scale_2, dtype)
+        return _decode(copy_weight_to_device(self.weight, device), self.weight_scale, self.weight_scale_2, dtype)
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
         """The weight in the compute dtype, the int32 byte index it is gathered through, and the scale grid.
@@ -511,6 +512,34 @@ def predict_nvfp4_install_size(
     )
 
 
+def predict_nvfp4_install_host_size(
+    model: torch.nn.Module,
+    payloads: Mapping[str, NVFP4Payload],
+    dtype: torch.dtype,
+    skip_patterns: Iterable[str] = (),
+) -> int:
+    """Peak extra host bytes for per-layer relayouts and decodes during install."""
+    patterns = tuple(skip_patterns)
+    completed_outputs = 0
+    peak = 0
+    for path, payload in payloads.items():
+        relayout_bytes = 0
+        if payload.modelopt_layout:
+            weight_bytes = payload.weight.nbytes
+            relayout_bytes = weight_bytes + payload.weight_scale.nbytes
+            peak = max(peak, completed_outputs + max(3 * weight_bytes, relayout_bytes))
+        if _stays_packed(model, path, payload, patterns):
+            completed_outputs += relayout_bytes
+            continue
+        output_bytes = payload.out_features * payload.in_features * dtype.itemsize
+        transient_bytes = NVFP4Linear(
+            payload.weight, payload.weight_scale, payload.weight_scale_2
+        ).dequant_transient_bytes(dtype)
+        peak = max(peak, completed_outputs + relayout_bytes + transient_bytes)
+        completed_outputs += output_bytes
+    return peak
+
+
 def install_nvfp4_layers(
     model: torch.nn.Module,
     sd: dict[str, Any],
@@ -537,6 +566,7 @@ def install_nvfp4_layers(
             sd[f"{path}.weight"] = dequantize_nvfp4_weight(
                 payload.weight, payload.weight_scale, payload.weight_scale_2, dtype
             )
+            del payload
             continue
         module = NVFP4Linear(payload.weight, payload.weight_scale, payload.weight_scale_2, bias=sd.get(f"{path}.bias"))
         # The strict load that follows checks keys against the new module, not the model's Linear, so a bias one of

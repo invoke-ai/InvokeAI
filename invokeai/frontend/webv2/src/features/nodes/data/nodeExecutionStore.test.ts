@@ -1,3 +1,4 @@
+import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { nodeExecutionStore } from './nodeExecutionStore';
@@ -81,6 +82,50 @@ describe('node execution lifecycle', () => {
       error: 'Workflow failed',
       status: 'failed',
     });
+  });
+});
+
+describe('node output comparison', () => {
+  const origin = { projectId: 'project', workflowId: 'workflow' };
+  const finish = (image: string, timestamp: number, intermediate = false, nodeId = 'output') => {
+    nodeExecutionStore.completed({
+      invocation: { is_intermediate: intermediate },
+      invocation_source_id: nodeId,
+      result: { image: { image_name: image } },
+      timestamp,
+    });
+    return nodeExecutionStore.get(nodeId)?.previousOutputImageName;
+  };
+
+  beforeEach(() => {
+    accountLifecycle.activate('artist');
+    nodeExecutionStore.setOrigin(origin);
+  });
+
+  it('compares consecutive distinct saved results across runs and loop iterations', () => {
+    expect(finish('first.png', 1)).toBeUndefined();
+    nodeExecutionStore.clearAll();
+    nodeExecutionStore.setOrigin(origin);
+    expect(finish('preview.png', 2, true)).toBeUndefined();
+    expect(finish('second.png', 3)).toBe('first.png');
+    expect(finish('second.png', 3)).toBe('first.png');
+    expect(finish('older.png', 1)).toBe('first.png');
+    expect(nodeExecutionStore.get('output')?.outputImageName).toBe('second.png');
+    expect(finish('third.png', 3)).toBe('second.png');
+  });
+
+  it('never compares across nodes, workflows, projects or account lifetimes', () => {
+    finish('first.png', 1);
+    expect(finish('other-node.png', 2, false, 'other')).toBeUndefined();
+    nodeExecutionStore.setOrigin({ ...origin, workflowId: 'copy' });
+    expect(finish('copy.png', 3)).toBeUndefined();
+    nodeExecutionStore.setOrigin({ ...origin, projectId: 'other' });
+    expect(finish('other.png', 4)).toBeUndefined();
+    nodeExecutionStore.setOrigin(origin);
+    expect(finish('next.png', 5)).toBe('first.png');
+    accountLifecycle.activate('another-artist');
+    nodeExecutionStore.setOrigin(origin);
+    expect(finish('new-account.png', 6)).toBeUndefined();
   });
 });
 

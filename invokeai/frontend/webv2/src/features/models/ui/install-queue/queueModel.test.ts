@@ -11,6 +11,7 @@ import {
   getInstallJobSourceLabel,
   getInstallJobSourceString,
   getInstallRowStatus,
+  getUnauthorizedPresentation,
   getProblemDownloadParts,
   resolveInstallProgress,
   summarizeInstallQueue,
@@ -51,6 +52,72 @@ describe('install row status', () => {
     expect(
       getInstallRowStatus(job({ error: 'No such file: /models/gated/model-401.safetensors', id: 1, status: 'error' }))
     ).toBe('failed');
+  });
+});
+
+describe('unauthorized presentation', () => {
+  const hf = { repo_id: 'org/repo', type: 'hf' } as const;
+  const failed = (overrides: Partial<ModelInstallJob>) => job({ id: 1, source: hf, status: 'error', ...overrides });
+  const TOKEN = 'models.gatedRepoMessage';
+  const ACCESS = 'models.gatedRepoAccessMessage';
+
+  it('asks for a token on 401 and when the backend gives no detail', () => {
+    expect(getUnauthorizedPresentation(failed({ error: 'Unauthorized', error_reason: 'HTTPError' }))).toEqual({
+      messageKey: TOKEN,
+      repoUrl: null,
+    });
+    expect(
+      getUnauthorizedPresentation(
+        failed({ error: '401 Client Error: Unauthorized for url', error_reason: 'HfHubHTTPError' })
+      ).messageKey
+    ).toBe(TOKEN);
+    expect(getUnauthorizedPresentation(failed({ error: 'boom', error_traceback: 'GatedRepoError' })).messageKey).toBe(
+      TOKEN
+    );
+  });
+
+  it('asks for repo access and links the repo on 403', () => {
+    expect(getUnauthorizedPresentation(failed({ error: 'Forbidden', error_reason: 'HTTPError' }))).toEqual({
+      messageKey: ACCESS,
+      repoUrl: 'https://huggingface.co/org/repo',
+    });
+    expect(
+      getUnauthorizedPresentation(
+        failed({ error: '403 Client Error: Forbidden for url', error_reason: 'HfHubHTTPError' })
+      ).messageKey
+    ).toBe(ACCESS);
+    expect(
+      getUnauthorizedPresentation(
+        failed({
+          error: 'Access to model org/repo is restricted and you are not in the authorized list.',
+          error_reason: 'GatedRepoError',
+        })
+      ).messageKey
+    ).toBe(ACCESS);
+  });
+
+  it('recognises the 403 text huggingface_hub gives a non-gated forbidden response', () => {
+    const error = '\n\n403 Forbidden: Forbidden.\nCannot access content at: https://huggingface.co/org/repo/x.';
+
+    expect(getUnauthorizedPresentation(failed({ error, error_reason: 'HfHubHTTPError' })).messageKey).toBe(ACCESS);
+  });
+
+  it('lets the error message win over the traceback, which only fills in a missing status', () => {
+    expect(
+      getUnauthorizedPresentation(failed({ error: 'Unauthorized', error_traceback: 'HTTPError: 403 Client Error' }))
+        .messageKey
+    ).toBe(TOKEN);
+    expect(
+      getUnauthorizedPresentation(
+        failed({ error: 'x', error_traceback: 'GatedRepoError: you are not in the authorized list' })
+      ).messageKey
+    ).toBe(ACCESS);
+  });
+
+  it('asks non-HF sources for a token without a repo link, even on 403', () => {
+    expect(
+      getUnauthorizedPresentation(failed({ error: 'Forbidden', source: 'https://example/m.safetensors' }))
+    ).toEqual({ messageKey: 'models.accessTokenRequiredMessage', repoUrl: null });
   });
 });
 

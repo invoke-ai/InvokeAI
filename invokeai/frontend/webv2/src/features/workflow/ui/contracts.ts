@@ -83,6 +83,7 @@ export interface WorkflowNodeExecutionState {
   progressMessage: string | null;
   /** The node's most recent image output, when it produced one. */
   outputImageName: string | null;
+  previousOutputImageName?: string;
   /** The most recent invocation result of the current run. */
   latestOutput: unknown;
   error: string | null;

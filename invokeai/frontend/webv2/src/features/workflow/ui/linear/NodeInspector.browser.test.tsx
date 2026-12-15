@@ -3,7 +3,8 @@ import type { WorkflowNodeExecutionState } from '@features/workflow/ui/contracts
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
-import { galleryImageUrls } from '@features/gallery/utility';
+import { galleryImages } from '@features/gallery';
+import { claimGalleryNavigationSequence } from '@features/gallery/contracts';
 import { workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
 import { createProjectGraph } from '@features/workflow/utility';
@@ -57,11 +58,9 @@ vi.mock('@features/workflow/react', async (importOriginal) => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: Record<string, string | number>) =>
+    t: (key: string) =>
       ({
-        'widgets.workflow.nodeImageHistoryEntry': `Run #${values?.item} · Image ${values?.output}`,
-        'widgets.workflow.findHistoryImage': `Find in Gallery: ${values?.label}`,
-        'widgets.workflow.historyImageUnavailable': 'Image unavailable',
+        'widgets.workflow.compareOutputs': 'Compare with previous',
         'widgets.workflow.inspectorTabs.outputs': 'Outputs',
         'widgets.workflow.latestOutput': 'Latest output',
         'widgets.workflow.noRunRecorded': 'This node has not run in this session.',
@@ -125,8 +124,6 @@ const createExecutionPort = () => {
 };
 
 const findInGalleryMock = vi.fn();
-const emptyNodeHistory: ReturnType<WorkflowUiAdapter['nodeImageHistory']['get']> = [];
-const emptyHistory = { get: () => emptyNodeHistory, subscribe: () => () => {} };
 
 const createAdapter = (nodeExecution: WorkflowUiAdapter['nodeExecution']): WorkflowUiAdapter =>
   ({
@@ -143,10 +140,10 @@ const createAdapter = (nodeExecution: WorkflowUiAdapter['nodeExecution']): Workf
       setWorkflowSource: vi.fn(),
       undo: vi.fn(),
     },
+    compareImages: vi.fn(),
     findInGallery: findInGalleryMock,
     getProjectGraph: () => projectGraph,
     nodeExecution,
-    nodeImageHistory: emptyHistory,
     notifications: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
     openAddModels: vi.fn(),
     performance: {
@@ -158,14 +155,6 @@ const createAdapter = (nodeExecution: WorkflowUiAdapter['nodeExecution']): Workf
     project: { getSnapshot: () => projectSnapshot, subscribe: () => () => {} },
     widgets: { open: vi.fn(), patchValues: vi.fn() },
   }) as unknown as WorkflowUiAdapter;
-
-const createHistoryAdapter = () => {
-  const entries = [
-    { imageName: 'second.jpg', invocationId: 'second', itemId: 42, sequence: 2 },
-    { imageName: 'first.jpg', invocationId: 'first', itemId: 42, sequence: 1 },
-  ];
-  return { ...createAdapter(createExecutionPort().port), nodeImageHistory: { ...emptyHistory, get: () => entries } };
-};
 
 describe('NodeInspector outputs tab', () => {
   let host: HTMLDivElement;
@@ -184,13 +173,32 @@ describe('NodeInspector outputs tab', () => {
     host.remove();
   });
 
-  it('opens a chosen earlier output in the gallery and reports an unavailable image without changing the workflow', async () => {
-    vi.spyOn(galleryImageUrls, 'thumbnail').mockImplementation((name) =>
-      name === 'first.jpg'
-        ? 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'
-        : 'data:image/png,unavailable'
-    );
-    const adapter = createHistoryAdapter();
+  it('opens a complete pair in Preview, leaving selection alone for missing images or superseded requests', async () => {
+    const execution = createExecutionPort();
+    const adapter = createAdapter(execution.port);
+    const current = {
+      boardId: 'none',
+      height: 768,
+      imageCategory: 'general' as const,
+      imageName: 'current.png',
+      imageUrl: '/current.png',
+      queuedAt: '',
+      sourceQueueItemId: '2',
+      starred: false,
+      thumbnailUrl: '/thumbnail.png',
+      width: 1024,
+    };
+    const previous = { ...current, imageName: 'previous.png', imageUrl: '/previous.png' };
+    const resolve = vi.spyOn(galleryImages, 'resolveMany').mockResolvedValue([current, previous]);
+    execution.set({
+      error: null,
+      latestOutput: { type: 'image_output' },
+      outputImageName: current.imageName,
+      previousOutputImageName: previous.imageName,
+      progress: null,
+      progressMessage: null,
+      status: 'completed',
+    });
     await act(() =>
       root.render(
         <ChakraProvider value={system}>
@@ -200,19 +208,40 @@ describe('NodeInspector outputs tab', () => {
         </ChakraProvider>
       )
     );
-    await act(async () => {
-      await vi.dynamicImportSettled();
+    const button = [...host.querySelectorAll('button')].find((item) => item.textContent === 'Compare with previous')!;
+    await act(() => button.click());
+    expect(resolve).toHaveBeenCalledWith(['current.png', 'previous.png'], expect.any(AbortSignal));
+    expect(adapter.compareImages).toHaveBeenCalledWith(current, previous);
+
+    resolve.mockResolvedValueOnce([current]);
+    await act(() => button.click());
+    expect(adapter.notifications.error).toHaveBeenCalledOnce();
+    await act(() => {
+      button.click();
+      claimGalleryNavigationSequence();
     });
-    const cards = host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Find in Gallery: Run"]');
-    expect(cards).toHaveLength(2);
-    await act(() => cards[1]!.click());
-    expect(findInGalleryMock).toHaveBeenLastCalledWith({ kind: 'image', name: 'first.jpg' });
-    await vi.waitFor(() =>
-      expect(
-        host.querySelector('[aria-label="Find in Gallery: Run #42 · Image 2"]')?.getAttribute('aria-disabled')
-      ).toBe('true')
+    let finish!: () => void;
+    resolve.mockImplementationOnce(
+      () =>
+        new Promise((resolvePair) => {
+          finish = () => resolvePair([current, previous]);
+        })
     );
-    expect(host.textContent).toContain('Image unavailable');
+    await act(() => button.click());
+    await act(() =>
+      execution.set({
+        ...execution.port.get(node.id)!,
+        outputImageName: 'next.png',
+        previousOutputImageName: current.imageName,
+      })
+    );
+    await act(() => finish());
+    expect(adapter.compareImages).toHaveBeenCalledOnce();
+    await act(() => {
+      button.click();
+      workflowSelectionStore.patchSnapshot({ selectedNodeIds: [] });
+    });
+    expect(adapter.compareImages).toHaveBeenCalledOnce();
     expect(adapter.commands.editGraph).not.toHaveBeenCalled();
   });
 
@@ -245,6 +274,7 @@ describe('NodeInspector outputs tab', () => {
 
     expect(host.textContent).not.toContain('This node has not run in this session.');
     expect(host.textContent).toContain('Completed');
+    expect(host.textContent).not.toContain('Compare with previous');
     expect(host.textContent).toContain('1024');
     expect(host.textContent).toContain('768');
     expect(host.querySelector('img')?.getAttribute('src')).toContain('/images/i/result.png/thumbnail');

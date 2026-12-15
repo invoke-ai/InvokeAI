@@ -1,0 +1,359 @@
+---
+title: MOSS-Image
+description: Genera y edita imágenes con MOSS-Image Base y SFT de OpenMOSS, desde los pipelines de Diffusers o un transformer de archivo único, con prompts de diseño en JSON, diseños a partir de regiones del lienzo y un mejorador de prompts.
+lastUpdated: 2026-11-14
+sidebar:
+  order: 8
+---
+
+MOSS-Image es la familia de texto a imagen de OpenMOSS basada en un diffusion transformer de flujo único de 5B. Codifica los prompts
+con un codificador de texto **Qwen3.5 9B** y decodifica con el **FLUX.2 VAE** de 32 canales. Se admiten dos
+checkpoints. Comparten la arquitectura, el codificador de texto y el VAE, y solo se diferencian en los pesos
+del transformer:
+
+- **MOSS-Image Base** es el modelo preentrenado, sin ningún post-entrenamiento. OpenMOSS lo publica como
+  punto de partida para fine-tunes.
+- **MOSS-Image SFT** es un fine-tune supervisado de Base. En la comparación de OpenMOSS agrupa el texto con más
+  claridad y compone las escenas de forma más limpia.
+
+Ambos funcionan a **50 pasos** con **CFG 3** y admiten prompts negativos. MOSS-Image funciona en la pestaña Generate,
+en el Canvas (imagen a imagen, inpainting, outpainting y [guía regional](#layout-with-canvas-regions))
+y en el editor de workflows, y puede decodificar con [PiD](/users-guide/image-generation/advanced-topics/pid-decode/).
+
+## Licencia
+
+MOSS-Image Base y SFT, incluidos el codificador de texto Qwen3.5 9B y el VAE que los acompañan, se publican bajo **Apache 2.0**, que permite el uso comercial. Ninguna de las dos descargas tiene acceso restringido.
+
+Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página del modelo en HuggingFace antes de usar un modelo con fines comerciales.
+
+## Hardware
+
+Consulta la tabla de [Requisitos del sistema](/start-here/system-requirements/). Como referencia, medido en una RTX 4090
+en bf16:
+
+| Componente               | VRAM en bf16 | Con FP8 Storage |
+| ------------------------ | ------------ | ---------------- |
+| Transformer              | 10.2 GB      | 5.3 GB           |
+| Codificador de texto Qwen3.5 9B | 16.8 GB      | 16.8 GB          |
+
+El transformer y el codificador no caben juntos en una tarjeta de 24 GB. InvokeAI ejecuta primero el codificador y
+luego lo cambia por el transformer, así que cuenta con unos **32 GB de RAM del sistema** para que la caché de modelos
+pueda contener ambos. [FP8 Storage](/configuration/optimization/fp8-storage/) se aplica solo al transformer; el
+codificador de texto nunca se almacena en FP8. En tarjetas más pequeñas,
+el [modo de VRAM baja](/configuration/optimization/low-vram-mode/) permite a InvokeAI transmitir por partes los modelos que no caben
+por completo en la VRAM.
+
+Una imagen de 1024×1024 tarda unos **70 s** con los 50 pasos y el CFG 3 predeterminados, porque cada paso ejecuta el
+transformer dos veces, una para el prompt y otra para el prompt negativo. Las imágenes coinciden con las del pipeline de referencia
+de OpenMOSS para la misma semilla y los mismos ajustes (51–53 dB de PSNR).
+
+## Instalación
+
+La forma más sencilla es el paquete **MOSS-Image** del Model Manager. Instala **MOSS-Image Base** como un
+pipeline de Diffusers. **MOSS-Image SFT** no forma parte del paquete y se puede instalar por separado desde los
+modelos iniciales.
+
+| Modelo inicial   | Origen                                   | También instala                |
+| ---------------- | ---------------------------------------- | ------------------------------ |
+| MOSS-Image Base  | `OpenMOSS-Team/MOSS-Image-Base` (~27 GB) | nada, todo va incluido |
+| MOSS-Image SFT   | `OpenMOSS-Team/MOSS-Image-SFT` (~27 GB)  | nada, todo va incluido |
+
+Las versiones de archivo único son modelos iniciales independientes. Solo contienen el transformer, así que cada una instala también el
+**FLUX.2 VAE** y el **Qwen3.5 9B Encoder (int8)**:
+
+| Modelo inicial | Origen | Tamaño |
+| ------- | ------ | ---- |
+| MOSS-Image Base / SFT (single file) | safetensors bf16 de Comfy-Org | ~10.2 GB cada uno |
+| MOSS-Image Base / SFT (int8) | safetensors `int8_convrot` de Comfy-Org | ~5.4 GB cada uno |
+| MOSS-Image Base / SFT (GGUF Q4_K_M) | unsloth | ~3.2 GB cada uno |
+| MOSS-Image Base / SFT (GGUF Q8_0) | unsloth | ~5.5 GB cada uno |
+
+:::note[Instalar ambos]
+Cada pipeline trae su propia copia del codificador de texto de 17 GB y del VAE, así que instalar Base y SFT descarga
+y almacena el mismo codificador dos veces.
+:::
+
+MOSS-Image necesita tres componentes:
+
+| Componente                | Instalación Diffusers | Instalación de archivo único |
+| ------------------------- | ----------------- | -------------------- |
+| Transformer               | incluido          | un archivo `.safetensors` o `.gguf`, como la exportación de ComfyUI `moss-image-dit.safetensors` (consulta [Formatos del transformer](#transformer-formats)) |
+| Codificador de texto (Qwen3.5 9B) | incluido          | se instala por separado |
+| VAE (FLUX.2)              | incluido          | se instala por separado |
+
+Cuando se selecciona un modelo MOSS-Image de archivo único, la sección **Components** junto al modelo pide:
+
+- **Qwen3.5 Encoder**: un codificador Qwen3.5 9B de archivo único, como la exportación de ComfyUI
+  `moss-image-qwen35.safetensors`. Un archivo que incluya también la torre de visión se carga; la torre de visión se queda
+  en el disco. Los archivos del repositorio MOSS-Image de Comfy-Org (`text_encoders/`, bf16 e `int8_convrot`) sirven como este codificador
+  independientemente de cómo se instalaran: desde su URL, desde un id de repositorio o desde una copia local. Un archivo completo de Qwen3.5 9B con su torre de visión y su LM head se
+  clasifica como un [Text LLM](/users-guide/models/model-format-support/#text-llms) que también sirve como codificador, por lo que
+  aparece en este selector. Los roles de un modelo se registran al instalarlo o al volver a identificarlo. Los fragmentos de una exportación fragmentada, como los archivos de la carpeta `text_encoder/` del pipeline, no
+  funcionan por sí solos: el primer fragmento se rechaza al instalarlo con un mensaje que lo indica, y los demás se instalan como
+  modelos desconocidos. Los fragmentos de `transformer/` también se instalan como modelos desconocidos. Instala en su lugar la carpeta
+  Diffusers completa o un único archivo combinado. Anima-3.8B usa Qwen3.5 4B, que se instala con el mismo tipo de codificador. Los dos
+  no son intercambiables, así que el selector solo muestra codificadores 9B. La versión int8 de ComfyUI del codificador también funciona:
+  instálala con el modelo inicial **Qwen3.5 9B Encoder (int8)**, que la clasifica como un Qwen3.5 Encoder que también
+  sirve como Text LLM, o desde su URL de Comfy-Org. El upsampler de prompts de FLUX.3 es un fine-tune de Qwen3.5 9B y también aparece
+  en este selector, pero MOSS-Image se entrenó con el codificador original: usa el archivo de codificador de MOSS-Image de Comfy-Org. En una RTX 4090
+  renderiza la misma escena que el codificador bf16 con los detalles algo cambiados, y el archivo ocupa aproximadamente la mitad. La versión
+  w4a8 se rechaza al instalarla.
+- **VAE**: un FLUX.2 VAE. MOSS-Image incluye el FLUX.2 VAE con un decodificador más pequeño (la exportación de ComfyUI
+  `moss-image-vae.safetensors`); se instala con la base FLUX.2. Cualquier otro FLUX.2 VAE también funciona, por
+  ejemplo el modelo inicial **FLUX.2 VAE**.
+
+### Formatos del transformer
+
+Un transformer de archivo único se presenta en estas formas; lo que decide cómo se carga es el tipo de modelo, no el nombre del archivo.
+
+| Forma | Ejemplos | Notas |
+| ---- | -------- | ----- |
+| safetensors bf16 | `moss-image-dit.safetensors`, `moss_image_base_bf16.safetensors` de Comfy-Org | Cualquiera de las dos disposiciones de claves (ver más abajo). |
+| safetensors int8 convrot | `moss_image_base_int8_convrot.safetensors` de Comfy-Org | `int8_tensorwise` con convrot. Las proyecciones de atención, de salida y feed-forward se mantienen en int8 en memoria y se descuantizan en cada paso. |
+| safetensors fp8 | `MOSS-Image-Base-FP8.safetensors` y `MOSS-Image-SFT-FP8.safetensors` de unsloth | fp8 de torchao con una escala por fila de salida. En una GPU compatible con fp8, las proyecciones de atención, de salida y feed-forward se mantienen en fp8 en memoria cuando FP8 Storage está activado (el valor predeterminado para estos archivos) o cuando [`fp8_compute`](/configuration/optimization/fp8-compute/) está activado. Después se descuantizan en cada paso o, con `fp8_compute` en una GPU con hardware fp8, se multiplican directamente en fp8. En otro caso, se amplían al dtype de cálculo al cargar el modelo. |
+| GGUF | `unsloth/MOSS-Image-Base-GGUF`, `leejet/MOSS-Image-SFT-GGUF` | Los K-quants, `Q8_0` y los demás tipos de llama.cpp. Los pesos empaquetados se descuantizan en cada paso. |
+
+Los archivos de la comunidad vienen en dos disposiciones de claves, y ambas se instalan y se cargan:
+
+- **Separada**: cada bloque tiene pesos `proj.q`, `proj.k` y `proj.v` independientes, como en la carpeta Diffusers de OpenMOSS y
+  en los GGUF de unsloth.
+- **Fusionada**: cada bloque tiene un único peso `proj.qkv`, como en los archivos únicos de Comfy-Org y los GGUF de leejet. InvokeAI
+  lo divide en sus tres partes al cargar el modelo. Las filas empaquetadas de un GGUF se cortan sin descuantizarlas.
+
+Algunas capas se mantienen en el dtype de cálculo en todas las formas, porque el modelo lee el dtype de sus pesos para elegir el
+dtype de las activaciones que transmite: la primera capa de los embeddings de imagen y de tiempo, las capas de modulación y de
+salida, la proyección de texto y la proyección `q` de cada bloque. En un archivo cuantizado, esto significa que se
+descuantizan al cargar el modelo. Solo las 42 proyecciones `q` ocupan unos 0.74 GiB en denso (bf16), así que un GGUF Q4 ocupa
+más memoria de lo que sugiere el tamaño de su archivo.
+
+No se admiten, y se rechazan al instalarlos con un mensaje que lo indica: los transformers fp8 escalados y fp8 sin escalar de ComfyUI,
+las exportaciones de torchao distintas de la disposición fp8 anterior (versiones INT8, fp8 por tensor o por bloques), los archivos que mezclan fp8 de torchao
+con capas cuantizadas por ComfyUI, las versiones nvfp4 y w4a8, y los archivos `Q8_CR` y `Q4_CR` de ComfyUI-GGUF. Instala en su lugar el archivo
+bf16, la versión fp8 o int8 anterior, o un GGUF. Para ahorrar VRAM con un archivo bf16, activa **FP8 Storage** en
+**Default Settings** del modelo. FP8 Storage no hace nada con un GGUF ni con la versión int8; la versión int8 mantiene en bf16 las capas que
+no cuantizó. El Model Manager puede seguir mostrando el interruptor para la versión int8, porque es el mismo tipo
+de archivo que la bf16. Ahí no tiene ningún efecto. En la versión fp8 solo mantiene empaquetadas las capas fp8 del archivo.
+
+La versión int8 y los GGUF ahorran memoria; no son más rápidos. En las mediciones de InvokeAI en una RTX 4090 tardaron
+entre un 3 y un 15 % más por imagen que bf16. Int8 y Q8_0 conservan la escena de una imagen bf16 y cambian sus detalles.
+
+## Ajustes de generación
+
+Al seleccionar un modelo MOSS-Image se aplican estos valores predeterminados:
+
+| Modelo          | Steps | CFG Scale | Scheduler | Tamaño    |
+| --------------- | ----- | --------- | --------- | --------- |
+| MOSS-Image Base | 50    | 3.0       | Euler     | 1024×1024 |
+| MOSS-Image SFT  | 50    | 3.0       | Euler     | 1024×1024 |
+
+- **Steps**: OpenMOSS obtiene sus mejores resultados con 50 pasos o más.
+- **CFG Scale**: OpenMOSS recomienda de `3.0` a `6.0`. `3.0` suele bastar para un prompt largo; súbelo para
+  uno corto. `1.0` desactiva el CFG, y no se aceptan valores por debajo de `1.0`.
+- **Prompt negativo**: solo se usa cuando CFG Scale es mayor que `1.0`. Los valores predeterminados de OpenMOSS lo dejan vacío y
+  sugieren `nsfw, worst quality, bad anatomy, watermark, jpeg artifact` cuando quieras usar uno.
+- **Scheduler**: MOSS-Image usa su propia programación Euler, así que el campo Scheduler no se muestra.
+- **Resolución**: el ancho y el alto deben ser múltiplos de 16. OpenMOSS recomienda 1, 1.5 o 2 megapíxeles, con
+  cualquier relación de aspecto; el modelo extrapola desde 0.25 megapíxeles (512×512) hasta 4 megapíxeles.
+
+### Capas omitidas
+
+**Skip layers (negative branch)**, en la sección Render, indica los bloques del transformer que omite la pasada del prompt
+negativo, como números separados por comas de `0` a `41`. El valor predeterminado es `22`, la recomendación
+de OpenMOSS. OpenMOSS indica que los bloques 22, 24 y 26 mejoran la calidad de imagen. Si lo dejas vacío no se omite ningún bloque,
+lo que hace que las imágenes parezcan muy realistas pero puede hacer que algunos detalles se desmoronen. El ajuste no tiene efecto con
+CFG `1.0`, donde no se ejecuta ninguna pasada negativa, así que en ese caso el campo está deshabilitado.
+
+El ajuste se guarda en los metadatos de la imagen. **Recall All** y **Remix Image** lo restauran.
+
+## Prompts
+
+MOSS-Image entiende lenguaje natural, secuencias de etiquetas y diseños en JSON, y puedes mezclarlos en un mismo prompt.
+
+- **Idioma**: el inglés funciona mejor, porque la mayor parte de los datos de entrenamiento está en inglés. El chino y otros
+  idiomas también funcionan.
+- **Etiquetas**: OpenMOSS recomienda el orden calidad, puntuación, meta, año, personaje, serie, artista, general,
+  por ejemplo `best quality, highres, 1girl, blue hair`.
+- **Texto en la imagen**: pon el texto entre comillas. El modelo hace los saltos de línea por sí mismo; para colocar
+  los saltos tú mismo, escribe `\n` o empieza una línea nueva en el prompt.
+- **Longitud**: un prompt puede tener hasta 4096 tokens. Uno más largo se corta por el final, como en el pipeline de
+  OpenMOSS, y el registro del servidor lo indica.
+
+### Diseños en JSON
+
+MOSS-Image también puede colocar elementos descritos en regiones de la imagen. Pega un diseño en JSON en el campo del
+prompt con el formato que define OpenMOSS; OpenMOSS lo considera experimental. Para una imagen de 1024×1024:
+
+```json
+{
+  "summary": {
+    "meta": ["poster"],
+    "canvas": "single",
+    "caption": "A vintage travel poster with a warm sunset sky over a quiet harbor."
+  },
+  "items": [
+    {
+      "label": "text",
+      "caption": "Bold cream-colored serif title across the top.",
+      "text": "HARBOR NIGHTS",
+      "bbox": [-448, -400, -320, 400]
+    },
+    {
+      "label": "object",
+      "caption": "A small red lighthouse on a rocky pier in the lower half.",
+      "bbox": [-64, -192, 448, 192]
+    }
+  ],
+  "bbox_coord_space": "abs_centralized",
+  "bbox_format": "yxyx"
+}
+```
+
+- `summary.caption` describe la escena completa y su estilo.
+- Cada entrada de `items` tiene un `label` (`object`, `character` o `text`), un `caption` que la describe, su
+  `bbox` y, en el caso del texto, el `text` exacto que se va a renderizar.
+- `bbox` es `[y_min, x_min, y_max, x_max]` en píxeles, medido desde el **centro** de la imagen, con x
+  creciendo hacia la derecha e y hacia abajo. Una imagen de 1024×1024 va de `-512` a `512` en ambos ejes. Para convertir
+  coordenadas medidas desde la esquina superior izquierda, resta la mitad del ancho a x y la mitad del alto a y.
+
+Las coordenadas son píxeles absolutos, así que un diseño hecho para un tamaño necesita coordenadas nuevas si cambias el
+ancho o el alto. Consulta la [guía de usuario](https://github.com/OpenMOSS/MOSS-Image/blob/main/USERGUIDE.md) de OpenMOSS
+para conocer el formato.
+
+### Diseño con regiones del lienzo
+
+En el Canvas, InvokeAI crea el diseño en JSON por ti a partir de las capas **Regional Guidance**. El prompt principal
+se convierte en el `summary.caption` del diseño, y cada capa de guía regional activada se convierte en un elemento: el
+**Positive prompt** de la región lo describe, y su caja es el rectángulo que rodea todo lo pintado en la
+capa dentro del marco de generación, escalado al tamaño de generación. La forma no importa, y las zonas
+pintadas separadas de una misma capa comparten una caja.
+
+Con un modelo MOSS-Image seleccionado, la sección **Layer** de la capa en **Properties** tiene un **Region type**:
+
+- **Character** es para personas y criaturas; **Object**, el valor predeterminado, para todo lo demás.
+- **Text** renderiza texto. Escribe los caracteres exactos en **Visible text** y describe su aspecto en el
+  prompt positivo. El campo admite varias líneas; cada salto de línea llega al modelo como `\n`, y el texto
+  se divide ahí.
+
+Una región sin prompt positivo, o una región Text sin texto visible, se excluye del diseño, y los ajustes
+de la capa explican por qué. Cuando una región se puede colocar, el prompt principal no puede estar vacío: Invoke se deshabilita
+con *MOSS-Image needs a prompt to place regional guidance in its layout. Enter a prompt or disable the
+regional guidance layers.* Los prompts negativos regionales, el auto-negative y las imágenes de referencia regionales no se usan
+con MOSS-Image; la capa oculta sus controles de prompt negativo y de auto-negative.
+
+Sin regiones, el prompt se envía sin cambios. Si el prompt es un [borrador de diseño](#prompt-enhancer), se
+compila y las regiones siguen a sus elementos. Si ya es un diseño en JSON con el formato anterior, las
+regiones se añaden a sus `items`; un diseño con otro `bbox_coord_space` u otro `bbox_format` hace que la
+generación falle con un mensaje. Cualquier otro prompt, incluido un JSON que no sea un diseño, se convierte en el caption.
+El diseño se crea cuando se ejecuta la generación, así que, con un prompt de texto simple, los prompts dinámicos y los lotes varían el
+caption dentro de él. Un prompt que ya es un diseño o un borrador en JSON se envía tal cual, sin expandir los
+prompts dinámicos ni los wildcards y sin el texto positivo de una plantilla de prompt.
+
+El prompt que codifica el modelo, en la pestaña Generate y en el Canvas, se guarda en los metadatos de la imagen como
+`moss_image_layout_prompt`: el diseño compilado cuando lo hay y, si no, el prompt tal como se envió.
+
+### Mejorador de prompts
+
+MOSS-Image sigue mejor los prompts largos y concretos. **Expand Prompt**, en la barra de herramientas del prompt, puede escribirlos
+por ti con el prompt de sistema **MOSS-Image Prompt Enhancer**, derivado de la skill de mejora de prompts de OpenMOSS. Consulta
+[Herramientas de prompts](/users-guide/image-generation/prompt-tools/#expand-prompt) para conocer la herramienta en sí.
+
+1. Selecciona un modelo MOSS-Image y escribe una idea breve, como `a jazz festival poster titled "BLUE NOTES"`.
+2. Abre **Expand prompt** en la barra de herramientas del prompt del panel Generate; las generaciones del Canvas usan el mismo prompt.
+   Con MOSS-Image seleccionado, preselecciona el prompt de sistema **MOSS-Image Prompt Enhancer**. El modelo guardado para
+   el proyecto sigue seleccionado; si no hay ninguno, se preselecciona **Gemma 4 E4B (Prompt Enhancer)** cuando está instalado.
+   Cuando Gemma está instalado pero hay otro modelo seleccionado, el popover muestra **Recommended for this model** con
+   un botón **Use it**; cuando no está instalado, el popover te remite a ese modelo inicial. Un modelo o
+   prompt de sistema que elijas en el popover abierto tiene prioridad sobre la sugerencia.
+3. Haz clic en **Expand**, revisa el resultado en el cuadro del prompt y pulsa Invoke.
+
+El modelo de lenguaje elige entre dos tipos de salida:
+
+- **Un caption**: un único párrafo detallado, para fotos, escenas y la mayoría de las imágenes sin colocación precisa.
+  Se envía tal cual.
+- **Un borrador de diseño**: JSON para pósteres, portadas, infografías y otras imágenes en las que el texto o los elementos deben estar
+  en lugares concretos. Contiene un `summary` con el caption de la escena, una lista de `items` con una etiqueta, un caption,
+  el texto que se va a renderizar en los elementos de texto y una caja, además del `width` y el `height` a los que se refieren las cajas. Las cajas son
+  bordes en píxeles `[x1, y1, x2, y2]` desde la esquina superior izquierda (`"bbox_coord_space": "abs"`,
+  `"bbox_format": "xyxy"`).
+
+Puedes editar un borrador en el cuadro del prompt como cualquier otro texto. Se compila en el
+[diseño en JSON](#json-layouts) del modelo cuando se ejecuta la generación:
+
+- **Tamaño**: Expand Prompt nunca cambia el tamaño de la imagen. El `width` y el `height` del borrador solo definen su
+  marco de coordenadas, y sus cajas se escalan al ancho y alto con los que generas, así que puedes cambiar el
+  tamaño después de expandir.
+- **Tolerancia**: se aceptan un bloque de código Markdown alrededor del JSON (con o sin una etiqueta de lenguaje como `json`), los campos desconocidos y las etiquetas desconocidas; las cajas
+  que se salen de la imagen se ajustan a ella, y se descartan los elementos cuya caja no tiene área. Un borrador sin caption de
+  escena, sin ningún elemento utilizable o con un elemento de texto sin texto falla con un mensaje que nombra el elemento.
+- **Regiones del lienzo**: en el Canvas, las capas de [guía regional](#layout-with-canvas-regions) activadas se
+  añaden después de los elementos del borrador.
+
+Un objeto JSON con `"bbox_coord_space": "abs"` se trata como un borrador. Cuando le falta un caption de resumen, elementos
+o un ancho y un alto numéricos, o su `bbox_format` no es `xyxy`, Invoke se deshabilita con un mensaje que lo
+indica. Un diseño compilado (`abs_centralized`, `yxyx`) nunca se bloquea. Vuelve a ejecutar Expand Prompt
+o corrige el JSON.
+
+#### Modelo de lenguaje recomendado
+
+Instala **Gemma 4 E4B (Prompt Enhancer)** desde los modelos iniciales (`google/gemma-4-E4B-it`, ~16 GB). Es
+opcional y no forma parte del paquete MOSS-Image. En las pruebas de InvokeAI en una RTX 4090 en bf16, eligió
+correctamente entre caption y diseño en las 10 solicitudes de prueba, y todos los borradores que escribió eran válidos. Cada solicitud
+tardó entre 8 y 26 s y alcanzó un máximo de unos 15 GiB de VRAM.
+
+Los modelos de lenguaje pequeños, de entre 1.5 y 1.7B parámetros, como **Qwen2.5 1.5B Instruct** o los modelos de la clase SmolLM,
+no se recomiendan para este prompt de sistema: escriben diseños para casi todas las solicitudes, y sus
+borradores suelen no ser válidos.
+
+## LoRA
+
+Los LoRA de MOSS-Image se instalan como cualquier otro y aparecen en **Concepts** en el panel Generate. Funcionan con Base y
+SFT, y con las versiones GGUF, int8 y FP8 Storage; con transformers GGUF e int8 y con FP8 Storage, el LoRA se ejecuta junto a los
+pesos en lugar de fusionarse con ellos.
+
+- Se cargan estas disposiciones: archivos de ai-toolkit y ComfyUI (claves `diffusion_model.`), archivos de kohya/LyCORIS (claves `lora_unet_`),
+  archivos de diffusers/PEFT (claves `transformer.`, también como carpeta Diffusers con
+  `pytorch_lora_weights.safetensors`) y archivos de DiffSynth-Studio (claves sin prefijo).
+- Un LoRA puede almacenar las proyecciones de atención fusionadas (`proj.qkv` de ComfyUI y ai-toolkit) o separadas en q, k y v.
+  InvokeAI coloca un `qkv` fusionado exactamente sobre las capas q, k y v separadas del transformer.
+- Se reconocen las capas LoRA, DoRA, LoKr, LoHa y de pesos completos.
+- Los LoRA solo modifican el transformer. Estos archivos se rechazan al instalarlos, con el motivo indicado: los LoRA que modifican
+  pesos o sesgos de normalización (`.diff` en normalizaciones, `.diff_b`, `w_norm`), otros tipos de adaptador como OFT, archivos de control que
+  amplían el patch embedder (como el LoRA de control de color/profundidad de MOSS-Image de Comfy-Org), los LoRA con capas del codificador de texto
+  y los adaptadores PEFT sin procesar (claves `base_model.model.`), cuyo alpha se guarda en un `adapter_config.json` aparte que
+  InvokeAI no lee.
+- Estos no se reconocen y se instalan como modelo desconocido: los archivos LyCORIS de SimpleTuner con nombres de clave `lycoris_` y
+  los LoRA de edición de MOSS-Image cuyas claves terminan en `lora_A`/`lora_B` sin `.weight`, como el LoRA de edición oficial
+  de MOSS-Image de Comfy-Org.
+- Los LoRA de edición, de referencia de personaje y de tipo "ControlNet" con las disposiciones anteriores se instalan y se ejecutan, pero se condicionan con
+  imágenes de referencia, que MOSS-Image todavía no admite en InvokeAI, así que no hacen aquello para lo que están pensados.
+- Para los LoRA turbo y de destilación, usa los pasos y el CFG Scale de su ficha de modelo. Los repositorios DMD que también incluyen
+  `time_embedding.safetensors` y `dataspace.safetensors` necesitan esos archivos y su propio sampler, que InvokeAI no
+  carga, así que el LoRA por sí solo acelera solo en parte.
+- Una versión anterior de InvokeAI registraba los LoRA de MOSS-Image como LoRA de Z-Image o como modelos desconocidos. Selecciona uno en el
+  Model Manager y usa **Re-identify model**.
+
+## Escalado
+
+El [panel Upscale](/users-guide/image-generation/upscale/) refina con MOSS-Image, incluidos los LoRA activados. Su
+pestaña MOSS-Image muestra los componentes y los valores predeterminados que usa la pasada de detalle.
+
+## Limitaciones
+
+- Los transformers fp8 escalados y sin escalar de ComfyUI, otras disposiciones de torchao, fp8 de torchao mezclado con capas cuantizadas por ComfyUI, nvfp4, w4a8 y `Q8_CR`/`Q4_CR` de ComfyUI-GGUF se rechazan al instalarlos (consulta [Instalación](#installing)).
+- ControlNet, las imágenes de referencia y el seamless tiling no están disponibles.
+- La guía regional coloca cajas en un diseño; no tiene prompts negativos regionales ni imágenes de referencia regionales.
+
+## Nodos de workflow
+
+| Nodo                              | Función                                                                    |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| **Main Model - MOSS-Image**       | Carga el transformer, y el codificador Qwen3.5 9B y el VAE desde el pipeline o desde los modelos independientes seleccionados |
+| **Layout Prompt - MOSS-Image**    | Crea el prompt que codifica el modelo a partir de un prompt, el tamaño de la imagen y una lista de regiones, cada una con un tipo, un caption, el texto visible en las regiones de texto y una caja en píxeles `[x1, y1, x2, y2]` desde la esquina superior izquierda de la imagen. Compila un borrador de diseño al tamaño indicado. Todos los grafos de MOSS-Image de la pestaña Generate y del Canvas lo usan; su entrada de regiones no tiene widget de edición |
+| **Prompt - MOSS-Image**           | Codifica un prompt con el codificador Qwen3.5 9B                           |
+| **Apply LoRA - MOSS-Image** / **Apply LoRA Collection - MOSS-Image** | Aplican un LoRA, o una colección de ellos, al transformer |
+| **Denoise - MOSS-Image**          | Ejecuta el muestreo; acepta latentes de imagen a imagen y una máscara de inpainting, y recibe las capas omitidas como **Uncond Skip Layers** |
+| **Image to Latents - FLUX2**      | Codificación con el VAE, para imagen a imagen e inpainting                 |
+| **Latents to Image - FLUX2**      | Decodificación con el VAE                                                  |
+
+El nodo de eliminación de ruido también recibe el VAE, cuyas estadísticas definen el espacio latente en el que trabaja el transformer.
+Los latentes de MOSS-Image usan la disposición de FLUX.2, así que los nodos de codificación, decodificación y decodificación PiD de FLUX.2 funcionan con ellos.

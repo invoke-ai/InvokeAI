@@ -157,7 +157,7 @@ In **View**, the form works like any generation panel: change the prompt or the 
 
 <Image src={formView} alt="The finished form in View mode: Positive Prompt, Negative Prompt, Model, the Image Background with a mountain landscape, Threshold, X Offset and Y Offset." width={380} />
 
-To revisit a saved image, select the node that produced it and open the Node Inspector’s **Outputs** tab. **Recent image outputs** keeps a thumbnail for each of its eight most recent image-producing executions, including repeated executions inside a loop. Click a thumbnail to find that image in the Gallery. The list skips temporary intermediate outputs and clears when you reload the page or switch accounts.
+To see what changed after adjusting a setting, run the workflow again and select the node that saved the image. In the Node Inspector’s **Outputs** tab, click **Compare with previous** to open both images in Preview. This action appears after the node saves two different images in the same workflow during this session. Temporary intermediate images are skipped.
 
 ### 5. Save and share it
 

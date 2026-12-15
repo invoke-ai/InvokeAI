@@ -1,4 +1,4 @@
-import type { GalleryItemRef } from '@features/gallery/contracts';
+import type { GalleryImage, GalleryItemRef } from '@features/gallery/contracts';
 import type { ProjectGraphState, ProjectWorkflowEntry, ProjectWorkflowSource } from '@features/workflow/core/types';
 import type { WorkflowLibrarySort, WorkflowLibrarySortDirection } from '@features/workflow/data/libraryBrowseStore';
 import type { WorkflowLibraryCardSize } from '@features/workflow/ui/library/workflowThumbnail';
@@ -48,6 +48,8 @@ export interface WorkflowProjectPersistence {
 }
 
 export interface WorkflowProjectSnapshot {
+  /** The board Auto board fields take now; null or `none` is Uncategorized. Invoke's readiness reads the same one. */
+  autoBoardId: string | null;
   galleryValues: ResolvedValues;
   id: string;
   isWorkflowRunning: boolean;
@@ -118,23 +120,11 @@ export interface WorkflowUiAdapter {
   };
   /** Raises the gallery and selects the item, as the other media fields' find buttons do. */
   findInGallery(ref: GalleryItemRef): void;
+  compareImages(current: GalleryImage, previous: GalleryImage): void;
   /** Leaves the editor for the model manager's Add Models section, searching for `query`. */
   openAddModels(query: string): void;
   /** Leaves the editor for the Nodes Manager, where node packs are installed. */
   openNodesManager(): void;
-  nodeImageHistory: {
-    get(
-      projectId: string,
-      workflowId: string,
-      nodeId: string
-    ): readonly {
-      imageName: string;
-      itemId: number;
-      invocationId: string;
-      sequence: number | null;
-    }[];
-    subscribe(listener: () => void): () => void;
-  };
   nodeExecution: {
     get(nodeId: string): WorkflowNodeExecutionState | null;
     subscribe(nodeId: string, listener: () => void): () => void;

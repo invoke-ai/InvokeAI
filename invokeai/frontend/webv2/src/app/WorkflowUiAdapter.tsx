@@ -4,9 +4,10 @@ import type { WorkbenchPreferences } from '@workbench/settings/contracts';
 import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 import type { ReactNode } from 'react';
 
+import { subscribeGalleryBoardListings } from '@features/gallery/queries';
 import { getAuthSession, getCapabilities, subscribeAuthSession } from '@features/identity';
 import { ensureModelsLoaded, openModelManager } from '@features/models';
-import { nodeExecutionStore, nodeImageHistory } from '@features/nodes';
+import { nodeExecutionStore } from '@features/nodes';
 import { hasPendingWorkflowQueueItem } from '@features/queue';
 import { WorkflowGraphPreviewProvider, WorkflowUiProvider } from '@features/workflow/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -14,6 +15,7 @@ import { createProjectedExternalStore } from '@platform/state/projectedExternalS
 import { shallowEqual } from '@platform/state/selectors';
 import { useWorkbenchFocus } from '@workbench/focusRegions';
 import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
+import { getCachedAutoBoardId } from '@workbench/invocationPreparation';
 import { markWorkbenchPerf, measureWorkbenchPerf, timeWorkbenchPerf } from '@workbench/performanceMarks';
 import { getProjectSyncSnapshot, subscribeProjectSync } from '@workbench/projects/syncStore';
 import { getActiveProjectWorkflow, getProjectWorkflowHistory } from '@workbench/projectWorkflows';
@@ -145,14 +147,18 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
   const project = useMemo(
     () =>
       createProjectedExternalStore({
-        source: store,
-        select: (snapshot) => {
+        source: createPairedSource(store, {
+          getSnapshot: () => getCachedAutoBoardId(store.getSnapshot()),
+          subscribe: subscribeGalleryBoardListings,
+        }),
+        select: ([snapshot, autoBoardId]) => {
           const activeWorkflow = getActiveProjectWorkflow(snapshot.activeProject);
           const history = getProjectWorkflowHistory(snapshot.activeProject, activeWorkflow.document.id);
 
           return {
             activeWorkflow,
             activeWorkflowId: activeWorkflow.document.id,
+            autoBoardId,
             canRedo: history.future.length > 0,
             canUndo: history.past.length > 0,
             galleryValues: getResolvedProjectWidgetValues(snapshot.activeProject, 'gallery', snapshot.scopedDefaults),
@@ -199,6 +205,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
   );
 
   const findInGallery = useFindGalleryItem();
+  const openWidget = useOpenWorkbenchWidget();
   const adapter = useMemo<WorkflowUiAdapter>(
     () => ({
       CommandShortcut: WorkflowCommandShortcut,
@@ -219,9 +226,13 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
           commands.workflows.setSource(target.projectId, target.workflowId, source),
         undo: commands.workflows.undo,
       },
+      compareImages: (current, previous) => {
+        commands.gallery.selectImageInItsBoard(current);
+        commands.gallery.setCompareImage(previous);
+        openWidget('preview', { preferredRegions: ['center'], requireCenterView: true });
+      },
       findInGallery,
       getProjectGraph: () => getActiveProjectWorkflow(queries.getSnapshot().activeProject).document,
-      nodeImageHistory,
       nodeExecution: {
         get: nodeExecutionStore.get,
         getOrigin: nodeExecutionStore.getOrigin,
@@ -261,6 +272,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
       notify.error,
       notify.info,
       notify.success,
+      openWidget,
       persistence,
       preferences,
       project,

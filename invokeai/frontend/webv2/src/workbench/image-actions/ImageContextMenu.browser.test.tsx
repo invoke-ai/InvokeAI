@@ -152,29 +152,8 @@ let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const interact = (action: () => void): Promise<void> =>
-  act(async () => {
-    action();
-    await new Promise<void>((resolve) => {
-      globalThis.setTimeout(resolve, 50);
-    });
-  });
-
-/** Polls inside `act` until the condition holds, so a wait tracks state rather than a fixed delay. */
-const settleUntil = async (isSettled: () => boolean, description: string, timeoutMs = 2000): Promise<void> => {
-  const deadline = Date.now() + timeoutMs;
-
-  while (!isSettled()) {
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out after ${String(timeoutMs)}ms waiting for ${description}`);
-    }
-    await act(async () => {
-      await new Promise<void>((resolve) => {
-        globalThis.setTimeout(resolve, 10);
-      });
-    });
-  }
-};
+const settleUntil = (isSettled: () => boolean, message: string, timeout = 2000) =>
+  expect.poll(isSettled, { message, timeout }).toBe(true);
 
 /**
  * Hovers an item the way zag recognises. zag only treats a move as a real hover when the pointer position changes, so
@@ -185,7 +164,7 @@ const hoverItem = async (target: HTMLElement): Promise<void> => {
   const rect = target.getBoundingClientRect();
   const clientX = rect.left + rect.width / 2;
   const clientY = rect.top + rect.height / 2;
-  await interact(() => {
+  await act(() => {
     for (const x of [clientX - 1, clientX]) {
       target.dispatchEvent(
         new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY, pointerType: 'mouse' })
@@ -201,7 +180,7 @@ const pickQuickItem = async (label: string): Promise<void> => {
   await hoverItem(target!);
   // Wait for Zag's asynchronous highlight before clicking; unhighlighted items ignore clicks.
   await settleUntil(() => target!.hasAttribute('data-highlighted'), `"${label}" to be highlighted`);
-  await interact(() => target!.click());
+  await act(() => target!.click());
 };
 
 /** An item's label: its first line, so a hint under it does not count. */
@@ -225,7 +204,7 @@ const pickItem = async (label: string): Promise<void> => {
   const target = getMenuItem(label);
   await hoverItem(target);
   await settleUntil(() => target.hasAttribute('data-highlighted'), `"${label}" to be highlighted`);
-  await interact(() => target.click());
+  await act(() => target.click());
 };
 
 const getOpenAlertDialog = (): HTMLElement | null =>
@@ -242,7 +221,7 @@ const renderMenu = async (actions: ImageActions, images: GalleryImage[]) => {
   document.body.append(host);
   root = createRoot(host);
 
-  await interact(() => {
+  await act(() => {
     root?.render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ChakraProvider value={system}>
@@ -286,7 +265,7 @@ const renderItemMenu = async (
   document.body.append(host);
   root = createRoot(host);
 
-  await interact(() => {
+  await act(() => {
     root?.render(
       <QueryClientProvider client={queryClient}>
         <ChakraProvider value={system}>
@@ -305,7 +284,7 @@ const renderItemMenu = async (
 };
 
 afterEach(async () => {
-  await interact(() => root?.unmount());
+  await act(() => root?.unmount());
   host?.remove();
   host = null;
   root = null;
@@ -317,7 +296,7 @@ describe('ImageContextMenu deletion delegation', () => {
     const deleteItems = vi.fn(() => Promise.resolve());
     await renderMenu(createActions(deleteItems), [image('single.png')]);
 
-    await interact(() => getMenuItem('widgets.gallery.itemMenu.deleteImage').click());
+    await act(() => getMenuItem('widgets.gallery.itemMenu.deleteImage').click());
 
     expect(deleteItems).toHaveBeenCalledExactlyOnceWith([{ kind: 'image', name: 'single.png' }], {
       returnFocus: undefined,
@@ -330,10 +309,10 @@ describe('ImageContextMenu find in gallery', () => {
   it('reveals a single image or video by its gallery reference', async () => {
     findGalleryItem.mockClear();
     await renderMenu(createActions(vi.fn()), [image('still.png')]);
-    await interact(() => getMenuItem('widgets.gallery.findInGallery').click());
+    await act(() => getMenuItem('widgets.gallery.findInGallery').click());
     expect(findGalleryItem).toHaveBeenCalledExactlyOnceWith({ kind: 'image', name: 'still.png' });
 
-    await interact(() => root?.unmount());
+    await act(() => root?.unmount());
     const video = item('video', 'clip.mp4');
     await renderItemMenu(createActions(vi.fn()), {
       itemRefs: [{ kind: 'video', name: video.name }],
@@ -341,7 +320,7 @@ describe('ImageContextMenu find in gallery', () => {
       x: 20,
       y: 20,
     });
-    await interact(() => getMenuItem('widgets.gallery.findInGallery').click());
+    await act(() => getMenuItem('widgets.gallery.findInGallery').click());
     expect(findGalleryItem).toHaveBeenLastCalledWith({ kind: 'video', name: 'clip.mp4' });
   });
 });
@@ -356,7 +335,7 @@ describe('ImageContextMenu load workflow', () => {
     await renderMenu(actions, [image('made-by-workflow.png')]);
 
     await vi.waitFor(() => expect(getMenuItem(LOAD_WORKFLOW).getAttribute('aria-disabled')).not.toBe('true'));
-    await interact(() => getMenuItem(LOAD_WORKFLOW).click());
+    await act(() => getMenuItem(LOAD_WORKFLOW).click());
 
     expect(actions.loadImageWorkflow).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ imageName: 'made-by-workflow.png' })
@@ -369,7 +348,7 @@ describe('ImageContextMenu PBR maps', () => {
     const actions = createActions(vi.fn());
     await renderMenu(actions, [image('texture.png')]);
 
-    await interact(() => getMenuItem(GENERATE_PBR_MAPS).click());
+    await act(() => getMenuItem(GENERATE_PBR_MAPS).click());
 
     expect(actions.generatePbrMaps).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ imageName: 'texture.png' })
@@ -509,11 +488,7 @@ describe('ImageContextMenu canvas destinations', () => {
       ['widgets.canvas.import.regionalReference', 'lucide-image-plus'],
       ['widgets.canvas.import.resizedControl', 'lucide-scaling'],
     ]);
-    // Destinations select through zag, which needs the item highlighted by a hover before the click.
-    const inpaintMask = getMenuItem('widgets.canvas.import.inpaintMask');
-    await hoverItem(inpaintMask);
-    await settleUntil(() => inpaintMask.hasAttribute('data-highlighted'), 'the inpaint mask destination highlight');
-    await interact(() => inpaintMask.click());
+    await pickItem('widgets.canvas.import.inpaintMask');
 
     const calls = vi.mocked(actions.sendToCanvas).mock.calls;
     expect(calls).toHaveLength(1);
@@ -546,7 +521,7 @@ describe('ImageContextMenu video placement', () => {
     await renderVideoMenu(createActions(vi.fn()), item('video', 'slow.mp4'));
     await vi.waitFor(() => expect(galleryMock.resolveItem).toHaveBeenCalled());
 
-    await interact(() => root?.unmount());
+    await act(() => root?.unmount());
 
     const signals = [galleryMock.videoMetadata.mock.lastCall?.[1], galleryMock.resolveItem.mock.lastCall?.[1]];
     expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
@@ -576,7 +551,7 @@ describe('ImageContextMenu video placement', () => {
         queryClient
       );
     const close = async () => {
-      await interact(() => root?.unmount());
+      await act(() => root?.unmount());
       host?.remove();
     };
     const recorded = { generation_mode: 'wan_t2v', positive_prompt: 'a fox', seed: 7 };
@@ -685,14 +660,14 @@ describe('ImageContextMenu mixed-media action visibility', () => {
     expect(document.body.textContent).not.toContain('widgets.gallery.itemMenu.addToCanvasAs');
     expect(document.body.textContent).not.toContain('widgets.canvas.import.newProjectFromImage');
     await pickQuickItem('widgets.gallery.itemMenu.openInNewTab');
-    await interact(() => root?.unmount());
+    await act(() => root?.unmount());
     host?.remove();
     await renderItemMenu(actions, { itemRefs: refs, items: [loadedImage], x: 20, y: 20 });
     await pickQuickItem('widgets.gallery.itemMenu.openInPreview');
     expect(actions.openItemInNewTab).toHaveBeenCalledWith(loadedImage);
     expect(actions.openItemInPreview).toHaveBeenCalledWith(loadedImage);
 
-    await interact(() => getMenuItem('widgets.gallery.starSelection').click());
+    await act(() => getMenuItem('widgets.gallery.starSelection').click());
     expect(actions.setItemsStarred).toHaveBeenCalledWith(refs, true);
   });
 });
@@ -717,7 +692,7 @@ describe('ImageContextMenu change-board destinations', () => {
     document.body.append(host);
     root = createRoot(host);
 
-    await interact(() => {
+    await act(() => {
       root?.render(
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
           <ChakraProvider value={system}>
@@ -863,11 +838,8 @@ describe('ImageContextMenu Upscale submenu', () => {
     galleryMock.metadata.mockResolvedValue({ positive_prompt: 'a lighthouse' });
     await openFactorSubMenu(ultra, '4×');
 
-    await interact(() => getMenuItem(label).click());
-    await settleUntil(
-      () => commandsMock.generation.submitModelOnlyUpscale.mock.calls.length > 0,
-      'the upscale to queue'
-    );
+    await pickItem(label);
+    await vi.waitFor(() => expect(commandsMock.generation.submitModelOnlyUpscale).toHaveBeenCalledOnce());
 
     expect(galleryMock.metadata).toHaveBeenCalledWith('source.png', expect.any(AbortSignal));
     expect(commandsMock.generation.submitModelOnlyUpscale).toHaveBeenCalledWith({
