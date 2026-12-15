@@ -1247,7 +1247,7 @@ describe('InvocationFlowNode header, states and field rows', () => {
       .querySelector<HTMLElement>('[data-node-field-actions]')!;
   const opacity = (element: HTMLElement) => getComputedStyle(element).opacity;
 
-  it('shows a row’s actions in legacy order on hover and on keyboard focus, and keeps them operable by keyboard', async () => {
+  it('mounts a row’s actions on the first focus or hover, in legacy order, shown on hover and focus, operable by keyboard', async () => {
     const adapter = createAdapter(createExecutionMap({}));
     await act(() =>
       root.render(
@@ -1263,7 +1263,25 @@ describe('InvocationFlowNode header, states and field rows', () => {
       )
     );
 
+    // A node stays `visibility: hidden`, so unfocusable, until xyflow measures it.
+    await vi.waitFor(() => expect(getComputedStyle(node('row-node')).visibility).toBe('visible'));
+
+    // Pointer-only parts wait for the node's first pointer or focus arrival.
+    expect(node('row-node').querySelector('[data-node-field-actions]')).toBeNull();
+
+    // Focus reaching the node mounts them before the keyboard can move back to them.
+    const control = node('row-node').querySelector<HTMLInputElement>('input[aria-label="A"]')!;
+    await act(() => control.focus());
+    await act(() => userEvent.keyboard('{Shift>}{Tab}{/Shift}'));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Add A to the form');
     const actions = rowActions('A');
+    await vi.waitFor(() => expect(opacity(actions)).toBe('1'));
+    await act(() => userEvent.keyboard('{Enter}'));
+    expect(adapter.commands.editGraph).toHaveBeenCalledWith({
+      fieldIdentifier: { fieldName: 'a', nodeId: 'row-node' },
+      type: 'exposeField',
+    });
+
     expect([...actions.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual([
       'Edit field description',
       'Reset A to default value',
@@ -1272,26 +1290,14 @@ describe('InvocationFlowNode header, states and field rows', () => {
     expect([...rowActions('B').querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual([
       'Edit field description',
     ]);
-    expect(opacity(actions)).toBe('0');
 
+    await act(() => (document.activeElement as HTMLElement).blur());
+    await vi.waitFor(() => expect(opacity(actions)).toBe('0'));
     await act(() => userEvent.hover(fieldTitle('A')));
     await vi.waitFor(() => expect(opacity(actions)).toBe('1'));
     expect(opacity(rowActions('B'))).toBe('0');
     await act(() => userEvent.unhover(fieldTitle('A')));
     await vi.waitFor(() => expect(opacity(actions)).toBe('0'));
-
-    const control = node('row-node').querySelector<HTMLInputElement>('input[aria-label="A"]')!;
-    await act(async () => {
-      control.focus();
-      await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
-    });
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Add A to the form');
-    await vi.waitFor(() => expect(opacity(actions)).toBe('1'));
-    await act(() => userEvent.keyboard('{Enter}'));
-    expect(adapter.commands.editGraph).toHaveBeenCalledWith({
-      fieldIdentifier: { fieldName: 'a', nodeId: 'row-node' },
-      type: 'exposeField',
-    });
   });
 });
 

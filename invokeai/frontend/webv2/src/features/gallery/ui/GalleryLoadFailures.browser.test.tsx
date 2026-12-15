@@ -172,7 +172,6 @@ const Harness = ({
         updateSettings: (settings: Record<string, unknown>) => patch(settings),
       },
       galleryValues: resolvedValues(galleryValues),
-      generateValues: {},
       getItemLabel: () => Promise.resolve(null),
       liveFollowEnabled: false,
       notifications: { add: noop, reportError: noop },

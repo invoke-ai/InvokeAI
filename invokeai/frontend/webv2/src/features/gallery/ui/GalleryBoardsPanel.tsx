@@ -84,10 +84,13 @@ export const GalleryBoardsPanel = () => {
     ]
   );
 
-  const loadedItemBoardIds = useMemo(
-    () => new Map<GalleryItemKey, string>(gallery.items.map((item) => [toGalleryItemKey(item), item.boardId])),
-    [gallery.items]
-  );
+  // Indexed on the first lookup, which only an item drag over a board row makes.
+  const getLoadedItemBoardId = useMemo(() => {
+    let boardIds: Map<GalleryItemKey, string> | undefined;
+
+    return (itemKey: GalleryItemKey) =>
+      (boardIds ??= new Map(gallery.items.map((item) => [toGalleryItemKey(item), item.boardId]))).get(itemKey);
+  }, [gallery.items]);
 
   const trimmedSearchTerm = searchTerm.trim();
   const tierLabel = useCallback(
@@ -245,7 +248,7 @@ export const GalleryBoardsPanel = () => {
       isAutoAddTarget={board.id === destination.boardId}
       isMenuOpen={boardMenuTarget?.board.id === board.id}
       isSelected={board.id === gallery.selectedBoardId}
-      loadedItemBoardIds={loadedItemBoardIds}
+      getLoadedItemBoardId={getLoadedItemBoardId}
       onFocusLost={focusBoardRow}
       onOpenMenu={openBoardMenu}
       onSelectBoard={handleSelectBoard}
@@ -409,7 +412,7 @@ export const GalleryBoardsPanel = () => {
                     board={board}
                     isMenuOpen={boardMenuTarget?.board.id === board.id}
                     isSelected={board.id === gallery.selectedBoardId}
-                    loadedItemBoardIds={loadedItemBoardIds}
+                    getLoadedItemBoardId={getLoadedItemBoardId}
                     onSelectBoard={handleSelectBoard}
                   />
                 ))}

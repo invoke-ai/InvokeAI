@@ -14,6 +14,7 @@ import type { Tool } from '@workbench/canvas-engine/tools/tool';
 import type { Vec2 } from '@workbench/canvas-engine/types';
 import type { Viewport } from '@workbench/canvas-engine/viewport';
 
+import { readInputOrigin } from '@workbench/canvas-engine/input/pointerPipeline';
 import { createWheelDeviceClassifier } from '@workbench/canvas-engine/input/wheelDevice';
 
 export interface WheelHandlerDeps {
@@ -41,6 +42,7 @@ export interface WheelInputHandlers {
   /** Safari sends a trackpad pinch as these instead of ctrl+wheel; unhandled, it magnifies the page. */
   onPinchGestureStart(event: Event): void;
   onPinchGestureChange(event: Event): void;
+  endBurst(): void;
 }
 
 /** Safari's non-standard `GestureEvent`, absent from lib.dom; `scale` is relative to the gesture's start. */
@@ -58,6 +60,9 @@ const MAX_PINCH_ZOOM_STEP = 1.25;
 /** Smooth-scroll distance per size step: half a 100px Chromium notch. */
 const BRUSH_SIZE_SCROLL_STEP_PX = 50;
 
+/** Wheel events closer than this belong to one burst. */
+const WHEEL_BURST_MS = 100;
+
 const pinchZoomFactor = (deltaY: number): number =>
   Math.min(MAX_PINCH_ZOOM_STEP, Math.max(1 / MAX_PINCH_ZOOM_STEP, Math.exp(-deltaY * PINCH_ZOOM_GAIN)));
 
@@ -67,9 +72,17 @@ export const createWheelInput = (deps: WheelHandlerDeps): WheelInputHandlers => 
   let gestureStartZoom: number | null = null;
   let brushSizeScroll = 0;
 
-  const screenAnchor = (event: { clientX: number; clientY: number }): Vec2 => {
-    const rect = deps.getInputElement()?.getBoundingClientRect();
-    return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
+  // Reused within a burst: each zoom step re-renders chrome, so a fresh read per event would force layout each time.
+  let burst: { origin: { left: number; top: number }; last: number } | null = null;
+  const screenAnchor = (event: { clientX: number; clientY: number; timeStamp?: number }): Vec2 => {
+    const time = event.timeStamp;
+    if (time === undefined || !burst || time < burst.last || time - burst.last > WHEEL_BURST_MS) {
+      burst = time === undefined ? null : { last: time, origin: readInputOrigin(deps.getInputElement()) };
+    } else {
+      burst.last = time;
+    }
+    const origin = burst?.origin ?? readInputOrigin(deps.getInputElement());
+    return { x: event.clientX - origin.left, y: event.clientY - origin.top };
   };
 
   const routesAsTrackpad = (sample: WheelSample): boolean => {
@@ -112,6 +125,9 @@ export const createWheelInput = (deps: WheelHandlerDeps): WheelInputHandlers => 
   };
 
   return {
+    endBurst: () => {
+      burst = null;
+    },
     onPinchGestureChange: (event) => {
       event.preventDefault();
       if (gestureStartZoom === null) {
