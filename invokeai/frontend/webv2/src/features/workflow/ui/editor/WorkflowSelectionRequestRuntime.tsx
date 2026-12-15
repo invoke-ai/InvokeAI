@@ -1,7 +1,8 @@
-import type { InvocationTemplates } from '@features/workflow/contracts';
+import type { InvocationTemplates, WorkflowVisualGroup } from '@features/workflow/contracts';
 import type { InternalNode, Rect, Transform } from '@xyflow/react';
 
 import { getInvocationTemplatesSnapshot, subscribeInvocationTemplates } from '@features/workflow/react';
+import { withWorkflowGroupBounds } from '@features/workflow/utility';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useStoreApi } from '@xyflow/react';
 import { useEffectEvent, useRef } from 'react';
@@ -82,6 +83,7 @@ const getWorkflowFitBounds = (
 
 interface WorkflowSelectionRequestRuntimeProps {
   /** The document's nodes when this editor opened without a remembered viewport; fitted once they are shown. */
+  frames?: readonly WorkflowVisualGroup[];
   fitOnMount: readonly WorkflowFitViewTarget[] | null;
   flowInstance: WorkflowFlowInstance;
   isLargeGraph: boolean;
@@ -94,6 +96,7 @@ interface WorkflowSelectionRequestRuntimeProps {
 /** Applies outside selection and fit-view requests while a workflow flow instance is mounted. */
 export const WorkflowSelectionRequestRuntime = ({
   fitOnMount,
+  frames,
   flowInstance,
   isLargeGraph,
   projectId,
@@ -123,6 +126,9 @@ export const WorkflowSelectionRequestRuntime = ({
     clearNodeSelectionRequest();
   });
   const getBounds = (targets: readonly WorkflowFitViewTarget[]): Rect | null => {
+    if (!targets.length) {
+      return withWorkflowGroupBounds(null, frames);
+    }
     const templatesSnapshot = getInvocationTemplatesSnapshot();
 
     // Nodes rendered before templates load are placeholder cards that grow once their template arrives.
@@ -130,10 +136,11 @@ export const WorkflowSelectionRequestRuntime = ({
       return null;
     }
 
-    return getWorkflowFitBounds(store.getState().nodeLookup, targets, {
+    const bounds = getWorkflowFitBounds(store.getState().nodeLookup, targets, {
       allowUnmeasured: isLargeGraph,
       templates: templatesSnapshot.templates,
     });
+    return bounds && withWorkflowGroupBounds(bounds, frames);
   };
   const getRequestTargets = () => {
     const request = workflowFitViewRequestStore.getSnapshot().request;
@@ -169,7 +176,7 @@ export const WorkflowSelectionRequestRuntime = ({
   const applyRequestedFit = useEffectEvent(() => {
     const { transform } = store.getState();
 
-    if (pendingMountFit.current?.length === 0) {
+    if (pendingMountFit.current?.length === 0 && !frames?.length) {
       pendingMountFit.current = null;
     }
 
@@ -183,13 +190,13 @@ export const WorkflowSelectionRequestRuntime = ({
 
     const requestTargets = getRequestTargets();
 
-    if (requestTargets?.length === 0) {
+    if (requestTargets?.length === 0 && !frames?.length) {
       clearWorkflowFitViewRequest();
     }
 
     const isReady =
       (pendingMountFit.current !== null && getBounds(pendingMountFit.current) !== null) ||
-      (requestTargets !== null && requestTargets.length > 0 && getBounds(requestTargets) !== null);
+      (requestTargets !== null && getBounds(requestTargets) !== null);
 
     if (isReady && settleFrame.current === null) {
       settleFrame.current = requestAnimationFrame(() => {
