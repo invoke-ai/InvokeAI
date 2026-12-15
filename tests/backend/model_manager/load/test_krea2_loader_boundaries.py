@@ -13,6 +13,7 @@ from invokeai.backend.model_manager.configs.qwen3_vl_encoder import (
     Qwen3VLEncoder_Checkpoint_Config,
     Qwen3VLEncoder_Qwen3VLEncoder_Config,
 )
+from invokeai.backend.model_manager.load.model_loaders import krea2 as krea2_module
 from invokeai.backend.model_manager.load.model_loaders.krea2 import (
     Krea2CheckpointModel,
     Krea2DiffusersModel,
@@ -22,7 +23,21 @@ from invokeai.backend.model_manager.load.model_loaders.krea2 import (
 )
 from invokeai.backend.model_manager.taxonomy import Krea2VariantType, Qwen3VLVariantType, SubModelType
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int4ConvrotLinear, Int8ConvrotLinear
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.safetensors_files import record_reads, served_checkpoint
+
+
+@pytest.fixture(autouse=True)
+def _stubbed_checkpoints_are_owned(monkeypatch):
+    backend = krea2_module.safetensors_backend
+
+    def backend_or_owned(path):
+        try:
+            return backend(path)
+        except Exception:
+            return "pread"
+
+    monkeypatch.setattr(krea2_module, "safetensors_backend", backend_or_owned)
 
 
 class _TinyVisionTowerHost(torch.nn.Module):
@@ -55,7 +70,7 @@ def test_single_file_loader_constructs_and_materializes_model(monkeypatch, tmp_p
     config = Main_Checkpoint_Krea2_Config.model_construct(
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
-    ram_cache = SimpleNamespace(make_room=MagicMock())
+    ram_cache = admission_cache()
     loader = object.__new__(Krea2CheckpointModel)
     loader._ram_cache = ram_cache
     # ModelLoader.__init__ always sets a logger; this test bypasses __init__, so supply one.
@@ -131,7 +146,7 @@ def test_single_file_loader_decodes_an_int8_convrot_checkpoint(monkeypatch, tmp_
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -222,7 +237,7 @@ def test_single_file_loader_keeps_a_mixed_int4_build_named_only_in_its_header_pa
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -480,7 +495,7 @@ def test_checkpoint_encoder_loader_decodes_int8_and_does_not_call_it_fp8(monkeyp
 
     fp8_calls: list = []
     loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     loader._load_te_config = lambda _config: SimpleNamespace()
@@ -592,7 +607,7 @@ def test_an_int8_weight_without_a_marker_is_refused(monkeypatch, tmp_path) -> No
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
 
     monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", _TinyInt8Krea2Transformer, raising=False)
@@ -649,7 +664,7 @@ def _int8_transformer_driver(monkeypatch, tmp_path, model_class, state_dict, *, 
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -765,7 +780,7 @@ def test_the_encoder_names_itself_when_refusing_an_unmarked_int8_weight(monkeypa
     config = Qwen3VLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint_path), name="encoder")
 
     loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     loader._load_te_config = lambda _config: SimpleNamespace()
@@ -838,7 +853,7 @@ def test_a_merged_encoder_checkpoint_is_not_mistaken_for_a_mixed_format_one(
     config = Qwen3VLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint_path), name="encoder")
 
     loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
     loader._load_te_config = lambda _config: SimpleNamespace()
@@ -1175,7 +1190,7 @@ def test_single_file_loader_holds_rms_norm_weights_in_fp32_as_stored(monkeypatch
         path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     loader._torch_device = torch.device("cpu")
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -1223,3 +1238,112 @@ def test_the_final_layers_the_conversion_discards_are_never_read(monkeypatch, tm
     loader._load_from_singlefile(config)
 
     assert set(log.tensors) == {f"{prefix}proj.weight"}
+
+
+def test_krea_mxfp8_decode_reserves_host_bytes_before_expanding_scale(monkeypatch, tmp_path) -> None:
+    import diffusers
+    from safetensors import torch as safetensors_torch
+
+    from invokeai.backend.quantization import single_file_checkpoint
+    from invokeai.backend.quantization.fp8_scaled import FP8_DTYPE
+    from tests.fixtures.quantized_payloads import comfy_quant_marker, mxfp8_tensors
+
+    class WideBlock(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.norm1 = torch.nn.Module()
+            self.norm1.weight = torch.nn.Parameter(torch.empty(128))
+            self.attn = torch.nn.Module()
+            self.attn.to_q = torch.nn.Linear(128, 128, bias=False)
+            self.attn.to_k = torch.nn.Linear(CONVROT_GROUP_SIZE, 128, bias=False)
+            self.scale_shift_table = torch.nn.Parameter(torch.empty(6, 128))
+
+    class WideModel(torch.nn.Module):
+        def __init__(self, **_kwargs):
+            super().__init__()
+            self.img_in = torch.nn.Linear(128, 128)
+            self.transformer_blocks = torch.nn.ModuleList([WideBlock()])
+
+    payload, _ = mxfp8_tensors("blocks.0.attn.wq", torch.full((128, 4), 127, dtype=torch.uint8))
+    payload.update(_native_block(128))
+    payload["blocks.0.attn.wq.comfy_quant"] = comfy_quant_marker({"format": "mxfp8"})
+    payload["blocks.0.attn.wq.weight"] = torch.ones(128, 128, dtype=FP8_DTYPE)
+    checkpoint_path = tmp_path / "krea2_mxfp8.safetensors"
+    safetensors_torch.save_file(payload, str(checkpoint_path))
+    config = Main_Checkpoint_Krea2_Config.model_construct(
+        path=str(checkpoint_path), variant=Krea2VariantType.Turbo, fp8_storage=None
+    )
+    loader = object.__new__(Krea2CheckpointModel)
+    loader._ram_cache = admission_cache(MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False)))
+    loader._logger = MagicMock()
+    loader._torch_device = torch.device("cpu")
+    monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", WideModel, raising=False)
+
+    extracted = False
+    original_extract = single_file_checkpoint.extract_fp8_scaled_layers
+
+    def observe_extract(*args, **kwargs):
+        nonlocal extracted
+        extracted = True
+        return original_extract(*args, **kwargs)
+
+    monkeypatch.setattr(single_file_checkpoint, "extract_fp8_scaled_layers", observe_extract)
+    with pytest.raises(MemoryError, match="Insufficient host memory"):
+        loader._load_from_singlefile(config)
+
+    loader._ram_cache.make_room.assert_called_once()
+    assert loader._ram_cache.make_room.call_args.kwargs["host_bytes_needed"] > 128 * 4
+    assert extracted is False
+
+
+def test_qwen3vl_tower_drops_folded_fp8_scale_before_loading_model(monkeypatch) -> None:
+    import weakref
+
+    from invokeai.backend.model_manager.load.model_loaders import krea2 as krea2_module
+    from invokeai.backend.quantization import single_file_checkpoint
+    from invokeai.backend.quantization.fp8_scaled import extract_fp8_scaled_layers
+    from tests.fixtures.quantized_payloads import quantize_scaled_fp8
+
+    payload = quantize_scaled_fp8(torch.ones(2, 2))
+    captured_scale = None
+
+    def capture_layers(sd, **kwargs):
+        nonlocal captured_scale
+        layers = extract_fp8_scaled_layers(sd, **kwargs)
+        captured_scale = weakref.ref(next(iter(layers.values())).weight_scale)
+        return layers
+
+    class TinyVision(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.proj = torch.nn.Linear(2, 2, bias=False)
+
+        @classmethod
+        def _from_config(cls, _config):
+            return cls()
+
+    load_started_with_live_scale = None
+
+    def observe_load(model, state_dict, **kwargs):
+        nonlocal load_started_with_live_scale
+        load_started_with_live_scale = captured_scale() is not None
+        return model.load_state_dict(state_dict, strict=False, assign=kwargs.get("assign", False))
+
+    monkeypatch.setattr(
+        krea2_module,
+        "read_qwen3vl_visual_tower_tensors",
+        lambda _files, _mapped_storage_ids=None: {
+            "proj.weight": payload.codes,
+            "proj.weight_scale": payload.scale,
+        },
+    )
+    monkeypatch.setattr(krea2_module, "_remap_qwen3vl_tower_keys", lambda entries: entries)
+    monkeypatch.setattr(single_file_checkpoint, "extract_fp8_scaled_layers", capture_layers)
+    monkeypatch.setattr(krea2_module, "load_state_dict_ignoring_extras", observe_load)
+    monkeypatch.setattr("transformers.models.qwen3_vl.modeling_qwen3_vl.Qwen3VLVisionModel", TinyVision)
+
+    krea2_module._load_qwen3vl_visual_tower(
+        [], SimpleNamespace(), torch.float32, reserve=lambda _bytes, **_kwargs: None
+    )
+
+    assert load_started_with_live_scale is False

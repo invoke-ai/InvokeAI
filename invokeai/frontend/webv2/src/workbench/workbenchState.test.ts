@@ -10,7 +10,7 @@ import type {
   CanvasStagingCandidateContract,
 } from '@workbench/canvas-engine/contracts';
 import type { GraphContract } from '@workbench/graphContracts';
-import type { ExpandedPositivePrompts, InvocationSourceId } from '@workbench/invocationContracts';
+import type { InvocationSourceId } from '@workbench/invocationContracts';
 import type { Project, WorkbenchState } from '@workbench/projectContracts';
 
 import {
@@ -40,7 +40,7 @@ import { layoutPresets } from './layoutPresets';
 import { resolveSavedLayoutPreset } from './layoutPresetSnapshots';
 import { getActiveProjectGraph } from './projectWorkflows';
 import { getProjectWidgetValues } from './widgetState';
-import { normalizeWorkbenchAccount, normalizeWorkbenchProject } from './workbenchState';
+import { getAutoSwitchHolds, normalizeWorkbenchAccount, normalizeWorkbenchProject } from './workbenchState';
 import {
   createInitialWorkbenchState,
   nextLayerName,
@@ -576,13 +576,11 @@ describe('explicit submission runtime inputs', () => {
     expect(second.galleryBoardId).toBe('captured-board');
     expect(second.backendSubmission).toEqual(first.backendSubmission);
     expect(second.backendSubmission).toMatchObject({ kind: 'generate', seed: 42, seedStep: 1, batchCount: 3 });
-    expect(getProjectWidgetValues(getActiveProject(after), 'generate').seed).toBe(45);
     expect(getActiveProject(after).queue.items).toHaveLength(1);
 
     const refreshed = workbenchReducer(after, { ...action, runtime: captureInvocationRuntimeInputs('generate') });
     expect(getQueuedRandDevice(refreshed)).toBe('cuda');
     expect(getActiveProject(refreshed).queue.items[0]!.snapshot.galleryBoardId).toBe('none');
-    expect(getProjectWidgetValues(getActiveProject(refreshed), 'generate').seed).toBe(48);
   });
 });
 
@@ -696,7 +694,7 @@ describe('model-only upscale submissions', () => {
       upscaleSourceMetadata: { imageName, metadata: sourceMetadata },
     });
 
-  it('queues the upscaler alone, once, with the input metadata, no main model, and leaves the Refine seed', () => {
+  it('queues the upscaler alone, once, with the input metadata and no main model', () => {
     const state = submitRoute(primeModelOnly());
     const { nodes, snapshot, submission } = getQueued(state);
 
@@ -719,7 +717,6 @@ describe('model-only upscale submissions', () => {
       seedStep: 0,
     });
     expect(snapshot?.presentation).toEqual({ batchCount: 1, height: 256, width: 192 });
-    expect(getProjectWidgetValues(getActiveProject(state), 'upscale').seed).toBe(10);
   });
 
   it("queues the image menu's upscale to the gallery without touching the widget or the route", () => {
@@ -2596,7 +2593,6 @@ describe('workbenchReducer Phase 5 generation flow', () => {
         graph: { nodes: { 'noise-1': { seed: 42 } } },
         seeds: [{ fieldName: 'seed', nodeId: 'noise-1', seed: 42, seedStep: 1 }],
       });
-      expect(readNodeSeed(next)).toBe(45);
       expect(getActiveProject(next).queue.items).toHaveLength(1);
 
       const rejected = workbenchReducer(state, {
@@ -2607,10 +2603,9 @@ describe('workbenchReducer Phase 5 generation flow', () => {
         type: 'submitResolvedInvocationSnapshot',
       });
       expect(getActiveProject(rejected).queue.items).toEqual([]);
-      expect(readNodeSeed(rejected)).toBe(42);
     });
 
-    it('does not enqueue or advance seeds when a workflow generator changed during preparation', () => {
+    it('does not enqueue when a workflow generator changed during preparation', () => {
       let state = primeWorkflow(42, 'increment');
       const field = (name: string, typeName: string) => ({
         ...seedTemplate.inputs.seed,
@@ -2703,7 +2698,6 @@ describe('workbenchReducer Phase 5 generation flow', () => {
         kind: 'workflow',
       });
       expect(getActiveProject(valid).queue.items).toHaveLength(1);
-      expect(readNodeSeed(valid)).toBe(48);
 
       state = workbenchReducer(state, {
         action: {
@@ -2717,7 +2711,6 @@ describe('workbenchReducer Phase 5 generation flow', () => {
       });
       const rejected = workbenchReducer(state, submission);
       expect(getActiveProject(rejected).queue.items).toEqual([]);
-      expect(readNodeSeed(rejected)).toBe(42);
     });
 
     it('carries batch-node groups on the submission and sizes the placeholders for every session', () => {
@@ -2815,7 +2808,7 @@ describe('workbenchReducer Phase 5 generation flow', () => {
       expect(getActiveProject(state).queue.items[0]?.snapshot.presentation.batchCount).toBe(6);
     });
 
-    it('zips a stepping seed into the batch, advances the node, and continues on the next submission', () => {
+    it('zips a stepping seed into the batch and starts every submission at the authored seed', () => {
       let state = submitWorkflow(primeWorkflow(42, 'increment'));
 
       expect(readSubmission(state)).toMatchObject({
@@ -2840,25 +2833,17 @@ describe('workbenchReducer Phase 5 generation flow', () => {
       expect(readSubmission(state)).not.toHaveProperty('workflow.id');
       expect(readSubmission(state)).toMatchObject({ graph: { nodes: { 'noise-1': { seed: 42 } } } });
       expect(getActiveProject(state).queue.items[0]?.snapshot.presentation.batchCount).toBe(3);
-      expect(readNodeSeed(state)).toBe(45);
+      expect(readNodeSeed(state)).toBe(42);
 
       state = submitWorkflow(state);
 
-      expect(readSubmission(state)).toMatchObject({ seeds: [{ seed: 45 }] });
-      expect(readSubmission(state, 1)).toMatchObject({ seeds: [{ seed: 42 }] });
-      expect(readNodeSeed(state)).toBe(48);
+      expect(getActiveProject(state).queue.items).toHaveLength(2);
+      expect(readSubmission(state)).toMatchObject({ seeds: [{ seed: 42, seedStep: 1 }] });
+      expect(readNodeSeed(state)).toBe(42);
     });
 
     describe('attribution to the originating project workflow', () => {
       const workflowIdOf = (state: WorkbenchState) => getActiveProject(state).workflows.activeWorkflowId;
-      const seedOf = (state: WorkbenchState, workflowId: string) => {
-        const entry = getActiveProject(state).workflows.entries.find(
-          (candidate) => candidate.document.id === workflowId
-        );
-        const node = entry?.document.nodes[0];
-
-        return node?.type === 'invocation' ? node.data.inputs.seed?.value : undefined;
-      };
       const submitFrom = (state: WorkbenchState, workflowId: string) =>
         workbenchReducer(state, {
           backendSupportsCancellation: true,
@@ -2868,7 +2853,7 @@ describe('workbenchReducer Phase 5 generation flow', () => {
           workflowId,
         });
 
-      it('submits and advances the captured workflow even after another one became active', () => {
+      it('submits the captured workflow even after another one became active', () => {
         let state = primeWorkflow(42, 'increment', 1);
         const original = workflowIdOf(state);
 
@@ -2888,7 +2873,6 @@ describe('workbenchReducer Phase 5 generation flow', () => {
           kind: 'workflow',
           projectWorkflowId: original,
         });
-        expect(seedOf(state, original)).toBe(43);
         expect(workflowIdOf(state)).toBe('other');
         expect(getActiveProjectGraph(getActiveProject(state)).nodes).toEqual([]);
       });
@@ -2963,43 +2947,19 @@ describe('workbenchReducer Phase 5 generation flow', () => {
         type: 'submitResolvedInvocationSnapshot',
       });
 
-    it('increment queues consecutive seeds and leaves the editable seed after the batch', () => {
+    it('increment walks each batch from the entered seed and leaves the seed for the next Invoke', () => {
       let state = submitGenerate(primeGenerate(undefined, { batchCount: 3, seed: 42, seedMode: 'increment' }));
 
       expect(readSubmission(state)).toMatchObject({ batchCount: 3, seed: 42, seedStep: 1 });
-      expect(readSeed(state)).toBe(45);
+      expect(readSeed(state)).toBe(42);
 
       state = submitGenerate(state);
 
-      expect(readSubmission(state)).toMatchObject({ seed: 45, seedStep: 1 });
-      expect(readSeed(state)).toBe(48);
-      expect(getActiveProject(state).queue.items[1]?.snapshot.backendSubmission).toMatchObject({ seed: 42 });
-    });
-
-    it('advances by every seed a prompt set consumes', () => {
-      const perIteration = submitWithPrompts(
-        primeGenerate(undefined, {
-          batchCount: 2,
-          dynamicPromptsSeedBehaviour: 'per-iteration',
-          positivePrompt: 'a {red|green} cat',
-          seed: 42,
-          seedMode: 'increment',
-        }),
-        ['a red cat', 'a green cat']
-      );
-      const perImage = submitWithPrompts(
-        primeGenerate(undefined, {
-          batchCount: 2,
-          dynamicPromptsSeedBehaviour: 'per-image',
-          positivePrompt: 'a {red|green} cat',
-          seed: 42,
-          seedMode: 'increment',
-        }),
-        ['a red cat', 'a green cat']
-      );
-
-      expect(readSeed(perIteration)).toBe(44);
-      expect(readSeed(perImage)).toBe(46);
+      expect(getActiveProject(state).queue.items.map((item) => item.snapshot.backendSubmission)).toEqual([
+        expect.objectContaining({ seed: 42, seedStep: 1 }),
+        expect.objectContaining({ seed: 42, seedStep: 1 }),
+      ]);
+      expect(readSeed(state)).toBe(42);
     });
 
     describe('dynamic prompts sample seed', () => {
@@ -3010,7 +2970,7 @@ describe('workbenchReducer Phase 5 generation flow', () => {
         positivePrompt: 'a {red|green} cat',
       } satisfies Partial<GenerateWidgetValues>;
 
-      it('draws a new sample after queueing the previewed one, alongside the image seed advance', () => {
+      it('draws a new sample after queueing the previewed one', () => {
         const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
 
         try {
@@ -3021,14 +2981,13 @@ describe('workbenchReducer Phase 5 generation flow', () => {
 
           expect(readSubmission(state)).toMatchObject({ positivePrompts: ['a green cat'], seed: 42 });
           expect(readSampleSeed(state)).toBe(Math.floor(0.5 * SEED_MAX));
-          expect(readSeed(state)).toBe(43);
         } finally {
           random.mockRestore();
         }
       });
     });
 
-    it('advances Upscale and Video seeds through the same boundary', () => {
+    it('carries the entered seed and step from Upscale, Video and Canvas and leaves the widget seed unchanged', () => {
       const upscaleModels = [
         createUpscaleModel('main', 'main', 'sd-1'),
         createUpscaleModel('spandrel', 'spandrel_image_to_image', 'any'),
@@ -3055,8 +3014,7 @@ describe('workbenchReducer Phase 5 generation flow', () => {
       });
 
       expect(readSubmission(state)).toMatchObject({ batchCount: 2, seed: 10, seedStep: 1 });
-      expect(getProjectWidgetValues(getActiveProject(state), 'upscale').seed).toBe(12);
-      expect(getProjectWidgetValues(getActiveProject(state), 'generate').seed).not.toBe(12);
+      expect(getProjectWidgetValues(getActiveProject(state), 'upscale').seed).toBe(10);
 
       const wanModel: ModelConfig = {
         base: 'wan',
@@ -3092,42 +3050,35 @@ describe('workbenchReducer Phase 5 generation flow', () => {
       });
 
       expect(readSubmission(state)).toMatchObject({ batchCount: 3, seed: 7, seedStep: -1 });
-      expect(getProjectWidgetValues(getActiveProject(state), 'video').seed).toBe(4);
-    });
+      expect(getProjectWidgetValues(getActiveProject(state), 'video').seed).toBe(7);
 
-    describe('from the canvas, which compiles outside the reducer', () => {
-      const submitCanvas = (state: WorkbenchState, values: GenerateWidgetValues, expansion?: ExpandedPositivePrompts) =>
-        workbenchReducer(state, {
-          backendSupportsCancellation: true,
-          canvas: structuredClone(getActiveProject(state).canvas),
-          destination: 'canvas',
-          generate: {
-            negativePromptNodeId: 'negative_prompt',
-            positivePromptNodeId: 'positive_prompt',
-            seedNodeId: 'seed',
-            values,
-          },
-          graph: {
-            backendGraph: { edges: [], id: 'canvas-backend-graph', nodes: {} },
-            edges: [],
-            id: 'canvas-graph',
-            label: 'Canvas',
-            nodes: [],
-            updatedAt: '2026-06-09T00:00:00.000Z',
-            version: 1,
-          },
-          ...expansion,
-          projectId: state.activeProjectId,
-          type: 'submitCanvasInvocationSnapshot',
-        });
-
-      it('advances the settings the snapshot was compiled from', () => {
-        const values = createGenerateValues({ batchCount: 2, seed: 10, seedMode: 'increment' });
-        const state = submitCanvas(primeGenerate(undefined, values), values);
-
-        expect(readSubmission(state)).toMatchObject({ seed: 10, seedStep: 1 });
-        expect(readSeed(state)).toBe(12);
+      const values = createGenerateValues({ batchCount: 2, seed: 10, seedMode: 'increment' });
+      state = primeGenerate(undefined, values);
+      state = workbenchReducer(state, {
+        backendSupportsCancellation: true,
+        canvas: structuredClone(getActiveProject(state).canvas),
+        destination: 'canvas',
+        generate: {
+          negativePromptNodeId: 'negative_prompt',
+          positivePromptNodeId: 'positive_prompt',
+          seedNodeId: 'seed',
+          values,
+        },
+        graph: {
+          backendGraph: { edges: [], id: 'canvas-backend-graph', nodes: {} },
+          edges: [],
+          id: 'canvas-graph',
+          label: 'Canvas',
+          nodes: [],
+          updatedAt: '2026-06-09T00:00:00.000Z',
+          version: 1,
+        },
+        projectId: state.activeProjectId,
+        type: 'submitCanvasInvocationSnapshot',
       });
+
+      expect(readSubmission(state)).toMatchObject({ seed: 10, seedStep: 1 });
+      expect(readSeed(state)).toBe(10);
     });
   });
 
@@ -3395,20 +3346,110 @@ describe('workbenchReducer Phase 5 generation flow', () => {
     ]);
   });
 
-  it.each(['latest', 'progress'] as const)(
-    'turns Auto-switch Off in the same step when the user selects a saved Gallery image under %s',
-    (mode) => {
-      let state = workbenchReducer(createInitialWorkbenchState(), {
+  describe('picking a finished result holds Preview Auto-switch', () => {
+    const selected = (state: WorkbenchState, projectId = state.activeProjectId) =>
+      getProjectWidgetValues(getProject(state, projectId), 'gallery').selectedImageName;
+    const submitTo = (state: WorkbenchState, destination: 'canvas' | 'gallery') => {
+      const next = submitGenerate(workbenchReducer(state, { destination, type: 'setInvocationDestination' }));
+      return { item: getActiveProject(next).queue.items[0]!, state: next };
+    };
+    const land = (state: WorkbenchState, projectId: string, queueItemId: string, name: string) =>
+      workbenchReducer(state, {
+        images: [createImage(name, queueItemId)],
+        projectId,
+        queueItemId,
+        type: 'routeQueueItemResults',
+      });
+    const pickDuringRun = (mode: 'latest' | 'progress') => {
+      const primed = workbenchReducer(primeGenerate(), {
         settings: { viewerAutoSwitch: mode },
         type: 'setActiveProjectSettings',
       });
+      const { item, state } = submitTo(primed, 'gallery');
 
-      state = workbenchReducer(state, { item: createGalleryImageItem('selected.png'), type: 'selectGalleryItem' });
+      return {
+        projectId: state.activeProjectId,
+        run: item,
+        state: workbenchReducer(state, { item: createGalleryImageItem('picked.png'), type: 'selectGalleryItem' }),
+      };
+    };
 
-      expect(getActiveProject(state).settings.viewerAutoSwitch).toBe('off');
-      expect(getProjectWidgetValues(getActiveProject(state), 'gallery').selectedImageName).toBe('image:selected.png');
-    }
-  );
+    it.each(['latest', 'progress'] as const)(
+      'under %s, keeps the pick while the run lands and follows again from the next Invoke to the gallery',
+      (mode) => {
+        const { projectId, run, state: picked } = pickDuringRun(mode);
+        let state = land(picked, projectId, run.id, 'first.png');
+
+        expect(selected(state)).toBe('image:picked.png');
+        expect(getActiveProject(state).settings.viewerAutoSwitch).toBe(mode);
+
+        const next = submitTo(state, 'gallery');
+        state = land(next.state, projectId, next.item.id, 'second.png');
+
+        expect(selected(state)).toBe('image:second.png');
+        expect(getActiveProject(state).settings.viewerAutoSwitch).toBe(mode);
+      }
+    );
+
+    it('resumes when the user chooses a mode, even the one already set', () => {
+      const { projectId, run, state: picked } = pickDuringRun('latest');
+      const state = workbenchReducer(picked, {
+        settings: { viewerAutoSwitch: 'latest' },
+        type: 'setActiveProjectSettings',
+      });
+
+      expect(selected(land(state, projectId, run.id, 'first.png'))).toBe('image:first.png');
+    });
+
+    it("keeps holding through the project's Canvas runs and another project's gallery runs", () => {
+      const { projectId, run, state: picked } = pickDuringRun('latest');
+      let state = submitTo(picked, 'canvas').state;
+
+      state = workbenchReducer(state, { type: 'createProject' });
+      state = submitTo(primeGenerate(state), 'gallery').state;
+      state = land(state, projectId, run.id, 'first.png');
+
+      expect(selected(state, projectId)).toBe('image:picked.png');
+    });
+
+    const armCompare = () => {
+      const { projectId, state: picked } = pickDuringRun('progress');
+      const state = workbenchReducer(picked, {
+        image: createGalleryImageItem('picked.png'),
+        type: 'setGalleryCompareImage',
+      });
+
+      return { projectId, state };
+    };
+
+    it('keeps a comparison waiting through the next Invoke, so the new result can be compared with it', () => {
+      const { projectId, state: armed } = armCompare();
+      const next = submitTo(armed, 'gallery');
+      let state = land(next.state, projectId, next.item.id, 'generated.png');
+
+      expect(getProjectWidgetValues(getActiveProject(state), 'gallery')).toMatchObject({
+        compareImage: { name: 'picked.png' },
+        selectedImageName: 'image:picked.png',
+      });
+
+      state = workbenchReducer(state, { item: createGalleryImageItem('generated.png'), type: 'selectGalleryItem' });
+      expect(getProjectWidgetValues(getActiveProject(state), 'gallery')).toMatchObject({
+        compareImage: { name: 'picked.png' },
+        selectedImageName: 'image:generated.png',
+      });
+    });
+
+    it('ends a comparison waiting for its second image when the user chooses a mode', () => {
+      const { state: armed } = armCompare();
+      const state = workbenchReducer(armed, {
+        settings: { viewerAutoSwitch: 'progress' },
+        type: 'setActiveProjectSettings',
+      });
+
+      expect(getAutoSwitchHolds(state, state.activeProjectId).gallery).toBe(false);
+      expect(getProjectWidgetValues(getActiveProject(state), 'gallery').compareImage).toBeNull();
+    });
+  });
 
   describe('a comparison waiting for its second image', () => {
     const galleryValues = (state: WorkbenchState) => getProjectWidgetValues(getActiveProject(state), 'gallery');
@@ -3621,6 +3662,29 @@ describe('workbenchReducer Phase 5 generation flow', () => {
     expect(query.boardId).toBe('board-deep');
     expect(query.searchTerm).toBe('');
     expect(values.galleryPage).toBe(0);
+  });
+
+  it('bounds every selection the project persists, keeping its primary', () => {
+    const itemKeys = Array.from({ length: 10_001 }, (_, index) => `image:${index}.png` as const);
+    let state = workbenchReducer(createInitialWorkbenchState(), {
+      itemKeys,
+      primaryItem: createGalleryImageItem('10000.png'),
+      type: 'setGalleryMultiSelection',
+    });
+    const getSelected = () => getProjectWidgetValues(getActiveProject(state), 'gallery').selectedImageNames as string[];
+
+    expect(getSelected()).toHaveLength(10_000);
+    expect(getSelected().at(0)).toBe('image:0.png');
+    expect(getSelected().at(-1)).toBe('image:10000.png');
+
+    state = workbenchReducer(state, {
+      item: createGalleryImageItem('added.png'),
+      nextPrimaryItem: null,
+      type: 'toggleGalleryItemInSelection',
+    });
+
+    expect(getSelected()).toHaveLength(10_000);
+    expect(getSelected().at(-1)).toBe('image:added.png');
   });
 
   it('ties a selected semantic result page to the active ranking', () => {
@@ -4038,6 +4102,48 @@ describe('workbench backend connection recovery', () => {
       expect(getProjectWidgetValues(getProject(state, projectId), 'gallery').recentImages).toEqual([]);
       expect(getProjectWidgetValues(getProject(state, projectId), 'upscale').inputImage).toBeNull();
     }
+  });
+
+  it('drops items a move or star takes out of a project’s view from its selection, keeping them where they stay listed', () => {
+    const c = createGalleryImageItem('c', 'board-a');
+    let state = createInitialWorkbenchState();
+    state = workbenchReducer(state, { type: 'createProject' });
+    state = workbenchReducer(state, { type: 'createProject' });
+    const [boardView, starredView, searchView] = state.projects.map((project) => project.id);
+    const select = (projectId: string | undefined, values: Record<string, unknown>) => {
+      state = workbenchReducer(state, {
+        projectId,
+        type: 'patchWidgetValues',
+        values: {
+          selectedImage: c,
+          selectedImageName: 'image:c',
+          selectedImageNames: ['image:a', 'image:b', 'image:c'],
+          ...values,
+        },
+        widgetId: 'gallery',
+      });
+    };
+    const selection = (projectId: string | undefined) =>
+      getProjectWidgetValues(getProject(state, projectId!), 'gallery').selectedImageNames;
+
+    select(boardView, { selectedBoardId: 'board-a' });
+    select(starredView, { selectedBoardId: 'board-a', starredOnly: true });
+    select(searchView, { searchScope: 'all', searchTerm: 'cat', selectedBoardId: 'board-a' });
+
+    state = workbenchReducer(state, {
+      changes: { boardId: 'board-b' },
+      itemKeys: ['image:a', 'image:c'],
+      type: 'patchGalleryItems',
+    });
+
+    expect(selection(boardView)).toEqual(['image:b']);
+    expect(getProjectWidgetValues(getProject(state, boardView!), 'gallery').selectedImageName).toBe('image:c');
+    expect(selection(searchView)).toEqual(['image:a', 'image:b', 'image:c']);
+
+    state = workbenchReducer(state, { changes: { starred: false }, itemKeys: ['image:b'], type: 'patchGalleryItems' });
+
+    expect(selection(boardView)).toEqual(['image:b']);
+    expect(selection(starredView)).toEqual([]);
   });
 
   it('reconciles authoritative board outcomes by deleting confirmed media and moving every survivor', () => {
@@ -5011,14 +5117,41 @@ describe('workbenchReducer canvas staging auto-switch + canvas submission', () =
       return { firstFrame, land, state };
     };
 
-    it('stepping onto a finished result pauses Auto-switch as clicking it does', () => {
+    const submitTo = (state: WorkbenchState, destination: 'canvas' | 'gallery') => {
+      const next = submitGenerate(workbenchReducer(state, { destination, type: 'setInvocationDestination' }));
+      return { item: getActiveProject(next).queue.items[0]!, state: next };
+    };
+
+    it('stepping onto a finished result holds it without changing the mode, until the next Invoke to the canvas', () => {
       const { land, state: started } = startBatch('latest');
       let state = land(land(started, 11, 'first.png'), 12, 'second.png');
 
       state = workbenchReducer(state, { direction: -1, type: 'cycleStagedImage' });
+      state = land(submitTo(state, 'gallery').state, 13, 'third.png');
 
-      expect(getCanvas(state).stagingArea.autoSwitchMode).toBe('off');
+      expect(getCanvas(state).stagingArea.autoSwitchMode).toBe('latest');
       expect(selectedStagingSlot(state)).toMatchObject({ candidate: { imageName: 'first.png' } });
+
+      const next = submitTo(state, 'canvas');
+      state = workbenchReducer(next.state, {
+        images: [createImage('next.png', next.item.id)],
+        projectId: state.activeProjectId,
+        queueItemId: next.item.id,
+        type: 'routeQueueItemResults',
+      });
+
+      expect(selectedStagingSlot(state)).toMatchObject({ candidate: { imageName: 'next.png' } });
+    });
+
+    it('a held pick shows no frames until the user chooses a mode, even the one already set', () => {
+      const { firstFrame, land, state: started } = startBatch('progress');
+      let state = workbenchReducer(land(started, 11, 'first.png'), { imageIndex: 0, type: 'setStagedImageIndex' });
+
+      state = firstFrame(state, 2);
+      expect(selectedStagingSlot(state)).toMatchObject({ candidate: { imageName: 'first.png' } });
+
+      state = workbenchReducer(state, { mode: 'progress', type: 'setCanvasStagingAutoSwitch' });
+      expect(selectedStagingSlot(state)).toMatchObject({ itemIndex: 2, kind: 'placeholder' });
     });
   });
 

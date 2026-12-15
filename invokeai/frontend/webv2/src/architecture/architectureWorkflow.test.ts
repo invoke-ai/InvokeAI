@@ -94,6 +94,12 @@ describe('architecture workflow', () => {
     for (const output of ['architecture-performance', 'accessibility', 'browser-smoke']) {
       expect(uploaded).toContain(`invokeai/frontend/webv2/artifacts/${output}`);
     }
+    const screenshots = jobs.browser!.steps.find((step) => uploads.includes(step));
+    expect(screenshots?.if).toContain('failure()');
+    expect(screenshots?.with?.path).toBe('invokeai/frontend/webv2/.vitest/attachments/failure-screenshots/**/*.png');
+    expect(screenshots?.with?.['include-hidden-files']).toBe(true);
+    expect(screenshots?.with?.name).toContain(expression('matrix.shard'));
+    expect(screenshots?.with?.name).toContain(expression('github.run_attempt'));
   });
 
   it('compares with a reference keyed on every input of the exact base measurement', () => {

@@ -11,10 +11,10 @@ import { BBOX_HANDLES, bboxHandlePoint } from '@workbench/canvas-engine/tools/bb
 import { TRANSFORM_ROTATE_NUB_PX } from '@workbench/canvas-engine/transform/transformMath';
 
 import type { RgbaSample } from './colorSample';
-import type { RasterSurface } from './raster';
 import type { VectorEditOverlay } from './vectorEditOverlay';
 import type { VectorGuideLayer, VectorShapePreview } from './vectorGuides';
 
+import { cachedPattern, type RasterSurface } from './raster';
 import { drawPolylineVertices, SHAPE_PREVIEW_COLOR, SHAPE_PREVIEW_DASH } from './rasterizers/shapeRasterizer';
 
 export const MIN_GRID_SPACING_PX = 8;
@@ -240,7 +240,7 @@ const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
   ctx.beginPath();
   ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
   ctx.clip();
-  const checker = ctx.createPattern(loupe.checker.canvas, 'repeat');
+  const checker = cachedPattern(ctx, loupe.checker);
   if (checker) {
     ctx.fillStyle = checker;
     ctx.fillRect(center.x - radius, center.y - radius, radius * 2, radius * 2);

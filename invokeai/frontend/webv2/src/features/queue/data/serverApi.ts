@@ -5,6 +5,7 @@ import type {
   QueueAndProcessorStatusDTO,
   QueueItemDeliveryResultDTO,
   QueueItemIdsResultDTO,
+  QueueItemSummaryDTO,
   QueueServerItemDTO,
   RetryItemsResultDTO,
 } from '@features/queue/data/serverTypes';
@@ -160,7 +161,9 @@ const readQueueItemIdPages = async <T>(
 export const getQueueItemsByIds = (itemIds: number[], signal?: AbortSignal): Promise<QueueServerItemDTO[]> =>
   readQueueItemIdPages<QueueServerItemDTO>('items_by_ids', itemIds, signal);
 
-type QueueItemSummaryDTO = Pick<QueueServerItemDTO, 'item_id' | 'parent_item_id' | 'status'>;
+/** The list columns of items, in request order; much cheaper than `getQueueItemsByIds`, which reads sessions. */
+export const getQueueItemSummariesByIds = (itemIds: number[], signal?: AbortSignal): Promise<QueueItemSummaryDTO[]> =>
+  readQueueItemIdPages<QueueItemSummaryDTO>('item_summaries_by_ids', itemIds, signal);
 
 /** The roots in `scope` whose status `include` accepts; deleting a root removes its whole workflow-call chain. */
 const readScopedRootIds = async (
@@ -172,11 +175,7 @@ const readScopedRootIds = async (
 
   assertAccountScopeCurrent(owner);
   // Just status and lineage: choosing roots needs no sessions.
-  const summaries = await readQueueItemIdPages<QueueItemSummaryDTO>(
-    'item_summaries_by_ids',
-    idsResult.item_ids,
-    owner.signal
-  );
+  const summaries = await getQueueItemSummariesByIds(idsResult.item_ids, owner.signal);
 
   assertAccountScopeCurrent(owner);
   return summaries

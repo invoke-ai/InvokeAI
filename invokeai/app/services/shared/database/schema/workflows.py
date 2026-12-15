@@ -29,6 +29,11 @@ workflow_library = table(
     Column("is_public", Boolean(), nullable=False, server_default=default(False)),
     Column("last_run_at", Timestamp()),
     Column("revision", BigInt(), nullable=False, server_default=default(1)),
+    # `fold_case(name)`, which the names sort by: every writer of `workflow` sets it with the name the document holds
+    # (`queries/workflows.py`), since a generated column cannot fold case alike on every backend. Nullable, because
+    # a NOT NULL column would mean rebuilding the table on SQLite, with its generated columns and indexes; a test
+    # checks that no write path leaves it NULL. Last, where a migration adds it.
+    Column("name_key", LongText()),
 )
 
 Index("idx_workflow_library_category", workflow_library.c.category, **LONG_TEXT_INDEX_PREFIX)

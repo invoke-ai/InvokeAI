@@ -289,6 +289,7 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
         checkerboardTile: stores.checkerboard.get() ? deps.getCheckerboardTile() : null,
         clipRect: isolatedGuard && samPreview ? samPreview.rect : null,
         controlView: isolatedGuard ? null : deps.getControlView(),
+        damageSince: layerCache.damageSince,
         derivedSurfaces: derivedSurfaceCache,
         diagnostics,
         floatingSelection: isolatedGuard ? null : (floatFrame?.composite ?? null),

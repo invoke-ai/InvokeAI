@@ -4,11 +4,16 @@ import type {
   ModelIdentifierConfig,
 } from '@features/generation/contracts';
 
-import { isLoraCompatibleWithModel, isLoraModelConfig } from '@features/generation/settings';
+import {
+  isLoraCompatibleWithModel,
+  isLoraModelConfig,
+  normalizeDynamicPromptsSettings,
+} from '@features/generation/settings';
 import { SEED_MAX } from '@platform/core/seed';
 
 import type { VideoWidgetValues } from './types';
 
+import { normalizeVideoWidgetValues } from './settings';
 import {
   getAcceleratorLoraChangeResult,
   getAcceleratorToggleResult,
@@ -224,6 +229,39 @@ export const syncVideoWidgetValuesWithModels = (
   return isUnchanged ? values : next;
 };
 
+/** Video's effective values for every reader: stored values healed, then fitted to the installed models once known. */
+export const resolveVideoWidgetValues = (
+  storedValues: unknown,
+  models: readonly ModelConfig[] | undefined
+): VideoWidgetValues => {
+  const values = normalizeVideoWidgetValues(storedValues) ?? createDefaultVideoWidgetValues(models);
+
+  return models ? syncVideoWidgetValuesWithModels(values, models) : values;
+};
+
+/**
+ * The stored fields resolution changes, compared by content since catalog refreshes return new objects. Dynamic prompt
+ * settings are pinned while the record lacks them: their defaults depend on whether it was saved, which a later partial
+ * edit would change.
+ */
+export const getVideoWidgetSyncPatch = (
+  storedValues: Record<string, unknown>,
+  models: readonly ModelConfig[] | undefined
+): Partial<VideoWidgetValues> | null => {
+  const stored = resolveVideoWidgetValues(storedValues, undefined);
+  const resolved = resolveVideoWidgetValues(storedValues, models);
+  const patch: Partial<VideoWidgetValues> = {
+    ...(typeof storedValues.dynamicPromptsEnabled === 'boolean' ? {} : normalizeDynamicPromptsSettings(resolved)),
+    ...Object.fromEntries(
+      Object.entries(resolved).filter(
+        ([key, value]) => JSON.stringify(value) !== JSON.stringify(stored[key as keyof VideoWidgetValues])
+      )
+    ),
+  };
+
+  return Object.keys(patch).length > 0 ? patch : null;
+};
+
 /** The aggregate readiness check, each issue with the panel controls that fix it. */
 export const getVideoWidgetValidationIssues = (
   values: VideoWidgetValues,
@@ -266,6 +304,10 @@ export const getVideoPanelIssueSections = (
 /** The aggregate readiness check the invoke route and the compiler share. */
 export const getVideoWidgetValidationReasons = (values: VideoWidgetValues, models?: readonly ModelConfig[]): string[] =>
   getVideoWidgetValidationIssues(values, models).map((issue) => issue.message);
+
+/** Invoke's reasons for stored values, judged as resolved; without a model list, as stored, the way Generate is. */
+export const getVideoReadinessReasons = (storedValues: unknown, models: readonly ModelConfig[] | undefined): string[] =>
+  getVideoWidgetValidationReasons(resolveVideoWidgetValues(storedValues, models), models);
 
 export const resolveVideoSeed = (values: Pick<VideoWidgetValues, 'seed' | 'seedMode'>): number =>
   values.seedMode === 'random' ? Math.floor(Math.random() * SEED_MAX) : values.seed;

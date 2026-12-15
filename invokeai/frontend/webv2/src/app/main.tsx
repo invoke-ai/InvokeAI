@@ -1,9 +1,11 @@
-import '@fontsource/inter/index.css';
+import './inter.css';
 import '@platform/i18n/client';
 import { identityTransportAuthAdapter, startIdentityCredentialSync } from '@features/identity';
 import { preventFileDropNavigation } from '@platform/browser/fileDropNavigation';
 import { registerServiceWorker } from '@platform/pwa/registerServiceWorker';
 import { configureHttpAuth } from '@platform/transport/http';
+import { configureConfirmationToasts } from '@platform/ui/toaster';
+import { getWorkbenchPreferences } from '@workbench/settings/store';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -15,6 +17,7 @@ import { configureAppLogging } from './loggingRuntime';
 configureAppAccountLifecycle();
 configureAppLogging();
 configureHttpAuth(identityTransportAuthAdapter);
+configureConfirmationToasts(() => getWorkbenchPreferences().notifyOnSuccess);
 // Follows other tabs' sign-in, sign-out and token renewals for the page's lifetime.
 startIdentityCredentialSync();
 registerServiceWorker();

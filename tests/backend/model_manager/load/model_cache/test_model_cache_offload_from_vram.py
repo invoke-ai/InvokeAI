@@ -13,7 +13,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCac
 from invokeai.backend.util.devices import EmptyCacheOutcome
 
 MB = 2**20
-MODULE = "invokeai.backend.model_manager.load.model_cache.model_cache"
+MODULE = "invokeai.backend.model_manager.load.model_cache.memory_manager"
 
 
 @pytest.fixture
@@ -43,7 +43,8 @@ def moved(cache: ModelCache):
         return cache_entry.cached_model.total_bytes()
 
     with (
-        patch.object(cache, "_move_model_to_ram", side_effect=move),
+        patch.object(cache, "_execution_device", torch.device("cuda")),
+        patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=move),
         patch(f"{MODULE}.device_has_dedicated_vram", return_value=True),
         patch(f"{MODULE}.TorchDevice.empty_cache", return_value=EmptyCacheOutcome.RAN) as empty_cache,
     ):
@@ -113,18 +114,81 @@ def test_offload_model_from_vram_still_moves_one_model_with_its_submodels(cache:
     assert sorted(keys) == ["flux", "flux:vae"]
 
 
-@pytest.mark.parametrize("device", ["cpu", "mps", "xpu:2"])
+def test_integrated_cuda_without_ram_copy_skips_single_model_offload(cache: ModelCache):
+    _put(cache, "flux", 1)
+    with (
+        patch.object(cache, "_execution_device", torch.device("cuda:0")),
+        patch.object(cache.memory_manager, "_keep_ram_copy_of_weights", False),
+        patch(f"{MODULE}.device_has_dedicated_vram", return_value=False),
+        patch(f"{MODULE}.device_is_integrated_cuda", return_value=True),
+        patch.object(cache.memory_manager, "_move_model_to_ram", return_value=MB) as move,
+    ):
+        assert cache.offload_model_from_vram("flux") == 0
+    move.assert_not_called()
+
+
+def test_integrated_cuda_with_ram_copy_still_offloads_single_model(cache: ModelCache):
+    _put(cache, "flux", 1)
+    with (
+        patch.object(cache, "_execution_device", torch.device("cuda:0")),
+        patch(f"{MODULE}.device_has_dedicated_vram", return_value=False),
+        patch(f"{MODULE}.device_is_integrated_cuda", return_value=True),
+        patch.object(cache.memory_manager, "_move_model_to_ram", return_value=MB) as move,
+    ):
+        assert cache.offload_model_from_vram("flux") == MB
+    move.assert_called_once()
+
+
+@pytest.mark.parametrize("device", ["cpu", "xpu:2"])
 def test_a_device_whose_vram_is_system_ram_moves_nothing(cache: ModelCache, device: str):
-    """CPU, MPS and integrated GPUs: moving a model "to RAM" would copy it within the same memory."""
+    """CPU and integrated XPU: moving a model "to RAM" would copy it within the same memory."""
     _put(cache, "flux:transformer", 1)
     with (
         patch.object(cache, "_execution_device", torch.device(device)),
         patch("invokeai.backend.util.devices.xpu_device_is_integrated", return_value=True),
-        patch.object(cache, "_move_model_to_ram", return_value=MB) as move,
+        patch.object(cache.memory_manager, "_move_model_to_ram", return_value=MB) as move,
         patch(f"{MODULE}.TorchDevice.empty_cache", return_value=EmptyCacheOutcome.RAN),
     ):
         assert cache.offload_models_from_vram_except(set()) == 0
     move.assert_not_called()
+
+
+@pytest.mark.parametrize("offload", ["architecture_switch", "clear_vram"])
+def test_mps_bulk_offload_does_not_move_weights_between_shared_memory_regions(cache: ModelCache, offload: str):
+    _put(cache, "flux:transformer", 1)
+    with (
+        patch.object(cache, "_execution_device", torch.device("mps")),
+        patch(f"{MODULE}.device_has_dedicated_vram", return_value=False),
+        patch(f"{MODULE}.device_is_integrated_cuda", return_value=False),
+        patch.object(cache.memory_manager, "_move_model_to_ram", return_value=MB) as move,
+    ):
+        if offload == "architecture_switch":
+            assert cache.offload_models_from_vram_except(set()) == 0
+        else:
+            assert cache.offload_unlocked_models_from_vram() == 0
+    move.assert_not_called()
+
+
+@pytest.mark.parametrize("offload", ["architecture_switch", "clear_vram"])
+@pytest.mark.parametrize("keep_ram_copy", [False, True])
+def test_integrated_cuda_bulk_offload_obeys_ram_copy_setting(cache: ModelCache, offload: str, keep_ram_copy: bool):
+    _put(cache, "flux:transformer", 1)
+    with (
+        patch.object(cache, "_execution_device", torch.device("cuda:0")),
+        patch.object(cache.memory_manager, "_keep_ram_copy_of_weights", keep_ram_copy),
+        patch(f"{MODULE}.device_has_dedicated_vram", return_value=False),
+        patch(f"{MODULE}.device_is_integrated_cuda", return_value=True),
+        patch.object(cache.memory_manager, "_move_model_to_ram", return_value=MB) as move,
+        patch(f"{MODULE}.TorchDevice.empty_cache", return_value=EmptyCacheOutcome.RAN),
+    ):
+        freed = (
+            cache.offload_models_from_vram_except(set())
+            if offload == "architecture_switch"
+            else cache.offload_unlocked_models_from_vram()
+        )
+
+    assert freed == (MB if keep_ram_copy else 0)
+    assert move.called is keep_ram_copy
 
 
 def test_a_calibration_offload_moves_every_other_unlocked_entry_out_whole(cache: ModelCache, moved):
@@ -137,13 +201,13 @@ def test_a_calibration_offload_moves_every_other_unlocked_entry_out_whole(cache:
     _put(cache, "controlnet", 1)
     cache._cached_models["controlnet"].lock()
     requested: dict[str, int] = {}
-    real_move = cache._move_model_to_ram
+    real_move = cache.memory_manager._move_model_to_ram
 
     def record(cache_entry, vram_bytes_to_free, keep_required_weights_in_vram=None):
         requested[cache_entry.key] = vram_bytes_to_free
         return real_move(cache_entry, vram_bytes_to_free, keep_required_weights_in_vram)
 
-    with patch.object(cache, "_move_model_to_ram", side_effect=record):
+    with patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=record):
         freed = cache.offload_unlocked_models_from_vram(keep_cache_keys=("sdxl:vae",))
 
     assert sorted(keys) == ["sdxl:text_encoder_2", "sdxl:unet"]

@@ -6,7 +6,7 @@ import { areWidgetRenderInstancesEqual } from '@workbench/widget-frame/widgetRen
 import { resolveWidgetLabel } from '@workbench/widgetLabels';
 import { getWidgetById } from '@workbench/widgetRegistry';
 import { useActiveProjectId, useActiveProjectSelector } from '@workbench/WorkbenchContext';
-import { Activity } from 'react';
+import { Activity, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -18,31 +18,45 @@ import {
 
 type PanelRegion = Exclude<WidgetRegion, 'center'>;
 
-export const LeftPanel = ({ instanceId }: { instanceId: WidgetInstanceId }) => (
-  <WidgetPanelSlot instanceId={instanceId} region="left" />
+type PanelProps = { instanceId: WidgetInstanceId; isShown: boolean };
+
+export const LeftPanel = ({ instanceId, isShown }: PanelProps) => (
+  <WidgetPanelSlot instanceId={instanceId} isShown={isShown} region="left" />
 );
 
-export const RightPanel = ({ instanceId }: { instanceId: WidgetInstanceId }) => (
-  <WidgetPanelSlot instanceId={instanceId} region="right" />
+export const RightPanel = ({ instanceId, isShown }: PanelProps) => (
+  <WidgetPanelSlot instanceId={instanceId} isShown={isShown} region="right" />
 );
 
-/** Keeps shown panels mounted to preserve scroll, selection and virtualization across presets. */
-export const WidgetPanelSlot = ({ instanceId, region }: { instanceId: WidgetInstanceId; region: PanelRegion }) => {
+/**
+ * Keeps shown panels mounted to preserve scroll, selection and virtualization across presets, and across collapsing
+ * the panel. A panel never shown mounts nothing, so a collapsed panel loads no widget code.
+ */
+export const WidgetPanelSlot = ({ instanceId, isShown, region }: PanelProps & { region: PanelRegion }) => {
+  const [hasShown, setHasShown] = useState(isShown);
+  if (isShown && !hasShown) {
+    setHasShown(true);
+  }
+  const shownId = isShown ? instanceId : undefined;
   const projectId = useActiveProjectId();
   const activeIdsElsewhere = useActiveProjectSelector(
     (project) => getActiveInstanceIdsOutside(project.widgetRegions, region, project.floatingWidgets),
     areInstanceIdListsEqual
   );
   const mountedIds = withoutInstancesShownElsewhere(
-    useMountedInstanceIds(instanceId, projectId),
-    instanceId,
+    useMountedInstanceIds(shownId, projectId),
+    shownId,
     activeIdsElsewhere
   );
+
+  if (!hasShown) {
+    return null;
+  }
 
   return (
     <>
       {mountedIds.map((id) => (
-        <Activity key={id} mode={id === instanceId ? 'visible' : 'hidden'}>
+        <Activity key={id} mode={id === shownId ? 'visible' : 'hidden'}>
           <WidgetPanelInstance instanceId={id} region={region} />
         </Activity>
       ))}

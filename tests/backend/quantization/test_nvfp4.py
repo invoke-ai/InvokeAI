@@ -32,6 +32,7 @@ from invokeai.backend.quantization.nvfp4 import (
     in_comfyui_layout,
     install_nvfp4_layers,
     pop_nvfp4_layers,
+    predict_nvfp4_install_host_size,
     predict_nvfp4_install_size,
     split_nvfp4_rows,
 )
@@ -152,6 +153,19 @@ def test_a_modelopt_layer_is_re_laid_out_into_the_bytes_comfyui_stores() -> None
     # Already ComfyUI's: handed back as is, not copied.
     comfy_payload = NVFP4Payload(comfy["layer.weight"], comfy["layer.weight_scale"], comfy["layer.weight_scale_2"])
     assert in_comfyui_layout(comfy_payload) is comfy_payload
+
+
+def test_modelopt_install_host_peak_accumulates_relayout_of_fused_split_views() -> None:
+    tensors = _zero_layer("fused", rows=384)
+    payload = dataclasses.replace(pop_nvfp4_layers(tensors)["fused"], modelopt_layout=True)
+    parts = split_nvfp4_rows("fused", payload, 3)
+    model = torch.nn.ModuleList([torch.nn.Linear(64, 128, bias=False, device="meta") for _ in parts])
+    payloads = {str(index): part for index, part in enumerate(parts)}
+
+    predicted = predict_nvfp4_install_host_size(model, payloads, torch.bfloat16)
+    part_output_bytes = parts[0].weight.nbytes + parts[0].weight_scale.nbytes
+
+    assert predicted == part_output_bytes * 2 + 3 * parts[0].weight.nbytes
 
 
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
