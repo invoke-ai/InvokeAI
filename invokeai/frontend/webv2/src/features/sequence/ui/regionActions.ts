@@ -4,6 +4,7 @@ import type { TimelineSpan } from '@features/sequence/core/timelineStore';
 import { galleryItems, galleryTransfers } from '@features/gallery';
 import { clipEnd, isBlending } from '@features/sequence/core/document';
 import {
+  addGeneratedTransition,
   addRegion,
   createFreeRegion,
   extendClip,
@@ -225,17 +226,43 @@ export const useExtendClip = () => {
   return { plan, run };
 };
 
+/** A transition to open into a bridge: an existing blend's id, or a clip to add one after (`addGeneratedTransition`). */
+export type BridgeTarget = { clipId: string } | { transitionId: string };
+
+const bridgeEdit = (target: BridgeTarget, images: { before: string; after: string }) => (doc: SequenceDocument) =>
+  'clipId' in target
+    ? addGeneratedTransition(doc, target.clipId, images)
+    : generateTransition(doc, target.transitionId, images);
+
+const transitionOf = (doc: SequenceDocument, target: BridgeTarget) =>
+  doc.transitions.find((candidate) =>
+    'clipId' in target ? candidate.fromClipId === target.clipId : candidate.id === target.transitionId
+  );
+
+/** The clips either side of the bridge: those of the blend, or the clip and the one starting where it ends. */
+const bridgeClips = (doc: SequenceDocument, target: BridgeTarget) => {
+  if ('transitionId' in target) {
+    const transition = transitionOf(doc, target);
+    return {
+      from: doc.clips.find((clip) => clip.id === transition?.fromClipId),
+      to: doc.clips.find((clip) => clip.id === transition?.toClipId),
+    };
+  }
+  const from = doc.clips.find((clip) => clip.id === target.clipId);
+  return { from, to: from && doc.clips.find((clip) => clip.trackId === from.trackId && clip.start === clipEnd(from)) };
+};
+
 /**
- * A transition's Generate: why its blend cannot open into a bridge (null when it can), and the action, which grabs
- * the frames either side of the blend first.
+ * Generate on a transition, or on a clip's Add transition: why the bridge cannot open (null when it can), and the
+ * action, which grabs the frames either side of the blend first.
  */
 export const useGenerateTransition = () => {
   const { t } = useTranslation();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
   const blocker = useCallback(
-    (doc: SequenceDocument, transitionId: string): string | null => {
-      const result = generateTransition(doc, transitionId, { after: 'after.png', before: 'before.png' });
+    (doc: SequenceDocument, target: BridgeTarget): string | null => {
+      const result = bridgeEdit(target, { after: 'after.png', before: 'before.png' })(doc);
       if (result.ok) {
         return null;
       }
@@ -250,14 +277,13 @@ export const useGenerateTransition = () => {
   );
   const once = useTimelineOnce();
   const run = useCallback(
-    (transitionId: string) =>
-      once(`bridge:${transitionId}`, async () => {
+    (target: BridgeTarget) => {
+      const { from, to } = bridgeClips(store.getSnapshot().document, target);
+      // Keyed by the earlier clip: from its menu or its blend's, one bridge after it at a time.
+      return once(`bridge:${from?.id}`, async () => {
         const owner = captureAccountScope();
         const doc = store.getSnapshot().document;
-        const transition = doc.transitions.find((candidate) => candidate.id === transitionId);
-        const from = doc.clips.find((clip) => clip.id === transition?.fromClipId);
-        const to = doc.clips.find((clip) => clip.id === transition?.toClipId);
-        if (!from || !to || blocker(doc, transitionId)) {
+        if (!from || !to || blocker(doc, target)) {
           return;
         }
         const half = frameTicks(doc) / 2;
@@ -277,13 +303,11 @@ export const useGenerateTransition = () => {
           toaster.create({ title: t('widgets.timeline.region.changedDuringGrab'), type: 'warning' });
           return;
         }
-        if (!edit((current) => generateTransition(current, transitionId, { after, before }))) {
-          const regionId = store
-            .getSnapshot()
-            .document.transitions.find((candidate) => candidate.id === transitionId)?.regionId;
-          store.select(regionId ?? null);
+        if (!edit(bridgeEdit(target, { after, before }))) {
+          store.select(transitionOf(store.getSnapshot().document, target)?.regionId ?? null);
         }
-      }),
+      });
+    },
     [blocker, edit, once, store, t]
   );
   return { blocker, run };

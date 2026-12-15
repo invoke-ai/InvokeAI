@@ -53,7 +53,7 @@ import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 're
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { useExtendClip, useGenerateAfterClip } from './regionActions';
+import { useExtendClip, useGenerateAfterClip, useGenerateTransition } from './regionActions';
 import { ResizeReadout } from './ResizeReadout';
 import { useClipFrameGrabber, useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
@@ -730,6 +730,12 @@ const ClipMenu = ({
                     }
                   />
                 ))}
+                <GenerateTransitionItem
+                  clipId={clip.id}
+                  unavailableReason={
+                    transitionBlocker ? t(`widgets.timeline.clipMenu.${transitionBlocker}`) : undefined
+                  }
+                />
               </MenuHeadingGroup>
             ) : null}
             {clip.source.stream === 'video' ? (
@@ -812,6 +818,28 @@ const AddTransitionItem = ({
       unavailableReason={unavailableReason}
       value={`transition:${type}`}
       onSelect={add}
+    />
+  );
+};
+
+const GenerateTransitionItem = ({ clipId, unavailableReason }: { clipId: string; unavailableReason?: string }) => {
+  const { t } = useTranslation();
+  const { blocker, run } = useGenerateTransition();
+  const doc = useTimeline((state) => state.document, Object.is);
+  // A dry run of the edit: only when the document changes, not on every timeline update while the menu is open.
+  const generateBlocker = useMemo(
+    () => (unavailableReason ? null : blocker(doc, { clipId })),
+    [blocker, clipId, doc, unavailableReason]
+  );
+  const generate = useCallback(() => void run({ clipId }), [clipId, run]);
+
+  return (
+    <MenuActionItem
+      icon={SparklesIcon}
+      label={t('widgets.timeline.transitionTypes.generate')}
+      unavailableReason={unavailableReason ?? generateBlocker ?? undefined}
+      value="transition:generate"
+      onSelect={generate}
     />
   );
 };
