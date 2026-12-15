@@ -94,7 +94,7 @@ Each file in the list has a status:
 | Modified, update available | You edited it, and a newer revision exists. | **Overwrite with update** replaces your edits |
 | Needs a newer Invoke | The online file uses a format or features of a newer Invoke, and the list shows the version. | none; update Invoke |
 | New | The catalog has a file you do not have, for example a new provider. | **Add** |
-| Removed | You deleted an official file. | **Restore** |
+| Removed | An official file is not in the folder: you deleted it, or Invoke could not write it. | **Restore** |
 | No longer online | A file that came from the catalog, which the catalog no longer lists. | **Remove** |
 | Broken | The file has load errors. | **Overwrite with update** or **Restore**; either replaces it with the newest shipped or online version, even at the same revision |
 | Own file | One of your own files. | none; Invoke never changes it |
@@ -110,7 +110,7 @@ Rules the online catalog cannot change:
 - A file keeps the provider it defines. A file named `gemini.json` that suddenly defines another provider is refused.
 - A new file cannot take the ID of a provider Invoke ships, one added earlier, or one of your own files defines.
 - A file whose revision is not higher than yours is only applied when you restore it or overwrite it yourself.
-- Revisions are only compared within one catalog. Invoke records which catalog a file came from. While that catalog is the configured one, the file follows a higher shipped revision at startup as before. When you change `external_models_catalog_url` (for example to try a fork), Invoke does not switch such files by itself at startup. Until you have checked the new catalog nothing is offered for them, and **Update all** leaves them alone. After a check, the newest version from the new catalog or from this Invoke release is offered as an update, even when its revision is lower. A file you edited still needs **Overwrite with update**. A file you deleted can be restored from the shipped file at any time.
+- Revisions are only compared within one catalog. Invoke records which catalog a file came from. While that catalog is the configured one, the file follows a higher shipped revision at startup as before. When you change `external_models_catalog_url` (for example to try a fork), Invoke does not switch such files by itself at startup. Until you have checked the new catalog nothing is offered for them (not even a higher shipped revision), and **Update all** leaves them alone. After a check, the newest version from the new catalog or from this Invoke release is offered as an update, even when its revision is lower. A file you edited still needs **Overwrite with update**. A file you deleted can be restored from the shipped file at any time.
 - A catalog must fix forward: within one catalog, a revision that is withdrawn is never followed down. Publish a fix as a higher revision.
 - **Restore** works the same way as an overwriting update: it uses the newest version at hand and never an older revision than the file was at within the same catalog. If the online version cannot be used (no network, the catalog changed since the last check, or the file is refused) and the shipped file is not older than the file was, the shipped file is restored. If only an older shipped version is available, check the online catalog first.
 - A file is only written if it is still as you last saw it: an edit you save while an update runs, or a file that appears under the name of a new one (in any letter case), is left alone and reported.

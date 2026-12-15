@@ -38302,7 +38302,7 @@
               "own"
             ],
             "title": "Status",
-            "description": "Where the file stands against the shipped files and the last online check. `current`: nothing newer. `update_available`: an untouched official file with a newer revision. `modified`: edited, nothing newer. `modified_update_available`: edited, a newer revision exists; applying it needs an explicit overwrite. `needs_newer_invoke`: the online file needs a newer Invoke (see `required_version`). `new`: an online file that is not in the folder; it can be added. `removed`: an official file the admin deleted; it can be restored. `removed_online`: an official file the online catalog no longer lists; it can be removed. `broken`: the file has load errors (see `errors`). `own`: the admin's own file, never updated."
+            "description": "Where the file stands against the shipped files and the last online check. `current`: nothing newer. `update_available`: an untouched official file with a newer revision. `modified`: edited, nothing newer. `modified_update_available`: edited, a newer revision exists; applying it needs an explicit overwrite. `needs_newer_invoke`: the online file needs a newer Invoke (see `required_version`). `new`: an online file that is not in the folder; it can be added. `removed`: an official file that is not in the folder (the admin deleted it, or Invoke could not write it); it can be restored. `removed_online`: an official file the online catalog no longer lists; it can be removed. `broken`: the file has load errors (see `errors`). `own`: the admin's own file, never updated."
           },
           "update_available": {
             "type": "boolean",

@@ -284,6 +284,17 @@ def _from_other_catalog(state: CatalogFileState, catalog_url: str, index_known: 
     )
 
 
+def _unchecked_other_catalog(state: CatalogFileState, catalog_url: str, index_known: bool) -> bool:
+    """A file that is in the folder, came from another catalog than the configured one, and the configured one has not
+    been checked: nothing is offered for it, since there is nothing to compare it with."""
+    return (
+        state.catalog_url is not None
+        and state.catalog_url != catalog_url
+        and not index_known
+        and state.kind != "official_removed"
+    )
+
+
 def _source_revision(state: CatalogFileState, entry: OnlineFile | None, source: UpdateSource) -> int:
     return (state.bundled_revision or 0) if source == "bundled" else (entry.revision if entry is not None else 0)
 
@@ -299,6 +310,8 @@ def _offered_source(
     """The source of the update to offer for a file, above the revision `base`. A file from another catalog is offered
     the newest source at any revision, except one whose bytes it already holds."""
     source = _newest_source(state, entry, base, invoke_version)
+    if _unchecked_other_catalog(state, catalog_url, index_known):
+        return None
     if source is not None and _from_other_catalog(state, catalog_url, index_known):
         if (state.bundled_sha256 if source == "bundled" else entry.sha256 if entry else None) == state.sha256:
             return None
@@ -493,6 +506,8 @@ def _plan(
         if online_applicability(entry, 0, invoke_version) == "blocked":
             return _Plan(None, "skipped", "needs a newer Invoke")
         return _Plan("online")
+    if _unchecked_other_catalog(state, catalog_url, index_known):
+        return _Plan(None, "failed", "check the online catalog first", needs_index=True)
     # The revision the file is at, within the configured catalog: one that came from another catalog has none to keep.
     recorded = 0 if _from_other_catalog(state, catalog_url, index_known) else state.recorded_revision
     # An explicit overwrite, and a file the admin deleted, are restores: they apply the newest source whatever the
@@ -754,11 +769,12 @@ def restore_catalog_file(
     has_credentials: Callable[[str], bool] | None = None,
 ) -> UpdateResult:
     """Bring back a shipped file the admin deleted, or overwrite one the admin edited, from the newest source at hand
-    and never with an older revision than the file was at. It is the update of that one file with an explicit overwrite,
-    so it follows the same rules, except that the shipped file stands in for an online version that cannot be used
-    (offline, a stale index, refused by validation) when it is not older than the file was. Raises `KeyError` when Invoke ships no file of that name, and what
-    `apply_catalog_updates` raises (`NoOnlineIndex`: the only available version is older than the file was; check the
-    online catalog first)."""
+    and never with an older revision than the file was at. It is the update of that one file with an explicit
+    overwrite, so it follows the same rules, except that the shipped file stands in for an online version that cannot
+    be used (offline, a stale index, refused by validation) when it is not older than the file was.
+
+    Raises `KeyError` when Invoke ships no file of that name, and what `apply_catalog_updates` raises (`NoOnlineIndex`:
+    the only available version is older than the file was; check the online catalog first)."""
     if name not in bundled_files(bundled_dir):
         raise KeyError(name)
     [result] = apply_catalog_updates(

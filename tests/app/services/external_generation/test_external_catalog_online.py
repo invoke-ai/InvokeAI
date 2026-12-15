@@ -97,7 +97,7 @@ def env(tmp_path: Path, online_catalog: OnlineCatalogServer) -> Env:
         (bundled / f"{provider_id}.json").write_text(json.dumps(online_catalog.doc(provider_id)), encoding="utf-8")
     config = InvokeAIAppConfig()
     config._root = tmp_path / "root"
-    sync_official_catalog_files(bundled, config.external_models_path, LOGGER)
+    sync_official_catalog_files(bundled, config.external_models_path, LOGGER, online_url=online_catalog.url)
     return Env(online_catalog, bundled, config)
 
 
@@ -338,7 +338,7 @@ def test_a_removed_official_file_is_removed_and_an_online_only_file_the_catalog_
     env.check()
     env.apply(["gamma.json"])
     (env.folder / "beta.json").unlink()
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
 
     assert {n: r.status for n, r in env.rows().items()} == {
         "alpha.json": "current",
@@ -381,7 +381,7 @@ def test_an_update_written_online_is_not_taken_back_by_an_older_bundled_file_at_
     env.apply()
 
     (env.bundled / "alpha.json").write_text(json.dumps(env.server.doc("alpha", ("m1",), revision=2)), "utf-8")
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
 
     assert env.read("alpha.json")["revision"] == 3
 
@@ -439,7 +439,7 @@ def test_a_file_the_online_catalog_added_survives_the_next_start_and_reserves_it
     env.check()
     env.apply(["gamma.json"])
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
     (env.folder / "gamma-meine.json").write_text(json.dumps(env.server.doc("gamma")), encoding="utf-8")
     catalog = load_external_catalog(env.config, LOGGER, env.bundled)
 
@@ -833,7 +833,7 @@ def test_overwrite_names_alone_are_applied_by_update_all_even_without_a_newer_re
 
 def test_a_removed_shipped_file_comes_back_from_the_shipped_file_without_a_check(env: Env) -> None:
     (env.folder / "alpha.json").unlink()
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
 
     assert env.apply(["alpha.json"])["alpha.json"].outcome == "added"
     assert (env.folder / "alpha.json").is_file()
@@ -951,7 +951,7 @@ def test_a_manifest_that_cannot_be_written_is_reported_as_written_and_heals_at_t
 
     cache = read_online_cache(env.folder, env.server.url)
     assert cache is not None
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
 
     assert {s.name: (s.kind, s.recorded_revision) for s in catalog_file_states(env.bundled, env.folder, LOGGER)} == {
         "alpha.json": ("official", 2),
@@ -984,7 +984,7 @@ def test_a_file_that_merely_resembles_an_online_one_is_not_adopted(env: Env) -> 
     cache = read_online_cache(env.folder, env.server.url)
     assert cache is not None
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
 
     assert {s.name: s.kind for s in catalog_file_states(env.bundled, env.folder, LOGGER)}["alpha.json"] == (
         "official_modified"
@@ -1074,7 +1074,7 @@ def test_a_file_that_invoke_stops_shipping_stays_while_the_catalog_still_lists_i
     cache = read_online_cache(env.folder, env.server.url)
     assert cache is not None
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
 
     assert (env.folder / "beta.json").is_file()
     assert env.manifest()["beta.json"]["online"] is True and env.manifest()["beta.json"]["provider"] == "beta"
@@ -1085,7 +1085,9 @@ def test_a_file_that_invoke_stops_shipping_stays_while_the_catalog_still_lists_i
     # Once the catalog drops it, it is offered for removal and never deleted by itself.
     env.server.drop_file("beta.json")
     env.check()
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, read_online_cache(env.folder, env.server.url).index)
+    cache = read_online_cache(env.folder, env.server.url)
+    assert cache is not None
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
     assert (env.folder / "beta.json").is_file() and env.rows()["beta.json"].status == "removed_online"
 
 
@@ -1096,7 +1098,7 @@ def test_a_file_invoke_stops_shipping_is_still_removed_when_the_catalog_does_not
     cache = read_online_cache(env.folder, env.server.url)
     assert cache is not None
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
 
     assert not (env.folder / "beta.json").exists()
 
@@ -1106,10 +1108,10 @@ def test_a_file_the_catalog_added_keeps_its_origin_when_it_is_later_shipped_and_
     env.check()
     env.apply(["gamma.json"])
     env.ship("gamma.json", env.server.doc("gamma", revision=2))
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
     (env.bundled / "gamma.json").unlink()
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
 
     assert (env.folder / "gamma.json").is_file() and env.manifest()["gamma.json"]["online"] is True
 
@@ -1200,7 +1202,7 @@ def test_a_file_the_admin_placed_by_hand_is_not_adopted_even_when_it_is_the_cata
     cache = read_online_cache(env.folder, env.server.url)
     assert cache is not None
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, cache.index, online_url=env.server.url)
 
     assert "gamma.json" not in env.manifest()
     assert {s.name: s.kind for s in catalog_file_states(env.bundled, env.folder, LOGGER)}["gamma.json"] == "user"
@@ -1237,7 +1239,7 @@ def test_a_pending_record_whose_file_never_appeared_is_dropped_at_the_next_sync(
     }  # fmt: skip
     (env.folder / MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
 
     assert "gamma.json" not in env.manifest()
 
@@ -1463,7 +1465,7 @@ def test_a_sync_does_not_replace_a_manifest_it_cannot_read(env: Env, unreadable_
     (env.folder / "beta.json").unlink()  # removed on purpose: only the manifest says so
     before = (env.folder / MANIFEST_NAME).read_bytes()
 
-    failures = sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    failures = sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
 
     assert len(failures) == 1 and failures[0].startswith(f"{MANIFEST_NAME}: cannot read")
     assert (env.folder / MANIFEST_NAME).read_bytes() == before and not (env.folder / "beta.json").exists()
@@ -1658,7 +1660,7 @@ def test_the_startup_sync_does_not_switch_a_file_from_another_catalog(env: Env, 
     _installed_from_the_fork(env, fork, revision=2)
     env.ship("alpha.json", env.server.doc("alpha", ("m1", "shipped"), revision=3))  # higher than the fork's
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, None, env.server.url)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
 
     assert env.read("alpha.json")["revision"] == 2 and env.manifest()["alpha.json"]["catalog_url"] == fork.url
 
@@ -1669,7 +1671,7 @@ def test_a_file_still_follows_a_higher_shipped_revision_while_its_catalog_is_the
     _installed_from_the_fork(env, fork, revision=2)
     env.ship("alpha.json", env.server.doc("alpha", ("m1", "shipped"), revision=3))
 
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER, None, fork.url)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=fork.url)
 
     assert env.read("alpha.json")["revision"] == 3 and "catalog_url" not in env.manifest()["alpha.json"]
 
@@ -1708,7 +1710,7 @@ def test_a_row_names_the_revision_its_action_installs_and_none_when_there_is_no_
 
 def test_a_file_ahead_of_a_stale_index_has_no_update_revision(env: Env) -> None:
     env.ship("alpha.json", env.server.doc("alpha", revision=5))
-    sync_official_catalog_files(env.bundled, env.folder, LOGGER)
+    sync_official_catalog_files(env.bundled, env.folder, LOGGER, online_url=env.server.url)
     env.server.add_file("alpha.json", env.server.doc("alpha", revision=3))
     env.check()
 
@@ -1896,3 +1898,72 @@ def test_a_shipped_file_missing_from_the_folder_is_a_removed_row_not_a_new_one(e
     row = env.rows()["alpha.json"]
 
     assert (row.kind, row.status) == ("official_removed", "removed")
+
+
+# --- a real startup, and what is offered before the configured catalog was checked ---------------------------------------
+
+
+def _fork_at_2_shipped_at_3(env: Env, fork: OnlineCatalogServer) -> None:
+    _installed_from_the_fork(env, fork, revision=2)
+    env.ship("alpha.json", env.server.doc("alpha", ("m1", "shipped"), revision=3))
+    env.config.external_models_catalog_url = env.server.url  # the URL was switched back; nothing was checked yet
+
+
+def test_a_startup_load_keeps_a_file_from_another_catalog_before_the_configured_one_was_checked(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _fork_at_2_shipped_at_3(env, fork)
+
+    load_external_catalog(env.config, LOGGER, env.bundled)
+
+    assert env.read("alpha.json")["revision"] == 2 and env.manifest()["alpha.json"]["catalog_url"] == fork.url
+
+
+def test_a_startup_load_keeps_a_file_from_another_catalog_after_the_configured_one_was_checked(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _fork_at_2_shipped_at_3(env, fork)
+    env.server.publish_index()
+    env.check()
+
+    load_external_catalog(env.config, LOGGER, env.bundled)
+
+    assert env.read("alpha.json")["revision"] == 2
+
+
+def test_a_file_from_another_catalog_is_not_offered_a_higher_shipped_revision_before_a_check(
+    env: Env, fork: OnlineCatalogServer
+) -> None:
+    _fork_at_2_shipped_at_3(env, fork)
+
+    row = _rows_for(env, env.server.url)["alpha.json"]
+
+    assert (row.status, row.update_available, row.update_revision) == ("current", False, None)
+    assert _apply_from(env, env.server.url) == {}
+    assert env.read("alpha.json")["revision"] == 2
+    with pytest.raises(online.NoOnlineIndex):
+        _apply_from(env, env.server.url, ["alpha.json"])
+
+
+# --- a removal keeps an edit that is saved while it runs ---------------------------------------------------------------------
+
+
+def test_a_removal_keeps_an_edit_saved_while_the_manifest_is_written(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from invokeai.app.services.external_generation import external_catalog_folder as folder_module
+
+    env.server.add_file("gamma.json", env.server.doc("gamma"))
+    env.check()
+    env.apply(["gamma.json"])
+    real = folder_module._write_manifest
+
+    def write_then_edit(*args: Any) -> None:
+        real(*args)
+        env.edit("gamma.json", "saved meanwhile")
+
+    monkeypatch.setattr(folder_module, "_write_manifest", write_then_edit)
+
+    forget_online_file(env.bundled, env.folder, "gamma.json", LOGGER)
+
+    assert env.read("gamma.json")["models"][0]["description"] == "saved meanwhile"
+    assert "gamma.json" not in env.manifest()
+    assert {s.name: s.kind for s in catalog_file_states(env.bundled, env.folder, LOGGER)}["gamma.json"] == "user"
