@@ -12,29 +12,159 @@ Externe Modelle erscheinen in der Modellauswahl neben lokal installierten Modell
 
 ## Unterstützte Anbieter
 
-- [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
-- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
-- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
-- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max / Edit Max, Wan 2.6 T2I
+- [Google Gemini](/users-guide/models/external-models/gemini/) — Nano Banana 3 and 2.1, Gemini 3 Pro Image, Gemini 3.1 Flash Image and Flash Lite Image, Gemini 2.5 Flash Image
+- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 2, 2.5 and 2.6
+- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.5, 5.0 Pro, 5.0 Flash, 5.0, 4.5, 4.0
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 3.0 / 2.0 (and Pro), Wan 2.6 / 2.7 Image, Wan 2.6 T2I
+- Atlas Cloud — FLUX, Qwen Image, Nano Banana 2 and other image and edit models
 
 ## API-Schlüssel konfigurieren
 
-Die Zugangsdaten externer Anbieter werden in einer eigenen Datei `api_keys.yaml` neben `invokeai.yaml` in Ihrem Invoke-Stammverzeichnis gespeichert.
+Ein Administrator kann den Schlüssel eines Anbieters im Modell-Manager eintragen (**API-Schlüssel**). Die Schlüssel werden in einer eigenen Datei `api_keys.yaml` neben `invokeai.yaml` in Ihrem Invoke-Stammverzeichnis gespeichert, die Sie auch von Hand bearbeiten können:
 
 ```yaml
 # api_keys.yaml
-external_gemini_api_key: "your-gemini-api-key"
-external_openai_api_key: "your-openai-api-key"
-
-# Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
-external_gemini_base_url: "https://generativelanguage.googleapis.com"
-external_openai_base_url: "https://api.openai.com"
+external_providers:
+  gemini:
+    api_key: "your-gemini-api-key"
+  openai:
+    api_key: "your-openai-api-key"
+    # Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
+    base_url: "https://api.openai.com"
 ```
 
-Starten Sie Invoke nach dem Bearbeiten von `api_keys.yaml` neu, damit die neuen Werte übernommen werden.
+Es gibt einen Eintrag pro Anbieter, benannt nach der ID des Anbieters. Das funktioniert für jeden Anbieter im Katalog, auch für selbst hinzugefügte.
+
+Schlüssel lassen sich auch in der Umgebung setzen. Verwenden Sie die ID des Anbieters (beliebige Groß-/Kleinschreibung) zwischen den doppelten Unterstrichen:
+
+```bash
+INVOKEAI_EXTERNAL_PROVIDERS__GEMINI__API_KEY="your-gemini-api-key"
+INVOKEAI_EXTERNAL_PROVIDERS__OPENAI__BASE_URL="https://api.openai.com"
+```
+
+Wird dieselbe Einstellung mehrfach angegeben, gewinnt die erste dieser Quellen:
+
+1. Die Umgebungsvariable `INVOKEAI_EXTERNAL_PROVIDERS__<ID>__API_KEY` (oder `__BASE_URL`).
+2. Die frühere Umgebungsvariable `INVOKEAI_EXTERNAL_<ID>_API_KEY` (oder `_BASE_URL`).
+3. `external_providers` in `api_keys.yaml`.
+4. Die früheren Felder `external_<id>_api_key` und `external_<id>_base_url` auf oberster Ebene von `api_keys.yaml`.
+5. Dieselben Felder in `invokeai.yaml`.
+
+Die früheren Felder funktionieren weiterhin. Wenn ein Administrator in der App zum ersten Mal einen Schlüssel speichert oder löscht, schreibt Invoke `api_keys.yaml` im obigen Format neu, übernimmt die früheren Felder beider Dateien und entfernt sie aus `invokeai.yaml`. Ein Wert aus der Umgebung wird nie in die Datei geschrieben.
+
+Starten Sie Invoke nach dem Bearbeiten von `api_keys.yaml` von Hand neu, damit die neuen Werte übernommen werden.
+
+Eine Basis-URL muss eine absolute `https://`-URL ohne Query, Fragment, Benutzernamen und Passwort sein. `http://` ist nur für Server auf Ihrem eigenen Rechner oder in Ihrem eigenen Netz erlaubt: `localhost` und andere Loopback-Adressen, private und Link-Local-Adressen (`10.x`, `172.16.x` bis `172.31.x`, `192.168.x`, `169.254.x`, `fc00::/7`, `fe80::/10`), Namen ohne Punkt und Namen, die auf `.lan`, `.local`, `.internal` oder `.home.arpa` enden. Alles im öffentlichen Internet braucht `https://`. Die App nennt den Grund, wenn sie eine Basis-URL ablehnt. Eine bereits gespeicherte Basis-URL (aus einer früheren Version, der Umgebung oder einer von Hand bearbeiteten Datei), die gegen die Regel verstößt, wird beim Start protokolliert, auf der Schlüsselkarte des Anbieters angezeigt und bei einer Anfrage abgelehnt.
+
+Der Schlüssel eines Anbieters wird nur an den Ursprung (Schema, Host und Port) seiner Basis-URL gesendet. Verweist die Antwort eines Anbieters auf eine Ergebnis- oder Status-URL auf einem anderen Host, ruft Invoke sie ohne den Schlüssel ab.
+
+Ein Anbieter, dessen Datei `"auth": "none"` angibt, braucht keinen Schlüssel. Er gilt ohne Weiteres als konfiguriert, und seine Modelle werden automatisch hinzugefügt.
+
+Ein Schlüssel für einen Anbieter, dessen Datei fehlt (gelöscht oder fehlerhaft), hat in der App keine Schlüsselkarte. Um ihn zu löschen, entfernen Sie seinen Eintrag von Hand aus `api_keys.yaml`.
+
+!!! warning "Zurück zu Invoke 7.0"
+    Mit dieser Version gespeicherte Schlüssel stehen im neuen Format, das Invoke 7.0 nicht liest. Nach einem Downgrade auf 7.0 geben Sie Ihre Schlüssel erneut ein. Speichern Sie dann in 7.0 einen Schlüssel, schreibt 7.0 `api_keys.yaml` im alten Format neu, und die neuen Einträge sind weg.
 
 !!! warning "Halten Sie Ihre Schlüssel geheim"
     `api_keys.yaml` enthält Geheimnisse. Committen Sie die Datei nicht in die Versionsverwaltung und geben Sie sie nicht an andere Benutzer Ihres Rechners weiter.
+
+## Der Ordner für externe Modelle
+
+Die Anbieter und ihre Modelle werden durch JSON-Dateien im Ordner `external_models` Ihres Invoke-Stammverzeichnisses beschrieben. Invoke liefert eine Datei pro Anbieter mit und hält sie aktuell:
+
+- Eine Datei, die Sie nie angefasst haben, wird aktualisiert, wenn ein neueres Invoke eine neuere Fassung mitliefert oder wenn Sie ein Update aus dem [Online-Katalog](#updates-from-the-online-catalog) anwenden. Jede offizielle Datei trägt eine `revision`, und nur eine höhere Revision ersetzt sie; eine online aktualisierte Datei wird also nie von einer älteren mitgelieferten zurückgesetzt.
+- Eine Datei, die Sie bearbeitet haben, bleibt unangetastet. Der Modell-Manager zeigt sie mit der Option **Mit Update überschreiben**, wenn ein Update verfügbar ist; **Mit Update überschreiben** ersetzt sie durch die neuere Datei. Eine bearbeitete Datei wird als **Geändert** aufgelistet, und **Wiederherstellen** bringt die neueste Fassung zurück. Sie behält ihren offiziellen Rang: Ihre eigenen Dateien können ihre Modelle weiterhin überschreiben.
+- Eine Datei, die Sie gelöscht haben, bleibt gelöscht. Der Modell-Manager führt sie als entfernt, und **Wiederherstellen** bringt sie zurück.
+- Eine Datei, die ein neueres Invoke nicht mehr mitliefert, wird entfernt, wenn Sie sie nie angefasst haben. Haben Sie sie bearbeitet, bleibt sie als eine Ihrer eigenen Dateien erhalten.
+
+Welche Dateien Invoke geschrieben hat, vermerkt es mit ihren Revisionen in `.invoke-manifest.json` im selben Ordner, und das letzte Ergebnis einer Online-Prüfung in `.invoke-online-index.json`. Lassen Sie beide Dateien in Ruhe. Geht das Manifest verloren, gelten Dateien, die den mitgelieferten entsprechen, als unverändert und jede andere Datei als geändert, sodass nichts von Ihren Änderungen überschrieben wird. Offizielle Dateien, die Sie gelöscht hatten, kommen zurück, denn ohne das Manifest kann Invoke eine Löschung nicht von einer nie kopierten Datei unterscheiden.
+
+Der Bereich **Katalog externer Modelle** unter **API-Schlüssel** listet jede Datei mit ihrem Status und, bei einer Datei mit Problemen, der Stelle im JSON und dem Grund. Eine fehlerhafte Datei oder ein fehlerhaftes Modell hindert die anderen nie am Laden. Änderungen, die Sie von Hand im Ordner vornehmen, gelten ab dem nächsten Start von Invoke; **Wiederherstellen** und **Mit Update überschreiben** gelten sofort. Kann Invoke nicht in den Ordner schreiben, werden die dort fehlenden offiziellen Dateien aus der mitgelieferten Kopie schreibgeschützt geladen, und der Modell-Manager weist darauf hin.
+
+### Updates aus dem Online-Katalog
+
+Zwischen zwei Invoke-Versionen erreichen neue Modelle und Korrekturen Sie über den Online-Katalog, ein öffentliches Repository mit denselben Anbieter-Dateien (`invoke-ai/external-models`). Invoke kontaktiert ihn nie von selbst, sondern nur auf Ihren Wunsch: Öffnen Sie im Modell-Manager **API-Schlüssel** und klicken Sie im Bereich **Katalog externer Modelle** auf **Auf Updates prüfen**. Die Prüfung liest nur den Index des Katalogs und ändert nichts. Ihr Ergebnis bleibt erhalten, sodass die Liste die verfügbaren Updates auch nach einem Neustart zeigt. Um bei jedem Start von Invoke im Hintergrund zu prüfen, setzen Sie `external_models_check_on_startup: true` in `invokeai.yaml`; auch das prüft nur.
+
+Jede Datei in der Liste hat einen Status:
+
+| Status | Bedeutung | Aktionen |
+| --- | --- | --- |
+| Aktuell | Es gibt nichts Neueres. | keine |
+| Update verfügbar | Eine unveränderte offizielle Datei hat eine neuere Revision. | **Aktualisieren** |
+| Geändert | Sie haben eine offizielle Datei bearbeitet; es gibt nichts Neueres. | **Wiederherstellen**, um zur neuesten offiziellen Fassung zurückzukehren, aus diesem Invoke-Release oder dem Online-Katalog |
+| Geändert, Update verfügbar | Sie haben sie bearbeitet, und es gibt eine neuere Revision. | **Mit Update überschreiben** ersetzt Ihre Änderungen |
+| Benötigt neueres Invoke | Die Online-Datei nutzt ein Format oder Funktionen eines neueren Invoke; die Liste nennt die Version. | keine; Invoke aktualisieren |
+| Neu | Der Katalog hat eine Datei, die Sie nicht haben, zum Beispiel einen neuen Anbieter. | **Hinzufügen** |
+| Entfernt | Sie haben eine offizielle Datei gelöscht. | **Wiederherstellen** |
+| Nicht mehr online | Eine Datei aus dem Katalog, die der Katalog nicht mehr führt. | **Entfernen** |
+| Fehlerhaft | Die Datei hat Ladefehler. | **Mit Update überschreiben** oder **Wiederherstellen**; beides ersetzt sie durch die neueste mitgelieferte oder Online-Fassung, auch bei gleicher Revision |
+| Eigene Datei | Eine Ihrer eigenen Dateien. | keine; Invoke ändert sie nie |
+
+Ein Update kann mit einem neueren Invoke kommen, das eine neuere Fassung der Datei mitliefert (dafür ist keine Online-Prüfung nötig), oder aus dem Online-Katalog; das Kennzeichen in der Liste zeigt, woher. Haben beide eines, gilt die höhere Revision, bei Gleichstand die mitgelieferte Datei.
+
+**Alle aktualisieren** wendet jede unveränderte offizielle Datei mit einem Update an. Es fügt keine neuen Dateien hinzu und fasst bearbeitete Dateien nicht an; neue und bearbeitete Dateien wenden Sie einzeln an. Bevor eine Datei geschrieben wird, lädt Invoke sie herunter, prüft sie gegen den SHA-256 im Index und lädt sie einmal für sich mit denselben Regeln wie der Ordner, sodass eine Datei, die nicht gültig ist, nie in den Ordner gelangt. Eine ungültige Datei wird gemeldet, die übrigen werden trotzdem angewendet. Jede Datei wird ganz oder gar nicht geschrieben. Nach einem Update wird der Katalog sofort neu geladen, und Modelle von Anbietern mit Schlüssel werden wie beim Start installiert, ausgenommen die, die Sie absichtlich gelöscht haben.
+
+**Entfernen** löscht die Datei und lässt sonst alles stehen: Modelle, die Sie von diesem Anbieter installiert haben, bleiben in der Bibliothek und zeigen **Definition fehlt**, und ein dafür gespeicherter Schlüssel bleibt in `api_keys.yaml`. Eine bearbeitete Datei bleibt als eine Ihrer eigenen Dateien erhalten.
+
+Regeln, die der Online-Katalog nicht ändern kann:
+
+- Eine Datei behält den Anbieter, den sie definiert. Eine Datei namens `gemini.json`, die plötzlich einen anderen Anbieter definiert, wird abgelehnt.
+- Eine neue Datei darf nicht die ID eines Anbieters verwenden, den Invoke mitliefert, der früher hinzugefügt wurde oder den eine Ihrer eigenen Dateien definiert.
+- Eine Datei, deren Revision nicht höher ist als Ihre, wird nur angewendet, wenn Sie sie wiederherstellen oder selbst überschreiben.
+
+Invoke liest den Katalog von `external_models_catalog_url` (Standard `https://raw.githubusercontent.com/invoke-ai/external-models/main/`). Das muss eine `https://`-URL sein, oder `http://` für `localhost`. Die Anfragen enthalten keine Schlüssel oder Zugangsdaten, und eine Weiterleitung auf einen anderen Host wird abgelehnt.
+
+### Eigene Modelle und Anbieter hinzufügen
+
+Jede andere `*.json`-Datei im Ordner gehört Ihnen; Invoke schreibt nie hinein. Benennen Sie Ihre Ergänzungen nach dem Anbieter, zum Beispiel `gemini-meine.json`, damit sie leicht zu finden sind. Eine Datei mit nur Modellen für einen Anbieter, den eine andere Datei definiert, nennt diesen Anbieter einmal am Anfang:
+
+```json
+{
+  "schema_version": 1,
+  "provider_id": "gemini",
+  "models": [
+    {
+      "provider_model_id": "gemini-4-flash-image",
+      "name": "Gemini 4 Flash Image",
+      "description": "A model Invoke does not list yet.",
+      "capabilities": { "modes": ["txt2img"], "supports_seed": true },
+      "options": "gemini_image"
+    }
+  ]
+}
+```
+
+Eine Datei kann auch einen ganzen Anbieter definieren, zum Beispiel einen lokalen OpenAI-kompatiblen Server, der keinen Schlüssel braucht:
+
+```json
+{
+  "schema_version": 1,
+  "provider": {
+    "id": "my-server",
+    "name": "My server",
+    "protocol": "openai_images",
+    "base_url": "http://localhost:8080",
+    "auth": "none"
+  },
+  "models": []
+}
+```
+
+[Einen externen Anbieter hinzufügen](/contributing/external-providers/) beschreibt jedes Feld. Für Dateien im Ordner gelten diese Regeln:
+
+- Hat eines Ihrer Modelle dieselbe Anbieter- und Modell-ID wie ein offizielles, ersetzt Ihres es, und das Modell zeigt **Überschrieben durch** Ihre Datei.
+- Definieren zwei Ihrer Dateien dasselbe Modell, wird keines geladen, und beide Dateien zeigen den Fehler. Sollten beide ein offizielles Modell ersetzen, bleibt das offizielle bestehen.
+- Definieren zwei Dateien denselben Anbieter, behält ihn die von Invoke mitgelieferte, und die andere Datei zeigt einen Fehler, der beide nennt. Bei zwei eigenen Dateien behält ihn die erste nach Dateinamen. Anbieter-IDs, die sich nur in Groß-/Kleinschreibung, `-` oder `_` unterscheiden (wie `my-llm` und `my_llm`), gelten als derselbe Anbieter, weil sie sich einen Schlüssel teilen.
+- Die IDs der von Invoke mitgelieferten Anbieter (etwa `gemini`) sind den offiziellen Dateien vorbehalten, in welchem Zustand diese auch sind: Eine Datei von Ihnen, die eine davon definiert, erhält einen Fehler, sodass ein gespeicherter Schlüssel nie an einen Anbieter gesendet wird, für den Sie ihn nicht eingegeben haben. Um einen mitgelieferten Anbieter zu ändern, bearbeiten Sie seine offizielle Datei; eine eigene Datei kann ihn nicht neu definieren. Der für einen mitgelieferten Anbieter gespeicherte Schlüssel geht an die Basis-URL, die seine offizielle Datei (zum Beispiel `gemini.json`) festlegt. Bearbeiten oder ersetzen Sie diese Datei daher nur mit Inhalt, dem Sie vertrauen.
+- Ein Modell für einen Anbieter, den keine Datei definiert, zeigt einen Fehler, und der Rest der Datei wird geladen.
+
+### Modelle, die ihre Definition verlieren
+
+Ein installiertes externes Modell wird über seine Anbieter-ID und Modell-ID seinem Eintrag im Ordner zugeordnet. Definiert es kein Eintrag mehr (Sie haben die Datei gelöscht, oder der Eintrag hat einen Fehler), bleibt das Modell in der Bibliothek, wird aber als **Definition fehlt** markiert. Es ist gesperrt: Es wird beim Generieren nicht angeboten, und ein Lauf, der es erreicht, schlägt mit einer klaren Fehlermeldung fehl, bevor etwas an den Anbieter gesendet wird. Das Wiederherstellen der Datei oder das Beheben des Eintrags entsperrt es. Ein Modell, das ein neueres Invoke braucht, ist genauso gesperrt.
+
+### Gelöschte Modelle bleiben gelöscht
+
+Invoke fügt beim Start und bei jedem Speichern eines Schlüssels die Modelle jedes Anbieters mit Schlüssel hinzu. Ein Modell, das Sie löschen, wird vermerkt und kommt deshalb nicht zurück. Um es zurückzubekommen, installieren Sie es erneut aus den Starter-Modellen. Löschen Sie den Schlüssel eines Anbieters, werden seine Modelle ohne Vermerk entfernt und kehren zurück, sobald Sie den Schlüssel wieder setzen.
 
 ## Externe Modelle installieren
 
@@ -46,12 +176,28 @@ Nach der Installation erscheinen externe Modelle überall, wo ein Modell ausgew�
 
 Jedes externe Modell deklariert seine eigenen **Fähigkeiten** — zum Beispiel:
 
-- Welche Generierungsmodi es unterstützt (`txt2img`, `img2img`). Inpainting wird derzeit von keinem externen Anbieter unterstützt.
-- Ob es Referenzbilder akzeptiert und wie viele.
+- Welche Generierungsmodi es unterstützt (`txt2img`, `img2img`, `inpaint`).
+- Ob es Referenzbilder akzeptiert, und wie viele Eingabebilder (Ausgangsbild und Referenzbilder zusammen) es höchstens und mindestens verlangt.
 - Welche Seitenverhältnisse und Auflösungen es zulässt.
-- Ob es einen negativen Prompt, einen Seed oder eine Batch-Größe > 1 unterstützt.
+- Ob es einen negativen Prompt, einen Seed, Steps, Guidance, eine Denoising-Stärke oder eine Batch-Größe > 1 unterstützt.
 
-Invoke steuert die Oberfläche anhand dieser Fähigkeiten: Im Parameter-Panel werden nur die Einstellungen angezeigt, die ein bestimmtes Modell tatsächlich unterstützt. Wenn ein erwartetes Feld fehlt, unterstützt das ausgewählte Modell es nicht.
+Invoke steuert die Oberfläche anhand dieser Fähigkeiten: Im Parameter-Panel werden nur die Einstellungen angezeigt, die ein bestimmtes Modell tatsächlich unterstützt. Wenn ein erwartetes Feld fehlt, unterstützt das ausgewählte Modell es nicht. Ein Wert, den ein Workflow für eine nicht unterstützte Einstellung sendet, wird ignoriert, und ein Wert außerhalb des Bereichs des Modells wird abgelehnt, bevor etwas an den Anbieter geht.
+
+### Negativer Prompt, Steps, Guidance und Strength
+
+Modelle, die sie unterstützen, zeigen ein Feld **Negative prompt** und die Regler **Steps**, **Guidance** und **Strength**, jeweils mit dem Bereich, den der Anbieter akzeptiert. Strength gilt nur für Bild-zu-Bild und Inpaint. Anbieter, die ein Feld nicht unterstützen, erhalten es nie. Im Workflow-Editor hat der Node **External Image Generation** dieselben vier Eingaben, die leer bleiben, solange Sie sie nicht setzen.
+
+### Edit-Modelle und Referenzbilder
+
+Manche Modelle bearbeiten nur Bilder, etwa die `/edit`-Modelle von Atlas Cloud und Wan 2.6 / 2.7 Image. Sie brauchen mindestens ein Eingabebild: Fügen Sie ein Ausgangsbild oder Referenzbilder hinzu, sonst schlägt der Lauf fehl, bevor etwas gesendet wird. Das Ausgangsbild zählt zur Grenze des Modells für Eingabebilder und wird zuerst gesendet. Atlas Cloud verlangt bei manchen Modellen einen Link auf den eigenen Speicher; dafür lädt Invoke jedes Bild zu Atlas Cloud hoch, und nur dorthin.
+
+### Inpaint und Outpaint
+
+Modelle, deren Modi `inpaint` enthalten, können auf dem Canvas einen maskierten Bereich füllen und ein Bild über seine Ränder hinaus erweitern (Outpaint). Die Maske folgt der Canvas-Konvention: Schwarz markiert, was neu generiert wird, Weiß, was erhalten bleibt. Invoke wandelt sie in die Form um, die der Anbieter erwartet (ein Alphakanal bei OpenAI, ein Schwarz-Weiß-Bild bei Gemini Nano Banana 3), in der Größe des Ausgangsbilds. Weiche Maskenränder werden hart, und eine Maske, die nichts neu generiert, wird abgelehnt. Beim Outpaint wird der transparente Bereich des Canvas vor dem Senden mit der gewählten Infill-Methode gefüllt, und das Ergebnis wird wie bei jedem Inpaint zurückgesetzt.
+
+### Modelle, die es nicht mehr gibt
+
+Anbieter schalten Modelle ab. Der Katalog hat DALL·E 3, GPT Image 1, 1 Mini und 1.5, Qwen Image Max, HiDream O1 und Seedream 5.0 Lite entfernt; ihre Nachfolger stehen auf der Seite des jeweiligen Anbieters. Ein installiertes Modell, das der Katalog nicht mehr definiert, wird als **Definition missing** angezeigt und kann nicht generieren; löschen Sie es im Modell-Manager.
 
 ## Kosten und Ratenbegrenzungen
 

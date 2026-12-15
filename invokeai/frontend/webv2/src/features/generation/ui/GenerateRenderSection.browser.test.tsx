@@ -1,5 +1,10 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
-import type { GenerateModelConfig, GenerateSettings, MainModelConfig } from '@features/generation/core/types';
+import type {
+  ExternalModelCapabilities,
+  GenerateModelConfig,
+  GenerateSettings,
+  MainModelConfig,
+} from '@features/generation/core/types';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
@@ -464,5 +469,59 @@ describe('GenerateRenderSection title defaults', () => {
     });
     expect(draftStore?.getSnapshot()).toMatchObject({ seed: 42, seedMode: 'fixed' });
     expect(isMarked()).toBe(false);
+  });
+});
+
+describe('GenerateRenderSection hosted models', () => {
+  seedArchitectureCapabilities();
+
+  const hosted = (capabilities: ExternalModelCapabilities) =>
+    ({
+      base: 'external',
+      capabilities,
+      default_settings: { guidance: 3.5, steps: 28 },
+      format: 'external_api',
+      key: 'hosted',
+      name: 'Hosted',
+      panel_schema: { generation: [{ name: 'guidance', number_input_max: 20, number_input_min: 0.5, slider_max: 10 }] },
+      provider_id: 'atlas',
+      type: 'external_image_generator',
+    }) as GenerateModelConfig;
+  const hasLabel = (label: string) => slidersNamed(label).length > 0;
+
+  it('shows only the sampling controls the model supports, at the defaults it declares', async () => {
+    await render(hosted({ modes: ['txt2img'], supports_guidance: true, supports_steps: true }));
+
+    expect(hasLabel('Steps')).toBe(true);
+    expect(hasLabel('CFG')).toBe(true);
+    expect(draftStore?.getSnapshot()).toMatchObject({ cfgScale: 3.5, steps: 28 });
+    expect(summaryText()).toBe('28 · CFG 3.5');
+
+    await settle(() => root?.unmount());
+    host?.remove();
+    await render(hosted({ modes: ['txt2img'], supports_steps: true }));
+
+    expect(hasLabel('Steps')).toBe(true);
+    expect(hasLabel('CFG')).toBe(false);
+  });
+
+  it('hides the section when the model has no sampling control, seed or canvas strength', async () => {
+    await render(hosted({ modes: ['txt2img'] }));
+
+    expect(host?.querySelector('.generate-section')).toBeNull();
+  });
+
+  it('adds the canvas strength only for a model that supports it', async () => {
+    harness.invocationSourceId = 'canvas';
+    await render(hosted({ modes: ['txt2img', 'img2img'], supports_strength: true }));
+
+    expect(host?.querySelector('[data-testid="strength-field"]')).not.toBeNull();
+    expect(hasLabel('Steps')).toBe(false);
+
+    await settle(() => root?.unmount());
+    host?.remove();
+    await render(hosted({ modes: ['txt2img', 'img2img'], supports_seed: true }));
+
+    expect(host?.querySelector('[data-testid="strength-field"]')).toBeNull();
   });
 });

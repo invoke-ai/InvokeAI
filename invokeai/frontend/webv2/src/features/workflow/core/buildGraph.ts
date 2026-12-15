@@ -22,6 +22,11 @@ import {
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX, getCallSavedWorkflowGate } from './callSavedWorkflow';
 import { createWorkflowId, nodeAcceptsExtraInputs } from './document';
 import {
+  EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
+  EXTERNAL_OPTION_FIELD_PREFIX,
+  getWorkflowNodeProviderOptions,
+} from './externalImageOptions';
+import {
   isDirectInputField,
   isNamedAutoBoard,
   isRequiredBoardField,
@@ -275,6 +280,14 @@ export const compileProjectGraph = (
       .map(({ name }) => ({ name, value: undefined }));
 
     for (const instance of [...Object.values(node.data.inputs), ...absentBoards]) {
+      // Folded into `provider_options` below.
+      if (
+        node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE &&
+        instance.name.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)
+      ) {
+        continue;
+      }
+
       const inputTemplate = getNodeInputTemplate(node, template, instance.name);
 
       if (
@@ -315,6 +328,10 @@ export const compileProjectGraph = (
 
     if (node.data.type === 'call_saved_workflow') {
       graphNode.workflow_inputs = workflowInputs;
+    }
+
+    if (node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE) {
+      graphNode.provider_options = getWorkflowNodeProviderOptions(node, document.edges);
     }
 
     backendGraph.nodes[node.id] = graphNode as WorkflowBackendGraph['nodes'][string];

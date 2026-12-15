@@ -8,6 +8,7 @@ import {
   galleryImageWorkflowOptions,
   galleryVideoMetadataOptions,
 } from '@features/gallery/queries';
+import { useModelsSelector } from '@features/models';
 import { canCopyText, copyText } from '@platform/browser/clipboard';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { IconButton, Scrollable, Tooltip } from '@platform/ui';
@@ -23,6 +24,7 @@ import {
   type ImageActions,
   type ImageRecallCapabilities,
   type ImageRecallKind,
+  readRecordedModelRef,
 } from '@workbench/image-actions';
 import { CopyIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -229,9 +231,18 @@ const ImageDetails = ({
   isLoading: boolean;
   metadata: GalleryImageMetadata | null;
 }) => {
-  const { t } = useTranslation(METADATA_NAMESPACES, { nsMode: 'fallback', useSuspense: false });
+  const { i18n, t } = useTranslation(METADATA_NAMESPACES, { nsMode: 'fallback', useSuspense: false });
+  const recordedModel = useModelsSelector((snapshot) => {
+    const ref = readRecordedModelRef(metadata?.model);
+
+    return ref?.key ? snapshot.modelsByKey.get(ref.key) : undefined;
+  });
   const entries = [
-    ...parsePreviewMetadata(metadata, { kind: 'image', t }),
+    ...parsePreviewMetadata(metadata, {
+      externalOptions: { language: i18n.resolvedLanguage, options: recordedModel?.options ?? [] },
+      kind: 'image',
+      t,
+    }),
     ...(image
       ? [{ key: 'sourceRun', label: t('widgets.preview.fields.sourceRun'), value: image.sourceQueueItemId }]
       : []),

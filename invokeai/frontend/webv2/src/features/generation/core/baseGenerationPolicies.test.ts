@@ -1,3 +1,5 @@
+import type { ModelConfig } from '@features/models';
+
 import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
@@ -294,6 +296,28 @@ describe('architecture policy, read from the backend capability table', () => {
       expect(pickFallbackGenerateModel([unconditional])).toBeUndefined();
     });
 
+    it('never selects or falls back to a hosted model that is locked', () => {
+      const hosted = (key: string, overrides: Record<string, unknown> = {}) =>
+        ({
+          base: 'external',
+          capabilities: { modes: ['txt2img'] },
+          format: 'external_api',
+          key,
+          name: key,
+          provider_id: 'gemini',
+          provider_model_id: key,
+          type: 'external_image_generator',
+          ...overrides,
+        }) as unknown as ModelConfig;
+      const open = hosted('open');
+
+      expect(isGenerateModelSelectable(open)).toBe(true);
+      expect(isGenerateModelSelectable(hosted('gone', { definition_missing: true }))).toBe(false);
+      expect(isGenerateModelSelectable(hosted('new', { locked_version: '9.0.0' }))).toBe(false);
+      expect(pickFallbackGenerateModel([hosted('gone', { definition_missing: true }), open])).toBe(open);
+      expect(pickFallbackGenerateModel([hosted('gone', { definition_missing: true })])).toBeUndefined();
+    });
+
     it('starts a fresh project on a model that runs without a reference frame when one is present', () => {
       const i2v = createModel('wan', { key: 'i2v', variant: 'i2v_a14b' });
       const t2v = createModel('wan', { key: 't2v', variant: 't2v_a14b' });
@@ -565,22 +589,6 @@ describe('component policies', () => {
     );
   });
 
-  it('rejects external image generators without a registered invocation node', () => {
-    const model: GenerateModelConfig = {
-      base: 'external',
-      capabilities: { modes: ['txt2img'] },
-      format: 'external_api',
-      key: 'external-unknown',
-      name: 'Unknown External Provider',
-      provider_id: 'future-provider',
-      type: 'external_image_generator',
-    };
-
-    expect(getGenerationValidationReasons(model, createSettings(model))).toContain(
-      "No invocation node registered for external provider 'future-provider'."
-    );
-  });
-
   it('rejects dimensions above the provider maximum on either axis', () => {
     const model: GenerateModelConfig = {
       ...externalModel,
@@ -597,12 +605,136 @@ describe('component policies', () => {
     }
   });
 
+  describe('hosted edit models and sampling ranges', () => {
+    const editModel: GenerateModelConfig = {
+      ...externalModel,
+      capabilities: {
+        min_input_images: 1,
+        modes: ['txt2img', 'img2img'],
+        supports_guidance: true,
+        supports_reference_images: true,
+        supports_steps: true,
+      },
+      panel_schema: {
+        generation: [
+          { name: 'steps', number_input_max: 50, number_input_min: 1 },
+          { name: 'guidance', number_input_max: 20, number_input_min: 1 },
+        ],
+      },
+    };
+    const withReference = (): Partial<GenerateSettings> => ({
+      referenceImages: [
+        {
+          id: 'reference',
+          isEnabled: true,
+          config: {
+            type: 'external_reference_image',
+            image: referenceImage,
+          },
+        },
+      ],
+    });
+
+    it('names the missing input image instead of leaving the failure to the backend', () => {
+      expect(getGenerationValidationReasons(editModel, createSettings(editModel))).toEqual([
+        'External Model needs at least one reference image.',
+      ]);
+      expect(getGenerationValidationReasons(editModel, createSettings(editModel, withReference()))).toEqual([]);
+      // An edit supplies the init image itself.
+      expect(getGenerationValidationReasons(editModel, createSettings(editModel), 'img2img')).toEqual([]);
+    });
+
+    it('counts the init image of an edit against the input image limit', () => {
+      const limited: GenerateModelConfig = {
+        ...editModel,
+        capabilities: { ...editModel.capabilities, max_reference_images: 1 },
+      };
+      const settings = createSettings(limited, withReference());
+
+      expect(getGenerationValidationReasons(limited, settings)).toEqual([]);
+      expect(getGenerationValidationReasons(limited, settings, 'img2img')).toEqual([
+        'External Model takes at most 1 input images, the image being edited included: turn off a reference image.',
+      ]);
+      // Readiness cannot see whether the frame will supply an init image.
+      expect(
+        getGenerateInvocationIssues({ ...settings, model: limited }, { canvasFrame: { height: 512, width: 512 } })
+      ).toEqual([]);
+    });
+
+    it('targets each out-of-range field, steps by its own name', () => {
+      const settings = createSettings(editModel, { ...withReference(), cfgScale: 25, steps: 0 });
+
+      expect(getGenerationValidationIssues(editModel, settings).map(({ target }) => target)).toEqual([
+        { field: 'steps', section: 'render' },
+        { field: 'cfgScale', section: 'render' },
+      ]);
+    });
+
+    it('names an input overflow once when the total image limit is exceeded by the same image', () => {
+      const budget: GenerateModelConfig = {
+        ...editModel,
+        capabilities: { ...editModel.capabilities, max_reference_images: 14, max_total_images: 15 },
+      };
+      const settings = createSettings(budget, {
+        referenceImages: Array.from({ length: 14 }, (_, i) => ({
+          id: `reference-${i}`,
+          isEnabled: true,
+          config: { type: 'external_reference_image' as const, image: referenceImage },
+        })),
+      });
+
+      expect(getGenerationValidationReasons(budget, settings, 'img2img')).toEqual([
+        'External Model takes at most 14 input images, the image being edited included: turn off a reference image.',
+      ]);
+    });
+
+    it('clamps steps and guidance to the selected hosted model range and reports the change', () => {
+      const result = getGenerateModelSelectionResult({
+        currentValues: createSettings(createModel('sdxl'), { cfgScale: 0.2, steps: 100 }),
+        model: editModel,
+        models: [],
+      });
+
+      expect(result.settings).toMatchObject({ cfgScale: 1, steps: 50 });
+      expect(result.changes).toEqual(
+        expect.arrayContaining([
+          { kind: 'adjusted', subject: 'guidance' },
+          { kind: 'adjusted', subject: 'steps' },
+        ])
+      );
+    });
+
+    it('leaves the Canvas readiness check to the compile, which knows the frame content', () => {
+      const values = { ...createSettings(editModel), model: editModel };
+
+      expect(getGenerateInvocationIssues(values, { canvasFrame: { height: 512, width: 512 } })).toEqual([]);
+      expect(getGenerateInvocationIssues(values)).toHaveLength(1);
+    });
+
+    it('rejects steps and guidance outside the model range, as the server does', () => {
+      const settings = createSettings(editModel, { ...withReference(), cfgScale: 25, steps: 0 });
+
+      expect(getGenerationValidationReasons(editModel, settings)).toEqual([
+        'Steps must be at least 1 for External Model.',
+        'Guidance must be at most 20 for External Model.',
+      ]);
+      expect(getGenerationValidationReasons(externalModel, createSettings(externalModel, { cfgScale: 25 }))).toEqual(
+        []
+      );
+    });
+  });
+
   it('warns when only visible Canvas content would exceed the reference budget', () => {
     const model: GenerateModelConfig = {
       ...externalModel,
       provider_id: 'seedream',
       provider_model_id: 'seedream-4-5-251128',
-      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true, max_reference_images: 14 },
+      capabilities: {
+        modes: ['txt2img', 'img2img'],
+        supports_reference_images: true,
+        max_reference_images: 15,
+        max_total_images: 15,
+      },
     };
     const settings = createSettings(model, {
       referenceImages: Array.from({ length: 14 }, (_, i) => ({

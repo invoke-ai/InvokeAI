@@ -47,6 +47,7 @@ const gptImage: ExternalModelSettingsModel = {
     allowed_aspect_ratios: ['1:1', '3:2', '2:3'],
     max_images_per_request: 10,
     modes: ['txt2img', 'img2img'],
+    supports_negative_prompt: true,
     supports_reference_images: true,
   },
   default_settings: { height: 1024, num_images: 1, width: 1024 },

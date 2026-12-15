@@ -15,7 +15,12 @@ import {
   SUPPORTED_GENERATE_BASES,
   type SupportedGenerateBase,
 } from '@features/generation/core/supportedBases';
-import { getArchitectureFeatures, hasArchitectureCapabilities, isFluxFillModel } from '@features/models/architectures';
+import {
+  getArchitectureFeatures,
+  hasArchitectureCapabilities,
+  isFluxFillModel,
+  isLockedExternalModel,
+} from '@features/models/architectures';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { SEED_MAX } from '@platform/core/seed';
 
@@ -79,14 +84,17 @@ import {
 } from './componentSlots';
 import { MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
 import { DEFAULT_DYNAMIC_PROMPTS_SETTINGS } from './dynamicPrompts';
+import { reconcileExternalOptions } from './externalOptions';
 import {
+  clampToExternalSamplingControl,
   getExternalAspectRatioSizes,
   getExternalReferenceImages,
   getExternalResolutionPresets,
-  isSeedreamBatchModel,
+  getExternalMaxTotalImages,
+  getExternalSamplingControl,
+  getExternalSamplingReason,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
-  SEEDREAM_BATCH_MAX_TOTAL_IMAGES,
 } from './externalProvider';
 import { createUntranslatedGenerationIssue, type GenerationIssue, type GenerationIssueFix } from './generationIssues';
 import {
@@ -303,16 +311,20 @@ const getRecordGuidanceValue = (
 export const getGenerationDefaults = (model: GenerateModelConfig | undefined) => {
   const config = getBaseGenerationConfig(model);
   const defaults = model?.default_settings as GenerateDefaultSettings;
+  // A hosted model's panel ranges bound its defaults, and a control it lacks keeps the fallback it never sends.
+  const externalSteps = getExternalSamplingControl(model, 'steps');
+  const externalGuidance = getExternalSamplingControl(model, 'guidance');
+  const cfgScale = getNumber(getRecordGuidanceValue(defaults, config.guidanceLabel), config.defaults.cfgScale);
+  const steps = Math.max(1, Math.round(getNumber(defaults?.steps, config.defaults.steps)));
 
   return {
     cfgRescaleMultiplier: getNumber(defaults?.cfg_rescale_multiplier, 0),
     // Clamp editable model defaults so reset cannot restore blocked values.
-    cfgScale: clampGuidance(
-      getNumber(getRecordGuidanceValue(defaults, config.guidanceLabel), config.defaults.cfgScale),
-      config.guidance
-    ),
+    cfgScale: externalGuidance
+      ? clampToExternalSamplingControl(externalGuidance, cfgScale)
+      : clampGuidance(cfgScale, config.guidance),
     scheduler: defaults?.scheduler ?? config.defaults.scheduler,
-    steps: Math.max(1, Math.round(getNumber(defaults?.steps, config.defaults.steps))),
+    steps: externalSteps ? Math.round(clampToExternalSamplingControl(externalSteps, steps)) : steps,
     vaePrecision: defaults?.vae_precision === 'fp16' ? ('fp16' as const) : ('fp32' as const),
   };
 };
@@ -516,9 +528,12 @@ export const isSupportedGenerateModel = <T extends { base: string; type: string 
 /** Wan I2V-A14B denoises only from a reference frame, which Generate has no input for. */
 const needsReferenceFrame = (model: ModelConfig): boolean => model.base === 'wan' && model.variant === 'i2v_a14b';
 
-/** Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. */
+/**
+ * Unconditional Ideogram branches and locked hosted models (no definition, or a newer Invoke needed) stay resolvable
+ * but unselectable; Wan's other expert can span the schedule.
+ */
 export const isGenerateModelSelectable = <T extends ModelConfig>(model: T): model is T & GenerateModelConfig =>
-  isSupportedGenerateModel(model) && !isIdeogram4UnconditionalBranch(model);
+  isSupportedGenerateModel(model) && !isIdeogram4UnconditionalBranch(model) && !isLockedExternalModel(model);
 
 /**
  * The model a fresh project starts on, or the Generate form falls back to when none is chosen: the first one Generate
@@ -562,17 +577,6 @@ export const getPromptHistoryRecallPatch = ({
 
   return patch;
 };
-
-export const EXTERNAL_PROVIDER_NODE_TYPES: Record<string, string> = {
-  alibabacloud: 'alibabacloud_image_generation',
-  atlascloud: 'atlascloud_image_generation',
-  gemini: 'gemini_image_generation',
-  openai: 'openai_image_generation',
-  seedream: 'seedream_image_generation',
-};
-
-export const getExternalProviderNodeType = (providerId: unknown): string | null =>
-  typeof providerId === 'string' ? (EXTERNAL_PROVIDER_NODE_TYPES[providerId] ?? null) : null;
 
 const EMPTY_COMPONENT_SLOTS = Object.fromEntries(
   GENERATE_COMPONENT_VALUE_KEYS.map((setting) => [setting, null])
@@ -642,13 +646,7 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     pidMode: 'off',
     pidSteps: DEFAULT_PID_STEPS,
     externalImageSize: null,
-    openaiQuality: 'auto',
-    openaiBackground: 'auto',
-    openaiInputFidelity: null,
-    geminiTemperature: null,
-    geminiThinkingLevel: null,
-    seedreamWatermark: false,
-    seedreamOptimizePrompt: false,
+    externalOptions: {},
     referenceImages: [],
     refinerModel: null,
     refinerSteps: DEFAULT_REFINER_STEPS,
@@ -801,6 +799,7 @@ export type GenerateModelSwitchSubject =
   | 'colorCompensation'
   | 'concepts'
   | 'guidance'
+  | 'steps'
   | 'hiDiffusion'
   | 'referenceImages'
   | 'seamless'
@@ -2716,6 +2715,10 @@ const getSettingsWithCompatibleModelSelections = (
     }
 
     nextSettings.externalImageSize = resolveExternalImageSize(nextSettings, model);
+
+    if (model.type === 'external_image_generator') {
+      nextSettings.externalOptions = reconcileExternalOptions(model, settings.externalOptions);
+    }
   }
 
   // Concepts stay listed; only the ones that ran before and stop now are reported.
@@ -2803,11 +2806,27 @@ const getSettingsWithCompatibleModelSelections = (
   }
 
   // Clamp and report during selection; validation remains the backstop for other write paths.
-  const clampedGuidance = clampGuidance(nextSettings.cfgScale, getBaseGenerationConfig(model).guidance);
+  const externalSteps = getExternalSamplingControl(model, 'steps');
+  const externalGuidance = getExternalSamplingControl(model, 'guidance');
+  const clampedGuidance =
+    model.type === 'external_image_generator'
+      ? externalGuidance
+        ? clampToExternalSamplingControl(externalGuidance, nextSettings.cfgScale)
+        : nextSettings.cfgScale
+      : clampGuidance(nextSettings.cfgScale, getBaseGenerationConfig(model).guidance);
 
   if (clampedGuidance !== nextSettings.cfgScale) {
     nextSettings.cfgScale = clampedGuidance;
     change('guidance', 'adjusted');
+  }
+
+  if (externalSteps) {
+    const clampedSteps = Math.round(clampToExternalSamplingControl(externalSteps, nextSettings.steps));
+
+    if (clampedSteps !== nextSettings.steps) {
+      nextSettings.steps = clampedSteps;
+      change('steps', 'adjusted');
+    }
   }
 
   if (!uiPolicy.clipSkipMax && nextSettings.clipSkip !== 0) {
@@ -3575,7 +3594,9 @@ const FLUX_FILL_MODE_REASON =
 export const getGenerationValidationIssues = (
   model: GenerateModelConfig,
   settings: GenerateSettings,
-  mode: GenerationValidationMode = 'txt2img'
+  mode: GenerationValidationMode = 'txt2img',
+  /** Canvas readiness cannot see the frame's content, which may be the init image a hosted edit model needs. */
+  { frameContentUnknown = false }: { frameContentUnknown?: boolean } = {}
 ): GenerationIssue[] => {
   if (!hasArchitectureCapabilities()) {
     // Keep core independent of the load-state store; failures direct callers to retry.
@@ -3629,31 +3650,77 @@ export const getGenerationValidationIssues = (
   }
 
   if (model.type === 'external_image_generator') {
-    // Canvas compiles reject outpainting themselves, and readiness asks providers by their own modes.
-    const providerMode: ExternalGenerationMode = mode === 'outpaint' || mode === 'canvasFrame' ? 'txt2img' : mode;
+    // Outpaint is a provider inpaint, whose mask the Canvas builds; readiness asks providers by their own modes.
+    const providerMode: ExternalGenerationMode =
+      mode === 'outpaint' ? 'inpaint' : mode === 'canvasFrame' ? 'txt2img' : mode;
     const modeReason = getExternalModeReason(model, providerMode);
 
     if (modeReason) {
       issues.push(createUntranslatedGenerationIssue(modeReason, MODEL_TARGET));
     }
 
-    if (!getExternalProviderNodeType(model.provider_id)) {
+    for (const name of ['steps', 'guidance'] as const) {
+      const reason = getExternalSamplingReason(model, name, name === 'steps' ? settings.steps : settings.cfgScale);
+
+      if (reason) {
+        issues.push(
+          createUntranslatedGenerationIssue(reason, {
+            field: name === 'steps' ? 'steps' : 'cfgScale',
+            section: 'render',
+          })
+        );
+      }
+    }
+
+    const minInputImages = model.capabilities?.min_input_images ?? null;
+    const referenceCount = getExternalReferenceImages(settings, model).length;
+
+    if (
+      minInputImages !== null &&
+      !frameContentUnknown &&
+      referenceCount + (providerMode === 'txt2img' ? 0 : 1) < minInputImages
+    ) {
       issues.push(
         createUntranslatedGenerationIssue(
-          `No invocation node registered for external provider '${model.provider_id ?? ''}'.`,
-          MODEL_TARGET
+          minInputImages === 1
+            ? `${model.name} needs at least one reference image.`
+            : `${model.name} needs at least ${minInputImages} reference images.`,
+          REFERENCE_IMAGES_TARGET
+        )
+      );
+    }
+
+    // The model's input limit counts the init image of an edit together with the reference images. More references
+    // than the limit are reported by the shared reference check.
+    const maxInputImages = model.capabilities?.max_reference_images ?? null;
+    const inputImages = referenceCount + (providerMode === 'txt2img' ? 0 : 1);
+
+    const exceedsInputLimit =
+      maxInputImages !== null &&
+      !frameContentUnknown &&
+      referenceCount <= maxInputImages &&
+      inputImages > maxInputImages;
+
+    if (exceedsInputLimit) {
+      issues.push(
+        createUntranslatedGenerationIssue(
+          `${model.name} takes at most ${maxInputImages} input images, the image being edited included: turn off a reference image.`,
+          REFERENCE_IMAGES_TARGET
         )
       );
     }
 
     // Every request emits one output, and the Canvas edit modes add the composite as one init image.
-    if (isSeedreamBatchModel(model)) {
+    const maxTotalImages = getExternalMaxTotalImages(model);
+
+    // The same overflow is named once, by the input limit.
+    if (maxTotalImages !== null && !exceedsInputLimit) {
       const totalImages = getExternalReferenceImages(settings, model).length + (providerMode === 'txt2img' ? 0 : 1) + 1;
 
-      if (totalImages > SEEDREAM_BATCH_MAX_TOTAL_IMAGES) {
+      if (totalImages > maxTotalImages) {
         issues.push(
           createUntranslatedGenerationIssue(
-            `${model.name} supports at most ${SEEDREAM_BATCH_MAX_TOTAL_IMAGES} images total (reference + init + output), got ${totalImages}.`,
+            `${model.name} supports at most ${maxTotalImages} images total (reference + init + output), got ${totalImages}.`,
             REFERENCE_IMAGES_TARGET
           )
         );
@@ -3701,17 +3768,19 @@ export const needsEmptyCanvasFrameForReferenceBudget = (
   model: GenerateModelConfig | undefined,
   settings: Pick<GenerateSettings, 'referenceImages'>
 ): boolean => {
+  const maxTotalImages = getExternalMaxTotalImages(model);
+
   if (
     !model ||
     model.type !== 'external_image_generator' ||
-    !isSeedreamBatchModel(model) ||
+    maxTotalImages === null ||
     !model.capabilities?.modes?.includes('txt2img') ||
     !model.capabilities.modes.includes('img2img')
   ) {
     return false;
   }
 
-  return getExternalReferenceImages(settings, model).length + 1 === SEEDREAM_BATCH_MAX_TOTAL_IMAGES;
+  return getExternalReferenceImages(settings, model).length + 1 === maxTotalImages;
 };
 
 /** Shared by the Invoke route and the Generate form. Omit `models` while the catalog is unread. */
@@ -3737,7 +3806,8 @@ export const getGenerateInvocationIssues = (
           : 'img2img'
         : canvasFrame
           ? 'canvasFrame'
-          : 'txt2img'
+          : 'txt2img',
+      { frameContentUnknown: providerModes !== null }
     ),
     ...(models ? getGenerationModelAvailabilityIssues(model, values, models) : []),
   ];

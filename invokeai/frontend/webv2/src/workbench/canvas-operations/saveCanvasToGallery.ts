@@ -28,7 +28,7 @@ import {
 } from '@platform/state/accountLifecycle';
 import { readCanvasCompositingSettings } from '@workbench/widgets/canvas/invoke/canvasCompositing';
 import { readCanvasScaling } from '@workbench/widgets/canvas/invoke/canvasScaling';
-import { readCanvasDenoisingStrength } from '@workbench/widgets/canvas/invoke/canvasStrength';
+import { getCanvasStrengthDefault, readCanvasDenoisingStrength } from '@workbench/widgets/canvas/invoke/canvasStrength';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 
 import type { CanvasCompositeExportEngine, CanvasCompositeRegion } from './exportCanvasComposite';
@@ -187,7 +187,10 @@ export const saveCanvasToGallery = async (options: {
       canvas_v3_metadata: recordCanvasMetadata(exported.document, {
         models: getModelsSnapshot().models,
         settings: {
-          strength: readCanvasDenoisingStrength(canvasValues),
+          strength: readCanvasDenoisingStrength(
+            canvasValues,
+            getCanvasStrengthDefault(getProjectWidgetValues(capturedProject, 'generate'))
+          ),
           compositing: readCanvasCompositingSettings(canvasValues),
           scaling: readCanvasScaling(canvasValues),
         },

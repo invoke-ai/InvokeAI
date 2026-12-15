@@ -2,7 +2,7 @@ import type { ComponentSlotDefinition } from '@features/generation/core/componen
 import type { BackendGraphContract, GraphContract } from '@features/generation/core/contracts';
 import type { DynamicPromptsSeedBehaviour } from '@features/generation/core/dynamicPrompts';
 import type { PromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
-import type { ModelRole } from '@features/models';
+import type { ExternalModelOption, ModelRole } from '@features/models';
 import type { SeedMode } from '@platform/core/seed';
 
 export type ModelIdentifierConfig = {
@@ -52,13 +52,34 @@ export interface ExternalResolutionPreset {
   height: number;
 }
 
+/** A numeric control's range from the model's `panel_schema.generation`; unset bounds fall back to the UI's own. */
+export interface ExternalPanelControl {
+  name: string;
+  slider_min?: number | null;
+  slider_max?: number | null;
+  number_input_min?: number | null;
+  number_input_max?: number | null;
+  fine_step?: number | null;
+  coarse_step?: number | null;
+  marks?: number[] | null;
+}
+
 /** The capability matrix the backend records for an external model (`ExternalModelCapabilities`). */
 export interface ExternalModelCapabilities {
   modes?: string[];
   supports_seed?: boolean;
   supports_negative_prompt?: boolean;
+  supports_steps?: boolean;
+  supports_guidance?: boolean;
+  supports_strength?: boolean;
   supports_reference_images?: boolean;
+  /** Init and reference images a request needs together; an edit-only model sets 1. */
+  min_input_images?: number | null;
+  /** How the provider takes an inpaint mask; `none` for models without inpainting. */
+  mask_format?: 'alpha' | 'binary' | 'none';
   max_reference_images?: number | null;
+  /** Init, reference and output images of one request together. */
+  max_total_images?: number | null;
   max_images_per_request?: number | null;
   max_image_size?: ExternalImageSize | null;
   allowed_aspect_ratios?: string[] | null;
@@ -73,10 +94,16 @@ export type ExternalImageGeneratorModelConfig = ModelIdentifierConfig & {
   format: 'external_api';
   provider_id?: string;
   capabilities?: ExternalModelCapabilities | null;
+  /** Catalog-declared request options; null or absent when the model declares none. */
+  options?: ExternalModelOption[] | null;
+  panel_schema?: { generation?: ExternalPanelControl[] | null } | null;
   default_settings?: {
     width?: number | null;
     height?: number | null;
     num_images?: number | null;
+    steps?: number | null;
+    guidance?: number | null;
+    strength?: number | null;
   } | null;
 };
 
@@ -313,15 +340,8 @@ export interface GenerateSettings extends ComponentSlotSettings {
   pidSteps: number;
   /** A provider's named size (e.g. `1K`); sent only when the selected model lists it in a resolution preset. */
   externalImageSize: string | null;
-  openaiQuality: OpenAIImageQuality;
-  openaiBackground: OpenAIImageBackground;
-  /** Null lets OpenAI pick; only meaningful with image inputs. */
-  openaiInputFidelity: OpenAIInputFidelity | null;
-  /** Null uses the provider default. */
-  geminiTemperature: number | null;
-  geminiThinkingLevel: GeminiThinkingLevel | null;
-  seedreamWatermark: boolean;
-  seedreamOptimizePrompt: boolean;
+  /** Values of the selected external model's catalog options by key; a missing key means the declared default. */
+  externalOptions: ExternalOptionValues;
   /** SDXL only: a refiner-family main model that finishes the schedule from `refinerStart`; null runs none. */
   refinerModel: MainModelConfig | null;
   refinerSteps: number;
@@ -344,10 +364,8 @@ export type DynamicPromptsSettings = Pick<
   | 'dynamicPromptsSeedBehaviour'
 >;
 
-export type OpenAIImageQuality = 'auto' | 'high' | 'medium' | 'low';
-export type OpenAIImageBackground = 'auto' | 'transparent' | 'opaque';
-export type OpenAIInputFidelity = 'low' | 'high';
-export type GeminiThinkingLevel = 'minimal' | 'high';
+/** Null selects the provider's own default for a nullable option. */
+export type ExternalOptionValues = Record<string, string | number | boolean | null>;
 
 /**
  * - `off`: ordinary VAE decode.
