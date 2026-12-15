@@ -148,6 +148,8 @@ def test_pruned_single_file_admits_fp32_casts_before_allocation(tmp_path, monkey
     monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
     monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: host_bytes_needed - int(not fits))
 
+    make_room = MagicMock(wraps=cache.make_room)
+    monkeypatch.setattr(cache, "make_room", make_room)
     casts = MagicMock(wraps=int8_convrot.cast_unquantized)
     monkeypatch.setattr(int8_convrot, "cast_unquantized", casts)
     try:
@@ -156,6 +158,9 @@ def test_pruned_single_file_admits_fp32_casts_before_allocation(tmp_path, monkey
             assert model.adaln_t_table.dtype == torch.float32
             torch.testing.assert_close(model.adaln_t_table, table.float(), rtol=0, atol=0)
             assert model.proj_out.weight.dtype == torch.float32
+            # The cache makes room for the whole widened model, not only the tensors that were cast.
+            model_bytes = sum(t.nelement() * t.element_size() for t in model.state_dict().values())
+            assert make_room.call_args.args[0] == model_bytes
         else:
             with pytest.raises(MemoryError, match="Insufficient host memory"):
                 _load(path, ram_cache=cache)

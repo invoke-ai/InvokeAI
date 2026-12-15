@@ -963,6 +963,10 @@ def split_int8_convrot_layers(
         if path in surviving:
             continue
         weight, scale = sd[f"{path}.weight"], sd[f"{path}.weight_scale"]
+        if weight.dtype != torch.int8:
+            # As the int8 linears refuse it: a repack that stored the weight dense but left its marker would be
+            # multiplied by a scale it no longer needs.
+            raise ValueError(f"'{path}' is marked {marker.get('format')} but its weight is {weight.dtype}, not int8.")
         check_int8_scale_layout(path, weight, scale)
         layout = marker_layout(marker)
         if (layout.convrot or layout.packed_int4) and weight.dim() != 2:

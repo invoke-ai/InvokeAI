@@ -111,6 +111,18 @@ def test_int8_islands_compute_like_the_dense_weights(tmp_path) -> None:
         torch.testing.assert_close(module.weight.data, dense, rtol=0, atol=0)
 
 
+def test_a_dense_island_with_a_stale_int8_marker_is_refused(tmp_path) -> None:
+    """Decoding it would multiply a weight that is already dense by its leftover scale."""
+    torch.manual_seed(0)
+    sd = _tiny_remote_code_state_dict()
+    sd["final_layer.video_out.weight"] = _quantize_unrotated(sd, "final_layer.video_out").to(torch.bfloat16)
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+
+    with pytest.raises(ValueError, match="'proj_out' is marked int8_tensorwise but its weight is torch.bfloat16"):
+        _load(path)
+
+
 def test_the_full_model_widens_its_own_islands(tmp_path) -> None:
     """The full model's list differs from the pruned one's: its timestep MLP is an island, its AdaLN is not."""
     sd = {key: tensor.to(torch.bfloat16) for key, tensor in _tiny_remote_code_state_dict().items()}
