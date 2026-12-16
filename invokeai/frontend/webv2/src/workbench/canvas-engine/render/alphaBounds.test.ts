@@ -98,6 +98,46 @@ describe('alphaBounds', () => {
     pixels.data.fill(255, 4 * 4 * 4);
     expect(isEmpty(alphaBounds(pixels))).toBe(true);
   });
+
+  it('matches a whole-buffer reference scan on random sparse buffers, word-aligned or not', () => {
+    let seed = 7;
+    const random = (limit: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % limit;
+    };
+    for (let trial = 0; trial < 400; trial += 1) {
+      const width = 1 + random(24);
+      const height = 1 + random(24);
+      const shift = trial % 2;
+      const data = new Uint8ClampedArray(width * height * 4 + shift).subarray(shift);
+      for (let dot = random(6); dot > 0; dot -= 1) {
+        data[random(width * height) * 4 + 3] = 1 + random(255);
+      }
+      let reference = { maxX: -1, maxY: -1, minX: width, minY: height };
+      for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          if (data[(y * width + x) * 4 + 3] !== 0) {
+            reference = {
+              maxX: Math.max(reference.maxX, x),
+              maxY: Math.max(reference.maxY, y),
+              minX: Math.min(reference.minX, x),
+              minY: Math.min(reference.minY, y),
+            };
+          }
+        }
+      }
+      const expected =
+        reference.maxX < 0
+          ? { height: 0, width: 0, x: 0, y: 0 }
+          : {
+              height: reference.maxY - reference.minY + 1,
+              width: reference.maxX - reference.minX + 1,
+              x: reference.minX,
+              y: reference.minY,
+            };
+      expect(alphaBounds({ data, height, width })).toEqual(expected);
+    }
+  });
 });
 
 describe('hasVisiblePixels', () => {

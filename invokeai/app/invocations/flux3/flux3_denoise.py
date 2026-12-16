@@ -26,7 +26,7 @@ from invokeai.app.invocations.metadata import (
 from invokeai.app.invocations.model import TransformerField, VAEField
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux.sampling_utils import clip_timestep_schedule_fractional
-from invokeai.backend.flux2.latent_norm import bn_denormalize, bn_normalize, read_vae_bn_stats
+from invokeai.backend.flux2.latent_norm import bn_denormalize, bn_normalize, load_vae_bn_stats
 from invokeai.backend.flux2.sampling_utils import pack_flux2, unpack_flux2
 from invokeai.backend.flux3.denoise import denoise
 from invokeai.backend.flux3.denoise_working_memory import estimate_flux3_denoise_working_memory
@@ -169,8 +169,7 @@ class Flux3DenoiseInvocation(BaseInvocation, WithMetadata):
             raise ValueError("A CFG Scale above 1 needs a negative conditioning.")
 
         vae_info = context.models.load(self.vae.vae)
-        with vae_info.model_on_device() as (_, vae):
-            bn_stats = read_vae_bn_stats(vae)
+        bn_stats = load_vae_bn_stats(vae_info)
         if bn_stats is None:
             raise ValueError("FLUX.3 needs the FLUX.2 VAE, whose latent statistics this VAE does not carry.")
         bn_mean, bn_std = bn_stats
@@ -237,6 +236,8 @@ class Flux3DenoiseInvocation(BaseInvocation, WithMetadata):
                 device=device,
                 dtype=compute_dtype,
             )
+
+        del vae_info
 
         batch_size = x.shape[0]
         txt = txt.expand(batch_size, -1, -1)

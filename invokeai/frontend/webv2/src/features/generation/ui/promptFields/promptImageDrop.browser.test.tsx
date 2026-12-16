@@ -25,9 +25,9 @@ vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) =>
   ...(await importOriginal<object>()),
   // Mock the context-bearing component and hook together to avoid unmatched module instances.
   GenerationModelSelect: stubs.ModelSelect,
+  useSelectedGalleryImage: () => stubs.selectedImage,
   useGenerationUi: () => ({
     capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-    gallery: { selectedImage: stubs.selectedImage },
     models: {
       catalog: [{ base: 'any', key: 'llava-1', name: 'LLaVA', type: 'llava_onevision' }],
       ensureLoaded: vi.fn(),

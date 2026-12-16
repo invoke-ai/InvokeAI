@@ -233,6 +233,20 @@ describe('incremental compositing produces the same coverage as recompositing ev
   });
 });
 
+it("a feathered stroke blurring only each frame's changed band matches blurring the whole stroke at once", () => {
+  const path = sweep();
+  const options = { hardness: 0.4, opacity: 0.8, size: 160, thinning: 0 };
+  const incremental = paint(path, 1, options);
+  const wholesale = paint(path, path.length, options);
+  expect(incremental.rect).toEqual(wholesale.rect);
+  // Unpremultiplied RGB is noise at near-zero alpha, so coverage compares alpha alone.
+  let worst = 0;
+  for (let i = 3; i < incremental.pixels.length; i += 4) {
+    worst = Math.max(worst, Math.abs(incremental.pixels[i]! - wholesale.pixels[i]!));
+  }
+  expect(worst).toBeLessThanOrEqual(2);
+});
+
 describe('two-point seed (Shift-click line)', () => {
   const alphaAt = ({ pixels, rect }: { pixels: Uint8ClampedArray; rect: Rect }, x: number, y: number): number => {
     if (x < rect.x || y < rect.y || x >= rect.x + rect.width || y >= rect.y + rect.height) {
