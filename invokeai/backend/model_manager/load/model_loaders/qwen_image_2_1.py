@@ -21,7 +21,7 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_size_by_fs,
+    TokenizerSizing,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
@@ -79,8 +79,6 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
-        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(model_path, SubModelType.Processor.value)
         if submodel_type is SubModelType.VisionEncoder:
             # A few hundred tensors of the encoder's folder, not the folder: reserving its ~17 GB for the tower
             # would evict models for nothing. Sized at the dtype they load in, whatever the file stores.
@@ -91,14 +89,12 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
             )
         return super().get_size_fs(config, model_path, submodel_type)
 
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(
-                model_path, SubModelType.Processor.value, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
-            )
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+            return TokenizerSizing(model_path / SubModelType.Processor.value, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if isinstance(config, Checkpoint_Config_Base):
@@ -210,6 +206,7 @@ class QwenImage21CheckpointModel(ModelLoader):
     split before any quantization side channel is read, so every quantized layer names a diffusers Linear.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
@@ -237,7 +234,7 @@ class QwenImage21CheckpointModel(ModelLoader):
         # The fused `img_mlp.gate_up` is split with its sidecars, so every quantized layer names a diffusers Linear.
         checkpoint = SingleFileCheckpoint.recover(
             sd,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             what="Qwen-Image-2.1",
             header_layers=header_layers,
             int8_in_header=False,
@@ -262,7 +259,7 @@ class QwenImage21CheckpointModel(ModelLoader):
             model_dtype,
             source_tensors_mapped=source_tensors_mapped,
             keep_fp8=keep_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             load=load,
             logger=self._logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -311,7 +308,9 @@ class QwenImage21GGUFCheckpointModel(ModelLoader):
         model = _build_transformer(sd)
         # What the model reads outside a matmul (the norms, `txt_in.text_norm` among them) and what the GGUF stores
         # unquantized cannot, or need not, stay packed.
-        unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
 
         load_state_dict_ignoring_extras(
             model, sd, source="Qwen-Image-2.1 GGUF checkpoint", assign=True, allow_missing=True

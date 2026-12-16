@@ -17,7 +17,6 @@ import { queryClient } from '@platform/query/client';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
-import { getCurrentBatchItems } from './currentBatchItems';
 import { clearProgressForQueueItemsWithResults } from './queueProgressCleanup';
 import { getQueueOpenWorkElsewhere, useQueueQueryScope } from './queueScope';
 
@@ -46,10 +45,13 @@ const onQueueRead = ({
   clearProgressForQueueItemsWithResults([current, next, ...items].filter((item) => item !== null));
 };
 
+/** The scope's read model query, as every queue surface reads it. */
+export const getScopedQueueReadModelOptions = (scope: QueueQueryScope) => getQueueReadModelOptions(scope, onQueueRead);
+
 const useQueueReadModel = () => {
   const scope = useQueueQueryScope();
 
-  return useQuery(getQueueReadModelOptions(scope, onQueueRead));
+  return useQuery(getScopedQueueReadModelOptions(scope));
 };
 
 /**
@@ -130,14 +132,6 @@ export const useNowNextItems = (): { current: QueueItemReadModel | null; next: Q
 
   return { current: data?.current ?? null, next: data?.next ?? null };
 };
-
-export const useCurrentBatchItems = (): QueueItemReadModel[] => {
-  const data = useQueueReadModel().data;
-
-  return data ? getCurrentBatchItems(data) : [];
-};
-
-export const useRecentItems = (): QueueItemReadModel[] => useQueueReadModel().data?.items ?? [];
 
 export const useQueueLoadState = (): { loadState: 'loading' | 'loaded' | 'error'; error: string | null } => {
   const query = useQueueReadModel();

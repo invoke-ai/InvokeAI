@@ -84,7 +84,8 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
 
 /**
  * POST /__faults overrides until POST /__reset: capabilities, `intermediatesCaller` (user/multiuser-admin enable auth),
- * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant) and calibration (mock-working-memory.mjs).
+ * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant), `missingImageFiles` (image names whose records stay
+ * listed while `/full` and `/thumbnail` answer 410; default none) and calibration (mock-working-memory.mjs).
  */
 const CAPABILITY_FAULTS = new Set(['ok', 'error', 'empty']);
 const INTERMEDIATES_CALLERS = new Set(['admin', 'user', 'multiuser-admin']);
@@ -98,6 +99,7 @@ const IMAGE_MOVE_TICKS = 2;
 const createFaults = () => ({
   capabilities: 'ok',
   imageMoves: 'idle',
+  missingImageFiles: [],
   intermediatesCaller: 'admin',
   workingMemory: 'ok',
 });
@@ -1437,6 +1439,16 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             });
           }
 
+          if (body.missingImageFiles !== undefined) {
+            const names = body.missingImageFiles;
+
+            if (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || !state.images.has(name))) {
+              return json(400, { detail: 'missingImageFiles must list existing image names' });
+            }
+
+            faults.missingImageFiles = [...names];
+          }
+
           if (imageMoves !== undefined && imageMoves !== null) {
             if (!IMAGE_MOVE_FAULTS.has(imageMoves)) {
               return json(400, { detail: `Unknown image moves fault: ${String(imageMoves)}` });
@@ -2193,7 +2205,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(200, scopedItems.find((item) => item.status === 'in_progress') ?? null);
         }
         if (action === 'next') {
-          return json(200, scopedItems.find((item) => item.status === 'pending' || item.status === 'waiting') ?? null);
+          // Like the backend: only a pending item is next; a waiting one has already started.
+          return json(200, scopedItems.find((item) => item.status === 'pending') ?? null);
         }
         if (action === 'list_all') {
           return json(200, scopedItems);
@@ -2298,7 +2311,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
           let canceled = 0;
           for (const item of scopedItems) {
-            if (item.status === 'pending' || item.status === 'in_progress') {
+            if (ACTIVE_QUEUE_STATUSES.has(item.status)) {
               item.status = 'canceled';
               canceled += 1;
             }
@@ -3149,10 +3162,13 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       }
 
       const imageAssetMatch = /^\/api\/v1\/images\/i\/([^/]+)\/(full|thumbnail)$/.exec(path);
-      if (method === 'GET' && imageAssetMatch) {
+      if ((method === 'GET' || method === 'HEAD') && imageAssetMatch) {
         const imageName = decodeURIComponent(imageAssetMatch[1]);
 
         const image = state.images.get(imageName);
+        if (image && faults.missingImageFiles.includes(imageName)) {
+          return json(410, { detail: 'Image file missing' });
+        }
         return image
           ? writePng(response, image, imageAssetMatch[2] === 'thumbnail')
           : json(404, { detail: 'Image not found' });

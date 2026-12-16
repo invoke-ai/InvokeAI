@@ -16,6 +16,8 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.weigh
     PinHolder,
     storage_keys,
 )
+from invokeai.backend.util import devices
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 
 MB = 2**20
 CUDA0 = torch.device("cuda", 0)
@@ -641,6 +643,18 @@ def test_a_dedicated_cuda_holder_never_samples_host_memory(fake_streaming, monke
     registry.release(holder)
 
 
+def test_windows_pin_needs_cuda_room_even_without_a_working_reserve(fake_streaming, monkeypatch):
+    registry, runtime = fake_streaming
+    patch_integrated_cuda(monkeypatch, platform="win32", cuda_free_bytes=MB - 1)
+    monkeypatch.setattr(weight_streaming, "sys", devices.sys)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 8 * MB)
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: 8 * MB)
+    holder = PinHolder(CUDA0)
+    registry.update(holder, [_storage()])
+    assert not runtime.registered
+    registry.release(holder)
+
+
 def test_an_integrated_cuda_holder_still_refuses_without_host_headroom(fake_streaming, monkeypatch: pytest.MonkeyPatch):
     registry, _ = fake_streaming
     monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
@@ -912,3 +926,24 @@ def test_reclaimable_pins_do_not_count_as_returned_host_headroom(fake_streaming,
     assert not registry.is_registered(wanted)
     registry.release(wanted_holder)
     registry.release(idle_holder)
+
+
+def test_trim_excludes_overlapping_live_and_pending_registrations(fake_streaming) -> None:
+    registry, runtime = fake_streaming
+    holder = PinHolder(CUDA0)
+    storage = _storage()
+    start = storage.data_ptr()
+    keys = storage_keys([storage])
+    registry.update(holder, [storage])
+    registry.lock(keys)
+    with registry.allow_trim(start - 1, start + 1) as allowed:
+        assert not allowed
+    registry.release(holder)
+    with registry.allow_trim(start + 1, start + MB) as allowed:
+        assert not allowed
+    registry.unlock(keys)
+    registry.drain_deferred()
+    with registry.allow_trim(start, start + MB) as allowed:
+        assert allowed
+        with registry.allow_trim(start, start + MB) as competing:
+            assert not competing
