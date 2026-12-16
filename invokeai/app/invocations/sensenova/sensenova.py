@@ -61,6 +61,8 @@ class SenseNovaConditioningField(BaseModel):
 
     conditioning_name: str = Field(description="Saved prompt conditioning.")
     model: ModelIdentifierField = Field(description="Model used for tokenization.")
+    # The prompt invocation keeps this in sync with the saved conditioning.
+    # Native interleaved inference uses the original text, not the ordinary image prefix.
     prompt: str = Field(description="Original positive prompt.")
 
 
@@ -356,6 +358,8 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 if image_number < max_images and step == self.steps:
                     context.util.signal_progress("Checking SenseNova image", image_number * self.steps / total_steps)
 
+            # Native interleaved inference builds its own conversation prefixes from the original prompt.
+            # The saved conditioning is still validated above for model identity and reference eligibility.
             context.util.signal_progress("Preparing SenseNova self-correction", 0.0)
             pixels = run_self_correction(
                 context,

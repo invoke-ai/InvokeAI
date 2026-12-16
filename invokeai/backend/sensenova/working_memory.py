@@ -139,7 +139,17 @@ def interleaved_prefix_limits(
 
 @dataclass(frozen=True)
 class InterleavedMemoryPlan:
-    """Inclusive, uncalibrated workspace budgets in bytes, excluding model weights."""
+    """Inclusive, uncalibrated workspace budgets in bytes, excluding model weights.
+
+    Runtime residency uses prefill_bytes and the three *_bytes_for_prefixes
+    calculators with the current prefix lengths and remaining text budget.
+    The caller subtracts conversation allocations already live on the same device
+    before requesting additional working memory from the model cache.
+
+    combined_bytes and the static denoise, feedback and decode estimates are
+    diagnostic bounds for the planned request, not additional reservations or
+    measured peak allocations. They must not be added to the runtime budgets.
+    """
 
     combined_bytes: int
     prefill_bytes: int
@@ -166,7 +176,8 @@ def estimate_interleaved_memory_plan(
 
     Each estimate includes retained conversation tensors, not model weights.
     Callers acquiring residency must account for already-live allocations
-    separately. The combined estimate preserves the existing reservation.
+    separately. These estimates reuse the existing fallback activation allowance
+    and workspace floor; they are not calibrated interleaved peak measurements.
     """
     merge_size = int(1 / model.downsample_ratio)
     patch_size = model.patch_size

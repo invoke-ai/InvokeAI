@@ -11,7 +11,7 @@ from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.invocations.sensenova import sensenova
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
@@ -192,6 +192,50 @@ def test_denoise_rejects_invalid_image_guidance(denoise_context, value):
         sensenova.SenseNovaDenoiseInvocation(
             id="denoise", model=invocation.model, conditioning=invocation.conditioning, img_cfg_scale=value
         )
+
+
+@pytest.mark.parametrize("self_correction", [False, True])
+def test_prompt_output_supplies_conditioning_for_both_generation_modes(denoise_context, monkeypatch, self_correction):
+    invocation, context, model, handle, conditioning, sampler, pixels = denoise_context
+    prompt = "A mountain lake.\nPreserve the reflected clouds."
+    tokenizer = MagicMock()
+    tokenizer.init_kwargs = {"sensenova_template": "neo1_0"}
+    handle.model_in_ram.return_value.__enter__.return_value = tokenizer
+    tokenize = MagicMock(return_value=conditioning)
+    monkeypatch.setattr(sensenova, "tokenize_prompt", tokenize)
+    context.conditioning.save.return_value = "prompt-conditioning"
+
+    output = sensenova.SenseNovaPromptInvocation(id="prompt", model=invocation.model, prompt=prompt).invoke(context)
+    tokenize.assert_called_once_with(tokenizer, prompt, "neo1_0")
+    context.models.load.assert_called_once_with(invocation.model, SubModelType.Tokenizer)
+    assert output.conditioning.prompt == prompt
+    assert output.conditioning.model == invocation.model
+    saved = context.conditioning.save.call_args.args[0]
+    assert saved.conditionings[0] is conditioning
+    context.conditioning.load.return_value = saved
+    context.models.load.reset_mock()
+
+    invocation.conditioning = output.conditioning
+    invocation.self_correction = self_correction
+    runner = MagicMock(return_value=pixels)
+    monkeypatch.setattr(sensenova, "run_self_correction", runner)
+    monkeypatch.setattr(sensenova, "supports_calibrated_working_memory", MagicMock(return_value=False))
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", MagicMock(return_value=123456))
+
+    result = invocation.invoke(context)
+
+    context.conditioning.load.assert_called_once_with("prompt-conditioning")
+    assert result.metadata.root["positive_prompt"] == prompt
+    assert result.metadata.root["sensenova_self_correction"] is self_correction
+    if self_correction:
+        runner.assert_called_once()
+        assert runner.call_args.args == (context, invocation.model, prompt)
+        sampler.assert_not_called()
+        context.models.load.assert_not_called()
+    else:
+        runner.assert_not_called()
+        sampler.assert_called_once()
+        assert sampler.call_args.args == (model, conditioning)
 
 
 @pytest.mark.parametrize(
