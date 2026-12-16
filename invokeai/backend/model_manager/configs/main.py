@@ -2102,7 +2102,10 @@ class Main_Checkpoint_MiniMaxH3_Config(Checkpoint_Config_Base, Main_Config_Base,
             raise NotAMatchError("state dict does not look like a MiniMax H3 transformer")
 
         if _has_ggml_tensors(state_dict):
-            raise NotAMatchError("GGUF-quantized MiniMax H3 checkpoints are not supported yet")
+            raise InvalidMatchError(
+                "MiniMax H3 transformers are not supported in GGUF format. Install a .safetensors checkpoint or the "
+                "Diffusers folder instead."
+            )
 
         variant = MiniMaxH3VariantType(override_fields.pop("variant", None) or cls._get_variant(mod))
         pruned = "adaln_t_table" in state_dict
@@ -2312,7 +2315,9 @@ class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_
             raise NotAMatchError("state dict does not look like a MiniMax-H3-Image transformer")
 
         if _has_ggml_tensors(state_dict):
-            raise NotAMatchError("GGUF-quantized MiniMax-H3-Image checkpoints are not supported yet")
+            raise InvalidMatchError(
+                f"MiniMax-H3-Image transformers are not supported in GGUF format. {_MINIMAX_H3_IMAGE_SUPPORTED}"
+            )
 
         # From here the file *is* this model, so a refusal is an `InvalidMatchError` the installer shows rather than a
         # fall-through to an unknown model.
