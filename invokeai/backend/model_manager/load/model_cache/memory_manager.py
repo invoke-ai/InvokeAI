@@ -1256,7 +1256,7 @@ class MemoryManager:
     def _move_model_to_ram(
         self,
         cache_entry: CacheRecord,
-        vram_bytes_to_free: int,
+        vram_bytes_to_free: int | None,
         keep_required_weights_in_vram: bool | None = None,
     ) -> int:
         cache = self._cache
@@ -1785,7 +1785,7 @@ class MemoryManager:
         if entry.is_locked or entry.in_first_use_window or entry.cached_model.compute_device.type == "cpu":
             return
         try:
-            self._move_model_to_ram(entry, entry.cached_model.total_bytes())
+            self._move_model_to_ram(entry, None)
         except Exception as exc:
             # The replacement still gets normal admission. A log record holding the traceback
             # would keep this model and a failed transfer's temporary allocations alive.
@@ -1824,13 +1824,17 @@ class MemoryManager:
         cache = self._cache
         bytes_freed = 0
         for key, entry in list(cache._cached_models.items()):
-            if select(key) and not entry.is_locked and entry.cached_model.cur_vram_bytes() > 0:
-                try:
-                    bytes_freed += self._move_model_to_ram(entry, entry.cached_model.total_bytes())
-                except torch.OutOfMemoryError as exc:
-                    if skip_host_refusals and isinstance(exc.__cause__, HostMemoryAdmissionError):
-                        continue
-                    raise
+            if not select(key) or entry.is_locked:
+                continue
+            # A partial model can have weights on another GPU even when its local count is zero.
+            if isinstance(entry.cached_model, CachedModelOnlyFullLoad) and entry.cached_model.cur_vram_bytes() == 0:
+                continue
+            try:
+                bytes_freed += self._move_model_to_ram(entry, None)
+            except torch.OutOfMemoryError as exc:
+                if skip_host_refusals and isinstance(exc.__cause__, HostMemoryAdmissionError):
+                    continue
+                raise
         if reclaim and bytes_freed > 0:
             self.reclaim_unused_memory()
         return bytes_freed

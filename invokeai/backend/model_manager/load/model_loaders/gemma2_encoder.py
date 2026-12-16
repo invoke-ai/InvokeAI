@@ -8,6 +8,7 @@ tokenizer for the `Tokenizer` submodel.
 """
 
 import re
+from itertools import chain
 from pathlib import Path
 from typing import Any, Optional
 
@@ -25,6 +26,7 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_util import (
     GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
+    held_tensor_bytes,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
@@ -183,7 +185,12 @@ def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: torch.dtype, *, 
     from transformers.modeling_gguf_pytorch_utils import load_gguf_checkpoint
 
     from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-    from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
+    from invokeai.backend.quantization.gguf.loaders import (
+        ggml_unpack_is_zero_copy,
+        ggml_unpack_temp_bytes,
+        gguf_sd_loader,
+        unpack_ggml_tensor,
+    )
 
     # Read the Gemma-2 config from the GGUF metadata (avoids re-deriving Gemma-2 defaults), then load the
     # quantized storage as GGMLTensor wrappers.
@@ -202,14 +209,27 @@ def load_gemma2_model_from_gguf(gguf_path: Path, compute_dtype: torch.dtype, *, 
     #    folds +1 into the stored norm weight while Gemma2RMSNorm re-adds it at runtime (`1 + weight`), so
     #    we subtract 1 to match transformers' Gemma2TensorProcessor. The large 2D projection weights stay
     #    GGMLTensor and are dequantized on demand by the model cache.
+    norms = []
+    retained = peak = 0
     for module in model.modules():
-        for name, param in list(module.named_parameters(recurse=False)):
+        for name, param in module.named_parameters(recurse=False):
             if not isinstance(param, GGMLTensor):
                 continue
             if isinstance(module, torch.nn.Embedding):
                 materialize_quantized_embedding(module, model=model, state_dict=sd, ram_cache=ram_cache)
             elif param.ndim == 1:
-                setattr(module, name, torch.nn.Parameter(param.get_dequantized_tensor() - 1.0, requires_grad=False))
+                norms.append((module, name, param))
+                # The checkpoint retains each original. One decode overlaps the accumulated adjusted weights.
+                size = param.tensor_shape.numel() * param.compute_dtype.itemsize
+                retained += size
+                decoded = 0 if ggml_unpack_is_zero_copy(param) else size
+                peak = max(peak, retained + max(decoded, ggml_unpack_temp_bytes(param)))
+
+    if norms:
+        held = held_tensor_bytes(chain(sd.values(), model.parameters(), model.buffers()))
+        ram_cache.memory_manager.admit_construction(held + peak, host_bytes_needed=peak)
+        for module, name, param in norms:
+            setattr(module, name, torch.nn.Parameter(unpack_ggml_tensor(param) - 1.0, requires_grad=False))
 
     # Re-materialize meta buffers not present in the GGUF (the rotary embedding's inv_freq).
     for name, buf in list(model.named_buffers()):
