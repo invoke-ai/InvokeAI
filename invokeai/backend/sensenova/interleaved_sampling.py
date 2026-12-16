@@ -5,6 +5,7 @@
 # See NOTICE.md and LICENSE.txt.
 
 import math
+import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Literal
@@ -33,6 +34,7 @@ from invokeai.backend.sensenova.text_generation import (
     forward_text_tokens,
     generate_text_until,
 )
+from invokeai.backend.util.logging import InvokeAILogger
 
 
 def _retained_cache_bytes(*caches: Cache | None) -> int:
@@ -99,7 +101,7 @@ def generate_self_corrected_image(
     device: torch.device,
     timestep_shift: float = 3.0,
     max_images: int = 2,
-    max_new_tokens: int = 1024,
+    max_new_tokens: int = 2048,
     step_callback: Callable[[int, int, torch.Tensor], None] | None = None,
     check_cancel: Callable[[], None] | None = None,
     expert_context: Callable[[InterleavedPhase, int], AbstractContextManager[NEOChatModel]] | None = None,
@@ -141,8 +143,14 @@ def generate_self_corrected_image(
 
     generator = torch.Generator(device=device).manual_seed(seed)
 
+    logger = InvokeAILogger.get_logger()
+    started = time.perf_counter()
     generated_tokens = 0
+    initial_text_tokens = 0
+    critique_tokens = 0
+    critique_seconds = 0.0
     image_count = 0
+    stop_reason = "image_limit"
 
     try:
         cancel()
@@ -217,6 +225,15 @@ def generate_self_corrected_image(
         while image_count < max_images:
             cancel()
 
+            phase_name = "initial" if image_count == 0 else "critique"
+            logger.debug(
+                "SenseNova self-correction: %s text decoding started (images=%d, remaining_tokens=%d)",
+                phase_name,
+                image_count,
+                max_new_tokens - generated_tokens,
+            )
+            decode_started = time.perf_counter()
+
             with phase_scope("decode", _retained_cache_bytes(positive_cache, image_cache)) as active_model:
                 backbone = active_model.language_model.model
                 with language_head_context(_retained_cache_bytes(positive_cache, image_cache)) as language_head:
@@ -267,8 +284,27 @@ def generate_self_corrected_image(
 
             del active_model, backbone
 
+            decode_seconds = time.perf_counter() - decode_started
+            segment_tokens = len(segment.token_ids)
+            if image_count == 0:
+                initial_text_tokens += segment_tokens
+            else:
+                critique_tokens += segment_tokens
+                critique_seconds += decode_seconds
+
+            logger.debug(
+                "SenseNova self-correction: %s text decoding completed (tokens=%d, stop_reason=%s, seconds=%.2f)",
+                phase_name,
+                segment_tokens,
+                segment.stop_reason,
+                decode_seconds,
+            )
+
             if segment.stop_reason != "image_start":
+                stop_reason = segment.stop_reason
                 break
+
+            logger.debug("SenseNova self-correction: generating image %d/%d", image_count + 1, max_images)
 
             # Do not retain an earlier full-resolution image while
             # producing its replacement.
@@ -321,6 +357,8 @@ def generate_self_corrected_image(
                     if image_cache is not None:
                         compact_denoise_prefix(image_cache, check_cancel)
             del active_model, positive_indexes, image_indexes
+
+            logger.debug("SenseNova self-correction: image %d/%d completed", image_count, max_images)
 
             if image_count >= max_images:
                 break
@@ -380,6 +418,18 @@ def generate_self_corrected_image(
 
         if last_image is None:
             raise RuntimeError("SenseNova interleaved generation produced no image.")
+
+        logger.info(
+            "SenseNova self-correction: images=%d/%d, initial_text_tokens=%d, critique_tokens=%d, "
+            "stop_reason=%s, critique_decode_seconds=%.2f, total_seconds=%.2f",
+            image_count,
+            max_images,
+            initial_text_tokens,
+            critique_tokens,
+            stop_reason,
+            critique_seconds,
+            time.perf_counter() - started,
+        )
 
         return last_image
 

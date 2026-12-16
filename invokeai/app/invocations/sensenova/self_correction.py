@@ -41,7 +41,7 @@ def run_self_correction(
     seed: int,
     timestep_shift: float = 3.0,
     max_images: int = 2,
-    max_new_tokens: int = 1024,
+    max_new_tokens: int = 2048,
     step_callback: Callable[[int, int, torch.Tensor], None] | None = None,
     check_cancel: Callable[[], None] | None = None,
 ) -> torch.Tensor:
