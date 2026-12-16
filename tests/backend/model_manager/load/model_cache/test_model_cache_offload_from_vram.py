@@ -9,6 +9,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
+    CachedModelWithPartialLoad,
+)
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.util.devices import EmptyCacheOutcome
 from tests.backend.model_manager.conftest import patch_integrated_cuda
@@ -116,21 +119,104 @@ def test_offload_model_from_vram_still_moves_one_model_with_its_submodels(cache:
     assert sorted(keys) == ["flux", "flux:vae"]
 
 
-def test_explicit_offload_returns_foreign_only_weights_without_local_credit(
-    cache: ModelCache, monkeypatch: pytest.MonkeyPatch
-):
-    from torch._subclasses.fake_tensor import FakeTensorMode
-
+@pytest.fixture
+def partial_cache(cache: ModelCache, monkeypatch: pytest.MonkeyPatch) -> ModelCache:
     patch_integrated_cuda(monkeypatch, cache=cache, host_available=8 * 1024**3)
     monkeypatch.setattr(cache.memory_manager, "_enable_partial_loading", True)
+    return cache
+
+
+def _put_partial_model(cache: ModelCache) -> torch.nn.Module:
     model = torch.nn.Module()
     model.register_buffer("weight", torch.ones(4))
     cache.put("m", model)
+    return model
+
+
+def test_explicit_offload_returns_foreign_only_weights_without_local_credit(partial_cache: ModelCache):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    model = _put_partial_model(partial_cache)
     with FakeTensorMode():
         model.weight = torch.empty(4, device="cuda:1")
 
-    assert cache.offload_model_from_vram("m") == 0
+    assert partial_cache.offload_model_from_vram("m") == 0
     assert model.weight.device.type == "cpu"
+
+
+def test_lock_and_trim_count_a_weight_reloaded_from_another_gpu_once(partial_cache: ModelCache):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    model = _put_partial_model(partial_cache)
+    entry = partial_cache._cached_models["m"]
+    with FakeTensorMode():
+        model.weight = torch.empty(4, device="cuda:0")
+        assert entry.cached_model.cur_vram_bytes() == 16
+        model.weight = model.weight.to("cuda:1")
+
+        assert partial_cache.lock(entry, None)
+        try:
+            assert model.weight.device == torch.device("cuda:0")
+            resident = entry.cached_model.cur_vram_bytes()
+        finally:
+            partial_cache.unlock(entry)
+        assert partial_cache.unload_model_from_vram(entry, 16) == 16
+        assert model.weight.device.type == "cpu"
+        assert (resident, entry.cached_model.cur_vram_bytes()) == (16, 0)
+
+
+def test_first_lock_after_external_move_fills_the_residency_target(partial_cache: ModelCache):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    with FakeTensorMode():
+        model = torch.nn.Sequential(*(torch.nn.Linear(2, 2, bias=False) for _ in range(3)))
+        partial_cache.put("m", model)
+        entry = partial_cache._cached_models["m"]
+        model[0].weight = torch.nn.Parameter(torch.empty(2, 2, device="cuda:0"), requires_grad=False)
+        assert entry.cached_model.cur_vram_bytes() == 16
+        model[0].weight = torch.nn.Parameter(model[0].weight.to("cuda:1"), requires_grad=False)
+
+        assert partial_cache.lock(entry, None, max_resident_bytes=16)
+        try:
+            assert sum(layer.weight.device == torch.device("cuda:0") for layer in model) == 1
+            assert entry.cached_model.cur_vram_bytes() == 16
+        finally:
+            partial_cache.unlock(entry)
+
+
+@pytest.mark.parametrize("local", [None, "a", "b"])
+@pytest.mark.parametrize("keep_ram_copy", [False, True])
+def test_lock_reuses_one_storage_for_split_tied_buffers(
+    partial_cache: ModelCache, monkeypatch: pytest.MonkeyPatch, local: str | None, keep_ram_copy: bool
+):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    monkeypatch.setattr(partial_cache.memory_manager, "_keep_ram_copy_of_weights", keep_ram_copy)
+    model = torch.nn.Module()
+    model.register_buffer("a", torch.ones(4))
+    model.register_buffer("b", model.a)
+    partial_cache.put("m", model)
+    entry = partial_cache._cached_models["m"]
+    assert isinstance(entry.cached_model, CachedModelWithPartialLoad)
+    with FakeTensorMode():
+        model.a = model.b = torch.empty(4, device="cuda:0")
+        assert entry.cached_model.cur_vram_bytes() == 16
+        original = model.a.untyped_storage()
+        if local != "a":
+            model.a = model.a.to("cuda:1")
+        if local != "b":
+            model.b = model.b.to("cuda:1")
+
+        assert entry.cached_model.required_weight_bytes_to_load() == (16 if local is None else 0)
+        assert partial_cache.lock(entry, None, max_resident_bytes=16)
+        try:
+            assert model.a.device == model.b.device == torch.device("cuda:0")
+            assert model.a.untyped_storage() is model.b.untyped_storage()
+            if local is not None:
+                assert model.a.untyped_storage() is original
+            assert entry.cached_model.cur_vram_bytes() == 16
+        finally:
+            partial_cache.unlock(entry)
 
 
 def test_switch_checks_host_room_for_all_gpus_before_offloading_any_weight(

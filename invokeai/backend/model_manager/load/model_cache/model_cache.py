@@ -1940,7 +1940,9 @@ class ModelCache:
         """
         cached_model = cache_entry.cached_model
         if isinstance(cached_model, CachedModelWithPartialLoad):
-            cached_model.begin_streaming_lock(self.memory_manager.device_reserve_bytes(working_mem_bytes))
+            cached_model.begin_streaming_lock(
+                self.memory_manager.device_reserve_bytes(working_mem_bytes), ram_only=ram_only
+            )
         cache_entry.lock(ram_only=ram_only)
         self._locks_held += 1
 

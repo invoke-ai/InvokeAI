@@ -870,6 +870,23 @@ def test_only_the_selected_gpu_contributes_residency_and_offload_bytes():
     assert model.foreign.device == torch.device("cuda:0")
 
 
+@pytest.mark.parametrize("budget,cap,moved,truncated", [(0, None, 0, False), (16, None, 16, False), (48, 16, 16, True)])
+def test_partial_load_counts_only_local_weights_after_external_move(budget, cap, moved, truncated):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    with FakeTensorMode():
+        model = torch.nn.Sequential(*(torch.nn.Linear(2, 2, bias=False) for _ in range(3)))
+        apply_custom_layers_to_model(model)
+        cached = CachedModelWithPartialLoad(model, torch.device("cuda:0"))
+        model[-1].weight = torch.nn.Parameter(torch.empty(2, 2, device="cuda:0"), requires_grad=False)
+        assert cached.cur_vram_bytes() == 16
+        model[-1].weight = torch.nn.Parameter(model[-1].weight.to("cuda:1"), requires_grad=False)
+
+        assert cached.partial_load_to_vram_chunk(budget, cap) == (moved, truncated)
+        assert model[-1].weight.device == torch.device("cuda:1")
+        assert cached.cur_vram_bytes() == moved
+
+
 def test_full_unload_restores_both_gpus_and_resets_stale_residency():
     from torch._subclasses.fake_tensor import FakeTensorMode
 
@@ -889,15 +906,16 @@ def test_full_unload_restores_both_gpus_and_resets_stale_residency():
 
 
 @pytest.mark.parametrize(
-    "first,second,host_bytes,local_bytes",
+    "target,first,second,host_bytes,local_bytes",
     [
-        ("cpu", "cuda:0", 0, 0),
-        ("cuda:1", "cpu", 0, 16),
-        ("cuda:0", "cuda:1", 16, 16),
-        ("cuda:1", "cuda:1", 16, 16),
+        (None, "cpu", "cuda:0", 0, 0),
+        (None, "cuda:1", "cpu", 0, 16),
+        (None, "cuda:0", "cuda:1", 16, 16),
+        (None, "cuda:1", "cuda:1", 16, 16),
+        (16, "cuda:0", "cuda:1", 16, 16),
     ],
 )
-def test_full_unload_restores_a_split_tie_with_at_most_one_host_copy(first, second, host_bytes, local_bytes):
+def test_unload_restores_a_split_tie_with_at_most_one_host_copy(target, first, second, host_bytes, local_bytes):
     from torch._subclasses.fake_tensor import FakeTensorMode
 
     model = torch.nn.Module()
@@ -911,12 +929,14 @@ def test_full_unload_restores_a_split_tie_with_at_most_one_host_copy(first, seco
         if second != "cpu":
             model.b = torch.empty(4, device=second)
 
+    assert cached.cur_vram_bytes() == local_bytes
     if host_bytes:
         with pytest.raises(HostMemoryAdmissionError):
-            cached.partial_unload_from_vram(None, host_bytes_available=host_bytes - 1)
+            cached.partial_unload_from_vram(target, host_bytes_available=host_bytes - 1)
         assert (model.a.device, model.b.device) == (torch.device(first), torch.device(second))
 
-    assert cached.partial_unload_from_vram(None, host_bytes_available=host_bytes) == local_bytes
+    assert cached.partial_unload_from_vram(target, host_bytes_available=host_bytes) == local_bytes
+    assert cached.cur_vram_bytes() == 0
     assert model.a.device.type == model.b.device.type == "cpu"
     assert model.a.untyped_storage() is model.b.untyped_storage()
     if not host_bytes:
