@@ -366,6 +366,43 @@ describe('record rows of newer keys', () => {
     });
   });
 
+  it.each([true, false])('shows recorded SenseNova self-correction settings when enabled is %s', (enabled) => {
+    const entries = parsePreviewMetadata(
+      {
+        sensenova_self_correction: enabled,
+        sensenova_max_revisions: 4,
+        sensenova_critique_token_limit: 8192,
+      },
+      image
+    );
+
+    expect(entries).toEqual([
+      {
+        key: 'sensenova_self_correction',
+        label: 'SenseNova self-correction',
+        value: enabled ? 'On' : 'Off',
+      },
+      {
+        key: 'sensenova_max_revisions',
+        label: 'SenseNova maximum revisions',
+        value: '4',
+      },
+      {
+        key: 'sensenova_critique_token_limit',
+        label: 'SenseNova critique token limit',
+        value: '8192',
+      },
+    ]);
+  });
+
+  it('omits self-correction settings from older SenseNova records', () => {
+    const entries = parsePreviewMetadata({ sensenova_timestep_shift: 3 }, image);
+
+    expect(values(entries)).toEqual({
+      sensenova_timestep_shift: '3',
+    });
+  });
+
   it('labels the VAE precision as the requested one, since the backend can decode in fp32 regardless', () => {
     const entries = parsePreviewMetadata({ vae_precision: 'fp16' }, image);
 
