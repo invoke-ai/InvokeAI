@@ -407,6 +407,7 @@ def generate_self_corrected_image(
                         next_position=positive_position,
                         cache=positive_cache,
                         device=device,
+                        check_cancel=cancel,
                     )
                 del language_head
 
@@ -425,6 +426,7 @@ def generate_self_corrected_image(
                         next_position=image_position,
                         cache=image_cache,
                         device=device,
+                        check_cancel=cancel,
                     )
             del active_model, backbone
 

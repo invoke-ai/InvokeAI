@@ -280,6 +280,7 @@ def chunked_eager_attention_forward(
     dropout: float = 0.0,
     *,
     query_chunk_size: int,
+    check_cancel: Optional[Callable[[], None]] = None,
     **kwargs,
 ) -> tuple[torch.Tensor, None]:
     """Bound eager attention workspace during generated-image feedback."""
@@ -295,17 +296,27 @@ def chunked_eager_attention_forward(
         raise ValueError("Attention mask does not match the query sequence.")
 
     if query_length <= query_chunk_size:
+        if check_cancel is not None:
+            check_cancel()
         output, _ = eager_attention_forward(
-            module, query, key, value, attention_mask,
-            scaling=scaling, dropout=dropout, **kwargs,
+            module,
+            query,
+            key,
+            value,
+            attention_mask,
+            scaling=scaling,
+            dropout=dropout,
+            **kwargs,
         )
+        if check_cancel is not None:
+            check_cancel()
         return output, None
 
-    output = query.new_empty(
-        (query.shape[0], query_length, query.shape[1], value.shape[-1])
-    )
+    output = query.new_empty((query.shape[0], query_length, query.shape[1], value.shape[-1]))
 
     for start in range(0, query_length, query_chunk_size):
+        if check_cancel is not None:
+            check_cancel()
         end = min(start + query_chunk_size, query_length)
 
         mask = attention_mask
@@ -327,6 +338,8 @@ def chunked_eager_attention_forward(
 
         del chunk, weights
 
+    if check_cancel is not None:
+        check_cancel()
     return output, None
 
 
@@ -342,6 +355,7 @@ def eager_attention_forward(
 ):
     chunk_size = kwargs.pop("sensenova_feedback_query_chunk_size", None)
     if chunk_size is not None:
+        check_cancel = kwargs.pop("sensenova_feedback_check_cancel", None)
         return chunked_eager_attention_forward(
             module,
             query,
@@ -351,6 +365,7 @@ def eager_attention_forward(
             scaling=scaling,
             dropout=dropout,
             query_chunk_size=chunk_size,
+            check_cancel=check_cancel,
             **kwargs,
         )
 

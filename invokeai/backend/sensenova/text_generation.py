@@ -207,6 +207,7 @@ def append_image_feedback(
     cache: Cache,
     device: torch.device,
     query_chunk_size: int = IMAGE_FEEDBACK_QUERY_CHUNK_SIZE,
+    check_cancel: Callable[[], None] | None = None,
 ) -> tuple[torch.Tensor | None, Cache, int]:
     """Append understanding features and the native image-end token.
 
@@ -289,6 +290,7 @@ def append_image_feedback(
             past_key_values=cache,
             use_cache=True,
             sensenova_feedback_query_chunk_size=query_chunk_size,
+            sensenova_feedback_check_cancel=check_cancel,
         )
     finally:
         backbone.current_index = previous_index

@@ -664,6 +664,101 @@ def test_self_correction_releases_component_on_failure(editing_model, monkeypatc
     assert model.language_model.lm_head is None
 
 
+@pytest.mark.parametrize("cancel_branch", ["positive", "image"])
+@pytest.mark.parametrize("query_chunk_size", [2, 512])
+@torch.no_grad()
+def test_self_correction_cancels_inside_feedback_attention(editing_model, monkeypatch, cancel_branch, query_chunk_size):
+    from invokeai.app.services.session_processor.session_processor_common import CanceledException
+    from invokeai.backend.sensenova import interleaved_sampling
+    from invokeai.backend.sensenova._vendor import modeling_qwen3
+
+    model, tower, tokenizer = editing_model
+    backbone = model.language_model.model
+    original_index = backbone.current_index
+    start_id = tokenizer.convert_tokens_to_ids("<img>")
+    head = _InterleavedScriptedHead([start_id, start_id], len(tokenizer))
+    active = set()
+    caches = []
+    feedback_branch = None
+    checks = 0
+    completed_chunks = 0
+
+    @contextmanager
+    def component_scope(name, component):
+        assert not active
+        active.add(name)
+        try:
+            yield component
+        finally:
+            active.remove(name)
+
+    original_prepare = interleaved_sampling._prepare_denoise_cache
+    original_append = interleaved_sampling.append_image_feedback
+    original_attention = modeling_qwen3.eager_attention_forward
+
+    def prepare(cache, *args, **kwargs):
+        caches.append(cache)
+        return original_prepare(cache, *args, **kwargs)
+
+    def append(backbone, language_head, *args, **kwargs):
+        nonlocal feedback_branch
+        feedback_branch = "image" if language_head is None else "positive"
+        try:
+            return original_append(backbone, language_head, *args, query_chunk_size=query_chunk_size, **kwargs)
+        finally:
+            feedback_branch = None
+
+    def attention(*args, **kwargs):
+        nonlocal completed_chunks
+        result = original_attention(*args, **kwargs)
+        if feedback_branch == cancel_branch and "sensenova_feedback_query_chunk_size" not in kwargs:
+            completed_chunks += 1
+        return result
+
+    def cancel():
+        nonlocal checks
+        if feedback_branch == cancel_branch:
+            checks += 1
+            if checks == 2:
+                assert completed_chunks == 1
+                raise CanceledException
+
+    monkeypatch.setattr(interleaved_sampling, "_prepare_denoise_cache", prepare)
+    monkeypatch.setattr(interleaved_sampling, "append_image_feedback", append)
+    monkeypatch.setattr(modeling_qwen3, "eager_attention_forward", attention)
+
+    with pytest.raises(CanceledException):
+        interleaved_sampling.generate_self_corrected_image(
+            model,
+            lambda _: component_scope("language", head),
+            lambda _live, _positive, _image: component_scope("vision", (tower, torch.device("cpu"))),
+            tokenizer,
+            "A flower.",
+            width=64,
+            height=64,
+            steps=1,
+            cfg_scale=4.0,
+            seed=42,
+            device=torch.device("cpu"),
+            check_cancel=cancel,
+        )
+
+    assert checks == 2
+    assert completed_chunks == 1
+    assert not active
+    assert feedback_branch is None
+    assert len(caches) == 2
+    for cache in caches:
+        for layer in cache.layers:
+            assert layer.keys is None
+            assert layer.values is None
+            assert not hasattr(layer, "flash_k_cache")
+            assert not hasattr(layer, "flash_v_cache")
+    assert backbone.current_index == original_index
+    assert model.vision_model is None
+    assert model.language_model.lm_head is None
+
+
 @pytest.mark.parametrize("cfg_scale", [1.0, 4.0])
 def test_interleaved_prefix_tokenization(editing_model, cfg_scale):
     from invokeai.backend.sensenova._vendor.utils import SYSTEM_MESSAGE_FOR_GEN
