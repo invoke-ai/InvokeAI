@@ -10,6 +10,7 @@ import logging
 import sys
 import threading
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -1036,9 +1037,6 @@ def test_integrated_cuda_make_room_skips_shadow_host_refusal_and_tries_next_entr
                     "_integrated_cuda_budget_limits",
                     side_effect=lambda *_args, host_scratch=0: (48, 48) if second_unloaded else (0, 0),
                 ),
-                # Keep the public make_room path, while making aggregate eviction accounting orthogonal to this
-                # candidate-order regression.
-                patch.object(cache.memory_manager, "_integrated_eviction_ceiling", return_value=(100, 100)),
                 MODEL_LOAD_LOCK.read_lock(),
             ):
                 assert cache.make_room_in_vram(48) > 0
@@ -1060,7 +1058,6 @@ def test_integrated_cuda_make_room_propagates_plain_unload_oom_and_deletes_cache
             entry.cached_model._is_in_vram = True
             with (
                 patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", return_value=(0, 0)),
-                patch.object(cache.memory_manager, "_integrated_eviction_ceiling", return_value=(100, 100)),
                 patch.object(
                     entry.cached_model, "full_unload_from_vram", side_effect=torch.OutOfMemoryError("transfer")
                 ),
@@ -1800,6 +1797,29 @@ def test_integrated_cuda_pressure_keeps_a_no_shadow_model_reusable_while_its_han
             assert _offload_with_headroom(cache, size, lambda: 0) == size
             with pytest.raises(IndexError):
                 cache.get("m")
+    finally:
+        cache.shutdown()
+
+
+def test_cpu_handle_arms_first_use_before_pending_budget_reconcile(mock_logger: MagicMock):
+    budget = RamBudget(max_bytes=GB, shared_store=None)
+    cache = ModelCache(
+        execution_device_working_mem_gb=0,
+        execution_device="cpu",
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=False,
+        storage_device="cpu",
+        logger=mock_logger,
+        ram_budget=budget,
+    )
+    try:
+        cache.put("model", DummyModule(), prefetch=True)
+        entry = cache.get("model")
+        budget.add_non_shared(GB)
+        cache._budget_reconcile_pending.set()
+        loaded = LoadedModelWithoutConfig(entry, cache)
+        assert cache.get("model") is entry
+        loaded._end_first_use_window()
     finally:
         cache.shutdown()
 
@@ -3291,37 +3311,96 @@ def test_integrated_cuda_external_load_revisits_newly_idle_entries_only_if_neede
         cache.shutdown()
 
 
-def test_integrated_cuda_keeps_handle_registered_during_residency_check(mock_logger: MagicMock):
+def test_integrated_cuda_external_load_revisits_cpu_after_a_newly_idle_device_drop(mock_logger: MagicMock):
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
     _ignore_device_counters(cache)
     try:
         with _patch_integrated_cuda():
-            for key, rows in (("small", 256), ("large", 512)):
-                cache.put(key, torch.nn.Linear(512, rows, bias=False))
-                _entry(cache, key).awaiting_first_use = False
-            small = cache.get("small")
-            handle = None
-
-            def small_residency():
-                nonlocal handle
-                if handle is None:
-                    handle = LoadedModelWithoutConfig(small, cache)
-                    handle._end_first_use_window()
-                return MB // 2
+            for size_mib, key in enumerate(("cpu", "ineffective", "held"), start=1):
+                cache.put(key, torch.nn.Linear(512, size_mib * 512, bias=False), prefetch=True)
+                if key != "cpu":
+                    _entry(cache, key).cached_model.cur_vram_bytes = lambda: 2 * MB
+            handle = LoadedModelWithoutConfig(cache.get("held"), cache)
+            handle._end_first_use_window()
+            samples = 0
 
             def limits(*_args, **_kwargs):
-                return 8 * MB, 0 if "large" in cache._cached_models else MB
+                nonlocal handle, samples
+                samples += 1
+                # The CPU entry was deferred with only the ineffective device entry in the snapshot.
+                if samples == 2:
+                    handle = None
+                if "held" in cache._cached_models:
+                    return MB, 2 * MB
+                return (3 * MB if "cpu" in cache._cached_models else 4 * MB), 4 * MB
 
             with (
-                patch.object(small.cached_model, "cur_vram_bytes", side_effect=small_residency),
-                patch.object(_entry(cache, "large").cached_model, "cur_vram_bytes", return_value=MB),
+                patch.object(cache.memory_manager, "_uses_cuda_async_pool", return_value=False),
                 patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
-                patch.object(cache.memory_manager, "_inactive_cuda_split_bytes", return_value=0),
             ):
-                assert cache.make_room_in_vram(MB) == MB
-            assert handle is not None
-            assert cache.get("small") is small
-            assert not small.detached
+                assert cache.make_room_in_vram(4 * MB) == 4 * MB
+            assert not cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_handle_registration_waits_for_eviction(mock_logger: MagicMock):
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    contended = threading.Event()
+
+    class ObservedRLock(type(threading.RLock())):
+        def __enter__(self):
+            if self.acquire(blocking=False):
+                return self
+            contended.set()
+            return super().__enter__()
+
+    try:
+        with _patch_integrated_cuda(), ThreadPoolExecutor(max_workers=1) as pool:
+            cache.put("claimed", DummyModule())
+            entry, claim = cache.get_with_first_use_claim("claimed")
+            cache.put("idle", DummyModule(), prefetch=True)
+            size = entry.cached_model.total_bytes()
+            registration = None
+
+            def limits(*_args, **_kwargs):
+                nonlocal registration
+                if registration is None:
+                    registration = pool.submit(LoadedModelWithoutConfig, entry, cache, first_use_claim=claim)
+                    assert contended.wait(timeout=5)
+                    assert not entry.live_handles
+                return (0 if "idle" in cache._cached_models else size), size
+
+            with (
+                patch.object(cache, "_lock", ObservedRLock()),
+                patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
+                MODEL_LOAD_LOCK.read_lock(),
+            ):
+                assert cache.make_room_in_vram(size) == size
+                assert registration is not None
+                loaded = registration.result(timeout=5)
+            assert loaded in entry.live_handles
+            loaded._end_first_use_window()
+    finally:
+        cache.shutdown()
+
+
+def test_windows_integrated_eviction_counts_full_private_storage(mock_logger: MagicMock):
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda(platform="win32"):
+            model = torch.nn.Module()
+            model.weight = torch.nn.Parameter(torch.empty(MB, dtype=torch.float32)[: MB // 4])
+            cache.put("model", model, prefetch=True)
+            del model
+
+            def limits(*_args, **_kwargs):
+                return (MB if "model" in cache._cached_models else 5 * MB), 8 * MB
+
+            with patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits):
+                assert cache.make_room_in_vram(5 * MB) == 5 * MB
     finally:
         cache.shutdown()
 
@@ -3378,10 +3457,11 @@ def test_windows_integrated_eviction_counts_a_mapped_allocation_once(mock_logger
         ("deferred", 3 * MB, 4 * MB, {"mapped", "private"}),
         ("ordered", 8 * MB, 4 * MB, {"small", "mapped", "private"}),
         ("shared", 8 * MB, 3 * MB + 1, {"mapped", "other", "private"}),
+        ("shared-fit", 8 * MB, 3 * MB, set()),
+        ("held", 8 * MB, 2 * MB + 1, {"mapped", "other", "private"}),
+        ("held-fit", 8 * MB, 2 * MB, {"mapped", "other"}),
         ("slices", 8 * MB, 3 * MB + 1, {"mapped", "private"}),
         ("fits", 8 * MB, 2 * MB, {"private"}),
-        ("acquired", 8 * MB, 4 * MB, {"small", "mapped", "private"}),
-        ("acquired-later", 8 * MB, 3 * MB, {"mapped", "private"}),
         ("released", 8 * MB, 4 * MB, set()),
         ("passed", 8 * MB, 2 * MB + MB // 4, set()),
         ("unknown", 8 * MB, 4 * MB, {"private"}),
@@ -3398,11 +3478,13 @@ def test_windows_integrated_eviction_uses_only_reclaimable_allocations(
             path.write_bytes(bytes(MB))
             weights = torch.from_file(str(path), shared=False, size=MB // 4)
             base = weights.data_ptr()
-            for i, key in enumerate(("mapped", "other") if scenario == "shared" else ("mapped",)):
+            held = scenario in ("held", "held-fit")
+            shared = held or scenario in ("shared", "shared-fit")
+            for i, key in enumerate(("mapped", "other") if shared else ("mapped",)):
                 model = torch.nn.Linear(512, 256, bias=False)
                 # Two overlapping storages can keep one view committed.
                 offset = i * MB // 16
-                view = weights[offset : offset + (3 * MB // 16 if scenario == "shared" else MB // 8)]
+                view = weights[offset : offset + (3 * MB // 16 if shared else MB // 8)]
                 if scenario == "slices":
                     model.weight = torch.nn.Parameter(view)
                     model.bias = torch.nn.Parameter(weights[MB // 8 :])
@@ -3410,17 +3492,19 @@ def test_windows_integrated_eviction_uses_only_reclaimable_allocations(
                     model.weight = torch.nn.Parameter(torch.from_numpy(view.numpy()))
                 cache.put(key, model)
             del model, weights, view
-            if scenario in ("ordered", "acquired", "acquired-later"):
+            if scenario == "ordered":
                 cache.put("small", torch.nn.Linear(512, 128, bias=False))
             private_rows = {"released": 1536, "passed": 128}.get(scenario, 512)
             cache.put("private", torch.nn.Linear(512, private_rows, bias=False))
             for key in cache._cached_models:
                 _entry(cache, key).awaiting_first_use = False
             if scenario == "deferred":
+                # Device-resident weights no longer own their original CPU storage.
+                _entry(cache, "private").cached_model.model.to("meta")
                 _entry(cache, "private").cached_model.cur_vram_bytes = lambda: MB
             handle = None
-            if scenario in ("released", "passed"):
-                handle = LoadedModelWithoutConfig(cache.get("private"), cache)
+            if held or scenario in ("released", "passed"):
+                handle = LoadedModelWithoutConfig(cache.get("other" if held else "private"), cache)
                 handle._end_first_use_window()
 
             def query(_process, address, _kind, info, _size, _returned):
@@ -3428,19 +3512,16 @@ def test_windows_integrated_eviction_uses_only_reclaimable_allocations(
                 assert base <= address < base + MB
                 if scenario in ("released", "passed"):
                     handle = None
-                elif scenario == "acquired" and handle is None:
-                    handle = LoadedModelWithoutConfig(cache.get("mapped"), cache)
-                    handle._end_first_use_window()
                 info._obj.AllocationBase = base
-                info._obj.RegionSize = 4 * MB if scenario in ("acquired", "released") else MB
+                info._obj.RegionSize = 4 * MB if scenario == "released" else MB
                 info._obj.Flags = 2  # MappedDataFile
                 return scenario != "unknown"
 
             def limits(*_args, **_kwargs):
-                nonlocal handle
-                if scenario == "acquired-later" and "small" not in cache._cached_models and handle is None:
-                    handle = LoadedModelWithoutConfig(cache.get("private"), cache)
-                    handle._end_first_use_window()
+                if scenario in ("shared-fit", "held-fit"):
+                    # Only the last owner gives the mapping back.
+                    mapping_freed = {"mapped", "other"}.isdisjoint(cache._cached_models)
+                    return MB * (1 + mapping_freed + ("private" not in cache._cached_models)), device_room
                 if scenario == "released" and "private" not in cache._cached_models:
                     return 4 * MB, device_room
                 if scenario in ("fits", "unknown") and "mapped" not in cache._cached_models:
@@ -3459,11 +3540,9 @@ def test_windows_integrated_eviction_uses_only_reclaimable_allocations(
                     return_value=(None, SimpleNamespace(QueryVirtualMemoryInformation=query)),
                 ),
             ):
-                fits = scenario in ("released", "passed", "fits", "unknown")
+                fits = scenario in ("released", "passed", "fits", "shared-fit", "held-fit", "unknown")
                 assert cache.make_room_in_vram(requested) == (requested if fits else MB)
             assert set(cache._cached_models) == survivors
-            if scenario in ("acquired", "acquired-later"):
-                assert handle is not None
     finally:
         cache.shutdown()
 
@@ -3475,14 +3554,24 @@ def test_windows_integrated_eviction_uses_only_reclaimable_allocations(
         ("private", MB, 8 * MB, False),
         ("device-short", MB, MB, False),
         ("ineffective", MB, 8 * MB, True),
-        # Both entries initially cover the shortfall. Only after the first drop fails to help
-        # does the manager need to check the remaining entry for a mapping.
-        ("late-scan", 2 * MB, 8 * MB, True),
+        # Only device room starts short. Commit falls after the first device drop.
+        ("late-scan", 4 * MB, 3 * MB, True),
+        ("partly-resident", -MB // 2, 8 * MB, True),
         ("late-handle", MB, 8 * MB, True),
         ("linux", MB, 8 * MB, False),
         ("locked", MB, 8 * MB, False),
     ],
-    ids=["mapped", "private", "device-short", "ineffective", "late-scan", "late-handle", "linux", "locked"],
+    ids=[
+        "mapped",
+        "private",
+        "device-short",
+        "ineffective",
+        "late-scan",
+        "partly-resident",
+        "late-handle",
+        "linux",
+        "locked",
+    ],
 )
 def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commit(
     mock_logger: MagicMock, tmp_path, scenario: str, host_room: int, device_room: int, drop: bool
@@ -3514,10 +3603,10 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
                 handle = LoadedModelWithoutConfig(entry, cache)
                 handle._end_first_use_window()
 
-            ineffective = scenario in ("ineffective", "late-scan")
-            if ineffective or scenario == "locked":
-                # Take the snapshot before reaching the locked mapping so its lock must exclude it.
-                private = torch.nn.Linear(512, 256 if scenario == "locked" else 768, bias=False)
+            ineffective = scenario == "ineffective"
+            if ineffective or scenario in ("locked", "late-scan"):
+                # A smaller entry makes the walk take its first snapshot before reaching the mapping.
+                private = torch.nn.Linear(512, 768 if ineffective else 256, bias=False)
                 cache.put("private", private)
                 _entry(cache, "private").awaiting_first_use = False
                 del private
@@ -3531,6 +3620,8 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
             def limits(*_args, **_kwargs):
                 if "mapped" not in cache._cached_models and not ineffective:
                     return 8 * MB, 8 * MB
+                if scenario == "late-scan" and "private" not in cache._cached_models:
+                    return MB, device_room + MB // 2
                 return host_room, device_room
 
             with (
@@ -3542,11 +3633,13 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
                 ),
             ):
                 available = cache.make_room_in_vram(4 * MB)
-            assert available == (8 * MB if scenario in ("mapped", "late-handle") else min(host_room, device_room))
+            assert available == (8 * MB if drop and not ineffective else min(host_room, device_room))
 
             assert ("mapped" not in cache._cached_models) is drop
             if ineffective:
                 assert set(cache._cached_models) == {"private"}
+            if scenario == "late-scan":
+                assert not cache._cached_models
             if scenario == "late-handle":
                 assert set(cache._cached_models) == {"lora"}
                 assert handle is None
