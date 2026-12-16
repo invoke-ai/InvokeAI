@@ -198,6 +198,7 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/generation/core/graph.ts',
   '/features/generation/core/graphBuilder.ts',
   '/features/generation/core/krea2Conditioning.ts',
+  '/features/generation/core/minimaxH3ImageCanvas.ts',
   '/features/generation/core/pidGraph.ts',
   '/features/generation/core/sdxlRefinerGraph.ts',
   '/features/video/core/graph.ts',
