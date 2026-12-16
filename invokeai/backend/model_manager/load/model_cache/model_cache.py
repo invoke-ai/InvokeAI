@@ -2551,8 +2551,13 @@ class ModelCache:
     def _register_loaded_model_handle(self, cache_entry: CacheRecord, handle: Any) -> bool:
         if not memory_manager.device_is_integrated_cuda(self._execution_device):
             return False
-        cache_entry.live_handles.add(handle)
+        self._register_integrated_cuda_handle(cache_entry, handle)
         return True
+
+    @synchronized
+    def _register_integrated_cuda_handle(self, cache_entry: CacheRecord, handle: Any) -> None:
+        # Serialize registration with eviction. Finalizers stay lock-free.
+        cache_entry.live_handles.add(handle)
 
     def _release_loaded_model_handle(self, cache_entry: CacheRecord) -> None:
         """Queue release of an integrated-device handle from its finalizer.
