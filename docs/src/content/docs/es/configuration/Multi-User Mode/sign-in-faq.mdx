@@ -1,7 +1,7 @@
 ---
 title: Preguntas frecuentes sobre el inicio de sesión
 description: Por qué una instalación local de Invoke te pide iniciar sesión, qué pasa con tu correo y tu contraseña, y qué se queda en tu ordenador.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-16
 sidebar:
   order: 2
 ---
@@ -29,6 +29,10 @@ No. Invoke es código abierto con licencia Apache 2.0, lo mantiene su comunidad 
 Sí, con `multiuser: false` en `invokeai.yaml`, pero este modo de un solo usuario está obsoleto y se eliminará. Cualquiera que llegue al servidor tiene entonces control total sobre él. Lo que hayas creado con la sesión iniciada se queda en su cuenta hasta que lo devuelvas al modo de un solo usuario. Sigue [Modo de un solo usuario](/configuration/multi-user-mode/admin-guide/#single-user-mode) en la guía de administración.
 
 ## Correo y contraseña
+
+### ¿Por qué pide Invoke un correo electrónico?
+
+Para futuras funciones de inicio de sesión, como las passkeys, el inicio de sesión con tu cuenta de Google y la recuperación de una contraseña perdida. Por ahora es solo una segunda forma de iniciar sesión, así que puedes dejar el campo vacío. Si más adelante quieres usar una de estas funciones, puedes añadir o cambiar la dirección en **Account settings**.
 
 ### ¿Tengo que escribir mi correo real?
 

@@ -1,7 +1,7 @@
 ---
 title: Sign-in FAQ
 description: एक local Invoke install आपसे sign in करने को क्यों कहता है, आपके email और password का क्या होता है, और क्या आपके कंप्यूटर पर ही रहता है।
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-16
 sidebar:
   order: 2
 ---
@@ -29,6 +29,10 @@ Sign-in डिफ़ॉल्ट रूप से चालू है। इस�
 हां, `invokeai.yaml` में `multiuser: false` से, लेकिन यह single-user मोड deprecated है और हटा दिया जाएगा। तब जो भी server तक पहुंचता है, उसका उस पर पूरा नियंत्रण होता है। Sign in रहते हुए बनाया गया काम उसी account के पास रहता है, जब तक आप उसे single-user मोड को वापस नहीं देते। Administrator गाइड में [एक user का मोड](/configuration/multi-user-mode/admin-guide/#single-user-mode) देखें।
 
 ## Email और password
+
+### Invoke email address क्यों मांगता है?
+
+भविष्य की login सुविधाओं के लिए, जैसे passkeys, आपके Google account से sign in करना और खोया हुआ password वापस पाना। फ़िलहाल यह sign in करने का सिर्फ़ एक दूसरा तरीका है, इसलिए आप इस field को खाली छोड़ सकते हैं। अगर आप बाद में इनमें से कोई सुविधा इस्तेमाल करना चाहें, तो **Account settings** में address जोड़ या बदल सकते हैं।
 
 ### क्या मुझे अपना असली email address डालना होगा?
 

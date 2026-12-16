@@ -1,7 +1,7 @@
 ---
 title: FAQ zur Anmeldung
 description: Warum eine lokale Invoke-Installation eine Anmeldung verlangt, was mit E-Mail-Adresse und Passwort geschieht und was auf Ihrem Computer bleibt.
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-16
 sidebar:
   order: 2
 ---
@@ -29,6 +29,10 @@ Nein. Invoke ist Open Source unter der Apache-2.0-Lizenz, wird von seiner Commun
 Ja, mit `multiuser: false` in `invokeai.yaml`, aber dieser Einzelbenutzermodus ist veraltet und wird entfernt. Jeder, der den Server erreicht, hat dann volle Kontrolle darüber. Was Sie angemeldet erstellt haben, bleibt beim jeweiligen Konto, bis Sie es an den Einzelbenutzermodus zurückgeben. Folgen Sie dazu [Einzelbenutzermodus](/configuration/multi-user-mode/admin-guide/#single-user-mode) im Administratorleitfaden.
 
 ## E-Mail-Adresse und Passwort
+
+### Warum fragt Invoke nach einer E-Mail-Adresse?
+
+Für künftige Anmeldefunktionen wie Passkeys, die Anmeldung mit Ihrem Google-Konto und das Wiederherstellen eines verlorenen Passworts. Vorerst ist sie nur ein zweiter Weg, sich anzumelden, Sie können das Feld also leer lassen. Wenn Sie später eine dieser Funktionen nutzen möchten, können Sie die Adresse unter **Account settings** hinzufügen oder ändern.
 
 ### Muss ich meine echte E-Mail-Adresse eingeben?
 
