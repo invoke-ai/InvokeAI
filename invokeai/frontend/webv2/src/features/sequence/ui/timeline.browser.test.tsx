@@ -1852,7 +1852,7 @@ describe('refusals said up front', () => {
     expect(regenerate.textContent).toContain('V1 is locked');
     await userEvent.keyboard('{Escape}');
     await act(() => videoClip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-    const after = await menuItem('New take from last frame');
+    const after = await menuItem('New generation starting from last frame');
     expect(after.getAttribute('aria-disabled')).toBe('true');
     expect(after.textContent).toContain('V1 is locked');
   });
@@ -2181,7 +2181,7 @@ describe('attached regions', () => {
     await render();
 
     await rightClick(videoClip());
-    await userEvent.click(await anyMenuItem('New take from last frame'));
+    await userEvent.click(await anyMenuItem('New generation starting from last frame'));
     await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
     expect(doc().regions[0]!.attach).toEqual({ clipId: fox.id, edge: 'end' });
 
