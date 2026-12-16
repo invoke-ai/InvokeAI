@@ -315,7 +315,7 @@ describe('sequence monitor', () => {
     it('plays the double-clicked take alone to its last frame, again on Play, until the playhead leaves it', async () => {
       const before = store.getSnapshot().document;
       await act(() => store.select('r'));
-      await userEvent.dblClick(button('Candidate 1, seed 1'));
+      await userEvent.dblClick(button('Take 1, seed 1'));
       await vi.waitFor(() => expect(shown()?.src).toMatch(/#a\.mp4$/), { timeout: 3000 });
       expect(notice()).toBe('Previewing take 1, not accepted');
       await vi.waitFor(() => tracksPlayhead(START));

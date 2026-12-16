@@ -102,7 +102,7 @@ const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment 
     <StagingStrip name={clip.source.videoName}>
       <Button colorPalette="brand" size="xs" unavailableReason={unavailableReason} variant="solid" onClick={run}>
         <SparklesIcon />
-        {t('widgets.timeline.region.generate', { count: port.videoValues?.batchCount ?? 1 })}
+        {t('widgets.timeline.region.generateSound', { count: port.videoValues?.batchCount ?? 1 })}
       </Button>
       <SegmentStaging
         label={t('widgets.timeline.clipMenu.generateSoundtrack')}

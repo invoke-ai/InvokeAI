@@ -1169,7 +1169,7 @@ describe('generation regions', () => {
     store.select(regionId);
     await render();
 
-    await userEvent.click(await buttonNamed('Generate 1 candidate'));
+    await userEvent.click(await buttonNamed('Generate a video take'));
 
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const region = doc().regions[0]!;
@@ -1206,7 +1206,7 @@ describe('generation regions', () => {
     await vi.waitFor(() => expect(claim).not.toBeNull());
     const held = claim as Claim | null;
     expect(held).toMatchObject({
-      description: 'Invoke generates into the selected timeline region (Generate 1 candidate).',
+      description: 'Invoke generates into the selected timeline region (Generate a video take).',
       unavailableReason: undefined,
     });
     await act(() => held!.run(true));
@@ -1251,7 +1251,7 @@ describe('generation regions', () => {
         (index) => 7 + index
       )
     );
-    await buttonNamed('Candidate 1, seed 7');
+    await buttonNamed('Take 1, seed 7');
     expect(regionElement().textContent).toContain('1 staged');
 
     sound.hasAudio = true;
@@ -1294,7 +1294,7 @@ describe('generation regions', () => {
 
     const before = doc();
     // Not the take shown by default, which is the newest.
-    await userEvent.dblClick(await buttonNamed('Candidate 1, seed 7'));
+    await userEvent.dblClick(await buttonNamed('Take 1, seed 7'));
     await vi.waitFor(() =>
       expect(store.getSnapshot().audition).toMatchObject({
         candidateId: 'candidate-a.mp4',
@@ -2231,7 +2231,7 @@ describe('extending a clip', () => {
     ).toBe(false);
     await userEvent.keyboard('{Escape}');
 
-    await userEvent.click(await anyButton('Generate 1 candidate'));
+    await userEvent.click(await anyButton('Generate a video take'));
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(submit.mock.calls[0]![0]).toEqual([
       {
@@ -2350,7 +2350,7 @@ describe('generated transitions', () => {
     await rightClick(chip());
     await userEvent.click(await anyMenuItem('Generate'));
     // The automatic run waits on its keyframe images while the strip's Generate is clicked.
-    await userEvent.click(await anyButton('Generate 1 candidate'));
+    await userEvent.click(await anyButton('Generate a video take'));
     release();
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
     await new Promise((resolve) => {
