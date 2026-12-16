@@ -68,6 +68,12 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
     ...DEFAULT_SHAPES,
     { ggufEncoder: true, label: 'standalone-gguf-encoder', overrides: { format: 'gguf_quantized' } },
   ],
+  // The encoder comes from the model's own folder, from the Qwen3-VL slot, or (single file) beside a component source.
+  'minimax-h3-image': [
+    { label: 'diffusers-bundled-encoder', overrides: { format: 'diffusers', submodels: { text_encoder: {} } } },
+    { label: 'diffusers-standalone-encoder', overrides: { format: 'diffusers' } },
+    { label: 'single-file', overrides: { format: 'checkpoint' } },
+  ],
   flux3: [
     { label: 'klein-diffusers', overrides: { format: 'diffusers', variant: 'flux3_klein' } },
     { label: 'klein-standalone', overrides: { format: 'gguf_quantized', variant: 'flux3_klein' } },
@@ -78,7 +84,8 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
 const shapesForBase = (base: SupportedGenerateBase): readonly ModelShape[] => SHAPE_OVERRIDES[base] ?? DEFAULT_SHAPES;
 
 /** Search component candidates through policy rather than copy compatibility rules. */
-const CANDIDATE_BASES = ['any', ...SUPPORTED_GENERATE_BASES] as const;
+// `minimax-h3`: MiniMax-H3-Image's encoder is installed under the video base.
+const CANDIDATE_BASES = ['any', 'minimax-h3', ...SUPPORTED_GENERATE_BASES] as const;
 const CANDIDATE_VARIANTS = [
   undefined,
   'qwen3_06b',
@@ -252,6 +259,10 @@ const tunedReferenceImagesFor = (
     return [{ config: { image, type: 'qwen_image_2_1_reference_image' }, id: 'edit', isEnabled: true }];
   }
 
+  if (model.base === 'minimax-h3-image') {
+    return [{ config: { image, type: 'minimax_h3_image_reference_image' }, id: 'edit', isEnabled: true }];
+  }
+
   return undefined;
 };
 
@@ -414,10 +425,10 @@ export const recallTunedSettingsFor = (base: SupportedGenerateBase, shape: Model
   const filled: GenerateSettings =
     base === 'z-image' && fullyFilled.pidMode === 'fit' ? { ...fullyFilled, pidMode: 'native' } : fullyFilled;
   const defaults = getDefaultGenerateSettings(model);
-  const { grid } = getGenerationDimensions(model, filled.pidMode);
+  const { grid, max } = getGenerationDimensions(model, filled.pidMode);
   const settings = withRecallTuning(model, filled, {
-    height: clampDimension(defaults.height * 0.75, grid),
-    width: clampDimension(defaults.width + grid, grid),
+    height: clampDimension(defaults.height * 0.75, grid, max),
+    width: clampDimension(defaults.width + grid, grid, max),
   });
 
   return {

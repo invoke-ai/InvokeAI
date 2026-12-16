@@ -2,6 +2,7 @@ import asyncio
 import inspect
 import logging
 import re
+import sys
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -56,8 +57,10 @@ from invokeai.app.api.routers import (
     working_memory,
 )
 from invokeai.app.api.sockets import SocketIO
-from invokeai.app.services.config.config_default import get_config
+from invokeai.app.services.config.config_default import INIT_FILE, InvokeAIAppConfig, get_config
 from invokeai.app.services.shared.database.errors import TransientDatabaseError
+from invokeai.app.services.shared.database.startup import database_environment_variable
+from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.util.custom_openapi import get_openapi_func
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
@@ -66,6 +69,80 @@ app_config = get_config()
 logger = InvokeAILogger.get_logger(config=app_config)
 
 loop = asyncio.new_event_loop()
+
+
+def _log_always(msg: str) -> None:
+    """Log at INFO regardless of the logger's level, so startup information is never filtered out."""
+    record = logger.makeRecord(
+        name=logger.name,
+        level=logging.INFO,
+        fn="",
+        lno=0,
+        msg=msg,
+        args=(),
+        exc_info=None,
+    )
+    logger.handle(record)
+
+
+_PASS_INSTALLATION = (
+    "passing the Root below as --root (and the Config file, if shown, as --config), and answer its prompts."
+)
+
+
+def _database_line(config: InvokeAIAppConfig) -> str:
+    """Which database the server opens, for an operator who must open the same one. Never the URL: it can hold a
+    password."""
+    place = "external database" if config.db_url else str(config.db_path)
+    if variable := database_environment_variable(config):
+        place += f" (set by {variable}; set it the same way for the command)"
+    elif config.db_url:
+        place += " (db_url in the config file)"
+    return f"  Database: {place}"
+
+
+def _launcher_obstacle(config: InvokeAIAppConfig) -> str | None:
+    """What keeps the Invoke launcher's Reset password from reaching this server's database, if anything. The
+    launcher always works on its own installation folder, which holds the venv it runs, and on that folder's own
+    `invokeai.yaml`; it cannot select another root, config file or database. The launcher knows the folder the
+    `.venv` sits in, wherever a linked `.venv` points, so that folder is resolved rather than the venv itself."""
+    if config.root_path.resolve() != Path(sys.prefix).parent.resolve():
+        return "root"
+    if config.config_file_path != config.root_path / INIT_FILE:
+        return "config file"
+    return "database" if database_environment_variable(config) else None
+
+
+def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) -> list[str]:
+    """Tell whoever reads the console which account administers a multiuser instance, and which installation a
+    command that resets it must use. Values are listed, never built into a command: a shell would expand a `$` in
+    an email or path, and a password on a command line stays in the shell history."""
+    if not config.multiuser:
+        return []
+    obstacle = _launcher_obstacle(config)
+    email = users.get_admin_email()
+    if email is None:
+        lines = [
+            "No administrator account yet: open Invoke in a browser to create one, or run invoke-useradd --admin "
+            f"in Invoke's environment, {_PASS_INSTALLATION}"
+        ]
+    elif obstacle is None:
+        lines = [
+            f"Administrator account: {email}",
+            "To reset its password: use Reset password in the Invoke launcher while Invoke is stopped, or run "
+            f"invoke-usermod in Invoke's environment, {_PASS_INSTALLATION}",
+        ]
+    else:
+        lines = [
+            f"Administrator account: {email}",
+            "To reset its password: run invoke-usermod in Invoke's environment, "
+            f"{_PASS_INSTALLATION} The Invoke launcher cannot select this {obstacle}.",
+        ]
+    lines.append(f"  Root: {config.root_path}")
+    if config.config_file_path != config.root_path / INIT_FILE:
+        lines.append(f"  Config file: {config.config_file_path}")
+    lines.append(_database_line(config))
+    return lines
 
 
 @asynccontextmanager
@@ -77,17 +154,16 @@ async def lifespan(app: FastAPI):
     proto = "https" if app_config.ssl_certfile else "http"
     msg = f"Invoke running on {proto}://{app_config.host}:{app_config.port} (Press CTRL+C to quit)"
 
-    # Logging this way ignores the logger's log level and _always_ logs the message
-    record = logger.makeRecord(
-        name=logger.name,
-        level=logging.INFO,
-        fn="",
-        lno=0,
-        msg=msg,
-        args=(),
-        exc_info=None,
-    )
-    logger.handle(record)
+    _log_always(msg)
+
+    # Only a hint: a failed lookup must not abort startup, which would skip the shutdown in the `finally` below.
+    try:
+        admin_lines = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
+    except Exception as e:
+        logger.warning(f"Could not look up the administrator account: {e}")
+    else:
+        for line in admin_lines:
+            _log_always(line)
 
     # Re-derive open sockets' authorization from the database on a timer. This is what
     # catches user changes made by another process — the `invoke-usermod` / `invoke-userdel`

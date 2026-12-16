@@ -71,6 +71,21 @@ export const useGalleryGridSelection = ({
     nextPrimaryLookupsRef.current.forEach((controller) => controller.abort());
   });
 
+  const shouldStarSelection = useGallerySelectionStarred(actionSelectionRefs, loadedItems);
+  // Tile handlers read the selection as committed instead of closing over it, so they keep their identity across
+  // selection changes and a click re-renders only the tiles whose own state changed.
+  const committedSelectionRef = useRef({
+    actionSelectionRefs,
+    getItemReturnFocus,
+    getSelectionPage,
+    listingBoardId: gallery.listingBoardId,
+    loadedItems,
+    selectedItemKey: gallery.selectedItemKey,
+    selectedItemKeySet: selectedItemKeys,
+    selectedItemKeys: gallery.selectedItemKeys,
+    shouldStarSelection,
+  });
+
   /** Callback ref for the grid: what async range, toggle and Select all runs check when they land, as committed. */
   const syncCommittedSelection = useCallback(
     (node: HTMLDivElement | null) => {
@@ -80,11 +95,35 @@ export const useGalleryGridSelection = ({
           selectedItemKey: gallery.primarySelectedItemKey,
           selectedItemKeys: gallery.selectedItemKeys,
         };
+        committedSelectionRef.current = {
+          actionSelectionRefs,
+          getItemReturnFocus,
+          getSelectionPage,
+          listingBoardId: gallery.listingBoardId,
+          loadedItems,
+          selectedItemKey: gallery.selectedItemKey,
+          selectedItemKeySet: selectedItemKeys,
+          selectedItemKeys: gallery.selectedItemKeys,
+          shouldStarSelection,
+        };
       }
 
       selectAll.syncCommitted(node);
     },
-    [filterIdentity, gallery.primarySelectedItemKey, gallery.selectedItemKeys, selectAll]
+    [
+      actionSelectionRefs,
+      filterIdentity,
+      gallery.listingBoardId,
+      gallery.primarySelectedItemKey,
+      gallery.selectedItemKey,
+      gallery.selectedItemKeys,
+      getItemReturnFocus,
+      getSelectionPage,
+      loadedItems,
+      selectAll,
+      selectedItemKeys,
+      shouldStarSelection,
+    ]
   );
 
   const activeContextMenuTarget = useMemo(() => {
@@ -199,10 +238,11 @@ export const useGalleryGridSelection = ({
   );
 
   const toggleItem = useCallback(
-    (item: GalleryItem, itemSelectionPage = getSelectionPage?.(item)) => {
+    (item: GalleryItem, itemSelectionPage = committedSelectionRef.current.getSelectionPage?.(item)) => {
+      const { getSelectionPage, loadedItems, selectedItemKey, selectedItemKeys } = committedSelectionRef.current;
       const itemKey = toGalleryItemKey(item);
-      const remainingItemKeys = gallery.selectedItemKeys.filter((key) => key !== itemKey);
-      const isPrimary = gallery.selectedItemKey === itemKey;
+      const remainingItemKeys = selectedItemKeys.filter((key) => key !== itemKey);
+      const isPrimary = selectedItemKey === itemKey;
       const nextPrimaryKey = isPrimary ? (remainingItemKeys.at(-1) ?? null) : null;
       const loadedNextPrimary =
         nextPrimaryKey === null
@@ -253,7 +293,7 @@ export const useGalleryGridSelection = ({
         .then(toggleIfCurrent, () => toggleIfCurrent(null))
         .finally(() => nextPrimaryLookupsRef.current.delete(controller));
     },
-    [actions, gallery.selectedItemKey, gallery.selectedItemKeys, getSelectionPage, loadedItems]
+    [actions]
   );
 
   const handleThumbnailClick = useCallback(
@@ -281,65 +321,47 @@ export const useGalleryGridSelection = ({
     [actions, selectItemRange, toggleItem]
   );
 
-  const shouldStarSelection = useGallerySelectionStarred(actionSelectionRefs, loadedItems);
-
-  const handleThumbnailContextMenu = useCallback(
-    (item: GalleryItem, x: number, y: number) => {
-      const itemKey = toGalleryItemKey(item);
-      const returnFocus = getItemReturnFocus?.(item);
-
-      if (actionSelectionRefs.length > 1 && selectedItemKeys.has(itemKey)) {
-        const selectionItems = [
-          item,
-          ...loadedItems.filter(
-            (candidate) => toGalleryItemKey(candidate) !== itemKey && selectedItemKeys.has(toGalleryItemKey(candidate))
-          ),
-        ];
-
-        // The menu sees only loaded items; the star answer also covers selected items no page holds.
-        setContextMenuTarget({
-          allStarred: !shouldStarSelection,
-          itemRefs: actionSelectionRefs,
-          items: selectionItems,
-          listingBoardId: gallery.listingBoardId,
-          returnFocus,
-          x,
-          y,
-        });
-        return;
-      }
-
-      setContextMenuTarget({ itemRefs: [toGalleryItemRef(item)], items: [item], returnFocus, x, y });
-    },
-    [
+  const handleThumbnailContextMenu = useCallback((item: GalleryItem, x: number, y: number) => {
+    const {
       actionSelectionRefs,
       getItemReturnFocus,
-      gallery.listingBoardId,
+      listingBoardId,
       loadedItems,
-      selectedItemKeys,
+      selectedItemKeySet: selectedItemKeys,
       shouldStarSelection,
-    ]
-  );
+    } = committedSelectionRef.current;
+    const itemKey = toGalleryItemKey(item);
+    const returnFocus = getItemReturnFocus?.(item);
 
-  const getDragItems = useCallback(
-    (item: GalleryItem): GalleryItemRef[] => {
-      const itemKey = toGalleryItemKey(item);
+    if (actionSelectionRefs.length > 1 && selectedItemKeys.has(itemKey)) {
+      const selectionItems = [
+        item,
+        ...loadedItems.filter(
+          (candidate) => toGalleryItemKey(candidate) !== itemKey && selectedItemKeys.has(toGalleryItemKey(candidate))
+        ),
+      ];
 
-      if (actionSelectionRefs.length > 1 && selectedItemKeys.has(itemKey)) {
-        return actionSelectionRefs;
-      }
+      // The menu sees only loaded items; the star answer also covers selected items no page holds.
+      setContextMenuTarget({
+        allStarred: !shouldStarSelection,
+        itemRefs: actionSelectionRefs,
+        items: selectionItems,
+        listingBoardId,
+        returnFocus,
+        x,
+        y,
+      });
+      return;
+    }
 
-      return [toGalleryItemRef(item)];
-    },
-    [actionSelectionRefs, selectedItemKeys]
-  );
+    setContextMenuTarget({ itemRefs: [toGalleryItemRef(item)], items: [item], returnFocus, x, y });
+  }, []);
 
   const handleCloseContextMenu = useCallback(() => setContextMenuTarget(null), []);
 
   return {
     actionSelectionRefs,
     activeContextMenuTarget,
-    getDragItems,
     handleCloseContextMenu,
     handleThumbnailClick,
     handleThumbnailContextMenu,
