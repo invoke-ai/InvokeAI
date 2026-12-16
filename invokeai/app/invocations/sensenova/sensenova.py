@@ -210,7 +210,7 @@ class SenseNovaPromptInvocation(BaseInvocation):
     title="Denoise - SenseNova",
     tags=["image", "denoise", "sensenova"],
     category="image",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Prototype,
 )
 class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -280,6 +280,20 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
         description="Enable native self-correction for text-only image generation.",
     )
 
+    max_revisions: int = InputField(
+        default=1,
+        ge=1,
+        le=9,
+        description="Maximum image revisions after the initial image. The model may stop earlier.",
+    )
+
+    critique_token_limit: int = InputField(
+        default=2048,
+        ge=512,
+        le=32768,
+        description="Maximum cumulative generated text tokens across the self-correction session.",
+    )
+
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         validate_image_size(self.width, self.height)
@@ -325,7 +339,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
 
         if self.self_correction:
             # One additional progress step is reserved until the runner has completed.
-            max_images = 2
+            max_images = 1 + self.max_revisions
             total_steps = max_images * self.steps + 1
 
             def on_correction_step(image_number: int, step: int, image: torch.Tensor) -> None:
@@ -339,8 +353,8 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                     ),
                     BaseModelType.SenseNova,
                 )
-                if image_number == 1 and step == self.steps:
-                    context.util.signal_progress("Checking SenseNova image", self.steps / total_steps)
+                if image_number < max_images and step == self.steps:
+                    context.util.signal_progress("Checking SenseNova image", image_number * self.steps / total_steps)
 
             context.util.signal_progress("Preparing SenseNova self-correction", 0.0)
             pixels = run_self_correction(
@@ -354,6 +368,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 seed=self.seed,
                 timestep_shift=self.timestep_shift,
                 max_images=max_images,
+                max_new_tokens=self.critique_token_limit,
                 step_callback=on_correction_step,
                 check_cancel=check_cancel,
             )
@@ -458,6 +473,8 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 "sensenova_timestep_shift": self.timestep_shift,
                 "sensenova_img_cfg_scale": self.img_cfg_scale,
                 "sensenova_self_correction": self.self_correction,
+                "sensenova_max_revisions": self.max_revisions,
+                "sensenova_critique_token_limit": self.critique_token_limit,
             },
         )
 

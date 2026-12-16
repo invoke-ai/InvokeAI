@@ -98,6 +98,10 @@ void i18n.use(initReactI18next).init({
             timestepShift: 'Shift',
             sensenovaImageCfg: 'Image CFG',
             sensenovaImageCfgHelp: 'Image guidance for reference-conditioned generation.',
+            sensenovaMaxRevisions: 'Maximum Revisions',
+            sensenovaMaxRevisionsHelp: 'Maximum number of image revisions. The model may stop earlier.',
+            sensenovaCritiqueTokenLimit: 'Critique Token Limit',
+            sensenovaCritiqueTokenLimitHelp: 'Total text-token budget for self-correction.',
             sensenovaSelfCorrection: 'Self-Correction',
             sensenovaSelfCorrectionCanvasHelp: 'Skipped when editing the Canvas source.',
             sensenovaSelfCorrectionHelp: 'Enables native image self-correction.',
@@ -385,9 +389,42 @@ describe('GenerateRenderSection model-family tuning', () => {
     const control = () => switchNamed('Self-Correction')?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     const label = () => switchNamed('Self-Correction')?.querySelector<HTMLElement>('[data-part="label"]');
 
+    const limits = () => [slidersNamed('Maximum Revisions'), slidersNamed('Critique Token Limit')];
+    const expectHidden = () => {
+      expect(limits()).toEqual([[], []]);
+      expect(host?.textContent).not.toContain('Maximum number of image revisions.');
+      expect(host?.textContent).not.toContain('Total text-token budget for self-correction.');
+    };
+    const expectValues = (revisions: number, tokens: number) => {
+      expect(limits().map((sliders) => sliders.map((slider) => slider.getAttribute('aria-valuenow')))).toEqual([
+        [String(revisions)],
+        [String(tokens)],
+      ]);
+    };
     expect(control()?.checked).toBe(false);
+    expectHidden();
     await act(() => userEvent.click(label()!));
     expect(onCommit).toHaveBeenLastCalledWith({ sensenovaSelfCorrection: true });
+    expectValues(1, 2048);
+    for (const [name, patch, reset] of [
+      ['Maximum Revisions', { sensenovaMaxRevisions: 2 }, { sensenovaMaxRevisions: 1 }],
+      ['Critique Token Limit', { sensenovaCritiqueTokenLimit: 2560 }, { sensenovaCritiqueTokenLimit: 2048 }],
+    ] as const) {
+      const slider = slidersNamed(name)[0] as HTMLElement;
+      await settle(() => slider.focus());
+      await act(() => userEvent.keyboard('{ArrowRight}'));
+      expect(onCommit).toHaveBeenLastCalledWith(patch);
+      await act(() => userEvent.keyboard('{Delete}'));
+      expect(onCommit).toHaveBeenLastCalledWith(reset);
+    }
+    await settle(() => draftStore?.patchSnapshot({ sensenovaMaxRevisions: 4, sensenovaCritiqueTokenLimit: 8192 }));
+    expectValues(4, 8192);
+    await act(() => userEvent.click(label()!));
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaSelfCorrection: false });
+    expectHidden();
+    expect(draftStore?.getSnapshot()).toMatchObject({ sensenovaMaxRevisions: 4, sensenovaCritiqueTokenLimit: 8192 });
+    await act(() => userEvent.click(label()!));
+    expectValues(4, 8192);
 
     const reference = {
       config: {
@@ -400,14 +437,18 @@ describe('GenerateRenderSection model-family tuning', () => {
     await settle(() => draftStore?.patchSnapshot({ referenceImages: [reference] }));
     expect(control()?.disabled).toBe(true);
     expect(draftStore?.getSnapshot().sensenovaSelfCorrection).toBe(true);
+    expectHidden();
+    expect(draftStore?.getSnapshot()).toMatchObject({ sensenovaMaxRevisions: 4, sensenovaCritiqueTokenLimit: 8192 });
 
     await settle(() => draftStore?.patchSnapshot({ referenceImages: [{ ...reference, isEnabled: false }] }));
     expect(control()?.disabled).toBe(false);
     expect(control()?.checked).toBe(true);
+    expectValues(4, 8192);
 
     await settle(() => root?.unmount());
     await render(sd1Model);
     expect(host?.textContent).not.toContain('Self-Correction');
+    expectHidden();
   });
 
   it('offers SenseNova image CFG with keyboard editing and reset', async () => {

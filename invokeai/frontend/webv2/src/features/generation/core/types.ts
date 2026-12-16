@@ -307,6 +307,8 @@ export interface GenerateSettings extends ComponentSlotSettings {
   qwenImageShift: number | null;
   sensenovaImageCfgScale: number;
   sensenovaSelfCorrection: boolean;
+  sensenovaMaxRevisions: number;
+  sensenovaCritiqueTokenLimit: number;
   sensenovaTimestepShift: number;
   /** BitsAndBytes quantization applied to the Qwen2.5-VL encoder on load, trading quality for VRAM. */
   qwenImageEncoderQuantization: QwenImageEncoderQuantization;

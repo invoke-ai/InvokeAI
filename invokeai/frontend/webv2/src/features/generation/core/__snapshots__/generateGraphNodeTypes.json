@@ -940,7 +940,13 @@
         "seamless_y": [
           false
         ],
+        "sensenova_critique_token_limit": [
+          2048
+        ],
         "sensenova_img_cfg_scale": [
+          1
+        ],
+        "sensenova_max_revisions": [
           1
         ],
         "sensenova_self_correction": [
@@ -2858,6 +2864,9 @@
         "cfg_scale": [
           4
         ],
+        "critique_token_limit": [
+          2048
+        ],
         "height": [
           1024
         ],
@@ -2866,6 +2875,9 @@
         ],
         "is_intermediate": [
           true
+        ],
+        "max_revisions": [
+          1
         ],
         "self_correction": [
           false

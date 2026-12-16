@@ -44,6 +44,42 @@ seedArchitectureCapabilities();
 
 describe('normalizeGenerateSettings', () => {
   it.each([
+    [undefined, 1],
+    [null, 1],
+    ['4', 1],
+    [0, 1],
+    [10, 1],
+    [1.5, 1],
+    [NaN, 1],
+    [Infinity, 1],
+    [4, 4],
+    [9, 9],
+  ])('normalizes SenseNova maximum revisions %s to %s', (value, expected) => {
+    expect(
+      normalizeGenerateSettings({ ...legacyStoredValues, sensenovaMaxRevisions: value })?.sensenovaMaxRevisions
+    ).toBe(expected);
+  });
+
+  it.each([
+    [undefined, 2048],
+    [null, 2048],
+    ['4096', 2048],
+    [511, 2048],
+    [32769, 2048],
+    [512.5, 2048],
+    [NaN, 2048],
+    [Infinity, 2048],
+    [512, 512],
+    [4097, 4097],
+    [32768, 32768],
+  ])('normalizes SenseNova critique token limit %s to %s', (value, expected) => {
+    expect(
+      normalizeGenerateSettings({ ...legacyStoredValues, sensenovaCritiqueTokenLimit: value })
+        ?.sensenovaCritiqueTokenLimit
+    ).toBe(expected);
+  });
+
+  it.each([
     [undefined, false],
     [null, false],
     ['true', false],

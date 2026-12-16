@@ -93479,7 +93479,9 @@
               "qwen_image_qwen_vl_encoder",
               "qwen_image_shift",
               "qwen_image_vae",
+              "sensenova_critique_token_limit",
               "sensenova_img_cfg_scale",
+              "sensenova_max_revisions",
               "sensenova_self_correction",
               "sensenova_timestep_shift",
               "wan_component_source",
@@ -94392,6 +94394,8 @@
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
               "moss_image_uncond_skip_layers",
+              "sensenova_critique_token_limit",
+              "sensenova_max_revisions",
               "z_image_seed_variance_randomize_percent"
             ],
             "field_kind": "input",
@@ -94529,6 +94533,8 @@
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
               "moss_image_uncond_skip_layers",
+              "sensenova_critique_token_limit",
+              "sensenova_max_revisions",
               "z_image_seed_variance_randomize_percent"
             ],
             "field_kind": "input",
@@ -118092,6 +118098,30 @@
             "title": "Self Correction",
             "type": "boolean"
           },
+          "max_revisions": {
+            "default": 1,
+            "description": "Maximum image revisions after the initial image. The model may stop earlier.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 9,
+            "minimum": 1,
+            "orig_default": 1,
+            "orig_required": false,
+            "title": "Max Revisions",
+            "type": "integer"
+          },
+          "critique_token_limit": {
+            "default": 2048,
+            "description": "Maximum cumulative generated text tokens across the self-correction session.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 32768,
+            "minimum": 512,
+            "orig_default": 2048,
+            "orig_required": false,
+            "title": "Critique Token Limit",
+            "type": "integer"
+          },
           "type": {
             "const": "sensenova_denoise",
             "default": "sensenova_denoise",
@@ -118104,7 +118134,7 @@
         "tags": ["image", "denoise", "sensenova"],
         "title": "Denoise - SenseNova",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }

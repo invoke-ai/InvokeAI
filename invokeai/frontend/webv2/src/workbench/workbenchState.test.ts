@@ -293,6 +293,8 @@ const createGenerateValues = (overrides: Partial<GenerateWidgetValues> = {}): Ge
   qwenImageShift: null,
   sensenovaImageCfgScale: 1,
   sensenovaSelfCorrection: false,
+  sensenovaMaxRevisions: 1,
+  sensenovaCritiqueTokenLimit: 2048,
   sensenovaTimestepShift: 3,
   qwenImageEncoderQuantization: 'none',
   mossImageUncondSkipLayers: [22],

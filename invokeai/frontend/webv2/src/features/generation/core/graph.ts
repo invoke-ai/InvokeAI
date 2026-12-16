@@ -2477,6 +2477,8 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     steps: settings.steps,
     img_cfg_scale: settings.sensenovaImageCfgScale,
     self_correction: settings.sensenovaSelfCorrection && referenceImages.length === 0,
+    max_revisions: settings.sensenovaMaxRevisions,
+    critique_token_limit: settings.sensenovaCritiqueTokenLimit,
     timestep_shift: settings.sensenovaTimestepShift,
     type: 'sensenova_denoise',
     width: size.width,
@@ -2506,6 +2508,8 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
       seamless_y: undefined,
       sensenova_img_cfg_scale: denoise.img_cfg_scale,
       sensenova_self_correction: denoise.self_correction,
+      sensenova_max_revisions: denoise.max_revisions,
+      sensenova_critique_token_limit: denoise.critique_token_limit,
       sensenova_timestep_shift: denoise.timestep_shift,
     }
   );

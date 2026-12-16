@@ -16,7 +16,11 @@ import {
   clampPidSteps,
   DEFAULT_COMPONENT_SLOTS,
   DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
+  DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT,
+  DEFAULT_SENSENOVA_MAX_REVISIONS,
   DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
+  isSenseNovaCritiqueTokenLimit,
+  isSenseNovaMaxRevisions,
   type DefaultComponentSlot,
   cloneGenerateWidgetValues,
   getComponentSlot,
@@ -732,10 +736,24 @@ const getFamilyTuning = (
       getBoolean(metadata, 'sensenova_self_correction') ?? undefined,
       false
     );
+    const maxRevisions = recordedOrDefault(
+      'sensenova_max_revisions',
+      isSenseNovaMaxRevisions(metadata.sensenova_max_revisions) ? metadata.sensenova_max_revisions : undefined,
+      DEFAULT_SENSENOVA_MAX_REVISIONS
+    );
+    const critiqueTokenLimit = recordedOrDefault(
+      'sensenova_critique_token_limit',
+      isSenseNovaCritiqueTokenLimit(metadata.sensenova_critique_token_limit)
+        ? metadata.sensenova_critique_token_limit
+        : undefined,
+      DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT
+    );
 
     return {
       ...(imageCfg === undefined ? {} : { sensenovaImageCfgScale: imageCfg }),
       ...(selfCorrection === undefined ? {} : { sensenovaSelfCorrection: selfCorrection }),
+      ...(maxRevisions === undefined ? {} : { sensenovaMaxRevisions: maxRevisions }),
+      ...(critiqueTokenLimit === undefined ? {} : { sensenovaCritiqueTokenLimit: critiqueTokenLimit }),
       ...(shift === undefined ? {} : { sensenovaTimestepShift: shift }),
     };
   }

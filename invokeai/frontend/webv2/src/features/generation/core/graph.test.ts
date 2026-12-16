@@ -1484,9 +1484,22 @@ describe('SenseNova graphs', () => {
       [true, [reference], false],
       [true, [{ ...reference, isEnabled: false }], true],
     ] as const) {
-      const graph = compile(model, { referenceImages: [...references], sensenovaSelfCorrection: enabled });
-      expect(getNodeByType(graph, 'sensenova_denoise')).toMatchObject({ self_correction: expected });
-      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({ sensenova_self_correction: expected });
+      const graph = compile(model, {
+        referenceImages: [...references],
+        sensenovaSelfCorrection: enabled,
+        sensenovaMaxRevisions: 4,
+        sensenovaCritiqueTokenLimit: 8192,
+      });
+      expect(getNodeByType(graph, 'sensenova_denoise')).toMatchObject({
+        self_correction: expected,
+        max_revisions: 4,
+        critique_token_limit: 8192,
+      });
+      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({
+        sensenova_self_correction: expected,
+        sensenova_max_revisions: 4,
+        sensenova_critique_token_limit: 8192,
+      });
     }
   });
 

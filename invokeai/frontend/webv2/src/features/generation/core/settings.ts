@@ -336,6 +336,24 @@ export const MAX_FLUX_DYPE_EXPONENT = 1000;
 export const DEFAULT_TIMESTEP_SHIFT = 3;
 export const DEFAULT_SENSENOVA_IMAGE_CFG_SCALE = 1;
 export const DEFAULT_SENSENOVA_TIMESTEP_SHIFT = 3;
+export const DEFAULT_SENSENOVA_MAX_REVISIONS = 1;
+export const MIN_SENSENOVA_MAX_REVISIONS = 1;
+export const MAX_SENSENOVA_MAX_REVISIONS = 9;
+export const DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT = 2048;
+export const MIN_SENSENOVA_CRITIQUE_TOKEN_LIMIT = 512;
+export const MAX_SENSENOVA_CRITIQUE_TOKEN_LIMIT = 32768;
+
+export const isSenseNovaMaxRevisions = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= MIN_SENSENOVA_MAX_REVISIONS &&
+  value <= MAX_SENSENOVA_MAX_REVISIONS;
+
+export const isSenseNovaCritiqueTokenLimit = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= MIN_SENSENOVA_CRITIQUE_TOKEN_LIMIT &&
+  value <= MAX_SENSENOVA_CRITIQUE_TOKEN_LIMIT;
 export const MIN_TIMESTEP_SHIFT = 0.1;
 export const MAX_TIMESTEP_SHIFT = 10;
 /** `z_image_seed_variance_enhancer`: strength `le=2`, randomize percent `ge=1, le=100`. */
@@ -1169,6 +1187,12 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
       DEFAULT_SENSENOVA_IMAGE_CFG_SCALE
     ),
     sensenovaSelfCorrection: values.sensenovaSelfCorrection === true,
+    sensenovaMaxRevisions: isSenseNovaMaxRevisions(values.sensenovaMaxRevisions)
+      ? values.sensenovaMaxRevisions
+      : DEFAULT_SENSENOVA_MAX_REVISIONS,
+    sensenovaCritiqueTokenLimit: isSenseNovaCritiqueTokenLimit(values.sensenovaCritiqueTokenLimit)
+      ? values.sensenovaCritiqueTokenLimit
+      : DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT,
     sensenovaTimestepShift: getTimestepShift(values.sensenovaTimestepShift) ?? DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
     qwenImageEncoderQuantization: isQwenImageEncoderQuantization(values.qwenImageEncoderQuantization)
       ? values.qwenImageEncoderQuantization

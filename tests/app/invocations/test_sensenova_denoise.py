@@ -95,6 +95,8 @@ def test_denoise_reserves_active_prefixes(
     assert result.metadata.root["generation_mode"] == ("sensenova_img2img" if editing else "sensenova_txt2img")
     assert result.metadata.root["sensenova_img_cfg_scale"] == img_cfg
     assert result.metadata.root["sensenova_self_correction"] is False
+    assert result.metadata.root["sensenova_max_revisions"] == 1
+    assert result.metadata.root["sensenova_critique_token_limit"] == 2048
     assert result.metadata.root["sensenova_timestep_shift"] == invocation.timestep_shift
 
     common = {
@@ -192,12 +194,24 @@ def test_denoise_rejects_invalid_image_guidance(denoise_context, value):
         )
 
 
-@pytest.mark.parametrize("image_count", [1, 2])
-def test_self_correction_saves_only_final_pixels_and_reports_progress(denoise_context, monkeypatch, image_count):
+@pytest.mark.parametrize(
+    ("max_revisions", "token_limit", "image_count"),
+    [(1, 2048, 1), (1, 2048, 2), (4, 8192, 3), (4, 8192, 5), (9, 32768, 10), (1, 512, 1)],
+)
+def test_self_correction_saves_only_final_pixels_and_reports_progress(
+    denoise_context, monkeypatch, max_revisions, token_limit, image_count
+):
     invocation, context, _, _, _, sampler, pixels = denoise_context
     invocation.self_correction = True
     invocation.timestep_shift = 4.5
-    invocation.metadata = MetadataField.model_validate({"sensenova_self_correction": False})
+    invocation.max_revisions = max_revisions
+    invocation.critique_token_limit = token_limit
+    original = {
+        "sensenova_self_correction": False,
+        "sensenova_max_revisions": 2,
+        "sensenova_critique_token_limit": 4096,
+    }
+    invocation.metadata = MetadataField.model_validate(original)
     final_pixels = torch.ones_like(pixels)
 
     def run(context_arg, identifier, prompt, **kwargs):
@@ -210,7 +224,8 @@ def test_self_correction_saves_only_final_pixels_and_reports_progress(denoise_co
         assert kwargs["cfg_scale"] == invocation.cfg_scale
         assert kwargs["seed"] == 42
         assert kwargs["timestep_shift"] == 4.5
-        assert kwargs["max_images"] == 2
+        assert kwargs["max_images"] == max_revisions + 1
+        assert kwargs["max_new_tokens"] == token_limit
         for number in range(1, image_count + 1):
             for step in (1, 2):
                 kwargs["step_callback"](number, step, pixels)
@@ -227,11 +242,61 @@ def test_self_correction_saves_only_final_pixels_and_reports_progress(denoise_co
     torch.testing.assert_close(context.tensors.save.call_args.kwargs["tensor"], final_pixels)
     assert result.metadata.root["sensenova_self_correction"] is True
     assert result.metadata.root["generation_mode"] == "sensenova_txt2img"
-    assert invocation.metadata.root == {"sensenova_self_correction": False}
+    assert result.metadata.root["sensenova_max_revisions"] == max_revisions
+    assert result.metadata.root["sensenova_critique_token_limit"] == token_limit
+    assert invocation.metadata.root == original
+    total_steps = (max_revisions + 1) * invocation.steps + 1
     states = [call.args[0] for call in context.util.sd_step_callback.call_args_list]
-    assert [state.step for state in states] == [*range(1, image_count * 2 + 1), 5]
-    assert all(state.total_steps == 5 for state in states)
+    assert [state.step for state in states] == [*range(1, image_count * 2 + 1), total_steps]
+    assert all(state.total_steps == total_steps for state in states)
+    assert [call.args for call in context.util.signal_progress.call_args_list] == [
+        ("Preparing SenseNova self-correction", 0.0),
+        *[
+            ("Checking SenseNova image", number * invocation.steps / total_steps)
+            for number in range(1, min(image_count, max_revisions) + 1)
+        ],
+    ]
     torch.testing.assert_close(states[-1].latents, final_pixels)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("max_revisions", 0),
+        ("max_revisions", 10),
+        ("max_revisions", 1.5),
+        ("critique_token_limit", 511),
+        ("critique_token_limit", 32769),
+        ("critique_token_limit", 512.5),
+    ],
+)
+def test_self_correction_rejects_invalid_limits(denoise_context, field, value):
+    invocation, *_ = denoise_context
+    with pytest.raises(ValidationError, match=field):
+        sensenova.SenseNovaDenoiseInvocation(
+            id="denoise", model=invocation.model, conditioning=invocation.conditioning, **{field: value}
+        )
+
+
+def test_self_correction_disabled_ignores_configured_limits(denoise_context, monkeypatch):
+    invocation, context, _, _, _, sampler, _ = denoise_context
+    assert invocation.self_correction is False
+    assert invocation.max_revisions == 1
+    assert invocation.critique_token_limit == 2048
+    invocation.max_revisions = 9
+    invocation.critique_token_limit = 32768
+    runner = MagicMock()
+    monkeypatch.setattr(sensenova, "run_self_correction", runner)
+    monkeypatch.setattr(sensenova, "supports_calibrated_working_memory", MagicMock(return_value=False))
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", MagicMock(return_value=123456))
+
+    result = invocation.invoke(context)
+
+    runner.assert_not_called()
+    sampler.assert_called_once()
+    assert result.metadata.root["sensenova_self_correction"] is False
+    assert result.metadata.root["sensenova_max_revisions"] == 9
+    assert result.metadata.root["sensenova_critique_token_limit"] == 32768
 
 
 def test_self_correction_rejects_reference_conditioning(denoise_context, monkeypatch):

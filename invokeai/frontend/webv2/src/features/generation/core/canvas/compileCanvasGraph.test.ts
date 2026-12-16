@@ -1599,10 +1599,23 @@ describe('SenseNova Canvas editing', () => {
       ['img2img', [], false],
     ] as const) {
       const { backendGraph } = compile(senseNovaModel, mode, {
-        settings: { referenceImages: [...references], sensenovaSelfCorrection: true },
+        settings: {
+          referenceImages: [...references],
+          sensenovaSelfCorrection: true,
+          sensenovaMaxRevisions: 9,
+          sensenovaCritiqueTokenLimit: 32768,
+        },
       });
-      expect(backendGraph.nodes.denoise_latents).toMatchObject({ self_correction: expected });
-      expect(getNodeByType(backendGraph, 'core_metadata')).toMatchObject({ sensenova_self_correction: expected });
+      expect(backendGraph.nodes.denoise_latents).toMatchObject({
+        self_correction: expected,
+        max_revisions: 9,
+        critique_token_limit: 32768,
+      });
+      expect(getNodeByType(backendGraph, 'core_metadata')).toMatchObject({
+        sensenova_self_correction: expected,
+        sensenova_max_revisions: 9,
+        sensenova_critique_token_limit: 32768,
+      });
     }
   });
 

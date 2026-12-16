@@ -22,7 +22,13 @@ import {
   DEFAULT_FLUX_DYPE_SCALE,
   DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
   DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
+  DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT,
+  DEFAULT_SENSENOVA_MAX_REVISIONS,
   DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
+  MAX_SENSENOVA_CRITIQUE_TOKEN_LIMIT,
+  MAX_SENSENOVA_MAX_REVISIONS,
+  MIN_SENSENOVA_CRITIQUE_TOKEN_LIMIT,
+  MIN_SENSENOVA_MAX_REVISIONS,
   DEFAULT_TIMESTEP_SHIFT,
   FLUX_DYPE_PRESETS,
   getDynamicPromptsConfig,
@@ -126,6 +132,8 @@ const selectRenderSettings = pickGenerateSettings([
   'seedMode',
   'sensenovaImageCfgScale',
   'sensenovaSelfCorrection',
+  'sensenovaMaxRevisions',
+  'sensenovaCritiqueTokenLimit',
   'sensenovaTimestepShift',
   'steps',
   'wanGuidanceScaleLowNoise',
@@ -811,6 +819,54 @@ export const GenerateRenderSection = ({
           label={t('widgets.generate.sensenovaSelfCorrection')}
           onCheckedChange={(sensenovaSelfCorrection) => onCommit({ sensenovaSelfCorrection })}
         />
+      ) : null}
+      {familyBase === 'sensenova' && settings.sensenovaSelfCorrection && !hasSenseNovaReferences ? (
+        <>
+          <GenerateFieldContextMenu
+            fieldLabel={t('widgets.generate.sensenovaMaxRevisions')}
+            copyValue={() => String(settings.sensenovaMaxRevisions)}
+            isAtDefault={settings.sensenovaMaxRevisions === DEFAULT_SENSENOVA_MAX_REVISIONS}
+            resetLabel={t('widgets.generate.resetToDefault')}
+            onReset={() => onCommit({ sensenovaMaxRevisions: DEFAULT_SENSENOVA_MAX_REVISIONS })}
+          >
+            <ScrubberField
+              defaultValue={DEFAULT_SENSENOVA_MAX_REVISIONS}
+              helpText={t('widgets.generate.sensenovaMaxRevisionsHelp')}
+              inputMax={MAX_SENSENOVA_MAX_REVISIONS}
+              inputMin={MIN_SENSENOVA_MAX_REVISIONS}
+              label={t('widgets.generate.sensenovaMaxRevisions')}
+              max={MAX_SENSENOVA_MAX_REVISIONS}
+              min={MIN_SENSENOVA_MAX_REVISIONS}
+              step={1}
+              value={settings.sensenovaMaxRevisions}
+              onChange={(sensenovaMaxRevisions) =>
+                onCommit({ sensenovaMaxRevisions: Math.round(sensenovaMaxRevisions) })
+              }
+            />
+          </GenerateFieldContextMenu>
+          <GenerateFieldContextMenu
+            fieldLabel={t('widgets.generate.sensenovaCritiqueTokenLimit')}
+            copyValue={() => String(settings.sensenovaCritiqueTokenLimit)}
+            isAtDefault={settings.sensenovaCritiqueTokenLimit === DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT}
+            resetLabel={t('widgets.generate.resetToDefault')}
+            onReset={() => onCommit({ sensenovaCritiqueTokenLimit: DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT })}
+          >
+            <ScrubberField
+              defaultValue={DEFAULT_SENSENOVA_CRITIQUE_TOKEN_LIMIT}
+              helpText={t('widgets.generate.sensenovaCritiqueTokenLimitHelp')}
+              inputMax={MAX_SENSENOVA_CRITIQUE_TOKEN_LIMIT}
+              inputMin={MIN_SENSENOVA_CRITIQUE_TOKEN_LIMIT}
+              label={t('widgets.generate.sensenovaCritiqueTokenLimit')}
+              max={MAX_SENSENOVA_CRITIQUE_TOKEN_LIMIT}
+              min={MIN_SENSENOVA_CRITIQUE_TOKEN_LIMIT}
+              step={512}
+              value={settings.sensenovaCritiqueTokenLimit}
+              onChange={(sensenovaCritiqueTokenLimit) =>
+                onCommit({ sensenovaCritiqueTokenLimit: Math.round(sensenovaCritiqueTokenLimit) })
+              }
+            />
+          </GenerateFieldContextMenu>
+        </>
       ) : null}
       {familyBase === 'moss-image' ? (
         <MossImageSkipLayersField settings={settings} onCommitImmediate={onCommitImmediate} />

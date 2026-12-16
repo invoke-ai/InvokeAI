@@ -271,6 +271,14 @@ const IMAGE_RECALL_CONTRACT = {
     absent: (model) => (model.base === 'sensenova' ? { sensenovaImageCfgScale: 1 } : null),
     restores: ['sensenovaImageCfgScale'],
   },
+  sensenova_max_revisions: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaMaxRevisions: 1 } : null),
+    restores: ['sensenovaMaxRevisions'],
+  },
+  sensenova_critique_token_limit: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaCritiqueTokenLimit: 2048 } : null),
+    restores: ['sensenovaCritiqueTokenLimit'],
+  },
   sensenova_self_correction: {
     absent: (model) => (model.base === 'sensenova' ? { sensenovaSelfCorrection: false } : null),
     expected: (written) => ({ sensenovaSelfCorrection: written.sensenova_self_correction === true }),
@@ -479,6 +487,8 @@ const offDefaultBaselineValues = (): GenerateWidgetValues => ({
   qwenImageShift: 2,
   sensenovaImageCfgScale: 2,
   sensenovaSelfCorrection: true,
+  sensenovaMaxRevisions: 3,
+  sensenovaCritiqueTokenLimit: 4096,
   sensenovaTimestepShift: 2,
   refinerModel: { base: 'sdxl-refiner', key: 'baseline-refiner', name: 'Baseline refiner', type: 'main' },
   wanGuidanceScaleLowNoise: 3.5,
