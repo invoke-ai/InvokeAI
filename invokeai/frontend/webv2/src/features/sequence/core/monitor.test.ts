@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import type { Track } from './document';
 
-import { lastFrame, monitorFrame, nextLoopChange, nextPictureChange, playRange, takeDocument } from './monitor';
+import { acceptCandidate } from './edits';
+import {
+  lastFrame,
+  monitorFrame,
+  nextLoopChange,
+  nextPictureChange,
+  playRange,
+  takeDocument,
+  withStagedTakes,
+} from './monitor';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const track = (id: string, kind: Track['kind'], flags: Partial<Track> = {}): Track => ({
@@ -224,6 +233,66 @@ describe('takeDocument', () => {
     const at = { at: 0.5 * SECOND, videoName: 'take.mp4' };
     expect(monitorFrame(alone, 2 * SECOND, media)).toMatchObject({ picture: at, sound: at });
     expect(playRange(alone)).toEqual({ end: 3.5 * SECOND, start: 2 * SECOND });
+  });
+});
+
+describe('withStagedTakes', () => {
+  const take = (id: string, from?: number) => ({ id, in: from, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });
+  const media = { 'a.mp4': 9 * SECOND, 'b.mp4': 2.5 * SECOND };
+  const sounds = { 'a.mp4': true, 'b.mp4': true };
+  const withRegion = (overrides: Parameters<typeof makeRegion>[1] = {}, segment = {}) => {
+    const region = makeRegion('r', { start: SECOND, ...overrides });
+    return makeDocument({
+      format: FORMAT_24,
+      regions: [
+        { ...region, segments: [{ ...region.segments[0]!, candidates: [take('a'), take('b', SECOND)], ...segment }] },
+      ],
+      // Locked, so the sound goes on a track of its own, as on Accept, whose own checks this does without.
+      tracks: [track('v1', 'video', { locked: true }), track('a1', 'audio', { locked: true })],
+    });
+  };
+  const at = (doc: ReturnType<typeof makeDocument>, t: number, known = media as Record<string, number>) => {
+    const { picture: shown, sound } = monitorFrame(doc, t, known);
+    return [shown?.kind === 'video' ? [shown.videoName, shown.at] : shown?.kind, sound && [sound.videoName, sound.at]];
+  };
+
+  it('plays the highlighted take and its sound from its in offset, cut to its video', () => {
+    const doc = withRegion();
+    const newest = withStagedTakes(doc, {}, media, sounds);
+    expect(at(newest, 2 * SECOND)).toEqual([
+      ['b.mp4', 2 * SECOND],
+      ['b.mp4', 2 * SECOND],
+    ]);
+    expect(at(newest, 2.5 * SECOND)).toEqual([undefined, null]);
+    expect(at(withStagedTakes(doc, { 'r-seg0': 'a' }, media, sounds), 2 * SECOND)).toEqual([
+      ['a.mp4', SECOND],
+      ['a.mp4', SECOND],
+    ]);
+    // Not looked up yet: the picture for the whole part, without sound.
+    expect(at(withStagedTakes(doc, {}, {}, {}), 2.9 * SECOND, {})).toEqual([['b.mp4', 2.9 * SECOND], null]);
+    expect(at(withStagedTakes(withRegion({ keepsSound: true }), {}, media, sounds), 2 * SECOND)).toEqual([
+      ['b.mp4', 2 * SECOND],
+      null,
+    ]);
+  });
+
+  it('sounds as the same source once the take is accepted, so a player does not reload it', () => {
+    const base = withRegion();
+    const doc = { ...base, tracks: base.tracks.map((other) => ({ ...other, locked: false })) };
+    const accepted = acceptCandidate(doc, 'r', 'r-seg0', 'b', media['b.mp4']);
+    const heard = accepted.ok ? monitorFrame(accepted.document, 2 * SECOND, media).sound : null;
+    expect(heard?.key).toBeDefined();
+    expect(monitorFrame(withStagedTakes(doc, {}, media, sounds), 2 * SECOND, media).sound?.key).toBe(heard?.key);
+  });
+
+  it('leaves an accepted take, and a part whose highlighted take has no video, as they are', () => {
+    const accepted = withRegion({}, { acceptedCandidateId: 'a' });
+    expect(withStagedTakes(accepted, { 'r-seg0': 'b' }, media, sounds)).toBe(accepted);
+    const pending = withRegion({}, { candidates: [take('a'), { ...take('b'), videoName: null }] });
+    expect(withStagedTakes(pending, {}, media, sounds)).toBe(pending);
+    expect(
+      withStagedTakes(withRegion(), {}, media, { 'b.mp4': null }).regions[0]!.segments[0]!.acceptedCandidateId
+    ).toBeNull();
   });
 });
 

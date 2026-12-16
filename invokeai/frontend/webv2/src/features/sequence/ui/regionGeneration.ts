@@ -340,9 +340,10 @@ export const useTakeLookup = () => {
         return null;
       }
       const ticks = Math.round(video.durationSeconds * TICKS_PER_SECOND);
-      store.rememberMedia(videoName, ticks);
       // As when a video is placed: sound the gallery has not ruled out is kept.
-      return { hasSound: video.hasAudio !== false, ticks };
+      const hasSound = video.hasAudio !== false;
+      store.rememberMedia(videoName, ticks, hasSound);
+      return { hasSound, ticks };
     },
     [store, t]
   );

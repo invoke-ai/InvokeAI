@@ -1,7 +1,7 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
-import { markInOut, moveClip, setInOut } from '@features/sequence/core/edits';
+import { acceptCandidate, markInOut, moveClip, setInOut, updateTrack } from '@features/sequence/core/edits';
 import {
   FORMAT_24,
   FRAME_24,
@@ -27,17 +27,26 @@ import { SequenceGenerationProvider } from './SequenceProjectContext';
 import { TimelineStoreProvider } from './TimelineContext';
 import { TimelineEditor } from './TimelineWidgetView';
 
+/** What the gallery was asked for, and which videos it does not have or has a broken file of. */
+const gallery = vi.hoisted(() => ({ asked: [] as string[], broken: new Set<string>(), missing: new Set<string>() }));
 // One 1 s fixture serves every clip; the fragment keeps each clip's source distinct.
 vi.mock('@features/gallery', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   galleryItems: {
-    resolve: (ref: { name: string }) =>
-      Promise.resolve({
-        durationSeconds: 1,
-        fullUrl: `/scripts/mock-assets/fixture-video.mp4#${ref.name}`,
-        kind: 'video',
-        name: ref.name,
-      }),
+    resolve: (ref: { name: string }) => {
+      gallery.asked.push(ref.name);
+      return gallery.missing.has(ref.name)
+        ? Promise.reject(new Error('missing'))
+        : Promise.resolve({
+            durationSeconds: 1,
+            fullUrl: gallery.broken.has(ref.name)
+              ? 'data:video/mp4,broken'
+              : `/scripts/mock-assets/fixture-video.mp4#${ref.name}`,
+            hasAudio: !ref.name.startsWith('silent'),
+            kind: 'video',
+            name: ref.name,
+          });
+    },
   },
 }));
 vi.mock('./clipFrameGrabber', () => ({
@@ -85,6 +94,9 @@ let root: Root;
 let store: TimelineStore;
 
 beforeEach(async () => {
+  gallery.asked.length = 0;
+  gallery.broken.clear();
+  gallery.missing.clear();
   // Two 1 s clips with half a second of nothing between them.
   store = createTimelineStore(
     makeDocument({
@@ -285,6 +297,23 @@ describe('sequence monitor', () => {
     expect(button('Pause')).not.toBeNull();
   });
 
+  it('keeps the next picture it preloaded through an edit that leaves it there', async () => {
+    const next = () =>
+      [...host.querySelectorAll<HTMLVideoElement>('[data-monitor-picture]')].find((video) =>
+        video.src.endsWith('#two.mp4')
+      );
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(next()?.readyState).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+    await vi.waitFor(() => expect(next()!.seeking).toBe(false));
+    const seeks = vi.fn();
+    next()!.addEventListener('seeking', seeks);
+    await act(() => store.edit((doc) => updateTrack(doc, 'a1', { off: true })));
+    const edited = playhead();
+    await vi.waitFor(() => expect(playhead()).toBeGreaterThan(edited + 3 * FRAME_24));
+    expect(playhead()).toBeLessThan(1.4 * SECOND);
+    expect(seeks).not.toHaveBeenCalled();
+  });
+
   describe('previewing a take', () => {
     const START = 0.5 * SECOND;
     const END = 1.5 * SECOND;
@@ -338,6 +367,148 @@ describe('sequence monitor', () => {
       await vi.waitFor(() => expect(shown()?.src).toMatch(/#one\.mp4$/));
     });
 
+    it('plays the highlighted take in place after a clip, switching with the highlight and changing nothing saved', async () => {
+      const { document } = store.getSnapshot();
+      const source = { in: 0, out: START, stream: 'video' as const, videoName: 'one.mp4' };
+      await act(() =>
+        store.load({ ...document, clips: [makeClip('cover', { source })], inOut: { end: START / 2, start: 0 } })
+      );
+      const before = store.getSnapshot().document;
+      await act(() => store.select('r'));
+      const sound = () => host.querySelector('audio')!;
+      // Known ahead of its cut, so its sound starts with it.
+      await vi.waitFor(() => expect(store.getSnapshot().mediaSound['b.mp4']).toBe(true));
+      expect(notice()).toBeNull();
+
+      // Past out, so it plays on to the end.
+      await act(() => button('Play').click());
+      await act(() => store.setPlayhead(0.6 * START));
+      await vi.waitFor(() => expect(shown()?.src).toMatch(/#b\.mp4$/), { timeout: 3000 });
+      await vi.waitFor(() => tracksPlayhead(START));
+      expect(notice()).toContain('Previewing take 2, not accepted');
+      await vi.waitFor(() => expect(sound().src).toMatch(/#b\.mp4$/));
+
+      // To the other take and, once it has played a while, back: to where the clock is, not where it was last shown.
+      await act(() => button('Take 1, seed 1').click());
+      await vi.waitFor(() => expect(shown()?.src).toMatch(/#a\.mp4$/), { timeout: 3000 });
+      await vi.waitFor(() => expect(sound().src).toMatch(/#a\.mp4$/));
+      await vi.waitFor(() => expect(playhead()).toBeGreaterThan(START + 0.4 * SECOND));
+      tracksPlayhead(START);
+      // It comes up with its frame decoded, rather than on the old one while it seeks.
+      const isSeeking: boolean[] = [];
+      const unsubscribe = store.subscribe(() => {
+        if (shown()?.src.endsWith('#b.mp4')) {
+          isSeeking.push(shown()!.seeking);
+        }
+      });
+      await act(() => button('Take 2, seed 1').click());
+      await vi.waitFor(() => expect(button('Play')).not.toBeNull(), { timeout: 5000 });
+      unsubscribe();
+      expect(isSeeking[0]).toBe(false);
+      expect(sound().src).toMatch(/#b\.mp4$/);
+      isOnLastFrame();
+      expect(notice()).toContain('Previewing take 2, not accepted');
+
+      const stopped = playhead();
+      await act(() => button('Take 1, seed 1').click());
+      await vi.waitFor(() => expect(shown()?.src).toMatch(/#a\.mp4$/), { timeout: 3000 });
+      expect(notice()).toContain('Previewing take 1, not accepted');
+      expect(playhead()).toBe(stopped);
+      expect(store.getSnapshot()).toMatchObject({ document: before, past: [] });
+      expect(store.getSnapshot().document).toBe(before);
+
+      await act(() => store.edit((doc) => updateTrack(doc, 'v2', { off: true })));
+      expect(notice()).toBeNull();
+      expect(shown()).toBeNull();
+    });
+
+    /** The region alone with `names` as its takes, so nothing shows where no take plays. */
+    const loadTakes = async (...names: string[]) => {
+      const { document } = store.getSnapshot();
+      const regions = document.regions.map((region) => ({
+        ...region,
+        segments: [{ ...region.segments[0]!, candidates: names.map(take) }],
+      }));
+      await act(() => store.load({ ...document, clips: [], inOut: null, regions }));
+      await act(() => store.select('r'));
+      await act(() => store.setPlayhead(START));
+    };
+
+    it.each(['missing', 'broken'] as const)(
+      'leaves out a take whose video is %s, without asking on each scrub, until Play or a highlight retries it',
+      async (kind) => {
+        gallery[kind].add('gone.mp4');
+        await loadTakes('a', 'gone');
+        await vi.waitFor(() => expect(store.getSnapshot().mediaSound['gone.mp4']).toBeNull(), { timeout: 3000 });
+        await vi.waitFor(() => expect(notice()).toBeNull());
+        expect(shown()).toBeNull();
+
+        const asked = () => gallery.asked.filter((name) => name === 'gone.mp4').length;
+        const before = asked();
+        for (let step = 1; step <= 4; step += 1) {
+          await act(() => store.setPlayhead(START + step * FRAME_24));
+        }
+        expect(asked()).toBe(before);
+
+        await act(() => button('Take 1, seed 1').click());
+        await vi.waitFor(() => expect(notice()).toBe('Previewing take 1, not accepted'));
+        await act(() => button('Take 2, seed 1').click());
+        expect(asked()).toBe(before + 1);
+        await vi.waitFor(() => expect(notice()).toBeNull(), { timeout: 3000 });
+
+        gallery[kind].clear();
+        await act(() => button('Play').click());
+        await vi.waitFor(() => expect(shown()?.src).toMatch(/#gone\.mp4$/), { timeout: 3000 });
+        expect(notice()).toContain('Previewing take 2, not accepted');
+      }
+    );
+
+    it('picks the sound up at the clock when its take is highlighted again, and plays it on through Accept', async () => {
+      // The fixture has no sound: the sound element gets a second of silence in its place.
+      const sound = host.querySelector('audio')!;
+      const wav = new Uint8Array(44 + 8000).fill(128);
+      const header = new DataView(wav.buffer);
+      [0x52494646, 0, 0x57415645, 0x666d7420].forEach((word, index) => header.setUint32(index * 4, word));
+      header.setUint32(4, 36 + 8000, true);
+      [16, 0x00010001, 8000, 8000, 0x00080001].forEach((word, index) => header.setUint32(16 + index * 4, word, true));
+      header.setUint32(36, 0x64617461);
+      header.setUint32(40, 8000, true);
+      const silence = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+      const loads = vi.fn();
+      Object.defineProperty(sound, 'src', {
+        set: (src: string) => {
+          loads(src);
+          sound.setAttribute('src', silence + src.slice(-6));
+        },
+      });
+      const behind = () => (playhead() - START) / SECOND - sound.currentTime;
+
+      await loadTakes('silent', 'b');
+      await act(() => button('Play').click());
+      await vi.waitFor(() => expect(sound.currentTime).toBeGreaterThan(0.2), { timeout: 3000 });
+      // Off by enough to be corrected, which is then not done again for a while.
+      sound.currentTime = 0;
+      await vi.waitFor(() => expect(Math.abs(behind())).toBeLessThan(0.15), { interval: 10, timeout: 3000 });
+
+      await act(() => button('Take 1, seed 1').click());
+      await vi.waitFor(() => expect(sound.paused).toBe(true));
+      const left = playhead();
+      await vi.waitFor(() => expect(playhead()).toBeGreaterThan(left + 0.2 * SECOND), { interval: 10 });
+      await act(() => button('Take 2, seed 1').click());
+      await vi.waitFor(() => expect(sound.paused).toBe(false), { interval: 10, timeout: 3000 });
+      // Not at once on a busy machine, but well before the next correction is due.
+      await vi.waitFor(() => expect(Math.abs(behind())).toBeLessThan(0.15), { interval: 10, timeout: 500 });
+
+      loads.mockClear();
+      await act(() => store.edit((doc) => acceptCandidate(doc, 'r', 'r-seg0', 'b', SECOND)));
+      const accepted = playhead();
+      await vi.waitFor(() => expect(playhead()).toBeGreaterThan(accepted + 2 * FRAME_24), { interval: 10 });
+      expect(store.getSnapshot().document.clips).toHaveLength(1);
+      expect(sound.paused).toBe(false);
+      expect(loads).not.toHaveBeenCalled();
+      URL.revokeObjectURL(silence);
+    });
+
     it("stops where the take does when an edit adds content after it, over the sequence's sound", async () => {
       const { document } = store.getSnapshot();
       const regions = document.regions.map((region) => ({ ...region, keepsSound: true as const }));
@@ -361,7 +532,7 @@ describe('sequence monitor', () => {
       await userEvent.click(named('Accept'));
       await vi.waitFor(() => expect(notice()).toBeNull());
       expect(button('Play')).not.toBeNull();
-      await vi.waitFor(() => expect(shown()?.src).toMatch(/#one\.mp4$/));
+      await vi.waitFor(() => expect(shown()?.src).toMatch(/#one\.mp4$/), { timeout: 3000 });
 
       await userEvent.click(named('Play take'));
       await vi.waitFor(() => expect(notice()).toBe('Previewing take 2'));

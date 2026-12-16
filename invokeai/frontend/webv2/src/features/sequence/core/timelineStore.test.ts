@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { moveClip, moveRegion, removeClip, updateTrack } from './edits';
 import { highlightedTake } from './regions';
 import { FORMAT_24, makeClip, makeDocument, makeRegion, SECOND } from './sequence.testing';
-import { createTimelineStore } from './timelineStore';
+import { createTimelineStore, monitoredDocument } from './timelineStore';
 
 const twoClips = makeDocument({
   clips: [makeClip('v'), makeClip('w', { start: 4 * SECOND })],
@@ -118,5 +118,20 @@ describe('timeline store', () => {
         expect(store.getSnapshot().audition, String(end)).toBeNull();
       }
     }
+  });
+
+  it('monitors the same document until the sequence, a highlight or what is known of a video changes', () => {
+    const store = staged(null);
+    const monitored = () => monitoredDocument(store.getSnapshot());
+    const first = monitored();
+    expect(first).not.toBe(store.getSnapshot().document);
+    store.setPlayhead(SECOND);
+    store.select('r');
+    expect(monitored()).toBe(first);
+    store.chooseTake('r-seg0', 'a');
+    const chosen = monitored();
+    expect(chosen).not.toBe(first);
+    store.rememberMedia('a.mp4', SECOND, true);
+    expect(monitored().clips).toHaveLength(chosen.clips.length + 1);
   });
 });

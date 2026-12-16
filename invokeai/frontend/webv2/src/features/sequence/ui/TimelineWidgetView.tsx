@@ -178,7 +178,20 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
   const rootRef = useRef<HTMLDivElement>(null);
   const [frameGrabber] = useState(() => createClipFrameGrabber(videoUrl));
   useMountEffect(() => frameGrabber.reset);
-  const [player] = useState(() => createMonitorPlayer(store, { imageUrl: galleryImageUrls.full, videoUrl }));
+  const [player] = useState(() =>
+    createMonitorPlayer(store, {
+      imageUrl: galleryImageUrls.full,
+      videoUrl: async (name) => {
+        const video = await galleryItems.resolve({ kind: 'video', name });
+        if (video.kind !== 'video') {
+          return null;
+        }
+        // Sound the gallery has not ruled out counts, as when a take is accepted.
+        store.rememberMedia(name, Math.round(video.durationSeconds * TICKS_PER_SECOND), video.hasAudio !== false);
+        return video.fullUrl;
+      },
+    })
+  );
   const monitorRef = useRef<HTMLDivElement>(null);
   const [monitorPct, setMonitorPct] = useState(MONITOR_DEFAULT_PCT);
 

@@ -1,7 +1,8 @@
 import type { Clip, Region, SequenceDocument, Track } from './document';
 
 import { clipEnd, contentEnd } from './document';
-import { acceptedSegments, placeSoundtrack, segmentBounds, segmentPlayTicks } from './regions';
+import { soundTrack } from './edits';
+import { acceptedSegments, highlightedTake, placeSoundtrack, segmentBounds, segmentPlayTicks } from './regions';
 import { frameTicks } from './timelineGesture';
 
 /**
@@ -12,6 +13,8 @@ export interface MonitorSource {
   at: number;
   /** Source ticks where its clip or take begins: a player starting it early cannot read before this. */
   from: number;
+  /** The clip, or the region's segment, it plays for. */
+  itemId: string;
   key: string;
   videoName: string;
 }
@@ -27,6 +30,7 @@ type MediaTicks = Readonly<Record<string, number>>;
 const source = (itemId: string, videoName: string, sourceIn: number, start: number, t: number): MonitorSource => ({
   at: sourceIn + t - start,
   from: sourceIn,
+  itemId,
   key: `${itemId}:${videoName}:${sourceIn - start}`,
   videoName,
 });
@@ -103,7 +107,11 @@ export const monitorFrame = (doc: SequenceDocument, t: number, media: MediaTicks
       .find(Boolean) ?? null;
   return {
     picture,
-    sound: sound && source(sound.id, sound.source.videoName, sound.source.in, sound.start, t),
+    sound: sound && {
+      ...source(sound.id, sound.source.videoName, sound.source.in, sound.start, t),
+      // Without the clip: sound plays on across a split, and from a staged take into the clip accepting it adds.
+      key: `${sound.source.videoName}:${sound.source.in - sound.start}`,
+    },
   };
 };
 
@@ -115,15 +123,21 @@ export interface TakeRef {
   segmentId: string;
 }
 
+const withAccepted = (region: Region, segmentId: string, candidateId: string): Region => ({
+  ...region,
+  segments: region.segments.map((segment) =>
+    segment.id === segmentId ? { ...segment, acceptedCandidateId: candidateId } : segment
+  ),
+});
+
 /** Where `take` would play once accepted, and from which tick of its video; null when it is gone or has no length. */
 const placeTake = (doc: SequenceDocument, { candidateId, itemId, segmentId }: TakeRef, media: MediaTicks) => {
   const frame = frameTicks(doc);
   const region = doc.regions.find((candidate) => candidate.id === itemId);
   if (region) {
-    const segments = region.segments.map((segment) =>
-      segment.id === segmentId ? { ...segment, acceptedCandidateId: candidateId } : segment
+    const placed = acceptedSegments(withAccepted(region, segmentId, candidateId)).find(
+      (segment) => segment.segmentId === segmentId
     );
-    const placed = acceptedSegments({ ...region, segments }).find((segment) => segment.segmentId === segmentId);
     const length = placed ? segmentPlayTicks(placed, media[placed.videoName], frame) : 0;
     return placed && length > 0 ? { ...placed, length } : null;
   }
@@ -171,6 +185,58 @@ export const takeDocument = (
     ],
     transitions: keepsSound ? doc.transitions : [],
   };
+};
+
+/** The highlighted take of every region part without an accepted one, where it has a video. */
+export const stagedTakes = (doc: SequenceDocument, chosenTakes: Readonly<Record<string, string>>) =>
+  doc.regions.flatMap((region) =>
+    region.segments.flatMap((segment) => {
+      const take = segment.acceptedCandidateId === null ? highlightedTake(segment, chosenTakes[segment.id]) : undefined;
+      return take?.videoName
+        ? [{ candidateId: take.id, itemId: region.id, segmentId: segment.id, videoName: take.videoName }]
+        : [];
+    })
+  );
+
+/**
+ * `doc` as if its staged takes were accepted, for the monitor; `doc` itself without any. Unlike `acceptCandidate` it
+ * cannot refuse, and its ids follow from the take, so a player does not reload the sound on an unrelated edit. A take
+ * sounds once `mediaSound` says its video does, and one that cannot be played (null) is passed over.
+ */
+export const withStagedTakes = (
+  doc: SequenceDocument,
+  chosenTakes: Readonly<Record<string, string>>,
+  media: MediaTicks,
+  mediaSound: Readonly<Record<string, boolean | null>>
+): SequenceDocument => {
+  let next = doc;
+  for (const take of stagedTakes(doc, chosenTakes)) {
+    const placed = placeTake(doc, take, media);
+    const region = doc.regions.find((candidate) => candidate.id === take.itemId)!;
+    if (!placed || mediaSound[take.videoName] === null) {
+      continue;
+    }
+    next = {
+      ...next,
+      regions: next.regions.map((other) =>
+        other.id === region.id ? withAccepted(other, take.segmentId, take.candidateId) : other
+      ),
+    };
+    if (region.keepsSound || !mediaSound[take.videoName]) {
+      continue;
+    }
+    const { length, start, videoName } = placed;
+    const id = `${take.segmentId}:${take.candidateId}`;
+    const { at, trackId = id } = soundTrack(next, region.trackId, start, length);
+    const source = { in: placed.in, out: placed.in + length, stream: 'audio' as const, videoName };
+    const added: Track = { id, kind: 'audio', locked: false, name: '', off: false, solo: false };
+    next = {
+      ...next,
+      clips: [...next.clips, { id, linkId: null, source, start, trackId }],
+      tracks: trackId === id ? [...next.tracks.slice(0, at), added, ...next.tracks.slice(at)] : next.tracks,
+    };
+  }
+  return next;
 };
 
 const pictureKey = (doc: SequenceDocument, t: number, media: MediaTicks) =>

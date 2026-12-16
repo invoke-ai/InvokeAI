@@ -5,7 +5,7 @@ import type { candidateArrivals } from './candidates';
 import type { EditError, EditResult } from './edits';
 
 import { allSegments, type ClipFramesMode, type SequenceDocument, withCandidates } from './document';
-import { takeDocument, type TakeRef } from './monitor';
+import { monitorFrame, stagedTakes, takeDocument, type TakeRef, withStagedTakes } from './monitor';
 import { spanItem } from './timelineGesture';
 import { clampPps } from './timelineScale';
 
@@ -71,6 +71,8 @@ export interface TimelineState {
   preview: ClipPreview | null;
   /** Source lengths by video name, so trims stop at the end of the file; a name not yet resolved trims unbounded. */
   mediaTicks: Readonly<Record<string, number>>;
+  /** Whether a video has sound, by name, once looked up for the monitor; null when it could not be played. */
+  mediaSound: Readonly<Record<string, boolean | null>>;
   /**
    * Why the timeline shows and edits nothing, so nothing is written: the project holds a sequence this build cannot
    * read, or the project is saved whole (`wholeProject`), where no document floor keeps older builds from dropping one.
@@ -133,9 +135,42 @@ const keepAudition = (state: TimelineState, document: SequenceDocument): Timelin
     : null;
 };
 
-/** What the monitor plays: the take being previewed, else the sequence. */
-export const monitoredDocument = ({ audition, document }: TimelineState): SequenceDocument =>
-  audition?.document ?? document;
+type StagedInputs = Pick<TimelineState, 'chosenTakes' | 'mediaSound' | 'mediaTicks'>;
+/** The last derivation per document: the player reads it several times a frame and reloads when it changes. */
+const staged = new WeakMap<SequenceDocument, StagedInputs & { result: SequenceDocument }>();
+
+/** What the monitor plays: the take being previewed, else the sequence with the highlighted takes in their places. */
+export const monitoredDocument = (state: TimelineState): SequenceDocument => {
+  const { audition, chosenTakes, document, mediaSound, mediaTicks } = state;
+  if (audition?.document) {
+    return audition.document;
+  }
+  const last = staged.get(document);
+  if (last?.chosenTakes === chosenTakes && last.mediaSound === mediaSound && last.mediaTicks === mediaTicks) {
+    return last.result;
+  }
+  const result = withStagedTakes(document, chosenTakes, mediaTicks, mediaSound);
+  staged.set(document, { chosenTakes, mediaSound, mediaTicks, result });
+  return result;
+};
+
+/** The take the monitor plays without it being part of the sequence: the one previewed, or a staged one on show. */
+export const monitoredTake = (state: TimelineState): TakeRef | null => {
+  const { audition, chosenTakes, document, mediaTicks, playhead } = state;
+  if (audition?.document) {
+    return audition;
+  }
+  const monitored = monitoredDocument(state);
+  if (monitored === document) {
+    return null;
+  }
+  const { picture } = monitorFrame(monitored, playhead, mediaTicks);
+  return (
+    (picture?.kind === 'video' &&
+      stagedTakes(document, chosenTakes).find((take) => take.segmentId === picture.itemId)) ||
+    null
+  );
+};
 
 const keepSelection = (state: TimelineState, document: SequenceDocument) =>
   [...document.clips, ...document.transitions, ...document.regions].some((item) => item.id === state.selectedId)
@@ -154,6 +189,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     linkedSelection: true,
     loop: false,
     marking: null,
+    mediaSound: {},
     mediaTicks: {},
     past: [],
     playhead: 0,
@@ -276,8 +312,16 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         span: null,
       }),
     redo: () => step('future'),
-    rememberMedia: (videoName: string, ticks: number) =>
-      patch({ mediaTicks: { ...store.getSnapshot().mediaTicks, [videoName]: ticks } }),
+    rememberMedia: (videoName: string, ticks: number, hasSound?: boolean) => {
+      const { mediaSound, mediaTicks } = store.getSnapshot();
+      patch({
+        mediaSound: hasSound === undefined ? mediaSound : { ...mediaSound, [videoName]: hasSound },
+        mediaTicks: { ...mediaTicks, [videoName]: ticks },
+      });
+    },
+    /** The monitor leaves a staged take of this video out until `rememberMedia` reports its sound. */
+    markUnplayable: (videoName: string) =>
+      patch({ mediaSound: { ...store.getSnapshot().mediaSound, [videoName]: null } }),
     undo: () => step('past'),
     setLoop: (loop: boolean) => patch({ loop }),
     select: (selectedId: string | null) => {

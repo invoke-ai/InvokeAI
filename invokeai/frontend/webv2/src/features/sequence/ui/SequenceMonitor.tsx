@@ -5,6 +5,7 @@ import { allSegments, contentEnd } from '@features/sequence/core/document';
 import { lastFrame } from '@features/sequence/core/monitor';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { formatTimecode } from '@features/sequence/core/timelineScale';
+import { monitoredTake } from '@features/sequence/core/timelineStore';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { IconButton } from '@platform/ui/Button';
@@ -34,13 +35,13 @@ export const SequenceMonitor = ({ player }: { player: MonitorPlayer }) => {
   const playing = useExternalStoreSelector(player.subscribe, player.getSnapshot, selectPlaying, Object.is);
   const notice = useExternalStoreSelector(player.subscribe, player.getSnapshot, selectNotice, Object.is);
   const soundBlocked = useExternalStoreSelector(player.subscribe, player.getSnapshot, selectSoundBlocked, Object.is);
-  const previewed = useTimeline(({ audition, document }) => {
-    const segment =
-      audition?.document && allSegments(document).find((candidate) => candidate.id === audition.segmentId);
+  const previewed = useTimeline((state) => {
+    const take = monitoredTake(state);
+    const segment = take && allSegments(state.document).find((candidate) => candidate.id === take.segmentId);
     return segment
       ? {
-          index: segment.candidates.findIndex((candidate) => candidate.id === audition.candidateId) + 1,
-          isAccepted: segment.acceptedCandidateId === audition.candidateId,
+          index: segment.candidates.findIndex((candidate) => candidate.id === take.candidateId) + 1,
+          isAccepted: segment.acceptedCandidateId === take.candidateId,
         }
       : null;
   });

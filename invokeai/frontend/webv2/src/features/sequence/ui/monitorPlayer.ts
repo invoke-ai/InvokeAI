@@ -6,6 +6,7 @@ import {
   type MonitorSource,
   nextLoopChange,
   playRange,
+  stagedTakes,
 } from '@features/sequence/core/monitor';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
@@ -20,6 +21,7 @@ export interface MonitorElements {
 
 export interface MonitorMedia {
   imageUrl: (imageName: string) => string;
+  /** Also tells the store the video's length and whether it has sound. Quiet: a failure is this player's notice. */
   videoUrl: (videoName: string) => Promise<string | null>;
 }
 
@@ -89,7 +91,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
   /** Videos whose lookup failed, by the seek generation it failed in. */
   const missing = new Map<string, number>();
   const resolving = new Set<string>();
-  /** Counts the user's seeks: a source that failed is retried once per seek, not every frame. */
+  /** Counts the user's seeks, plays and take highlights: a source that failed is retried once per each, not every frame. */
   let seekGeneration = 0;
   let refresh = () => {};
   const monitored = () => monitoredDocument(store.getSnapshot());
@@ -115,6 +117,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
             urls.set(videoName, found);
           } else {
             missing.set(videoName, seekGeneration);
+            store.markUnplayable(videoName);
           }
           refresh();
         });
@@ -165,6 +168,10 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         () => {
           if (held.name !== null) {
             held.failedIn = seekGeneration;
+            // The sound element also refuses a video without sound, whose picture plays.
+            if (held !== audio) {
+              store.markUnplayable(held.name);
+            }
             refresh();
           }
         },
@@ -250,6 +257,8 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
      * the same clip, and is preloaded like the far side of a cut.
      */
     let lap = 0;
+    /** The source a hidden slot is preloading, or null. */
+    let preloading: string | null = null;
     const lapped = (source: MonitorSource, pass: number): MonitorSource => ({
       ...source,
       key: `${pass}/${source.key}`,
@@ -272,7 +281,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     const aimStop = (t: number, margin = 0) => {
       const document = monitored();
       const range = playRange(document);
-      const isPreview = document !== store.getSnapshot().document;
+      const isPreview = !!store.getSnapshot().audition?.document;
       stopAt = range && (isPreview || (range.end < contentEnd(document) && range.end - t > margin)) ? range.end : null;
     };
 
@@ -481,6 +490,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
           start(idle);
         }
       }
+      preloading = comingKey;
       if (coming?.kind === 'image') {
         void decode(coming.imageName);
       }
@@ -490,7 +500,11 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         }
       }
 
-      if (!heard || due) {
+      if (!heard) {
+        // The clock runs on without it, so the same sound coming back is sought anew.
+        halt(audio);
+        audio.key = null;
+      } else if (due) {
         halt(audio);
       } else if (audio.key !== heard.key) {
         if (assign(audio, heard, t)) {
@@ -622,6 +636,9 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       // This click lets sound start, so a refused sound element is asked again.
       ui.patchSnapshot({ playing: true, soundBlocked: false });
       rearmCorrection();
+      seekGeneration += 1;
+      [...slots, audio].filter(failed).forEach((held) => (held.key = null));
+      lookUpTakes(true);
       if (t !== playhead) {
         reload();
       }
@@ -648,6 +665,20 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       still();
     };
 
+    // Ahead of their cut, and under another track's picture too, as their sound plays there: `videoUrl` reports it.
+    const lookUpTakes = (retries: boolean) => {
+      const { chosenTakes, document, mediaSound } = store.getSnapshot();
+      for (const { videoName } of stagedTakes(document, chosenTakes)) {
+        if (mediaSound[videoName] !== null) {
+          urlOf(videoName);
+        } else if (retries) {
+          // Looked up anew even when its URL is known: only the lookup takes the mark off.
+          urls.delete(videoName);
+          urlOf(videoName);
+        }
+      }
+    };
+    lookUpTakes(true);
     let seen = store.getSnapshot();
     const unsubscribe = store.subscribe(() => {
       const state = store.getSnapshot();
@@ -657,6 +688,11 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       const moved = state.playhead !== seen.playhead;
       const marked = document.inOut !== before.inOut;
       const changed = moved || document !== before || state.mediaTicks !== seen.mediaTicks;
+      const highlighted = state.chosenTakes !== seen.chosenTakes;
+      if (highlighted || state.document !== seen.document) {
+        seekGeneration += Number(highlighted);
+        lookUpTakes(highlighted);
+      }
       seen = state;
       const playing = ui.getSnapshot().playing;
       const userSeek = auditionStarts || (moved && (!playing || state.playhead !== driven));
@@ -682,9 +718,18 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         gaveUp = null;
         aimStop(state.playhead);
         reload();
-      } else if (marked) {
-        // Out marked at the playhead ends with the frame on show: playback goes on rather than stop under the key.
-        aimStop(state.playhead, frameTicks(document));
+      } else {
+        if (document !== before) {
+          // A hidden slot is at another time than the clock, so a take highlighted again must not play on from there;
+          // the next picture and the one the clock waits for are where they should be.
+          slots
+            .filter((held) => held !== visible && held.key !== preloading && held.key !== wait?.key)
+            .forEach((held) => (held.key = null));
+        }
+        if (marked) {
+          // Out marked at the playhead ends with the frame on show: playback goes on rather than stop under the key.
+          aimStop(state.playhead, frameTicks(document));
+        }
       }
     });
     // A hidden tab stops animation frames, which would freeze the clock under playing media.

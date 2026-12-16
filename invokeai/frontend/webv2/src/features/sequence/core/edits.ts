@@ -818,7 +818,7 @@ export const addTrack = (
  * heard; but while a track elsewhere is soloed a new track would not be heard either, so the first unlocked one with
  * room is used before one is added.
  */
-const soundTrack = (
+export const soundTrack = (
   doc: SequenceDocument,
   pictureTrackId: string,
   start: number,
