@@ -159,23 +159,22 @@ def read_qwen3vl_visual_tower_tensors(
 ) -> dict[str, torch.Tensor]:
     """Read only the visual tower's tensors from `files`, keyed as the checkpoint spells them.
 
-    Filtered by key before anything is read, so the peak is the tower's size and not the encoder's: the
-    language tower of a 4B single file is ten times larger and is never touched.
+    A dense shard shared with the language tower is read into owned component storage, so the separately
+    cached vision tower cannot retain the entire encoder mapping. A vision-only shard stays mapped. FP8
+    shards use the shared reader's established pread policy.
     """
-    from safetensors import safe_open
-
-    from invokeai.backend.quantization.fp8_scaled import safetensors_backend
+    from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
 
     tensors: dict[str, torch.Tensor] = {}
     for path in files:
-        backend = safetensors_backend(path)
-        with safe_open(str(path), framework="pt", device="cpu", backend=backend) as handle:
-            for key in handle.keys():
-                if is_qwen3vl_visual_key(key):
-                    tensor = handle.get_tensor(key)
-                    tensors[key] = tensor
-                    if mapped_storage_ids is not None and backend == "mmap":
-                        mapped_storage_ids.add(tensor.untyped_storage().data_ptr())
+        tensors.update(
+            load_safetensors_checkpoint(
+                path,
+                select=lambda names: {key: key for key in names if is_qwen3vl_visual_key(key)},
+                component=True,
+                mapped_storage_ids=mapped_storage_ids,
+            )
+        )
     return tensors
 
 

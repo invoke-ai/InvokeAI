@@ -521,11 +521,16 @@ def test_bf16_view_does_not_reserve_incremental_host_bytes():
     def reserve(bytes_needed: int, **kwargs: int) -> None:
         reserved.append((bytes_needed, kwargs))
 
-    unpack_ggml_at_load({"embed.weight": weight}, torch.nn.Embedding(37, 512, device="meta"), (), reserve)
+    sd = {"embed.weight": weight}
+    unpack_ggml_at_load(sd, torch.nn.Embedding(37, 512, device="meta"), (), reserve)
 
     packed = weight.quantized_data.nbytes
     result = 37 * 512 * torch.bfloat16.itemsize
     assert reserved == [(result + packed, {"host_bytes_needed": 0})]
+    unpacked = sd["embed.weight"]
+    assert unpacked.dtype == torch.bfloat16
+    assert unpacked.shape == (37, 512)
+    assert unpacked.untyped_storage().data_ptr() == weight.quantized_data.untyped_storage().data_ptr()
 
 
 @pytest.mark.parametrize(

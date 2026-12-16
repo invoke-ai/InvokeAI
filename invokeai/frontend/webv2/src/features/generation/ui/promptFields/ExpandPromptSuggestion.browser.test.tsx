@@ -148,10 +148,10 @@ vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) =>
       onChange={(key) => onChange(catalog.find((model) => model.key === key) ?? null)}
     />
   ),
+  useSelectedGalleryImage: () => ({ imageName: 'selected.png' }),
   useGenerationUi: () => ({
     account: { isAdmin: false, userId: 'system' },
     capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-    gallery: { selectedImage: { imageName: 'selected.png' } },
     models: { catalog, ensureLoaded: vi.fn(), openManager: vi.fn() },
     notifications: { info: notices.info, offer: notices.offer, reportError: vi.fn(), undoable: notices.undoable },
     project: { activeProjectId: 'project-1' },

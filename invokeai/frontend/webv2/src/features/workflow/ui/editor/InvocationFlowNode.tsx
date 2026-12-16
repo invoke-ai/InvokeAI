@@ -1,5 +1,10 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-jsx-as-prop */
-import type { FieldInputTemplate, FieldOutputTemplate, WorkflowInvocationNode } from '@features/workflow/contracts';
+import type {
+  WorkflowFieldInstance,
+  FieldInputTemplate,
+  FieldOutputTemplate,
+  WorkflowInvocationNode,
+} from '@features/workflow/contracts';
 import type { WorkflowNodeExecutionState as NodeExecutionState } from '@features/workflow/ui/contracts';
 import type { TFunction } from 'i18next';
 
@@ -29,6 +34,7 @@ import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCo
 import {
   useOpenNodesManager,
   useWorkflowCapabilitiesSelector,
+  useWorkflowNodeExecutionSelector,
   useWorkflowNodeExecutionState,
 } from '@features/workflow/ui/WorkflowUiContext';
 import {
@@ -50,9 +56,9 @@ import {
   type WorkflowNodeUpdateStatus,
 } from '@features/workflow/utility';
 import { createDeferredModule } from '@platform/react/deferredModule';
-import { Tooltip } from '@platform/ui';
 import { Button } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
+import { Tooltip } from '@platform/ui/Tooltip';
 import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
 import {
   ChevronDownIcon,
@@ -68,7 +74,16 @@ import {
   ZapIcon,
   type LucideIcon,
 } from 'lucide-react';
-import { memo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { InvocationFlowNode as InvocationFlowNodeType, InvocationNodeTemplateView } from './flowAdapters';
@@ -152,7 +167,7 @@ export const getInvocationNodeState = ({
   isMissingTemplate = false,
   updateStatus,
 }: {
-  execution: NodeExecutionState | null;
+  execution: Pick<NodeExecutionState, 'status'> | null;
   hasFieldIssues: boolean;
   isMissingTemplate?: boolean;
   /** Null for a node without a template. */
@@ -181,13 +196,19 @@ export const getInvocationNodeState = ({
   };
 };
 
+const selectExecutionStatus = (execution: NodeExecutionState | null) => execution?.status ?? null;
+const selectLatestOutput = (execution: NodeExecutionState | null) => execution?.latestOutput;
+
 const NodeShell = ({
   chrome,
   children,
+  onArm,
   selected,
 }: {
   chrome?: Omit<WorkflowNodeChromeState, 'selected'>;
   children: React.ReactNode;
+  /** Called on the first pointer or focus arrival, to mount the rows' pointer-only parts. */
+  onArm?: () => void;
   selected: boolean;
 }) => (
   <Box
@@ -195,6 +216,8 @@ const NodeShell = ({
     data-workflow-node-shell="true"
     position="relative"
     w={NODE_WIDTH}
+    onFocus={onArm}
+    onPointerEnter={onArm}
     {...getWorkflowNodeShellProps({ ...chrome, selected })}
   >
     {children}
@@ -213,15 +236,14 @@ const DeferredNodePanel = ({
   render: (module: typeof NodePanelsModule) => ReactNode;
 }) => <nodePanels.Deferred fallback={<Text>{label}</Text>} render={render} />;
 
+/** The only part of a node that reads progress, so a progress tick renders this button alone. */
 const NodeStatusButton = ({
-  execution,
   isPlain = false,
   issues,
   node,
   status,
   template,
 }: {
-  execution: NodeExecutionState | null;
   /** A plain mark with no panel, for compact nodes; selecting the node opens it with its full header. */
   isPlain?: boolean;
   issues: readonly InvocationNodeFieldIssue[];
@@ -230,6 +252,7 @@ const NodeStatusButton = ({
   template: InvocationNodeTemplateView['template'];
 }) => {
   const { t } = useTranslation();
+  const execution = useWorkflowNodeExecutionState(node.id);
 
   if (status === null) {
     return null;
@@ -512,6 +535,10 @@ const CLASSIFICATION_GLYPHS: Record<string, { color: string; icon: LucideIcon }>
 };
 
 const CLASSIFICATION_TOOLTIP_POSITIONING = { placement: 'top-start' } as const;
+const INPUT_HANDLE_TOOLTIP_POSITIONING = { placement: 'right-end' } as const;
+const INPUT_TITLE_TOOLTIP_POSITIONING = { placement: 'top-start' } as const;
+const OUTPUT_HANDLE_TOOLTIP_POSITIONING = { placement: 'left-start' } as const;
+const OUTPUT_TOOLTIP_POSITIONING = { placement: 'top-end' } as const;
 
 const NodeClassificationIcon = ({ classification, isPlain = false }: { classification: string; isPlain?: boolean }) => {
   const { t } = useTranslation();
@@ -644,24 +671,25 @@ const INPUT_ROW_CSS = {
 
 const InputFieldActions = ({
   fieldName,
+  instance,
   isExposed,
   isLocked,
   label,
-  node,
+  nodeId,
   showsControl,
   template,
 }: {
   fieldName: string;
+  instance: WorkflowFieldInstance | undefined;
   isExposed: boolean;
   isLocked: boolean;
   label: string;
-  node: WorkflowInvocationNode;
+  nodeId: string;
   showsControl: boolean;
   template: FieldInputTemplate;
 }) => {
   const { t } = useTranslation();
   const { editGraph } = useProjectGraphCommands();
-  const instance = node.data.inputs[fieldName];
   const formLabel = isExposed ? t('nodes.removeFieldFromForm', { label }) : t('nodes.addFieldToForm', { label });
   const isResetDisabled = isLocked || (showsControl && isWorkflowFieldValueDefault(template, instance?.value));
 
@@ -670,7 +698,7 @@ const InputFieldActions = ({
       <FieldDescriptionPopover
         description={instance?.description}
         fieldName={fieldName}
-        nodeId={node.id}
+        nodeId={nodeId}
         size="xs"
         templateDescription={template.description}
       />
@@ -687,7 +715,7 @@ const InputFieldActions = ({
             onClick={() =>
               editGraph({
                 fieldName,
-                nodeId: node.id,
+                nodeId,
                 type: 'setFieldValue',
                 value: cloneWorkflowFieldDefault(template),
               })
@@ -707,7 +735,7 @@ const InputFieldActions = ({
             variant="ghost"
             onClick={() =>
               editGraph({
-                fieldIdentifier: { fieldName, nodeId: node.id },
+                fieldIdentifier: { fieldName, nodeId },
                 type: isExposed ? 'unexposeField' : 'exposeField',
               })
             }
@@ -720,26 +748,31 @@ const InputFieldActions = ({
   );
 };
 
-const InputFieldRow = ({
+/** Memoized on the row's own input, so an edit to one field renders that row alone. */
+const InputFieldRow = memo(function InputFieldRow({
   fieldState,
+  instance,
   isExposed,
+  isPointerArmed,
   isSkeleton,
   issue,
-  node,
+  nodeId,
   template,
 }: {
   /** Absent only when the row's template has no judged state; the row then shows no control. */
   fieldState: WorkflowFieldState | undefined;
+  instance: WorkflowFieldInstance | undefined;
   isExposed: boolean;
+  /** Pointer-only parts (tooltips, row actions) mount once the pointer or focus first reaches the node. */
+  isPointerArmed: boolean;
   issue: InvocationNodeFieldIssue | null;
   isSkeleton: boolean;
-  node: WorkflowInvocationNode;
+  nodeId: string;
   template: FieldInputTemplate;
-}) => {
+}) {
   const isWorkflowImageExport = useIsWorkflowImageExport();
   const { t } = useTranslation();
   const { editGraph } = useProjectGraphCommands();
-  const instance = node.data.inputs[template.name];
   const isConnected = fieldState?.isConnected ?? false;
   const showsControl = fieldState !== undefined && !isConnected && isDirectInputField(template);
   const label = instance?.label || template.title;
@@ -780,7 +813,7 @@ const InputFieldRow = ({
       <Box px={WORKFLOW_NODE_DENSITY.rowPaddingX} py={WORKFLOW_NODE_DENSITY.rowPaddingY}>
         <HStack gap="1.5" h={WORKFLOW_NODE_DENSITY.labelLine} position="relative">
           {template.input !== 'direct' ? (
-            <Tooltip content={handleTooltip} showArrow>
+            <Tooltip content={handleTooltip} disabled={!isPointerArmed} showArrow>
               <Handle
                 id={template.name}
                 position={Position.Left}
@@ -817,7 +850,12 @@ const InputFieldRow = ({
           w="full"
         >
           {template.input !== 'direct' ? (
-            <Tooltip content={handleTooltip} positioning={{ placement: 'right-end' }} showArrow>
+            <Tooltip
+              content={handleTooltip}
+              disabled={!isPointerArmed}
+              positioning={INPUT_HANDLE_TOOLTIP_POSITIONING}
+              showArrow
+            >
               <Handle
                 id={template.name}
                 position={Position.Left}
@@ -841,7 +879,7 @@ const InputFieldRow = ({
                       editGraph({
                         fieldName: template.name,
                         label: next === template.title ? '' : next,
-                        nodeId: node.id,
+                        nodeId,
                         type: 'setFieldLabel',
                       })
                     }
@@ -851,8 +889,8 @@ const InputFieldRow = ({
               }
             >
               <Tooltip
-                disabled={isEditingLabel}
-                positioning={{ placement: 'top-start' }}
+                disabled={isEditingLabel || !isPointerArmed}
+                positioning={INPUT_TITLE_TOOLTIP_POSITIONING}
                 content={
                   <InputFieldTooltip
                     description={description}
@@ -868,13 +906,14 @@ const InputFieldRow = ({
               </Tooltip>
             </InlineRename>
           )}
-          {!isWorkflowImageExport ? (
+          {!isWorkflowImageExport && isPointerArmed ? (
             <InputFieldActions
               fieldName={template.name}
+              instance={instance}
               isExposed={isExposed}
               isLocked={fieldState?.isLocked ?? false}
               label={label}
-              node={node}
+              nodeId={nodeId}
               showsControl={showsControl}
               template={template}
             />
@@ -891,17 +930,15 @@ const InputFieldRow = ({
             <Box css={NODE_FIELD_WELL_CSS} mt="0.5" w="full" {...{ [WORKFLOW_NODE_FIELD_CONTROL_ATTRIBUTE]: '' }}>
               <WorkflowFieldInput
                 disabled={fieldState.isLocked}
-                id={`${node.id}-${template.name}-value`}
+                id={`${nodeId}-${template.name}-value`}
                 invalid={isInvalid}
-                nodeId={node.id}
+                nodeId={nodeId}
                 seedMode={getWorkflowFieldSeedMode(instance)}
                 template={fieldState.template}
                 value={fieldState.value}
-                onChange={(value) =>
-                  editGraph({ fieldName: template.name, nodeId: node.id, type: 'setFieldValue', value })
-                }
+                onChange={(value) => editGraph({ fieldName: template.name, nodeId, type: 'setFieldValue', value })}
                 onSeedModeChange={(seedMode) =>
-                  editGraph({ fieldName: template.name, nodeId: node.id, seedMode, type: 'setFieldSeedMode' })
+                  editGraph({ fieldName: template.name, nodeId, seedMode, type: 'setFieldSeedMode' })
                 }
               />
             </Box>
@@ -914,17 +951,19 @@ const InputFieldRow = ({
       </Field.Root>
     </Box>
   );
-};
+});
 
-const OutputFieldRow = ({
+const OutputFieldRow = memo(function OutputFieldRow({
+  isPointerArmed,
   isSkeleton,
   latestResult,
   template,
 }: {
+  isPointerArmed: boolean;
   isSkeleton: boolean;
   latestResult: unknown;
   template: FieldOutputTemplate;
-}) => {
+}) {
   const isWorkflowImageExport = useIsWorkflowImageExport();
   const { t } = useTranslation();
   const handleTooltip = getHandleTypeTooltip(template.type, t('nodes.any'), t);
@@ -940,7 +979,12 @@ const OutputFieldRow = ({
         minH={isWorkflowImageExport ? WORKFLOW_NODE_DENSITY.labelLine : undefined}
         position="relative"
       >
-        <Tooltip content={handleTooltip} positioning={{ placement: 'left-start' }} showArrow>
+        <Tooltip
+          content={handleTooltip}
+          disabled={!isPointerArmed}
+          positioning={OUTPUT_HANDLE_TOOLTIP_POSITIONING}
+          showArrow
+        >
           <Handle
             id={template.name}
             position={Position.Right}
@@ -971,7 +1015,7 @@ const OutputFieldRow = ({
         ) : (
           <HStack gap="1.5" justify="flex-end" minW="0" w="full">
             {value ? (
-              <Tooltip content={value.full} positioning={{ placement: 'top-end' }}>
+              <Tooltip content={value.full} disabled={!isPointerArmed} positioning={OUTPUT_TOOLTIP_POSITIONING}>
                 <Text
                   color="fg.subtle"
                   css={WORKFLOW_NODE_LABEL_TEXT_CSS}
@@ -984,7 +1028,11 @@ const OutputFieldRow = ({
               </Tooltip>
             ) : null}
             <Box flexShrink={0} maxW={value ? '60%' : 'full'} textAlign="end">
-              <Tooltip content={<OutputFieldTooltip template={template} />} positioning={{ placement: 'top-end' }}>
+              <Tooltip
+                content={<OutputFieldTooltip template={template} />}
+                disabled={!isPointerArmed}
+                positioning={OUTPUT_TOOLTIP_POSITIONING}
+              >
                 <MiddleTruncate
                   as="span"
                   color="fg.muted"
@@ -1003,7 +1051,7 @@ const OutputFieldRow = ({
       </Flex>
     </Box>
   );
-};
+});
 
 const OutputScopeHeader = ({ scope }: { scope: 'iteration' | 'final' }) => {
   const { t } = useTranslation();
@@ -1197,13 +1245,13 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
   const { t } = useTranslation();
   const node = data.documentNode;
   const templateView = data.template;
-  const execution = useWorkflowNodeExecutionState(node.id);
+  const executionStatus = useWorkflowNodeExecutionSelector(node.id, selectExecutionStatus);
   const inputTemplates = templateView?.inputTemplates ?? [];
   const outputTemplates = templateView?.outputTemplates ?? [];
   const title = node.data.label || templateView?.template.title || node.data.type;
   const fieldIssues = toNodeFieldIssues(node, data.fieldStates);
   const { chrome, status } = getInvocationNodeState({
-    execution,
+    execution: executionStatus ? { status: executionStatus } : null,
     hasFieldIssues: fieldIssues.length > 0,
     isMissingTemplate: !templateView && data.templateStatus === 'loaded',
     updateStatus: templateView ? getNodeUpdateStatus(node, templateView.template) : null,
@@ -1226,14 +1274,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
         <BatchGroupSuffix node={node} />
         <Box flex="1" />
         {templateView ? (
-          <NodeStatusButton
-            execution={execution}
-            isPlain
-            issues={fieldIssues}
-            node={node}
-            status={status}
-            template={templateView.template}
-          />
+          <NodeStatusButton isPlain issues={fieldIssues} node={node} status={status} template={templateView.template} />
         ) : null}
       </Flex>
       {isCollapsed ? (
@@ -1270,7 +1311,18 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
   const isZoomedOut = useIsZoomedOut();
   const node = data.documentNode;
   const templateView = data.template;
-  const execution = useWorkflowNodeExecutionState(node.id);
+  const executionStatus = useWorkflowNodeExecutionSelector(node.id, selectExecutionStatus);
+  const latestOutput = useWorkflowNodeExecutionSelector(node.id, selectLatestOutput, Object.is);
+  const [isPointerArmed, setIsPointerArmed] = useState(false);
+  const armPointer = useCallback(() => setIsPointerArmed(true), []);
+  const fieldIssues = useMemo(() => toNodeFieldIssues(node, data.fieldStates), [data.fieldStates, node]);
+  const issuesByField = useMemo(
+    () =>
+      new Map(
+        fieldIssues.flatMap((fieldIssue) => fieldIssue.markedFieldNames.map((name) => [name, fieldIssue] as const))
+      ),
+    [fieldIssues]
+  );
 
   if (!templateView) {
     const isMissing = !isWorkflowImageExport && data.templateStatus === 'loaded';
@@ -1310,26 +1362,26 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
   const outputTemplatesByName = new Map(outputTemplates.map((template) => [template.name, template]));
   const outputRows = getOutputFieldRows(getOutputFieldNamesByScope(outputTemplates));
   const isOpen = node.data.isOpen || isWorkflowImageExport;
-  const fieldIssues = toNodeFieldIssues(node, data.fieldStates);
-  const issuesByField = new Map(
-    fieldIssues.flatMap((fieldIssue) => fieldIssue.markedFieldNames.map((name) => [name, fieldIssue] as const))
-  );
   const { chrome, status } = isWorkflowImageExport
     ? { chrome: undefined, status: null }
     : getInvocationNodeState({
-        execution,
+        execution: executionStatus ? { status: executionStatus } : null,
         hasFieldIssues: fieldIssues.length > 0,
         updateStatus: getNodeUpdateStatus(node, template),
       });
   const { tone } = getWorkflowNodeAppearance({ ...chrome, selected: false });
   const isCompact = data.isCompact && !selected && !isWorkflowImageExport;
   const withFooter = !isWorkflowImageExport && !isZoomedOut && templateView.isExecutable && templateView.hasImageOutput;
-  const resultExecution = isWorkflowImageExport ? null : execution;
-  const latestResult = resultExecution?.latestOutput;
+  const latestResult = isWorkflowImageExport ? undefined : latestOutput;
   const title = node.data.label || template.title;
+  const isRowPointerArmed = isPointerArmed && !isWorkflowImageExport;
 
   return (
-    <NodeShell chrome={chrome} selected={selected ?? false}>
+    <NodeShell
+      chrome={chrome}
+      selected={selected ?? false}
+      onArm={isPointerArmed || isWorkflowImageExport ? undefined : armPointer}
+    >
       {/* Buttons at either end of the header sit at the same inset from the border. */}
       <Flex
         {...getWorkflowNodeHeaderProps({
@@ -1362,13 +1414,7 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
             <Box flex="1" />
             {!isWorkflowImageExport ? (
               <>
-                <NodeStatusButton
-                  execution={execution}
-                  issues={fieldIssues}
-                  node={node}
-                  status={status}
-                  template={template}
-                />
+                <NodeStatusButton issues={fieldIssues} node={node} status={status} template={template} />
                 <NodeInfoButton node={node} template={template} />
               </>
             ) : null}
@@ -1388,6 +1434,7 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
             ) : (
               <OutputFieldRow
                 key={row.fieldName}
+                isPointerArmed={isRowPointerArmed}
                 isSkeleton={isZoomedOut}
                 latestResult={latestResult}
                 template={outputTemplatesByName.get(row.fieldName) as FieldOutputTemplate}
@@ -1398,10 +1445,12 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
             <InputFieldRow
               key={inputTemplate.name}
               fieldState={data.fieldStates?.fields.get(inputTemplate.name)}
+              instance={node.data.inputs[inputTemplate.name]}
               issue={issuesByField.get(inputTemplate.name) ?? null}
               isExposed={exposedFieldNames.has(inputTemplate.name)}
+              isPointerArmed={isRowPointerArmed}
               isSkeleton={isZoomedOut}
-              node={node}
+              nodeId={node.id}
               template={inputTemplate}
             />
           ))}

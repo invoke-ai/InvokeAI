@@ -488,7 +488,6 @@ const createAdapter = (
       updateSettings: noop,
     },
     galleryValues,
-    generateValues: {},
     getItemLabel: mocks.getItemLabel,
     liveFollowEnabled,
     progressSessions,

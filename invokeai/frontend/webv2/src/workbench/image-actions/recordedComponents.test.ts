@@ -1,10 +1,9 @@
 /**
  * Every component model a compiled graph hands to a loader reaches the metadata record under the key recall reads. A
- * node field that holds a model and appears neither in `RECORDED_COMPONENT_FIELDS` nor in the exclusions below fails
- * here, so a new loader cannot ship unrecorded.
+ * node field that holds a model needs a record key or a reason for omission.
  */
 
-import type { BackendGraphContract } from '@features/generation/contracts';
+import type { BackendGraphContract, BackendInvocationContract } from '@features/generation/contracts';
 
 import { RECORDED_COMPONENT_FIELDS } from '@features/generation/core/graphBuilder';
 import {
@@ -27,6 +26,7 @@ import {
   PROJECT_SETTINGS,
 } from './imageRecordCases.testing';
 import { recordOf } from './recallContract.testing';
+import { videoRecordCases } from './videoRecordCases.testing';
 
 seedArchitectureCapabilities();
 
@@ -44,6 +44,7 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   'gemini_image_generation.model': PROVIDER,
   'ip_adapter.ip_adapter_model': REFERENCE,
   'lora_selector.lora': 'Recorded in `loras`, read from the same nodes.',
+  'ltx2_duration.duration_head': 'Recall restores the resulting `num_frames` with Auto duration off.',
   'openai_image_generation.model': PROVIDER,
   'seedream_image_generation.model': PROVIDER,
   'spandrel_image_to_image_autoscale.image_to_image_model': 'An Upscale panel setting, recorded as `upscale_model`.',
@@ -54,7 +55,7 @@ const EXCLUDED: Readonly<Record<string, string>> = {
 interface GraphCase {
   graph: BackendGraphContract;
   label: string;
-  /** The case's own main model, the only `model` a loader may hold without recording it as a component. */
+  /** The selected main, recorded separately as `model`. */
   mainKey: string;
   record: Record<string, unknown>;
 }
@@ -63,6 +64,31 @@ const isModelIdentifier = (value: unknown): value is { key: string } =>
   typeof value === 'object' &&
   value !== null &&
   ['key', 'base', 'type'].every((field) => typeof (value as Record<string, unknown>)[field] === 'string');
+
+const recordFieldsFor = (
+  node: BackendInvocationContract,
+  mainKey: string
+): Readonly<Record<string, readonly string[]>> => {
+  const fields = RECORDED_COMPONENT_FIELDS[node.type] ?? {};
+  if (node.type !== 'minimax_h3_model_loader') {
+    return fields;
+  }
+
+  const { model, transformer_model: transformer } = node;
+
+  return {
+    ...fields,
+    ...(isModelIdentifier(model) && model.key !== mainKey ? { model: ['minimax_h3_component_source'] } : {}),
+    ...(isModelIdentifier(transformer) && transformer.key !== mainKey
+      ? { transformer_model: ['minimax_h3_hybrid_base_model'] }
+      : {}),
+  };
+};
+
+const isMainModelField = (node: BackendInvocationContract, field: string): boolean =>
+  (field === 'model' && node.type.endsWith('_model_loader')) ||
+  (field === 'transformer_model' && node.type === 'minimax_h3_model_loader') ||
+  (field === 'overlay_model' && node.type === 'minimax_h3_hybrid_overlay');
 
 const buildCases = (): GraphCase[] => {
   const cases: GraphCase[] = [];
@@ -110,6 +136,10 @@ const buildCases = (): GraphCase[] => {
     );
   }
 
+  for (const { graph, label, model, record } of videoRecordCases()) {
+    cases.push({ graph, label: `video ${label}`, mainKey: model.key, record });
+  }
+
   return cases;
 };
 
@@ -125,51 +155,48 @@ describe('recorded components', () => {
 
     for (const testCase of getCases()) {
       for (const node of loaderNodes(testCase)) {
+        const recordFields = recordFieldsFor(node, testCase.mainKey);
+
         for (const [field, value] of Object.entries(node)) {
           const slot = `${node.type}.${field}`;
 
-          if (!isModelIdentifier(value) || RECORDED_COMPONENT_FIELDS[node.type]?.[field]) {
+          if (!isModelIdentifier(value) || recordFields[field]) {
             continue;
           }
 
           if (slot in EXCLUDED) {
             used.add(slot);
-          } else if (!(field === 'model' && node.type.endsWith('_model_loader') && value.key === testCase.mainKey)) {
+          } else if (!(value.key === testCase.mainKey && isMainModelField(node, field))) {
             unlisted.add(slot);
           }
         }
       }
     }
 
-    expect([...unlisted].sort(), 'model fields neither in RECORDED_COMPONENT_FIELDS nor excluded').toEqual([]);
+    expect([...unlisted].sort(), 'model fields with no record key or exclusion').toEqual([]);
     expect(
       Object.keys(EXCLUDED).filter((slot) => !used.has(slot)),
       'stale EXCLUDED entries: no case holds the field'
     ).toEqual([]);
   });
 
-  it('has one value per key where several loaders hold a component', () => {
+  it('records the value of every mapped component field', () => {
     const failures: string[] = [];
 
     for (const testCase of getCases()) {
-      const seen = new Map<string, string>();
-
       for (const node of loaderNodes(testCase)) {
-        for (const [field, keys] of Object.entries(RECORDED_COMPONENT_FIELDS[node.type] ?? {})) {
+        for (const [field, keys] of Object.entries(recordFieldsFor(node, testCase.mainKey))) {
           const value = node[field];
 
           if (value === undefined || value === null) {
             continue;
           }
 
+          const serialized = JSON.stringify(value);
           for (const key of keys) {
-            const previous = seen.get(key);
-
-            if (previous !== undefined && previous !== JSON.stringify(value)) {
-              failures.push(`${testCase.label}: \`${key}\` is written by two loaders, one is ${node.type}.${field}`);
+            if (JSON.stringify(testCase.record[key]) !== serialized) {
+              failures.push(`${testCase.label}: \`${key}\` differs from ${node.type}.${field}`);
             }
-
-            seen.set(key, JSON.stringify(value));
           }
         }
       }

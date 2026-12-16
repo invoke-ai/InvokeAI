@@ -356,7 +356,6 @@ def _requested_features(
     transformer_info.model = transformer
     transformer_info.model_on_device = MagicMock(side_effect=_StopBeforeLoad)
     vae_info = MagicMock()
-    vae_info.model_on_device.return_value.__enter__.return_value = (None, MagicMock())
 
     context = MagicMock()
     context.models.get_config.return_value = SimpleNamespace(
@@ -392,7 +391,7 @@ def _requested_features(
 
     with (
         patch.object(flux3_denoise.TorchDevice, "choose_torch_device", return_value=torch.device("cpu")),
-        patch.object(flux3_denoise, "read_vae_bn_stats", return_value=(torch.zeros(128), torch.ones(128))),
+        patch.object(flux3_denoise, "load_vae_bn_stats", return_value=(torch.zeros(128), torch.ones(128))),
         patch.object(flux3_denoise, "encode_flux3_references", return_value=encoded),
         pytest.raises(_StopBeforeLoad),
     ):
