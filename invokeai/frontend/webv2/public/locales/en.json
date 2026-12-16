@@ -7315,6 +7315,7 @@
         "splitNeedsPlayhead": "Click the ruler or an empty part of a track to put the playhead inside this clip",
         "delete": "Delete",
         "unlink": "Unlink",
+        "unlinkBlended": "A transition blends this pair's sound with a neighboring clip's. Remove the transition first, or turn off Linked selection to move one clip alone",
         "linkWith": "Link with {{name}} on {{track}}",
         "addTransition": "Add transition to next clip",
         "transitionNeedsNext": "Put the next clip right where this one ends on the same track",

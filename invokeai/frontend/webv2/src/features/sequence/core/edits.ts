@@ -310,13 +310,19 @@ export const addRegion = (doc: SequenceDocument, region: Region, model: MediaFor
 };
 
 /** Moves a clip (optionally to another track); its linked partner moves by the same amount on its own track. */
-export const moveClip = (doc: SequenceDocument, clipId: string, start: number, trackId?: string): EditResult => {
+export const moveClip = (
+  doc: SequenceDocument,
+  clipId: string,
+  start: number,
+  trackId?: string,
+  alone = false
+): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
   if (!clip) {
     return notFound(clipId);
   }
   const delta = snap(doc, start) - clip.start;
-  const partnerId = partnerOf(doc, clip)?.id;
+  const partnerId = (alone ? undefined : partnerOf(doc, clip))?.id;
   const clips = doc.clips.map((other) => {
     if (other.id === clipId) {
       return { ...other, start: other.start + delta, trackId: trackId ?? other.trackId };
@@ -327,14 +333,20 @@ export const moveClip = (doc: SequenceDocument, clipId: string, start: number, t
 };
 
 /** Sets a clip's source in or out point; trimming `in` keeps the clip's timeline end fixed. A partner lined up at that edge trims alike. */
-export const trimClip = (doc: SequenceDocument, clipId: string, edge: 'in' | 'out', sourceTime: number): EditResult => {
+export const trimClip = (
+  doc: SequenceDocument,
+  clipId: string,
+  edge: 'in' | 'out',
+  sourceTime: number,
+  alone = false
+): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
   if (!clip) {
     return notFound(clipId);
   }
   const delta = snap(doc, sourceTime) - clip.source[edge];
   // A partner whose edge sits elsewhere (an L-cut's sound, a cut piece's whole sound) keeps it.
-  const partner = partnerOf(doc, clip);
+  const partner = alone ? undefined : partnerOf(doc, clip);
   const partnerId = trimsWith(clip, partner, edge) ? partner.id : undefined;
   // A picture's sound inside it (a take's, cut to its model's frames) is cut where the picture's edge passes its own;
   // one reaching past the picture (an L-cut's sound) keeps its edge, and trimming a sound never cuts its picture.
@@ -345,6 +357,13 @@ export const trimClip = (doc: SequenceDocument, clipId: string, edge: 'in' | 'ou
   // As the drag stops (`trimRange`): the sound keeps a frame, whatever the size of the trim.
   if (inside && (edge === 'in' ? start > clipEnd(inside) - frame : end < inside.start + frame)) {
     return invalid(`trimming ${clipId} would leave its sound ${inside.id} under a frame`);
+  }
+  // Blended sounds overlap in order: one starting after the next would play inside it, which no render can blend.
+  const blend = doc.transitions.find((other) => isBlending(other) && other.fromClipId === partnerOf(doc, clip)?.id);
+  const next = doc.clips.find((other) => other.id === blend?.toClipId);
+  const nextSound = next && partnerOf(doc, next);
+  if (blend && nextSound?.trackId === clip.trackId && nextSound.start < Math.min(start, end)) {
+    return invalid(`transition ${blend.id} blends the sound ${clipId} up to its end`);
   }
   const cutsPartner = inside !== undefined && (edge === 'in' ? inside.start < start : clipEnd(inside) > end);
   const clips = doc.clips.map((other) => {
@@ -436,13 +455,16 @@ export const splitClip = (doc: SequenceDocument, clipId: string, at: number): Ed
 };
 
 /** Removes a clip and its linked partner with their transitions; the format resets once the sequence is empty. */
-export const removeClip = (doc: SequenceDocument, clipId: string): EditResult => {
+export const removeClip = (doc: SequenceDocument, clipId: string, alone = false): EditResult => {
   const clip = doc.clips.find((candidate) => candidate.id === clipId);
   if (!clip) {
     return notFound(clipId);
   }
-  const removed = new Set([clipId, partnerOf(doc, clip)?.id]);
-  const clips = doc.clips.filter((other) => !removed.has(other.id));
+  const partnerId = partnerOf(doc, clip)?.id;
+  const removed = new Set([clipId, alone ? undefined : partnerId]);
+  const clips = doc.clips
+    .filter((other) => !removed.has(other.id))
+    .map((other) => (other.id === partnerId ? { ...other, linkId: null } : other));
   const kept = (transition: Transition) => !removed.has(transition.fromClipId) && !removed.has(transition.toClipId);
   const transitions = doc.transitions.filter(kept);
   const droppedRegionIds = new Set(doc.transitions.filter((transition) => !kept(transition)).map((t) => t.regionId));
@@ -455,13 +477,18 @@ export const removeClip = (doc: SequenceDocument, clipId: string): EditResult =>
         keyframe.link && removed.has(keyframe.link.clipId) ? { ...keyframe, link: null, sourceChanged: true } : keyframe
       ),
     }));
-  return commit(doc, {
+  const result = commit(doc, {
     ...doc,
     clips,
     ...(clips.length === 0 && regions.length === 0 ? { format: null, inOut: null } : {}),
     regions,
     transitions,
   });
+  // Deleted alone, a blended picture leaves its sound overlapping the next one with no transition to allow it.
+  const dropped = alone ? doc.transitions.find((transition) => isBlending(transition) && !kept(transition)) : undefined;
+  return !result.ok && result.error.code === 'invalid' && dropped
+    ? invalid(`transition ${dropped.id} blends the sound of ${clipId}`)
+    : result;
 };
 
 /**
@@ -560,13 +587,16 @@ export const removeTransition = (doc: SequenceDocument, transitionId: string): E
     : result;
 };
 
-/** A link change would change which partners a blending transition lets overlap, so it is refused while one joins them. */
-const linkChangeBlocked = (doc: SequenceDocument, clips: Clip[]): EditResult | null => {
+/** A blending transition lets linked sounds overlap, so a link change that leaves them overlapping unlinked is refused. */
+const commitLinks = (doc: SequenceDocument, clips: Clip[]): EditResult => {
+  const result = commit(doc, { ...doc, clips });
   const changed = new Set(clips.filter((clip, index) => clip.linkId !== doc.clips[index]!.linkId).map((c) => c.id));
   const transition = doc.transitions.find(
     (candidate) => isBlending(candidate) && (changed.has(candidate.fromClipId) || changed.has(candidate.toClipId))
   );
-  return transition ? invalid(`transition ${transition.id} joins a clip whose link would change`) : null;
+  return !result.ok && transition
+    ? invalid(`transition ${transition.id} joins a clip whose link would change`)
+    : result;
 };
 
 /** Starts the issue when a generated transition cannot blend again: its clips are on different tracks. */
@@ -705,7 +735,7 @@ export const linkClips = (doc: SequenceDocument, clipIdA: string, clipIdB: strin
     }
     return clip.linkId !== null && oldLinks.has(clip.linkId) ? { ...clip, linkId: null } : clip;
   });
-  return linkChangeBlocked(doc, clips) ?? commit(doc, { ...doc, clips });
+  return commitLinks(doc, clips);
 };
 
 export const unlinkClip = (doc: SequenceDocument, clipId: string): EditResult => {
@@ -716,7 +746,7 @@ export const unlinkClip = (doc: SequenceDocument, clipId: string): EditResult =>
   const clips = doc.clips.map((other) =>
     other.id === clipId || (clip.linkId !== null && other.linkId === clip.linkId) ? { ...other, linkId: null } : other
   );
-  return linkChangeBlocked(doc, clips) ?? commit(doc, { ...doc, clips });
+  return commitLinks(doc, clips);
 };
 
 /** Replaces a keyframe's image with its linked source frame; accepted segments using that keyframe go out of date. */

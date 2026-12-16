@@ -386,6 +386,23 @@ describe('timeline', () => {
     expect(clipsOf('video')[0]!.trackId).toBe(trackIds[to]);
   });
 
+  it('leaves the sound where it is, drawn and dropped, when a picture is dragged with Linked selection off', async () => {
+    withFox();
+    await render();
+    const sounds = new Set<string>();
+    const soundClip = host!.querySelector<HTMLElement>(`[data-clip-id="${clipsOf('audio')[0]!.id}"]`)!;
+    const unsubscribe = store.subscribe(() => sounds.add(soundClip.style.left));
+    await act(() => button('Linked selection').click());
+    await dragBy(center(videoClip()), 80);
+    unsubscribe();
+    expect([...sounds]).toEqual([soundClip.style.left]);
+    expect([clipsOf('video')[0]!.start, clipsOf('audio')[0]!.start]).toEqual([2 * SECOND, 0]);
+
+    await act(() => button('Linked selection').click());
+    await dragBy(center(videoClip()), 40);
+    expect([clipsOf('video')[0]!.start, clipsOf('audio')[0]!.start]).toEqual([3 * SECOND, SECOND]);
+  });
+
   it('trims a clip end from its edge, never past the end of its source', async () => {
     withFox();
     await render();
@@ -562,6 +579,25 @@ describe('timeline', () => {
     await run('timeline.undo');
     expect(starts()).toEqual([0, 0, 3 * SECOND, 3 * SECOND]);
     expect(chip()).not.toBeNull();
+  });
+
+  it('says why a pair cannot be unlinked while a transition blends its sound', async () => {
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    expect(store.edit((document) => addTransition(document, clipsOf('video')[0]!.id, 'dissolve'))).toBeNull();
+    await render();
+    await act(() => videoClip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const unlink = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) =>
+        candidate.textContent?.startsWith('Unlink')
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(unlink.getAttribute('aria-disabled')).toBe('true');
+    expect(unlink.textContent).toContain('turn off Linked selection');
   });
 
   it('links an unlinked video with its sound again from the clip menu', async () => {

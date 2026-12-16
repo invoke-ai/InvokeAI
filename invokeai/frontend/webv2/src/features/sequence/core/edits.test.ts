@@ -63,6 +63,18 @@ describe('addClip', () => {
 });
 
 describe('linked clips', () => {
+  it('move, trim and delete alone when asked to, linked still while both are there', () => {
+    const links = (doc: SequenceDocument) => doc.clips.map((clip) => [clip.id, clip.linkId]);
+    const moved = expectDocument(moveClip(linkedPair, 'v', 3 * SECOND, undefined, true));
+    expect([clipById(moved, 'v').start, clipById(moved, 'a').start]).toEqual([3 * SECOND, 0]);
+    expect(links(moved)).toEqual(links(linkedPair));
+
+    const trimmed = expectDocument(trimClip(linkedPair, 'v', 'out', SECOND, true));
+    expect(clipById(trimmed, 'a')).toEqual(clipById(linkedPair, 'a'));
+
+    expect(links(expectDocument(removeClip(linkedPair, 'v', true)))).toEqual([['a', null]]);
+  });
+
   it('move and trim together', () => {
     const moved = expectDocument(moveClip(linkedPair, 'v', 3 * SECOND));
     const trimmed = expectDocument(trimClip(moved, 'a', 'in', SECOND));
@@ -826,6 +838,21 @@ describe('blending transitions', () => {
       error: { code: 'invalid', issues: ['slide back blocked: y overlaps wa'] },
       ok: false,
     });
+  });
+
+  it('refuse an edit of one linked clip that leaves blended sounds overlapping out of order or unblended', () => {
+    // The next sound starts at 540_000; a frame past that, the trimmed one would lie inside it.
+    for (const result of [trimClip(added, 'va', 'in', 570_000, true), removeClip(added, 'v', true)]) {
+      expect(result).toMatchObject({ error: { issues: [expect.stringMatching(/^transition /)] } });
+    }
+    expect(trimClip(added, 'va', 'in', 540_000, true).ok).toBe(true);
+  });
+
+  it('unlink a clip a transition joins when no linked sounds overlap', () => {
+    const silent = expectDocument(removeClip(added, 'wa', true));
+    const unlinked = expectDocument(unlinkClip(silent, 'v'));
+    expect(unlinked.clips.map((clip) => clip.linkId)).not.toContain('L');
+    expect(unlinked.transitions).toHaveLength(1);
   });
 
   it('refuse a link change on a clip a transition joins, naming the transition', () => {

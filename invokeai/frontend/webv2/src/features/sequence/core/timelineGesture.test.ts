@@ -7,6 +7,7 @@ import { gesturePreview, moveSpanEdge, spanBetween, spanItem, trimRange } from '
 
 const view = (document: SequenceDocument, overrides = {}) => ({
   document,
+  linkedSelection: true,
   mediaTicks: {},
   playhead: 0,
   pps: 40,

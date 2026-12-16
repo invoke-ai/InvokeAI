@@ -99,9 +99,10 @@ export const trimRange = (
   doc: SequenceDocument,
   clip: Clip,
   edge: 'in' | 'out',
-  mediaTicks: Readonly<Record<string, number>>
+  mediaTicks: Readonly<Record<string, number>>,
+  alone = false
 ): { min: number; max: number } => {
-  const partner = partnerOf(doc.clips, clip);
+  const partner = alone ? undefined : partnerOf(doc.clips, clip);
   const group = trimsWith(clip, partner, edge) ? [clip, partner] : [clip];
   const moving = new Set(group.map((member) => member.id));
   const frame = frameTicks(doc);
@@ -135,7 +136,7 @@ const clamp = (value: number, { max, min }: { min: number; max: number }) => Mat
 
 /** The preview for dragging `edge` of a clip `dx` pixels, over the lane `laneTrackId` (null: none of its kind). */
 export const gesturePreview = (
-  state: Pick<TimelineState, 'document' | 'mediaTicks' | 'playhead' | 'pps' | 'snap'>,
+  state: Pick<TimelineState, 'document' | 'linkedSelection' | 'mediaTicks' | 'playhead' | 'pps' | 'snap'>,
   { clipId, edge }: { clipId: string; edge: ClipEdge },
   dx: number,
   laneTrackId: string | null
@@ -145,7 +146,7 @@ export const gesturePreview = (
   if (!clip) {
     return null;
   }
-  const partner = partnerOf(doc.clips, clip);
+  const partner = state.linkedSelection ? partnerOf(doc.clips, clip) : undefined;
   const moving = new Set([clip.id, partner?.id]);
   const targets = [
     state.playhead,
@@ -157,7 +158,7 @@ export const gesturePreview = (
     const delta = Math.max(snap([clip.start, clipEnd(clip)]), -Math.min(clip.start, partner?.start ?? clip.start));
     return { clipId, delta, edge, trackId: laneTrackId ?? clip.trackId };
   }
-  const range = trimRange(doc, clip, edge, state.mediaTicks);
+  const range = trimRange(doc, clip, edge, state.mediaTicks, !state.linkedSelection);
   return {
     clipId,
     delta: clamp(snap([edge === 'in' ? clip.start : clipEnd(clip)]), range),

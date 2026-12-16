@@ -271,7 +271,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       if (active !== rootRef.current?.ownerDocument.body && !rootRef.current?.contains(active ?? null)) {
         return;
       }
-      const { document, playhead, selectedId } = store.getSnapshot();
+      const { document, linkedSelection, playhead, selectedId } = store.getSnapshot();
       const selected = document.clips.find((clip) => clip.id === selectedId);
       const transition = document.transitions.find((candidate) => candidate.id === selectedId);
       const region = document.regions.find((candidate) => candidate.id === selectedId);
@@ -280,7 +280,7 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       } else if (id === 'timeline.redo') {
         store.redo();
       } else if (id === 'timeline.deleteClip' && selected) {
-        edit((doc) => removeClip(doc, selected.id));
+        edit((doc) => removeClip(doc, selected.id, !linkedSelection));
       } else if (id === 'timeline.deleteClip' && region) {
         removingEdit(region.id, (doc) => removeRegion(doc, region.id));
       } else if (id === 'timeline.deleteClip' && transition && !edit((doc) => removeTransition(doc, transition.id))) {

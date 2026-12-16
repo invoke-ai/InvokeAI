@@ -66,6 +66,7 @@ export interface TimelineState {
   clipFrames: ClipFramesMode;
   /** The lanes' scrolled-into-view span in px from time zero, so clips draw pictures only where they can be seen. */
   viewport: { left: number; width: number };
+  /** Off: a linked clip is moved, trimmed and deleted without its partner, which stays linked; a split still cuts both. */
   linkedSelection: boolean;
   preview: ClipPreview | null;
   /** Source lengths by video name, so trims stop at the end of the file; a name not yet resolved trims unbounded. */
