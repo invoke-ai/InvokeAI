@@ -375,6 +375,7 @@ const withRecallTuning = (
     qwenImageEncoderQuantization: 'nf4',
     qwenImageShift: 2,
     sensenovaImageCfgScale: 2.5,
+    sensenovaSelfCorrection: true,
     sensenovaTimestepShift: 4.5,
     scheduler: getSchedulerOptions(model)[1]!.value,
     seamlessXAxis: policy.seamlessVisible,

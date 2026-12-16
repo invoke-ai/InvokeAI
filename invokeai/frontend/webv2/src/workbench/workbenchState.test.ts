@@ -292,6 +292,7 @@ const createGenerateValues = (overrides: Partial<GenerateWidgetValues> = {}): Ge
   zImageSeedVarianceRandomizePercent: 50,
   qwenImageShift: null,
   sensenovaImageCfgScale: 1,
+  sensenovaSelfCorrection: false,
   sensenovaTimestepShift: 3,
   qwenImageEncoderQuantization: 'none',
   mossImageUncondSkipLayers: [22],

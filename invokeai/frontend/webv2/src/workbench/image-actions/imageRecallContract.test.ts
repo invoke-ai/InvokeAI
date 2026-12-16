@@ -271,6 +271,11 @@ const IMAGE_RECALL_CONTRACT = {
     absent: (model) => (model.base === 'sensenova' ? { sensenovaImageCfgScale: 1 } : null),
     restores: ['sensenovaImageCfgScale'],
   },
+  sensenova_self_correction: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaSelfCorrection: false } : null),
+    expected: (written) => ({ sensenovaSelfCorrection: written.sensenova_self_correction === true }),
+    restores: ['sensenovaSelfCorrection'],
+  },
   sensenova_timestep_shift: {
     absent: (model) => (model.base === 'sensenova' ? { sensenovaTimestepShift: 3 } : null),
     restores: ['sensenovaTimestepShift'],
@@ -473,6 +478,7 @@ const offDefaultBaselineValues = (): GenerateWidgetValues => ({
   qwenImageEncoderQuantization: 'nf4',
   qwenImageShift: 2,
   sensenovaImageCfgScale: 2,
+  sensenovaSelfCorrection: true,
   sensenovaTimestepShift: 2,
   refinerModel: { base: 'sdxl-refiner', key: 'baseline-refiner', name: 'Baseline refiner', type: 'main' },
   wanGuidanceScaleLowNoise: 3.5,
@@ -607,11 +613,37 @@ const modelOnlyUpscaleCase = (source: RecallCase): RecallCase => {
 
 const buildCases = (): RecallCase[] => {
   const baseline = baselineValues();
-  const generate = generateRecordCases().map((testCase) => generateCase(testCase, baseline));
+  const generateFixtures = generateRecordCases();
+  const canvasFixtures = canvasRecordCases();
+  // SenseNova's reference-conditioned fixtures suspend self-correction.
+  const editingBaseline = { ...baseline, sensenovaSelfCorrection: true };
+  const generate = generateFixtures.map((testCase) =>
+    generateCase(testCase, testCase.model.base === 'sensenova' ? editingBaseline : baseline)
+  );
+  const senseNova = generateFixtures.find(({ model }) => model.base === 'sensenova')!;
+  const senseNovaCanvas = canvasFixtures.find(({ model, mode }) => model.base === 'sensenova' && mode === 'txt2img')!;
 
   return [
     ...generate,
-    ...canvasRecordCases().map((testCase) => canvasCase(testCase, baseline)),
+    ...canvasFixtures.map((testCase) =>
+      canvasCase(testCase, testCase.model.base === 'sensenova' ? editingBaseline : baseline)
+    ),
+    generateCase(
+      {
+        ...senseNova,
+        label: `${senseNova.label} / self-correction`,
+        settings: { ...senseNova.settings, referenceImages: [], sensenovaSelfCorrection: true },
+      },
+      baseline
+    ),
+    canvasCase(
+      {
+        ...senseNovaCanvas,
+        label: `${senseNovaCanvas.label} / self-correction`,
+        settings: { ...senseNovaCanvas.settings, referenceImages: [], sensenovaSelfCorrection: true },
+      },
+      baseline
+    ),
     ...UPSCALE_CASES.map((testCase) => upscaleCase(testCase, baseline)),
     modelOnlyUpscaleCase(generate.find(({ label }) => label === 'sdxl / diffusers')!),
   ];
@@ -906,6 +938,18 @@ describe('image recall contract', () => {
       .map(({ label }) => label);
 
     expect(missing).toEqual([]);
+  });
+
+  it('defaults older SenseNova generation records without self-correction metadata to off', () => {
+    const testCase = getCases().find(({ model }) => model.base === 'sensenova')!;
+    const { sensenova_self_correction: _omitted, ...metadata } = testCase.record;
+
+    const result = recall(testCase, 'all', {
+      currentValues: { ...testCase.baseline, sensenovaSelfCorrection: true },
+      metadata,
+    });
+
+    expect(result?.values.sensenovaSelfCorrection).toBe(false);
   });
 
   it('G8: restores the default a generation record implies for each key it lacks', () => {

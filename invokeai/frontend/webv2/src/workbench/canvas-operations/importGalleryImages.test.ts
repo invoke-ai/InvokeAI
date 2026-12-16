@@ -149,6 +149,7 @@ const setModel = (project: Project, base: GenerateWidgetValues['model']['base'])
     zImageSeedVarianceRandomizePercent: 50,
     qwenImageShift: null,
     sensenovaImageCfgScale: 1,
+    sensenovaSelfCorrection: false,
     sensenovaTimestepShift: 3,
     qwenImageEncoderQuantization: 'none',
     mossImageUncondSkipLayers: [22],

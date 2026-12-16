@@ -44,6 +44,19 @@ seedArchitectureCapabilities();
 
 describe('normalizeGenerateSettings', () => {
   it.each([
+    [undefined, false],
+    [null, false],
+    ['true', false],
+    [1, false],
+    [false, false],
+    [true, true],
+  ])('normalizes SenseNova self-correction %s to %s', (value, expected) => {
+    expect(
+      normalizeGenerateSettings({ ...legacyStoredValues, sensenovaSelfCorrection: value })?.sensenovaSelfCorrection
+    ).toBe(expected);
+  });
+
+  it.each([
     [undefined, 1],
     [null, 1],
     [0, 1],

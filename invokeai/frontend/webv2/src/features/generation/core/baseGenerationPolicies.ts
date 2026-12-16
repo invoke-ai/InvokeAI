@@ -640,6 +640,7 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     zImageSeedVarianceRandomizePercent: DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
     qwenImageShift: null,
     sensenovaImageCfgScale: DEFAULT_SENSENOVA_IMAGE_CFG_SCALE,
+    sensenovaSelfCorrection: false,
     sensenovaTimestepShift: DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
     qwenImageEncoderQuantization: 'none',
     mossImageUncondSkipLayers: [...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS],

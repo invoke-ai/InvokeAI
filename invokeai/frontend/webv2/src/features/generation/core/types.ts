@@ -306,6 +306,7 @@ export interface GenerateSettings extends ComponentSlotSettings {
   /** Qwen-Image sigma-schedule shift (Lightning LoRAs train at 3); null keeps the model's dynamic shift. */
   qwenImageShift: number | null;
   sensenovaImageCfgScale: number;
+  sensenovaSelfCorrection: boolean;
   sensenovaTimestepShift: number;
   /** BitsAndBytes quantization applied to the Qwen2.5-VL encoder on load, trading quality for VRAM. */
   qwenImageEncoderQuantization: QwenImageEncoderQuantization;

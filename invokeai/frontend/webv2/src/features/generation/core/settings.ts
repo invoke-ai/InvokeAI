@@ -1168,6 +1168,7 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
       Number.MAX_VALUE,
       DEFAULT_SENSENOVA_IMAGE_CFG_SCALE
     ),
+    sensenovaSelfCorrection: values.sensenovaSelfCorrection === true,
     sensenovaTimestepShift: getTimestepShift(values.sensenovaTimestepShift) ?? DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
     qwenImageEncoderQuantization: isQwenImageEncoderQuantization(values.qwenImageEncoderQuantization)
       ? values.qwenImageEncoderQuantization

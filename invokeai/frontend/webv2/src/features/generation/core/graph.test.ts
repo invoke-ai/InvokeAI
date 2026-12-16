@@ -1468,6 +1468,28 @@ describe('SenseNova graphs', () => {
     });
   });
 
+  it('runs self-correction only on text-only SenseNova graphs and records the effective value', () => {
+    const reference = {
+      config: {
+        image: { original: { image: { height: 512, image_name: 'ref.png', width: 512 } } },
+        type: 'sensenova_reference_image' as const,
+      },
+      id: 'ref',
+      isEnabled: true,
+    };
+
+    for (const [enabled, references, expected] of [
+      [false, [], false],
+      [true, [], true],
+      [true, [reference], false],
+      [true, [{ ...reference, isEnabled: false }], true],
+    ] as const) {
+      const graph = compile(model, { referenceImages: [...references], sensenovaSelfCorrection: enabled });
+      expect(getNodeByType(graph, 'sensenova_denoise')).toMatchObject({ self_correction: expected });
+      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({ sensenova_self_correction: expected });
+    }
+  });
+
   it('rejects invalid Image CFG before compiling a SenseNova graph', () => {
     expect(() => compile(model, { sensenovaImageCfgScale: NaN })).toThrow(
       'SenseNova Image CFG must be a finite number of at least 1.'

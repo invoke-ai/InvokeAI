@@ -1592,6 +1592,20 @@ describe('SenseNova Canvas editing', () => {
     expect(metadata).not.toHaveProperty('strength');
   });
 
+  it('disables self-correction for both Canvas composites and explicit references', () => {
+    for (const [mode, references, expected] of [
+      ['txt2img', [], true],
+      ['txt2img', [reference('ref.png')], false],
+      ['img2img', [], false],
+    ] as const) {
+      const { backendGraph } = compile(senseNovaModel, mode, {
+        settings: { referenceImages: [...references], sensenovaSelfCorrection: true },
+      });
+      expect(backendGraph.nodes.denoise_latents).toMatchObject({ self_correction: expected });
+      expect(getNodeByType(backendGraph, 'core_metadata')).toMatchObject({ sensenova_self_correction: expected });
+    }
+  });
+
   it('reserves one reference slot only when editing the canvas source', () => {
     const referenceImages = Array.from({ length: 4 }, (_, i) => reference(`ref-${i}.png`));
 

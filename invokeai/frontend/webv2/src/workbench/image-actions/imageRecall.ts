@@ -727,8 +727,15 @@ const getFamilyTuning = (
       DEFAULT_SENSENOVA_IMAGE_CFG_SCALE
     );
 
+    const selfCorrection = recordedOrDefault(
+      'sensenova_self_correction',
+      getBoolean(metadata, 'sensenova_self_correction') ?? undefined,
+      false
+    );
+
     return {
       ...(imageCfg === undefined ? {} : { sensenovaImageCfgScale: imageCfg }),
+      ...(selfCorrection === undefined ? {} : { sensenovaSelfCorrection: selfCorrection }),
       ...(shift === undefined ? {} : { sensenovaTimestepShift: shift }),
     };
   }

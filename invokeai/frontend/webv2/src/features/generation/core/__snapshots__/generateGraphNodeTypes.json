@@ -943,6 +943,9 @@
         "sensenova_img_cfg_scale": [
           1
         ],
+        "sensenova_self_correction": [
+          false
+        ],
         "sensenova_timestep_shift": [
           3
         ],
@@ -2863,6 +2866,9 @@
         ],
         "is_intermediate": [
           true
+        ],
+        "self_correction": [
+          false
         ],
         "steps": [
           50

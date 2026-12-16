@@ -120,10 +120,12 @@ const selectRenderSettings = pickGenerateSettings([
   'positivePrompt',
   'promptTemplate',
   'qwenImageShift',
+  'referenceImages',
   'scheduler',
   'seed',
   'seedMode',
   'sensenovaImageCfgScale',
+  'sensenovaSelfCorrection',
   'sensenovaTimestepShift',
   'steps',
   'wanGuidanceScaleLowNoise',
@@ -640,6 +642,9 @@ export const GenerateRenderSection = ({
   const uiPolicy = getGenerationUiPolicy(selectedModel);
   const familyBase = selectedModel && selectedModel.type !== 'external_image_generator' ? selectedModel.base : null;
   const isIdeogram4 = familyBase === 'ideogram-4';
+  const hasSenseNovaReferences = settings.referenceImages.some(
+    ({ config, isEnabled }) => isEnabled && config.type === 'sensenova_reference_image' && config.image !== null
+  );
   const sampling = isIdeogram4
     ? getEffectiveIdeogram4Sampling(settings)
     : { guidanceScale: settings.cfgScale, steps: settings.steps };
@@ -791,6 +796,21 @@ export const GenerateRenderSection = ({
             onChange={(sensenovaTimestepShift) => onCommit({ sensenovaTimestepShift })}
           />
         </GenerateFieldContextMenu>
+      ) : null}
+      {familyBase === 'sensenova' ? (
+        <GenerateToggleSwitch
+          checked={settings.sensenovaSelfCorrection && !hasSenseNovaReferences}
+          disabled={hasSenseNovaReferences}
+          helpText={t(
+            hasSenseNovaReferences
+              ? 'widgets.generate.sensenovaSelfCorrectionReferencesHelp'
+              : project.invocationSourceId === 'canvas'
+                ? 'widgets.generate.sensenovaSelfCorrectionCanvasHelp'
+                : 'widgets.generate.sensenovaSelfCorrectionHelp'
+          )}
+          label={t('widgets.generate.sensenovaSelfCorrection')}
+          onCheckedChange={(sensenovaSelfCorrection) => onCommit({ sensenovaSelfCorrection })}
+        />
       ) : null}
       {familyBase === 'moss-image' ? (
         <MossImageSkipLayersField settings={settings} onCommitImmediate={onCommitImmediate} />

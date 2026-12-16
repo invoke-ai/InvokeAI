@@ -98,6 +98,10 @@ void i18n.use(initReactI18next).init({
             timestepShift: 'Shift',
             sensenovaImageCfg: 'Image CFG',
             sensenovaImageCfgHelp: 'Image guidance for reference-conditioned generation.',
+            sensenovaSelfCorrection: 'Self-Correction',
+            sensenovaSelfCorrectionCanvasHelp: 'Skipped when editing the Canvas source.',
+            sensenovaSelfCorrectionHelp: 'Enables native image self-correction.',
+            sensenovaSelfCorrectionReferencesHelp: 'Self-correction is unavailable while reference images are active.',
             sensenovaTimestepShiftHelp: 'Adjusts the SenseNova flow-matching timestep schedule.',
             qwenImageShiftHelp: 'Auto derives the schedule shift from the image size; Lightning LoRAs expect 3.',
             timestepShiftHelp: 'Auto derives the schedule shift from the image size.',
@@ -375,6 +379,36 @@ describe('GenerateRenderSection model-family tuning', () => {
     [...(host?.querySelectorAll<HTMLElement>('[data-scope="switch"][data-part="root"]') ?? [])].find(
       (element) => element.textContent === label
     ) ?? null;
+
+  it('toggles SenseNova self-correction and suspends it while references are active', async () => {
+    const onCommit = await render(senseNovaModel, {}, true);
+    const control = () => switchNamed('Self-Correction')?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const label = () => switchNamed('Self-Correction')?.querySelector<HTMLElement>('[data-part="label"]');
+
+    expect(control()?.checked).toBe(false);
+    await act(() => userEvent.click(label()!));
+    expect(onCommit).toHaveBeenLastCalledWith({ sensenovaSelfCorrection: true });
+
+    const reference = {
+      config: {
+        image: { original: { image: { height: 512, image_name: 'ref.png', width: 512 } } },
+        type: 'sensenova_reference_image' as const,
+      },
+      id: 'ref',
+      isEnabled: true,
+    };
+    await settle(() => draftStore?.patchSnapshot({ referenceImages: [reference] }));
+    expect(control()?.disabled).toBe(true);
+    expect(draftStore?.getSnapshot().sensenovaSelfCorrection).toBe(true);
+
+    await settle(() => draftStore?.patchSnapshot({ referenceImages: [{ ...reference, isEnabled: false }] }));
+    expect(control()?.disabled).toBe(false);
+    expect(control()?.checked).toBe(true);
+
+    await settle(() => root?.unmount());
+    await render(sd1Model);
+    expect(host?.textContent).not.toContain('Self-Correction');
+  });
 
   it('offers SenseNova image CFG with keyboard editing and reset', async () => {
     const onCommit = await render(senseNovaModel, {}, true);

@@ -1174,9 +1174,11 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
         { image_name: compositeImageName as string },
         ...(Array.isArray(references) ? references : []),
       ];
+      backendGraph.nodes.denoise_latents.self_correction = false;
       const metadata = findMetadataNode(backendGraph);
       if (metadata) {
         metadata.generation_mode = 'sensenova_img2img';
+        metadata.sensenova_self_correction = false;
       }
     } else {
       graftImageToImage(family, model, settings, compositeImageName as string, strength, bbox);
