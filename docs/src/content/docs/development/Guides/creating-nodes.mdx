@@ -19,6 +19,20 @@ import { Steps, LinkCard } from '@astrojs/starlight/components';
   4. A maintainer will review the pull request and node. If the node is aligned with the direction of the project, you may be asked for permission to include it in the core project.
 </Steps>
 
+### Running a model
+
+Load a handle with `context.models.load()`. Use its `compute_device` for estimates and input tensors. This respects a CPU-only model or a borrowed GPU, even when every weight currently sits in RAM. Let the handle place the weights.
+
+```python
+handle = context.models.load(self.encoder)
+with handle.model_on_device(working_mem_bytes=activation_bytes) as (_, encoder):
+    output = encoder(input_ids.to(handle.compute_device))
+```
+
+Estimate the peak bytes needed for activations and other temporary allocations separately from model weights. Supply either a byte count or `working_memory=estimate`. Passing a `WorkingMemoryEstimate` preserves its details for calibration. To request a weight residency target as well, add the optional keyword `max_resident_bytes` on versions that support it. Required weights take priority, and models without partial loading still load whole.
+
+Keep the lock until the operation finishes. Exiting the block unlocks the model even on failure. A one-shot encoder can then request early offload with `context.models.offload_from_vram(self.encoder)`. For a tokenizer or other object that only needs protection from eviction, `with handle.model_in_ram() as tokenizer:` pins the entry without requesting device placement. See [Using the Loaded Model in Inference](/development/architecture/model-manager/#using-the-loaded-model-in-inference) for examples.
+
 ### Supporting multi-GPU text-encoder offload
 
 On a machine with more than one GPU, InvokeAI can run several generation sessions at once — one per GPU. When fewer sessions are running than there are GPUs, the spare GPUs sit idle. To put that capacity to use, InvokeAI can run a session's **prompt/text encoder** on a currently-idle GPU instead of on the GPU running the denoise pipeline. This avoids evicting the denoise model from VRAM just to make room for the encoder, and lets the cached encoder be reused across generations.
@@ -46,7 +60,7 @@ Because the whole node is moved to another device, only mark a node `idle_gpu_of
 
 - **It is encoder-only.** Its sole GPU work is loading one or more encoder models and running their forward pass. It must not load or run the denoise/transformer or VAE, or do any other work tied to the session's own GPU.
 - **It stores its result on the CPU before returning.** Move output tensors to the CPU (`tensor.detach().to("cpu")`) and save them as conditioning/tensors. The denoiser picks them up and moves them onto its own GPU later — this is what makes the cross-GPU handoff safe and device-agnostic.
-- **It places inputs on the loaded model's device, not a fixed device.** Resolve the device from the model you just loaded (e.g. `get_effective_device(model)` from `invokeai.backend.model_manager.load.model_cache.utils`, or `TorchDevice.choose_torch_device()`), rather than hard-coding `cuda:0`. The built-in `flux_text_encoder` and `compel` nodes are good references.
+- **It places inputs on each loaded handle's `compute_device`.** The encoder may run on a different device from the denoiser.
 - **Its runtime is dominated by that forward pass.** The borrow holds the lent GPU's lock for the whole node, and a session dequeued onto that GPU blocks until it is released. Model caches are per-device, so the first borrow of a GPU cold-loads the encoder there — that cost is paid once and then amortizes across later borrows, which hit the cache. Work that recurs on *every* execution does not amortize, so a node that runs something open-ended per call (an autoregressive `generate()` loop, say) will stall the lent GPU again on every generation. If your node has both kinds of work, split them: `ernie_image_prompt_enhancer` was carved out of `ernie_image_text_encoder` for exactly this reason, leaving the encoder offloadable and keeping the enhancer's `generate()` on the session's own GPU.
 
 :::caution[Only mark encoder-only nodes]

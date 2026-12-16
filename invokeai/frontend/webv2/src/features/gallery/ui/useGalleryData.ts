@@ -26,6 +26,7 @@ import {
   type GalleryItemsFilter,
 } from '@features/gallery/data/queries';
 import { parseDateTokens } from '@platform/search/dateTokens';
+import { createStableSelector } from '@platform/state/selectors';
 import {
   hashKey,
   keepPreviousData,
@@ -34,6 +35,7 @@ import {
   useQueries,
   useQuery,
   useQueryClient,
+  type UseQueryResult,
 } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
@@ -124,6 +126,31 @@ export const mapGalleryItemPageSlots = ({
 
   return slots;
 };
+
+const NO_GALLERY_ITEMS: GalleryItem[] = [];
+
+type PageResultFields = Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isFetching' | 'refetch'>;
+
+const arePageResultsEqual = (left: readonly PageResultFields[], right: readonly PageResultFields[]): boolean =>
+  left.length === right.length &&
+  left.every((result, index) => {
+    const other = right[index];
+
+    return (
+      other !== undefined &&
+      result.data === other.data &&
+      result.error === other.error &&
+      result.isFetching === other.isFetching &&
+      result.refetch === other.refetch
+    );
+  });
+
+/**
+ * `useQueries` hands back new result objects every render; unchanged pages keep the previous list, so the slot map, the
+ * sparse listing and the grid's measurement keep their identity.
+ */
+const createPageResultsStabilizer = <Result extends PageResultFields>() =>
+  createStableSelector((results: Result[]) => results, arePageResultsEqual);
 
 const useGalleryBoards = ({ settings }: { settings: GallerySettings }) => {
   const { data, error, errorUpdateCount, isError, isFetching, refetch } = useQuery(
@@ -320,7 +347,9 @@ export const useGalleryData = ({
   const firstPageOptions = galleryItemsPageOptions(filter, 0);
   const totalOptions = galleryItemsTotalOptions(filter);
   const { accountId, epoch } = firstPageOptions.queryKey[3];
-  const filterIdentity = JSON.stringify([accountId, epoch, filter]);
+  // Serialize the filter once per filter, not per render; the result equals JSON.stringify([accountId, epoch, filter]).
+  const filterJson = useMemo(() => JSON.stringify(filter), [filter]);
+  const filterIdentity = `[${JSON.stringify(accountId)},${JSON.stringify(epoch)},${filterJson}]`;
   const filterIdentityRef = useRef(filterIdentity);
   useLayoutEffect(() => {
     filterIdentityRef.current = filterIdentity;
@@ -502,7 +531,8 @@ export const useGalleryData = ({
   const pageOptions = sparseViewport ? pageOffsets.map(toPageOptions) : [];
   const observedPageOptions = [...pageOptions, ...[...totalCheckOffsets].map(toPageOptions)];
   const observedPageResults = useQueries({ queries: observedPageOptions });
-  const pageResults = observedPageResults.slice(0, pageOptions.length);
+  const [stabilizePageResults] = useState(createPageResultsStabilizer<(typeof observedPageResults)[number]>);
+  const pageResults = stabilizePageResults(observedPageResults.slice(0, pageOptions.length));
   const loadedPageTotals = observedPageResults.flatMap((result) => (result.data ? [result.data.total] : []));
   const hasConflictingPageTotals = new Set(loadedPageTotals).size > 1;
   // A page still loading its first data has no total to disagree with.
@@ -714,15 +744,18 @@ export const useGalleryData = ({
         : null,
     [backendItems, filter, knownTotal, pageResults, recentItems, sparseViewport]
   );
+  // The dense listing alone reads it.
   const scopedItems = useMemo(
     () =>
-      mergeGalleryItemWindow({
-        backendItems,
-        filter,
-        maxRows,
-        recentImages: shouldOverlayRecentItems ? recentImages : [],
-      }),
-    [backendItems, filter, maxRows, recentImages, shouldOverlayRecentItems]
+      sparseViewport
+        ? NO_GALLERY_ITEMS
+        : mergeGalleryItemWindow({
+            backendItems,
+            filter,
+            maxRows,
+            recentImages: shouldOverlayRecentItems ? recentImages : [],
+          }),
+    [backendItems, filter, maxRows, recentImages, shouldOverlayRecentItems, sparseViewport]
   );
   const isNextPageFailed =
     isFetchNextPageError ||

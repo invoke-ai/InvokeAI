@@ -98,6 +98,10 @@ def _inputs(args: list[str]) -> list[tuple[str, str, str]]:
     return [(args[i + 1], args[i + 3], args[i + 5]) for i, arg in enumerate(args) if arg == "-ss"]
 
 
+def _work(name: str) -> str:
+    return os.path.join("/work", name)
+
+
 def _option(args: list[str], name: str) -> str:
     return args[args.index(name) + 1]
 
@@ -265,7 +269,7 @@ class TestRangeAndMode:
         args, _ = _render(_doc([_clip("A", "v1", 0, "a", 0, NTSC_SECOND)], fps=(30000, 1001)))
         assert _option(args, "-c:v") == "libx264" and _option(args, "-pix_fmt") == "yuv420p"
         assert _option(args, "-r") == "30000/1001" and _option(args, "-movflags") == "+faststart"
-        assert _option(args, "-/filter_complex") == "/work/segment0.txt" and args[-1] == "/work/out.mp4"
+        assert _option(args, "-/filter_complex") == _work("segment0.txt") and args[-1] == "/work/out.mp4"
 
 
 class TestSegments:
@@ -285,7 +289,7 @@ class TestSegments:
         assert "d=8.000000" in plan.files["segment1.txt"].split(";")[0]
         assert plan.files["segments.txt"] == "file 'segment0.mp4'\nfile 'segment1.mp4'\nfile 'segment2.mp4'\n"
         assert steps[-1] == [
-            *("-f", "concat", "-i", "/work/segments.txt", "-c", "copy", "-movflags", "+faststart", "/work/out.mp4")
+            *("-f", "concat", "-i", _work("segments.txt"), "-c", "copy", "-movflags", "+faststart", "/work/out.mp4")
         ]
 
     def test_sound_renders_in_exact_pcm_segments_encoded_by_the_join(self) -> None:
@@ -301,7 +305,7 @@ class TestSegments:
         assert "atrim=end_sample=96096[aout]" in plan.files["sound1.txt"]
         assert plan.files["sound.txt"] == "file 'sound0.wav'\nfile 'sound1.wav'\n"
         join = plan.steps[-1].args
-        assert join[:8] == ["-f", "concat", "-i", "/work/segments.txt", "-f", "concat", "-i", "/work/sound.txt"]
+        assert join[:8] == ["-f", "concat", "-i", _work("segments.txt"), "-f", "concat", "-i", _work("sound.txt")]
         assert (_option(join, "-c:v"), _option(join, "-c:a")) == ("copy", "aac")
 
     def test_sound_segment_counts_do_not_drift_at_a_fractional_rate(self) -> None:

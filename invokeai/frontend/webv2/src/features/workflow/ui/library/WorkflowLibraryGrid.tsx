@@ -3,6 +3,7 @@ import type { WorkflowLibraryBrowseSnapshot, WorkflowLibraryEntry } from '@featu
 import { Box, type SystemStyleObject, Text } from '@chakra-ui/react';
 import {
   getWorkflowLibraryBrowseSnapshot,
+  getWorkflowLibraryScrollAnchor,
   loadWorkflowLibraryRange,
   rememberWorkflowLibraryScroll,
 } from '@features/workflow/data/libraryBrowseStore';
@@ -199,8 +200,7 @@ export const WorkflowLibraryGrid = ({
   const [width, setWidth] = useState(0);
   const [owner] = useState(captureAccountScope);
   const [restoreAnchor, setRestoreAnchor] = useState(() => {
-    const snapshot = getWorkflowLibraryBrowseSnapshot();
-    return browseWindow?.filter === snapshot.filter ? (snapshot.scrollAnchor ?? null) : null;
+    return browseWindow ? getWorkflowLibraryScrollAnchor(browseWindow.filter) : null;
   });
   const restorePending = useRef(restoreAnchor !== null);
   const remeasurePending = useRef(false);

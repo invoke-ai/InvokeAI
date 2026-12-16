@@ -18,8 +18,9 @@ import type { WorkbenchWidgetCommands } from '@workbench/workbenchStore';
 import { createLogger } from '@platform/logging/logger';
 import { isWidgetRegion as isKnownWidgetRegion } from '@workbench/layoutContracts';
 import { closeWidgetPlacement, openWidgetPlacement, revealWidgetPlacement } from '@workbench/widgetPlacementCommands';
+import { getWidgetPlacementProject } from '@workbench/widgetPlacementMeta';
 import { resolveWidgetValues } from '@workbench/widgetState';
-import { useWorkbenchExtensions, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
+import { useActiveProjectId, useWorkbenchExtensions, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
 import { useMemo } from 'react';
 
 const isWidgetRegion = (region: WorkbenchRegion): region is WidgetRegion => isKnownWidgetRegion(region);
@@ -69,27 +70,32 @@ export const getProjectWidgetRuntimeState = <State extends Record<string, unknow
 
 export const createWidgetRuntime = ({
   extensions,
+  getPlacementProject,
   getWidgetsForRegion,
   getWidgetById,
   instance,
-  project,
+  projectId,
   region,
   state,
   widgets,
 }: {
   extensions: ExtensionRegistry;
+  /**
+   * The widget project's placements as they are when a command runs, so layout edits never replace the runtime; null
+   * once that project has closed.
+   */
+  getPlacementProject: () => WidgetPlacementProject | null;
   getWidgetById: (typeId: WidgetTypeId) => RegisteredWidget | undefined;
   getWidgetsForRegion: (region: WidgetRegion) => RegisteredWidget[];
   instance: WidgetInstanceRuntimeMeta;
-  project: WidgetPlacementProject;
+  projectId: string;
   region: WorkbenchRegion;
   state: WidgetRuntimeStateApi;
   widgets: WorkbenchWidgetCommands;
 }): WidgetRuntimeApi => {
-  const sourceProjectId = project.projectId ?? '';
   const source: WidgetContributionSource = {
     instanceId: instance.id,
-    projectId: sourceProjectId,
+    projectId,
     region,
     typeId: instance.typeId,
   };
@@ -111,7 +117,7 @@ export const createWidgetRuntime = ({
       createLogger({
         area: instance.typeId,
         namespace,
-        projectId: sourceProjectId,
+        projectId,
         widget: { instanceId: instance.id, region, typeId: instance.typeId },
       }),
   } satisfies WidgetRuntimeApi['diagnostics'];
@@ -136,16 +142,26 @@ export const createWidgetRuntime = ({
           return { ok: false, reason: 'unsupported' };
         }
 
-        return closeWidgetPlacement({ getWidgetById, instanceId, project, region, widgets });
+        const project = getPlacementProject();
+
+        return project
+          ? closeWidgetPlacement({ getWidgetById, instanceId, project, region, widgets })
+          : { ok: false, reason: 'unavailable' };
       },
       openWidget: (typeId: WidgetTypeId, options?: OpenWorkbenchWidgetOptions) =>
-        openWidgetPlacement({ getWidgetsForRegion, options, projectId: project.projectId, typeId, widgets }),
+        getPlacementProject()
+          ? openWidgetPlacement({ getWidgetsForRegion, options, projectId, typeId, widgets })
+          : { ok: false, reason: 'unavailable' },
       revealWidgetInstance: (instanceId) => {
         if (!isWidgetRegion(region)) {
           return { ok: false, reason: 'unsupported' };
         }
 
-        return revealWidgetPlacement({ instanceId, project, region, widgets });
+        const project = getPlacementProject();
+
+        return project
+          ? revealWidgetPlacement({ instanceId, project, region, widgets })
+          : { ok: false, reason: 'unavailable' };
       },
     },
   };
@@ -155,19 +171,18 @@ export const useWidgetRuntime = ({
   getWidgetsForRegion,
   getWidgetById,
   instance,
-  project,
   region,
 }: {
   getWidgetById: (typeId: WidgetTypeId) => RegisteredWidget | undefined;
   getWidgetsForRegion: (region: WidgetRegion) => RegisteredWidget[];
   instance: WidgetInstanceRuntimeMeta;
-  project: WidgetPlacementProject;
   region: WorkbenchRegion;
 }): WidgetRuntimeApi => {
   const store = useWorkbenchInternalStore();
   const extensions = useWorkbenchExtensions();
   const { widgets } = store.commands;
-  const projectId = project.projectId ?? store.getSnapshot().activeProject.id;
+  // Only a project switch replaces the runtime; every widget's registrations would otherwise rerun on each layout edit.
+  const projectId = useActiveProjectId();
   const state = useMemo<WidgetRuntimeStateApi>(
     () => ({
       getSnapshot: () => getProjectWidgetRuntimeState(store.getState(), projectId, instance.id),
@@ -181,14 +196,19 @@ export const useWidgetRuntime = ({
     () =>
       createWidgetRuntime({
         extensions,
+        getPlacementProject: () => {
+          const project = store.getState().projects.find(({ id }) => id === projectId);
+
+          return project ? getWidgetPlacementProject(project) : null;
+        },
         getWidgetById,
         getWidgetsForRegion,
         instance,
-        project,
+        projectId,
         region,
         state,
         widgets,
       }),
-    [extensions, getWidgetById, getWidgetsForRegion, instance, project, region, state, widgets]
+    [extensions, getWidgetById, getWidgetsForRegion, instance, projectId, region, state, store, widgets]
   );
 };

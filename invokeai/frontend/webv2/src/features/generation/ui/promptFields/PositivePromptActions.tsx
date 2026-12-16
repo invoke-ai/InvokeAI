@@ -35,7 +35,11 @@ import { resolveSelectedSystemPromptId } from '@features/generation/core/systemP
 import { llmTaskProgressStore } from '@features/generation/data/llmTaskProgress';
 import { expandPrompt, imageToPrompt } from '@features/generation/data/promptUtilities';
 import { getGeneratePromptUndoKey } from '@features/generation/ui/generateUndo';
-import { GenerationModelSelect as ModelSelect, useGenerationUi } from '@features/generation/ui/GenerationUiContext';
+import {
+  GenerationModelSelect as ModelSelect,
+  useGenerationUi,
+  useSelectedGalleryImage,
+} from '@features/generation/ui/GenerationUiContext';
 import { DynamicPromptsButton } from '@features/generation/ui/promptFields/DynamicPromptsButton';
 import { LLMTaskProgressDisplay } from '@features/generation/ui/promptFields/LLMTaskProgressDisplay';
 import { useFocusAfterPromptWrite } from '@features/generation/ui/promptFields/promptEditor';
@@ -59,7 +63,7 @@ import { PopoverContent } from '@platform/ui/Popover';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { ArrowUpLeftIcon, HistoryIcon, ImageUpIcon, PencilSparklesIcon, PlusIcon, TrashIcon } from 'lucide-react';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const POPOVER_POSITIONING_BOTTOM_END = { placement: 'bottom-end' } as const;
@@ -154,10 +158,11 @@ interface PositivePromptActionsProps {
   expandPromptSuggestion?: ExpandPromptSuggestion | null;
   /** The expansion of the prompt inside its template (what generates), shared with the notice under the prompt. */
   expansion: DynamicPromptsExpansion;
+  /** Whether the authored prompt has text; actions read the text itself from `promptEditor` when they run. */
+  hasPositivePrompt: boolean;
   loras: GenerateLora[];
   isPromptTriggerPickerOpen: boolean;
   onUsePrompt: (prompt: PromptHistoryItem) => void;
-  positivePrompt: string;
   selectedModel: GenerateModelConfig | undefined;
   projectId: string;
   onOpenPromptTriggerPicker: (anchorElement: HTMLElement) => void;
@@ -178,11 +183,11 @@ export const PositivePromptActions = ({
   dynamicPrompts,
   expandPromptSuggestion,
   expansion,
+  hasPositivePrompt,
   isPromptTriggerPickerOpen,
   onInsertText,
   onOpenPromptTriggerPicker,
   onUsePrompt,
-  positivePrompt,
   projectId,
   promptEditor,
   savedPromptModels,
@@ -223,8 +228,8 @@ export const PositivePromptActions = ({
         onOpenPromptTriggerPicker={onOpenPromptTriggerPicker}
       />
       <ExpandPromptButton
+        hasPrompt={hasPositivePrompt}
         isDisabled={template.isViewMode}
-        positivePrompt={positivePrompt}
         projectId={projectId}
         promptEditor={promptEditor}
         savedPromptModels={savedPromptModels}
@@ -605,21 +610,21 @@ const usePromptRewritePopover = ({
   };
 };
 
-const ExpandPromptButton = ({
+const ExpandPromptButton = memo(function ExpandPromptButton({
+  hasPrompt,
   isDisabled,
-  positivePrompt,
   projectId,
   promptEditor,
   savedPromptModels,
   suggestion,
 }: {
+  hasPrompt: boolean;
   isDisabled: boolean;
-  positivePrompt: string;
   projectId: string;
   promptEditor: PromptEditor;
   savedPromptModels: SavedPromptModels | undefined;
   suggestion: ExpandPromptSuggestion | null;
-}) => {
+}) {
   const { t } = useTranslation();
   const {
     models: { catalog: models, ensureLoaded: ensureModelsLoaded },
@@ -634,7 +639,7 @@ const ExpandPromptButton = ({
   const [selectedSystemPromptId, setSelectedSystemPromptId] = useState<string | null>(null);
   // Keyed by image so unticking one frame does not carry over to the next one.
   const [excludedImageName, setExcludedImageName] = useState<string | null>(null);
-  const textLlmModels = models.filter((model) => servesAsType(model, 'text_llm'));
+  const textLlmModels = useMemo(() => models.filter((model) => servesAsType(model, 'text_llm')), [models]);
   const suggestedModelKey = suggestion?.modelSource
     ? (textLlmModels.find((model) =>
         isSuggestedExpandPromptModel(typeof model.source === 'string' ? model.source : null, suggestion)
@@ -676,6 +681,8 @@ const ExpandPromptButton = ({
 
   const { run } = rewrite;
   const handleRunExpandPrompt = useCallback(() => {
+    const positivePrompt = promptEditor.read();
+
     if (!selectedModel || !positivePrompt.trim()) {
       return;
     }
@@ -700,7 +707,7 @@ const ExpandPromptButton = ({
           projectId,
         })
     );
-  }, [conditioningImage, notifications, positivePrompt, projectId, run, selectedModel, selectedSystemPrompt, t]);
+  }, [conditioningImage, notifications, projectId, promptEditor, run, selectedModel, selectedSystemPrompt, t]);
 
   const popoverIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
   const suggestedImageName = suggestedImage?.image_name ?? null;
@@ -711,7 +718,7 @@ const ExpandPromptButton = ({
   );
 
   return (
-    <Popover.Root ids={popoverIds} lazyMount {...rootProps}>
+    <Popover.Root ids={popoverIds} lazyMount unmountOnExit {...rootProps}>
       {/* Always the feature name: the popover explains a missing model and offers the way out. */}
       <Tooltip content={t('widgets.generate.expandPrompt')} ids={popoverIds}>
         <Popover.Trigger asChild>
@@ -791,14 +798,14 @@ const ExpandPromptButton = ({
                       />
                     ) : null}
                     <LLMTaskProgressDisplay taskId={rewrite.taskId} />
-                    {positivePrompt.trim() ? null : (
+                    {hasPrompt ? null : (
                       <Text color="fg.subtle" fontSize="md">
                         {t('widgets.generate.enterPromptToExpand')}
                       </Text>
                     )}
                     <Button
                       // The request carries the system prompt's text, so it waits for the list.
-                      disabled={!selectedModel || !positivePrompt.trim() || systemPrompts.isLoading}
+                      disabled={!selectedModel || !hasPrompt || systemPrompts.isLoading}
                       loading={rewrite.isRunning}
                       onClick={handleRunExpandPrompt}
                     >
@@ -814,7 +821,7 @@ const ExpandPromptButton = ({
       </Portal>
     </Popover.Root>
   );
-};
+});
 
 const ExpandPromptImageOption = ({
   canReadImages,
@@ -856,7 +863,7 @@ const ExpandPromptImageOption = ({
   );
 };
 
-const ImageToPromptButton = ({
+const ImageToPromptButton = memo(function ImageToPromptButton({
   droppedImage,
   isDisabled,
   projectId,
@@ -868,13 +875,13 @@ const ImageToPromptButton = ({
   projectId: string;
   promptEditor: PromptEditor;
   savedPromptModels: SavedPromptModels | undefined;
-}) => {
+}) {
   const { t } = useTranslation();
   const {
-    gallery: { selectedImage },
     models: { catalog: models, ensureLoaded: ensureModelsLoaded },
     notifications,
   } = useGenerationUi();
+  const selectedImage = useSelectedGalleryImage();
   const triggerId = useId();
   // Dropped input clears on every close path; a controlled close bypasses onOpenChange.
   const { open, rewrite, rootProps } = usePromptRewritePopover({
@@ -883,7 +890,7 @@ const ImageToPromptButton = ({
     projectId,
     title: t('widgets.generate.promptFromImage'),
   });
-  const llavaModels = models.filter((model) => model.type === 'llava_onevision');
+  const llavaModels = useMemo(() => models.filter((model) => model.type === 'llava_onevision'), [models]);
   const onSaveModelKey = savedPromptModels?.onChange;
   const saveModelKey = useMemo(
     () => (onSaveModelKey ? (key: string) => onSaveModelKey({ imageToPromptModelKey: key }) : undefined),
@@ -933,7 +940,7 @@ const ImageToPromptButton = ({
   const popoverIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
 
   return (
-    <Popover.Root ids={popoverIds} lazyMount {...rootProps}>
+    <Popover.Root ids={popoverIds} lazyMount unmountOnExit {...rootProps}>
       <Tooltip content={t('widgets.generate.imageToPrompt')} ids={popoverIds}>
         <Popover.Trigger asChild>
           <IconButton
@@ -1006,13 +1013,13 @@ const ImageToPromptButton = ({
       </Portal>
     </Popover.Root>
   );
-};
+});
 
-const PositivePromptHistoryButton = ({
+const PositivePromptHistoryButton = memo(function PositivePromptHistoryButton({
   onUsePrompt,
   projectId,
   promptEditor,
-}: Pick<PositivePromptActionsProps, 'onUsePrompt' | 'projectId' | 'promptEditor'>) => {
+}: Pick<PositivePromptActionsProps, 'onUsePrompt' | 'projectId' | 'promptEditor'>) {
   const { t } = useTranslation();
   const { notifications, promptHistory: history } = useGenerationUi();
   const promptHistory = history.items;
@@ -1060,6 +1067,7 @@ const PositivePromptHistoryButton = ({
       lazyMount
       open={isOpen}
       positioning={POPOVER_POSITIONING_BOTTOM_END}
+      unmountOnExit
       onOpenChange={handleOpenChange}
     >
       <Tooltip content={t('widgets.generate.promptHistory')} ids={popoverIds}>
@@ -1115,7 +1123,7 @@ const PositivePromptHistoryButton = ({
       </Portal>
     </Popover.Root>
   );
-};
+});
 
 const PromptHistoryItemWithSeparator = ({
   onUsePrompt,

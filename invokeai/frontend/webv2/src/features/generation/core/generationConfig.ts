@@ -12,6 +12,8 @@ export type GuidanceLabel = 'CFG' | 'Guidance';
 export interface BaseGenerationConfig {
   dimensions: {
     grid: number;
+    /** Largest width or height the denoise node accepts. */
+    max: number;
     /** optimal is the square root of pixel area, not source width. */
     optimalSide: number;
   };

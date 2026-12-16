@@ -1,5 +1,6 @@
-"""Bound synchronous CPU weight copies on Linux integrated NVIDIA GPUs."""
+"""Bound synchronous CPU weight copies on integrated NVIDIA GPUs."""
 
+import mmap
 import sys
 from bisect import bisect_right
 from collections.abc import Iterable
@@ -87,23 +88,54 @@ def _copy_chunks(dst: torch.Tensor, src: torch.Tensor, stage: torch.Tensor) -> N
             _copy_chunks(dst[i : i + rows], src[i : i + rows], stage)
 
 
-def copy_weight_to_device(t: torch.Tensor, device: torch.device, *, dtype: torch.dtype | None = None) -> torch.Tensor:
-    """A blocking CUDA transfer can make every page in a Linux private mapping anonymous on GB10.
+def needs_bounded_transfer(t: torch.Tensor, device: torch.device) -> bool:
+    """Whether a module move needs to handle this CPU tensor before the ordinary Module.to pass."""
+    if sys.platform not in ("linux", "win32") or device.type != "cuda":
+        return False
+    if t.device.type != "cpu":
+        return False
+    if sys.platform == "win32" and not device_is_integrated_cuda(device):
+        return False
+    storage = _external_storage(t)
+    if storage is None or (sys.platform == "linux" and not device_is_integrated_cuda(device)):
+        return False
+    if sys.platform == "win32":
+        from invokeai.backend.util._windows_weight_transfer import is_mapped
 
-    Read those pages only on the CPU. A blocking copy finishes reading each staging block before reuse.
-    """
+        if t.nbytes < mmap.PAGESIZE:
+            return False
+        # A strided slice or expansion can leave gaps that belong to unrelated weights.
+        if not t.is_contiguous() and not t.permute(sorted(range(t.ndim), key=t.stride, reverse=True)).is_contiguous():
+            return False
+        return is_mapped(t.data_ptr(), t.nbytes) is True and not storage.is_pinned()
+    start = storage.data_ptr()
+    return getattr(storage, "_invokeai_anonymous", None) != (start, start + storage.nbytes())
+
+
+def copy_weight_to_device(
+    t: torch.Tensor,
+    device: torch.device,
+    *,
+    dtype: torch.dtype | None = None,
+    copy: bool = False,
+    placement: bool = False,
+) -> torch.Tensor:
+    """Bound the mapped CPU source of a synchronous transfer to integrated CUDA."""
     # A blocking CPU-to-CUDA dtype conversion already copies from a converted host tensor.
     if dtype is not None and (type(t) not in (torch.Tensor, torch.nn.Parameter) or t.dtype != dtype):
-        return t.to(device=device, dtype=dtype)
-    if sys.platform != "linux" or device.type != "cuda":
-        return t.to(device)
-    storage = _external_storage(t)
-    if storage is None or not device_is_integrated_cuda(device):
-        return t.to(device)
-    start = storage.data_ptr()
-    if getattr(storage, "_invokeai_anonymous", None) == (start, start + storage.nbytes()):
-        return t.to(device)
+        return t.to(device=device, dtype=dtype, copy=True) if copy else t.to(device=device, dtype=dtype)
+    # Windows working-set queries are for model placement, not repeated forward copies.
+    if (sys.platform == "win32" and not placement) or not needs_bounded_transfer(t, device):
+        return t.to(device, copy=True) if copy else t.to(device)
 
+    if sys.platform == "win32":
+        from invokeai.backend.util._windows_weight_transfer import copy_mapped
+
+        result = torch.empty_like(t, device=device)
+        copy_mapped(result, t)
+        return result
+
+    # On GB10 a direct copy can make every page in a Linux private mapping anonymous.
     stage = torch.empty(min(t.numel(), _SYNC_STAGE_BYTES // t.element_size()), dtype=t.dtype, device="cpu")
     result = torch.empty_like(t, device=device)
     dst = result

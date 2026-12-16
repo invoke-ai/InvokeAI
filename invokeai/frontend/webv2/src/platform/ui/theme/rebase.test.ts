@@ -159,3 +159,108 @@ describe('rebaseRecipe', () => {
     expect(stockRecipe('tooltip').base?.content).toMatchObject({ textStyle: 'xs' });
   });
 });
+
+const sources = import.meta.glob(['../../../**/*.{ts,tsx}', '!../../../**/*.test.{ts,tsx}'], {
+  eager: true,
+  import: 'default',
+  query: '?raw',
+}) as Record<string, string>;
+
+const CHAKRA_ESM = '/node_modules/@chakra-ui/react/dist/esm/';
+const chakraFiles = import.meta.glob(
+  ['/node_modules/@chakra-ui/react/dist/esm/index.js', '/node_modules/@chakra-ui/react/dist/esm/components/**/*.js'],
+  { eager: true, import: 'default', query: '?raw' }
+) as Record<string, string>;
+
+/** Component directory of every name the package barrel exports from `./components/<dir>/`. */
+const componentDirByExport = (): Map<string, string> => {
+  const index = chakraFiles[`${CHAKRA_ESM}index.js`]!;
+  const dirs = new Map<string, string>();
+  const namespaces = new Map<string, string>();
+
+  for (const [, local, dir] of index.matchAll(/import \* as (\S+) from '\.\/components\/([^/]+)\//g)) {
+    namespaces.set(local!, dir!);
+  }
+  for (const [, names, from] of index.matchAll(/export \{([^}]+)\}(?: from '([^']+)')?/g)) {
+    const fromDir = from && /^\.\/components\/([^/]+)\//.exec(from)?.[1];
+
+    for (const entry of names!.split(',')) {
+      const [local, exported = local] = entry.trim().split(/\s+as\s+/);
+      const dir = fromDir || namespaces.get(local!);
+
+      if (dir) {
+        dirs.set(exported!, dir);
+      }
+    }
+  }
+  return dirs;
+};
+
+/** Recipe keys a component directory resolves, including through the sibling components it renders. */
+const recipeKeysOf = (dir: string, seen = new Set<string>()): Set<string> => {
+  if (seen.has(dir)) {
+    return new Set();
+  }
+  seen.add(dir);
+  const keys = new Set<string>();
+  const folder = `${CHAKRA_ESM}components/${dir}/`;
+
+  for (const [file, code] of Object.entries(chakraFiles)) {
+    if (!file.startsWith(folder) || file.slice(folder.length).includes('/')) {
+      continue;
+    }
+
+    for (const [, key] of code.matchAll(/key: "(\w+)"/g)) {
+      keys.add(key!);
+    }
+    for (const [, sibling] of code.matchAll(/from '\.\.\/([a-z-]+)\//g)) {
+      for (const key of recipeKeysOf(sibling!, seen)) {
+        keys.add(key);
+      }
+    }
+  }
+  return keys;
+};
+
+describe('stock recipe selection', () => {
+  it('keeps the stock recipe of every Chakra component the workbench imports', () => {
+    const dirs = componentDirByExport();
+    // The palette renders Command unstyled.
+    const stockKeys = new Set(
+      [...Object.keys(stockRecipes), ...Object.keys(stockSlotRecipes)].filter((key) => key !== 'command')
+    );
+    const themeKeys = new Set([...Object.keys(theme.recipes ?? {}), ...Object.keys(theme.slotRecipes ?? {})]);
+    const missing = new Set<string>();
+
+    for (const [path, code] of Object.entries(sources)) {
+      for (const [, names] of code.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+'@chakra-ui\/react'/g)) {
+        for (const entry of names!.split(',')) {
+          const name = entry
+            .trim()
+            .replace(/^type\s+/, '')
+            .split(/\s+as\s+/)[0]!;
+          const dir = dirs.get(name);
+
+          for (const key of dir ? recipeKeysOf(dir, new Set()) : []) {
+            if (stockKeys.has(key) && !themeKeys.has(key)) {
+              missing.add(`${key} (${name} in ${path})`);
+            }
+          }
+        }
+      }
+    }
+
+    expect([...missing]).toEqual([]);
+  });
+
+  it('keeps the rest of Chakra’s default config', () => {
+    const { theme: stock, ...stockRest } = defaultConfig;
+    const { theme: rebased, ...rebasedRest } = baseConfig;
+    const omit = ({ recipes: _r, slotRecipes: _s, textStyles: _t, tokens: _k, ...rest }: NonNullable<typeof stock>) =>
+      rest;
+
+    expect(rebasedRest).toEqual(stockRest);
+    expect(omit(rebased!)).toEqual(omit(stock!));
+    expect({ ...rebased!.tokens, fontSizes: undefined }).toEqual({ ...stock!.tokens, fontSizes: undefined });
+  });
+});

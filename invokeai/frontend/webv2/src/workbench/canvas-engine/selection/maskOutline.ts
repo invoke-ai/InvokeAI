@@ -27,77 +27,88 @@ export const traceMaskOutlinePath = (
   if (width <= 0 || height <= 0) {
     return '';
   }
-  const inside = (x: number, y: number): boolean =>
-    x >= 0 && y >= 0 && x < width && y < height && data[(y * width + x) * 4 + 3]! >= threshold;
-
-  // Directed boundary edges bucketed by start vertex on the (width+1)×(height+1) pixel-corner grid. Travelling each
-  // edge keeps the inside on the right, which makes outer loops clockwise and holes counter-clockwise.
+  // Directed boundary edges by start vertex on the (width+1)×(height+1) pixel-corner grid: bits 0-3 hold the outgoing
+  // directions, bits 4-6 one plus the direction added first. Travelling each edge keeps the inside on the right, which
+  // makes outer loops clockwise and holes counter-clockwise. Vertices are walked in the order they first gained an edge.
   const stride = width + 1;
-  const outgoing = new Map<number, number[]>();
+  const edges = new Uint8Array(stride * (height + 1));
+  const order: number[] = [];
   const addEdge = (x: number, y: number, direction: number): void => {
     const key = y * stride + x;
-    const bucket = outgoing.get(key);
-    if (bucket) {
-      bucket.push(direction);
+    const cell = edges[key]!;
+    if (cell === 0) {
+      order.push(key);
+      edges[key] = (1 << direction) | ((direction + 1) << 4);
     } else {
-      outgoing.set(key, [direction]);
+      edges[key] = cell | (1 << direction);
     }
   };
+  const rowBytes = width * 4;
   for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      if (!inside(x, y)) {
+    for (let x = 0, alpha = y * rowBytes + 3; x < width; x += 1, alpha += 4) {
+      if (data[alpha]! < threshold) {
         continue;
       }
-      if (!inside(x, y - 1)) {
+      if (y === 0 || data[alpha - rowBytes]! < threshold) {
         addEdge(x, y, 0);
       }
-      if (!inside(x + 1, y)) {
+      if (x + 1 === width || data[alpha + 4]! < threshold) {
         addEdge(x + 1, y, 1);
       }
-      if (!inside(x, y + 1)) {
+      if (y + 1 === height || data[alpha + rowBytes]! < threshold) {
         addEdge(x + 1, y + 1, 2);
       }
-      if (!inside(x - 1, y)) {
+      if (x === 0 || data[alpha - 4]! < threshold) {
         addEdge(x, y + 1, 3);
       }
     }
   }
-  if (outgoing.size === 0) {
+  if (order.length === 0) {
     return '';
   }
 
-  // At a pinch vertex (two regions touching diagonally) two edges leave the same corner; preferring the tightest right
-  // turn keeps each loop around its own region instead of crossing over to the neighbour.
-  const takeEdge = (vertex: number, incoming: number): number | null => {
-    const bucket = outgoing.get(vertex);
-    if (!bucket || bucket.length === 0) {
-      return null;
+  const removeEdge = (vertex: number, direction: number): void => {
+    edges[vertex] = edges[vertex]! & ~(1 << direction);
+  };
+
+  /** The remaining outgoing edge added earliest, as a loop's first step. */
+  const firstEdge = (vertex: number): number => {
+    const cell = edges[vertex]!;
+    const first = (cell >> 4) - 1;
+    if (cell & (1 << first)) {
+      return first;
     }
-    for (const direction of [(incoming + 1) % 4, incoming, (incoming + 3) % 4]) {
-      const index = bucket.indexOf(direction);
-      if (index !== -1) {
-        bucket.splice(index, 1);
-        if (bucket.length === 0) {
-          outgoing.delete(vertex);
-        }
+    for (let direction = 0; direction < 4; direction++) {
+      if (cell & (1 << direction)) {
         return direction;
       }
     }
-    return null;
+    return -1;
+  };
+
+  // At a pinch vertex (two regions touching diagonally) two edges leave the same corner; preferring the tightest right
+  // turn keeps each loop around its own region instead of crossing over to the neighbour.
+  const takeEdge = (vertex: number, incoming: number): number => {
+    const cell = edges[vertex]! & 0xf;
+    for (const direction of [(incoming + 1) & 3, incoming, (incoming + 3) & 3]) {
+      if (cell & (1 << direction)) {
+        removeEdge(vertex, direction);
+        return direction;
+      }
+    }
+    return -1;
   };
 
   const segments: string[] = [];
-  for (const [startVertex, bucket] of outgoing) {
-    while (bucket.length > 0) {
-      let direction = bucket[0]!;
-      bucket.splice(0, 1);
-      if (bucket.length === 0) {
-        outgoing.delete(startVertex);
-      }
+  const points: number[] = [];
+  for (const startVertex of order) {
+    for (let direction = firstEdge(startVertex); direction !== -1; direction = firstEdge(startVertex)) {
+      removeEdge(startVertex, direction);
       let vertex = startVertex;
       const startX = vertex % stride;
       const startY = (vertex - startX) / stride;
-      const points: number[] = [startX, startY];
+      points.length = 0;
+      points.push(startX, startY);
       let lastDirection = direction;
       for (;;) {
         vertex += DIRECTION_Y[direction]! * stride + DIRECTION_X[direction]!;
@@ -114,7 +125,7 @@ export const traceMaskOutlinePath = (
           break;
         }
         const next = takeEdge(vertex, direction);
-        if (next === null) {
+        if (next === -1) {
           // Unreachable for well-formed edge sets; bail rather than loop forever.
           break;
         }
@@ -124,11 +135,12 @@ export const traceMaskOutlinePath = (
       if (points.length >= 4 && points[points.length - 2] === startX && points[points.length - 1] === startY) {
         points.length -= 2;
       }
-      let d = `M ${origin.x + points[0]!} ${origin.y + points[1]!}`;
+      const parts = [`M ${origin.x + points[0]!} ${origin.y + points[1]!}`];
       for (let index = 2; index < points.length; index += 2) {
-        d += ` L ${origin.x + points[index]!} ${origin.y + points[index + 1]!}`;
+        parts.push(`L ${origin.x + points[index]!} ${origin.y + points[index + 1]!}`);
       }
-      segments.push(`${d} Z`);
+      parts.push('Z');
+      segments.push(parts.join(' '));
     }
   }
   return segments.join(' ');

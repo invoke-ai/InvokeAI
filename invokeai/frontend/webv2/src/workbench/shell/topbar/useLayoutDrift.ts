@@ -1,4 +1,5 @@
 import type { LayoutPresetId } from '@workbench/layoutContracts';
+import type { Project } from '@workbench/projectContracts';
 import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 
 import {
@@ -37,13 +38,47 @@ const selectActiveLayoutPresetId = (snapshot: WorkbenchSnapshot): LayoutPresetId
 const selectPresetWorkingLayouts = (snapshot: WorkbenchSnapshot) => snapshot.activeProject.presetWorkingLayouts;
 const selectAccount = (snapshot: WorkbenchSnapshot) => snapshot.account;
 
-const selectDrift = ({ account, activeProject }: WorkbenchSnapshot): DriftSelection => {
-  const activePreset = resolveSavedLayoutPreset(account, activeProject.layout.presetId);
+type DriftInputs = readonly [
+  account: WorkbenchSnapshot['account'],
+  projectId: string,
+  layout: Project['layout'],
+  widgetRegions: Project['widgetRegions'],
+  floatingWidgets: Project['floatingWidgets'],
+  widgetInstances: Project['widgetInstances'],
+];
 
-  return {
-    hasDrifted: !areLayoutPresetSnapshotsEqual(createLayoutPresetSnapshot(activeProject), activePreset.snapshot),
-    presetId: activeProject.layout.presetId,
-    projectId: activeProject.id,
+const getDriftInputs = ({ account, activeProject }: WorkbenchSnapshot): DriftInputs => [
+  account,
+  activeProject.id,
+  activeProject.layout,
+  activeProject.widgetRegions,
+  activeProject.floatingWidgets,
+  activeProject.widgetInstances,
+];
+
+// The selector runs on every store change, but drift reads only the arrangement and the saved presets, so unrelated
+// edits (prompts, queue, canvas) reuse the last comparison instead of rebuilding and normalizing both snapshots.
+const createDriftSelector = (): ((snapshot: WorkbenchSnapshot) => DriftSelection) => {
+  let last: { inputs: DriftInputs; selection: DriftSelection } | undefined;
+
+  return (snapshot) => {
+    const inputs = getDriftInputs(snapshot);
+
+    if (last && inputs.every((input, index) => input === last?.inputs[index])) {
+      return last.selection;
+    }
+
+    const { account, activeProject } = snapshot;
+    const activePreset = resolveSavedLayoutPreset(account, activeProject.layout.presetId);
+    const selection = {
+      hasDrifted: !areLayoutPresetSnapshotsEqual(createLayoutPresetSnapshot(activeProject), activePreset.snapshot),
+      presetId: activeProject.layout.presetId,
+      projectId: activeProject.id,
+    };
+
+    last = { inputs, selection };
+
+    return selection;
   };
 };
 
@@ -52,9 +87,13 @@ export const useActiveLayoutPresetId = (): LayoutPresetId =>
   useWorkbenchSelector(selectActiveLayoutPresetId, Object.is);
 
 /** Debounce drift across multi-dispatch gestures so only the settled arrangement changes the indicator. */
-export const useLayoutDrift = (): LayoutDriftState => ({
-  hasDrifted: useDebouncedWorkbenchSelector(selectDrift, DRIFT_SETTLE_MS, isSameDrift, isNewSubject).hasDrifted,
-});
+export const useLayoutDrift = (): LayoutDriftState => {
+  const selectDrift = useMemo(() => createDriftSelector(), []);
+
+  return {
+    hasDrifted: useDebouncedWorkbenchSelector(selectDrift, DRIFT_SETTLE_MS, isSameDrift, isNewSubject).hasDrifted,
+  };
+};
 
 /** Inactive presets the active project holds unsaved arrangements of; reruns only on preset and account changes. */
 export const useUnsavedInactiveLayoutPresetIds = (): ReadonlySet<LayoutPresetId> => {
