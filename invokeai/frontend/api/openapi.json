@@ -93480,6 +93480,7 @@
               "qwen_image_shift",
               "qwen_image_vae",
               "sensenova_img_cfg_scale",
+              "sensenova_self_correction",
               "sensenova_timestep_shift",
               "wan_component_source",
               "wan_guidance_scale_low_noise",
@@ -93655,6 +93656,7 @@
               "krea2_seed_variance_enabled",
               "ltx2_two_stage",
               "qwen_image_2_1_prefix_kv_cache",
+              "sensenova_self_correction",
               "z_image_seed_variance_enabled"
             ],
             "field_kind": "input",
@@ -93783,6 +93785,7 @@
               "krea2_seed_variance_enabled",
               "ltx2_two_stage",
               "qwen_image_2_1_prefix_kv_cache",
+              "sensenova_self_correction",
               "z_image_seed_variance_enabled"
             ],
             "field_kind": "input",
@@ -118079,6 +118082,16 @@
             "title": "Timestep Shift",
             "type": "number"
           },
+          "self_correction": {
+            "default": false,
+            "description": "Enable native self-correction for text-only image generation.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Self Correction",
+            "type": "boolean"
+          },
           "type": {
             "const": "sensenova_denoise",
             "default": "sensenova_denoise",
@@ -118091,7 +118104,7 @@
         "tags": ["image", "denoise", "sensenova"],
         "title": "Denoise - SenseNova",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }

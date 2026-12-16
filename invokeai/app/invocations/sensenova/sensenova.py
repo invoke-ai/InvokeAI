@@ -27,6 +27,7 @@ from invokeai.app.invocations.metadata import (
 )
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.invocations.primitives import ImageOutput
+from invokeai.app.invocations.sensenova.self_correction import run_self_correction
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
@@ -209,7 +210,7 @@ class SenseNovaPromptInvocation(BaseInvocation):
     title="Denoise - SenseNova",
     tags=["image", "denoise", "sensenova"],
     category="image",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Prototype,
 )
 class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -274,6 +275,11 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
         description="Shift applied to the native Euler time schedule.",
     )
 
+    self_correction: bool = InputField(
+        default=False,
+        description="Enable native self-correction for text-only image generation.",
+    )
+
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         validate_image_size(self.width, self.height)
@@ -294,6 +300,10 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
             raise ValueError("Expected SenseNova prompt conditioning.")
 
         conditioning = data.conditionings[0]
+        image_input_ids = conditioning.image_input_ids
+
+        if self.self_correction and image_input_ids is not None:
+            raise ValueError("SenseNova self-correction does not support reference images.")
 
         def check_cancel() -> None:
             if context.util.is_canceled():
@@ -313,77 +323,122 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
 
         check_cancel()
 
-        handle = context.models.load(identifier)
-        model = handle.model
+        if self.self_correction:
+            # One additional progress step is reserved until the runner has completed.
+            max_images = 2
+            total_steps = max_images * self.steps + 1
 
-        if not isinstance(model, NEOChatModel):
-            raise ValueError("Expected a SenseNova NEO-unify model.")
+            def on_correction_step(image_number: int, step: int, image: torch.Tensor) -> None:
+                context.util.sd_step_callback(
+                    PipelineIntermediateState(
+                        step=(image_number - 1) * self.steps + step,
+                        total_steps=total_steps,
+                        order=1,
+                        timestep=self.steps - step,
+                        latents=image,
+                    ),
+                    BaseModelType.SenseNova,
+                )
+                if image_number == 1 and step == self.steps:
+                    context.util.signal_progress("Checking SenseNova image", self.steps / total_steps)
 
-        validate_vision_image_size(model, self.width, self.height)
-
-        device = handle.compute_device
-        positive_tokens = conditioning.positive_input_ids.shape[1]
-        needs_image, needs_unconditional = guidance_branches(conditioning, self.cfg_scale, self.img_cfg_scale)
-        unconditional_tokens = conditioning.unconditional_input_ids.shape[1] if needs_unconditional else 0
-        image_input_ids = conditioning.image_input_ids
-        image_conditioned_tokens = image_input_ids.shape[1] if needs_image and image_input_ids is not None else 0
-        reference_tokens = 0
-        if image_input_ids is not None:
-            reference_embeds = conditioning.reference_embeds
-            if reference_embeds is None or reference_embeds.ndim != 2 or reference_embeds.shape[0] == 0:
-                raise ValueError("SenseNova editing requires reference features.")
-            reference_tokens = reference_embeds.shape[0]
-
-        working_memory = None
-        working_mem_bytes = None
-
-        if supports_calibrated_working_memory(
-            model,
-            width=self.width,
-            height=self.height,
-            positive_tokens=positive_tokens,
-            unconditional_tokens=unconditional_tokens,
-            device=device,
-            reference_tokens=reference_tokens,
-        ):
-            working_memory = estimate_sensenova_working_memory(
-                model,
-                width=self.width,
-                height=self.height,
-                positive_tokens=positive_tokens,
-                unconditional_tokens=unconditional_tokens,
-                device=device,
-            )
-        else:
-            working_mem_bytes = estimate_working_memory_bytes(
-                model,
-                width=self.width,
-                height=self.height,
-                positive_tokens=positive_tokens,
-                unconditional_tokens=unconditional_tokens,
-                device=device,
-                image_conditioned_tokens=image_conditioned_tokens,
-                reference_tokens=reference_tokens,
-            )
-
-        with handle.model_on_device(
-            working_mem_bytes=working_mem_bytes,
-            working_memory=working_memory,
-        ) as (_, model):
-            pixels = denoise(
-                model,
-                conditioning,
+            context.util.signal_progress("Preparing SenseNova self-correction", 0.0)
+            pixels = run_self_correction(
+                context,
+                identifier,
+                self.conditioning.prompt,
                 width=self.width,
                 height=self.height,
                 steps=self.steps,
                 cfg_scale=self.cfg_scale,
                 seed=self.seed,
-                device=handle.compute_device,
                 timestep_shift=self.timestep_shift,
-                img_cfg_scale=self.img_cfg_scale,
-                step_callback=on_step,
+                max_images=max_images,
+                step_callback=on_correction_step,
                 check_cancel=check_cancel,
-            ).cpu()
+            )
+            check_cancel()
+            context.util.sd_step_callback(
+                PipelineIntermediateState(
+                    step=total_steps,
+                    total_steps=total_steps,
+                    order=1,
+                    timestep=0,
+                    latents=pixels,
+                ),
+                BaseModelType.SenseNova,
+            )
+        else:
+            handle = context.models.load(identifier)
+            model = handle.model
+
+            if not isinstance(model, NEOChatModel):
+                raise ValueError("Expected a SenseNova NEO-unify model.")
+
+            validate_vision_image_size(model, self.width, self.height)
+
+            device = handle.compute_device
+            positive_tokens = conditioning.positive_input_ids.shape[1]
+            needs_image, needs_unconditional = guidance_branches(conditioning, self.cfg_scale, self.img_cfg_scale)
+            unconditional_tokens = conditioning.unconditional_input_ids.shape[1] if needs_unconditional else 0
+            image_conditioned_tokens = image_input_ids.shape[1] if needs_image and image_input_ids is not None else 0
+            reference_tokens = 0
+            if image_input_ids is not None:
+                reference_embeds = conditioning.reference_embeds
+                if reference_embeds is None or reference_embeds.ndim != 2 or reference_embeds.shape[0] == 0:
+                    raise ValueError("SenseNova editing requires reference features.")
+                reference_tokens = reference_embeds.shape[0]
+
+            working_memory = None
+            working_mem_bytes = None
+
+            if supports_calibrated_working_memory(
+                model,
+                width=self.width,
+                height=self.height,
+                positive_tokens=positive_tokens,
+                unconditional_tokens=unconditional_tokens,
+                device=device,
+                reference_tokens=reference_tokens,
+            ):
+                working_memory = estimate_sensenova_working_memory(
+                    model,
+                    width=self.width,
+                    height=self.height,
+                    positive_tokens=positive_tokens,
+                    unconditional_tokens=unconditional_tokens,
+                    device=device,
+                )
+            else:
+                working_mem_bytes = estimate_working_memory_bytes(
+                    model,
+                    width=self.width,
+                    height=self.height,
+                    positive_tokens=positive_tokens,
+                    unconditional_tokens=unconditional_tokens,
+                    device=device,
+                    image_conditioned_tokens=image_conditioned_tokens,
+                    reference_tokens=reference_tokens,
+                )
+
+            with handle.model_on_device(
+                working_mem_bytes=working_mem_bytes,
+                working_memory=working_memory,
+            ) as (_, model):
+                pixels = denoise(
+                    model,
+                    conditioning,
+                    width=self.width,
+                    height=self.height,
+                    steps=self.steps,
+                    cfg_scale=self.cfg_scale,
+                    seed=self.seed,
+                    device=handle.compute_device,
+                    timestep_shift=self.timestep_shift,
+                    img_cfg_scale=self.img_cfg_scale,
+                    step_callback=on_step,
+                    check_cancel=check_cancel,
+                ).cpu()
 
         check_cancel()
 
@@ -402,6 +457,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 "seed": self.seed,
                 "sensenova_timestep_shift": self.timestep_shift,
                 "sensenova_img_cfg_scale": self.img_cfg_scale,
+                "sensenova_self_correction": self.self_correction,
             },
         )
 

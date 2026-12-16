@@ -94,6 +94,7 @@ def test_denoise_reserves_active_prefixes(
 
     assert result.metadata.root["generation_mode"] == ("sensenova_img2img" if editing else "sensenova_txt2img")
     assert result.metadata.root["sensenova_img_cfg_scale"] == img_cfg
+    assert result.metadata.root["sensenova_self_correction"] is False
     assert result.metadata.root["sensenova_timestep_shift"] == invocation.timestep_shift
 
     common = {
@@ -189,3 +190,85 @@ def test_denoise_rejects_invalid_image_guidance(denoise_context, value):
         sensenova.SenseNovaDenoiseInvocation(
             id="denoise", model=invocation.model, conditioning=invocation.conditioning, img_cfg_scale=value
         )
+
+
+@pytest.mark.parametrize("image_count", [1, 2])
+def test_self_correction_saves_only_final_pixels_and_reports_progress(denoise_context, monkeypatch, image_count):
+    invocation, context, _, _, _, sampler, pixels = denoise_context
+    invocation.self_correction = True
+    invocation.timestep_shift = 4.5
+    invocation.metadata = MetadataField.model_validate({"sensenova_self_correction": False})
+    final_pixels = torch.ones_like(pixels)
+
+    def run(context_arg, identifier, prompt, **kwargs):
+        assert context_arg is context
+        assert identifier == invocation.model
+        assert prompt == invocation.conditioning.prompt
+        assert kwargs["width"] == 96
+        assert kwargs["height"] == 64
+        assert kwargs["steps"] == 2
+        assert kwargs["cfg_scale"] == invocation.cfg_scale
+        assert kwargs["seed"] == 42
+        assert kwargs["timestep_shift"] == 4.5
+        assert kwargs["max_images"] == 2
+        for number in range(1, image_count + 1):
+            for step in (1, 2):
+                kwargs["step_callback"](number, step, pixels)
+        context.tensors.save.assert_not_called()
+        return final_pixels
+
+    monkeypatch.setattr(sensenova, "run_self_correction", run)
+
+    result = invocation.invoke(context)
+
+    context.models.load.assert_not_called()
+    sampler.assert_not_called()
+    context.tensors.save.assert_called_once()
+    torch.testing.assert_close(context.tensors.save.call_args.kwargs["tensor"], final_pixels)
+    assert result.metadata.root["sensenova_self_correction"] is True
+    assert result.metadata.root["generation_mode"] == "sensenova_txt2img"
+    assert invocation.metadata.root == {"sensenova_self_correction": False}
+    states = [call.args[0] for call in context.util.sd_step_callback.call_args_list]
+    assert [state.step for state in states] == [*range(1, image_count * 2 + 1), 5]
+    assert all(state.total_steps == 5 for state in states)
+    torch.testing.assert_close(states[-1].latents, final_pixels)
+
+
+def test_self_correction_rejects_reference_conditioning(denoise_context, monkeypatch):
+    invocation, context, _, _, conditioning, sampler, _ = denoise_context
+    invocation.self_correction = True
+    conditioning.image_input_ids = torch.ones((1, 270), dtype=torch.long)
+    runner = MagicMock()
+    monkeypatch.setattr(sensenova, "run_self_correction", runner)
+
+    with pytest.raises(ValueError, match="does not support reference images"):
+        invocation.invoke(context)
+
+    context.models.load.assert_not_called()
+    runner.assert_not_called()
+    sampler.assert_not_called()
+    context.tensors.save.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["cancel", "error", "late_cancel"])
+def test_self_correction_does_not_save_after_failure(denoise_context, monkeypatch, failure):
+    invocation, context, _, _, _, _, pixels = denoise_context
+    invocation.self_correction = True
+
+    def run(*args, **kwargs):
+        kwargs["step_callback"](1, 1, pixels)
+        if failure == "error":
+            raise RuntimeError("Inference failed")
+        context.util.is_canceled.return_value = True
+        if failure == "cancel":
+            kwargs["check_cancel"]()
+        return pixels
+
+    monkeypatch.setattr(sensenova, "run_self_correction", run)
+    expected = RuntimeError if failure == "error" else CanceledException
+
+    with pytest.raises(expected):
+        invocation.invoke(context)
+
+    context.tensors.save.assert_not_called()
+    assert all(call.args[0].step < call.args[0].total_steps for call in context.util.sd_step_callback.call_args_list)
