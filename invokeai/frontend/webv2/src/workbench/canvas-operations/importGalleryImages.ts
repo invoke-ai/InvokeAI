@@ -224,7 +224,12 @@ const resizeImages = async (
       const blob = await response.blob();
 
       signal.throwIfAborted();
-      const resizeTo = calculateNewSize(image.width / image.height, dimensions.optimal ** 2, dimensions.grid);
+      const resizeTo = calculateNewSize(
+        image.width / image.height,
+        dimensions.optimal ** 2,
+        dimensions.grid,
+        dimensions.max
+      );
       const uploaded = await uploadImage(blob, {
         fileName: image.imageName,
         imageCategory: 'other',

@@ -87,22 +87,57 @@ export interface AntsAnimatorDeps {
   cancelFrame(handle: number): void;
   /** Monotonic clock (ms) used to throttle steps to {@link AntsAnimatorDeps.intervalMs}. */
   now(): number;
-  /** Every rAF, before the step check; a smooth-animation consumer invalidates from here. */
+  /** Every polled frame, before the step check; a smooth-animation consumer invalidates from here. */
   onFrame?(): void;
   /** Called on each throttled step (the engine advances the phase + invalidates the overlay). */
   onStep(): void;
   /** Step interval in ms; defaults to {@link ANTS_INTERVAL_MS}. */
   intervalMs?: number;
+  /**
+   * Whether `onFrame` needs every display frame. While it does not, the animator sleeps on `setTimer` until the next
+   * step instead of polling each frame. Absent: polls every frame.
+   */
+  smooth?(): boolean;
+  setTimer?(callback: () => void, ms: number): unknown;
+  clearTimer?(handle: unknown): void;
 }
 
-/** Polls the injected frame clock while running, firing `onStep` only at `intervalMs` boundaries. */
+/** Fires `onStep` at `intervalMs` boundaries while running, polling frames only while `smooth` asks for them. */
 export const createAntsAnimator = (deps: AntsAnimatorDeps): AntsAnimator => {
   const intervalMs = deps.intervalMs ?? ANTS_INTERVAL_MS;
   let running = false;
   let handle: number | null = null;
+  let timer: { readonly handle: unknown } | null = null;
   let lastStep = 0;
 
-  const frame = (): void => {
+  const polls = (): boolean => !deps.setTimer || !deps.smooth || deps.smooth();
+
+  const schedule = (): void => {
+    if (polls()) {
+      handle = deps.requestFrame(frame);
+      return;
+    }
+    const wait = Math.max(0, lastStep + intervalMs - deps.now());
+    timer = {
+      handle: deps.setTimer!(() => {
+        timer = null;
+        frame();
+      }, wait),
+    };
+  };
+
+  const cancel = (): void => {
+    if (handle !== null) {
+      deps.cancelFrame(handle);
+      handle = null;
+    }
+    if (timer) {
+      deps.clearTimer?.(timer.handle);
+      timer = null;
+    }
+  };
+
+  function frame(): void {
     handle = null;
     if (!running) {
       return;
@@ -115,9 +150,9 @@ export const createAntsAnimator = (deps: AntsAnimatorDeps): AntsAnimator => {
     }
     // Reschedule while running (even between steps) so the clock keeps advancing.
     if (running) {
-      handle = deps.requestFrame(frame);
+      schedule();
     }
-  };
+  }
 
   return {
     get isRunning() {
@@ -125,6 +160,11 @@ export const createAntsAnimator = (deps: AntsAnimatorDeps): AntsAnimator => {
     },
     start: () => {
       if (running) {
+        // A smooth consumer that appeared while sleeping wakes the frame loop now, not at the next step.
+        if (timer && polls()) {
+          cancel();
+          handle = deps.requestFrame(frame);
+        }
         return;
       }
       running = true;
@@ -134,10 +174,7 @@ export const createAntsAnimator = (deps: AntsAnimatorDeps): AntsAnimator => {
     },
     stop: () => {
       running = false;
-      if (handle !== null) {
-        deps.cancelFrame(handle);
-        handle = null;
-      }
+      cancel();
     },
   };
 };

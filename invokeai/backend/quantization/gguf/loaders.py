@@ -394,7 +394,7 @@ def gguf_sd_loader(
 
 # GGUF's unquantized storage types. `gguf_sd_loader` wraps BF16 like a quantized type (torch has no
 # GGML-side view for it), so here it is as packed as Q4_0 -- but dequantizing it changes no byte count.
-_UNQUANTIZED_GGML_TYPES = frozenset(
+UNQUANTIZED_GGML_TYPES = frozenset(
     {gguf.GGMLQuantizationType.F32, gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.BF16}
 )
 
@@ -430,16 +430,14 @@ def unpack_ggml_at_load(
     modules, see `_model_declared_skip_patterns`). Releases differ in which of these they quantize,
     hence a rule by module rather than by quantization type.
 
-    Need not: an unquantized tensor (F32/F16/BF16) is no larger unpacked, but kept packed it is
-    dequantized on every forward -- for a 53248-wide BF16 projection, a measured 1.87 GB transient
-    per call.
+    Need not: unquantized tensors are no larger unpacked, and unpacking them avoids per-forward GGML dispatch.
+    Matching F32/F16/BF16 compute dtypes produce a view; converting BF16 allocates only the result.
 
-    The cache reservation is absolute, because `make_room` makes that much room rather than adding to the
-    file-size reservation the framework made before the loader ran: everything that stays packed at
-    its packed size, everything replaced at its unpacked size, and one replacement in flight. Host admission
-    is incremental because the GGUF reader already copied packed tensors into RAM. BF16 is
-    reinterpreted rather than run through the GGML kernel, which widens through int32 and float32 on
-    the way -- about 8 bytes per element. What is in flight beside a result is the packed original it
+    The absolute cache reservation replaces the initial file-size reservation made before the loader ran. It
+    covers weights that stay packed at their packed size, replacements at their unpacked size, and one
+    replacement in flight. Host admission is incremental because the GGUF reader already copied packed tensors
+    into RAM. BF16 is reinterpreted as a byte view instead of going through the GGML kernel's int32 and float32
+    widening (about 8 bytes per element). What is in flight beside a result is the packed original it
     replaces and, for a quantized tensor, the temporaries of one row slice (see `unpack_ggml_tensor`).
     """
     linear_params = {
@@ -453,7 +451,7 @@ def unpack_ggml_at_load(
         for key, value in sd.items()
         if isinstance(value, GGMLTensor)
         and (
-            value._ggml_quantization_type in _UNQUANTIZED_GGML_TYPES
+            value._ggml_quantization_type in UNQUANTIZED_GGML_TYPES
             or key not in linear_params
             or any(pattern in key for pattern in skip_patterns)
         )
@@ -520,7 +518,7 @@ def ggml_unpack_temp_bytes(value: GGMLTensor) -> int:
     Callers budget the original separately: a state dict can release it as its replacement lands,
     whereas materializing a model parameter can leave its checkpoint alias alive.
     """
-    if value._ggml_quantization_type in _UNQUANTIZED_GGML_TYPES:
+    if value._ggml_quantization_type in UNQUANTIZED_GGML_TYPES:
         return 0
     rows, per_row, step = _row_slices(value)
     return HOST_DEQUANT_PEAK_COPIES * min(step, rows.shape[0]) * per_row * value.compute_dtype.itemsize
@@ -533,9 +531,7 @@ def unpack_ggml_tensor(value: GGMLTensor) -> torch.Tensor:
     never cross a row, so each slice decodes on its own to exactly what the whole would.
     """
     qtype = value._ggml_quantization_type
-    if qtype is gguf.GGMLQuantizationType.BF16:
-        return value.quantized_data.view(torch.bfloat16).reshape(value.tensor_shape).to(value.compute_dtype)
-    if qtype in _UNQUANTIZED_GGML_TYPES:
+    if qtype in UNQUANTIZED_GGML_TYPES:
         return value.get_dequantized_tensor()
     rows, per_row, step = _row_slices(value)
     out = torch.empty(value.tensor_shape.numel(), dtype=value.compute_dtype, device=value.quantized_data.device)

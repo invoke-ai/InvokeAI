@@ -121,7 +121,7 @@ describe('Gallery adapter subscriptions', () => {
     }
   );
 
-  it('publishes relevant Gallery and Generate value changes through the subscribed adapter', async () => {
+  it('publishes Gallery value changes and keeps the adapter through Generate edits', async () => {
     await renderAdapter();
     const previousAdapter = adapter;
 
@@ -130,12 +130,12 @@ describe('Gallery adapter subscriptions', () => {
     expect(adapter).not.toBe(previousAdapter);
     expect(adapter.galleryValues.imageDensityPercent).toBe(24);
     const galleryAdapter = adapter;
+    const galleryRenderCount = renderCount;
 
     await act(() => store.commands.widgets.patchValues('generate', { positivePrompt: 'Updated prompt' }));
 
-    expect(adapter).not.toBe(galleryAdapter);
-    expect(adapter.generateValues.positivePrompt).toBe('Updated prompt');
-    expect(adapter.galleryValues).toBe(galleryAdapter.galleryValues);
+    expect(adapter).toBe(galleryAdapter);
+    expect(renderCount).toBe(galleryRenderCount);
   });
 });
 

@@ -150,7 +150,13 @@ const normalizeDeveloperLogNamespaces = (values: unknown): LogNamespace[] => {
     selected.length === LEGACY_DEFAULT_LOG_NAMESPACES.length &&
     selected.every((namespace, index) => namespace === LEGACY_DEFAULT_LOG_NAMESPACES[index]);
 
-  return isLegacyDefault ? [...DEFAULT_PREFERENCES.developerLogNamespaces] : selected;
+  if (isLegacyDefault) {
+    return [...DEFAULT_PREFERENCES.developerLogNamespaces];
+  }
+
+  return selected.length === values.length && selected.every((namespace, index) => values[index] === namespace)
+    ? (values as LogNamespace[])
+    : selected;
 };
 
 /** Keep view guards local so shared settings do not pull Launchpad code into the editor bundle. */
@@ -166,24 +172,36 @@ const isWorkflowLibrarySortId = (value: unknown): value is WorkflowLibrarySortId
 const normalizeWorkflowLibrarySortDirection = (direction: unknown, sort: WorkflowLibrarySortId) =>
   direction === 'asc' || direction === 'desc' ? direction : sort === 'name' ? 'asc' : 'desc';
 
-const normalizePinnedProjectIds = (values: unknown): string[] =>
-  Array.isArray(values) ? [...new Set(values.filter((value): value is string => typeof value === 'string'))] : [];
+const normalizePinnedProjectIds = (values: unknown): string[] => {
+  if (!Array.isArray(values)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const kept = values.filter((value): value is string => {
+    if (typeof value !== 'string' || seen.has(value)) {
+      return false;
+    }
+
+    seen.add(value);
+    return true;
+  });
+
+  return kept.length === values.length ? (values as string[]) : kept;
+};
 
 const normalizeCustomHotkeys = (values: unknown): Record<string, string[]> => {
   if (!values || typeof values !== 'object' || Array.isArray(values)) {
     return {};
   }
 
-  return Object.fromEntries(
-    Object.entries(values)
-      .filter(
-        (entry): entry is [string, string[]] =>
-          typeof entry[0] === 'string' &&
-          Array.isArray(entry[1]) &&
-          entry[1].every((hotkey) => typeof hotkey === 'string')
-      )
-      .map(([id, hotkeys]) => [id, hotkeys])
+  const entries = Object.entries(values);
+  const kept = entries.filter(
+    (entry): entry is [string, string[]] =>
+      typeof entry[0] === 'string' && Array.isArray(entry[1]) && entry[1].every((hotkey) => typeof hotkey === 'string')
   );
+
+  return kept.length === entries.length ? (values as Record<string, string[]>) : Object.fromEntries(kept);
 };
 
 const normalizeGenerateSectionsOpen = (values: unknown): Record<string, boolean> => {
@@ -191,11 +209,12 @@ const normalizeGenerateSectionsOpen = (values: unknown): Record<string, boolean>
     return {};
   }
 
-  return Object.fromEntries(
-    Object.entries(values).filter(
-      (entry): entry is [string, boolean] => typeof entry[0] === 'string' && typeof entry[1] === 'boolean'
-    )
+  const entries = Object.entries(values);
+  const kept = entries.filter(
+    (entry): entry is [string, boolean] => typeof entry[0] === 'string' && typeof entry[1] === 'boolean'
   );
+
+  return kept.length === entries.length ? (values as Record<string, boolean>) : Object.fromEntries(kept);
 };
 
 const normalizeRebalancePresets = (values: unknown): StoredRebalancePreset[] => {
@@ -205,9 +224,11 @@ const normalizeRebalancePresets = (values: unknown): StoredRebalancePreset[] => 
 
   const seen = new Set<string>();
   const presets: StoredRebalancePreset[] = [];
+  let changed = false;
 
   for (const entry of values) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      changed = true;
       continue;
     }
 
@@ -223,14 +244,21 @@ const normalizeRebalancePresets = (values: unknown): StoredRebalancePreset[] => 
       typeof multiplier !== 'number' ||
       !Number.isFinite(multiplier)
     ) {
+      changed = true;
       continue;
     }
 
     seen.add(id);
-    presets.push({ id, label: label.trim(), multiplier, weights });
+    const trimmedLabel = label.trim();
+    if (trimmedLabel === label && Object.keys(entry).length === 4) {
+      presets.push(entry as StoredRebalancePreset);
+    } else {
+      changed = true;
+      presets.push({ id, label: trimmedLabel, multiplier, weights });
+    }
   }
 
-  return presets;
+  return changed ? presets : (values as StoredRebalancePreset[]);
 };
 
 const normalizeGeneratePresets = (values: unknown): StoredGeneratePreset[] => {
@@ -240,9 +268,11 @@ const normalizeGeneratePresets = (values: unknown): StoredGeneratePreset[] => {
 
   const seen = new Set<string>();
   const presets: StoredGeneratePreset[] = [];
+  let changed = false;
 
   for (const entry of values) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      changed = true;
       continue;
     }
 
@@ -258,14 +288,21 @@ const normalizeGeneratePresets = (values: unknown): StoredGeneratePreset[] => {
       typeof snapshot !== 'object' ||
       Array.isArray(snapshot)
     ) {
+      changed = true;
       continue;
     }
 
     seen.add(id);
-    presets.push({ id, label: label.trim(), values: snapshot });
+    const trimmedLabel = label.trim();
+    if (trimmedLabel === label && Object.keys(entry).length === 3) {
+      presets.push(entry as StoredGeneratePreset);
+    } else {
+      changed = true;
+      presets.push({ id, label: trimmedLabel, values: snapshot });
+    }
   }
 
-  return presets;
+  return changed ? presets : (values as StoredGeneratePreset[]);
 };
 
 /** Spelled out to keep the canvas engine out of Launchpad's bundle; a store test keeps it in step with `CONTROL_TYPES`. */
