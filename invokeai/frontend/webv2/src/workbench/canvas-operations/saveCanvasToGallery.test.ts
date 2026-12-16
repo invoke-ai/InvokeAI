@@ -175,6 +175,28 @@ describe('saveCanvasToGallery', () => {
     accountLifecycle.invalidate();
   });
 
+  it('records no hidden steps, CFG or scheduler for a model with a fixed schedule', async () => {
+    const h3Image = { base: 'minimax-h3-image', key: 'h3', name: 'H3', type: 'main' } as const;
+    const harness = createHarness({
+      project: createProject('board-1', { cfgScale: 7, model: h3Image, modelKey: h3Image.key, steps: 30 }),
+    });
+
+    await saveCanvasToGallery({
+      engine: harness.engine,
+      getProject: harness.getProject,
+      project: harness.project,
+      region: 'canvas',
+      scopedDefaults: {},
+      uploadImage: harness.uploadImage,
+    });
+
+    const metadata = harness.uploadImage.mock.calls[0]?.[1]?.metadata;
+    expect(metadata).toMatchObject({ metadata_source: 'canvas_save', model: { key: 'h3' } });
+    for (const field of ['steps', 'cfg_scale', 'scheduler']) {
+      expect(metadata).not.toHaveProperty(field);
+    }
+  });
+
   it('flushes before exporting canvas content and uploads with gallery metadata', async () => {
     const harness = createHarness();
 

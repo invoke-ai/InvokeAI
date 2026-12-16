@@ -23,12 +23,20 @@ const dispatchCanvas = (store: ReturnType<typeof createWorkbenchStore>, mutation
   store.commands.canvas.apply(store.getState().activeProjectId, mutation);
 };
 
-const snapshot = (bboxW: number, bboxH: number, dimsW: number, dimsH: number, grid = 8): CanvasDimsSnapshot => ({
+const snapshot = (
+  bboxW: number,
+  bboxH: number,
+  dimsW: number,
+  dimsH: number,
+  grid = 8,
+  max = 4096
+): CanvasDimsSnapshot => ({
   bboxHeight: bboxH,
   bboxWidth: bboxW,
   dimsHeight: dimsH,
   dimsWidth: dimsW,
   grid,
+  max,
 });
 
 describe('reconcileCanvasDims (pure)', () => {
@@ -37,6 +45,7 @@ describe('reconcileCanvasDims (pure)', () => {
       bbox: bbox(512, 768),
       dims: { height: 1024, width: 1024 },
       grid: 8,
+      max: 4096,
       prev: snapshot(1024, 1024, 1024, 1024),
     });
 
@@ -51,6 +60,22 @@ describe('reconcileCanvasDims (pure)', () => {
     });
   });
 
+  it.each([
+    ['a finer grid and a smaller maximum', 8],
+    ['a smaller maximum on the same grid', 32],
+  ])('keeps the frame when a model switch brings %s', (_label, grid) => {
+    expect(
+      reconcileCanvasDims({
+        aspect: { aspectRatioId: 'Free', aspectRatioIsLocked: true, aspectRatioValue: 2 },
+        bbox: bbox(6272, 3136),
+        dims: { height: 2048, width: 4096 },
+        grid,
+        max: 4096,
+        prev: snapshot(6272, 3136, 6272, 3136, 32, 6272),
+      })
+    ).toEqual({ height: 2048, kind: 'patch-dims', width: 4096 });
+  });
+
   it('keeps the person’s lock as it is for a frame of its ratio, and carries it to a frame of another', () => {
     const locked = { aspectRatioId: '4:3', aspectRatioIsLocked: true, aspectRatioValue: 4 / 3 } as const;
     expect(
@@ -59,6 +84,7 @@ describe('reconcileCanvasDims (pure)', () => {
         bbox: bbox(1024, 768),
         dims: { height: 1024, width: 1024 },
         grid: 8,
+        max: 4096,
         prev: snapshot(1024, 1024, 1024, 1024),
       })
     ).toEqual({ height: 768, kind: 'patch-dims', width: 1024 });
@@ -68,6 +94,7 @@ describe('reconcileCanvasDims (pure)', () => {
         bbox: bbox(1024, 576),
         dims: { height: 1024, width: 1024 },
         grid: 8,
+        max: 4096,
         prev: snapshot(1024, 1024, 1024, 1024),
       })
     ).toEqual({
@@ -83,28 +110,47 @@ describe('reconcileCanvasDims (pure)', () => {
   it.each([
     [
       'resizes the bbox to changed dims around its centre',
-      { bbox: bbox(512, 768, 40, 24), dims: { height: 768, width: 768 }, grid: 8, prev: snapshot(512, 768, 512, 768) },
+      {
+        bbox: bbox(512, 768, 40, 24),
+        dims: { height: 768, width: 768 },
+        grid: 8,
+        max: 4096,
+        prev: snapshot(512, 768, 512, 768),
+      },
       { height: 768, width: 768, x: -88, y: 24 },
     ],
     [
       'snaps dims to the grid when resizing the bbox',
-      { bbox: bbox(512, 512), dims: { height: 100, width: 100 }, grid: 16, prev: snapshot(512, 512, 512, 512, 16) },
+      {
+        bbox: bbox(512, 512),
+        dims: { height: 100, width: 100 },
+        grid: 16,
+        max: 4096,
+        prev: snapshot(512, 512, 512, 512, 16),
+      },
       { height: 96, width: 96, x: 208, y: 208 },
     ],
     [
       'clamps a tiny dimension up to the shared generation minimum',
-      { bbox: bbox(512, 512), dims: { height: 1, width: 1 }, grid: 16, prev: snapshot(512, 512, 512, 512, 16) },
+      {
+        bbox: bbox(512, 512),
+        dims: { height: 1, width: 1 },
+        grid: 16,
+        max: 4096,
+        prev: snapshot(512, 512, 512, 512, 16),
+      },
       { height: 64, width: 64, x: 224, y: 224 },
     ],
   ])('%s', (_label, input, expected) => {
     expect(reconcileCanvasDims(input)).toEqual({ bbox: expected, kind: 'set-bbox' });
   });
 
-  it('clamps an oversized bbox to the shared processing maximum without changing its footprint', () => {
+  it('fits the shape of an oversized bbox into the processing maximum without changing its footprint', () => {
     const result = reconcileCanvasDims({
       bbox: bbox(5000, 6000),
       dims: { height: 512, width: 512 },
       grid: 16,
+      max: 4096,
       prev: snapshot(512, 512, 512, 512, 16),
     });
 
@@ -114,7 +160,7 @@ describe('reconcileCanvasDims (pure)', () => {
       aspectRatioValue: 5 / 6,
       height: 4096,
       kind: 'patch-dims',
-      width: 4096,
+      width: 3408,
     });
   });
 
@@ -124,6 +170,7 @@ describe('reconcileCanvasDims (pure)', () => {
       bbox: bbox(640, 512),
       dims: { height: 1024, width: 1024 },
       grid: 8,
+      max: 4096,
       prev: snapshot(1024, 1024, 1024, 1024),
     });
     expect(first.kind).toBe('patch-dims');
@@ -131,6 +178,7 @@ describe('reconcileCanvasDims (pure)', () => {
       bbox: bbox(640, 512),
       dims: { height: 512, width: 640 },
       grid: 8,
+      max: 4096,
       prev: snapshot(640, 512, 640, 512),
     });
     expect(afterPatch).toEqual({ kind: 'none' });
@@ -140,6 +188,7 @@ describe('reconcileCanvasDims (pure)', () => {
       bbox: bbox(512, 512, 10, 20),
       dims: { height: 512, width: 768 },
       grid: 8,
+      max: 4096,
       prev: snapshot(512, 512, 512, 512),
     });
     expect(second.kind).toBe('set-bbox');
@@ -147,6 +196,7 @@ describe('reconcileCanvasDims (pure)', () => {
       bbox: bbox(768, 512, 10, 20),
       dims: { height: 512, width: 768 },
       grid: 8,
+      max: 4096,
       prev: snapshot(768, 512, 768, 512),
     });
     expect(afterResize).toEqual({ kind: 'none' });
@@ -287,6 +337,26 @@ describe('createCanvasDimsSync (wiring)', () => {
     expect(values.width).toBe(504);
     expect(values.height).toBe(504);
     expect(getSyncDispatches()).toBe(1);
+    sync.dispose();
+  });
+
+  it('keeps an oversized frame when the model changes to one with a smaller maximum on the same grid', () => {
+    const { store, sync } = setupCanvasStore();
+    store.commands.generation.patchSettings({ model: { ...model, base: 'minimax-h3-image', key: 'h3-image' } });
+    const frame = { height: 3136, width: 6272, x: 0, y: 0 };
+    dispatchCanvas(store, { bbox: frame, type: 'setCanvasBbox' });
+    expect(getActiveGenerate(store.getState()).values).toMatchObject({ height: 3136, width: 6272 });
+
+    // As a model change does: the new model and the size its maximum allows arrive together.
+    store.commands.generation.patchSettings({
+      height: 2048,
+      model: { ...model, base: 'cogview4', key: 'cogview4' },
+      width: 4096,
+    });
+
+    const { bbox: nextBbox, values } = getActiveGenerate(store.getState());
+    expect(nextBbox).toEqual(frame);
+    expect(values).toMatchObject({ height: 2048, width: 4096 });
     sync.dispose();
   });
 
