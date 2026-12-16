@@ -477,7 +477,7 @@ describe('timeline', () => {
 
     host!.querySelector<HTMLElement>('[role="slider"]')!.focus();
     await userEvent.keyboard('{End}');
-    expect(readout()).toContain('160 px/s');
+    expect(readout()).toContain('200 px/s');
 
     await act(() => [...host!.querySelectorAll('button')].find((element) => element.textContent === 'Fit')!.click());
     const view = host!.querySelector('[data-timeline-scroller]')!.clientWidth;

@@ -25,7 +25,7 @@ describe('time and pixels', () => {
     expect(pxToTicks(ticksToPx(12_345, 37), 37)).toBe(12_345);
   });
 
-  it('map the zoom slider logarithmically over 6-160 px/s', () => {
+  it('map the zoom slider logarithmically over 6-200 px/s', () => {
     expect(sliderToPps(0)).toBe(MIN_PPS);
     expect(sliderToPps(1)).toBeCloseTo(MAX_PPS);
     expect(sliderToPps(0.5)).toBeCloseTo(Math.sqrt(MIN_PPS * MAX_PPS));
