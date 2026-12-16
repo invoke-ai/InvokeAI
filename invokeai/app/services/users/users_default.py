@@ -330,9 +330,9 @@ class UserService(UserServiceBase):
         """List all users."""
         return self._queries.users.page(limit, offset)
 
-    def get_admin_email(self) -> str | None:
-        """Get the email address of the first active admin user."""
-        return self._queries.users.first_active_admin_email()
+    def get_first_admin(self) -> UserDTO | None:
+        """The first active administrator, by creation; None if there is none."""
+        return self._queries.users.first_active_admin()
 
     def has_single_user_work(self) -> bool:
         """Whether work made in single-user mode exists that no signed-in account sees."""

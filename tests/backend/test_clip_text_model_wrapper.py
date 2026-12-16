@@ -5,6 +5,8 @@ LoRA formats and SDNQ checkpoints still address its modules under `text_model.`,
 These run against real tiny models so a future layout change fails here rather than at generation time.
 """
 
+from types import SimpleNamespace
+
 import pytest
 import torch
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection
@@ -16,6 +18,7 @@ from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
+from tests.fixtures.loader_seams import admission_cache
 
 NUM_LAYERS = 3
 
@@ -114,13 +117,17 @@ def test_sdnq_clip_loads_a_text_model_prefixed_checkpoint(tmp_path, monkeypatch)
     checkpoint = {f"text_model.{k}": v.clone() for k, v in reference.state_dict().items()}
     monkeypatch.setattr(flux, "sdnq_sd_loader", lambda path, compute_dtype: dict(checkpoint))
 
-    loaded = object.__new__(flux.FluxSDNQDiffusersModel)._load_sdnq_clip(tmp_path)
+    loader = object.__new__(flux.FluxSDNQDiffusersModel)
+    loader._ram_cache = admission_cache()
+    loaded = loader._load_sdnq_clip(tmp_path)
+    loader._ram_cache.make_room.assert_not_called()
 
     for key, value in reference.state_dict().items():
         torch.testing.assert_close(loaded.state_dict()[key], value)
 
 
-def test_sdnq_clip_dequantizes_the_token_embedding(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("admitted", [False, True])
+def test_sdnq_clip_dequantizes_the_token_embedding_after_admission(tmp_path, monkeypatch, admitted) -> None:
     reference = CLIPTextModel(_config()).eval()
     reference.config.save_pretrained(tmp_path)
     checkpoint = {f"text_model.{k}": v.clone() for k, v in reference.state_dict().items()}
@@ -134,7 +141,18 @@ def test_sdnq_clip_dequantizes_the_token_embedding(tmp_path, monkeypatch) -> Non
     )
     monkeypatch.setattr(flux, "sdnq_sd_loader", lambda path, compute_dtype: dict(checkpoint))
 
-    loaded = object.__new__(flux.FluxSDNQDiffusersModel)._load_sdnq_clip(tmp_path)
+    loader = object.__new__(flux.FluxSDNQDiffusersModel)
+    loader._ram_cache = admission_cache()
+    if not admitted:
+        loader._ram_cache.make_room.return_value = SimpleNamespace(ram_headroom_satisfied=False)
+        monkeypatch.setattr(
+            SDNQTensor, "get_dequantized_tensor", lambda _weight: pytest.fail("decoded before admission")
+        )
+        with pytest.raises(MemoryError, match="host memory"):
+            loader._load_sdnq_clip(tmp_path)
+        return
+
+    loaded = loader._load_sdnq_clip(tmp_path)
 
     weight = loaded.embeddings.token_embedding.weight
     assert not isinstance(weight, SDNQTensor)

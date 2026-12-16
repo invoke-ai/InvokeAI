@@ -171,7 +171,7 @@ def test_the_load_requests_packed_weight_reservation_with_a_one_byte_shortfall(m
 
         def leave_one_byte_short(bytes_needed: int, **kwargs):
             requests.append(bytes_needed)
-            cache._ram_cache_size_bytes = cache._get_ram_in_use() + bytes_needed - 1
+            cache.memory_manager.local_ram_cache_size_bytes = cache.memory_manager._get_ram_in_use() + bytes_needed - 1
             return original_make_room(bytes_needed, **kwargs)
 
         monkeypatch.setattr(cache, "make_room", leave_one_byte_short)

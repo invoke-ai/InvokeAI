@@ -85,8 +85,8 @@ _PAGE = (
 )
 _LOCK = select(users.c.user_id).where(users.c.user_id == bindparam("user_id")).with_for_update()
 _COUNT_ACTIVE_ADMINS = select(func.count()).select_from(users).where(*_IS_ACTIVE_ADMIN)
-_FIRST_ACTIVE_ADMIN_EMAIL = (
-    select(users.c.email).where(*_IS_ACTIVE_ADMIN).order_by(users.c.created_at, users.c.user_id).limit(fixed_limit(1))
+_FIRST_ACTIVE_ADMIN = (
+    select(*_USER_COLUMNS).where(*_IS_ACTIVE_ADMIN).order_by(users.c.created_at, users.c.user_id).limit(fixed_limit(1))
 )
 # --- Work an account owns, as a transfer to another account moves it ------------------------------------------------
 #
@@ -372,9 +372,10 @@ class UserQueries(QueryModule):
     def count_active_admins(self, conn: Connection) -> int:
         return conn.execute(_COUNT_ACTIVE_ADMINS).scalar_one()
 
+    @mapped(_user_or_none)
     @read
-    def first_active_admin_email(self, conn: Connection) -> Optional[str]:
-        return conn.execute(_FIRST_ACTIVE_ADMIN_EMAIL).scalar_one_or_none()
+    def first_active_admin(self, conn: Connection) -> Optional[Row[Any]]:
+        return conn.execute(_FIRST_ACTIVE_ADMIN).first()
 
     @mapped(lambda row: SingleUserWork(**dict(zip(SingleUserWork.model_fields, row, strict=True))))
     @read

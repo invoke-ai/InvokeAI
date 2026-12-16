@@ -198,7 +198,8 @@ def get_setup_status() -> SetupStatusResponse:
 
     # Only expose admin_email and has_single_user_work during initial setup, to avoid leaking
     # them on public deployments and querying for them on every app load.
-    admin_email = user_service.get_admin_email() if setup_required else None
+    admin = user_service.get_first_admin() if setup_required else None
+    admin_email = admin.email if admin else None
     has_single_user_work = setup_required and user_service.has_single_user_work()
 
     return SetupStatusResponse(

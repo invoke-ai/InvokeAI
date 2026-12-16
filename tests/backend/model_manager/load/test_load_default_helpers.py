@@ -14,9 +14,10 @@ from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_FLUX_Config
 from invokeai.backend.model_manager.load.load_default import put_in_eval_mode, resolve_submodel_path
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
-from invokeai.backend.model_manager.load.model_cache.model_cache import CacheClearResult
 from invokeai.backend.model_manager.taxonomy import FluxVariantType, ModelFormat, ModelType, SubModelType
+from tests.fixtures.tokenizer_admission import AdmissionCache, make_loader
 
 
 class TestPutInEvalMode:
@@ -319,8 +320,11 @@ class TestGetSizeFs:
         )
 
         selected_source_bytes = (4 + 32) * torch.float32.itemsize
-        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == (
-            selected_source_bytes + (4 + 32) * 2
+        assert self._flux_loader()._get_load_size_estimates(
+            config, checkpoint, SubModelType.Transformer, include_host=True
+        ) == (
+            selected_source_bytes,
+            selected_source_bytes + (4 + 32) * 2,
         )
 
     def test_flux_non_bundle_does_not_reserve_scale_conversion_bytes(self, tmp_path: Path) -> None:
@@ -330,7 +334,9 @@ class TestGetSizeFs:
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None
         )
 
-        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) is None
+        assert self._flux_loader()._get_load_size_estimates(
+            config, checkpoint, SubModelType.Transformer, include_host=True
+        ) == (checkpoint.stat().st_size, None)
 
     def test_flux_bundle_marker_counts_scale_conversion_even_when_all_keys_are_selected(self, tmp_path: Path) -> None:
         checkpoint = tmp_path / "flux-bundle.safetensors"
@@ -347,13 +353,16 @@ class TestGetSizeFs:
         )
 
         selected_source_bytes = (4 + 8) * torch.float32.itemsize
-        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == (
-            selected_source_bytes + (4 + 8) * torch.bfloat16.itemsize
+        assert self._flux_loader()._get_load_size_estimates(
+            config, checkpoint, SubModelType.Transformer, include_host=True
+        ) == (
+            selected_source_bytes,
+            selected_source_bytes + (4 + 8) * torch.bfloat16.itemsize,
         )
 
-    def test_flux_bundle_passes_total_host_peak_to_integrated_cuda_admission(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_flux_bundle_sizes_cache_and_host_peak_from_one_header(self, tmp_path: Path, monkeypatch) -> None:
+        from invokeai.backend.model_manager.load.model_loaders import flux
+
         checkpoint = tmp_path / "flux-bundle.safetensors"
         marker = "model.diffusion_model.double_blocks.0.img_attn.norm.key_norm.scale"
         save_file(
@@ -368,23 +377,17 @@ class TestGetSizeFs:
         config = Main_Checkpoint_FLUX_Config.model_construct(
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None, name="bundle"
         )
-        loader = self._flux_loader()
-        loader._ram_cache = MagicMock()
-        loader._ram_cache.shared_cpu_weights = None
-        loader._ram_cache.get_with_first_use_claim.side_effect = [IndexError, IndexError, (MagicMock(), None)]
-        loader._ram_cache.make_room.return_value = CacheClearResult(0, 0, False, True)
-        loader._ram_cache.put.return_value = MagicMock()
-        loader._app_config = SimpleNamespace(log_memory_usage=False)
-        loader._logger = MagicMock()
-        loader.config_check = None
-        loader._get_model_path = lambda _config: checkpoint  # type: ignore[method-assign]
-        loader._get_execution_device = lambda *_args: torch.device("cuda")  # type: ignore[method-assign]
+        cache = AdmissionCache(integrated=True, headroom=2**20)
+        loader = make_loader(flux.FluxCheckpointModel, cache)
         loader._load_model = MagicMock(return_value=object())  # type: ignore[method-assign]
+        reads = MagicMock(wraps=flux.read_safetensors_header)
+        monkeypatch.setattr(flux, "read_safetensors_header", reads)
         loader._load_and_cache(config, SubModelType.Transformer)
 
-        selected = loader.get_size_fs(config, checkpoint, SubModelType.Transformer)
+        selected = (4 + 32 + 8) * torch.float32.itemsize
         converted = (4 + 8) * torch.bfloat16.itemsize
-        loader._ram_cache.make_room.assert_called_once_with(selected, host_bytes_needed=selected + converted)
+        assert cache.requests == [(selected, selected + converted)]
+        assert reads.call_count == 1
 
 
 def test_cpu_path_load_succeeds_when_host_headroom_is_low(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -403,7 +406,7 @@ def test_cpu_path_load_succeeds_when_host_headroom_is_low(tmp_path: Path, monkey
     )
     cache._logger.logger.getEffectiveLevel.return_value = 20
     host_available = MagicMock(return_value=0)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", host_available)
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device("cpu")
@@ -474,10 +477,10 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
     )
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
-    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    cache.memory_manager._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
     host_available = MagicMock(return_value=2 * gib)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", host_available)
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device("cuda:0")
@@ -553,9 +556,9 @@ def _byte_level_cold_loader(
     )
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
-    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: headroom_bytes)
+    cache.memory_manager._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: headroom_bytes)
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device("cuda:0")
@@ -684,8 +687,8 @@ def test_cold_load_estimates_host_bytes_only_where_host_admission_applies(
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
     host_available = MagicMock(return_value=2 * gib)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", host_available)
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device("cuda:0")

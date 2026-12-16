@@ -47,7 +47,10 @@ export const itemProgressStore = {
     const next = image === undefined ? progress : { ...progress, image };
 
     progressByItemId.set(itemId, next);
-    syncActiveItemIds();
+    // Steps for a known item cannot change the ID list; only a new item can.
+    if (current === undefined) {
+      syncActiveItemIds();
+    }
   },
   clear(itemId: number): void {
     progressByItemId.delete(itemId);
