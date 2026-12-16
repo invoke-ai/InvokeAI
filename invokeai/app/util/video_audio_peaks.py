@@ -5,6 +5,7 @@ import tempfile
 import threading
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -88,7 +89,9 @@ def _decode_peaks(command: list[str], timeout: float, video_path: Path) -> bytes
                 try:
                     # Only the header is read through `wave`: on a pipe ffmpeg cannot fill in the data size, which
                     # it caps at 4 GiB, so the samples are read straight from the pipe to its end.
-                    channels = wave.open(proc.stdout, "rb").getnchannels()
+                    # `wave` sees only `read`: a Windows pipe also accepts seeks, but they move nothing, so it would
+                    # misread the header.
+                    channels = wave.open(SimpleNamespace(read=proc.stdout.read), "rb").getnchannels()
                     if channels > 0:
                         while raw := proc.stdout.read(_READ_FRAMES * 2 * channels):
                             # A decode killed mid-read can end on a partial frame.
