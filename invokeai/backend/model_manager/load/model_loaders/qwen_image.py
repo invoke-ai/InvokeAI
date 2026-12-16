@@ -13,6 +13,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_QwenImage_Config,
     Main_GGUF_QwenImage_Config,
 )
+from invokeai.backend.model_manager.configs.qwen_image_variant import names_qwen_image_edit_2511
 from invokeai.backend.model_manager.configs.qwen_vl_encoder import (
     QwenVLEncoder_Checkpoint_Config,
     QwenVLEncoder_Diffusers_Config,
@@ -95,11 +96,6 @@ def _is_lm_head_name(name: object) -> bool:
     return isinstance(name, str) and name.removeprefix("model.").split(".", 1)[0] == "lm_head"
 
 
-# "2511" as a standalone number, so `qwen_image_edit_2511_fp8` and `Qwen-Image-Edit-2511-Lightning` match but a
-# longer number such as `25110` does not.
-_EDIT_2511_TOKEN_RE = re.compile(r"(?:^|[^0-9])2511(?:[^0-9]|$)")
-
-
 def _is_qwen_image_edit_2511(sd: Mapping[Any, Any], config: AnyModelConfig) -> bool:
     """Whether a single file is Qwen-Image-Edit-2511, the one Edit build trained with `zero_cond_t`.
 
@@ -110,9 +106,7 @@ def _is_qwen_image_edit_2511(sd: Mapping[Any, Any], config: AnyModelConfig) -> b
     """
     if "__index_timestep_zero__" in sd:
         return True
-    if getattr(config, "variant", None) != QwenImageVariantType.Edit:
-        return False
-    return any(_EDIT_2511_TOKEN_RE.search(name) for name in (Path(config.path).stem, config.name))
+    return names_qwen_image_edit_2511(config)
 
 
 class _QwenVLEncoderTokenizerSizing:
