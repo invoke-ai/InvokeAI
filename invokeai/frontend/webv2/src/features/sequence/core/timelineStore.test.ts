@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { moveClip, moveRegion, removeClip, updateTrack } from './edits';
 import { highlightedTake } from './regions';
 import { FORMAT_24, makeClip, makeDocument, makeRegion, SECOND } from './sequence.testing';
-import { chosenTake, createTimelineStore } from './timelineStore';
+import { createTimelineStore } from './timelineStore';
 
 const twoClips = makeDocument({
   clips: [makeClip('v'), makeClip('w', { start: 4 * SECOND })],
@@ -60,28 +60,21 @@ describe('timeline store', () => {
     return createTimelineStore({ ...twoClips, regions: [{ ...region, segments }] });
   };
 
-  it('highlights a new take in place of the accepted one, and never in place of one still to be decided', () => {
-    const highlighted = (acceptedId: string | null, chosenId?: string) => {
-      const store = staged(acceptedId);
-      if (chosenId) {
-        store.chooseTake('r-seg0', chosenId);
-      }
-      store.absorbCandidates(new Map([['r-seg0', [take('c'), take('d')]]]));
+  it('highlights the newest take as it arrives, whatever was highlighted, and lets a preview play on', () => {
+    const store = staged('a');
+    const highlighted = () => {
       const { chosenTakes, document } = store.getSnapshot();
       return highlightedTake(document.regions[0]!.segments[0]!, chosenTakes['r-seg0'])!.id;
     };
-    expect(highlighted('a')).toBe('c');
-    expect(highlighted('a', 'a')).toBe('c');
-    expect(highlighted('a', 'b')).toBe('b');
-    expect(highlighted(null)).toBe('b');
+    expect(highlighted()).toBe('a');
+    store.absorbCandidates(new Map([['r-seg0', [take('c'), take('d')]]]));
+    expect(highlighted()).toBe('d');
 
-    const store = staged('a');
-    store.requestAudition({ candidateId: 'a', itemId: 'r', segmentId: 'r-seg0' });
-    store.absorbCandidates(new Map([['r-seg0', [take('c')]]]));
-    // The previewed take stays the one Accept and Discard act on; the new one follows once the preview ends.
-    expect(chosenTake(store.getSnapshot(), 'r-seg0')).toBe('a');
-    store.endAudition();
-    expect(chosenTake(store.getSnapshot(), 'r-seg0')).toBe('c');
+    store.chooseTake('r-seg0', 'b');
+    store.requestAudition({ candidateId: 'b', itemId: 'r', segmentId: 'r-seg0' });
+    store.absorbCandidates(new Map([['r-seg0', [take('e')]]]));
+    expect(highlighted()).toBe('e');
+    expect(store.getSnapshot().audition?.candidateId).toBe('b');
   });
 
   it('gives up a preview still looked up on a seek, but not on playback moving the playhead', () => {

@@ -6,7 +6,6 @@ import type { EditError, EditResult } from './edits';
 
 import { allSegments, type ClipFramesMode, type SequenceDocument, withCandidates } from './document';
 import { takeDocument, type TakeRef } from './monitor';
-import { highlightedTake } from './regions';
 import { spanItem } from './timelineGesture';
 import { clampPps } from './timelineScale';
 
@@ -58,7 +57,7 @@ export interface TimelineState {
   span: TimelineSpan | null;
   /** Null mid-press means the press was cancelled, so its handler must drop it. */
   marking: TimelineMarking | null;
-  /** The take highlighted in the staging strip, by segment; workspace state, read through `chosenTake`. */
+  /** The take highlighted in the staging strip, by segment; workspace state, read through `highlightedTake`. */
   chosenTakes: Readonly<Record<string, string>>;
   /** Workspace state, so neither saved nor undone. */
   audition: TimelineAudition | null;
@@ -132,10 +131,6 @@ const keepAudition = (state: TimelineState, document: SequenceDocument): Timelin
     ? { ...audition, document: { ...next, inOut: shown.inOut } }
     : null;
 };
-
-/** The take chosen in a segment, for `highlightedTake`: while one is previewed, that one, whatever arrives meanwhile. */
-export const chosenTake = ({ audition, chosenTakes }: TimelineState, segmentId: string): string | undefined =>
-  audition?.segmentId === segmentId ? audition.candidateId : chosenTakes[segmentId];
 
 /** What the monitor plays: the take being previewed, else the sequence. */
 export const monitoredDocument = ({ audition, document }: TimelineState): SequenceDocument =>
@@ -222,8 +217,8 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
       return null;
     },
     /**
-     * Adds run results to every document in the history too, so neither undo nor redo drops them. The first new take is
-     * highlighted, unless the highlight is on one still to be accepted or discarded, or being previewed.
+     * Adds run results to every document in the history too, so neither undo nor redo drops them. The newest take is
+     * highlighted, so that Play take plays what was just made; a preview under way plays on.
      */
     absorbCandidates: (arrivals: NonNullable<ReturnType<typeof candidateArrivals>>) => {
       const state = store.getSnapshot();
@@ -235,11 +230,12 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
         const chosenTakes = { ...state.chosenTakes };
         for (const segment of allSegments(document)) {
           const known = new Set(segment.candidates.map((candidate) => candidate.id));
-          const first = arrivals.get(segment.id)?.find((candidate) => !known.has(candidate.id));
-          const highlighted = highlightedTake(segment, chosenTakes[segment.id]);
-          if (first) {
-            chosenTakes[segment.id] =
-              highlighted && highlighted.id !== segment.acceptedCandidateId ? highlighted.id : first.id;
+          const newest = arrivals
+            .get(segment.id)
+            ?.filter((candidate) => !known.has(candidate.id))
+            .at(-1);
+          if (newest) {
+            chosenTakes[segment.id] = newest.id;
           }
         }
         patch({

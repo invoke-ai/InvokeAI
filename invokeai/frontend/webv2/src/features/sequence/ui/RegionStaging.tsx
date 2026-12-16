@@ -5,7 +5,6 @@ import { Badge, HStack, Icon, Image, Spinner, Text } from '@chakra-ui/react';
 import { galleryVideoUrls } from '@features/gallery/utility';
 import { acceptCandidate, discardCandidates } from '@features/sequence/core/edits';
 import { highlightedTake } from '@features/sequence/core/regions';
-import { chosenTake } from '@features/sequence/core/timelineStore';
 import { Button, IconButton } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlayIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react';
@@ -178,7 +177,7 @@ const SegmentStaging = ({
   const port = useSequenceGeneration();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
-  const chosenId = useTimeline((state) => chosenTake(state, segment.id));
+  const chosenId = useTimeline((state) => state.chosenTakes[segment.id]);
   const { candidates } = segment;
   const inFlight = useMemo(
     () => port.pending.filter((item) => item.segmentId === segment.id).map((item) => item.queueItemId),

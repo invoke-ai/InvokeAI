@@ -8,7 +8,6 @@ import { galleryImages, galleryItems } from '@features/gallery';
 import { addSoundtrack, fitRegion } from '@features/sequence/core/edits';
 import { highlightedTake, regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
 import { type FrameRate, snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
-import { chosenTake } from '@features/sequence/core/timelineStore';
 import {
   createVideoConditioningClip,
   createVideoSourceClip,
@@ -355,7 +354,7 @@ export const usePlayTake = () => {
   const lookUp = useTakeLookup();
   return useCallback(
     async (itemId: string, segment: Region['segments'][number], candidateId?: string) => {
-      const take = highlightedTake(segment, candidateId ?? chosenTake(store.getSnapshot(), segment.id));
+      const take = highlightedTake(segment, candidateId ?? store.getSnapshot().chosenTakes[segment.id]);
       const request = take?.videoName && store.requestAudition({ candidateId: take.id, itemId, segmentId: segment.id });
       if (!take?.videoName || !request) {
         return;
