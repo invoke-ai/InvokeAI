@@ -15,6 +15,7 @@ import {
   moveClip,
   removeClip,
   setClipAppearance,
+  setInOut,
   splitClip,
   trimClip,
   unlinkClip,
@@ -41,6 +42,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   AudioLinesIcon,
   BlendIcon,
+  BracketsIcon,
   EyeIcon,
   EyeOffIcon,
   FastForwardIcon,
@@ -647,6 +649,10 @@ const ClipMenu = ({
     [clip.id, edit, store]
   );
   const remove = useCallback(() => edit((doc) => removeClip(doc, clip.id)), [clip.id, edit]);
+  const markSelection = useCallback(
+    () => edit((doc) => setInOut(doc, { end: clipEnd(clip), start: clip.start })),
+    [clip, edit]
+  );
   const hasRoomAfter = useTimeline((state) => roomAt(state.document, clip.trackId, clipEnd(clip)) > 0);
   const lockedTrack = useTimeline((state) => {
     const track = state.document.tracks.find((candidate) => candidate.id === clip.trackId);
@@ -774,6 +780,12 @@ const ClipMenu = ({
                 </Menu.RadioItemGroup>
               </MenuHeadingGroup>
             ) : null}
+            <MenuActionItem
+              icon={BracketsIcon}
+              label={t('widgets.timeline.markSelection')}
+              value="markSelection"
+              onSelect={markSelection}
+            />
             <MenuActionItem
               icon={clip.hideName ? EyeIcon : EyeOffIcon}
               label={t(clip.hideName ? 'widgets.timeline.clipMenu.showName' : 'widgets.timeline.clipMenu.hideName')}

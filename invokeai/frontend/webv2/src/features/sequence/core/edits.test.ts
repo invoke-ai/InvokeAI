@@ -13,6 +13,7 @@ import {
   addTransition,
   discardCandidates,
   linkClips,
+  markInOut,
   moveClip,
   moveTrack,
   placeVideo,
@@ -22,6 +23,7 @@ import {
   removeTrackBlocker,
   removeTransition,
   setClipAppearance,
+  setInOut,
   setTransitionType,
   splitClip,
   trimClip,
@@ -902,5 +904,39 @@ describe('setClipAppearance', () => {
       { frames: 'headTail', hideName: true },
       { frames: 'headTail', hideName: true },
     ]);
+  });
+});
+
+describe('in to out', () => {
+  // A clip from 0 to 4 s.
+  const doc = makeDocument({
+    clips: [makeClip('v', { source: { in: 0, out: 4 * SECOND, stream: 'video', videoName: 'v.mp4' } })],
+    format: FORMAT_24,
+  });
+  const inOut = (result: EditResult) => expectDocument(result).inOut;
+
+  it('marks in or out around the frame at the playhead, keeping the other end only on its own side', () => {
+    const marked = expectDocument(markInOut(doc, 'start', 10.5 * FRAME_24));
+    // In alone runs to the content's end; out alone from zero.
+    expect(marked.inOut).toEqual({ end: 4 * SECOND, start: 10 * FRAME_24 });
+    expect(inOut(markInOut(doc, 'end', 2 * SECOND))).toEqual({ end: 2 * SECOND + FRAME_24, start: 0 });
+    expect(inOut(markInOut(marked, 'end', 2 * SECOND))).toEqual({ end: 2 * SECOND + FRAME_24, start: 10 * FRAME_24 });
+    // In and out at the same playhead mark its one frame; out on the last frame runs to the content's end.
+    expect(inOut(markInOut(marked, 'end', 10.5 * FRAME_24))).toEqual({ end: 11 * FRAME_24, start: 10 * FRAME_24 });
+    expect(inOut(markInOut(marked, 'end', 4 * SECOND - FRAME_24))).toEqual({ end: 4 * SECOND, start: 10 * FRAME_24 });
+    // Out before in drops in to zero; in after out runs to the end.
+    expect(inOut(markInOut(marked, 'end', 5 * FRAME_24))).toEqual({ end: 6 * FRAME_24, start: 0 });
+    const out = expectDocument(markInOut(doc, 'end', SECOND));
+    expect(inOut(markInOut(out, 'start', 2 * SECOND))).toEqual({ end: 4 * SECOND, start: 2 * SECOND });
+  });
+
+  it('leaves the document alone for an empty range or a sequence without content, and clears to null', () => {
+    expect(expectDocument(markInOut(doc, 'start', 4 * SECOND))).toBe(doc);
+    const empty = makeDocument();
+    expect(expectDocument(markInOut(empty, 'start', 0))).toBe(empty);
+    // A clip's span off the frame grid is snapped onto it, which the document requires.
+    const set = expectDocument(setInOut(doc, { end: 2 * SECOND + 48, start: FRAME_24 }));
+    expect(set.inOut).toEqual({ end: 2 * SECOND, start: FRAME_24 });
+    expect(inOut(setInOut(set, null))).toBeNull();
   });
 });

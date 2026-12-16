@@ -158,3 +158,39 @@ export const lastFrame = (doc: SequenceDocument): number => {
   const frame = frameTicks(doc);
   return Math.max(0, Math.floor((contentEnd(doc) - 1) / frame) * frame);
 };
+
+export interface LoopRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * What looped playback repeats: in to out cut to the content, or the whole content without in to out or when it
+ * encloses none of it. Null without content.
+ */
+export const loopRange = (doc: SequenceDocument): LoopRange | null => {
+  const end = contentEnd(doc);
+  const start = doc.inOut?.start ?? 0;
+  const stop = Math.min(doc.inOut?.end ?? end, end);
+  if (start < stop) {
+    return { end: stop, start };
+  }
+  return end > 0 ? { end, start: 0 } : null;
+};
+
+/**
+ * The next picture change after `t` (inside `range`): `at` is when it comes, `shows` the tick it shows. Looping, the
+ * range's end is always one: playback wraps there to the start. Null when the picture never changes.
+ */
+export const nextLoopChange = (
+  doc: SequenceDocument,
+  t: number,
+  range: LoopRange | null,
+  media: MediaTicks = {}
+): { at: number; shows: number; wraps: boolean } | null => {
+  const next = nextPictureChange(doc, t, media);
+  if (range && (next === null || next >= range.end)) {
+    return { at: range.end, shows: range.start, wraps: true };
+  }
+  return next === null ? null : { at: next, shows: next, wraps: false };
+};

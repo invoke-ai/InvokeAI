@@ -12,7 +12,7 @@ import type {
 } from './document';
 import type { FrameRate } from './ticks';
 
-import { clipEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
+import { clipEnd, contentEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
 import { acceptedSegments, fitRegionToModel, type ModelFrameGrid, segmentBounds, segmentPlayTicks } from './regions';
 import { MAX_RENDER_TICKS } from './render';
 import { nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
@@ -1768,4 +1768,36 @@ export const roomAt = (doc: SequenceDocument, trackId: string, at: number): numb
     return 0;
   }
   return Math.min(Infinity, ...items.filter((item) => item.start > at).map((item) => item.start - at));
+};
+
+const unchanged = (doc: SequenceDocument): EditResult => ({ blockedRegionIds: [], document: doc, ok: true });
+
+/**
+ * Sets in to out, its ends snapped to the frame grid; null clears it. A range that would be empty, or a sequence
+ * without a format, leaves the document as it is.
+ */
+export const setInOut = (doc: SequenceDocument, range: { start: number; end: number } | null): EditResult => {
+  if (!range) {
+    return commit(doc, { ...doc, inOut: null });
+  }
+  const start = Math.max(0, snap(doc, range.start));
+  const end = snap(doc, range.end);
+  return doc.format && start < end ? commit(doc, { ...doc, inOut: { end, start } }) : unchanged(doc);
+};
+
+/**
+ * Marks in (`start`) at the start of the frame under `at`, or out (`end`) after it, so the range includes that frame
+ * either way. The other end stays while it lies on its own side, else becomes the content's end, or zero; with no
+ * content the document is left as it is.
+ */
+export const markInOut = (doc: SequenceDocument, edge: 'start' | 'end', at: number): EditResult => {
+  if (contentEnd(doc) === 0) {
+    return unchanged(doc);
+  }
+  const frame = frameTicks(doc);
+  const mark = Math.floor(at / frame) * frame;
+  const current = doc.inOut;
+  return edge === 'start'
+    ? setInOut(doc, { end: current && current.end > mark ? current.end : contentEnd(doc), start: mark })
+    : setInOut(doc, { end: mark + frame, start: current && current.start <= mark ? current.start : 0 });
 };

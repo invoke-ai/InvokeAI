@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Track } from './document';
 
-import { lastFrame, monitorFrame, nextPictureChange } from './monitor';
+import { lastFrame, loopRange, monitorFrame, nextLoopChange, nextPictureChange } from './monitor';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const track = (id: string, kind: Track['kind'], flags: Partial<Track> = {}): Track => ({
@@ -169,5 +169,37 @@ describe('monitorFrame', () => {
     });
     expect(sound([...TRACKS.slice(0, 3), track('a2', 'audio', { solo: true })])).toMatchObject({ videoName: 's2.mp4' });
     expect(sound([...TRACKS.slice(0, 3), track('a2', 'audio', { off: true, solo: true })])).toBeNull();
+  });
+});
+
+describe('loop range', () => {
+  // Clips at 0-2 s and 4-6 s.
+  const doc = makeDocument({
+    clips: [makeClip('a'), makeClip('b', { start: 4 * SECOND })],
+    format: FORMAT_24,
+    tracks: TRACKS,
+  });
+
+  it('repeats in to out cut to the content, else the whole content', () => {
+    const at = (start: number, end: number) => loopRange({ ...doc, inOut: { end, start } });
+    expect(at(SECOND, 3 * SECOND)).toEqual({ end: 3 * SECOND, start: SECOND });
+    expect(at(SECOND, 9 * SECOND)).toEqual({ end: 6 * SECOND, start: SECOND });
+    // In to out left past the content after it shrank encloses nothing.
+    expect(at(7 * SECOND, 9 * SECOND)).toEqual({ end: 6 * SECOND, start: 0 });
+    expect(loopRange(doc)).toEqual({ end: 6 * SECOND, start: 0 });
+    expect(loopRange(makeDocument())).toBeNull();
+  });
+
+  it('counts the wrap at the range end as the next picture change, showing the range start', () => {
+    const range = { end: 5 * SECOND, start: SECOND };
+    expect(nextLoopChange(doc, SECOND, range)).toEqual({ at: 2 * SECOND, shows: 2 * SECOND, wraps: false });
+    expect(nextLoopChange(doc, 4 * SECOND, range)).toEqual({ at: 5 * SECOND, shows: SECOND, wraps: true });
+    // Looping inside one clip, where the picture would never change.
+    expect(nextLoopChange(doc, 4.5 * SECOND, { end: 6 * SECOND, start: 4 * SECOND })).toEqual({
+      at: 6 * SECOND,
+      shows: 4 * SECOND,
+      wraps: true,
+    });
+    expect(nextLoopChange(doc, 4.5 * SECOND, null)).toEqual({ at: 6 * SECOND, shows: 6 * SECOND, wraps: false });
   });
 });

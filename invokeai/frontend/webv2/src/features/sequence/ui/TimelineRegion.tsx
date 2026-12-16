@@ -25,6 +25,7 @@ import {
   removeKeyframe,
   removeRegion,
   resizeRegion,
+  setInOut,
   setRegionHideName,
   setRegionPrompt,
   unlinkKeyframe,
@@ -41,6 +42,7 @@ import { Field } from '@platform/ui/Field';
 import { MenuActionItem, useContextMenu } from '@platform/ui/Menu';
 import { toaster } from '@platform/ui/toaster';
 import {
+  BracketsIcon,
   EyeIcon,
   EyeOffIcon,
   FilmIcon,
@@ -627,6 +629,10 @@ const RegionMenu = ({
     [edit, region.hideName, region.id]
   );
   const detach = useCallback(() => edit((doc) => detachRegion(doc, region.id)), [edit, region.id]);
+  const markSelection = useCallback(
+    () => edit((doc) => setInOut(doc, { end: region.start + region.duration, start: region.start })),
+    [edit, region.duration, region.start]
+  );
   const first = region.keyframes.find((keyframe) => keyframe.at === 0);
   const last = region.keyframes.find((keyframe) => keyframe.at === region.duration && keyframe.at > 0);
 
@@ -644,6 +650,12 @@ const RegionMenu = ({
         label={t('widgets.timeline.region.prompt')}
         value="prompt"
         onSelect={onEditPrompt}
+      />
+      <MenuActionItem
+        icon={BracketsIcon}
+        label={t('widgets.timeline.markSelection')}
+        value="markSelection"
+        onSelect={markSelection}
       />
       <MenuActionItem
         icon={region.hideName ? EyeIcon : EyeOffIcon}

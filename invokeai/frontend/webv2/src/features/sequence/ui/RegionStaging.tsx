@@ -8,7 +8,7 @@ import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { Button, IconButton } from '@platform/ui/Button';
 import { toaster } from '@platform/ui/toaster';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { panelMediaIgnored, useOneAtATime, useRegionGenerate, useSoundtrackGenerate } from './regionGeneration';
@@ -90,6 +90,20 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
   const { t } = useTranslation();
   const generate = useRegionGenerate(region.id);
   const run = useCallback(() => void generate.run(), [generate]);
+  const { claimInvoke, videoValues } = useSequenceGeneration();
+  const ignored = panelMediaIgnored(videoValues);
+  const { label, unavailableReason } = generate;
+  // The latest run, so the claim is re-published only when what Invoke says changes.
+  const runClaimed = useEffectEvent((prepend: boolean) => generate.run(undefined, prepend));
+  // While this region is selected, the main Invoke runs its Generate.
+  useEffect(() => {
+    const description = t('widgets.timeline.region.invokeTarget', { label });
+    return claimInvoke({
+      description: ignored ? `${description} ${t('widgets.timeline.region.panelMediaIgnored')}` : description,
+      run: (prepend) => runClaimed(prepend),
+      unavailableReason,
+    });
+  }, [claimInvoke, ignored, label, t, unavailableReason]);
 
   return (
     <HStack

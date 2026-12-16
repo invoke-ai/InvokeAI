@@ -17,7 +17,7 @@ import {
 } from '@features/video';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { createKeyedTransientStoreCore, type KeyedTransientStoreCore } from '@platform/state/externalStoreCore';
-import { getCachedAutoBoardId } from '@workbench/invocationPreparation';
+import { claimVideoInvoke, getCachedAutoBoardId } from '@workbench/invocationPreparation';
 import { findRepeatedWorkflowItem } from '@workbench/projects/projectHalves';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectId, useActiveProjectSelector, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
@@ -177,19 +177,32 @@ const useSequenceGenerationPort = (
   );
 
   return useMemo<SequenceGenerationPort>(() => {
-    const values = normalizeVideoWidgetValues(rawVideoValues);
-    const videoValues = values && models ? syncVideoWidgetValuesWithModels(values, models) : values;
+    const toPortValues = (raw: unknown) => {
+      const values = normalizeVideoWidgetValues(raw);
+      const synced = values && models ? syncVideoWidgetValuesWithModels(values, models) : values;
+      return synced?.model ? synced : null;
+    };
     return {
       cancel: (queueItemIds, quiet) =>
         queueItemIds.forEach((queueItemId) =>
           store.commands.queue.cancel(projectId, queueItemId, quiet ? null : undefined)
         ),
+      claimInvoke: claimVideoInvoke,
       pending,
-      submit: (segments) =>
-        store.commands.generation.submitSequenceSegments({ backendSupportsCancellation: true, projectId, segments }),
+      readVideoValues: () => {
+        const project = store.queries.getProject(projectId);
+        return project ? toPortValues(getProjectWidgetValues(project, 'video')) : null;
+      },
+      submit: (segments, prepend) =>
+        store.commands.generation.submitSequenceSegments({
+          backendSupportsCancellation: true,
+          ...(prepend ? { prepend } : {}),
+          projectId,
+          segments,
+        }),
       runProgress,
       validate: (candidate) => getVideoWidgetValidationReasons(candidate, models),
-      videoValues: videoValues?.model ? videoValues : null,
+      videoValues: toPortValues(rawVideoValues),
     };
   }, [models, pending, projectId, rawVideoValues, runProgress, store]);
 };

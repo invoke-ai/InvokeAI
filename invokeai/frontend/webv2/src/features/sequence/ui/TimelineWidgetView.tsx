@@ -9,9 +9,11 @@ import { clipEnd } from '@features/sequence/core/document';
 import {
   type PlacedVideo,
   placeVideos,
+  markInOut,
   removeClip,
   removeRegion,
   removeTransition,
+  setInOut,
   setKeyframe,
   splitClip,
 } from '@features/sequence/core/edits';
@@ -90,6 +92,10 @@ const TIMELINE_HOTKEYS = [
   // A focused playhead keeps Home and End: they move it to the timeline's start and end.
   { defaultKeys: ['home'], id: 'timeline.goToStart', titleKey: 'widgets.timeline.commands.goToStart' },
   { defaultKeys: ['end'], id: 'timeline.goToEnd', titleKey: 'widgets.timeline.commands.goToEnd' },
+  { defaultKeys: ['i'], id: 'timeline.markIn', titleKey: 'widgets.timeline.commands.markIn' },
+  { defaultKeys: ['o'], id: 'timeline.markOut', titleKey: 'widgets.timeline.commands.markOut' },
+  { defaultKeys: ['alt+x'], id: 'timeline.clearMarks', titleKey: 'widgets.timeline.commands.clearMarks' },
+  { defaultKeys: ['shift+l'], id: 'timeline.toggleLoop', titleKey: 'widgets.timeline.commands.toggleLoop' },
 ] as const;
 
 type TimelineCommandId = (typeof TIMELINE_HOTKEYS)[number]['id'];
@@ -288,6 +294,14 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
         store.setPlayhead(0);
       } else if (id === 'timeline.goToEnd') {
         store.setPlayhead(lastFrame(document));
+      } else if (id === 'timeline.markIn') {
+        edit((doc) => markInOut(doc, 'start', playhead));
+      } else if (id === 'timeline.markOut') {
+        edit((doc) => markInOut(doc, 'end', playhead));
+      } else if (id === 'timeline.clearMarks') {
+        edit((doc) => setInOut(doc, null));
+      } else if (id === 'timeline.toggleLoop') {
+        store.setLoop(!store.getSnapshot().loop);
       } else if (id === 'timeline.rangeTool') {
         store.setTool(store.getSnapshot().tool === 'range' ? 'select' : 'range');
       } else if (id === 'timeline.split' && selected && selected.start < playhead && playhead < clipEnd(selected)) {

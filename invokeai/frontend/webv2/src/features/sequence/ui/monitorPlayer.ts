@@ -1,7 +1,14 @@
 import type { TimelineStore } from '@features/sequence/core/timelineStore';
 
 import { contentEnd } from '@features/sequence/core/document';
-import { lastFrame, type MonitorSource, monitorFrame, nextPictureChange } from '@features/sequence/core/monitor';
+import {
+  lastFrame,
+  loopRange,
+  type MonitorFrame,
+  monitorFrame,
+  type MonitorSource,
+  nextLoopChange,
+} from '@features/sequence/core/monitor';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
@@ -45,6 +52,10 @@ interface Slot {
   playRequested: boolean;
   /** The frame its last assignment seeks to is decoded, so it can be shown without a held or stale frame. */
   ready: boolean;
+  /** How long its last seek took (seconds): a seek while playing lands that far behind the clock. */
+  seekCost: number;
+  /** When its running seek started (performance.now()); NaN for one issued before its metadata loaded, which is not timed. */
+  seekSince: number;
   /** Seconds its latest seek asked for; a `seeked` that lands elsewhere is an older seek's. */
   target: number;
 }
@@ -57,6 +68,15 @@ const LEAD_FRAMES = 2;
 const MAX_WAIT_MS = 1000;
 /** A seek lands within this of its target (seconds). */
 const SEEK_TOLERANCE = 0.02;
+/**
+ * Sound further than this from the clock (seconds) is sought to it. Above the ~80 ms an audio element's clock reads
+ * behind its picture, within the ~125 ms late sound stays in sync to the eye.
+ */
+const SOUND_DRIFT = 0.12;
+/** After its first correction per key, sound is re-synced at most this often (ms), so drift never builds a seek loop. */
+const SOUND_RESYNC_MS = 2000;
+/** A sound correction aims at most this far (seconds) past the clock, whatever its last seek cost. */
+const MAX_SOUND_AIM = 0.5;
 
 const toTicks = (seconds: number) => seconds * TICKS_PER_SECOND;
 
@@ -135,6 +155,8 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         pending: null,
         playRequested: false,
         ready: false,
+        seekCost: 0,
+        seekSince: 0,
         target: 0,
       };
       el.muted = el !== sound;
@@ -154,7 +176,13 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
           if (held.pending !== null) {
             el.currentTime = held.target = held.pending;
             held.pending = null;
-          } else if (held.awaiting && !el.seeking && Math.abs(el.currentTime - held.target) < SEEK_TOLERANCE) {
+            held.seekSince = el.readyState >= HTMLMediaElement.HAVE_METADATA ? performance.now() : Number.NaN;
+            return;
+          }
+          if (!Number.isNaN(held.seekSince)) {
+            held.seekCost = (performance.now() - held.seekSince) / 1000;
+          }
+          if (held.awaiting && !el.seeking && Math.abs(el.currentTime - held.target) < SEEK_TOLERANCE) {
             markReady(held);
           }
         },
@@ -210,7 +238,35 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     /** Playing: the clock holds at `at` while the source `key` is not ready at its cut. */
     let wait: { at: number; key: string; since: number } | null = null;
     let gaveUp: string | null = null;
-    let upcoming: { at: number | null; doc: unknown; from: number; media: unknown } | null = null;
+    let upcoming: {
+      doc: unknown;
+      from: number;
+      media: unknown;
+      next: ReturnType<typeof nextLoopChange>;
+      range: unknown;
+    } | null = null;
+    /**
+     * Counts loop wraps; keys carry it, so the pass after a wrap is a new source to every slot even when it replays
+     * the same clip, and is preloaded like the far side of a cut.
+     */
+    let lap = 0;
+    const lapped = (source: MonitorSource, pass: number): MonitorSource => ({
+      ...source,
+      key: `${pass}/${source.key}`,
+    });
+    const frameAt = (t: number, pass = lap): MonitorFrame => {
+      const { document, mediaTicks } = store.getSnapshot();
+      const { picture, sound } = monitorFrame(document, t, mediaTicks);
+      return {
+        picture: picture?.kind === 'video' ? { kind: 'video', ...lapped(picture, pass) } : picture,
+        sound: sound && lapped(sound, pass),
+      };
+    };
+    /** The range playback repeats, or null when it plays through. */
+    const looping = () => {
+      const { document, loop } = store.getSnapshot();
+      return loop ? loopRange(document) : null;
+    };
 
     const halt = (held: Slot) => {
       held.el.pause();
@@ -222,6 +278,8 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         held.pending = seconds;
       } else {
         held.el.currentTime = held.target = seconds;
+        // A seek before the metadata loads waits for the load, which a seek while playing does not.
+        held.seekSince = held.el.readyState >= HTMLMediaElement.HAVE_METADATA ? performance.now() : Number.NaN;
       }
     };
     /**
@@ -237,6 +295,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       const retry = held.failedIn !== null && held.failedIn !== seekGeneration;
       if (held.name !== source.videoName || retry) {
         held.name = source.videoName;
+        held.seekCost = 0;
         held.failedIn = url === null ? seekGeneration : null;
         if (url === null) {
           held.el.removeAttribute('src');
@@ -295,8 +354,8 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
 
     /** Paused: show the frame at the playhead; a new source shows black until its frame is decoded. */
     const still = () => {
-      const { document, mediaTicks, playhead } = store.getSnapshot();
-      const { picture } = monitorFrame(document, playhead, mediaTicks);
+      const { playhead } = store.getSnapshot();
+      const { picture } = frameAt(playhead);
       [...slots, audio].forEach(halt);
       stillSlot = null;
       let shown: Slot | 'image' | null = null;
@@ -332,18 +391,26 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       notify(shown, null);
     };
 
-    const nextChange = (t: number): number | null => {
+    const nextChange = (t: number) => {
       const { document, mediaTicks } = store.getSnapshot();
+      const range = looping();
       const fresh =
         upcoming &&
         upcoming.doc === document &&
         upcoming.media === mediaTicks &&
+        upcoming.range === `${range?.start}:${range?.end}` &&
         upcoming.from <= t &&
-        (upcoming.at === null || t < upcoming.at);
+        (upcoming.next === null || t < upcoming.next.at);
       if (!fresh) {
-        upcoming = { at: nextPictureChange(document, t, mediaTicks), doc: document, from: t, media: mediaTicks };
+        upcoming = {
+          doc: document,
+          from: t,
+          media: mediaTicks,
+          next: nextLoopChange(document, t, range, mediaTicks),
+          range: `${range?.start}:${range?.end}`,
+        };
       }
-      return upcoming!.at;
+      return upcoming!.next;
     };
 
     /**
@@ -351,9 +418,8 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
      * picture source that is due but not ready, so the clock holds for it.
      */
     const present = (t: number): string | null => {
-      const { document, mediaTicks } = store.getSnapshot();
-      const frame = frameTicks(document);
-      const { picture, sound: heard } = monitorFrame(document, t, mediaTicks);
+      const frame = frameTicks(store.getSnapshot().document);
+      const { picture, sound: heard } = frameAt(t);
       let target: Slot | null = null;
       let due: string | null = null;
       if (picture?.kind === 'video') {
@@ -388,7 +454,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
 
       const next = nextChange(t);
       const coming =
-        next !== null && next - t < PRELOAD_TICKS ? monitorFrame(document, next, mediaTicks).picture : null;
+        next !== null && next.at - t < PRELOAD_TICKS ? frameAt(next.shows, lap + Number(next.wraps)).picture : null;
       let comingKey: string | null = null;
       // The slot already loading the next source keeps it, even where a gap left nothing on show.
       const idle =
@@ -398,10 +464,11 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         comingKey = coming.key;
         // Read from a little before the cut, so the frame on the cut is the cut's own; never before its in-point.
         const seekTo = Math.max(coming.from, coming.at - LEAD_FRAMES * frame);
-        if (idle.key !== coming.key) {
-          assign(idle, coming, next, seekTo);
+        // The same mapping can be wanted from another point, as when the in mark moves while looping.
+        if (idle.key !== coming.key || (idle.pending ?? idle.target) !== seekTo / TICKS_PER_SECOND) {
+          assign(idle, coming, next.shows, seekTo);
         }
-        if (seekTo < coming.at && next - t <= coming.at - seekTo) {
+        if (seekTo < coming.at && next.at - t <= coming.at - seekTo) {
           start(idle);
         }
       }
@@ -424,8 +491,21 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         const drift = Math.abs(toTicks(audio.el.currentTime) - heard.at);
         // Past the end of its sound (shorter than the clip) there is nothing to seek to.
         const audible = !audio.el.ended && heard.at < toTicks(audio.el.duration);
-        if (audible && !audio.el.seeking && audio.el.readyState >= 2 && drift > LEAD_FRAMES * frame) {
-          seek(audio, heard.at);
+        // A seek in a long-GOP file takes hundreds of ms and lands that far behind, so it is aimed where the clock will
+        // be when it lands; past the first per key, corrections are spaced out so they never chain into a seek loop.
+        // A paused element (sound refused) is not re-sought; it would only seek every resync.
+        if (
+          audible &&
+          !audio.el.paused &&
+          !audio.el.seeking &&
+          audio.el.readyState >= 2 &&
+          drift > toTicks(SOUND_DRIFT) &&
+          (audio.corrected !== audio.key || performance.now() - audio.seekSince > SOUND_RESYNC_MS)
+        ) {
+          audio.corrected = audio.key;
+          // Capped and kept before its end: an aim past the end would end the element, silent for the rest of the clip.
+          const aim = heard.at + toTicks(Math.min(audio.seekCost, MAX_SOUND_AIM));
+          seek(audio, Math.min(aim, toTicks(audio.el.duration) - frame));
         }
         start(audio);
       }
@@ -440,7 +520,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
 
     const tick = (now: number) => {
       frameRequest = requestAnimationFrame(tick);
-      const { document, mediaTicks } = store.getSnapshot();
+      const { document } = store.getSnapshot();
       const frame = frameTicks(document);
       // An animation frame can be stamped before the anchor's performance.now().
       let t = anchor.t + toTicks(Math.max(0, now - anchor.now) / 1000);
@@ -451,7 +531,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         const fromElement = toTicks(shown.el.currentTime) - shown.offset;
         const advanced = shown.el.currentTime !== shown.lastTime;
         shown.lastTime = shown.el.currentTime;
-        if (monitorFrame(document, fromElement, mediaTicks).picture?.key === shown.key) {
+        if (frameAt(fromElement).picture?.key === shown.key) {
           if (fromElement < t - LEAD_FRAMES * frame && shown.corrected !== shown.key) {
             shown.corrected = shown.key;
             seek(shown, t + shown.offset);
@@ -471,6 +551,18 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         // Playback never steps back; only a user seek moves the anchor back.
         t = Math.max(t, anchor.t);
       }
+      const range = looping();
+      // Where the outgoing picture's last frame is, which a wrap does not continue from.
+      let outgoingAt = t;
+      if (range && t >= range.end) {
+        // The wrap is a cut to the range's start: the next lap's sources, preloaded ahead of it, take over.
+        lap += 1;
+        outgoingAt = range.end;
+        t = range.start;
+        wait = null;
+        gaveUp = null;
+        rearmCorrection();
+      }
       anchor = { now, t };
       const end = contentEnd(document);
       if (t >= end) {
@@ -488,21 +580,28 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         if (!wait && visible && visible !== 'image' && visible.key !== null) {
           // The outgoing picture holds its last frame, not one past its out-point.
           halt(visible);
-          seek(visible, t - frame + visible.offset);
+          seek(visible, outgoingAt - frame + visible.offset);
         }
         wait = { at: wait?.at ?? t, key: due, since: wait?.since ?? now };
       }
     };
 
     /** A seek or a new play may leave a slot lagging again, with the same key: it gets its one correction again. */
-    const rearmCorrection = () => slots.forEach((held) => (held.corrected = null));
+    const rearmCorrection = () => [...slots, audio].forEach((held) => (held.corrected = null));
     const play = () => {
       const { document, playhead } = store.getSnapshot();
       const stop = lastFrame(document);
       if (ui.getSnapshot().playing || contentEnd(document) === 0) {
         return;
       }
-      const t = playhead >= stop ? 0 : playhead;
+      const range = looping();
+      const t = range
+        ? playhead >= range.start && playhead < range.end
+          ? playhead
+          : range.start
+        : playhead >= stop
+          ? 0
+          : playhead;
       // This click lets sound start, so a refused sound element is asked again.
       ui.patchSnapshot({ playing: true, soundBlocked: false });
       rearmCorrection();

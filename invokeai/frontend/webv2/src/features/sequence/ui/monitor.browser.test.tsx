@@ -1,6 +1,7 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
+import { markInOut, setInOut } from '@features/sequence/core/edits';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, SECOND } from '@features/sequence/core/sequence.testing';
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -189,5 +190,69 @@ describe('sequence monitor', () => {
     expect(store.getSnapshot().selectedId).toBeNull();
     await userEvent.keyboard('{Enter}');
     expect(store.getSnapshot().selectedId).toBe('one');
+  });
+
+  it('marks in to out with I and O, and loops over it with Loop on', async () => {
+    expect([keys.get('timeline.markIn'), keys.get('timeline.markOut')]).toEqual([['i'], ['o']]);
+    await act(() => store.setPlayhead(0.5 * SECOND));
+    await act(() => void commands.get('timeline.markIn')!());
+    await act(() => store.setPlayhead(0.9 * SECOND));
+    await act(() => void commands.get('timeline.markOut')!());
+    expect(store.getSnapshot().document.inOut).toEqual({ end: 22 * FRAME_24, start: 12 * FRAME_24 });
+    expect(host.querySelector('[data-testid="timeline-in-out"]')).not.toBeNull();
+
+    const loop = button('Loop playback');
+    await act(() => loop.click());
+    expect(loop.getAttribute('aria-pressed')).toBe('true');
+
+    const seen: number[] = [];
+    const unsubscribe = store.subscribe(() => seen.push(playhead()));
+    // Outside the range, playback starts from in.
+    await act(() => store.setPlayhead(0));
+    seen.length = 0;
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(seen.findIndex((t, index) => index > 0 && t < seen[index - 1]!)).toBeGreaterThan(0), {
+      timeout: 3000,
+    });
+    unsubscribe();
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(12 * FRAME_24);
+    expect(Math.max(...seen)).toBeLessThan(22 * FRAME_24);
+    expect(button('Pause')).not.toBeNull();
+    await vi.waitFor(() => tracksPlayhead(0));
+  });
+
+  it('keeps playing a one-frame loop, lap after lap', async () => {
+    await act(() => store.setPlayhead(0.5 * SECOND));
+    await act(() => void commands.get('timeline.markIn')!());
+    await act(() => void commands.get('timeline.markOut')!());
+    expect(store.getSnapshot().document.inOut).toEqual({ end: 13 * FRAME_24, start: 12 * FRAME_24 });
+    await act(() => button('Loop playback').click());
+    // A lap is a wrap: the playhead steps back.
+    let laps = 0;
+    let last = playhead();
+    const unsubscribe = store.subscribe(() => {
+      laps += Number(playhead() < last);
+      last = playhead();
+    });
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(laps).toBeGreaterThan(3), { timeout: 5000 });
+    unsubscribe();
+    expect(button('Pause')).not.toBeNull();
+  });
+
+  it('drops a handle drag whose in to out was cleared before its release', async () => {
+    await act(() => store.edit((doc) => setInOut(doc, { end: 21 * FRAME_24, start: 12 * FRAME_24 })));
+    const outHandle = () => host.querySelector<HTMLElement>('[data-edge="end"]')!;
+    const at = (x: number, buttons: number) => ({ bubbles: true, buttons, clientX: x, pointerId: 1 });
+    const { left } = outHandle().getBoundingClientRect();
+    await act(() => outHandle().dispatchEvent(new PointerEvent('pointerdown', { ...at(left, 1), button: 0 })));
+    await act(() => store.edit((doc) => setInOut(doc, null)));
+    await act(() => store.edit((doc) => markInOut(doc, 'start', 12 * FRAME_24)));
+    const range = store.getSnapshot().document.inOut!;
+    // Hovering, no button held, after the handles came back.
+    await act(() => outHandle().dispatchEvent(new PointerEvent('pointermove', at(left + 200, 0))));
+    await act(() => outHandle().dispatchEvent(new PointerEvent('pointermove', at(left + 200, 1))));
+    expect(outHandle().getAttribute('aria-valuenow')).toBe(String(range.end));
+    expect(store.getSnapshot().document.inOut).toEqual(range);
   });
 });

@@ -32,6 +32,8 @@ export interface TimelineState {
   future: readonly SequenceDocument[];
   pps: number;
   playhead: number;
+  /** Playback repeats in to out, or the whole content without it; view state, not saved. */
+  loop: boolean;
   /** The selected clip, transition or region. */
   selectedId: string | null;
   collapsedTrackIds: readonly string[];
@@ -90,6 +92,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     document,
     future: [],
     linkedSelection: true,
+    loop: false,
     mediaTicks: {},
     past: [],
     playhead: 0,
@@ -176,6 +179,7 @@ export const createTimelineStore = (document: SequenceDocument = createEmptySequ
     rememberMedia: (videoName: string, ticks: number) =>
       patch({ mediaTicks: { ...store.getSnapshot().mediaTicks, [videoName]: ticks } }),
     undo: () => step('past'),
+    setLoop: (loop: boolean) => patch({ loop }),
     select: (selectedId: string | null) => patch({ selectedId }),
     setLinkedSelection: (linkedSelection: boolean) => patch({ linkedSelection }),
     setPlayhead: (ticks: number) => patch({ playhead: Math.max(0, Math.round(ticks)) }),

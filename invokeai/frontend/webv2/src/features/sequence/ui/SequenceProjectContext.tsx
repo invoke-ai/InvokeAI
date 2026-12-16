@@ -52,15 +52,24 @@ export interface RunProgressSource {
 export interface SequenceGenerationPort {
   /** The Video panel's values, synced with the model catalog; null while it has none or no model. */
   videoValues: VideoWidgetValues | null;
+  /** The Video panel's values now, for a run to read as it starts: `videoValues` trails typing while it renders. */
+  readVideoValues(): VideoWidgetValues | null;
   /** Why the Video panel would refuse to run `values`; empty when it would run them. */
   validate(values: VideoWidgetValues): string[];
   /** Region runs still queued or running. */
   pending: readonly { queueItemId: string; segmentId: string }[];
-  submit(requests: readonly SegmentRequest[]): void;
+  /** `prepend` queues them ahead of the user's other pending work (Invoke Front). */
+  submit(requests: readonly SegmentRequest[], prepend?: boolean): void;
   /** `quiet` stops without the queue's own notice. */
   cancel(queueItemIds: readonly string[], quiet?: boolean): void;
   /** Each queued run's progress by queue item id; a run without any yet has none. */
   runProgress: RunProgressSource;
+  /** Makes the main Invoke (on the Video route) run `claim` instead of the panel, until the returned release. */
+  claimInvoke(claim: {
+    description: string;
+    unavailableReason: string | undefined;
+    run: (prepend: boolean) => Promise<void>;
+  }): () => void;
 }
 
 const SequenceGenerationContext = createContext<SequenceGenerationPort | null>(null);

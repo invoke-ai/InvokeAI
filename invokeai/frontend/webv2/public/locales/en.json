@@ -7209,9 +7209,19 @@
         "playPause": "Timeline: Play/Pause",
         "pause": "Timeline: Pause",
         "goToStart": "Timeline: Go to start",
-        "goToEnd": "Timeline: Go to end"
+        "goToEnd": "Timeline: Go to end",
+        "markIn": "Timeline: Mark in",
+        "markOut": "Timeline: Mark out",
+        "clearMarks": "Timeline: Clear in and out",
+        "toggleLoop": "Timeline: Loop playback"
       },
       "playhead": "Playhead",
+      "marks": {
+        "in": "In mark",
+        "out": "Out mark"
+      },
+      "markSelection": "Mark selection",
+      "loop": "Loop playback",
       "monitor": {
         "label": "Monitor",
         "play": "Play",
@@ -7370,6 +7380,7 @@
         "keyframeMissing": "A keyframe image is no longer in the gallery",
         "cannotGenerate": "This region cannot generate yet",
         "panelMediaIgnored": "Runs here leave out the Video panel's first and last frames, video to extend, conditioning clip and references",
+        "invokeTarget": "Invoke generates into the selected timeline region ({{label}}).",
         "grabFailed": "A frame of the clip could not be read",
         "takeMissing": "That take could not be read from the gallery, so it was not accepted.",
         "changedDuringGrab": "The timeline changed while frames were being read, so nothing was made. Try again.",

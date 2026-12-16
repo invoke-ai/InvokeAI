@@ -209,8 +209,9 @@ export const soundtrackValues = (values: VideoValues, clip: Clip, media: Gallery
   };
 };
 
-const withModel = (port: SequenceGenerationPort) => {
-  const values = port.videoValues;
+/** The panel's values with a model, or null; `fresh` reads them now, as a run must, rather than as last rendered. */
+const withModel = (port: SequenceGenerationPort, fresh = false) => {
+  const values = fresh ? port.readVideoValues() : port.videoValues;
   return values?.model ? (values as VideoWidgetValues & { model: VideoModel }) : null;
 };
 
@@ -226,7 +227,7 @@ export const withRegionFit =
   ) =>
   (document: SequenceDocument): EditResult => {
     const made = command(document);
-    const values = withModel(port);
+    const values = withModel(port, true);
     const regionId = made.ok ? regionIdOf(made.document) : undefined;
     if (!made.ok || !values || regionId === undefined) {
       return made;
@@ -357,9 +358,10 @@ const useRegionRun = () => {
   const edit = useTimelineEdit();
   return useCallback(
     // One lookup per region on the timeline: its Generate and an action's automatic run cannot queue it twice.
-    (regionId: string, segmentId?: string) =>
+    (regionId: string, segmentId?: string, prepend = false) =>
       runOnce(store, `run:${regionId}`, async () => {
-        const values = withModel(port);
+        // Read now: Invoke from the Video panel runs this in the same turn its prompt draft is flushed.
+        const values = withModel(port, true);
         const unfitted = store.getSnapshot().document;
         const region = unfitted.regions.find((candidate) => candidate.id === regionId);
         if (!values || !region || !unfitted.format) {
@@ -430,7 +432,8 @@ const useRegionRun = () => {
               },
               values: segment,
             }))
-            .filter(({ target }) => segmentId === undefined || target.segmentId === segmentId)
+            .filter(({ target }) => segmentId === undefined || target.segmentId === segmentId),
+          prepend
         );
       }),
     [edit, port, store, t]
@@ -455,8 +458,11 @@ export const useRegionGenerate = (regionId: string) => {
       : t('widgets.timeline.region.generate', { count });
 
   const start = useRegionRun();
-  /** Generates every part, or only `segmentId`'s. */
-  const run = useCallback((segmentId?: string) => start(regionId, segmentId), [regionId, start]);
+  /** Generates every part, or only `segmentId`'s; `prepend` queues ahead of other pending work (Invoke Front). */
+  const run = useCallback(
+    (segmentId?: string, prepend?: boolean) => start(regionId, segmentId, prepend),
+    [regionId, start]
+  );
 
   return { label, run, unavailableReason };
 };
@@ -524,7 +530,7 @@ export const useSoundtrackGenerate = () => {
       runOnce(store, `soundtrack:${clipId}`, async () => {
         const owner = captureAccountScope();
         // The panel as it was at the click, as a region's Generate takes it.
-        const values = withModel(port);
+        const values = withModel(port, true);
         const clip = store.getSnapshot().document.clips.find((candidate) => candidate.id === clipId);
         if (!values || !clip || blocker(store.getSnapshot().document, clip)) {
           return;

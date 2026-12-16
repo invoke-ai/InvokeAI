@@ -23,6 +23,7 @@ import {
   MousePointer2Icon,
   PlusIcon,
   Redo2Icon,
+  RepeatIcon,
   ClapperboardIcon,
   ScissorsIcon,
   TextCursorInputIcon,
@@ -67,6 +68,7 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
     [t]
   );
   const linkedSelection = useTimeline((state) => state.linkedSelection);
+  const loop = useTimeline((state) => state.loop);
   const canUndo = useTimeline((state) => state.past.length > 0);
   const canRedo = useTimeline((state) => state.future.length > 0);
   const pps = useTimeline((state) => state.pps);
@@ -188,6 +190,12 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
         })}
         value={clipFrames}
         onValueChange={store.setClipFrames}
+      />
+      <ToggleIconButton
+        checked={loop}
+        icon={RepeatIcon}
+        label={t('widgets.timeline.loop')}
+        onCheckedChange={store.setLoop}
       />
       <Separator h="5" orientation="vertical" />
       <IconButton

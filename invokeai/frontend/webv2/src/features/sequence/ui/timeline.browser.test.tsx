@@ -1180,6 +1180,50 @@ describe('generation regions', () => {
     ]);
   });
 
+  it('lends the main Invoke its Generate while selected, and takes it back once deselected', async () => {
+    const submit = vi.fn();
+    type Claim = Parameters<SequenceGenerationPort['claimInvoke']>[0];
+    let claim: Claim | null = null;
+    generation = stubGenerationPort({
+      claimInvoke: (next: Claim) => {
+        claim = next;
+        return () => {
+          if (claim === next) {
+            claim = null;
+          }
+        };
+      },
+      // What the panel holds now, ahead of the render's deferred values: Invoke flushes a draft and runs at once.
+      readVideoValues: () => ({ ...createDefaultVideoWidgetValues([WAN]), positivePrompt: 'a fox jumps' }),
+      submit,
+      videoValues: { ...createDefaultVideoWidgetValues([WAN]), positivePrompt: 'a fox runs' },
+    });
+    const regionId = withRegion();
+    store.select(regionId);
+    await render();
+
+    await vi.waitFor(() => expect(claim).not.toBeNull());
+    const held = claim as Claim | null;
+    expect(held).toMatchObject({
+      description: 'Invoke generates into the selected timeline region (Generate 1 candidate).',
+      unavailableReason: undefined,
+    });
+    await act(() => held!.run(true));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]).toEqual([
+      [
+        expect.objectContaining({
+          target: expect.objectContaining({ regionId }),
+          values: expect.objectContaining({ positivePrompt: 'a fox jumps' }),
+        }),
+      ],
+      true,
+    ]);
+
+    await act(() => store.select(null));
+    expect(claim).toBeNull();
+  });
+
   it('stages a routed take, accepts it with its sound, and discards it again', async () => {
     withRegion();
     const project = storedProject(doc());
