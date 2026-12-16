@@ -984,6 +984,42 @@ class MemoryManager:
         # Avoid forcing disk reloads for an impossible request. Peer caches and entries without
         # a known size (e.g. tokenizers) can release more than this local ceiling can prove.
         trim_attempted = False
+
+        def can_cover_host_request(ceiling: _EvictionCeiling, host_available: int) -> bool:
+            nonlocal trim_attempted
+            shortfall = host_bytes_needed - host_available
+            if not ceiling.candidates or ceiling.unknown_sizes or ceiling.pool_bytes >= shortfall:
+                return True
+            reclaimable = 0
+            must_measure = expandable_segments_enabled() or self._uses_cuda_async_pool()
+            try:
+                reserved = torch.cuda.memory_reserved(cache.execution_device)
+                unused = reserved - torch.cuda.memory_allocated(cache.execution_device)
+                if not must_measure and not ceiling.device_bytes:
+                    # CPU-only drops cannot empty a partially occupied native segment.
+                    unused -= self._inactive_cuda_split_bytes()
+            except RuntimeError:
+                # Without a reliable upper bound a release could cover the remaining shortfall.
+                unused = shortfall
+            if must_measure and not trim_attempted:
+                # Fragmented blocks may stay mapped. Probe once if a trim could change the
+                # decision, without offloading weights for a separate working-memory reserve.
+                if unused + ceiling.pool_bytes >= shortfall:
+                    trim_attempted = True
+                    TorchDevice.empty_cache()
+                    host_available = host_available_now()
+            else:
+                # After a probe, the final post-eviction trim can still release newly unused pages.
+                reclaimable = max(0, unused)
+            if host_available + ceiling.pool_bytes + reclaimable >= host_bytes_needed:
+                return True
+            cache._logger.debug(
+                f"Refusing {host_bytes_needed / MB:.2f}MB of host admission without further eviction: "
+                f"{host_available / MB:.2f}MB of headroom plus {ceiling.pool_bytes / MB:.2f}MB evictable "
+                "could not cover it even with an empty cache."
+            )
+            return False
+
         ceiling = None
         if check_host_memory and (cache._ram_budget is None or not cache._ram_budget.peer_caches(exclude=cache)):
             host_available = host_available_now()
@@ -997,33 +1033,7 @@ class MemoryManager:
                         for key in cache._cached_models.keys() - ceiling.candidates.keys()
                     ):
                         ceiling = eviction_ceiling()
-            reclaimable = 0
-            if ceiling and ceiling.candidates and not ceiling.unknown_sizes and ceiling.pool_bytes < shortfall:
-                must_measure = expandable_segments_enabled() or self._uses_cuda_async_pool()
-                try:
-                    reserved = torch.cuda.memory_reserved(cache.execution_device)
-                    unused = reserved - torch.cuda.memory_allocated(cache.execution_device)
-                    if not must_measure and not ceiling.device_bytes:
-                        # CPU-only drops cannot empty a partially occupied native segment.
-                        unused -= self._inactive_cuda_split_bytes()
-                except RuntimeError:
-                    # Without a reliable upper bound a release could cover the remaining shortfall.
-                    unused = shortfall
-                if must_measure:
-                    # Fragmented blocks may stay mapped. Probe once if a trim could change the
-                    # decision, without offloading weights for a separate working-memory reserve.
-                    if unused + ceiling.pool_bytes >= shortfall:
-                        trim_attempted = True
-                        TorchDevice.empty_cache()
-                        host_available = host_available_now()
-                else:
-                    reclaimable = max(0, unused)
-                if host_available + ceiling.pool_bytes + reclaimable < host_bytes_needed:
-                    cache._logger.debug(
-                        f"Refusing {host_bytes_needed / MB:.2f}MB of host admission without evicting: "
-                        f"{host_available / MB:.2f}MB of headroom plus {ceiling.pool_bytes / MB:.2f}MB evictable "
-                        "could not cover it even with an empty cache."
-                    )
+                if not can_cover_host_request(ceiling, host_available):
                     return CacheClearResult(
                         models_cleared=0,
                         bytes_freed=0,
@@ -1056,8 +1066,11 @@ class MemoryManager:
                 if not any(self._is_evictable_by_make_room(cache._cached_models[key]) for key in held):
                     break
                 ceiling = eviction_ceiling()
+                if not can_cover_host_request(ceiling, host_available_now()):
+                    break
                 held.clear()
                 pos = 0
+                continue
             model_key = cache._cache_stack[pos]
             cache_entry = cache._cached_models[model_key]
 
