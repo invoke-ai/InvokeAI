@@ -3,6 +3,8 @@
 # InvokeAI's PyTorch attention configuration.
 # Modified by InvokeAI: remove unused batched CFG attention.
 # See ../NOTICE.md for upstream provenance.
+# InvokeAI: optional query-chunked eager attention for image feedback,
+# with request-local cancellation checks at chunk boundaries.
 
 import copy
 from typing import Callable, Optional, Union

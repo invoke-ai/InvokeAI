@@ -35,6 +35,7 @@ sampler and independently loaded model components.
 - `modeling_qwen3.py`: adds optional query-chunked eager attention
   for generated-image feedback, bounding temporary attention workspace
   while retaining the complete key/value context and attention mask.
+  Request-local cancellation checks run at query-chunk boundaries.
   Existing callers retain the original attention path.
 
 - Trailing whitespace is normalized in selected vendored Python files without changing their executable content.
