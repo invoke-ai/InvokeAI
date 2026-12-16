@@ -775,9 +775,12 @@ def test_torchscript_module_state_dict_keys_are_grouped_by_module():
 
 @pytest.fixture
 def model():
-    model = DummyModule()
-    apply_custom_layers_to_model(model)
-    return model
+    # Keep the weights and inference inputs reproducible across test orders.
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        model = DummyModule()
+        apply_custom_layers_to_model(model)
+        yield model
 
 
 @parameterize_mps_and_cuda
@@ -885,6 +888,35 @@ def test_partial_load_counts_only_local_weights_after_external_move(budget, cap,
         assert cached.partial_load_to_vram_chunk(budget, cap) == (moved, truncated)
         assert model[-1].weight.device == torch.device("cuda:1")
         assert cached.cur_vram_bytes() == moved
+
+
+@pytest.mark.parametrize("target,freed,remaining", [(0, 0, 24), (1, 16, 8)])
+def test_partial_unload_recounts_after_external_move(target: int, freed: int, remaining: int):
+    model = torch.nn.Module()
+    model.register_buffer("local", torch.ones(4))
+    model.register_buffer("moved", torch.ones(8))
+    model.register_buffer("tied", torch.ones(2))
+    model.register_buffer("alias", model.tied)
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    cached.full_load_to_vram()
+    assert cached.cur_vram_bytes() == 56
+
+    # The holder moved one weight and split a tie. The other name still occupies device memory.
+    model.moved = torch.ones(8)
+    model.tied = torch.ones(2)
+    assert cached.partial_unload_from_vram(target) == freed
+    assert cached.cur_vram_bytes() == remaining
+    assert model.alias.is_meta
+
+
+def test_partial_unload_restores_device_autocasting(model: DummyModule):
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    cached.full_load_to_vram()
+    assert not model.linear1.is_device_autocasting_enabled()
+
+    assert 0 < cached.partial_unload_from_vram(1, keep_required_weights_in_vram=True) < cached.total_bytes()
+    assert model.linear1.is_device_autocasting_enabled()
+    assert model.linear2.is_device_autocasting_enabled()
 
 
 def test_full_unload_restores_both_gpus_and_resets_stale_residency():

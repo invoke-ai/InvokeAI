@@ -258,6 +258,23 @@ def test_raw_checkpoint_charges_host_storage_once_without_requesting_device_spac
         cache.shutdown()
 
 
+def test_path_load_keeps_execution_device_for_movable_dict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class MovableWeights(dict[str, torch.Tensor]):
+        def to(self, device: torch.device) -> "MovableWeights":
+            self["weight"] = self["weight"].to(device)
+            return self
+
+    path = tmp_path / "weights.pt"
+    path.write_bytes(b"weights")
+    cache, service = _integrated_path_load(monkeypatch, 1024)
+    try:
+        loaded = service.load_model_from_path(path, loader=lambda _: MovableWeights(weight=torch.ones(1)))
+        with loaded.model_in_ram():
+            assert loaded.compute_device == torch.device("cuda:0")
+    finally:
+        cache.shutdown()
+
+
 @pytest.mark.parametrize(("headroom_bytes", "admitted"), [(1024, True), (1023, False)])
 def test_path_load_admits_exact_fit_and_refuses_one_byte_short(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headroom_bytes: int, admitted: bool

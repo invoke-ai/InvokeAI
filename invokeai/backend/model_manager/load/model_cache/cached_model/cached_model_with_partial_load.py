@@ -617,16 +617,22 @@ class CachedModelWithPartialLoad:
         """Get the total size (in bytes) of all the weights in the model."""
         return self._total_bytes
 
+    def _weight_residency(self, state_dict: dict[str, torch.Tensor]) -> Iterator[tuple[str, bool, int]]:
+        """Yield each managed key, whether it is local, and the local bytes charged to it, including split ties."""
+        split_ties = self._split_resident_ties(state_dict)
+        for key, tensor in state_dict.items():
+            size = self._state_dict_bytes.get(key)
+            if size is None:
+                # Buffers added by a holder stay outside the cache's original budget and placement.
+                continue
+            local = device_matches(tensor.device, self._compute_device)
+            yield key, local, size if local or key in split_ties else 0
+
     def cur_vram_bytes(self) -> int:
         """Get the size (in bytes) of the weights that are currently in VRAM."""
         if self._cur_vram_bytes is None:
-            cur_state_dict = self._state_dict_for_residency()
-            split_ties = self._split_resident_ties(cur_state_dict)
-            self._cur_vram_bytes = sum(
-                self._state_dict_bytes[key]
-                for key, tensor in cur_state_dict.items()
-                if device_matches(tensor.device, self._compute_device) or key in split_ties
-            )
+            residency = self._weight_residency(self._state_dict_for_residency())
+            self._cur_vram_bytes = sum(size for _, _, size in residency)
         return self._cur_vram_bytes
 
     @property
@@ -810,8 +816,7 @@ class CachedModelWithPartialLoad:
         off_device_bytes = 0
         fully_loaded = True
         for key, tensor in cur_state_dict.items():
-            # Skip the keys that have already been processed above.
-            if key in keys_to_load:
+            if key in keys_to_load or key not in self._state_dict_bytes:
                 continue
 
             if max_bytes is not None and vram_bytes_loaded >= max_bytes:
@@ -886,16 +891,17 @@ class CachedModelWithPartialLoad:
         available = max(host_bytes_available, 0) if host_bytes_available is not None else None
         cur_state_dict = self._state_dict_for_residency()
 
-        # Identify the keys that will be offloaded to CPU.
         keys_to_offload: set[str] = set()
-
-        for key, tensor in cur_state_dict.items():
+        resident_bytes = 0
+        for key, local, local_bytes in self._weight_residency(cur_state_dict):
+            # A holder may have moved weights. Keep counting even after reaching the trim target.
+            resident_bytes += local_bytes
             if vram_bytes_to_free is not None and vram_bytes_freed >= vram_bytes_to_free:
-                break
-
-            if key in keys_to_offload or tensor.device.type == "cpu":
                 continue
-            if not full_unload and not device_matches(tensor.device, self._compute_device):
+
+            if key in keys_to_offload or cur_state_dict[key].device.type == "cpu":
+                continue
+            if not full_unload and not local:
                 continue
 
             # A group is kept whenever any of its names is required: offloading it through one of its other names
@@ -946,8 +952,7 @@ class CachedModelWithPartialLoad:
             self._pins_stale = True
 
         if full_unload:
-            # A caller may have moved weights between devices since the last residency count.
             self._cur_vram_bytes = self.total_bytes() if self._compute_device.type == "cpu" else 0
-        elif self._cur_vram_bytes is not None:
-            self._cur_vram_bytes -= vram_bytes_freed
+        else:
+            self._cur_vram_bytes = resident_bytes - vram_bytes_freed
         return vram_bytes_freed

@@ -1499,9 +1499,9 @@ Use this for a model that must be built directly on the worker's device, such as
 2. Build the model inside `with construction.construct():`. The write lock protects process-wide model initialization patches. On integrated CUDA the manager checks capacity again under the device allocation lock because headroom can change during the read. A shortfall at either check raises `torch.OutOfMemoryError`. On a dedicated GPU, a shortfall before the read produces a warning and the build can proceed.
 3. On success or failure, remove patches and drop references to the model and any partial allocations before calling `construction.release()` to reclaim unused memory.
 
-### context.load_remote_model(source, [loader]) -> LoadedModel
+### `context.models.load_remote_model(source, loader=None)`
 
-This method accepts a `source` of a remote model, downloads and caches it locally, loads it, and returns a `LoadedModel`. The source can be a direct download URL or a HuggingFace repo_id.
+Downloads and caches a model from a URL or Hugging Face repository ID and returns a `LoadedModelWithoutConfig` handle. The loader receives the local path and follows the same placement rules as `load_local_model()`.
 
 In the case of HuggingFace repo_id, the following variants are recognized:
 

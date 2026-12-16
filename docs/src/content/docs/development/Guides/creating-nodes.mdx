@@ -33,7 +33,13 @@ Estimate the peak bytes needed for activations and other temporary allocations s
 
 Keep the lock until the operation finishes. Exiting the block unlocks the model even on failure. A one-shot encoder can then request early offload with `context.models.offload_from_vram(self.encoder)`. For a tokenizer or other object that only needs protection from eviction, `with handle.model_in_ram() as tokenizer:` pins the entry without requesting device placement. See [Using the Loaded Model in Inference](/development/architecture/model-manager/#using-the-loaded-model-in-inference) for examples.
 
-A plain checkpoint dictionary from `context.models.load_local_model()` stays in RAM, so its handle reports CPU even on a GPU worker. For a custom operation, pin it with `model_in_ram()` and use `context.models.execution_device` for the tensor you need. Keep the cached tensors read-only. For inference, prefer a loader that returns a `torch.nn.Module` so the cache can place it.
+For inference with `context.models.load_local_model()` or `context.models.load_remote_model()`, return a CPU `torch.nn.Module` from your loader so the cache can place it.
+
+:::caution[Upgrading custom nodes to v7.0.1]
+For a plain checkpoint dictionary, `handle.compute_device` now reports CPU even on a GPU worker. Code like `sd["w"].to(handle.compute_device)` silently leaves the tensor on CPU. For a custom operation, pin the dictionary with `handle.model_in_ram()` and use `sd["w"].to(context.models.execution_device)`. Keep the cached tensors read-only.
+
+If your node also supports v7.0.0, which lacks `context.models.execution_device`, import `choose_torch_device` from `invokeai.invocation_api` and call `choose_torch_device()` as a fallback on that version.
+:::
 
 ### Supporting multi-GPU text-encoder offload
 

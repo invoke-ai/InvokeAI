@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
-from transformers import CLIPTextConfig, CLIPTextModel, CLIPTokenizer
+from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection, CLIPTokenizer
 
 from invokeai.app.invocations.text_encoder.compel import CompelInvocation, SDXLPromptInvocationBase
 from invokeai.app.services.model_records import UnknownModelException
@@ -188,8 +188,12 @@ def test_compel_pins_textual_inversions_by_key_and_name_until_conditioning_finis
         cache.shutdown()
 
 
+@pytest.mark.parametrize(
+    ("encoder_type", "lora_prefix"),
+    [(CLIPTextModel, "lora_te1_"), (CLIPTextModelWithProjection, "lora_te2_")],
+)
 @torch.no_grad()
-def test_sdxl_conditioning_applies_lora_and_clip_skip_then_restores_encoder():
+def test_sdxl_conditioning_applies_lora_and_clip_skip_then_restores_encoder(encoder_type, lora_prefix):
     tokenizer = CLIPTokenizer(
         vocab={"<|startoftext|>": 0, "<|endoftext|>": 1, "a</w>": 2}, merges=[], model_max_length=3
     )
@@ -205,15 +209,16 @@ def test_sdxl_conditioning_applies_lora_and_clip_skip_then_restores_encoder():
     )
     with torch.random.fork_rng(devices=[]):
         torch.default_generator.manual_seed(0)
-        encoder = CLIPTextModel(config).eval()
-    reference = deepcopy(encoder)
+        encoder = encoder_type(config).eval()
+    projected = isinstance(encoder, CLIPTextModelWithProjection)
+    reference = deepcopy(encoder.text_model if projected else encoder)
     apply_custom_layers_to_model(encoder)
     ids = tokenizer("a", return_tensors="pt").input_ids
     original = encoder(ids).last_hidden_state
 
     # This rank-one update changes only the first input column of the first MLP.
     layer = LoRALayer(up=torch.ones(16, 1), mid=None, down=torch.eye(1, 8), alpha=None, bias=None)
-    patch = ModelPatchRaw({"lora_te1_text_model_encoder_layers_0_mlp_fc1": layer})
+    patch = ModelPatchRaw({f"{lora_prefix}text_model_encoder_layers_0_mlp_fc1": layer})
     clip = SimpleNamespace(
         text_encoder="encoder",
         tokenizer="tokenizer",
@@ -228,7 +233,7 @@ def test_sdxl_conditioning_applies_lora_and_clip_skip_then_restores_encoder():
         "lora": SimpleNamespace(model=patch, model_in_ram=nullcontext),
     }.__getitem__
 
-    cond, _ = SDXLPromptInvocationBase().run_clip_compel(context, clip, "a", False, "lora_te1_", False)
+    cond, _ = SDXLPromptInvocationBase().run_clip_compel(context, clip, "a", projected, lora_prefix, False)
 
     reference.encoder.layers[0].mlp.fc1.weight[:, 0] += 0.5
     # SDXL takes the penultimate hidden state after skipping the last layer.

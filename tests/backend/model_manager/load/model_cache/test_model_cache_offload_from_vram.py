@@ -165,6 +165,32 @@ def test_lock_and_trim_count_a_weight_reloaded_from_another_gpu_once(partial_cac
         assert (resident, entry.cached_model.cur_vram_bytes()) == (16, 0)
 
 
+def test_lock_and_trim_ignore_buffers_registered_after_caching(partial_cache: ModelCache):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    model = _put_partial_model(partial_cache)
+    entry = partial_cache._cached_models["m"]
+    cpu_buffer = torch.arange(8)
+    with FakeTensorMode():
+        model.weight = torch.empty(4, device="cuda:0")
+        assert entry.cached_model.cur_vram_bytes() == 16
+        device_buffer = torch.empty(8, device="cuda:0")
+    model.register_buffer("added_on_device", device_buffer)
+    model.register_buffer("added_on_cpu", cpu_buffer)
+
+    assert partial_cache.lock(entry, None)
+    try:
+        assert entry.cached_model.cur_vram_bytes() == entry.cached_model.total_bytes() == 16
+    finally:
+        partial_cache.unlock(entry)
+    assert partial_cache.unload_model_from_vram(entry, 32) == 16
+    assert entry.cached_model.cur_vram_bytes() == 0
+
+    assert model.added_on_device.untyped_storage() is device_buffer.untyped_storage()
+    assert model.added_on_cpu.untyped_storage() is cpu_buffer.untyped_storage()
+    torch.testing.assert_close(model.weight, torch.ones(4))
+
+
 def test_first_lock_after_external_move_fills_the_residency_target(partial_cache: ModelCache):
     from torch._subclasses.fake_tensor import FakeTensorMode
 
