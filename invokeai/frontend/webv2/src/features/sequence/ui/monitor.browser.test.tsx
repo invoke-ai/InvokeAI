@@ -221,6 +221,39 @@ describe('sequence monitor', () => {
     await vi.waitFor(() => tracksPlayhead(0));
   });
 
+  it('plays in to out once from outside it, then stops on its last frame, and plays on from a seek past out', async () => {
+    const [start, end] = [12 * FRAME_24, 20 * FRAME_24];
+    await act(() => store.edit((doc) => setInOut(doc, { end, start })));
+    const playOnce = async () => {
+      const seen: number[] = [];
+      const unsubscribe = store.subscribe(() => seen.push(playhead()));
+      await act(() => button('Play').click());
+      await vi.waitFor(() => expect(button('Play')).not.toBeNull(), { timeout: 3000 });
+      unsubscribe();
+      expect(Math.min(...seen)).toBe(start);
+      expect(playhead()).toBe(end - FRAME_24);
+    };
+    await playOnce();
+    // From the frame it stopped on, the range plays again.
+    await playOnce();
+    await act(() => store.setPlayhead(2 * SECOND));
+    await playOnce();
+
+    await act(() => button('Play').click());
+    await act(() => store.setPlayhead(1.6 * SECOND));
+    await vi.waitFor(() => expect(playhead()).toBeGreaterThan(1.8 * SECOND), { timeout: 3000 });
+    expect(button('Pause')).not.toBeNull();
+  });
+
+  it('plays on when out is marked at the playhead while playing', async () => {
+    await act(() => button('Play').click());
+    await vi.waitFor(() => expect(playhead()).toBeGreaterThan(0.2 * SECOND));
+    await act(() => void commands.get('timeline.markOut')!());
+    const { end } = store.getSnapshot().document.inOut!;
+    await vi.waitFor(() => expect(playhead()).toBeGreaterThan(end + 0.2 * SECOND), { timeout: 3000 });
+    expect(button('Pause')).not.toBeNull();
+  });
+
   it('keeps playing a one-frame loop, lap after lap', async () => {
     await act(() => store.setPlayhead(0.5 * SECOND));
     await act(() => void commands.get('timeline.markIn')!());

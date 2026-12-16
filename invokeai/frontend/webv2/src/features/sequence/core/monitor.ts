@@ -151,24 +151,24 @@ export const nextPictureChange = (doc: SequenceDocument, t: number, media: Media
 };
 
 /**
- * Where playback stops and End goes: the start of the last frame before the content ends, so the picture stays up.
+ * Where playback stops and End goes: the start of the last frame before `end` (the content's), so the picture stays up.
  * Content can end off the frame grid (clip lengths are rounded media durations), so it is floored from `end - 1`.
  */
-export const lastFrame = (doc: SequenceDocument): number => {
+export const lastFrame = (doc: SequenceDocument, end = contentEnd(doc)): number => {
   const frame = frameTicks(doc);
-  return Math.max(0, Math.floor((contentEnd(doc) - 1) / frame) * frame);
+  return Math.max(0, Math.floor((end - 1) / frame) * frame);
 };
 
-export interface LoopRange {
+export interface PlayRange {
   start: number;
   end: number;
 }
 
 /**
- * What looped playback repeats: in to out cut to the content, or the whole content without in to out or when it
+ * What Play plays, once or looped: in to out cut to the content, or the whole content without in to out or when it
  * encloses none of it. Null without content.
  */
-export const loopRange = (doc: SequenceDocument): LoopRange | null => {
+export const playRange = (doc: SequenceDocument): PlayRange | null => {
   const end = contentEnd(doc);
   const start = doc.inOut?.start ?? 0;
   const stop = Math.min(doc.inOut?.end ?? end, end);
@@ -185,7 +185,7 @@ export const loopRange = (doc: SequenceDocument): LoopRange | null => {
 export const nextLoopChange = (
   doc: SequenceDocument,
   t: number,
-  range: LoopRange | null,
+  range: PlayRange | null,
   media: MediaTicks = {}
 ): { at: number; shows: number; wraps: boolean } | null => {
   const next = nextPictureChange(doc, t, media);

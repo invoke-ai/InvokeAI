@@ -3,11 +3,11 @@ import type { TimelineStore } from '@features/sequence/core/timelineStore';
 import { contentEnd } from '@features/sequence/core/document';
 import {
   lastFrame,
-  loopRange,
   type MonitorFrame,
   monitorFrame,
   type MonitorSource,
   nextLoopChange,
+  playRange,
 } from '@features/sequence/core/monitor';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
@@ -265,7 +265,15 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     /** The range playback repeats, or null when it plays through. */
     const looping = () => {
       const { document, loop } = store.getSnapshot();
-      return loop ? loopRange(document) : null;
+      return loop ? playRange(document) : null;
+    };
+
+    /** Where unlooped playback stops short of the content's end: at out, unless it started or was sought past it. */
+    let stopAt: number | null = null;
+    const aimStop = (t: number, margin = 0) => {
+      const { document } = store.getSnapshot();
+      const range = playRange(document);
+      stopAt = range && range.end < contentEnd(document) && range.end - t > margin ? range.end : null;
     };
 
     const halt = (held: Slot) => {
@@ -564,6 +572,11 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         rearmCorrection();
       }
       anchor = { now, t };
+      if (!range && stopAt !== null && t >= stopAt) {
+        drive(lastFrame(document, stopAt));
+        pause();
+        return;
+      }
       const end = contentEnd(document);
       if (t >= end) {
         // On the last frame, or where the playhead already is within it: it never steps back.
@@ -590,23 +603,18 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     const rearmCorrection = () => [...slots, audio].forEach((held) => (held.corrected = null));
     const play = () => {
       const { document, playhead } = store.getSnapshot();
-      const stop = lastFrame(document);
-      if (ui.getSnapshot().playing || contentEnd(document) === 0) {
+      const range = playRange(document);
+      if (ui.getSnapshot().playing || !range) {
         return;
       }
-      const range = looping();
-      const t = range
-        ? playhead >= range.start && playhead < range.end
-          ? playhead
-          : range.start
-        : playhead >= stop
-          ? 0
-          : playhead;
+      // From the playhead inside the range; from its start outside it, or on its last frame, where playback stops.
+      const t = playhead >= range.start && playhead < lastFrame(document, range.end) ? playhead : range.start;
       // This click lets sound start, so a refused sound element is asked again.
       ui.patchSnapshot({ playing: true, soundBlocked: false });
       rearmCorrection();
       wait = null;
       gaveUp = null;
+      aimStop(t);
       drive(t);
       anchor = { now: performance.now(), t };
       present(t);
@@ -632,6 +640,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     const unsubscribe = store.subscribe(() => {
       const state = store.getSnapshot();
       const moved = state.playhead !== seen.playhead;
+      const marked = state.document.inOut !== seen.document.inOut;
       const changed = moved || state.document !== seen.document || state.mediaTicks !== seen.mediaTicks;
       seen = state;
       const playing = ui.getSnapshot().playing;
@@ -649,7 +658,11 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         anchor = { now: performance.now(), t: state.playhead };
         wait = null;
         gaveUp = null;
+        aimStop(state.playhead);
         [...slots, audio].forEach((held) => (held.key = null));
+      } else if (marked) {
+        // Out marked at the playhead ends with the frame on show: playback goes on rather than stop under the key.
+        aimStop(state.playhead, frameTicks(state.document));
       }
     });
     // A hidden tab stops animation frames, which would freeze the clock under playing media.

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Track } from './document';
 
-import { lastFrame, loopRange, monitorFrame, nextLoopChange, nextPictureChange } from './monitor';
+import { lastFrame, monitorFrame, nextLoopChange, nextPictureChange, playRange } from './monitor';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const track = (id: string, kind: Track['kind'], flags: Partial<Track> = {}): Track => ({
@@ -172,7 +172,7 @@ describe('monitorFrame', () => {
   });
 });
 
-describe('loop range', () => {
+describe('play range', () => {
   // Clips at 0-2 s and 4-6 s.
   const doc = makeDocument({
     clips: [makeClip('a'), makeClip('b', { start: 4 * SECOND })],
@@ -180,14 +180,14 @@ describe('loop range', () => {
     tracks: TRACKS,
   });
 
-  it('repeats in to out cut to the content, else the whole content', () => {
-    const at = (start: number, end: number) => loopRange({ ...doc, inOut: { end, start } });
+  it('is in to out cut to the content, else the whole content', () => {
+    const at = (start: number, end: number) => playRange({ ...doc, inOut: { end, start } });
     expect(at(SECOND, 3 * SECOND)).toEqual({ end: 3 * SECOND, start: SECOND });
     expect(at(SECOND, 9 * SECOND)).toEqual({ end: 6 * SECOND, start: SECOND });
     // In to out left past the content after it shrank encloses nothing.
     expect(at(7 * SECOND, 9 * SECOND)).toEqual({ end: 6 * SECOND, start: 0 });
-    expect(loopRange(doc)).toEqual({ end: 6 * SECOND, start: 0 });
-    expect(loopRange(makeDocument())).toBeNull();
+    expect(playRange(doc)).toEqual({ end: 6 * SECOND, start: 0 });
+    expect(playRange(makeDocument())).toBeNull();
   });
 
   it('counts the wrap at the range end as the next picture change, showing the range start', () => {
