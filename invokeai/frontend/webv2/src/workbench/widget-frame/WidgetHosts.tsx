@@ -43,6 +43,9 @@ const documentCallsSavedWorkflow = (document: { nodes: readonly unknown[] }): bo
   return calls;
 };
 
+/** The workflow host mounts only for projects that need it; every other host mounts with the editor. */
+export const isWidgetHostOnDemand = (widgetTypeId: string): boolean => widgetTypeId === 'workflow';
+
 /** Saved-workflow calls reconcile against live library records even while the editor is closed. */
 export const projectNeedsWorkflowHost = (project: WidgetHostProject): boolean =>
   projectHasWidgetType(project, 'workflow') ||
@@ -80,7 +83,7 @@ const WidgetHostBoundary = ({ widget }: { widget: ReturnType<typeof getWidgetHos
 
 export const WidgetHosts = () => {
   const hasWorkflowWidget = useActiveProjectSelector(projectNeedsWorkflowHost);
-  const widgets = getWidgetHosts().filter((widget) => widget.manifest.id !== 'workflow' || hasWorkflowWidget);
+  const widgets = getWidgetHosts().filter((widget) => !isWidgetHostOnDemand(widget.manifest.id) || hasWorkflowWidget);
 
   return (
     <>

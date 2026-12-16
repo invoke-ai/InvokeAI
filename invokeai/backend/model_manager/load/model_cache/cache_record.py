@@ -1,6 +1,8 @@
+import threading
+import time
 import weakref
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
@@ -21,7 +23,15 @@ class CacheRecord:
     # Handles keep an evicted model alive; retain its RAM/shared-weight accounting until they die.
     live_handles: weakref.WeakSet = field(default_factory=weakref.WeakSet, repr=False)
     detached: bool = False
-    _locks: int = 0
+    _device_locks: int = 0
+    _generation_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
+    _generation_state_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+    _generation_progress_at: Optional[float] = field(default=None, init=False, repr=False, compare=False)
+    _generation_progress_token: object | None = field(default=None, init=False, repr=False, compare=False)
+    _generation_owner: Optional[str] = field(default=None, init=False, repr=False, compare=False)
+    _ram_locks: int = field(default=0, init=False)
     # Set by ModelCache.drop_model() when the entry was locked at invalidation time.
     # ModelCache.unlock() evicts the entry as soon as the last lock releases so a setting
     # change (e.g. fp8_storage toggled during an in-flight generation) takes effect on the
@@ -112,21 +122,82 @@ class CacheRecord:
     # bounded instead by the holds themselves, which are armed only while a worker is alive.
     abandonment_release_pending: bool = False
 
-    def lock(self) -> None:
-        """Lock this record."""
-        self._locks += 1
+    def acquire_generation_turn(
+        self,
+        token: object,
+        owner: str,
+        *,
+        timeout: float,
+        poll_interval: float,
+        check_canceled: Callable[[], None],
+        synchronous_placement: bool = False,
+    ) -> None:
+        if token is None:
+            raise ValueError("Generation turn token cannot be None")
+        deadline = time.monotonic() + timeout
+        while True:
+            check_canceled()
+            with self._generation_state_lock:
+                progress_at = self._generation_progress_at
+                placement_active = self._generation_progress_token is not None and progress_at is None
+                holder = self._generation_owner
+                now = time.monotonic()
+            if progress_at is not None:
+                deadline = max(deadline, progress_at + timeout)
+            elif placement_active:
+                deadline = max(deadline, now + timeout)
+            remaining = deadline - now
+            if remaining <= 0:
+                raise RuntimeError(
+                    f"Model {self.key} is busy generating after {timeout}s without progress (holder: {holder})"
+                )
+            if self._generation_lock.acquire(timeout=min(remaining, poll_interval)):
+                with self._generation_state_lock:
+                    self._generation_progress_token = token
+                    self._generation_progress_at = None if synchronous_placement else time.monotonic()
+                    self._generation_owner = owner
+                return
 
-    def unlock(self) -> None:
-        """Unlock this record. An unlock without a lock to release raises and changes nothing, so the count stays
-        right for the next lock and for the cache's `locks_held`."""
-        if self._locks == 0:
+    def report_generation_progress(self, token: object) -> None:
+        with self._generation_state_lock:
+            if self._generation_progress_token is token:
+                self._generation_progress_at = time.monotonic()
+
+    def release_generation_turn(self, token: object) -> None:
+        with self._generation_state_lock:
+            if token is None or self._generation_progress_token is not token:
+                raise RuntimeError(f"Generation turn for model {self.key} is not owned by this token")
+            self._generation_progress_token = None
+            self._generation_progress_at = None
+            self._generation_owner = None
+        self._generation_lock.release()
+
+    def lock(self, *, ram_only: bool = False) -> None:
+        """Both kinds prevent eviction. Only a device holder depends on the current placement."""
+        if ram_only:
+            self._ram_locks += 1
+        else:
+            self._device_locks += 1
+
+    def unlock(self, *, ram_only: bool = False) -> None:
+        """A bare unlock pairs with a device lock, or a RAM pin when there are only RAM pins.
+        Mixed holders identify RAM releases explicitly, so their exit order does not matter.
+        """
+        if not self.is_locked or (ram_only and not self._ram_locks):
             raise RuntimeError(f"Model cache entry {self.key} was unlocked more often than it was locked")
-        self._locks -= 1
+        if ram_only or not self._device_locks:
+            self._ram_locks -= 1
+        else:
+            self._device_locks -= 1
 
     @property
     def is_locked(self) -> bool:
-        """Return true if record is locked."""
-        return self._locks > 0
+        return self._device_locks > 0 or self._ram_locks > 0
+
+    @property
+    def has_multiple_device_locks(self) -> bool:
+        """A second device holder may already be using the resident weights."""
+        return self._device_locks > 1
 
     @property
     def admission_in_flight(self) -> bool:

@@ -3,14 +3,17 @@
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import torch
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig, get_config
+from invokeai.app.services.model_load import checkpoint
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.backend.util.devices import TorchDevice
+from tests.fixtures.loader_seams import admission_cache
 
 
 @pytest.fixture(autouse=True)
@@ -105,7 +108,7 @@ def test_unknown_device_falls_back_to_default():
 def test_path_load_uses_integrated_cuda_host_admission_only(
     tmp_path, monkeypatch: pytest.MonkeyPatch, device: str, integrated_cuda: bool, refuses: bool
 ) -> None:
-    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache import memory_manager
     from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 
     checkpoint = tmp_path / "weights.safetensors"
@@ -123,14 +126,14 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache.put("idle", torch.nn.Linear(1, 1))
     cache._execution_device = torch.device(device)
-    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    cache.memory_manager._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
     # Hermetic ceiling: on a worker that ran real-CUDA tests first, allocator blocks make the request
     # plausibly satisfiable by eviction (by design) and the up-front refusal would not fire.
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda _device: 0)
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 0)
     host_available = MagicMock(return_value=0)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", host_available)
     make_room_calls: list[tuple[int, int | None]] = []
     real_make_room = cache.make_room
 
@@ -157,7 +160,9 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
             # fit must not have destroyed the idle cache first.
             assert "idle" in cache._cached_models
         else:
-            loaded = service.load_model_from_path(checkpoint, loader=loader)
+            loaded = service.load_model_from_path(
+                checkpoint, loader=loader, estimate_host_bytes=lambda _: pytest.fail("unexpected path size walk")
+            )
             loader.assert_called_once_with(checkpoint)
             assert "idle" in cache._cached_models
             # Where the cache applies no host admission, the path load must not ask for it at all
@@ -170,10 +175,39 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
         cache.shutdown()
 
 
+@pytest.mark.parametrize(
+    ("infected_files", "scan_err", "reason"),
+    [(1, False, "potentially infected"), (0, True, "Error scanning")],
+)
+def test_torch_path_load_aborts_on_scan_failure_unless_explicitly_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, infected_files: int, scan_err: bool, reason: str
+) -> None:
+    path = tmp_path / "weights.pth"
+    torch.save({"weight": torch.ones(1)}, path)
+    monkeypatch.setattr(
+        checkpoint, "scan_file_path", lambda _: SimpleNamespace(infected_files=infected_files, scan_err=scan_err)
+    )
+    cache = admission_cache()
+    try:
+        service = ModelLoadService(InvokeAIAppConfig(unsafe_disable_picklescan=False), cache)
+        with pytest.raises(Exception, match=f"{reason}.*Aborting load"):
+            service.load_model_from_path(path)
+
+        service = ModelLoadService(InvokeAIAppConfig(unsafe_disable_picklescan=True), cache)
+        warnings = []
+        monkeypatch.setattr(service._logger, "warning", warnings.append)
+        with service.load_model_from_path(path) as weights:
+            torch.testing.assert_close(weights["weight"], torch.ones(1))
+        assert len(warnings) == 1
+        assert reason in warnings[0] and str(path) in warnings[0] and "picklescan is disabled" in warnings[0]
+    finally:
+        cache.shutdown()
+
+
 def _integrated_path_load(monkeypatch: pytest.MonkeyPatch, headroom_bytes: int):
     """ModelLoadService on an empty integrated-CUDA cache whose host headroom is pinned to
     `headroom_bytes`, so path-load admission is decided by exact bytes against the file size."""
-    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache import memory_manager
     from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 
     cache = ModelCache(
@@ -188,9 +222,9 @@ def _integrated_path_load(monkeypatch: pytest.MonkeyPatch, headroom_bytes: int):
     )
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
-    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: headroom_bytes)
+    cache.memory_manager._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: headroom_bytes)
     return cache, ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
 
 
@@ -263,7 +297,7 @@ def test_path_load_host_estimate_skips_subdirectories_without_weights(
     """The path-load host estimate leaves out subdirectories without torch weight files: a sibling
     `onnx/` dir (like `scheduler/` or `feature_extractor/`) is not what a torch loader opens, and
     counting it inflates — and can falsely refuse — the integrated-CUDA admission figure."""
-    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache import memory_manager
     from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 
     gib = 1024**3
@@ -288,8 +322,8 @@ def test_path_load_host_estimate_skips_subdirectories_without_weights(
     )
     cache._logger.logger.getEffectiveLevel.return_value = 20
     cache._execution_device = torch.device("cuda:0")
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 100 * gib)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: 100 * gib)
     make_room_calls: list[tuple[int, int | None]] = []
     real_make_room = cache.make_room
 
@@ -324,7 +358,7 @@ def test_path_load_defers_cap_eviction_to_put_even_when_the_file_exceeds_the_rem
     budget, eviction stays inside `put()`, sized by the model that was actually built. A 2 MiB file
     that builds a 1 MiB model must not evict an idle 1 MiB model from a 4.5 MiB cap holding three -
     and a construction that then fails must not have evicted anything either."""
-    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache import memory_manager
     from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 
     mib = 1024**2
@@ -341,12 +375,12 @@ def test_path_load_defers_cap_eviction_to_put_even_when_the_file_exceeds_the_rem
         logger=MagicMock(),
     )
     cache._logger.logger.getEffectiveLevel.return_value = 20
-    cache._ram_cache_size_bytes = 4 * mib + mib // 2
+    cache.memory_manager.local_ram_cache_size_bytes = 4 * mib + mib // 2
     idle_keys = {"idle_a", "idle_b", "idle_c"}
     for key in sorted(idle_keys):
         cache.put(key, _one_mebibyte_model())
     cache._execution_device = torch.device("cuda:1")
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: False)
     service = ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
 
     def loader(path: Path) -> object:

@@ -281,6 +281,7 @@ vi.mock('@workbench/widget-frame', () => {
   );
 
   return {
+    MissingWidgetFrame: () => null,
     WidgetIdentityIcon: () => <Box boxSize="3.5" />,
     WidgetChromeSlotById: () => null,
     WidgetRendererById: ({ instanceId }: { instanceId: string }) => (
@@ -299,6 +300,7 @@ vi.mock('@workbench/widget-frame', () => {
 });
 
 import { CenterArea } from './CenterArea';
+import { RightPanel } from './Panels';
 
 const i18n = createInstance();
 void i18n.use(initReactI18next).init({
@@ -342,6 +344,30 @@ const renderCenterArea = async () => {
     setProjectId: (projectId: string) => publish(() => keepAliveMocks.setProjectId(projectId)),
     setRightInstanceId: (instanceId: string) => publish(() => keepAliveMocks.setRightInstanceId(instanceId)),
   };
+};
+
+const renderRightPanel = async (isShown: boolean) => {
+  host = document.createElement('div');
+  host.style.cssText = 'display:flex;height:320px;width:320px;';
+  document.body.append(host);
+  root = createRoot(host);
+
+  const setShown = async (nextIsShown: boolean) => {
+    await act(async () => {
+      root?.render(
+        <I18nextProvider i18n={i18n}>
+          <ChakraProvider value={system}>
+            <RightPanel instanceId="layers" isShown={nextIsShown} />
+          </ChakraProvider>
+        </I18nextProvider>
+      );
+      await Promise.resolve();
+    });
+  };
+
+  await setShown(isShown);
+
+  return { setShown };
 };
 
 const centerWidget = (instanceId: string) =>
@@ -593,5 +619,30 @@ describe('preset switch keep-alive', () => {
     const chrome = host?.querySelector<HTMLElement>('[data-hotkey-widget-region="center"]');
 
     expect(chrome?.dataset.hotkeyWidgetInstanceId).toBe('workflow:center');
+  });
+});
+
+describe('panel collapse keep-alive', () => {
+  it('mounts nothing for a panel that has never been shown', async () => {
+    await renderRightPanel(false);
+
+    expect(centerWidget('layers')).toBeNull();
+  });
+
+  it('keeps a collapsed panel widget mounted and hidden, and reuses it on reopen', async () => {
+    const { setShown } = await renderRightPanel(true);
+    const layersNode = centerWidget('layers');
+
+    expect(layersNode).not.toBeNull();
+
+    await setShown(false);
+
+    expect(centerWidget('layers')).toBe(layersNode);
+    expect(layersNode?.getClientRects().length).toBe(0);
+
+    await setShown(true);
+
+    expect(centerWidget('layers')).toBe(layersNode);
+    expect(layersNode?.getClientRects().length).toBeGreaterThan(0);
   });
 });

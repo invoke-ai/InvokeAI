@@ -150,7 +150,12 @@ class StableDiffusionDiffusersModel(GenericDiffusersLoader):
                 # must be admitted without the post-admission grace — otherwise the never-used
                 # records would be skipped by budget reconciles until some later admission on
                 # this cache sweeps the stale flags.
-                self._ram_cache.put(cache_key, model=submodel, prefetch=True)
+                self._ram_cache.put(
+                    cache_key,
+                    model=submodel,
+                    execution_device=self._get_execution_device(config, subtype),
+                    prefetch=True,
+                )
         result = getattr(pipeline, submodel_type.value)
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result

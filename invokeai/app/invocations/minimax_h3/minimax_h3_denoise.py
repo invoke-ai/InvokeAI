@@ -41,10 +41,10 @@ from invokeai.app.services.session_processor.session_processor_common import Can
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.minimax_h3.adaln_overlay import MiniMaxH3AdaLNOverlay, apply_minimax_h3_adaln_overlay
 from invokeai.backend.minimax_h3.denoise import denoise
+from invokeai.backend.minimax_h3.denoise_working_memory import estimate_dit_working_memory
 from invokeai.backend.minimax_h3.packing import (
     MINIMAX_H3_CANVAS_MULTIPLE,
     MINIMAX_H3_FPS,
-    MiniMaxH3PackedSequence,
     audio_latent_num_frames,
     unpack_audio_tokens,
     unpatchify_video_tokens,
@@ -122,6 +122,21 @@ MINIMAX_H3_NUM_FRAMES_LABELS: dict[str, str] = {
 }
 
 
+def load_preview_decoder(context: InvocationContext) -> LoadedModelWithoutConfig | None:
+    """Fetch (a one-time ~23 MB download) and load the taeh3 preview decoder, for the video and the image node.
+
+    Previews degrade gracefully to the linear latent->RGB projection when the download is
+    unavailable (offline installs), so any failure here is a warning, never an error.
+    """
+    try:
+        return context.models.load_remote_model(TAEH3_PREVIEW_MODEL_URL, TAEH3Decoder.load_model)
+    except Exception as e:
+        context.logger.warning(
+            f"MiniMax H3 preview decoder unavailable ({e}); previews fall back to latent projection."
+        )
+        return None
+
+
 @invocation_output("minimax_h3_denoise_output")
 class MiniMaxH3DenoiseOutput(MetadataOutput):
     """Joint video + audio latents from one MiniMax H3 denoise run."""
@@ -191,54 +206,6 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
         description="Number of denoising steps (sigma grid points, terminal included: N steps = N-1 model evaluations).",
     )
     seed: int = InputField(default=0, description="Randomness seed for reproducibility.")
-
-    @staticmethod
-    def _estimate_working_memory(layout: MiniMaxH3PackedSequence, num_loras: int = 0) -> int:
-        """Estimate peak transformer activation memory (bytes) so the model cache reserves enough headroom.
-
-        The 61.7 GiB bf16 transformer is partially loaded on most cards; without this hint the cache
-        reserves only the small default working memory, packs the device with weights, and the first
-        forward OOMs (a 124-frame 768x1344 t2v is a ~38k-row packed sequence).
-
-        Attention runs through SDPA without materializing scores, so activations scale ~linearly with
-        the packed row count. The dominant per-row bf16 terms concurrently alive inside one block are
-        QKV/attention-out at the 7168-wide attention inner dim and the SwiGLU intermediates at
-        ffn_dim 14336 (~0.16 MiB/row measured together with the residual stream and the fp32 output
-        heads); 0.25 MiB/row leaves ~1.5x margin. Padding rows additionally materialize a boolean
-        (seq x seq) attention mask - and SDPA's convert_boolean_attn_mask then allocates an
-        additive copy at query dtype (2 bytes) plus a possible alignment-pad transient of the same
-        size, so budget 5 bytes per mask entry, not 1. (No current code path emits padding rows;
-        this arms the estimate for ref2va-style layouts.) The fixed base covers streamed block
-        weights arriving on device under partial load (per-op transients up to ~0.5 GiB), the
-        prompt embeds, rotary tables, per-step preview unpatchify, and allocator slack.
-        """
-        MB = 1024**2
-        GB = 1024**3
-        estimated = layout.sequence_length * int(0.25 * MB)
-        if bool((layout.token_tags < 0).any()):
-            estimated += 5 * layout.sequence_length**2
-        estimated += 2 * GB
-        if num_loras > 0:
-            # Sidecar-patched layers (quantized bases) transiently hold a second copy of their
-            # output for the low-rank residual — up to ~2.1 GiB bf16 for the fused-SwiGLU
-            # ff.net.0.proj over a ~38k-row sequence — plus the on-device patch tensors.
-            estimated += int(2.5 * GB)
-        return estimated
-
-    @staticmethod
-    def _load_preview_decoder(context: InvocationContext) -> LoadedModelWithoutConfig | None:
-        """Fetch (a one-time ~23 MB download) and load the taeh3 preview decoder.
-
-        Previews degrade gracefully to the linear latent->RGB projection when the download is
-        unavailable (offline installs), so any failure here is a warning, never an error.
-        """
-        try:
-            return context.models.load_remote_model(TAEH3_PREVIEW_MODEL_URL, TAEH3Decoder.load_model)
-        except Exception as e:
-            context.logger.warning(
-                f"MiniMax H3 preview decoder unavailable ({e}); previews fall back to latent projection."
-            )
-            return None
 
     def _build_reference_state(
         self,
@@ -515,7 +482,11 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
 
             return step_callback
 
-        estimated_working_memory = self._estimate_working_memory(state.layout, num_loras=len(self.transformer.loras))
+        estimated_working_memory = estimate_dit_working_memory(
+            state.layout.sequence_length,
+            has_padding_rows=bool((state.layout.token_tags < 0).any()),
+            num_loras=len(self.transformer.loras),
+        )
         transformer_config = context.models.get_config(self.transformer.transformer)
         transformer_info = context.models.load(self.transformer.transformer)
         # An int8_convrot build materializes each linear's dequantized, derotated weight per forward
@@ -555,7 +526,7 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
         # make_room could otherwise drop the unlocked 23 MB record) and locked before the
         # transformer's VRAM lock, so the partial load accounts for it. Previews are strictly
         # best-effort: no failure here may abort the generation.
-        preview_decoder_info = self._load_preview_decoder(context)
+        preview_decoder_info = load_preview_decoder(context)
         with ExitStack() as stack:
             preview_decoder: TAEH3Decoder | None = None
             if preview_decoder_info is not None:
