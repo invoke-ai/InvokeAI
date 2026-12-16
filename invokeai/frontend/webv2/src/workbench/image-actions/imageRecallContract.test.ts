@@ -627,6 +627,13 @@ const buildCases = (): RecallCase[] => {
   const canvasFixtures = canvasRecordCases();
   // SenseNova's reference-conditioned fixtures suspend self-correction.
   const editingBaseline = { ...baseline, sensenovaSelfCorrection: true };
+  // Recalling an enabled record must restore all three settings from different values.
+  const selfCorrectionBaseline = {
+    ...baseline,
+    sensenovaSelfCorrection: false,
+    sensenovaMaxRevisions: 3,
+    sensenovaCritiqueTokenLimit: 4096,
+  };
   const generate = generateFixtures.map((testCase) =>
     generateCase(testCase, testCase.model.base === 'sensenova' ? editingBaseline : baseline)
   );
@@ -644,7 +651,7 @@ const buildCases = (): RecallCase[] => {
         label: `${senseNova.label} / self-correction`,
         settings: { ...senseNova.settings, referenceImages: [], sensenovaSelfCorrection: true },
       },
-      baseline
+      selfCorrectionBaseline
     ),
     canvasCase(
       {
@@ -652,7 +659,7 @@ const buildCases = (): RecallCase[] => {
         label: `${senseNovaCanvas.label} / self-correction`,
         settings: { ...senseNovaCanvas.settings, referenceImages: [], sensenovaSelfCorrection: true },
       },
-      baseline
+      selfCorrectionBaseline
     ),
     ...UPSCALE_CASES.map((testCase) => upscaleCase(testCase, baseline)),
     modelOnlyUpscaleCase(generate.find(({ label }) => label === 'sdxl / diffusers')!),
@@ -950,16 +957,30 @@ describe('image recall contract', () => {
     expect(missing).toEqual([]);
   });
 
-  it('defaults older SenseNova generation records without self-correction metadata to off', () => {
+  it('restores self-correction defaults for older SenseNova generation records', () => {
     const testCase = getCases().find(({ model }) => model.base === 'sensenova')!;
-    const { sensenova_self_correction: _omitted, ...metadata } = testCase.record;
+    const {
+      sensenova_self_correction: _enabled,
+      sensenova_max_revisions: _revisions,
+      sensenova_critique_token_limit: _tokens,
+      ...metadata
+    } = testCase.record;
 
     const result = recall(testCase, 'all', {
-      currentValues: { ...testCase.baseline, sensenovaSelfCorrection: true },
+      currentValues: {
+        ...testCase.baseline,
+        sensenovaSelfCorrection: true,
+        sensenovaMaxRevisions: 3,
+        sensenovaCritiqueTokenLimit: 4096,
+      },
       metadata,
     });
 
-    expect(result?.values.sensenovaSelfCorrection).toBe(false);
+    expect(result?.values).toMatchObject({
+      sensenovaSelfCorrection: false,
+      sensenovaMaxRevisions: 1,
+      sensenovaCritiqueTokenLimit: 2048,
+    });
   });
 
   it('G8: restores the default a generation record implies for each key it lacks', () => {
