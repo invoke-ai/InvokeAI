@@ -80,6 +80,7 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils import (
     convert_flux2_bfl_to_diffusers,
     convert_flux2_vae_bfl_to_diffusers,
+    flux2_gguf_conversion_bytes,
 )
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import (
@@ -1678,6 +1679,9 @@ class Flux2GGUFCheckpointModel(ModelLoader):
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
         # Convert BFL format state dict to diffusers format
+        cache_bytes, host_bytes = flux2_gguf_conversion_bytes(sd)
+        if host_bytes:
+            self._ram_cache.memory_manager.admit_construction(cache_bytes, host_bytes_needed=host_bytes)
         converted_sd = convert_flux2_bfl_to_diffusers(sd)
 
         # Detect architecture from checkpoint keys
