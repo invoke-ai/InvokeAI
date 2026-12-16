@@ -59,6 +59,8 @@ Aktivieren Sie **Self-Correction** unter Render, damit SenseNova das erzeugte Bi
 - **Maximum Revisions**: 1–9 Überarbeitungen nach dem ersten Bild (Standardwert: 1). Das Modell kann früher aufhören.
 - **Critique Token Limit**: insgesamt 512–32.768 generierte Text-Tokens, einschließlich der anfänglichen Textgenerierung und nachfolgender Bildbewertungen (Standardwert: 2.048).
 
+Ist das Text-Token-Budget vor dem ersten Bild erschöpft, schlägt die Generierung fehl. Erhöhen Sie den Grenzwert, vereinfachen Sie den Prompt oder deaktivieren Sie die Selbstkorrektur. Beendet das Modell die Textgenerierung vor dem ersten Bild, formulieren Sie den Prompt um oder deaktivieren Sie die Selbstkorrektur. Ist das Budget nach der Generierung eines Bildes erschöpft, wird das zuletzt erzeugte Bild zurückgegeben.
+
 Die Selbstkorrektur ist bei reiner Text-zu-Bild-Generierung in Generate und Canvas verfügbar. Bei aktiven Referenzbildern steht sie nicht zur Verfügung; bei der Bearbeitung des Canvas-Ausgangsbildes wird sie übersprungen. Nur das zuletzt generierte Bild wird gespeichert. Die Bildmetadaten speichern die tatsächlich verwendete Selbstkorrektureinstellung und die konfigurierten Grenzwerte für **Recall All**.
 
 Die Selbstkorrektur kann die Generierungszeit und den Speicherbedarf erhöhen, insbesondere bei hohen Auflösungen oder höheren Grenzwerten. Die verfügbaren Einstellungen garantieren nicht, dass eine Anfrage in den Speicher Ihrer Hardware oder in die Kontextgrenze des Modells passt. Die Selbstkorrektur garantiert nicht, dass alle Fehler behoben werden.

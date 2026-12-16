@@ -520,7 +520,12 @@ def test_self_correction_reports_missing_image(editing_model, stop_reason):
 
     head = _InterleavedScriptedHead(tokens, len(tokenizer))
 
-    with pytest.raises(RuntimeError, match="produced no image"):
+    expected = (
+        "ended text generation before generating the first image"
+        if stop_reason == "eos"
+        else "exhausted the Critique Token Limit before generating the first image"
+    )
+    with pytest.raises(RuntimeError, match=expected):
         generate_self_corrected_image(
             model,
             lambda _: nullcontext(head),
@@ -535,6 +540,38 @@ def test_self_correction_reports_missing_image(editing_model, stop_reason):
             device=torch.device("cpu"),
             max_new_tokens=1,
         )
+
+
+@torch.no_grad()
+def test_self_correction_keeps_last_image_after_token_limit(editing_model):
+    from invokeai.backend.sensenova.interleaved_sampling import generate_self_corrected_image
+
+    model, tower, tokenizer = editing_model
+    start_id = tokenizer.convert_tokens_to_ids("<img>")
+    eos_id = tokenizer.convert_tokens_to_ids("<|im_end|>")
+    head = _InterleavedScriptedHead([start_id, 17, eos_id], len(tokenizer))
+    previews = []
+
+    actual = generate_self_corrected_image(
+        model,
+        lambda _: nullcontext(head),
+        lambda _live, _positive, _image: nullcontext((tower, torch.device("cpu"))),
+        tokenizer,
+        "A flower.",
+        width=64,
+        height=64,
+        steps=1,
+        cfg_scale=1.0,
+        seed=42,
+        device=torch.device("cpu"),
+        max_images=2,
+        max_new_tokens=1,
+        step_callback=lambda image, step, pixels: previews.append((image, step, pixels.clone())),
+    )
+
+    assert head.calls == 3
+    assert [(image, step) for image, step, _ in previews] == [(1, 1)]
+    torch.testing.assert_close(actual, previews[0][2], rtol=0, atol=0)
 
 
 @torch.no_grad()

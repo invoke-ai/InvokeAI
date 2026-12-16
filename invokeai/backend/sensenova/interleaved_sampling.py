@@ -435,6 +435,16 @@ def generate_self_corrected_image(
         cancel()
 
         if last_image is None:
+            if stop_reason == "token_limit":
+                raise RuntimeError(
+                    "SenseNova exhausted the Critique Token Limit before generating the first image. "
+                    "Increase the limit, simplify the prompt, or disable Self-Correction."
+                )
+            if stop_reason == "eos":
+                raise RuntimeError(
+                    "SenseNova ended text generation before generating the first image. "
+                    "Try rephrasing the prompt or disable Self-Correction."
+                )
             raise RuntimeError("SenseNova interleaved generation produced no image.")
 
         logger.info(
