@@ -456,7 +456,7 @@ def test_self_correction_interleaves_images(editing_model, cfg_scale, revise, mo
     actual = interleaved_sampling.generate_self_corrected_image(
         model,
         lambda _: component_scope("language", head),
-        lambda _: component_scope("vision", (tower, torch.device("cpu"))),
+        lambda _live, _positive, _image: component_scope("vision", (tower, torch.device("cpu"))),
         tokenizer,
         "A red flower.",
         width=64,
@@ -524,7 +524,7 @@ def test_self_correction_reports_missing_image(editing_model, stop_reason):
         generate_self_corrected_image(
             model,
             lambda _: nullcontext(head),
-            lambda _: nullcontext((tower, torch.device("cpu"))),
+            lambda _live, _positive, _image: nullcontext((tower, torch.device("cpu"))),
             tokenizer,
             "A flower.",
             width=64,
@@ -566,7 +566,7 @@ def test_self_correction_releases_caches_on_cancellation(editing_model, monkeypa
         interleaved_sampling.generate_self_corrected_image(
             model,
             lambda _: nullcontext(head),
-            lambda _: nullcontext((tower, torch.device("cpu"))),
+            lambda _live, _positive, _image: nullcontext((tower, torch.device("cpu"))),
             tokenizer,
             "A flower.",
             width=64,
@@ -639,7 +639,7 @@ def test_self_correction_releases_component_on_failure(editing_model, monkeypatc
         interleaved_sampling.generate_self_corrected_image(
             model,
             lambda _: component_scope("language", head),
-            lambda _: component_scope("vision", (tower, torch.device("cpu"))),
+            lambda _live, _positive, _image: component_scope("vision", (tower, torch.device("cpu"))),
             tokenizer,
             "A flower.",
             width=64,

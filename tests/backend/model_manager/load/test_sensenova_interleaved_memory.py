@@ -335,3 +335,154 @@ def test_interleaved_phase_plan_does_not_chunk_prompt_attention(estimate):
     )
 
     assert plan.prefill_bytes >= 32 * 17 * 4096**2
+
+
+@pytest.mark.parametrize("guidance", [0, 32])
+@pytest.mark.parametrize("resolution", [1024, 2048])
+def test_live_denoise_reservation_does_not_charge_future_revisions(estimate, guidance, resolution):
+    kwargs = {
+        "phase_plan": True,
+        "width": resolution,
+        "height": resolution,
+        "image_conditioned_tokens": guidance,
+    }
+    short = estimate(max_images=2, max_new_tokens=2048, **kwargs)
+    long = estimate(max_images=10, max_new_tokens=18432, **kwargs)
+    positive_length, image_length = 513, guidance + 1 if guidance else 0
+    first = short.denoise_bytes_for_prefixes(positive_length, image_length)
+    assert first == long.denoise_bytes_for_prefixes(positive_length, image_length)
+    assert first < long.denoise_bytes
+    feedback = (resolution // 32) ** 2 + 2
+    second = long.denoise_bytes_for_prefixes(
+        positive_length + feedback + 1821, image_length + feedback if guidance else 0
+    )
+    assert first <= second <= long.denoise_bytes
+
+
+def test_live_denoise_matches_worst_case_at_prefix_limit(estimate):
+    plan = estimate(phase_plan=True)
+    assert plan.denoise_bytes_for_prefixes(2563, 1059) == plan.denoise_bytes
+
+
+@pytest.mark.parametrize("positive,image", [(0, 33), (2564, 33), (513, 0), (513, 1060), (513, -1)])
+def test_live_denoise_rejects_invalid_prefixes(estimate, positive, image):
+    plan = estimate(phase_plan=True)
+    with pytest.raises(ValueError, match="prefixes exceed"):
+        plan.denoise_bytes_for_prefixes(positive, image)
+
+
+def test_live_denoise_prices_actual_attention_length(estimate, monkeypatch):
+    from invokeai.backend.sensenova import working_memory
+
+    plan = estimate(phase_plan=True)
+    lengths = []
+
+    def scores(**kwargs):
+        lengths.append(kwargs["seq_len"])
+        return 0
+
+    monkeypatch.setattr(working_memory, "sdpa_score_matrix_bytes", scores)
+    plan.denoise_bytes_for_prefixes(513, 33)
+    plan.denoise_bytes_for_prefixes(1539, 1059)
+    assert lengths == [1537, 2563]
+
+
+@pytest.mark.parametrize("guidance", [0, 32])
+@pytest.mark.parametrize("resolution", [1024, 2048])
+def test_live_feedback_reservation_does_not_charge_future_revisions(estimate, guidance, resolution):
+    kwargs = {
+        "phase_plan": True,
+        "width": resolution,
+        "height": resolution,
+        "image_conditioned_tokens": guidance,
+    }
+    short = estimate(max_images=2, max_new_tokens=2048, **kwargs)
+    long = estimate(max_images=10, max_new_tokens=18432, **kwargs)
+    positive_length, image_length = 513, guidance + 1 if guidance else 0
+    first = short.feedback_bytes_for_prefixes(positive_length, image_length)
+    assert first == long.feedback_bytes_for_prefixes(positive_length, image_length)
+    assert first <= short.feedback_bytes < long.feedback_bytes
+    growth = (resolution // 32) ** 2 + 2
+    second = long.feedback_bytes_for_prefixes(positive_length + growth + 1821, image_length + growth if guidance else 0)
+    assert first <= second <= long.feedback_bytes
+
+
+def test_live_feedback_matches_worst_case_at_prefix_limit(estimate):
+    plan = estimate(phase_plan=True)
+    assert plan.feedback_bytes_for_prefixes(2563 - 1025, 1059 - 1025) == plan.feedback_bytes
+
+
+@pytest.mark.parametrize("positive,image", [(0, 33), (1539, 33), (513, 0), (513, 35), (513, -1)])
+def test_live_feedback_rejects_invalid_prefixes(estimate, positive, image):
+    plan = estimate(phase_plan=True)
+    with pytest.raises(ValueError, match="prefixes exceed"):
+        plan.feedback_bytes_for_prefixes(positive, image)
+
+
+def test_live_feedback_rejects_single_image(estimate):
+    plan = estimate(phase_plan=True, max_images=1)
+    assert plan.feedback_bytes is None
+    with pytest.raises(ValueError, match="not enabled"):
+        plan.feedback_bytes_for_prefixes(513, 33)
+
+
+def test_live_feedback_prices_appended_tokens(estimate):
+    plan = estimate(phase_plan=True, width=2048, height=2048)
+    positive, image = 513, 33
+    query = 4097
+    longest = positive + query
+    retained = 172032 * (positive + image + 2 * query)
+    migration = 2 * longest * 8 * 128 * 2
+    attention = 32 * 17 * 512 * longest + 8 * query * longest
+    attention += 2 * 32 * longest * 128 * 2 + 2 * query * 32 * 128 * 2
+    features = 4 * 3 * 2048**2 * 2 + 2 * 16384 * 1024 * 2 + 2 * 4096 * 4096 * 2
+    expected = max(4 * 2**30, 2**30 + retained + migration + query * 512 * 1024 + attention + features)
+    assert plan.feedback_bytes_for_prefixes(positive, image) == expected
+
+
+@pytest.mark.parametrize("guidance", [0, 32])
+@pytest.mark.parametrize("resolution", [1024, 2048])
+def test_live_decode_reservation_excludes_future_feedback(estimate, guidance, resolution):
+    kwargs = {
+        "phase_plan": True,
+        "width": resolution,
+        "height": resolution,
+        "image_conditioned_tokens": guidance,
+        "max_new_tokens": 4096,
+    }
+    short = estimate(max_images=2, **kwargs)
+    long = estimate(max_images=10, **kwargs)
+    first = short.decode_bytes_for_prefixes(512, guidance, 4096)
+    assert first == long.decode_bytes_for_prefixes(512, guidance, 4096)
+    assert first <= short.decode_bytes <= long.decode_bytes
+    growth = (resolution // 32) ** 2 + 2
+    after_feedback = long.decode_bytes_for_prefixes(512 + growth, guidance + growth if guidance else 0, 4096)
+    assert first <= after_feedback <= long.decode_bytes
+
+
+def test_live_decode_matches_worst_case_at_prefix_limit(estimate):
+    plan = estimate(phase_plan=True)
+    assert plan.decode_bytes_for_prefixes(2563 - 1, 1059 - 1, 0) == plan.decode_bytes
+
+
+@pytest.mark.parametrize(
+    "positive,image,remaining",
+    [(0, 32, 1), (2563, 32, 0), (512, 0, 1), (512, 1059, 1), (512, -1, 1), (512, 32, -1), (512, 32, 1025)],
+)
+def test_live_decode_rejects_invalid_prefixes(estimate, positive, image, remaining):
+    plan = estimate(phase_plan=True)
+    with pytest.raises(ValueError, match="prefixes exceed"):
+        plan.decode_bytes_for_prefixes(positive, image, remaining)
+
+
+def test_live_decode_reserves_remaining_text_and_start_tokens(estimate):
+    plan = estimate(phase_plan=True, max_images=10, max_new_tokens=32768)
+    positive, image, remaining = 6000, 4096, 16384
+    positive_end, image_end = positive + remaining + 1, image + 1
+    retained = 172032 * (positive_end + image_end)
+    migration = 2 * positive_end * 8 * 128 * 2
+    attention = 32 * 17 * positive_end + 8 * positive_end + 2 * 32 * positive_end * 128 * 2 + 2 * 32 * 128 * 2
+    features = 4 * 3 * 1024**2 * 2 + 2 * 4096 * 1024 * 2 + 2 * 1024 * 4096 * 2
+    expected = max(4 * 2**30, 2**30 + retained + migration + 512 * 1024 + attention + features)
+    assert plan.decode_bytes_for_prefixes(positive, image, remaining) == expected
+    assert plan.decode_bytes_for_prefixes(positive, image, 0) < expected

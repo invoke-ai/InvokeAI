@@ -821,14 +821,17 @@ def test_self_correction_real_cache_lifecycle(tokenizer_checkpoint, monkeypatch,
         assert loaded == [SubModelType.Tokenizer, SubModelType.SenseNovaUnderstanding]
         expert_context = kwargs["expert_context"]
 
-        with expert_context("prefill", 0) as understanding:
+        with expert_context("prefill", 0, 0, 0, 0) as understanding:
             assert understanding is cached_components[SubModelType.SenseNovaUnderstanding]
             assert understanding.vision_model is None
             assert understanding.language_model.lm_head is None
             assert understanding.fm_modules is None
-            assert cache.locks_held() == 2
+            assert loaded[-2:] == [SubModelType.LanguageModelHead, SubModelType.SenseNovaUnderstanding]
+            assert cache.locks_held() == 3
+            loaded_count = len(loaded)
 
             with language_context(0) as head:
+                assert head is cached_components[SubModelType.LanguageModelHead]
                 assert isinstance(head, torch.nn.Linear)
                 assert head.weight.dtype == torch.bfloat16
                 assert cache.locks_held() == 3
@@ -837,15 +840,23 @@ def test_self_correction_real_cache_lifecycle(tokenizer_checkpoint, monkeypatch,
                     cancelled = True
                     check_cancel()
 
+            assert cache.locks_held() == 3
+            assert len(loaded) == loaded_count
+
         assert cache.locks_held() == 1
 
-        with expert_context("decode", 4096) as understanding:
+        with expert_context("decode", 4096, 16, 8, kwargs["max_new_tokens"]) as understanding:
             assert understanding is cached_components[SubModelType.SenseNovaUnderstanding]
+            assert loaded[-2:] == [SubModelType.LanguageModelHead, SubModelType.SenseNovaUnderstanding]
+            assert cache.locks_held() == 3
             with language_context(4096) as head:
                 assert head is cached_components[SubModelType.LanguageModelHead]
                 assert cache.locks_held() == 3
+            assert cache.locks_held() == 3
 
-        with expert_context("denoise", 8192) as generation:
+        assert cache.locks_held() == 1
+
+        with expert_context("denoise", 8192, 17, 9, 0) as generation:
             assert generation is cached_components[SubModelType.SenseNovaGeneration]
             assert generation.language_model.model.embed_tokens is None
             assert cache.locks_held() == 2
@@ -857,7 +868,7 @@ def test_self_correction_real_cache_lifecycle(tokenizer_checkpoint, monkeypatch,
         assert cache.locks_held() == 1
 
         if kwargs["max_images"] > 1:
-            with vision_context(4096) as (tower, device):
+            with vision_context(4096, 17, 9) as (tower, device):
                 assert isinstance(tower, NEOVisionModel)
                 assert device.type == "cpu"
                 assert cache.locks_held() == 2
@@ -868,8 +879,10 @@ def test_self_correction_real_cache_lifecycle(tokenizer_checkpoint, monkeypatch,
 
             assert cache.locks_held() == 1
 
-            with expert_context("feedback", 8192) as understanding:
+            with expert_context("feedback", 8192, 17, 9, 0) as understanding:
                 assert understanding is cached_components[SubModelType.SenseNovaUnderstanding]
+                assert loaded[-2:] == [SubModelType.LanguageModelHead, SubModelType.SenseNovaUnderstanding]
+                assert cache.locks_held() == 3
                 with language_context(8192) as head:
                     assert head is cached_components[SubModelType.LanguageModelHead]
                     assert cache.locks_held() == 3
@@ -877,6 +890,8 @@ def test_self_correction_real_cache_lifecycle(tokenizer_checkpoint, monkeypatch,
                     if cancel_phase == "feedback":
                         cancelled = True
                         check_cancel()
+
+                assert cache.locks_held() == 3
 
         assert cache.locks_held() == 1
         return torch.zeros((1, 3, 64, 64))
@@ -1140,10 +1155,23 @@ def test_expert_phase_scopes(tiny_checkpoint, monkeypatch, cfg_scale, fail_phase
     monkeypatch.setattr(interleaved_sampling, "_prepare_denoise_cache", prepare)
 
     @contextmanager
-    def expert_context(phase, live_bytes):
+    def expert_context(phase, live_bytes, positive_length, image_length, remaining_text_tokens):
         assert not active
         assert live_bytes >= 0
         assert (live_bytes == 0) == (phase == "prefill")
+        expected = [
+            ("prefill", 0, 0, 0),
+            ("decode", 3, 2, 8),
+            ("denoise", 4, 3, 0),
+            ("feedback", 4, 3, 0),
+            ("decode", 9, 8, 8),
+            ("denoise", 11, 9, 0),
+        ]
+        expected_phase, positive, image, remaining = expected[len(phases)]
+        assert phase == expected_phase
+        assert positive_length == positive
+        assert image_length == (image if cfg_scale > 1 else 0)
+        assert remaining_text_tokens == remaining
         phases.append(phase)
         active.append(phase)
         model = generation if phase == "denoise" else understanding
@@ -1159,7 +1187,7 @@ def test_expert_phase_scopes(tiny_checkpoint, monkeypatch, cfg_scale, fail_phase
         return interleaved_sampling.generate_self_corrected_image(
             model,
             lambda _: nullcontext(head),
-            lambda _: nullcontext((None, device)),
+            lambda _live, _positive, _image: nullcontext((None, device)),
             tokenizer,
             "A flower.",
             width=64,

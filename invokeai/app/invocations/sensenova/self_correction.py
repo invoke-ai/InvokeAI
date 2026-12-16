@@ -1,7 +1,7 @@
 """Cache-backed SenseNova self-correction inference."""
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 import torch
 from torch import nn
@@ -11,9 +11,6 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
 from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
-from invokeai.backend.sensenova.checkpoint import (
-    get_sensenova_language_head_size,
-)
 from invokeai.backend.sensenova.interleaved_sampling import (
     InterleavedPhase,
     generate_self_corrected_image,
@@ -50,14 +47,6 @@ def run_self_correction(
     def cancel() -> None:
         if check_cancel is not None:
             check_cancel()
-
-    cancel()
-
-    config = context.models.get_config(identifier)
-    model_path = context.models.get_absolute_path(config)
-
-    # Inspect checkpoint sizes without materializing auxiliary weights.
-    head_bytes = get_sensenova_language_head_size(model_path)
 
     cancel()
 
@@ -100,70 +89,82 @@ def run_self_correction(
         del planning_handle, model, positive_ids, image_ids
 
         active_phase: InterleavedPhase | None = None
+        active_head: nn.Module | None = None
 
-        def phase_workspace(phase: InterleavedPhase) -> int:
+        def phase_workspace(
+            phase: InterleavedPhase, positive_length: int, image_length: int, remaining_text_tokens: int = 0
+        ) -> int:
             if phase == "prefill":
                 return plan.prefill_bytes
             if phase == "decode":
-                return plan.decode_bytes
+                return plan.decode_bytes_for_prefixes(positive_length, image_length, remaining_text_tokens)
             if phase == "denoise":
-                return plan.denoise_bytes
-            if plan.feedback_bytes is None:
-                raise RuntimeError("SenseNova feedback is not enabled for this request.")
-            return plan.feedback_bytes
+                return plan.denoise_bytes_for_prefixes(positive_length, image_length)
+            return plan.feedback_bytes_for_prefixes(positive_length, image_length)
 
         @contextmanager
-        def expert_context(phase: InterleavedPhase, live_bytes: int) -> Iterator[NEOChatModel]:
-            nonlocal active_phase
+        def expert_context(
+            phase: InterleavedPhase,
+            live_bytes: int,
+            positive_length: int,
+            image_length: int,
+            remaining_text_tokens: int,
+        ) -> Iterator[NEOChatModel]:
+            nonlocal active_phase, active_head
             cancel()
             if active_phase is not None:
                 raise RuntimeError("SenseNova expert scopes must not overlap.")
 
             is_generation = phase == "denoise"
             kind = SubModelType.SenseNovaGeneration if is_generation else SubModelType.SenseNovaUnderstanding
-            reservation = max(0, phase_workspace(phase) - live_bytes)
-            if not is_generation:
-                # The language head is separately admitted during the phase.
-                reservation += head_bytes
+            workspace = phase_workspace(phase, positive_length, image_length, remaining_text_tokens)
+            reservation = max(0, workspace - live_bytes)
 
-            handle = context.models.load(identifier, kind)
-            if handle.compute_device != device:
-                raise ValueError("SenseNova experts must use the same compute device.")
+            with ExitStack() as stack:
+                head: nn.Module | None = None
+                if not is_generation:
+                    # Admit the indivisible output projection before the expert.
+                    # The cache counts its resident weights when admitting the expert,
+                    # and a pinned head cannot be offloaded to make room for it.
+                    head_handle = context.models.load(identifier, SubModelType.LanguageModelHead)
+                    if head_handle.compute_device != device:
+                        raise ValueError("SenseNova language head must use the main model device.")
 
-            with handle.model_on_device(working_mem_bytes=reservation) as (_, expert):
+                    _, loaded_head = stack.enter_context(head_handle.model_on_device(working_mem_bytes=reservation))
+                    if not isinstance(loaded_head, nn.Module):
+                        raise ValueError("Expected a SenseNova language output head.")
+                    head = loaded_head
+                    cancel()
+
+                handle = context.models.load(identifier, kind)
+                if handle.compute_device != device:
+                    raise ValueError("SenseNova experts must use the same compute device.")
+
+                _, expert = stack.enter_context(handle.model_on_device(working_mem_bytes=reservation))
                 if not isinstance(expert, NEOChatModel):
                     raise ValueError("Expected a SenseNova NEO-unify expert.")
                 active_phase = phase
+                active_head = head
                 try:
                     cancel()
                     yield expert
                 finally:
                     active_phase = None
+                    active_head = None
 
         @contextmanager
-        def language_context(live_bytes: int) -> Iterator[nn.Module]:
+        def language_context(_live_bytes: int) -> Iterator[nn.Module]:
             cancel()
 
-            if active_phase is None or active_phase == "denoise":
+            if active_phase is None or active_phase == "denoise" or active_head is None:
                 raise RuntimeError("SenseNova language head requires an understanding phase.")
-            reservation = max(0, phase_workspace(active_phase) - live_bytes)
-            handle = context.models.load(identifier, SubModelType.LanguageModelHead)
 
-            if handle.compute_device != device:
-                raise ValueError("SenseNova language head must use the main model device.")
-
-            with handle.model_on_device(
-                working_mem_bytes=reservation,
-            ) as (_, head):
-                if not isinstance(head, nn.Module):
-                    raise ValueError("Expected a SenseNova language output head.")
-
-                cancel()
-                yield head
+            # The enclosing expert scope owns both cache locks.
+            yield active_head
 
         @contextmanager
         def vision_context(
-            live_bytes: int,
+            live_bytes: int, positive_length: int, image_length: int
         ) -> Iterator[tuple[NEOVisionModel, torch.device]]:
             cancel()
 
@@ -171,7 +172,7 @@ def run_self_correction(
 
             # Conversation caches occupy the main model's device,
             # not a separate CPU-only vision encoder's device.
-            workspace = phase_workspace("feedback")
+            workspace = phase_workspace("feedback", positive_length, image_length)
             if active_phase is not None:
                 raise RuntimeError("SenseNova vision encoding must not overlap expert scopes.")
             reservation = max(0, workspace - live_bytes) if handle.compute_device == device else workspace

@@ -89,7 +89,7 @@ InterleavedPhase = Literal["prefill", "decode", "denoise", "feedback"]
 def generate_self_corrected_image(
     model: NEOChatModel | None,
     language_head_context: Callable[[int], AbstractContextManager[nn.Module]],
-    vision_tower_context: Callable[[int], AbstractContextManager[tuple[NEOVisionModel, torch.device]]],
+    vision_tower_context: Callable[[int, int, int], AbstractContextManager[tuple[NEOVisionModel, torch.device]]],
     tokenizer: PreTrainedTokenizerBase,
     prompt: str,
     *,
@@ -104,14 +104,16 @@ def generate_self_corrected_image(
     max_new_tokens: int = 2048,
     step_callback: Callable[[int, int, torch.Tensor], None] | None = None,
     check_cancel: Callable[[], None] | None = None,
-    expert_context: Callable[[InterleavedPhase, int], AbstractContextManager[NEOChatModel]] | None = None,
+    expert_context: Callable[[InterleavedPhase, int, int, int, int], AbstractContextManager[NEOChatModel]]
+    | None = None,
 ) -> torch.Tensor:
     """Generate and optionally revise an image using phase-scoped components.
 
     This initial implementation supports text-only prompts and native
     text CFG. Explicit thinking and input references are not enabled.
     Pass either a locked unified model or phase-scoped expert contexts.
-    Context requests include retained KV bytes on the inference device.
+    Context requests include retained KV bytes, physical prefix lengths,
+    and the remaining text budget for decoding (zero for other phases).
     """
     if max_images < 1 or max_new_tokens < 1:
         raise ValueError("SenseNova interleaved generation requires positive limits.")
@@ -121,7 +123,17 @@ def generate_self_corrected_image(
 
     @contextmanager
     def phase_scope(phase: InterleavedPhase, live_bytes: int) -> Iterator[NEOChatModel]:
-        scope = nullcontext(model) if expert_context is None else expert_context(phase, live_bytes)
+        scope = (
+            nullcontext(model)
+            if expert_context is None
+            else expert_context(
+                phase,
+                live_bytes,
+                positive_cache.get_seq_length() if positive_cache is not None else 0,
+                image_cache.get_seq_length() if image_cache is not None else 0,
+                max_new_tokens - generated_tokens if phase == "decode" else 0,
+            )
+        )
         with scope as active_model:
             assert active_model is not None
             backbone = active_model.language_model.model
@@ -365,7 +377,11 @@ def generate_self_corrected_image(
 
             cancel()
 
-            with vision_tower_context(_retained_cache_bytes(positive_cache, image_cache)) as (
+            with vision_tower_context(
+                _retained_cache_bytes(positive_cache, image_cache),
+                positive_cache.get_seq_length(),
+                image_cache.get_seq_length() if image_cache is not None else 0,
+            ) as (
                 vision_tower,
                 vision_device,
             ):

@@ -1,6 +1,6 @@
 """Working-memory reservations for native SenseNova inference."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -146,6 +146,9 @@ class InterleavedMemoryPlan:
     denoise_bytes: int
     feedback_bytes: int | None
     decode_bytes: int
+    denoise_bytes_for_prefixes: Callable[[int, int], int]
+    feedback_bytes_for_prefixes: Callable[[int, int], int]
+    decode_bytes_for_prefixes: Callable[[int, int, int], int]
 
 
 def estimate_interleaved_memory_plan(
@@ -302,6 +305,83 @@ def estimate_interleaved_memory_plan(
             + extra_bytes,
         )
 
+    def denoise_workspace(positive_length: int, image_length: int, attention_bytes: int | None = None) -> int:
+        # These lengths already include the current image-start token.
+        # Reserve for this image, not for text or feedback from future passes.
+        if (
+            not 0 < positive_length <= positive_limit
+            or not 0 <= image_length <= image_limit
+            or bool(image_length) != bool(image_conditioned_tokens)
+        ):
+            raise ValueError("SenseNova denoising prefixes exceed the planned context.")
+
+        longest = max(positive_length, image_length)
+        attended = longest + image_tokens
+        if attention_bytes is None:
+            attention_bytes = sdpa_score_matrix_bytes(
+                device=device,
+                dtype=torch.bfloat16,
+                num_heads=config.num_attention_heads,
+                head_dim=config.head_dim,
+                seq_len=attended,
+                has_attn_mask=False,
+            )
+
+        return phase_bytes(
+            cache_tokens=positive_length + image_length + branches * image_tokens,
+            query_tokens=attended,
+            migration_tokens=longest,
+            attention_workspace_bytes=attention_bytes,
+            extra_bytes=feedback_bytes,
+        )
+
+    def feedback_workspace(positive_length: int, image_length: int) -> int:
+        # The start token is already present; append image features and the end token
+        # to each active branch. Reserve the peak after both branches have grown.
+        if max_images <= 1:
+            raise ValueError("SenseNova feedback is not enabled for this request.")
+        query = image_tokens + 1
+        if (
+            not 0 < positive_length <= positive_limit - query
+            or not 0 <= image_length <= image_limit
+            or bool(image_length) != bool(image_conditioned_tokens)
+            or (image_length and image_length + query > image_limit)
+        ):
+            raise ValueError("SenseNova feedback prefixes exceed the planned context.")
+        longest = max(positive_length, image_length) + query
+        return phase_bytes(
+            cache_tokens=positive_length + image_length + branches * query,
+            query_tokens=query,
+            migration_tokens=longest,
+            attention_workspace_bytes=eager_attention_bytes(query, longest, IMAGE_FEEDBACK_QUERY_CHUNK_SIZE),
+            extra_bytes=feedback_bytes,
+        )
+
+    def decode_workspace(positive_length: int, image_length: int, remaining_text_tokens: int) -> int:
+        # A decode scope can consume the entire remaining text budget and
+        # append one image-start token to each active branch. It cannot append
+        # image feedback until the next phase.
+        positive_end = positive_length + remaining_text_tokens + 1
+        image_end = image_length + 1 if image_length else 0
+        if (
+            positive_length <= 0
+            or image_length < 0
+            or bool(image_length) != bool(image_conditioned_tokens)
+            or not 0 <= remaining_text_tokens <= max_new_tokens
+            or positive_end > positive_limit
+            or image_end > image_limit
+        ):
+            raise ValueError("SenseNova decoding prefixes exceed the planned context.")
+
+        longest = max(positive_end, image_end)
+        return phase_bytes(
+            cache_tokens=positive_end + image_end,
+            query_tokens=1,
+            migration_tokens=longest,
+            attention_workspace_bytes=eager_attention_bytes(1, longest),
+            extra_bytes=feedback_bytes,
+        )
+
     retained_tokens = positive_limit + image_limit
     return InterleavedMemoryPlan(
         combined_bytes=combined_bytes,
@@ -311,12 +391,10 @@ def estimate_interleaved_memory_plan(
             migration_tokens=initial_prefix,
             attention_workspace_bytes=prefill_attention_bytes,
         ),
-        denoise_bytes=phase_bytes(
-            cache_tokens=retained_tokens + branches * image_tokens,
-            query_tokens=attended_tokens,
-            attention_workspace_bytes=generation_attention_bytes,
-            extra_bytes=feedback_bytes,
-        ),
+        denoise_bytes=denoise_workspace(positive_limit, image_limit, generation_attention_bytes),
+        denoise_bytes_for_prefixes=denoise_workspace,
+        feedback_bytes_for_prefixes=feedback_workspace,
+        decode_bytes_for_prefixes=decode_workspace,
         feedback_bytes=(
             phase_bytes(
                 cache_tokens=retained_tokens,
