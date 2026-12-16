@@ -1179,6 +1179,16 @@ describe('component policies', () => {
     });
   });
 
+  it('gives Wan I2V-A14B, and no other Wan variant, room for one reference frame', () => {
+    const i2v = createModel('wan', { format: 'diffusers', variant: 'i2v_a14b' });
+
+    expect(getReferenceImageRoom(i2v, {}, []).limit).toBe(1);
+    expect(getReferenceImageRoom(createModel('wan', { variant: 't2v_a14b' }), {}, []).limit).toBe(0);
+    expect(addTo(i2v, [], [], [{ id: 'frame', image: referenceImage }])).toEqual([
+      { config: { image: referenceImage, type: 'wan_reference_image' }, id: 'frame', isEnabled: true },
+    ]);
+  });
+
   it('derives the reference image limit from external provider capabilities', () => {
     expect(getReferenceImageRoom(createModel('sdxl'), {}, []).limit).toBe(5);
     expect(getReferenceImageRoom(createModel('cogview4'), {}, []).limit).toBe(0);
@@ -1578,14 +1588,32 @@ describe('Krea-2, Ideogram 4 and Wan policies', () => {
     expect(getGenerationValidationReasons(diffusers, createSettings(diffusers))).toEqual([]);
   });
 
-  it('blocks the I2V expert, which needs a reference frame Generate cannot supply, and allows T2V', () => {
+  it('blocks the I2V expert until it has a reference frame, and allows T2V without one', () => {
     const i2v = createModel('wan', { format: 'diffusers', variant: 'i2v_a14b' });
     const t2v = createModel('wan', { format: 'diffusers', variant: 't2v_a14b' });
+    const frame = (isEnabled: boolean, image: boolean): GenerateSettings['referenceImages'] => [
+      {
+        config: {
+          image: image ? { original: { image: { height: 512, image_name: 'frame.png', width: 512 } } } : null,
+          type: 'wan_reference_image',
+        },
+        id: 'frame',
+        isEnabled,
+      },
+    ];
+    const missing = ['Wan 2.2 I2V models need a reference frame. Add a reference image, or pick a T2V or TI2V model.'];
 
-    expect(getGenerationValidationReasons(i2v, createSettings(i2v))).toEqual([
-      'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video panel or the ' +
-        'Image to Image - Wan 2.2 workflow.',
+    expect(getGenerationValidationReasons(i2v, createSettings(i2v))).toEqual(missing);
+    expect(getGenerationValidationReasons(i2v, createSettings(i2v, { referenceImages: frame(false, true) }))).toEqual(
+      missing
+    );
+    // The empty row is reported once, by the reference-image checks.
+    expect(getGenerationValidationReasons(i2v, createSettings(i2v, { referenceImages: frame(true, false) }))).toEqual([
+      'Reference image 1 needs an image.',
     ]);
+    expect(getGenerationValidationReasons(i2v, createSettings(i2v, { referenceImages: frame(true, true) }))).toEqual(
+      []
+    );
     expect(getGenerationValidationReasons(t2v, createSettings(t2v))).toEqual([]);
   });
 });
