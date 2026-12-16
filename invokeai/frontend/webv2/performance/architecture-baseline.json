@@ -2,12 +2,12 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 691045,
+        "brotliBytes": 691098,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 690750,
+        "gzipBytes": 690799,
         "imageRawBytes": 44398,
-        "initialRawBytes": 1951680,
+        "initialRawBytes": 1951787,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
         "ownedRawBytes": 118736,
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1175976,
+        "brotliBytes": 1177345,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 1169149,
+        "gzipBytes": 1170504,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3442958,
+        "initialRawBytes": 3447840,
         "largestAssetRawBytes": 690471,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 184154,
+        "ownedRawBytes": 184295,
         "requestCount": 63,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -593,6 +593,7 @@
           "source:src/features/generation/core/graph.ts",
           "source:src/features/generation/core/graphBuilder.ts",
           "source:src/features/generation/core/krea2Conditioning.ts",
+          "source:src/features/generation/core/minimaxH3ImageCanvas.ts",
           "source:src/features/generation/core/pid.ts",
           "source:src/features/generation/core/pidGraph.ts",
           "source:src/features/generation/core/projectPromptDraft.ts",
@@ -1202,7 +1203,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-12-14",
+  "capturedAt": "2026-12-15",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",
