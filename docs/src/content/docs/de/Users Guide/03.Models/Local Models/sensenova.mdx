@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Bilder mit dem nativen Modell SenseNova-U1.6-8B-MoT generieren und bearbeiten.
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 sidebar:
   order: 9.5
 ---
@@ -51,6 +51,17 @@ Pixelgrenze garantiert nicht, dass eine Auflösung auf Ihrer
 Hardware generiert werden kann.
 
 SenseNova erzeugt das initiale Rauschen auf dem Ausführungsgerät. Derselbe Seed garantiert keine identischen Bilder auf unterschiedlichen Geräten oder Beschleuniger-Backends.
+
+## Selbstkorrektur
+
+Aktivieren Sie **Self-Correction** unter Render, damit SenseNova das erzeugte Bild bewerten und bei Bedarf eine überarbeitete Version generieren kann. Dies ist bei textreichen Bildern wie Postern und Infografiken hilfreich. Die Selbstkorrektur ist standardmäßig deaktiviert.
+
+- **Maximum Revisions**: 1–9 Überarbeitungen nach dem ersten Bild (Standardwert: 1). Das Modell kann früher aufhören.
+- **Critique Token Limit**: insgesamt 512–32.768 generierte Text-Tokens, einschließlich der anfänglichen Textgenerierung und nachfolgender Bildbewertungen (Standardwert: 2.048).
+
+Die Selbstkorrektur ist bei reiner Text-zu-Bild-Generierung in Generate und Canvas verfügbar. Bei aktiven Referenzbildern steht sie nicht zur Verfügung; bei der Bearbeitung des Canvas-Ausgangsbildes wird sie übersprungen. Nur das zuletzt generierte Bild wird gespeichert. Die Bildmetadaten speichern die tatsächlich verwendete Selbstkorrektureinstellung und die konfigurierten Grenzwerte für **Recall All**.
+
+Die Selbstkorrektur kann die Generierungszeit und den Speicherbedarf erhöhen, insbesondere bei hohen Auflösungen oder höheren Grenzwerten. Die verfügbaren Einstellungen garantieren nicht, dass eine Anfrage in den Speicher Ihrer Hardware oder in die Kontextgrenze des Modells passt. Die Selbstkorrektur garantiert nicht, dass alle Fehler behoben werden.
 
 ## Bildbearbeitung
 

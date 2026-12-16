@@ -414,30 +414,6 @@ def estimate_interleaved_memory_plan(
     )
 
 
-def estimate_interleaved_working_memory_bytes(
-    model: "NEOChatModel",
-    *,
-    width: int,
-    height: int,
-    positive_tokens: int,
-    image_conditioned_tokens: int,
-    max_images: int,
-    max_new_tokens: int,
-    device: torch.device,
-) -> int:
-    """Reserve the existing conservative combined interleaved workspace."""
-    return estimate_interleaved_memory_plan(
-        model,
-        width=width,
-        height=height,
-        positive_tokens=positive_tokens,
-        image_conditioned_tokens=image_conditioned_tokens,
-        max_images=max_images,
-        max_new_tokens=max_new_tokens,
-        device=device,
-    ).combined_bytes
-
-
 def _tokens(features: Mapping[str, FeatureValue]) -> int:
     return (
         (cast(int, features["width"]) // 32) * (cast(int, features["height"]) // 32)

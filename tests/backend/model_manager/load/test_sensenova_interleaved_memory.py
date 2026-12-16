@@ -123,12 +123,8 @@ def estimate(memory_model, monkeypatch):
 
         kwargs.update(overrides)
 
-        estimator = (
-            working_memory.estimate_interleaved_memory_plan
-            if phase_plan
-            else working_memory.estimate_interleaved_working_memory_bytes
-        )
-        return estimator(memory_model, **kwargs)
+        plan = working_memory.estimate_interleaved_memory_plan(memory_model, **kwargs)
+        return plan if phase_plan else plan.combined_bytes
 
     return calculate
 
@@ -266,11 +262,10 @@ def test_interleaved_memory_does_not_chunk_initial_prompt(estimate):
 
 @pytest.mark.parametrize("max_images", [1, 2, 3])
 @pytest.mark.parametrize("guidance", [0, 32])
-def test_interleaved_phase_plan_preserves_combined_reservation(estimate, max_images, guidance):
+def test_interleaved_phase_plan_bounds_phases_by_combined_reservation(estimate, max_images, guidance):
     kwargs = {"max_images": max_images, "image_conditioned_tokens": guidance}
     plan = estimate(phase_plan=True, **kwargs)
 
-    assert plan.combined_bytes == estimate(**kwargs)
     phases = [plan.prefill_bytes, plan.denoise_bytes, plan.decode_bytes]
     if max_images > 1:
         assert plan.feedback_bytes is not None

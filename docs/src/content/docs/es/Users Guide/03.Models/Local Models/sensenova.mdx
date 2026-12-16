@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Genera y edita imágenes con el modelo nativo SenseNova-U1.6-8B-MoT.
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 sidebar:
   order: 9.5
 ---
@@ -50,6 +50,17 @@ mayores requieren más memoria de trabajo; el límite de píxeles
 no garantiza que una resolución sea viable en tu hardware.
 
 SenseNova genera el ruido inicial en el dispositivo de ejecución. La misma semilla no garantiza imágenes idénticas en distintos dispositivos o backends de aceleración.
+
+## Autocorrección
+
+Activa **Self-Correction** en Render para que SenseNova evalúe la imagen generada y, si procede, genere una versión revisada. Esto resulta útil para imágenes con mucho texto, como carteles e infografías. La autocorrección está desactivada de forma predeterminada.
+
+- **Maximum Revisions**: de 1 a 9 revisiones después de la imagen inicial (valor predeterminado: 1). El modelo puede detenerse antes.
+- **Critique Token Limit**: de 512 a 32 768 tokens de texto generados en total, incluida la generación inicial de texto y las evaluaciones posteriores (valor predeterminado: 2048).
+
+La autocorrección está disponible para la generación solo a partir de texto en Generate y Canvas. No está disponible con imágenes de referencia activas y se omite al editar la imagen de origen de Canvas. Solo se guarda la última imagen generada. Los metadatos de la imagen registran el ajuste de autocorrección efectivo y los límites configurados para **Recall All**.
+
+La autocorrección puede aumentar el tiempo de generación y el uso de memoria, especialmente con resoluciones altas o límites mayores. Los ajustes disponibles no garantizan que una solicitud quepa en la memoria de tu hardware ni en el límite de contexto del modelo. La autocorrección no garantiza que se corrijan todos los errores.
 
 ## Edición de imágenes
 

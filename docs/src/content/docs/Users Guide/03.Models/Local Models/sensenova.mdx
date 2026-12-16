@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Generate and edit images with the native SenseNova-U1.6-8B-MoT model.
-lastUpdated: 2026-12-15
+lastUpdated: 2026-12-16
 sidebar:
   order: 9.5
 ---
@@ -49,6 +49,17 @@ more working memory; the pixel limit does not guarantee that a
 resolution will fit on your hardware.
 
 SenseNova generates its initial noise on the execution device. The same seed is not guaranteed to reproduce identical images across different devices or accelerator backends.
+
+## Self-correction
+
+Enable **Self-Correction** in Render to let SenseNova evaluate its generated image and optionally generate a revised image. This is useful for text-rich images such as posters and infographics. Self-correction is off by default.
+
+- **Maximum Revisions**: 1–9 revisions after the initial image (default: 1). The model may stop earlier.
+- **Critique Token Limit**: 512–32,768 generated text tokens in total, including initial text generation and subsequent critiques (default: 2,048).
+
+Self-correction is available for text-only generation in Generate and Canvas. It is unavailable with active reference images and is skipped when editing the Canvas source. Only the final generated image is saved. Image metadata records the effective self-correction setting and the configured limits for **Recall All**.
+
+Self-correction can increase generation time and memory usage, especially at high resolutions or with higher limits. The available settings do not guarantee that a request will fit in your hardware's memory or the model's context limit. Self-correction does not guarantee that every error will be corrected.
 
 ## Image editing
 
