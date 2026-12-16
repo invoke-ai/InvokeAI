@@ -142,7 +142,8 @@ describe('createWidgetRuntime', () => {
       getWidgetById: () => undefined,
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance(),
-      project: createPlacementProject(),
+      getPlacementProject: () => createPlacementProject(),
+      projectId: 'project-1',
       region: 'right',
       state,
     });
@@ -164,7 +165,8 @@ describe('createWidgetRuntime', () => {
       getWidgetById: () => undefined,
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance('workflow:center', 'workflow'),
-      project: createPlacementProject(),
+      getPlacementProject: () => createPlacementProject(),
+      projectId: 'project-1',
       region: 'center',
       state: createStateApi(),
     });
@@ -205,7 +207,8 @@ describe('createWidgetRuntime', () => {
         ],
       }),
       instance: createInstance(),
-      project: createPlacementProject(),
+      getPlacementProject: () => createPlacementProject(),
+      projectId: 'project-1',
       region: 'right',
       state: createStateApi(),
     });
@@ -240,25 +243,30 @@ describe('createWidgetRuntime', () => {
     ]);
   });
 
-  it('dispatches own-region close and reveal actions', () => {
+  it('dispatches own-region close and reveal actions against the placements current when they run', () => {
     const { actions, widgets } = createDispatch();
+    const placedIn = (bottom: string[]) =>
+      createPlacementProject({
+        widgetRegions: {
+          bottom: { activeInstanceId: 'alpha', instanceIds: bottom, isCollapsed: false, sizePx: 240 },
+          center: { activeInstanceId: 'alpha', instanceIds: [], isCollapsed: false, sizePx: 240 },
+          left: { activeInstanceId: 'alpha', instanceIds: [], isCollapsed: false, sizePx: 240 },
+          right: { activeInstanceId: 'alpha', instanceIds: [], isCollapsed: false, sizePx: 240 },
+        },
+      });
+    let placement = placedIn(['alpha']);
     const runtime = createWidgetRuntime({
       extensions: createExtensionRegistry(),
       widgets,
       getWidgetById: (typeId) => createWidget({ id: typeId, label: typeId }),
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance(),
-      project: createPlacementProject({
-        widgetRegions: {
-          bottom: { activeInstanceId: 'alpha', instanceIds: ['alpha', 'beta'], isCollapsed: false, sizePx: 240 },
-          center: { activeInstanceId: 'alpha', instanceIds: [], isCollapsed: false, sizePx: 240 },
-          left: { activeInstanceId: 'alpha', instanceIds: [], isCollapsed: false, sizePx: 240 },
-          right: { activeInstanceId: 'alpha', instanceIds: [], isCollapsed: false, sizePx: 240 },
-        },
-      }),
+      getPlacementProject: () => placement,
+      projectId: 'project-1',
       region: 'bottom',
       state: createStateApi(),
     });
+    placement = placedIn(['alpha', 'beta']);
 
     expect(runtime.workbench.revealWidgetInstance('beta')).toEqual({ ok: true, region: 'bottom' });
     expect(runtime.workbench.closeWidgetInstance('beta')).toEqual({ ok: true, region: 'bottom' });
@@ -266,6 +274,31 @@ describe('createWidgetRuntime', () => {
       { projectId: 'project-1', region: 'bottom', type: 'selectRegionWidget', widgetId: 'beta' },
       { projectId: 'project-1', region: 'bottom', type: 'toggleRegionWidget', widgetId: 'beta' },
     ]);
+  });
+
+  it('refuses placement commands once its project has closed', () => {
+    const { actions, widgets } = createDispatch();
+    let placement: ReturnType<typeof createPlacementProject> | null = createPlacementProject();
+    const runtime = createWidgetRuntime({
+      extensions: createExtensionRegistry(),
+      widgets,
+      getWidgetById: (typeId) => createWidget({ id: typeId, label: typeId }),
+      getWidgetsForRegion: createRegistry({ right: [createWidget({ id: 'panel-widget', label: 'Panel Widget' })] }),
+      instance: createInstance(),
+      getPlacementProject: () => placement,
+      projectId: 'project-1',
+      region: 'right',
+      state: createStateApi(),
+    });
+    placement = null;
+
+    expect(runtime.workbench.closeWidgetInstance('alpha')).toEqual({ ok: false, reason: 'unavailable' });
+    expect(runtime.workbench.revealWidgetInstance('alpha')).toEqual({ ok: false, reason: 'unavailable' });
+    expect(runtime.workbench.openWidget('panel-widget', { preferredRegions: ['right'] })).toEqual({
+      ok: false,
+      reason: 'unavailable',
+    });
+    expect(actions).toEqual([]);
   });
 
   it('returns unsupported for cross-region close and reveal', () => {
@@ -276,7 +309,8 @@ describe('createWidgetRuntime', () => {
       getWidgetById: () => undefined,
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance(),
-      project: createPlacementProject(),
+      getPlacementProject: () => createPlacementProject(),
+      projectId: 'project-1',
       region: 'right',
       state: createStateApi(),
     });
@@ -295,7 +329,8 @@ describe('createWidgetRuntime', () => {
       getWidgetById: () => undefined,
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance('alpha', 'test-widget'),
-      project: createPlacementProject(),
+      getPlacementProject: () => createPlacementProject(),
+      projectId: 'project-1',
       region: 'right',
       state: createStateApi(),
     });
@@ -305,7 +340,8 @@ describe('createWidgetRuntime', () => {
       getWidgetById: () => undefined,
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance('beta', 'test-widget'),
-      project: createPlacementProject(),
+      getPlacementProject: () => createPlacementProject(),
+      projectId: 'project-1',
       region: 'right',
       state: createStateApi(),
     });
@@ -336,7 +372,8 @@ describe('createWidgetRuntime', () => {
       getWidgetById: () => undefined,
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance('alpha', 'test-widget'),
-      project: createPlacementProject({}),
+      getPlacementProject: () => createPlacementProject({}),
+      projectId: 'project-1',
       region: 'right',
       state: createStateApi(),
     });
@@ -346,7 +383,8 @@ describe('createWidgetRuntime', () => {
       getWidgetById: () => undefined,
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance('alpha', 'test-widget'),
-      project: { ...createPlacementProject({}), projectId: 'project-2' },
+      getPlacementProject: () => ({ ...createPlacementProject({}), projectId: 'project-2' }),
+      projectId: 'project-2',
       region: 'right',
       state: createStateApi(),
     });
@@ -377,7 +415,8 @@ describe('createWidgetRuntime', () => {
       getWidgetById: () => undefined,
       getWidgetsForRegion: createRegistry({}),
       instance: createInstance('alpha', 'test-widget'),
-      project: createPlacementProject(),
+      getPlacementProject: () => createPlacementProject(),
+      projectId: 'project-1',
       region: 'right',
       state: createStateApi(),
     });

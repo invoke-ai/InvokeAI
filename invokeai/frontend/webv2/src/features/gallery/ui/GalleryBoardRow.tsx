@@ -46,8 +46,8 @@ export const GalleryBoardRow = ({
   dragScope,
   isAutoAddTarget = false,
   isMenuOpen,
+  getLoadedItemBoardId,
   isSelected,
-  loadedItemBoardIds,
   onFocusLost,
   onOpenMenu,
   onSelectBoard,
@@ -67,7 +67,8 @@ export const GalleryBoardRow = ({
   /** Its own menu is showing, so the trigger must not fade out from under it. */
   isMenuOpen?: boolean;
   isSelected: boolean;
-  loadedItemBoardIds: ReadonlyMap<GalleryItemKey, string>;
+  /** The board a loaded item is in; undefined for an item no loaded page holds. */
+  getLoadedItemBoardId: (itemKey: GalleryItemKey) => string | undefined;
   /** The row left the list holding focus — moved to another tier, archived or deleted — so focus needs a new home. */
   onFocusLost?: (boardId: string) => void;
   /** Omitted for date rows, which have no board actions. */
@@ -83,7 +84,7 @@ export const GalleryBoardRow = ({
   const canDropItems =
     acceptsGalleryItemMoves(board) &&
     isGalleryItemDragData(dragData) &&
-    dragData.items.some((ref) => loadedItemBoardIds.get(toGalleryItemKey(ref)) !== board.id);
+    dragData.items.some((ref) => getLoadedItemBoardId(toGalleryItemKey(ref)) !== board.id);
 
   const { isOver, setNodeRef: setDropNodeRef } = useDroppable({
     data: getGalleryBoardDropData(board.id, board.kind),

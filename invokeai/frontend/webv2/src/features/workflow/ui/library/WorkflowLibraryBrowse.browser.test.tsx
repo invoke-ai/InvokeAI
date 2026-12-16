@@ -754,7 +754,7 @@ it.each(['finish', 'retry', 'wheel', 'pointer', 'key', 'filter', 'rapid return',
       expect(firstVisibleRow(viewport()!).id).toBe('wf-0');
       expect(browse.getWorkflowLibraryBrowseSnapshot().startIndex).toBe(0);
     } else if (scenario === 'account') {
-      expect(browse.getWorkflowLibraryBrowseSnapshot().scrollAnchor).toBeUndefined();
+      expect(browse.getWorkflowLibraryScrollAnchor(browse.getWorkflowLibraryBrowseSnapshot().filter)).toBeNull();
       expect(browse.getWorkflowLibraryBrowseSnapshot().entries).toHaveLength(0);
     } else {
       expect(returned.isConnected).toBe(false);
@@ -788,6 +788,7 @@ it('records fractional scroll without rendering the shell, the grid, the toolbar
   await scrollTo(scroll, start);
   await settle();
   const before = browse.getWorkflowLibraryBrowseSnapshot();
+  const beforeAnchor = browse.getWorkflowLibraryScrollAnchor(before.filter);
   const first = firstVisibleRow(scroll).id;
   expect(commits.shell).toBeGreaterThan(0);
   expect(commits.toolbar).toBeGreaterThan(0);
@@ -802,7 +803,7 @@ it('records fractional scroll without rendering the shell, the grid, the toolbar
   expect(firstVisibleRow(scroll).id).toBe(first);
   expect(after.entries).toBe(before.entries);
   expect(after.startIndex).toBe(before.startIndex);
-  expect(after.scrollAnchor?.fraction).toBeGreaterThan(before.scrollAnchor?.fraction ?? 0);
+  expect(browse.getWorkflowLibraryScrollAnchor(after.filter)?.fraction).toBeGreaterThan(beforeAnchor?.fraction ?? 0);
   expect(commits.shell).toBe(0);
   expect(commits.toolbar).toBe(0);
   expect(commits.detail).toBe(0);

@@ -3,7 +3,7 @@ from typing import Any
 import torch
 from PIL.Image import Image
 from pydantic import field_validator
-from transformers import AutoProcessor, LlavaOnevisionForConditionalGeneration, LlavaOnevisionProcessor
+from transformers import LlavaOnevisionProcessor
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
 from invokeai.app.invocations.fields import FieldDescriptions, ImageField, InputField, UIComponent
@@ -11,8 +11,9 @@ from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.invocations.primitives import StringOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.llava_onevision_pipeline import LlavaOnevisionPipeline
+from invokeai.backend.model_manager.load.model_loaders.llava_onevision import load_llava_processor
 from invokeai.backend.model_manager.taxonomy import ModelType
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.streaming_generation import release_generation_on_error
 
 
 @invocation(
@@ -54,23 +55,26 @@ class LlavaOnevisionVllmInvocation(BaseInvocation):
         return [context.images.get_pil(image_field.image_name, "RGB") for image_field in image_fields]
 
     @torch.no_grad()
+    @release_generation_on_error
     def invoke(self, context: InvocationContext) -> StringOutput:
         images = self._get_images(context)
         model_config = context.models.get_config(self.vllm_model)
+        if model_config.type != ModelType.LlavaOnevision:
+            raise ValueError(f"Model '{self.vllm_model.key}' is not a LLaVA OneVision model (got {model_config.type})")
 
-        with context.models.load(self.vllm_model).model_on_device() as (_, model):
-            assert isinstance(model, LlavaOnevisionForConditionalGeneration)
+        # A retained processor error must not keep a model handle's first-use claim alive.
+        processor = load_llava_processor(
+            context.models.get_absolute_path(model_config),
+            model_name=model_config.name,
+            temporary_host_allocation=context.models.temporary_host_allocation,
+        )
+        assert isinstance(processor, LlavaOnevisionProcessor)
 
-            model_abs_path = context.models.get_absolute_path(model_config)
-            processor = AutoProcessor.from_pretrained(model_abs_path, local_files_only=True)
-            assert isinstance(processor, LlavaOnevisionProcessor)
-
-            model = LlavaOnevisionPipeline(model, processor)
-            output = model.run(
-                prompt=self.prompt,
-                images=images,
-                device=TorchDevice.choose_torch_device(),
-                dtype=TorchDevice.choose_torch_dtype(),
-            )
-
+        loaded = context.models.load(self.vllm_model)
+        output = LlavaOnevisionPipeline(loaded, processor).run(
+            prompt=self.prompt,
+            images=images,
+            device=loaded.compute_device,
+            is_canceled=context.util.is_canceled,
+        )
         return StringOutput(value=output)

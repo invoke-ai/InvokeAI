@@ -34,7 +34,7 @@ import {
   isValidKrea2RebalanceWeights,
   KREA2_REBALANCE_WEIGHT_COUNT,
 } from './conditioningRebalance';
-import { MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
+import { MIN_DIMENSION } from './dimensionLimits';
 import {
   DEFAULT_DYNAMIC_PROMPTS_SETTINGS,
   isDynamicPromptsSeedBehaviour,
@@ -178,22 +178,40 @@ export const DEFAULT_LORA_WEIGHT_CONFIG = {
   sliderMin: -1,
 };
 
-export const clampDimension = (value: number, grid = DIMENSION_GRID): number =>
-  Math.min(MAX_DIMENSION, Math.max(MIN_DIMENSION, Math.round(value / grid) * grid));
+export const clampDimension = (value: number, grid: number, max: number): number =>
+  Math.min(max, Math.max(MIN_DIMENSION, Math.round(value / grid) * grid));
+
+/** A size on the grid; one past the maximum is scaled down as a whole, so it keeps its shape. */
+export const fitDimensions = (
+  size: { width: number; height: number },
+  grid: number,
+  max: number
+): { width: number; height: number } => {
+  const scale = Math.min(1, max / Math.max(size.width, size.height));
+
+  return {
+    height: clampDimension(size.height * scale, grid, max),
+    width: clampDimension(size.width * scale, grid, max),
+  };
+};
 
 /** Fits the ratio into about this area on the grid; past 64:1 the long side caps and the short side holds. */
 export const calculateNewSize = (
   ratio: number,
   area: number,
-  grid = DIMENSION_GRID
+  grid: number,
+  max: number
 ): { width: number; height: number } => {
   const exactWidth = Math.sqrt(area * ratio);
   const exactHeight = exactWidth / ratio;
   const larger = Math.max(exactWidth, exactHeight);
   const smaller = Math.min(exactWidth, exactHeight);
-  const scale = larger > MAX_DIMENSION ? MAX_DIMENSION / larger : smaller < MIN_DIMENSION ? MIN_DIMENSION / smaller : 1;
+  const scale = larger > max ? max / larger : smaller < MIN_DIMENSION ? MIN_DIMENSION / smaller : 1;
 
-  return { height: clampDimension(exactHeight * scale, grid), width: clampDimension(exactWidth * scale, grid) };
+  return {
+    height: clampDimension(exactHeight * scale, grid, max),
+    width: clampDimension(exactWidth * scale, grid, max),
+  };
 };
 
 /** A preset ratio implies the lock; Free holds its ratio only while the lock is on. */
@@ -453,6 +471,7 @@ const REFERENCE_IMAGE_CONFIG_TYPES: Record<GenerateReferenceImageConfig['type'],
   ip_adapter: true,
   krea2_edit_reference_image: true,
   krea2_reference_image: true,
+  minimax_h3_image_reference_image: true,
   qwen_image_reference_image: true,
   qwen_image_2_1_reference_image: true,
 };
@@ -493,6 +512,7 @@ const normalizeReferenceImageConfig = (value: unknown): GenerateReferenceImageCo
     case 'external_reference_image':
     case 'flux2_reference_image':
     case 'krea2_edit_reference_image':
+    case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
       return { image, type: value.type };
@@ -608,6 +628,7 @@ const cloneReferenceImageConfig = (config: GenerateReferenceImageConfig): Genera
     case 'flux2_reference_image':
     case 'krea2_edit_reference_image':
     case 'krea2_reference_image':
+    case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
       return { ...config, image: config.image ? cloneCroppableImage(config.image) : null };
@@ -809,6 +830,7 @@ const syncReferenceImageConfigWithModels = (
     case 'flux2_reference_image':
     case 'krea2_edit_reference_image':
     case 'krea2_reference_image':
+    case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
       return config;
