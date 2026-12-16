@@ -290,8 +290,10 @@ export const TimelineClip = ({
       let laneTrackId: string | null = null;
       let offset = 0;
       if (current.edge === 'move') {
+        // Not the topmost element: over another track that is this clip, drawn there but still inside its own lane.
         const lane = event.currentTarget.ownerDocument
-          .elementFromPoint(event.clientX, event.clientY)
+          .elementsFromPoint(event.clientX, event.clientY)
+          .find((element) => !event.currentTarget.contains(element))
           ?.closest<HTMLElement>('[data-timeline-lane]');
         const ownLane = event.currentTarget.parentElement;
         if (lane && ownLane && lane.dataset.trackKind === clip.source.stream && lane.dataset.timelineLane) {

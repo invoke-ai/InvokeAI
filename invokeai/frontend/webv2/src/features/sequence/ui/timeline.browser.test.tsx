@@ -359,6 +359,33 @@ describe('timeline', () => {
     expect(doc().clips.map((clip) => clip.start)).toEqual([2 * SECOND, 2 * SECOND]);
   });
 
+  it.each([
+    ['down', 0, 2],
+    // Later tracks paint over earlier ones, so only a clip dragged up lies under the pointer, over its new track.
+    ['up', 2, 0],
+  ])('keeps a clip dragged %s to another track there while the pointer moves on', async (_direction, from, to) => {
+    withFox();
+    store.edit((document) => addTrack(document, 'video'));
+    const trackIds = doc().tracks.map((track) => track.id);
+    const clip = clipsOf('video')[0]!;
+    store.edit((document) => moveClip(document, clip.id, 0, trackIds[from]));
+    await render();
+    const over: string[] = [];
+    const unsubscribe = store.subscribe(() => {
+      const trackId = store.getSnapshot().preview?.trackId;
+      if (trackId && trackId !== over.at(-1)) {
+        over.push(trackId);
+      }
+    });
+    const start = center(videoClip());
+    const { y } = center(lane(to));
+    await commands.mouseDragPath([start, { x: start.x, y }, { x: start.x + 11, y: y + 3 }], window.innerWidth);
+    unsubscribe();
+
+    expect(over).toEqual([trackIds[from], trackIds[to]]);
+    expect(clipsOf('video')[0]!.trackId).toBe(trackIds[to]);
+  });
+
   it('trims a clip end from its edge, never past the end of its source', async () => {
     withFox();
     await render();
