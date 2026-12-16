@@ -816,9 +816,18 @@ export const GenerateRenderSection = ({
                 ? 'widgets.generate.sensenovaSelfCorrectionCanvasHelp'
                 : 'widgets.generate.sensenovaSelfCorrectionHelp'
           )}
-          label={t('widgets.generate.sensenovaSelfCorrection')}
+          label={t(
+            project.invocationSourceId === 'canvas'
+              ? 'widgets.generate.sensenovaSelfCorrectionCanvas'
+              : 'widgets.generate.sensenovaSelfCorrection'
+          )}
           onCheckedChange={(sensenovaSelfCorrection) => onCommit({ sensenovaSelfCorrection })}
         />
+      ) : null}
+      {familyBase === 'sensenova' && project.invocationSourceId === 'canvas' ? (
+        <Text color="fg.subtle" fontSize="xs">
+          {t('widgets.generate.sensenovaSelfCorrectionCanvasNotice')}
+        </Text>
       ) : null}
       {familyBase === 'sensenova' && settings.sensenovaSelfCorrection && !hasSenseNovaReferences ? (
         <>

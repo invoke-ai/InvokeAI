@@ -103,7 +103,10 @@ void i18n.use(initReactI18next).init({
             sensenovaCritiqueTokenLimit: 'Critique Token Limit',
             sensenovaCritiqueTokenLimitHelp: 'Total text-token budget for self-correction.',
             sensenovaSelfCorrection: 'Self-Correction',
+            sensenovaSelfCorrectionCanvas: 'Self-Correction (Text-to-Image)',
             sensenovaSelfCorrectionCanvasHelp: 'Skipped when editing the Canvas source.',
+            sensenovaSelfCorrectionCanvasNotice:
+              'Only used for text-only Canvas generation without active references. Skipped when editing the Canvas source. Your setting is retained.',
             sensenovaSelfCorrectionHelp: 'Enables native image self-correction.',
             sensenovaSelfCorrectionReferencesHelp: 'Self-correction is unavailable while reference images are active.',
             sensenovaTimestepShiftHelp: 'Adjusts the SenseNova flow-matching timestep schedule.',
@@ -383,6 +386,38 @@ describe('GenerateRenderSection model-family tuning', () => {
     [...(host?.querySelectorAll<HTMLElement>('[data-scope="switch"][data-part="root"]') ?? [])].find(
       (element) => element.textContent === label
     ) ?? null;
+
+  it.each(['canvas', 'generate'] as const)(
+    'communicates conditional self-correction availability for the %s source without changing settings',
+    async (sourceId) => {
+      harness.invocationSourceId = sourceId;
+      const onCommit = await render(
+        senseNovaModel,
+        { sensenovaSelfCorrection: true, sensenovaMaxRevisions: 4, sensenovaCritiqueTokenLimit: 8192 },
+        true
+      );
+      const label = sourceId === 'canvas' ? 'Self-Correction (Text-to-Image)' : 'Self-Correction';
+      const control = () => switchNamed(label)?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      const notice =
+        'Only used for text-only Canvas generation without active references. Skipped when editing the Canvas source. Your setting is retained.';
+
+      expect(control()?.checked).toBe(true);
+      expect(control()?.disabled).toBe(false);
+      if (sourceId === 'canvas') {
+        expect(host?.textContent).toContain(notice);
+      } else {
+        expect(host?.textContent).not.toContain(notice);
+      }
+      expect(slidersNamed('Maximum Revisions')[0]?.getAttribute('aria-valuenow')).toBe('4');
+      expect(slidersNamed('Critique Token Limit')[0]?.getAttribute('aria-valuenow')).toBe('8192');
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(draftStore?.getSnapshot()).toMatchObject({
+        sensenovaSelfCorrection: true,
+        sensenovaMaxRevisions: 4,
+        sensenovaCritiqueTokenLimit: 8192,
+      });
+    }
+  );
 
   it('toggles SenseNova self-correction and suspends it while references are active', async () => {
     const onCommit = await render(senseNovaModel, {}, true);
