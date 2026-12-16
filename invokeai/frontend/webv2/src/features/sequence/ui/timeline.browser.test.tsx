@@ -19,6 +19,7 @@ import {
   moveTrack,
   placeVideo,
   removeClip,
+  setInOut,
   setKeyframe,
   setRegionPrompt,
   trimClip,
@@ -1271,7 +1272,7 @@ describe('generation regions', () => {
     expect(stored().clips.some((clip) => clip.source.videoName === 'take.mp4')).toBe(false);
   });
 
-  it('accepts the take that is double-clicked in the strip', async () => {
+  it('previews the take that is double-clicked in the strip, accepting nothing', async () => {
     const regionId = withRegion();
     const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
     store.edit((current) => ({
@@ -1291,9 +1292,68 @@ describe('generation regions', () => {
     store.select(regionId);
     await render();
 
+    const before = doc();
     // Not the take shown by default, which is the newest.
     await userEvent.dblClick(await buttonNamed('Candidate 1, seed 7'));
-    await vi.waitFor(() => expect(doc().regions[0]!.segments[0]!.acceptedCandidateId).toBe('candidate-a.mp4'));
+    await vi.waitFor(() =>
+      expect(store.getSnapshot().audition).toMatchObject({
+        candidateId: 'candidate-a.mp4',
+        document: { id: before.id },
+      })
+    );
+    expect(doc()).toBe(before);
+  });
+
+  it('previews a region double-clicked low in the lanes, pressing nothing in the strip; not after a drag or on its edge', async () => {
+    for (let count = 0; count < 4; count += 1) {
+      store.edit((current) => addTrack(current, 'video'));
+    }
+    const region = createFreeRegion(doc().tracks[4]!.id, 0, 2 * SECOND);
+    store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
+    const segmentId = doc().regions[0]!.segments[0]!.id;
+    store.edit((current) => ({
+      blockedRegionIds: [],
+      document: addSegmentCandidates(
+        current,
+        { regionId: region.id, segmentId, sequenceId: current.id },
+        'q',
+        [{ index: 0, videoName: 'a.mp4' }],
+        () => 1
+      ) as ReturnType<typeof doc>,
+      ok: true,
+    }));
+    const submit = vi.fn();
+    generation = stubGenerationPort({ submit, videoValues: createDefaultVideoWidgetValues([WAN]) });
+    await render();
+    const before = doc();
+    const audition = () => store.getSnapshot().audition;
+
+    await userEvent.dblClick(regionElement().querySelector('[data-handle]')!);
+    expect(audition()).toBeNull();
+
+    await act(() => store.select(null));
+    await userEvent.dblClick(regionElement());
+    await vi.waitFor(() => expect(audition()?.document).toBeTruthy());
+    expect(doc()).toBe(before);
+    expect(submit).not.toHaveBeenCalled();
+
+    // A click and a quick drag is a double-click to the browser.
+    await act(() => store.endAudition());
+    await userEvent.click(regionElement());
+    const { x, y } = center(regionElement());
+    const fire = (type: string, dx: number) =>
+      act(
+        () =>
+          void regionElement().dispatchEvent(
+            new PointerEvent(type, { bubbles: true, button: 0, clientX: x + dx, clientY: y, pointerId: 1 })
+          )
+      );
+    await fire('pointerdown', 0);
+    await fire('pointermove', 40);
+    await fire('pointerup', 40);
+    await fire('dblclick', 40);
+    expect(doc().regions[0]!.start).toBeGreaterThan(0);
+    expect(audition()).toBeNull();
   });
 
   it('converts a region whose take is accepted into a clip linked to its sound, and undoes back to the region', async () => {
@@ -1342,7 +1402,7 @@ describe('generation regions', () => {
     const regionId = withRegion();
     const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
     const runProgress = createKeyedTransientStoreCore<string, RunProgress>();
-    runProgress.set('run-1', { image: null, message: null, waiting: true });
+    runProgress.set('run-1', { fraction: null, image: null, message: null, waiting: true });
     const port = stubGenerationPort({ pending: [{ queueItemId: 'run-1', segmentId }], runProgress });
     // Its own provider: Harness reads `generation` once.
     const renderWith = (value: SequenceGenerationPort) =>
@@ -1360,11 +1420,37 @@ describe('generation regions', () => {
     await renderWith(port);
     const badge = () => regionElement().querySelector<HTMLElement>('[data-segment-status]');
     expect(badge()!.textContent).toBe('Waiting to start');
+    const fill = () => regionElement().querySelector<HTMLElement>('[data-segment-run]');
+    expect(fill()).toBeNull();
 
     const message = 'Denoising step 12 of 40 on the high-noise expert with the long prompt still loading';
     const dataUrl = 'data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=';
-    await act(() => runProgress.set('run-1', { image: { dataUrl, height: 90, width: 160 }, message, waiting: false }));
+    await act(() =>
+      runProgress.set('run-1', { fraction: null, image: { dataUrl, height: 90, width: 160 }, message, waiting: false })
+    );
     expect(badge()!.title).toBe(message);
+    expect(fill()!.dataset.segmentRun).toBe('sweep');
+    expect(getComputedStyle(fill()!).animationName).toBe('wb-status-sweep');
+    document.documentElement.dataset.reduceMotion = 'true';
+    expect(getComputedStyle(fill()!).animationName).toBe('none');
+    delete document.documentElement.dataset.reduceMotion;
+    const at = (fraction: number) =>
+      act(() => runProgress.set('run-1', { fraction, image: null, message, waiting: false }));
+    const part = regionElement().querySelector('[data-segment-fill]')!.getBoundingClientRect();
+    await at(0.6);
+    const growing = fill();
+    await at(0.8);
+    expect(fill()).toBe(growing);
+    // Back to an earlier step in a new element: the old one would slide back.
+    await at(0.5);
+    expect(fill()).not.toBe(growing);
+    expect(fill()!.dataset.segmentRun).toBe('fill');
+    expect(fill()!.getBoundingClientRect().right - part.left).toBeCloseTo(part.width / 2, 0);
+    await at(1);
+    expect(fill()!.dataset.segmentRun).toBe('sweep');
+    await act(() =>
+      runProgress.set('run-1', { fraction: null, image: { dataUrl, height: 90, width: 160 }, message, waiting: false })
+    );
     const text = badge()!.querySelector('p')!;
     expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
     expect(getComputedStyle(text).textOverflow).toBe('ellipsis');
@@ -1375,6 +1461,7 @@ describe('generation regions', () => {
     runProgress.delete('run-1');
     await renderWith({ ...port, pending: [] });
     expect(regionElement().querySelector('[data-segment-progress]')).toBeNull();
+    expect(fill()).toBeNull();
     expect(badge()).toBeNull();
   });
 
@@ -1382,8 +1469,8 @@ describe('generation regions', () => {
     const regionId = withRegion();
     const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
     const runProgress = createKeyedTransientStoreCore<string, RunProgress>();
-    runProgress.set('newer', { image: null, message: null, waiting: true });
-    runProgress.set('older', { image: null, message: 'Denoising 5/30', waiting: false });
+    runProgress.set('newer', { fraction: null, image: null, message: null, waiting: true });
+    runProgress.set('older', { fraction: null, image: null, message: 'Denoising 5/30', waiting: false });
     // The queue lists the newest run first.
     generation = stubGenerationPort({
       pending: [
@@ -1477,6 +1564,94 @@ describe('range spans', () => {
     await userEvent.keyboard('{Escape}');
     expect(store.getSnapshot().span).toBeNull();
     expect(field('Selection start')).toBeNull();
+  });
+
+  it('marks in to out with a range drag on the ruler or an empty spot, as one undoable edit; a click only seeks', async () => {
+    withFox();
+    await render();
+    const { pps } = store.getSnapshot();
+    const ruler = playhead().getBoundingClientRect();
+    const onRuler = (seconds: number) => ({ x: ruler.left + seconds * pps, y: ruler.top + 12 });
+    const onLane = (seconds: number) => ({ x: ruler.left + seconds * pps, y: center(lane(0)).y });
+
+    await dragBy(onRuler(1), pps);
+    expect(store.getSnapshot().playhead).toBe(2 * SECOND);
+    expect(doc().inOut).toBeNull();
+
+    await userEvent.click(button('Range'));
+    await dragBy(onRuler(1), 2);
+    expect(store.getSnapshot()).toMatchObject({ document: { inOut: null }, playhead: SECOND });
+
+    await dragBy(onRuler(1), 2 * pps);
+    expect(store.getSnapshot()).toMatchObject({ playhead: SECOND, span: null });
+    expect(doc().inOut).toEqual({ end: 3 * SECOND, start: SECOND });
+    expect(store.getSnapshot().past).toHaveLength(1);
+
+    // Wholly past the content there is nothing to mark.
+    await dragBy(onRuler(5), pps);
+    expect(doc().inOut).toEqual({ end: 3 * SECOND, start: SECOND });
+
+    // Backwards from past the last clip: the range stops at the content's end.
+    await dragBy(onLane(5), -3 * pps);
+    expect(doc().inOut).toEqual({ end: 4 * SECOND, start: 2 * SECOND });
+    await act(() => store.undo());
+    expect(doc().inOut).toEqual({ end: 3 * SECOND, start: SECOND });
+
+    await dragBy(onLane(1), pps);
+    expect(store.getSnapshot().span).toMatchObject({ end: 2 * SECOND, start: SECOND });
+    expect(doc().inOut).toEqual({ end: 3 * SECOND, start: SECOND });
+  });
+
+  it('previews a range drag over the lanes until Escape, a lost release or a tool switch cancels it', async () => {
+    withFox();
+    await render();
+    await userEvent.click(button('Range'));
+    const { pps } = store.getSnapshot();
+    const target = lane(0) as HTMLElement;
+    const { left } = target.getBoundingClientRect();
+    const tint = () => host!.querySelector('[data-testid="timeline-in-out-tint"]');
+    const pointer = (type: string, seconds: number, buttons = 1) =>
+      act(
+        () =>
+          void target.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, buttons, clientX: left + seconds * pps, pointerId: 1 })
+          )
+      );
+    const cancels = [
+      () => userEvent.keyboard('{Escape}'),
+      () => pointer('pointermove', 8, 0),
+      () => act(() => store.setTool('split')),
+    ];
+    for (const cancelDrag of cancels) {
+      // A real press focuses the lane, which then takes Escape.
+      target.focus();
+      await pointer('pointerdown', 5);
+      await pointer('pointermove', 2);
+      expect(tint()!.getBoundingClientRect().width).toBeCloseTo(2 * pps);
+      await cancelDrag();
+      expect(tint()).toBeNull();
+      await pointer('pointermove', 1);
+      expect(tint()).toBeNull();
+      await pointer('pointerup', 1, 0);
+    }
+    expect(doc().inOut).toBeNull();
+    expect(store.getSnapshot().past).toHaveLength(0);
+  });
+
+  it('takes both a typed region start and the handle drag whose press commits it', async () => {
+    const region = createFreeRegion(doc().tracks[0]!.id, 5 * SECOND, 2 * SECOND);
+    store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
+    store.edit((current) => setInOut(current, { end: 4 * SECOND, start: SECOND }));
+    store.select(region.id);
+    await render();
+    const start = field('Region start')!;
+    await userEvent.clear(start);
+    await userEvent.type(start, '00:06.00');
+    const handle = host!.querySelector('[data-edge="end"]')!;
+    await dragBy(center(handle), -store.getSnapshot().pps);
+    expect(doc().regions[0]!.start).toBe(6 * SECOND);
+    expect(doc().inOut!.start).toBe(SECOND);
+    expect(Math.abs(doc().inOut!.end - 3 * SECOND)).toBeLessThan(SECOND / 10);
   });
 
   it('regenerates the selection: the picture is cut, the sound kept, and a take in it brings no sound', async () => {

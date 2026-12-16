@@ -7,7 +7,7 @@ import { contentEnd, isBlending } from '@features/sequence/core/document';
 import { setInOut } from '@features/sequence/core/edits';
 import { lastFrame } from '@features/sequence/core/monitor';
 import { type FrameRate, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
-import { frameTicks } from '@features/sequence/core/timelineGesture';
+import { DRAG_THRESHOLD_PX, frameTicks, spanBetween } from '@features/sequence/core/timelineGesture';
 import { clampPps, formatTimecode, pxToTicks, rulerSteps, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
@@ -58,6 +58,71 @@ const RULER_LABEL_CSS = {
 
 const tickGradient = (spacingPx: number, heightPx: number) =>
   `repeating-linear-gradient(to right, var(--chakra-colors-border-emphasized) 0 1px, transparent 1px ${spacingPx}px) left bottom / 100% ${heightPx}px no-repeat`;
+
+/**
+ * The range tool's drag on the ruler or an empty spot of a lane, whose left edge is time zero: marks a new in to out
+ * on release. The caller seeks on the press.
+ */
+const useMarkDrag = () => {
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const press = useRef<{ at: number; x: number } | null>(null);
+
+  const begin = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      const { document, pps, tool } = store.getSnapshot();
+      if (tool !== 'range' || event.target !== event.currentTarget || !document.format || contentEnd(document) === 0) {
+        return;
+      }
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const { left } = event.currentTarget.getBoundingClientRect();
+      press.current = { at: pxToTicks(event.clientX - left, pps), x: event.clientX };
+      store.setMarking({ edge: null, range: null });
+    },
+    [store]
+  );
+  const cancel = useCallback(() => {
+    if (press.current) {
+      press.current = null;
+      store.setMarking(null);
+    }
+  }, [store]);
+  const move = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (!press.current) {
+        return;
+      }
+      const { document, marking, pps } = store.getSnapshot();
+      // No button held: the drag's release was lost.
+      if (!marking || !document.format || event.buttons === 0) {
+        cancel();
+        return;
+      }
+      if (!marking.range && Math.abs(event.clientX - press.current.x) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+      const { left } = event.currentTarget.getBoundingClientRect();
+      const at = pxToTicks(event.clientX - left, pps);
+      const content = { end: contentEnd(document), id: '', start: 0 };
+      const { end, start } = spanBetween(document, content, press.current.at, at);
+      const isPastContent = Math.min(press.current.at, at) >= content.end;
+      store.setMarking({ edge: null, range: isPastContent ? null : { end, start } });
+    },
+    [cancel, store]
+  );
+  const release = useCallback(() => {
+    const range = press.current && store.getSnapshot().marking?.range;
+    cancel();
+    if (range) {
+      edit((doc) => setInOut(doc, range));
+    }
+  }, [cancel, edit, store]);
+
+  return { begin, cancel, move, release };
+};
+
+/** In to out as drawn: what a drag would set, else the document's. */
+const useShownInOut = () => useTimeline((state) => state.marking?.range ?? state.document.inOut, Object.is);
 
 export const TimelineBody = () => {
   const { t } = useTranslation();
@@ -178,10 +243,13 @@ export const TimelineBody = () => {
       <Box minH="full" position="relative" style={contentStyle}>
         <Ruler />
         <EdgeFields top={RULER_HEIGHT} />
-        <Box aria-label={t('widgets.timeline.tracks')} role="list">
-          {tracks.map((track) => (
-            <TrackRow key={track.id} track={track} />
-          ))}
+        <Box position="relative">
+          <Box aria-label={t('widgets.timeline.tracks')} role="list">
+            {tracks.map((track) => (
+              <TrackRow key={track.id} track={track} />
+            ))}
+          </Box>
+          <InOutTint />
         </Box>
         <NewTrackDropZone />
         <Playhead />
@@ -204,6 +272,8 @@ const Ruler = () => {
     }),
     [label, minor, pps]
   );
+  const isRange = useTimeline((state) => state.tool === 'range');
+  const { begin, cancel, move, release } = useMarkDrag();
   const dragging = useRef(false);
 
   const seek = useCallback(
@@ -218,23 +288,33 @@ const Ruler = () => {
       if (event.button !== 0) {
         return;
       }
+      seek(event);
+      if (isRange) {
+        begin(event);
+        return;
+      }
       dragging.current = true;
       event.currentTarget.setPointerCapture(event.pointerId);
-      seek(event);
     },
-    [seek]
+    [isRange, begin, seek]
   );
   const handlePointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (dragging.current) {
         seek(event);
       }
+      move(event);
     },
-    [seek]
+    [move, seek]
   );
   const handlePointerUp = useCallback(() => {
     dragging.current = false;
-  }, []);
+    release();
+  }, [release]);
+  const handlePointerCancel = useCallback(() => {
+    dragging.current = false;
+    cancel();
+  }, [cancel]);
   const playhead = useTimeline((state) => state.playhead);
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -273,14 +353,17 @@ const Ruler = () => {
         aria-valuenow={playhead}
         aria-valuetext={formatTimecode(playhead, fps)}
         css={RULER_LABEL_CSS}
-        cursor="text"
+        cursor={isRange ? 'crosshair' : 'text'}
         flex="1"
         position="relative"
         role="slider"
         style={background}
         tabIndex={0}
+        touchAction={isRange ? 'none' : undefined}
+        userSelect="none"
         onKeyDown={handleKeyDown}
-        onPointerCancel={handlePointerUp}
+        onLostPointerCapture={handlePointerCancel}
+        onPointerCancel={handlePointerCancel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -294,7 +377,7 @@ const Ruler = () => {
 
 const MARK_HANDLE_CSS = {
   '&:focus-visible': { outline: '2px solid {colors.accent.focusRing}', outlineOffset: '-2px' },
-  '&::after': { bg: 'accent.solid', content: '""', insetBlock: '0', left: '3px', position: 'absolute', w: '2px' },
+  '&::after': { bg: 'orange.solid', content: '""', insetBlock: '0', left: '3px', position: 'absolute', w: '2px' },
 } as const;
 
 type InOutEdge = 'start' | 'end';
@@ -307,19 +390,17 @@ const RulerMarks = () => {
   const { t } = useTranslation();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
-  const inOut = useTimeline((state) => state.document.inOut, Object.is);
+  const shown = useShownInOut();
   const pps = useTimeline((state) => state.pps);
   const fps = useTimeline((state) => state.document.format?.fps ?? null);
-  const drag = useRef<{ edge: InOutEdge; at: number } | null>(null);
-  const [dragged, setDragged] = useState<{ edge: InOutEdge; at: number } | null>(null);
-  const shown = inOut && dragged ? { ...inOut, [dragged.edge]: dragged.at } : inOut;
+  const drag = useRef<InOutEdge | null>(null);
 
-  const follow = useCallback((next: { edge: InOutEdge; at: number } | null) => {
-    drag.current = next;
-    setDragged(next);
-  }, []);
-  // Clearing or undoing in to out mid-drag unmounts the handles, and their capture goes without a pointerup.
-  const dropOnUnmount = useCallback(() => () => follow(null), [follow]);
+  const cancelDrag = useCallback(() => {
+    if (drag.current) {
+      drag.current = null;
+      store.setMarking(null);
+    }
+  }, [store]);
   // On the frame grid, at least a frame from the other end.
   const bound = useCallback(
     (edge: InOutEdge, ticks: number) => {
@@ -331,56 +412,47 @@ const RulerMarks = () => {
     },
     [store]
   );
-  const commit = useCallback(
-    (edge: InOutEdge, at: number) => edit((doc) => setInOut(doc, doc.inOut && { ...doc.inOut, [edge]: at })),
-    [edit]
-  );
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       const edge = event.currentTarget.dataset.edge as InOutEdge;
-      const at = store.getSnapshot().document.inOut?.[edge];
-      if (event.button !== 0 || at === undefined) {
+      if (event.button !== 0) {
         return;
       }
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
-      follow({ at, edge });
+      drag.current = edge;
+      store.setMarking({ edge, range: null });
     },
-    [follow, store]
+    [store]
   );
   const handlePointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (!drag.current) {
         return;
       }
-      // No button held: the drag's release was lost.
-      if (event.buttons === 0) {
-        follow(null);
+      const { document, marking, pps } = store.getSnapshot();
+      // No button held: the drag's release was lost. Clearing in to out mid-drag takes the handles without one.
+      if (!marking || !document.inOut || event.buttons === 0) {
+        cancelDrag();
         return;
       }
       // The ruler row scrolls with the lanes, so time zero is a header's width from its left edge.
       const zero = event.currentTarget.parentElement!.getBoundingClientRect().left + TRACK_HEADER_WIDTH;
-      const { edge } = drag.current;
-      follow({ at: bound(edge, pxToTicks(event.clientX - zero, store.getSnapshot().pps)), edge });
+      const at = bound(drag.current, pxToTicks(event.clientX - zero, pps));
+      store.setMarking({ edge: drag.current, range: { ...document.inOut, [drag.current]: at } });
     },
-    [bound, follow, store]
+    [bound, cancelDrag, store]
   );
   const handlePointerUp = useCallback(() => {
-    const done = drag.current;
-    follow(null);
-    if (done) {
-      commit(done.edge, done.at);
+    const range = drag.current && store.getSnapshot().marking?.range;
+    cancelDrag();
+    if (range) {
+      edit((doc) => setInOut(doc, range));
     }
-  }, [commit, follow]);
-  const cancelDrag = useCallback(() => follow(null), [follow]);
+  }, [cancelDrag, edit, store]);
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       const edge = event.currentTarget.dataset.edge as InOutEdge;
-      if (event.key === 'Escape' && drag.current) {
-        event.stopPropagation();
-        follow(null);
-        return;
-      }
       const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
       const { document } = store.getSnapshot();
       const at = document.inOut?.[edge];
@@ -389,9 +461,9 @@ const RulerMarks = () => {
       }
       event.preventDefault();
       const step = event.shiftKey ? TICKS_PER_SECOND : frameTicks(document);
-      commit(edge, bound(edge, at + direction * step));
+      edit((doc) => setInOut(doc, doc.inOut && { ...doc.inOut, [edge]: bound(edge, at + direction * step) }));
     },
-    [bound, commit, follow, store]
+    [bound, edit, store]
   );
   const startAt = shown?.start ?? null;
   const endAt = shown?.end ?? null;
@@ -414,7 +486,7 @@ const RulerMarks = () => {
   return (
     <>
       <Box
-        bg="accent.solid/20"
+        bg="orange.solid/20"
         bottom="0"
         data-testid="timeline-in-out"
         pointerEvents="none"
@@ -425,7 +497,6 @@ const RulerMarks = () => {
       {(['start', 'end'] as const).map((edge) => (
         <Box
           key={edge}
-          ref={dropOnUnmount}
           aria-label={t(`widgets.timeline.marks.${edge === 'start' ? 'in' : 'out'}`)}
           aria-valuemin={0}
           aria-valuenow={shown[edge]}
@@ -451,6 +522,34 @@ const RulerMarks = () => {
       ))}
     </>
   );
+};
+
+/** In to out down across every lane; under the playhead and the sticky track headers. */
+const InOutTint = () => {
+  const shown = useShownInOut();
+  const pps = useTimeline((state) => state.pps);
+  const style = useMemo(
+    () =>
+      shown && {
+        left: TRACK_HEADER_WIDTH + ticksToPx(shown.start, pps),
+        width: ticksToPx(shown.end - shown.start, pps),
+      },
+    [pps, shown]
+  );
+
+  return style ? (
+    <Box
+      bg="orange.solid/10"
+      borderColor="orange.solid"
+      borderInlineWidth="1px"
+      bottom="0"
+      data-testid="timeline-in-out-tint"
+      pointerEvents="none"
+      position="absolute"
+      style={style}
+      top="0"
+    />
+  ) : null;
 };
 
 /** Memoized: the ruler re-renders with the playhead, every frame while playing, and its labels need not. */
@@ -539,6 +638,8 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
     data,
     id: `timeline-lane:${track.id}`,
   });
+  const isRange = useTimeline((state) => state.tool === 'range');
+  const { begin, cancel, move, release } = useMarkDrag();
   const seek = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       // The clip menu is portalled from inside the lane; its clicks bubble here through React.
@@ -548,14 +649,16 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
       store.select(null);
       const left = event.currentTarget.getBoundingClientRect().left;
       store.setPlayhead(pxToTicks(event.clientX - left, store.getSnapshot().pps));
+      begin(event);
     },
-    [store]
+    [begin, store]
   );
 
   return (
     <Box
       ref={setNodeRef}
       bg={isOver ? 'accent.subtle' : undefined}
+      cursor={isRange ? 'crosshair' : undefined}
       data-off={track.off || undefined}
       data-timeline-lane={track.id}
       data-track-kind={track.kind}
@@ -563,8 +666,16 @@ const TrackLane = ({ collapsed, track }: { collapsed: boolean; track: Track }) =
       isolation="isolate"
       opacity={track.off ? 0.4 : 1}
       position="relative"
+      // A press focuses the lane, so Escape reaches the timeline during its drag.
+      tabIndex={-1}
+      touchAction={isRange ? 'none' : undefined}
+      userSelect="none"
       onContextMenu={openMenu}
+      onLostPointerCapture={cancel}
+      onPointerCancel={cancel}
       onPointerDown={seek}
+      onPointerMove={move}
+      onPointerUp={release}
     >
       {clips.map((clip) => (
         <TimelineClip

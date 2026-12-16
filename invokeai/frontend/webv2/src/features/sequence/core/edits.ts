@@ -13,7 +13,14 @@ import type {
 import type { FrameRate } from './ticks';
 
 import { clipEnd, contentEnd, isBlending, parseSequenceDocument, segmentCount } from './document';
-import { acceptedSegments, fitRegionToModel, type ModelFrameGrid, segmentBounds, segmentPlayTicks } from './regions';
+import {
+  acceptedSegments,
+  fitRegionToModel,
+  type ModelFrameGrid,
+  placeSoundtrack,
+  segmentBounds,
+  segmentPlayTicks,
+} from './regions';
 import { MAX_RENDER_TICKS } from './render';
 import { nearestAllowedFps, snapToFrame, TICKS_PER_SECOND } from './ticks';
 import { frameTicks, insidePartner, trimsWith } from './timelineGesture';
@@ -1541,17 +1548,11 @@ const acceptSoundtrack = (
   if (!chosen?.videoName) {
     return notFound(candidateId);
   }
-  const frame = frameTicks(doc);
-  // Where the clip's in point now falls in the take, which starts at the in point the run saw.
-  const offset = clip.source.in - (chosen.sourceIn ?? clip.source.in);
-  const soundIn = Math.max(0, offset);
-  const start = clip.start + Math.max(0, -offset);
   // shortcut: the run starts on the media frame the in point falls in, so its sound can lead the picture by under a
   // frame of the media; place it by the media's rate if that is ever heard.
   // shortcut: the take is cut down to LTX-2's 8n + 1 frames, so its sound can end up to 7 frames before the clip
   // does, and trimming the clip out later does not stretch it; generate again for a longer clip.
-  const length =
-    soundTicks === null ? 0 : Math.floor(Math.min(soundTicks - soundIn, clipEnd(clip) - start) / frame) * frame;
+  const { in: soundIn, length, start } = placeSoundtrack(clip, chosen.sourceIn, soundTicks ?? 0, frameTicks(doc));
   if (length <= 0) {
     return invalid(`${TAKE_TOO_SHORT}: ${clip.id}`);
   }

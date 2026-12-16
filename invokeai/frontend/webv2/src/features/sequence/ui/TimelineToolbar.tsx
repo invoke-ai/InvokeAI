@@ -152,6 +152,7 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
         checked={tool === 'range'}
         icon={TextCursorInputIcon}
         label={t('widgets.timeline.rangeTool')}
+        tooltip={t('widgets.timeline.rangeToolHint')}
         onCheckedChange={rangeTool}
       />
       <Separator h="5" orientation="vertical" />

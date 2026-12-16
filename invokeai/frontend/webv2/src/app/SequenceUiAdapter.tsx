@@ -7,7 +7,8 @@ import {
   getCachedGalleryBoard,
   getGalleryBoardDestinationIds,
 } from '@features/gallery/queries';
-import { useModelsSelector } from '@features/models';
+import { useModelLoads, useModelsSelector } from '@features/models';
+import { getProgressRailSegmentValue } from '@features/queue/contracts';
 import { useActiveProgressItemIds, useItemProgress } from '@features/queue/react';
 import { SequenceGenerationProvider, SequenceProjectProvider, SequenceRenderProvider } from '@features/sequence';
 import {
@@ -108,7 +109,12 @@ type RunProgress = NonNullable<ReturnType<SequenceGenerationPort['runProgress'][
 
 const sameRunProgress = (left: RunProgress | undefined, right: RunProgress | undefined) =>
   left === right ||
-  (!!left && !!right && left.waiting === right.waiting && left.message === right.message && left.image === right.image);
+  (!!left &&
+    !!right &&
+    left.waiting === right.waiting &&
+    left.fraction === right.fraction &&
+    left.message === right.message &&
+    left.image === right.image);
 
 /**
  * Publishes one region run's progress to the timeline. The selector returns a string, so the workbench store's other
@@ -124,13 +130,14 @@ const RunProgressFeed = ({
 }) => {
   const run = useActiveProjectSelector((project) => {
     const item = project.queue.items.find((other) => other.id === queueItemId);
+    const done = item?.completedBackendItemIds ?? [];
     return item && (item.status === 'pending' || item.status === 'running')
-      ? `${item.status}:${(item.backendItemIds ?? []).join(',')}`
+      ? `${item.status}:${(item.backendItemIds ?? []).filter((id) => !done.includes(id)).join(',')}`
       : null;
   });
   const active = useActiveProgressItemIds();
   const [status, ids = ''] = run?.split(':') ?? [];
-  // The last active one in batch order is running: finished items' last progress can linger in the store.
+  // Of the unfinished ones, the last active in batch order: an item's last progress outlives it in the store.
   const itemId = ids
     .split(',')
     .filter(Boolean)
@@ -140,14 +147,16 @@ const RunProgressFeed = ({
   const progress = useItemProgress(itemId);
   const waiting = status !== 'running';
   const message = waiting ? null : progress?.message || null;
+  const isLoadingModels = useModelLoads().length > 0;
+  const fraction = waiting ? null : getProgressRailSegmentValue({ isLoadingModels, percentage: progress?.percentage });
   const image = waiting ? null : (progress?.image ?? null);
   useEffect(() => {
     if (run === null) {
       sink.delete(queueItemId);
     } else {
-      sink.set(queueItemId, { image, message, waiting });
+      sink.set(queueItemId, { fraction, image, message, waiting });
     }
-  }, [image, message, queueItemId, run, sink, waiting]);
+  }, [fraction, image, message, queueItemId, run, sink, waiting]);
   useEffect(() => () => sink.delete(queueItemId), [queueItemId, sink]);
   return null;
 };

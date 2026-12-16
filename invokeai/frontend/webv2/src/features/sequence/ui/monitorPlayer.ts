@@ -1,5 +1,3 @@
-import type { TimelineStore } from '@features/sequence/core/timelineStore';
-
 import { contentEnd } from '@features/sequence/core/document';
 import {
   lastFrame,
@@ -11,6 +9,7 @@ import {
 } from '@features/sequence/core/monitor';
 import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
+import { monitoredDocument, type TimelineStore } from '@features/sequence/core/timelineStore';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 
 export interface MonitorElements {
@@ -93,6 +92,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
   /** Counts the user's seeks: a source that failed is retried once per seek, not every frame. */
   let seekGeneration = 0;
   let refresh = () => {};
+  const monitored = () => monitoredDocument(store.getSnapshot());
   let controls: { pause: () => void; play: () => void } | null = null;
 
   /** The URL of a video; null when it cannot be had; undefined while it is looked up (refreshes when known). */
@@ -255,25 +255,25 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       key: `${pass}/${source.key}`,
     });
     const frameAt = (t: number, pass = lap): MonitorFrame => {
-      const { document, mediaTicks } = store.getSnapshot();
-      const { picture, sound } = monitorFrame(document, t, mediaTicks);
+      const { picture, sound } = monitorFrame(monitored(), t, store.getSnapshot().mediaTicks);
       return {
         picture: picture?.kind === 'video' ? { kind: 'video', ...lapped(picture, pass) } : picture,
         sound: sound && lapped(sound, pass),
       };
     };
     /** The range playback repeats, or null when it plays through. */
-    const looping = () => {
-      const { document, loop } = store.getSnapshot();
-      return loop ? playRange(document) : null;
-    };
+    const looping = () => (store.getSnapshot().loop ? playRange(monitored()) : null);
 
-    /** Where unlooped playback stops short of the content's end: at out, unless it started or was sought past it. */
+    /**
+     * Where unlooped playback stops short of the content's end: at out, unless it started or was sought past it. A
+     * preview stops where its take does, also if an edit then adds content after it.
+     */
     let stopAt: number | null = null;
     const aimStop = (t: number, margin = 0) => {
-      const { document } = store.getSnapshot();
+      const document = monitored();
       const range = playRange(document);
-      stopAt = range && range.end < contentEnd(document) && range.end - t > margin ? range.end : null;
+      const isPreview = document !== store.getSnapshot().document;
+      stopAt = range && (isPreview || (range.end < contentEnd(document) && range.end - t > margin)) ? range.end : null;
     };
 
     const halt = (held: Slot) => {
@@ -400,7 +400,8 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     };
 
     const nextChange = (t: number) => {
-      const { document, mediaTicks } = store.getSnapshot();
+      const document = monitored();
+      const { mediaTicks } = store.getSnapshot();
       const range = looping();
       const fresh =
         upcoming &&
@@ -426,7 +427,7 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
      * picture source that is due but not ready, so the clock holds for it.
      */
     const present = (t: number): string | null => {
-      const frame = frameTicks(store.getSnapshot().document);
+      const frame = frameTicks(monitored());
       const { picture, sound: heard } = frameAt(t);
       let target: Slot | null = null;
       let due: string | null = null;
@@ -522,13 +523,14 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     };
 
     const drive = (t: number) => {
-      driven = Math.max(0, Math.round(t));
-      store.setPlayhead(t);
+      // Floored: rounded, a tick just short of a take's end would leave its extent, which ends its preview.
+      driven = Math.max(0, Math.floor(t));
+      store.setPlayhead(driven, true);
     };
 
     const tick = (now: number) => {
       frameRequest = requestAnimationFrame(tick);
-      const { document } = store.getSnapshot();
+      const document = monitored();
       const frame = frameTicks(document);
       // An animation frame can be stamped before the anchor's performance.now().
       let t = anchor.t + toTicks(Math.max(0, now - anchor.now) / 1000);
@@ -579,12 +581,17 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       }
       const end = contentEnd(document);
       if (t >= end) {
-        // On the last frame, or where the playhead already is within it: it never steps back.
-        drive(Math.min(Math.max(driven, lastFrame(document)), end));
+        // On the last frame, or where the playhead already is within it: it never steps back, nor onto
+        // the end, where there is no picture.
+        drive(Math.min(Math.max(driven, lastFrame(document)), end - 1));
         pause(false);
         return;
       }
       drive(t);
+      // Moving the playhead can end a preview, and playback with it.
+      if (!ui.getSnapshot().playing) {
+        return;
+      }
       const due = present(t);
       if (!due) {
         wait = null;
@@ -601,8 +608,11 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
 
     /** A seek or a new play may leave a slot lagging again, with the same key: it gets its one correction again. */
     const rearmCorrection = () => [...slots, audio].forEach((held) => (held.corrected = null));
+    /** Every element takes its source again, and the clock waits for it: what each holds is at another time. */
+    const reload = () => [...slots, audio].forEach((held) => (held.key = null));
     const play = () => {
-      const { document, playhead } = store.getSnapshot();
+      const document = monitored();
+      const { playhead } = store.getSnapshot();
       const range = playRange(document);
       if (ui.getSnapshot().playing || !range) {
         return;
@@ -612,6 +622,9 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       // This click lets sound start, so a refused sound element is asked again.
       ui.patchSnapshot({ playing: true, soundBlocked: false });
       rearmCorrection();
+      if (t !== playhead) {
+        reload();
+      }
       wait = null;
       gaveUp = null;
       aimStop(t);
@@ -629,9 +642,8 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
       wait = null;
       if (onGrid) {
         // Stops on the frame it shows, so frame steps and edits start from the sequence's grid.
-        const { document, playhead } = store.getSnapshot();
-        const frame = frameTicks(document);
-        store.setPlayhead(Math.floor(playhead / frame) * frame);
+        const frame = frameTicks(monitored());
+        store.setPlayhead(Math.floor(store.getSnapshot().playhead / frame) * frame, true);
       }
       still();
     };
@@ -639,17 +651,27 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
     let seen = store.getSnapshot();
     const unsubscribe = store.subscribe(() => {
       const state = store.getSnapshot();
+      const [before, document] = [monitoredDocument(seen), monitoredDocument(state)];
+      const auditionStarts = !seen.audition?.document && !!state.audition?.document;
+      const auditionEnds = !!seen.audition?.document && !state.audition?.document;
       const moved = state.playhead !== seen.playhead;
-      const marked = state.document.inOut !== seen.document.inOut;
-      const changed = moved || state.document !== seen.document || state.mediaTicks !== seen.mediaTicks;
+      const marked = document.inOut !== before.inOut;
+      const changed = moved || document !== before || state.mediaTicks !== seen.mediaTicks;
       seen = state;
       const playing = ui.getSnapshot().playing;
-      const userSeek = moved && (!playing || state.playhead !== driven);
+      const userSeek = auditionStarts || (moved && (!playing || state.playhead !== driven));
       if (userSeek) {
         seekGeneration += 1;
         rearmCorrection();
       }
-      if (!playing) {
+      if (auditionStarts) {
+        cancelAnimationFrame(frameRequest);
+        ui.patchSnapshot({ playing: false });
+        reload();
+        play();
+      } else if (auditionEnds && playing) {
+        pause();
+      } else if (!playing) {
         if (changed) {
           still();
         }
@@ -659,10 +681,10 @@ export const createMonitorPlayer = (store: TimelineStore, media: MonitorMedia) =
         wait = null;
         gaveUp = null;
         aimStop(state.playhead);
-        [...slots, audio].forEach((held) => (held.key = null));
+        reload();
       } else if (marked) {
         // Out marked at the playhead ends with the frame on show: playback goes on rather than stop under the key.
-        aimStop(state.playhead, frameTicks(state.document));
+        aimStop(state.playhead, frameTicks(document));
       }
     });
     // A hidden tab stops animation frames, which would freeze the clock under playing media.

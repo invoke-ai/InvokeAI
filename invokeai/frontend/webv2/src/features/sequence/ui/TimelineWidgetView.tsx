@@ -315,8 +315,17 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
     (event: KeyboardEvent<HTMLDivElement>) => {
       const target = event.target as Element;
       // Escape in a portalled menu closes the menu, not the span.
-      if (event.key === 'Escape' && store.getSnapshot().span && event.currentTarget.contains(target)) {
-        store.setSpan(null);
+      if (event.key === 'Escape' && event.currentTarget.contains(target)) {
+        const { audition, marking, span } = store.getSnapshot();
+        if (marking) {
+          event.stopPropagation();
+          store.setMarking(null);
+        } else if (audition) {
+          event.stopPropagation();
+          store.endAudition();
+        } else if (span) {
+          store.setSpan(null);
+        }
       }
       // A focused clip, region or transition is a button, so the hotkey runtime leaves Space to it; as in other
       // editors, Space plays or pauses there too (Enter selects it).

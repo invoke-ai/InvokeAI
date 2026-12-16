@@ -6,8 +6,9 @@ import type { TFunction } from 'i18next';
 
 import { galleryImages, galleryItems } from '@features/gallery';
 import { addSoundtrack, fitRegion } from '@features/sequence/core/edits';
-import { regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
+import { highlightedTake, regionMode, segmentBounds, segmentFrameCounts } from '@features/sequence/core/regions';
 import { type FrameRate, snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
+import { chosenTake } from '@features/sequence/core/timelineStore';
 import {
   createVideoConditioningClip,
   createVideoSourceClip,
@@ -323,6 +324,51 @@ export const useOneAtATime = () => {
       busy.current = false;
     }
   }, []);
+};
+
+/**
+ * A take's length in ticks, remembered for the timeline, and whether it has sound, from the gallery; null, said in a
+ * toast, when it cannot be read.
+ */
+export const useTakeLookup = () => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  return useCallback(
+    async (videoName: string) => {
+      const video = await galleryItems.resolve({ kind: 'video', name: videoName }).catch(() => null);
+      if (video?.kind !== 'video') {
+        toaster.create({ title: t('widgets.timeline.region.takeMissing'), type: 'error' });
+        return null;
+      }
+      const ticks = Math.round(video.durationSeconds * TICKS_PER_SECOND);
+      store.rememberMedia(videoName, ticks);
+      // As when a video is placed: sound the gallery has not ruled out is kept.
+      return { hasSound: video.hasAudio !== false, ticks };
+    },
+    [store, t]
+  );
+};
+
+/** Plays a segment's highlighted take in the monitor, or the one given; a segment without a video plays nothing. */
+export const usePlayTake = () => {
+  const store = useTimelineStore();
+  const lookUp = useTakeLookup();
+  return useCallback(
+    async (itemId: string, segment: Region['segments'][number], candidateId?: string) => {
+      const take = highlightedTake(segment, candidateId ?? chosenTake(store.getSnapshot(), segment.id));
+      const request = take?.videoName && store.requestAudition({ candidateId: take.id, itemId, segmentId: segment.id });
+      if (!take?.videoName || !request) {
+        return;
+      }
+      const media = await lookUp(take.videoName);
+      if (media) {
+        store.startAudition(request, media.hasSound);
+      } else if (store.getSnapshot().audition === request) {
+        store.endAudition();
+      }
+    },
+    [lookUp, store]
+  );
 };
 
 // What a run is built from: takes arriving and how the region draws (its hidden name) do not count.

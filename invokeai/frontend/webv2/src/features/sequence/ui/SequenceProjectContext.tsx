@@ -38,6 +38,8 @@ export interface SegmentRequest {
 
 /** A region run as the queue shows it: waiting to start, or running with its latest message and preview, if any yet. */
 export interface RunProgress {
+  /** 0 to 1, or null while the run cannot say (loading a model, decoding). */
+  fraction: number | null;
   waiting: boolean;
   message: string | null;
   image: { dataUrl: string; height: number; width: number } | null;

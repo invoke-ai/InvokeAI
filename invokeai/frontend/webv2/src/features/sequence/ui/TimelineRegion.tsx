@@ -62,7 +62,7 @@ import type { TimelineRegionDropData } from './timelineDnd';
 
 import { AnchoredMenu } from './AnchoredMenu';
 import { useUpdateKeyframeFromSource } from './regionActions';
-import { useOneAtATime, useRegionGenerate, useRegionRemovingEdit } from './regionGeneration';
+import { useOneAtATime, usePlayTake, useRegionGenerate, useRegionRemovingEdit } from './regionGeneration';
 import { ResizeReadout } from './ResizeReadout';
 import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
 import { ClipFrame, FRAME_TILE_HEIGHT } from './TimelineClip';
@@ -119,6 +119,8 @@ export const TimelineRegion = ({
   const pending = useSequenceGeneration().pending;
   const [drag, setDrag] = useState<Drag | null>(null);
   const gesture = useRef<{ edge: Drag['edge']; x0: number; y0: number; dragging: boolean } | null>(null);
+  // Presses in a row that stayed clicks: the browser calls click-then-drag a double-click too.
+  const clicks = useRef(0);
   // Where a range-tool drag over this region began, in timeline ticks.
   const rangeAnchor = useRef<number | null>(null);
   const menu = useContextMenu();
@@ -168,6 +170,7 @@ export const TimelineRegion = ({
         return;
       }
       const edge = rect.right - event.clientX < HANDLE_PX ? 'end' : 'move';
+      clicks.current = edge === 'end' ? 0 : clicks.current + 1;
       gesture.current = { dragging: false, edge, x0: event.clientX, y0: event.clientY };
     },
     [region.id, region.start, store]
@@ -190,6 +193,7 @@ export const TimelineRegion = ({
         return;
       }
       current.dragging = true;
+      clicks.current = 0;
       const delta = Math.round(pxToTicks(dx, store.getSnapshot().pps) / frame) * frame;
       setDrag({
         delta: current.edge === 'move' ? Math.max(-region.start, delta) : Math.max(frame - region.duration, delta),
@@ -214,6 +218,24 @@ export const TimelineRegion = ({
         : resizeRegion(doc, region.id, region.duration + drag.delta)
     );
   }, [drag, edit, endGesture, region.duration, region.id, region.start]);
+
+  const playTake = usePlayTake();
+  const handleDoubleClick = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      const { pps, tool } = store.getSnapshot();
+      const at = pxToTicks(event.clientX - event.currentTarget.getBoundingClientRect().left, pps);
+      // On the right border no end lies past the pointer: -1, the last segment.
+      const segment = region.segments.at(
+        segmentBounds(region)
+          .slice(1)
+          .findIndex((end) => at < end)
+      );
+      if (tool === 'select' && clicks.current > 1 && segment) {
+        void playTake(region.id, segment);
+      }
+    },
+    [playTake, region, store]
+  );
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -296,6 +318,7 @@ export const TimelineRegion = ({
         touchAction="none"
         userSelect="none"
         onContextMenu={openMenu}
+        onDoubleClick={handleDoubleClick}
         onFocus={handleFocus}
         onKeyDown={handleKeyDown}
         onLostPointerCapture={endGesture}
@@ -378,7 +401,7 @@ export const TimelineRegion = ({
   );
 };
 
-/** One part of the region: its live preview while a run makes it, tinted like an accepted take; stripes when empty. */
+/** One part of the region: its live preview while a run makes it, under the run's progress; stripes when empty. */
 const SegmentFill = ({
   accepted,
   left,
@@ -390,7 +413,9 @@ const SegmentFill = ({
   runs: readonly string[];
   width: number;
 }) => {
-  const image = useRunProgress(useShownRun(runs))?.image ?? null;
+  const progress = useRunProgress(useShownRun(runs));
+  const image = progress?.image ?? null;
+  const isRunning = progress !== null && !progress.waiting;
   const style = useMemo(() => ({ left, width }), [left, width]);
   const tinted = accepted || image !== null;
   return (
@@ -409,8 +434,46 @@ const SegmentFill = ({
       {image ? (
         <Image alt="" data-segment-progress="" draggable={false} fit="cover" h="full" src={image.dataUrl} />
       ) : null}
-      {tinted ? <Box bg="purple.solid/30" inset="0" position="absolute" /> : null}
+      {tinted && !(isRunning && image) ? <Box bg="purple.solid/30" inset="0" position="absolute" /> : null}
+      {isRunning ? <RunFill fraction={progress.fraction} /> : null}
     </Box>
+  );
+};
+
+const RUN_FILL_CSS = {
+  bg: 'purple.solid/50',
+  borderColor: 'purple.solid',
+  borderRightWidth: '2px',
+  inset: '0',
+  position: 'absolute',
+  transition: 'transform var(--wb-motion-duration-fast) linear',
+} as const;
+
+const RUN_SWEEP_CSS = {
+  // Not `:root… &`: the class `&` stands for is then emitted before `:root` too, which matches nothing.
+  '&:is(:root[data-reduce-motion=true] *)': { animation: 'none', bg: 'purple.solid/30', bgImage: 'none', w: 'full' },
+  animation: 'wb-status-sweep 1.4s ease-in-out infinite',
+  bgImage: 'linear-gradient(to right, transparent, {colors.purple.solid}, transparent)',
+  insetBlock: '0',
+  left: '0',
+  opacity: 0.7,
+  position: 'absolute',
+  w: '33.34%',
+} as const;
+
+/** How far a part's run is, filling it from the left; a band sweeps across while the run cannot say. */
+const RunFill = ({ fraction }: { fraction: number | null }) => {
+  // A new pass, or the next take, starts over at the left: a new element, as the old one would slide back.
+  const [pass, setPass] = useState({ count: 0, fraction });
+  if (pass.fraction !== fraction) {
+    setPass({ count: pass.count + Number((fraction ?? 0) < (pass.fraction ?? 0)), fraction });
+  }
+  const isDeterminate = fraction !== null && fraction < 1;
+  const style = useMemo(() => ({ transform: `translateX(${((fraction ?? 0) - 1) * 100}%)` }), [fraction]);
+  return isDeterminate ? (
+    <Box key={pass.count} aria-hidden css={RUN_FILL_CSS} data-segment-run="fill" style={style} />
+  ) : (
+    <Box key="sweep" aria-hidden css={RUN_SWEEP_CSS} data-segment-run="sweep" />
   );
 };
 

@@ -7186,6 +7186,7 @@
       "selectTool": "Select",
       "splitTool": "Split",
       "rangeTool": "Range",
+      "rangeToolHint": "Range: drag on a clip to pick what to regenerate, or on the ruler or an empty spot to mark in to out",
       "span": {
         "label": "Selected range",
         "regenerate": "Regenerate selection",
@@ -7232,7 +7233,9 @@
         "end": "Go to end",
         "resize": "Resize monitor",
         "cantPlay": "Can't play {{name}}",
-        "soundBlocked": "Click Play to allow sound"
+        "soundBlocked": "Click Play to allow sound",
+        "previewing": "Previewing take {{index}}",
+        "previewingStaged": "Previewing take {{index}}, not accepted"
       },
       "addVideoTrack": "Video track",
       "addAudioTrack": "Audio track",
@@ -7382,7 +7385,7 @@
         "panelMediaIgnored": "Runs here leave out the Video panel's first and last frames, video to extend, conditioning clip and references",
         "invokeTarget": "Invoke generates into the selected timeline region ({{label}}).",
         "grabFailed": "A frame of the clip could not be read",
-        "takeMissing": "That take could not be read from the gallery, so it was not accepted.",
+        "takeMissing": "That take could not be read from the gallery.",
         "changedDuringGrab": "The timeline changed while frames were being read, so nothing was made. Try again.",
         "prompt": "Prompt…",
         "promptTitle": "Region prompt",
@@ -7409,6 +7412,9 @@
         "candidate": "Candidate {{index}}, seed {{seed}}",
         "previous": "Previous candidate",
         "next": "Next candidate",
+        "selectHint": "Select a generation region to see its takes",
+        "playTake": "Play take",
+        "playTakeHint": "Double-click to play",
         "accept": "Accept",
         "discard": "Discard",
         "discardAll": "Discard all",

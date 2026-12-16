@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Track } from './document';
 
-import { lastFrame, monitorFrame, nextLoopChange, nextPictureChange, playRange } from './monitor';
+import { lastFrame, monitorFrame, nextLoopChange, nextPictureChange, playRange, takeDocument } from './monitor';
 import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
 
 const track = (id: string, kind: Track['kind'], flags: Partial<Track> = {}): Track => ({
@@ -169,6 +169,61 @@ describe('monitorFrame', () => {
     });
     expect(sound([...TRACKS.slice(0, 3), track('a2', 'audio', { solo: true })])).toMatchObject({ videoName: 's2.mp4' });
     expect(sound([...TRACKS.slice(0, 3), track('a2', 'audio', { off: true, solo: true })])).toBeNull();
+  });
+});
+
+describe('takeDocument', () => {
+  const take = { in: SECOND, queueItemId: 'q', seed: 1, videoName: 'take.mp4' };
+  const withTake = (overrides: Parameters<typeof makeRegion>[1]) => {
+    const region = makeRegion('r', { duration: 4 * SECOND, start: 3 * SECOND, trackId: 'v2', ...overrides });
+    return makeDocument({
+      clips: [
+        makeClip('cover', { source: { in: 0, out: 9 * SECOND, stream: 'video', videoName: 'cover.mp4' } }),
+        makeClip('s', { source: { in: 0, out: 9 * SECOND, stream: 'audio', videoName: 's.mp4' } }, 'audio'),
+      ],
+      format: FORMAT_24,
+      inOut: { end: SECOND, start: 0 },
+      regions: [{ ...region, segments: [{ ...region.segments[0]!, candidates: [{ ...take, id: 'c' }] }] }],
+      tracks: [TRACKS[0]!, track('v2', 'video', { off: true }), track('a1', 'audio')],
+    });
+  };
+  const ref = { candidateId: 'c', itemId: 'r', segmentId: 'r-seg0' };
+  // 2.5 s of the video follow its in offset, in a region of 4 s.
+  const media = { 'take.mp4': 3.5 * SECOND };
+
+  it('plays the take alone, under a covering and on a hidden track, from its in offset with its own sound', () => {
+    const alone = takeDocument(withTake({}), ref, true, media)!;
+    const at = { at: 2 * SECOND, videoName: 'take.mp4' };
+    expect(monitorFrame(alone, 4 * SECOND, media)).toMatchObject({ picture: at, sound: at });
+    expect(playRange(alone)).toEqual({ end: 5.5 * SECOND, start: 3 * SECOND });
+    expect(monitorFrame(takeDocument(withTake({}), ref, false, media)!, 4 * SECOND, media).sound).toBeNull();
+  });
+
+  it("keeps the sequence's sound under a take of a region that keeps it", () => {
+    const kept = takeDocument(withTake({ keepsSound: true }), ref, true, media)!;
+    expect(monitorFrame(kept, 4 * SECOND, media)).toMatchObject({
+      picture: { videoName: 'take.mp4' },
+      sound: { at: 4 * SECOND, videoName: 's.mp4' },
+    });
+    expect(playRange(kept)).toEqual({ end: 5.5 * SECOND, start: 3 * SECOND });
+  });
+
+  it('lines a soundtrack take up with the in point its run saw', () => {
+    const soundtrack = {
+      ...makeRegion('x').segments[0]!,
+      candidates: [{ id: 'c', queueItemId: 'q', seed: 1, sourceIn: SECOND, videoName: 'take.mp4' }],
+    };
+    // Trimmed half a second further in since the run.
+    const clip = makeClip('v', {
+      soundtrack,
+      source: { in: 1.5 * SECOND, out: 3 * SECOND, stream: 'video', videoName: 'v.mp4' },
+      start: 2 * SECOND,
+    });
+    const doc = makeDocument({ clips: [clip], format: FORMAT_24 });
+    const alone = takeDocument(doc, { candidateId: 'c', itemId: 'v', segmentId: soundtrack.id }, true, media)!;
+    const at = { at: 0.5 * SECOND, videoName: 'take.mp4' };
+    expect(monitorFrame(alone, 2 * SECOND, media)).toMatchObject({ picture: at, sound: at });
+    expect(playRange(alone)).toEqual({ end: 3.5 * SECOND, start: 2 * SECOND });
   });
 });
 

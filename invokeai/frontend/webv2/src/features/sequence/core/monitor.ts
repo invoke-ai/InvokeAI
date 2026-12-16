@@ -1,7 +1,7 @@
-import type { Clip, Region, SequenceDocument } from './document';
+import type { Clip, Region, SequenceDocument, Track } from './document';
 
 import { clipEnd, contentEnd } from './document';
-import { acceptedSegments, segmentBounds, segmentPlayTicks } from './regions';
+import { acceptedSegments, placeSoundtrack, segmentBounds, segmentPlayTicks } from './regions';
 import { frameTicks } from './timelineGesture';
 
 /**
@@ -107,6 +107,72 @@ export const monitorFrame = (doc: SequenceDocument, t: number, media: MediaTicks
   };
 };
 
+/** One candidate of a region's segment, or of a clip's soundtrack. */
+export interface TakeRef {
+  candidateId: string;
+  /** The region, or for a soundtrack the clip. */
+  itemId: string;
+  segmentId: string;
+}
+
+/** Where `take` would play once accepted, and from which tick of its video; null when it is gone or has no length. */
+const placeTake = (doc: SequenceDocument, { candidateId, itemId, segmentId }: TakeRef, media: MediaTicks) => {
+  const frame = frameTicks(doc);
+  const region = doc.regions.find((candidate) => candidate.id === itemId);
+  if (region) {
+    const segments = region.segments.map((segment) =>
+      segment.id === segmentId ? { ...segment, acceptedCandidateId: candidateId } : segment
+    );
+    const placed = acceptedSegments({ ...region, segments }).find((segment) => segment.segmentId === segmentId);
+    const length = placed ? segmentPlayTicks(placed, media[placed.videoName], frame) : 0;
+    return placed && length > 0 ? { ...placed, length } : null;
+  }
+  const clip = doc.clips.find((candidate) => candidate.id === itemId && candidate.soundtrack?.id === segmentId);
+  const chosen = clip?.soundtrack?.candidates.find((candidate) => candidate.id === candidateId);
+  if (!clip || !chosen?.videoName) {
+    return null;
+  }
+  const placed = placeSoundtrack(clip, chosen.sourceIn, media[chosen.videoName] ?? Infinity, frame);
+  return placed.length > 0 ? { ...placed, videoName: chosen.videoName } : null;
+};
+
+/**
+ * A document that plays one take alone, where accepting it would put it: its picture, with its own sound or, for a
+ * region that keeps the sequence's sound, the audio tracks. In to out is the take's extent, so playback stays in it.
+ */
+export const takeDocument = (
+  doc: SequenceDocument,
+  take: TakeRef,
+  hasSound: boolean,
+  media: MediaTicks
+): SequenceDocument | null => {
+  const placed = placeTake(doc, take, media);
+  if (!placed) {
+    return null;
+  }
+  const keepsSound = doc.regions.some((region) => region.id === take.itemId && region.keepsSound);
+  const { length, start, videoName } = placed;
+  const part = (stream: Track['kind']) => {
+    const id = `${take.segmentId}:${stream}`;
+    const track: Track = { id, kind: stream, locked: false, name: '', off: false, solo: false };
+    const source = { in: placed.in, out: placed.in + length, stream, videoName };
+    return { clip: { id, linkId: null, source, start, trackId: id }, track };
+  };
+  const parts = [part('video'), ...(hasSound && !keepsSound ? [part('audio')] : [])];
+  return {
+    ...doc,
+    // The sequence's pictures stay, trackless, so clips blending into each other hand over their sound as they do there.
+    clips: [...parts.map(({ clip }) => clip), ...(keepsSound ? doc.clips : [])],
+    inOut: { end: start + length, start },
+    regions: [],
+    tracks: [
+      ...parts.map(({ track }) => track),
+      ...(keepsSound ? doc.tracks.filter(({ kind }) => kind === 'audio') : []),
+    ],
+    transitions: keepsSound ? doc.transitions : [],
+  };
+};
+
 const pictureKey = (doc: SequenceDocument, t: number, media: MediaTicks) =>
   monitorFrame(doc, t, media).picture?.key ?? null;
 
@@ -152,7 +218,7 @@ export const nextPictureChange = (doc: SequenceDocument, t: number, media: Media
 
 /**
  * Where playback stops and End goes: the start of the last frame before `end` (the content's), so the picture stays up.
- * Content can end off the frame grid (clip lengths are rounded media durations), so it is floored from `end - 1`.
+ * `end` is the first tick past the content, so the last frame is the one `end - 1` lies in.
  */
 export const lastFrame = (doc: SequenceDocument, end = contentEnd(doc)): number => {
   const frame = frameTicks(doc);

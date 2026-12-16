@@ -1,25 +1,59 @@
 import type { Clip, Region } from '@features/sequence/core/document';
+import type { ReactNode } from 'react';
 
 import { Badge, HStack, Icon, Image, Spinner, Text } from '@chakra-ui/react';
-import { galleryItems } from '@features/gallery';
 import { galleryVideoUrls } from '@features/gallery/utility';
 import { acceptCandidate, discardCandidates } from '@features/sequence/core/edits';
-import { TICKS_PER_SECOND } from '@features/sequence/core/ticks';
+import { highlightedTake } from '@features/sequence/core/regions';
+import { chosenTake } from '@features/sequence/core/timelineStore';
 import { Button, IconButton } from '@platform/ui/Button';
-import { toaster } from '@platform/ui/toaster';
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { Tooltip } from '@platform/ui/Tooltip';
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PlayIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { panelMediaIgnored, useOneAtATime, useRegionGenerate, useSoundtrackGenerate } from './regionGeneration';
+import {
+  panelMediaIgnored,
+  useOneAtATime,
+  usePlayTake,
+  useRegionGenerate,
+  useSoundtrackGenerate,
+  useTakeLookup,
+} from './regionGeneration';
 import { useRunProgress, useSequenceGeneration, useShownRun } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
+/** One height whatever it holds, with room for a horizontal scrollbar: the lanes above never move. */
+const StagingStrip = ({ children, name }: { children: ReactNode; name?: string }) => {
+  const { t } = useTranslation();
+  return (
+    <HStack
+      aria-label={name && t('widgets.timeline.region.staging', { name })}
+      borderTopWidth="1px"
+      borderColor="border.subtle"
+      flex="none"
+      gap="4"
+      h="14"
+      overflowX="auto"
+      overflowY="hidden"
+      px="2"
+      role={name ? 'group' : undefined}
+    >
+      {children}
+    </HStack>
+  );
+};
+
 /**
  * The selected region's Generate and, per segment, its candidates to step through, accept or discard; for a selected
- * video clip with a soundtrack, the same for its soundtrack.
+ * video clip with a soundtrack, the same for its soundtrack. With neither selected it keeps its place, so that
+ * selecting one does not put a button under the second click of a double-click.
  */
 export const RegionStaging = () => {
+  const { t } = useTranslation();
+  const hasTakes = useTimeline(
+    ({ document }) => document.regions.length > 0 || document.clips.some((clip) => clip.soundtrack)
+  );
   const region = useTimeline(
     (state) => state.document.regions.find((candidate) => candidate.id === state.selectedId),
     Object.is
@@ -31,13 +65,19 @@ export const RegionStaging = () => {
   if (region) {
     return <RegionStagingBar region={region} />;
   }
-  return soundtracked?.soundtrack ? (
-    <SoundtrackStagingBar clip={soundtracked} segment={soundtracked.soundtrack} />
+  if (soundtracked?.soundtrack) {
+    return <SoundtrackStagingBar clip={soundtracked} segment={soundtracked.soundtrack} />;
+  }
+  return hasTakes ? (
+    <StagingStrip>
+      <Text color="fg.muted" flex="none" fontSize="sm">
+        {t('widgets.timeline.region.selectHint')}
+      </Text>
+    </StagingStrip>
   ) : null;
 };
 
 type Segment = Region['segments'][number];
-type Candidate = Segment['candidates'][number];
 
 /** Said in a staging bar while the Video panel holds media its runs from the timeline leave out. */
 const PanelMediaNote = () => {
@@ -60,17 +100,7 @@ const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment 
   const regenerate = useCallback(() => soundtrack.run(clip.id), [clip.id, soundtrack]);
 
   return (
-    <HStack
-      aria-label={t('widgets.timeline.region.staging', { name: clip.source.videoName })}
-      borderTopWidth="1px"
-      borderColor="border.subtle"
-      flex="none"
-      gap="4"
-      overflowX="auto"
-      px="2"
-      py="1"
-      role="group"
-    >
+    <StagingStrip name={clip.source.videoName}>
       <Button colorPalette="brand" size="xs" unavailableReason={unavailableReason} variant="solid" onClick={run}>
         <SparklesIcon />
         {t('widgets.timeline.region.generate', { count: port.videoValues?.batchCount ?? 1 })}
@@ -82,7 +112,7 @@ const SoundtrackStagingBar = ({ clip, segment }: { clip: Clip; segment: Segment 
         segment={segment}
       />
       <PanelMediaNote />
-    </HStack>
+    </StagingStrip>
   );
 };
 
@@ -106,19 +136,7 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
   }, [claimInvoke, ignored, label, t, unavailableReason]);
 
   return (
-    <HStack
-      aria-label={t('widgets.timeline.region.staging', {
-        name: region.prompt.trim() || t('widgets.timeline.region.label'),
-      })}
-      borderTopWidth="1px"
-      borderColor="border.subtle"
-      flex="none"
-      gap="4"
-      overflowX="auto"
-      px="2"
-      py="1"
-      role="group"
-    >
+    <StagingStrip name={region.prompt.trim() || t('widgets.timeline.region.label')}>
       <Button
         colorPalette="brand"
         size="xs"
@@ -140,7 +158,7 @@ const RegionStagingBar = ({ region }: { region: Region }) => {
         />
       ))}
       <PanelMediaNote />
-    </HStack>
+    </StagingStrip>
   );
 };
 
@@ -160,61 +178,45 @@ const SegmentStaging = ({
   const port = useSequenceGeneration();
   const store = useTimelineStore();
   const edit = useTimelineEdit();
-  const [chosenId, setChosenId] = useState<string | null>(null);
+  const chosenId = useTimeline((state) => chosenTake(state, segment.id));
   const { candidates } = segment;
   const inFlight = useMemo(
     () => port.pending.filter((item) => item.segmentId === segment.id).map((item) => item.queueItemId),
     [port.pending, segment.id]
   );
-  const shown =
-    candidates.find((candidate) => candidate.id === chosenId) ??
-    candidates.find((candidate) => candidate.id === segment.acceptedCandidateId) ??
-    candidates.at(-1);
+  const shown = highlightedTake(segment, chosenId);
   const shownIndex = shown ? candidates.indexOf(shown) : -1;
 
+  const choose = useCallback((id: string) => store.chooseTake(segment.id, id), [segment.id, store]);
   const step = useCallback(
-    (by: number) => setChosenId(candidates[(shownIndex + by + candidates.length) % candidates.length]?.id ?? null),
-    [candidates, shownIndex]
+    (by: number) => choose(candidates[(shownIndex + by + candidates.length) % candidates.length]!.id),
+    [candidates, choose, shownIndex]
   );
   const previous = useCallback(() => step(-1), [step]);
   const next = useCallback(() => step(1), [step]);
   const once = useOneAtATime();
+  const lookUp = useTakeLookup();
   const accept = useCallback(
-    (shown: Candidate | undefined, stopRuns: boolean) =>
-      once(async () => {
+    () =>
+      void once(async () => {
         if (!shown?.videoName || shown.id === segment.acceptedCandidateId) {
           return;
         }
-        const video = await galleryItems.resolve({ kind: 'video', name: shown.videoName }).catch(() => null);
-        if (video?.kind !== 'video') {
-          toaster.create({ title: t('widgets.timeline.region.takeMissing'), type: 'error' });
+        const media = await lookUp(shown.videoName);
+        if (!media) {
           return;
         }
-        const ticks = Math.round(video.durationSeconds * TICKS_PER_SECOND);
-        store.rememberMedia(shown.videoName, ticks);
-        // As when a video is placed: sound the gallery has not ruled out is kept.
-        const sound = video.hasAudio === false ? null : ticks;
-        if (
-          !edit((doc) => acceptCandidate(doc, regionId, segment.id, shown.id, sound)) &&
-          stopRuns &&
-          inFlight.length > 0
-        ) {
+        const sound = media.hasSound ? media.ticks : null;
+        if (!edit((doc) => acceptCandidate(doc, regionId, segment.id, shown.id, sound)) && inFlight.length > 0) {
           // The take is chosen; what is still generating for this segment is no longer wanted.
           port.cancel(inFlight, true);
         }
       }),
-    [edit, inFlight, once, port, regionId, segment.acceptedCandidateId, segment.id, store, t]
+    [edit, inFlight, lookUp, once, port, regionId, segment.acceptedCandidateId, segment.id, shown]
   );
-  const runAccept = useCallback(() => void accept(shown, true), [accept, shown]);
-  // A double-click on a take accepts that take, but leaves runs going: undo cannot bring a stopped run back.
-  const acceptById = useCallback(
-    (id: string) =>
-      void accept(
-        candidates.find((candidate) => candidate.id === id),
-        false
-      ),
-    [accept, candidates]
-  );
+  const playTake = usePlayTake();
+  const playById = useCallback((id?: string) => void playTake(regionId, segment, id), [playTake, regionId, segment]);
+  const playShown = useCallback(() => playById(), [playById]);
   const discard = useCallback(
     () => shown && edit((doc) => discardCandidates(doc, regionId, segment.id, [shown.id])),
     [edit, regionId, segment.id, shown]
@@ -276,8 +278,8 @@ const SegmentStaging = ({
           label={t('widgets.timeline.region.candidate', { index: index + 1, seed: candidate.seed })}
           selected={candidate.id === shown?.id}
           videoName={candidate.videoName}
-          onAccept={acceptById}
-          onSelect={setChosenId}
+          onPlay={playById}
+          onSelect={choose}
         />
       ))}
       {candidates.length > 1 ? (
@@ -293,11 +295,15 @@ const SegmentStaging = ({
       ) : null}
       {shown ? (
         <>
+          <Button disabled={!shown.videoName} size="xs" variant="outline" onClick={playShown}>
+            <PlayIcon />
+            {t('widgets.timeline.region.playTake')}
+          </Button>
           <Button
             disabled={shown.id === segment.acceptedCandidateId || !shown.videoName}
             size="xs"
             variant="solid"
-            onClick={runAccept}
+            onClick={accept}
           >
             {t('widgets.timeline.region.accept')}
           </Button>
@@ -340,7 +346,7 @@ const CandidateThumb = ({
   accepted,
   id,
   label,
-  onAccept,
+  onPlay,
   onSelect,
   selected,
   videoName,
@@ -348,43 +354,46 @@ const CandidateThumb = ({
   accepted: boolean;
   id: string;
   label: string;
-  onAccept: (id: string) => void;
+  onPlay: (id: string) => void;
   onSelect: (id: string) => void;
   selected: boolean;
   videoName: string | null;
 }) => {
+  const { t } = useTranslation();
   const select = useCallback(() => onSelect(id), [id, onSelect]);
-  const accept = useCallback(() => onAccept(id), [id, onAccept]);
+  const play = useCallback(() => onPlay(id), [id, onPlay]);
   return (
-    <Button
-      aria-label={label}
-      aria-pressed={selected}
-      borderColor={selected ? 'accent.solid' : 'transparent'}
-      borderWidth="2px"
-      h="9"
-      minW="16"
-      p="0"
-      position="relative"
-      size="xs"
-      variant="ghost"
-      onClick={select}
-      onDoubleClick={accept}
-    >
-      {videoName ? (
-        <Image alt="" fit="cover" h="full" rounded="xs" src={galleryVideoUrls.thumbnail(videoName)} w="16" />
-      ) : null}
-      {accepted ? (
-        <Icon
-          as={CheckIcon}
-          bg="green.solid"
-          boxSize="3"
-          color="white"
-          position="absolute"
-          right="0"
-          rounded="full"
-          top="0"
-        />
-      ) : null}
-    </Button>
+    <Tooltip content={t('widgets.timeline.region.playTakeHint')}>
+      <Button
+        aria-label={label}
+        aria-pressed={selected}
+        borderColor={selected ? 'accent.solid' : 'transparent'}
+        borderWidth="2px"
+        h="9"
+        minW="16"
+        p="0"
+        position="relative"
+        size="xs"
+        variant="ghost"
+        onClick={select}
+        onDoubleClick={play}
+      >
+        {videoName ? (
+          <Image alt="" fit="cover" h="full" rounded="xs" src={galleryVideoUrls.thumbnail(videoName)} w="16" />
+        ) : null}
+        {accepted ? (
+          <Icon
+            as={CheckIcon}
+            bg="green.solid"
+            boxSize="3"
+            color="white"
+            position="absolute"
+            right="0"
+            rounded="full"
+            top="0"
+          />
+        ) : null}
+      </Button>
+    </Tooltip>
   );
 };

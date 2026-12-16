@@ -1,8 +1,15 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
-import { markInOut, setInOut } from '@features/sequence/core/edits';
-import { FORMAT_24, FRAME_24, makeClip, makeDocument, SECOND } from '@features/sequence/core/sequence.testing';
+import { markInOut, moveClip, setInOut } from '@features/sequence/core/edits';
+import {
+  FORMAT_24,
+  FRAME_24,
+  makeClip,
+  makeDocument,
+  makeRegion,
+  SECOND,
+} from '@features/sequence/core/sequence.testing';
 import { createTimelineStore, type TimelineStore } from '@features/sequence/core/timelineStore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -25,7 +32,12 @@ vi.mock('@features/gallery', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   galleryItems: {
     resolve: (ref: { name: string }) =>
-      Promise.resolve({ fullUrl: `/scripts/mock-assets/fixture-video.mp4#${ref.name}`, kind: 'video', name: ref.name }),
+      Promise.resolve({
+        durationSeconds: 1,
+        fullUrl: `/scripts/mock-assets/fixture-video.mp4#${ref.name}`,
+        kind: 'video',
+        name: ref.name,
+      }),
   },
 }));
 vi.mock('./clipFrameGrabber', () => ({
@@ -271,6 +283,92 @@ describe('sequence monitor', () => {
     await vi.waitFor(() => expect(laps).toBeGreaterThan(3), { timeout: 5000 });
     unsubscribe();
     expect(button('Pause')).not.toBeNull();
+  });
+
+  describe('previewing a take', () => {
+    const START = 0.5 * SECOND;
+    const END = 1.5 * SECOND;
+    // On the take's last frame: its start, or where the playhead already was within it.
+    const isOnLastFrame = () => {
+      expect(playhead()).toBeGreaterThanOrEqual(END - FRAME_24);
+      expect(playhead()).toBeLessThan(END);
+    };
+    const notice = () => host.querySelector('[data-testid="timeline-monitor"] [role="status"]')?.textContent ?? null;
+    const named = (name: string) =>
+      [...host.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === name)!;
+    const take = (id: string) => ({ id, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });
+    // A region with two staged takes, under a track whose clip covers all of it, with in to out across its middle.
+    beforeEach(async () => {
+      const region = makeRegion('r', { duration: SECOND, start: START, trackId: 'v2' });
+      const { document } = store.getSnapshot();
+      await act(() =>
+        store.load({
+          ...document,
+          clips: [makeClip('cover', { source: { in: 0, out: 2 * SECOND, stream: 'video', videoName: 'one.mp4' } })],
+          inOut: { end: SECOND, start: 0.75 * SECOND },
+          regions: [{ ...region, segments: [{ ...region.segments[0]!, candidates: [take('a'), take('b')] }] }],
+          tracks: [document.tracks[0]!, { ...document.tracks[0]!, id: 'v2', name: 'V2' }, document.tracks[1]!],
+        })
+      );
+    });
+
+    it('plays the double-clicked take alone to its last frame, again on Play, until the playhead leaves it', async () => {
+      const before = store.getSnapshot().document;
+      await act(() => store.select('r'));
+      await userEvent.dblClick(button('Candidate 1, seed 1'));
+      await vi.waitFor(() => expect(shown()?.src).toMatch(/#a\.mp4$/), { timeout: 3000 });
+      expect(notice()).toBe('Previewing take 1, not accepted');
+      await vi.waitFor(() => tracksPlayhead(START));
+      await vi.waitFor(() => expect(button('Play')).not.toBeNull(), { timeout: 5000 });
+      isOnLastFrame();
+
+      // From its last frame it plays the whole take again, rather than run on from there.
+      await act(() => button('Play').click());
+      await vi.waitFor(() => expect(playhead()).toBeGreaterThan(START + 0.2 * SECOND), { timeout: 3000 });
+      expect(playhead()).toBeLessThan(START + 0.6 * SECOND);
+      tracksPlayhead(START);
+      await vi.waitFor(() => expect(button('Play')).not.toBeNull(), { timeout: 5000 });
+      isOnLastFrame();
+      expect(store.getSnapshot()).toMatchObject({ document: before, past: [] });
+
+      await act(() => store.setPlayhead(START));
+      expect(notice()).not.toBeNull();
+      await act(() => store.setPlayhead(0));
+      expect(notice()).toBeNull();
+      await vi.waitFor(() => expect(shown()?.src).toMatch(/#one\.mp4$/));
+    });
+
+    it("stops where the take does when an edit adds content after it, over the sequence's sound", async () => {
+      const { document } = store.getSnapshot();
+      const regions = document.regions.map((region) => ({ ...region, keepsSound: true as const }));
+      const source = { in: 0, out: SECOND, stream: 'video' as const, videoName: 'one.mp4' };
+      await act(() => store.load({ ...document, clips: [makeClip('cover', { source })], regions }));
+      await act(() => store.select('r'));
+      await userEvent.click(named('Play take'));
+      await vi.waitFor(() => tracksPlayhead(START), { timeout: 3000 });
+      await act(() => store.edit((doc) => moveClip(doc, 'cover', 4 * SECOND)));
+      await vi.waitFor(() => expect(button('Play')).not.toBeNull(), { timeout: 5000 });
+      isOnLastFrame();
+      expect(notice()).toBe('Previewing take 2, not accepted');
+    });
+
+    it('plays the highlighted take of a double-clicked region, and goes back to the sequence once it is accepted', async () => {
+      await userEvent.dblClick(host.querySelector('[data-region-id="r"]')!);
+      await vi.waitFor(() => expect(shown()?.src).toMatch(/#b\.mp4$/), { timeout: 3000 });
+      await vi.waitFor(() => tracksPlayhead(START));
+      expect(notice()).toBe('Previewing take 2, not accepted');
+
+      await userEvent.click(named('Accept'));
+      await vi.waitFor(() => expect(notice()).toBeNull());
+      expect(button('Play')).not.toBeNull();
+      await vi.waitFor(() => expect(shown()?.src).toMatch(/#one\.mp4$/));
+
+      await userEvent.click(named('Play take'));
+      await vi.waitFor(() => expect(notice()).toBe('Previewing take 2'));
+      host.querySelector<HTMLElement>('[data-region-id="r"]')!.focus();
+      await userEvent.keyboard('{Escape}');
+      expect(notice()).toBeNull();
+    });
   });
 
   it('drops a handle drag whose in to out was cleared before its release', async () => {

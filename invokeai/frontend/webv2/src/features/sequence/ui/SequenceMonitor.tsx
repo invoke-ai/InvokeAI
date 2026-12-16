@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 
 import { Box, chakra, Flex, HStack, Icon, Text } from '@chakra-ui/react';
-import { contentEnd } from '@features/sequence/core/document';
+import { allSegments, contentEnd } from '@features/sequence/core/document';
 import { lastFrame } from '@features/sequence/core/monitor';
 import { frameTicks } from '@features/sequence/core/timelineGesture';
 import { formatTimecode } from '@features/sequence/core/timelineScale';
@@ -34,6 +34,25 @@ export const SequenceMonitor = ({ player }: { player: MonitorPlayer }) => {
   const playing = useExternalStoreSelector(player.subscribe, player.getSnapshot, selectPlaying, Object.is);
   const notice = useExternalStoreSelector(player.subscribe, player.getSnapshot, selectNotice, Object.is);
   const soundBlocked = useExternalStoreSelector(player.subscribe, player.getSnapshot, selectSoundBlocked, Object.is);
+  const previewed = useTimeline(({ audition, document }) => {
+    const segment =
+      audition?.document && allSegments(document).find((candidate) => candidate.id === audition.segmentId);
+    return segment
+      ? {
+          index: segment.candidates.findIndex((candidate) => candidate.id === audition.candidateId) + 1,
+          isAccepted: segment.acceptedCandidateId === audition.candidateId,
+        }
+      : null;
+  });
+  const status = [
+    previewed &&
+      t(previewed.isAccepted ? 'widgets.timeline.monitor.previewing' : 'widgets.timeline.monitor.previewingStaged', {
+        index: previewed.index,
+      }),
+    notice
+      ? t('widgets.timeline.monitor.cantPlay', { name: notice })
+      : soundBlocked && t('widgets.timeline.monitor.soundBlocked'),
+  ].filter(Boolean);
   const frameStyle = useMemo(
     () => ({ aspectRatio: `${width} / ${height}`, width: `min(100cqw, calc(100cqh * ${width} / ${height}))` }),
     [height, width]
@@ -127,7 +146,7 @@ export const SequenceMonitor = ({ player }: { player: MonitorPlayer }) => {
           {/* Generated and edited media carries no caption tracks. */}
           {/* oxlint-disable-next-line jsx-a11y/media-has-caption */}
           <audio ref={sound} preload="auto" />
-          {notice || soundBlocked ? (
+          {status.length > 0 ? (
             <Text
               bg="blackAlpha.700"
               color="white"
@@ -139,10 +158,9 @@ export const SequenceMonitor = ({ player }: { player: MonitorPlayer }) => {
               role="status"
               rounded="sm"
               top="2"
+              whiteSpace="pre-line"
             >
-              {notice
-                ? t('widgets.timeline.monitor.cantPlay', { name: notice })
-                : t('widgets.timeline.monitor.soundBlocked')}
+              {status.join('\n')}
             </Text>
           ) : null}
         </Box>
