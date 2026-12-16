@@ -267,11 +267,40 @@ def test_make_room_counts_only_releasable_windows_mappings(monkeypatch, tmp_path
         cache.shutdown()
 
 
-def test_make_room_can_release_private_storage_larger_than_the_weight_view(monkeypatch):
+def test_make_room_checks_only_the_cpu_copy_of_a_locked_mapping_owner(monkeypatch):
+    cache = _make_cache()
+    try:
+        weights = torch.frombuffer(bytearray(MB), dtype=torch.float32)
+        for key, view in zip(("idle", "active"), weights.chunk(2), strict=True):
+            model = torch.nn.Module()
+            model.weight = torch.nn.Parameter(view)
+            cache.put(key, model)
+        del weights, view, model
+        patch_integrated_cuda(monkeypatch, cache=cache, platform="win32", host_available=MB)
+        monkeypatch.setattr(_windows_weight_transfer, "mapped_allocation", lambda start, nbytes: (start, MB))
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
+        handle = LoadedModelWithoutConfig(cache.get("active"), cache)
+        with handle.model_in_ram() as active, monkeypatch.context() as guard:
+            # A concurrent patch can change the live module while its CPU copy still pins the file.
+            guard.setattr(active, "parameters", lambda: pytest.fail("scanned locked parameters"))
+            guard.setattr(active, "buffers", lambda: pytest.fail("scanned locked buffers"))
+            result = cache.make_room(2 * MB)
+        assert not result.ram_headroom_satisfied
+        assert result.models_cleared == 0
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("registered", [True, False], ids=["parameter", "zero-accounted-module"])
+def test_make_room_can_release_private_storage_larger_than_the_weight_view(monkeypatch, registered):
     cache = _make_cache(keep_ram_copy=False, enable_partial_loading=True)
     try:
         model = torch.nn.Module()
-        model.weight = torch.nn.Parameter(torch.empty(MB, dtype=torch.float32)[: MB // 4])
+        view = torch.empty(MB, dtype=torch.float32)[: MB // 4]
+        # An unregistered tensor keeps its storage alive even though the module is counted as zero bytes.
+        model.weight = torch.nn.Parameter(view) if registered else view
+        del view
         cache.put("view", model, execution_device=CUDA0)
         alive = weakref.ref(model)
         del model

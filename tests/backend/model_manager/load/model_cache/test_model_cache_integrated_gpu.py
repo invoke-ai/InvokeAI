@@ -3554,6 +3554,9 @@ def test_windows_integrated_eviction_uses_only_reclaimable_allocations(
         ("private", MB, 8 * MB, False),
         ("device-short", MB, MB, False),
         ("ineffective", MB, 8 * MB, True),
+        ("ineffective-unknown", MB, 8 * MB, True),
+        # Both half-MiB device drops must help for the request to fit.
+        ("ineffective-device", 4 * MB, 3 * MB, True),
         # Only device room starts short. Commit falls after the first device drop.
         ("late-scan", 4 * MB, 3 * MB, True),
         ("partly-resident", -MB // 2, 8 * MB, True),
@@ -3566,6 +3569,8 @@ def test_windows_integrated_eviction_uses_only_reclaimable_allocations(
         "private",
         "device-short",
         "ineffective",
+        "ineffective-unknown",
+        "ineffective-device",
         "late-scan",
         "partly-resident",
         "late-handle",
@@ -3603,7 +3608,7 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
                 handle = LoadedModelWithoutConfig(entry, cache)
                 handle._end_first_use_window()
 
-            ineffective = scenario == "ineffective"
+            ineffective = scenario.startswith("ineffective")
             if ineffective or scenario in ("locked", "late-scan"):
                 # A smaller entry makes the walk take its first snapshot before reaching the mapping.
                 private = torch.nn.Linear(512, 768 if ineffective else 256, bias=False)
@@ -3615,6 +3620,8 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
                 nonlocal handle
                 if scenario == "late-handle":
                     handle = None
+                if scenario == "ineffective-unknown" and start == mapped_start:
+                    return None
                 return (start, 4 * MB) if start == mapped_start else False
 
             def limits(*_args, **_kwargs):
