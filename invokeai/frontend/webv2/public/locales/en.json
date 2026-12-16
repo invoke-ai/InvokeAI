@@ -7324,9 +7324,9 @@
         "transitionTooShort": "This clip or the next one is too short for a transition",
         "hideName": "Hide name",
         "showName": "Show name",
-        "generateAfter": "Generate after this clip",
+        "generateAfter": "New take from last frame",
         "generateAfterNoRoom": "Make room after this clip on its track first",
-        "extend": "Extend",
+        "extend": "Continue this clip",
         "extendNoModel": "The Video panel model cannot extend a video",
         "generateSoundtrack": "Generate soundtrack",
         "soundtrackNoModel": "The Video panel model can't generate a soundtrack"

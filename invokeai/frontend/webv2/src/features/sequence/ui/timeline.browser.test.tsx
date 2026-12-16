@@ -1852,7 +1852,7 @@ describe('refusals said up front', () => {
     expect(regenerate.textContent).toContain('V1 is locked');
     await userEvent.keyboard('{Escape}');
     await act(() => videoClip().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-    const after = await menuItem('Generate after this clip');
+    const after = await menuItem('New take from last frame');
     expect(after.getAttribute('aria-disabled')).toBe('true');
     expect(after.textContent).toContain('V1 is locked');
   });
@@ -2181,7 +2181,7 @@ describe('attached regions', () => {
     await render();
 
     await rightClick(videoClip());
-    await userEvent.click(await anyMenuItem('Generate after this clip'));
+    await userEvent.click(await anyMenuItem('New take from last frame'));
     await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
     expect(doc().regions[0]!.attach).toEqual({ clipId: fox.id, edge: 'end' });
 
@@ -2211,7 +2211,7 @@ describe('extending a clip', () => {
     await render();
 
     await rightClick(videoClip());
-    await userEvent.click(await anyMenuItem('Extend'));
+    await userEvent.click(await anyMenuItem('Continue this clip'));
     await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
     const region = doc().regions[0]!;
     // The panel's 81 frames at 16 fps, 5.06 s, to the nearest a 24 fps run can fill: 120 new frames.
@@ -2260,7 +2260,7 @@ describe('extending a clip', () => {
     await render();
 
     await rightClick(videoClip());
-    const extend = await anyMenuItem('Extend');
+    const extend = await anyMenuItem('Continue this clip');
     expect(extend.getAttribute('aria-disabled')).toBe('true');
     expect(extend.textContent).toContain('cannot extend');
   });
