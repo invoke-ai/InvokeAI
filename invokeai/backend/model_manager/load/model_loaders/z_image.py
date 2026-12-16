@@ -192,7 +192,9 @@ def _split_qkv_rows(key: str, value: torch.Tensor) -> tuple[torch.Tensor, ...]:
         if isinstance(value, SDNQTensor):
             return chunk_sdnq_rows(value, 3)
         if isinstance(value, GGMLTensor):
-            if value.tensor_shape.numel() * value.compute_dtype.itemsize > value.quantized_data.nbytes:
+            unpacked_bytes = value.tensor_shape.numel() * value.compute_dtype.itemsize
+            # A 1-D bias has no rows to cut: BF16 stores it as raw bytes, two entries per value.
+            if len(value.tensor_shape) > 1 and unpacked_bytes > value.quantized_data.nbytes:
                 return chunk_ggml_rows(value, 3)
             value = unpack_ggml_tensor(value)
     except ValueError as error:

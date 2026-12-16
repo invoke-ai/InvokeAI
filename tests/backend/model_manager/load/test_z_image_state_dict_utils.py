@@ -249,6 +249,18 @@ def test_split_qkv_stays_packed_only_where_unpacking_would_grow_it(make, packed:
         torch.testing.assert_close(got, third, rtol=0, atol=0)
 
 
+@pytest.mark.parametrize("compute_dtype", [torch.float32, torch.bfloat16])
+def test_split_qkv_bias_stored_as_raw_bf16_bytes(compute_dtype: torch.dtype) -> None:
+    """BF16 data is two raw bytes per value, so a 1-D bias is stored with twice as many entries as it has rows."""
+    values = torch.arange(6, dtype=torch.bfloat16)
+    bias = GGMLTensor(values.view(torch.uint8), gguf.GGMLQuantizationType.BF16, values.shape, compute_dtype)
+
+    parts = list(_convert_z_image_gguf_to_diffusers({"layers.0.attention.qkv.bias": bias}).values())
+
+    assert [part.tolist() for part in parts] == [[0, 1], [2, 3], [4, 5]]
+    assert all(part.dtype == compute_dtype for part in parts)
+
+
 def test_split_qkv_consumes_the_fused_weight() -> None:
     fused = fused_ggml(gguf.GGMLQuantizationType.Q8_0)
     sd = {_FUSED_QKV_KEY: fused, "layers.0.attention.out.weight": torch.zeros(1)}
