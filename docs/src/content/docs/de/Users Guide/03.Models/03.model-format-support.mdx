@@ -51,6 +51,7 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (nur 2.5) | offizielles Layout ✓, Diffusers-Layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
 
 - **int8** bezeichnet die `int8_convrot`-Builds (`int8_tensorwise`) von ComfyUI; auf NVIDIA-GPUs führt [int8 Compute](/configuration/optimization/int8-compute/)
   sie auf den int8-Tensor-Cores aus. **int4** bezeichnet deren gepackte 4-Bit-Gegenstücke, `convrot_w4a4` und
@@ -81,7 +82,7 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | CLIP-L / CLIP-G | SD, SDXL, FLUX.1, SD 3 | ✓ | ✓ | R | R | – | ✗ | CLIP-L innerhalb einer FLUX.1-SDNQ-Pipeline |
 | Qwen3 0.6B / 4B / 8B | Z-Image (4B), FLUX.2 Klein (4B, 8B), Anima (0.6B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Qwen3-VL 4B / 8B | Krea-2, FLUX.3, Ideogram 4, Qwen-Image-2.1 (8B) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Qwen3-VL 32B (gekürzt) | MiniMax H3 | im Diffusers-Ordner | ✓ | L | ✓ | L | ✗ | ✗ |
+| Qwen3-VL 32B (gekürzt) | MiniMax H3, MiniMax-H3-Image | im Diffusers-Ordner | ✓ | L | ✓ | L | ✗ | ✗ |
 | Qwen3.5 4B | Anima 3.8B | ✗ | ✓ | R | – | R | ✗ | ✗ |
 | Qwen3.5 9B | MOSS-Image | im Diffusers-Ordner | ✓ | R | ✓ | R | ✗ | ✗ |
 | Qwen2.5-VL | Qwen-Image | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (nur Text) | ✗ |
@@ -190,7 +191,7 @@ nachtrainierter Qwen3-0.6B-Ordner konditioniert anders.
 | Wan (16 und 48 Kanäle) | ✓ | ✓ | Wan 2.2; das Wan-2.1-VAE auch von Anima |
 | Qwen-Image | ✓ | ✗ | Qwen-Image, Krea-2 |
 | Qwen-Image-2.1 | ✓ | ✓ | Qwen-Image-2.1 |
-| CogView4, LTX-2, MiniMax H3 | – | mitgeliefert | aus dem eigenen Ordner des Modells übernommen |
+| CogView4, LTX-2, MiniMax H3, MiniMax-H3-Image | – | mitgeliefert | aus dem eigenen Ordner des Modells übernommen |
 
 Ein eigenständiges Einzeldatei-VAE von LTX-2 oder MiniMax H3, für Video oder Audio, wird nicht identifiziert und bleibt Unknown.
 
@@ -249,7 +250,7 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 | Qwen-Image, Krea-2, Wan 2.2, Anima | ✓ (LyCORIS/kohya und Diffusers PEFT, einschließlich LoKR, und für Qwen-Image LoHA, wo auf der Familienseite vermerkt) | Qwen-Image (Einzeldatei-Checkpoint: ControlNet Unions von Fun und InstantX; InstantX Inpainting wird abgelehnt), Anima (ControlNet-LLLite) | Krea-2 Control LoRA |
 | Qwen-Image-2.1 | ✓ (ComfyUI, diffusers/PEFT und kohya, einschließlich LoKR, LoHA und DoRA wie auf der Familienseite vermerkt) | ✗ | |
 | FLUX.3 | ✓ (Dateien von diffusers/PEFT, ComfyUI und ai-toolkit sowie Diffusers-Ordner, einschließlich DoRA, und LoKR und LoHA unter diffusers- oder BFL-Modulnamen; die flachen `lycoris_…`-Namen von LyCORIS werden nicht erkannt, und PEFT-LoKr/LoHa-Adapter mit diffusers-Header sowie Distillation-Extrakte werden abgelehnt, wie auf der Familienseite vermerkt) | ✗ | |
-| LTX-2, MiniMax H3 | ✓ (einfaches Low-Rank; LoKR, LoHA und DoRA werden abgelehnt) | ✗ | |
+| LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (einfaches Low-Rank; LoKR, LoHA und DoRA werden abgelehnt) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; auch LoKR und LoHA, DoRA wird abgelehnt) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; auch CLIP-L/G; DoRA wird abgelehnt; auf Diffusers- und GGUF-Hauptmodellen) | ✗ | |
 | Ideogram 4 | ✓ (Dateien von ai-toolkit/ComfyUI, kohya und diffusers sowie Diffusers-Ordner, auch LoKR; DoRA wird abgelehnt, LoHA wird nicht erkannt) | ✗ | |
