@@ -10591,6 +10591,9 @@
           "404": {
             "description": "Video not found"
           },
+          "503": {
+            "description": "Every sound decoder is busy"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
