@@ -262,16 +262,22 @@ export const revealWidgetBeside = ({
   const windows = Object.entries(project.floatingWidgets ?? {});
   const targetWindow = windows.find(([instanceId]) => isTarget(instanceId));
 
-  if (targetWindow && targetWindow[1].mode !== 'shaded') {
-    // A no-op when it is already frontmost.
+  if (targetWindow) {
+    const [instanceId, { mode, stackOrder }] = targetWindow;
+
     if (keepFrontWindow === undefined) {
-      widgets.raiseFloating(targetWindow[0]);
+      widgets.revealFloating(instanceId);
+    } else if (windows.some(([, state]) => state.mode === 'maximized' && state.stackOrder > stackOrder)) {
+      return null;
+    } else if (mode === 'shaded') {
+      widgets.setFloatingMode(instanceId, 'windowed');
     }
-    return 'shown';
+
+    return mode === 'shaded' ? 'revealed' : 'shown';
   }
 
   // A maximized window covers the dock, so a docked tab cannot be brought into view under it.
-  if (!targetWindow && windows.some(([, state]) => state.mode === 'maximized')) {
+  if (windows.some(([, state]) => state.mode === 'maximized')) {
     return null;
   }
 

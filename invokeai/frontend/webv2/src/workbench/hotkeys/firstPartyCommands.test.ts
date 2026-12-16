@@ -1,3 +1,4 @@
+import type { WorkbenchFocusTarget } from '@workbench/focusRegions';
 import type { Project, WorkbenchState } from '@workbench/projectContracts';
 
 import { WIDGET_REGIONS, type WidgetRegion } from '@workbench/layoutContracts';
@@ -62,9 +63,9 @@ describe('first-party hotkey commands', () => {
 
     return {
       isDetailsOpen: () => getProjectWidgetValues(project(), 'preview').metadataOpen === true,
-      press: (region: WidgetRegion) =>
+      press: (focusTarget: WorkbenchFocusTarget) =>
         toggleItemDetails({
-          focusTarget: { kind: 'region', region },
+          focusTarget,
           getWidgetsForRegion,
           project: project(),
           widgets,
@@ -77,9 +78,9 @@ describe('first-party hotkey commands', () => {
   it('toggles Preview details where Preview shows, and reveals a tab it docks behind with them open', () => {
     const compose = pressDetailsKey();
 
-    compose.press('right');
+    compose.press({ kind: 'region', region: 'right' });
     expect(compose.isDetailsOpen()).toBe(true);
-    compose.press('right');
+    compose.press({ kind: 'region', region: 'right' });
     expect(compose.isDetailsOpen()).toBe(false);
 
     // Edit docks Preview behind Layers in the right rail; the Gallery is in the bottom panel.
@@ -87,7 +88,7 @@ describe('first-party hotkey commands', () => {
       workbenchReducer(createInitialWorkbenchState(), { presetId: 'edit', type: 'applyPreset' })
     );
     const regionsBefore = edit.project().widgetRegions;
-    edit.press('bottom');
+    edit.press({ kind: 'region', region: 'bottom' });
 
     expect(edit.project().widgetRegions.right.activeInstanceId).toBe('preview');
     expect(edit.project().widgetRegions.center).toEqual(regionsBefore.center);
@@ -99,7 +100,7 @@ describe('first-party hotkey commands', () => {
       WIDGET_REGIONS.filter((region) => project.widgetRegions[region].instanceIds.includes(instanceId));
     const expectUnchanged = (key: ReturnType<typeof pressDetailsKey>, region: WidgetRegion) => {
       const before = key.project().widgetRegions;
-      key.press(region);
+      key.press({ kind: 'region', region });
       expect(key.project().widgetRegions).toEqual(before);
       expect(key.isDetailsOpen()).toBe(false);
     };
@@ -122,16 +123,38 @@ describe('first-party hotkey commands', () => {
     const key = pressDetailsKey();
     key.widgets.float('preview', 'center');
     key.widgets.float('gallery', 'right');
-    const stackOrder = (instanceId: string) => key.project().floatingWidgets?.[instanceId]?.stackOrder ?? -1;
+    const isGalleryInFront = () => {
+      const { gallery, preview } = key.project().floatingWidgets ?? {};
+      return gallery!.stackOrder > preview!.stackOrder;
+    };
 
-    toggleItemDetails({
-      focusTarget: { instanceId: 'gallery', kind: 'floating' },
-      getWidgetsForRegion,
-      project: key.project(),
-      widgets: key.widgets,
-    });
-
-    expect(stackOrder('gallery')).toBeGreaterThan(stackOrder('preview'));
+    key.press({ instanceId: 'gallery', kind: 'floating' });
+    expect(isGalleryInFront()).toBe(true);
     expect(key.isDetailsOpen()).toBe(true);
+
+    // Unshading shows the details; it never toggles them away.
+    key.widgets.setFloatingMode('preview', 'shaded');
+    key.press({ instanceId: 'gallery', kind: 'floating' });
+    expect(key.project().floatingWidgets?.preview?.mode).toBe('windowed');
+    expect(isGalleryInFront()).toBe(true);
+    expect(key.isDetailsOpen()).toBe(true);
+
+    key.press({ kind: 'region', region: 'center' });
+    expect(isGalleryInFront()).toBe(false);
+    expect(key.isDetailsOpen()).toBe(false);
+  });
+
+  it.each(['docked', 'floating'])('changes nothing under a maximized Gallery covering a %s Preview', (placement) => {
+    const key = pressDetailsKey();
+    if (placement === 'floating') {
+      key.widgets.float('preview', 'center');
+    }
+    key.widgets.float('gallery', 'right');
+    key.widgets.setFloatingMode('gallery', 'maximized');
+    const before = key.project();
+
+    key.press({ instanceId: 'gallery', kind: 'floating' });
+
+    expect(key.project()).toBe(before);
   });
 });

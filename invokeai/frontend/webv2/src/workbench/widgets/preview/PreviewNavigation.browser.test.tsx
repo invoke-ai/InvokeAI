@@ -1348,6 +1348,8 @@ describe('preview keyboard navigation boundary', () => {
     await setStarred(top, false);
     await expect.poll(() => headerPosition?.selectedIndex).toBe(1);
     await expectStep('ArrowRight', 'middle');
+    await act(() => host!.querySelector<HTMLElement>('[data-preview-filmstrip] [aria-current="true"]')!.click());
+    await expectStep('ArrowRight', 'first');
   });
 
   it('enters a paginated listing at its page after the shown newest item is unstarred to its top', async () => {

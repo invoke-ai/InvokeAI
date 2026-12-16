@@ -2,7 +2,7 @@ import type { GalleryItem, GalleryItemKey, GalleryItemRef } from '@features/gall
 import type { GalleryItemNames } from '@features/gallery/data/backend';
 import type { GalleryItemsFilter } from '@features/gallery/data/queries';
 
-import { GALLERY_SELECTION_MAX_ITEMS } from '@features/gallery/core/selection';
+import { GALLERY_SELECTION_MAX_ITEMS, getGallerySelectionIntent } from '@features/gallery/core/selection';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
@@ -206,6 +206,22 @@ describe('useGallerySelectAll', () => {
     expect(notifications.add).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'widgets.gallery.selectAllCapped' })
     );
+  });
+
+  it('signals each selection the user makes, the selected item included, and not a landing run', async () => {
+    const [first, selected] = props.loadedItems as [GalleryItem, GalleryItem];
+    const before = getGallerySelectionIntent();
+
+    act(() => hook?.actions.selectItem(selected));
+    act(() => hook?.actions.selectItemRange(toRefs(first.name, selected.name), selected, 0));
+    act(() => hook?.actions.toggleItemInSelection(first, selected));
+    expect(getGallerySelectionIntent()).toBe(before + 3);
+
+    await run();
+    await answer(true, { items: [], total: 0 });
+    await answer(false, { items: toRefs('b.png', 'c.png'), total: 2 });
+    expect(rawActions.selectItemRange).toHaveBeenCalledTimes(2);
+    expect(getGallerySelectionIntent()).toBe(before + 3);
   });
 
   it.each([
