@@ -12,6 +12,58 @@ from invokeai.backend.sensenova._vendor.modeling_qwen3 import (
     Qwen3Model,
     create_block_causal_mask,
 )
+from invokeai.backend.util.devices import TorchDevice, _host_memory_available, device_has_dedicated_vram
+
+
+def _attention_allocation_headroom(device: torch.device) -> int:
+    """Best-effort room for an individual allocation, not a residency budget.
+
+    Credit idle allocator storage optimistically here: unlike a cache residency
+    estimate, this guard only rejects allocations that exceed even that room.
+    Fragmentation, other work and streaming can still cause a later OOM.
+    """
+    if device.type == "cpu":
+        return _host_memory_available()
+    if device.type == "cuda":
+        allocated = torch.cuda.memory_allocated(device)
+        idle = max(0, torch.cuda.memory_reserved(device) - allocated)
+        return max(0, TorchDevice.memory_available_to_process(device) - allocated + idle)
+    if device.type == "xpu":
+        allocated = torch.xpu.memory_allocated(device)
+        idle = max(0, torch.xpu.memory_reserved(device) - allocated)
+        if device_has_dedicated_vram(device):
+            return max(0, TorchDevice.memory_available_to_process(device) - allocated + idle)
+        return _host_memory_available() + idle
+    if device.type == "mps":
+        idle = max(0, torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory())
+        return _host_memory_available() + idle
+    raise ValueError(f"Unsupported SenseNova attention device: {device.type}")
+
+
+def _require_attention_headroom(
+    backbone: Qwen3Model,
+    device: torch.device,
+    *,
+    query_tokens: int,
+    key_tokens: int,
+    active_queries: int,
+    phase: str,
+) -> None:
+    """Reject an oversized dense mask or eager FP32 softmax tensor before allocation.
+
+    These are individual tensor sizes, not estimates of the full forward peak.
+    Existing model locks have already made room for the phase's workspace.
+    """
+    mask_bytes = 4 * query_tokens * key_tokens
+    score_bytes = 4 * backbone.config.num_attention_heads * active_queries * key_tokens
+    required = max(mask_bytes, score_bytes)
+    available = _attention_allocation_headroom(device)
+    if required > available:
+        raise torch.OutOfMemoryError(
+            f"SenseNova self-correction {phase} needs an attention allocation of at least "
+            f"{required / 2**20:.2f} MiB, but only {available / 2**20:.2f} MiB is available on {device}. "
+            "Use a shorter prompt, lower image resolution or fewer revisions, or free up memory."
+        )
 
 
 @torch.no_grad()
@@ -29,6 +81,16 @@ def forward_text_tokens(
 
     length = input_ids.shape[1]
     device = input_ids.device
+
+    if cache is None:
+        _require_attention_headroom(
+            backbone,
+            device,
+            query_tokens=length,
+            key_tokens=length,
+            active_queries=length,
+            phase="prompt prefill",
+        )
 
     temporal = torch.arange(
         next_position,
@@ -197,6 +259,15 @@ def append_image_feedback(
     indexes = torch.stack((temporal, height, width))
 
     past_length = cache.get_seq_length()
+
+    _require_attention_headroom(
+        backbone,
+        device,
+        query_tokens=length,
+        key_tokens=past_length + length,
+        active_queries=min(length, query_chunk_size),
+        phase="image feedback",
+    )
 
     mask = torch.zeros(
         (1, 1, length, past_length + length),

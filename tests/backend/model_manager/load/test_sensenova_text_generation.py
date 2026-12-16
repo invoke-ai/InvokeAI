@@ -570,3 +570,78 @@ def test_chunked_feedback_attention_matches_eager(chunk_size, broadcast_mask):
     assert actual.shape == expected.shape
     assert actual.dtype == expected.dtype
     assert weights is None
+
+
+@pytest.mark.parametrize("available", [255, 256])
+def test_prefill_refuses_oversized_attention_before_forward(language_model, monkeypatch, available):
+    from invokeai.backend.sensenova import text_generation
+
+    backbone = language_model.model
+    monkeypatch.setattr(text_generation, "_host_memory_available", lambda: available)
+    # Four heads, four queries, four keys: the FP32 score tensor is 256 bytes.
+    prefix = torch.tensor([[1, 7, 8, 11]])
+    if available < 256:
+        monkeypatch.setattr(backbone, "forward", lambda **kwargs: pytest.fail("Forward must not run"))
+        monkeypatch.setattr(
+            text_generation, "create_block_causal_mask", lambda *args: pytest.fail("Mask must not be allocated")
+        )
+        with pytest.raises(torch.OutOfMemoryError, match="prompt prefill"):
+            forward_text_tokens(backbone, language_model.lm_head, prefix, next_position=0)
+    else:
+        _, cache = forward_text_tokens(backbone, language_model.lm_head, prefix, next_position=0)
+        assert cache.get_seq_length() == 4
+
+
+@pytest.mark.parametrize("query_chunk_size,required", [(1, 280), (2, 320), (512, 1120)])
+def test_feedback_refuses_oversized_attention_without_growing_cache(
+    language_model, monkeypatch, query_chunk_size, required
+):
+    from invokeai.backend.sensenova import text_generation
+
+    backbone = language_model.model
+    head = language_model.lm_head
+    _, cache = forward_text_tokens(backbone, head, torch.tensor([[1, 7, 11]]), next_position=5)
+    # Seven queries (six features plus end token), ten keys, four heads.
+    # The full mask stays at 280 bytes even when only one query is active.
+    monkeypatch.setattr(text_generation, "_host_memory_available", lambda: required - 1)
+    monkeypatch.setattr(backbone, "forward", lambda **kwargs: pytest.fail("Feedback forward must not run"))
+    original_index = backbone.current_index
+    features = torch.zeros(6, 64)
+    with pytest.raises(torch.OutOfMemoryError, match="image feedback"):
+        text_generation.append_image_feedback(
+            backbone,
+            head,
+            features,
+            torch.tensor([[4, 6]]),
+            merge_size=2,
+            image_end_token_id=12,
+            next_position=8,
+            cache=cache,
+            device=torch.device("cpu"),
+            query_chunk_size=query_chunk_size,
+        )
+    assert cache.get_seq_length() == 3
+    assert backbone.current_index == original_index
+
+
+def test_attention_headroom_credits_idle_allocator_without_recounting_live_tensors(monkeypatch):
+    from invokeai.backend.sensenova import text_generation
+
+    device = torch.device("cuda:1")
+
+    def allocated(actual_device):
+        assert actual_device == device
+        return 600
+
+    def reserved(actual_device):
+        assert actual_device == device
+        return 800
+
+    def capacity(actual_device):
+        assert actual_device == device
+        return 1000  # 400 driver-free + 600 allocated
+
+    monkeypatch.setattr(torch.cuda, "memory_allocated", allocated)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", reserved)
+    monkeypatch.setattr(text_generation.TorchDevice, "memory_available_to_process", capacity)
+    assert text_generation._attention_allocation_headroom(device) == 600

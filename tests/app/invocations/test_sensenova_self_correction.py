@@ -24,6 +24,8 @@ from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
         "vision",
         "feedback",
         "head-admission",
+        "prefill-oom",
+        "feedback-oom",
         "expert-admission",
         "head-cancel",
         "expert-cancel",
@@ -153,6 +155,8 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
         assert active == {"tokenizer"}
 
         def maybe_fail(phase):
+            if fail_phase == f"{phase}-oom":
+                raise torch.OutOfMemoryError("Attention allocation refused")
             if fail_phase == phase:
                 raise RuntimeError("Inference failed")
 
@@ -223,6 +227,9 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
 
     if fail_phase in ("head-cancel", "expert-cancel"):
         with pytest.raises(CanceledException):
+            run()
+    elif fail_phase in ("prefill-oom", "feedback-oom"):
+        with pytest.raises(torch.OutOfMemoryError, match="Attention allocation refused"):
             run()
     elif fail_phase is not None:
         with pytest.raises(RuntimeError, match="Inference failed"):
