@@ -17,7 +17,7 @@ import {
 } from '@features/sequence/core/edits';
 import { formatTimecode } from '@features/sequence/core/timelineScale';
 import { Field } from '@platform/ui/Field';
-import { ScrubberField } from '@platform/ui/ScrubberField';
+import { ScrubberField, type ScrubberScale } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -82,6 +82,23 @@ export const TimelineInspector = () => {
 
 type FadeTarget = { id: string; fade: 'fadeIn' | 'fadeOut' };
 
+/** Gain (dB) to track position: 0 dB two thirds along, about as many dB per pixel either side of it, -60..-12 dB squeezed. */
+const GAIN_POINTS: readonly (readonly [number, number])[] = [
+  [GAIN_DB_RANGE.min, 0],
+  [-12, 0.4],
+  [0, 2 / 3],
+  [GAIN_DB_RANGE.max, 1],
+];
+/** Straight between the points; the end segments run on past them, so a drag beyond either end keeps increasing. */
+const piecewise = (x: number, from: 0 | 1): number => {
+  const to = 1 - from;
+  const above = GAIN_POINTS.findIndex((point) => x < point[from]);
+  const index = above === -1 ? GAIN_POINTS.length - 2 : Math.max(0, above - 1);
+  const [a, b] = [GAIN_POINTS.at(index)!, GAIN_POINTS.at(index + 1)!];
+  return a[to] + ((x - a[from]) / (b[from] - a[from])) * (b[to] - a[to]);
+};
+const GAIN_SCALE: ScrubberScale = { fromTrack: (track) => piecewise(track, 1), toTrack: (db) => piecewise(db, 0) };
+
 const ClipSound = ({
   blend,
   clip,
@@ -135,6 +152,7 @@ const ClipSound = ({
         label={t('widgets.timeline.inspector.gain')}
         max={GAIN_DB_RANGE.max}
         min={GAIN_DB_RANGE.min}
+        scale={GAIN_SCALE}
         step={0.5}
         value={draftGain ?? sound.gainDb ?? 0}
         onChange={setDraftGain}

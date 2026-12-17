@@ -39,6 +39,8 @@ const STEP_KEYS = new Set(['ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'E
 /** Where the label ends and the value begins, in px from the frame's left edge. */
 type TextExtents = { labelEnd: number; valueStart: number; width: number };
 
+export type ScrubberScale = { toTrack: (value: number) => number; fromTrack: (track: number) => number };
+
 type OwnProps = {
   label: string;
   value: number;
@@ -50,8 +52,12 @@ type OwnProps = {
   /** Looser clamps for typed and keyboard values (the track bounds apply to scrubbing). */
   inputMin?: number;
   inputMax?: number;
-  /** `value`, typing, keys and bounds stay in real units; `log` needs `min > 0`, else the track stays linear. */
-  scale?: 'linear' | 'log';
+  /**
+   * `value`, typing, keys and bounds stay in real units; `log` needs `min > 0`, else the track stays linear. A custom
+   * scale maps a value to its place on the track (`min`..`max` to 0..1) and back; both must be increasing everywhere,
+   * beyond the ends too, since a drag can run past them.
+   */
+  scale?: 'linear' | 'log' | ScrubberScale;
   stepFor?: (value: number, direction: 1 | -1) => number;
   defaultValue?: number;
   disabled?: boolean;
@@ -257,6 +263,10 @@ export const ScrubberField = ({
   // Unclamped, so a drag anchored beyond either end still moves relative to the real value.
   const toTrack = useCallback(
     (target: number): number => {
+      if (typeof scale === 'object') {
+        return scale.toTrack(target);
+      }
+
       if (!(span > 0)) {
         return 0;
       }
@@ -267,11 +277,16 @@ export const ScrubberField = ({
 
       return (target - min) / span;
     },
-    [isLog, min, span]
+    [isLog, min, scale, span]
   );
   const fromTrack = useCallback(
-    (track: number): number => (isLog ? min * Math.exp(track * span) : min + track * span),
-    [isLog, min, span]
+    (track: number): number => {
+      if (typeof scale === 'object') {
+        return scale.fromTrack(track);
+      }
+      return isLog ? min * Math.exp(track * span) : min + track * span;
+    },
+    [isLog, min, scale, span]
   );
   const fractionOf = useCallback((target: number): number => clamp(toTrack(target), 0, 1), [toTrack]);
   const trackPosition = (fraction: number): string =>
