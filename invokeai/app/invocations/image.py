@@ -202,6 +202,9 @@ class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
         mask = None
         if self.mask is not None:
             mask = context.images.get_pil(self.mask.image_name, mode="L")
+            # ImageChops.multiply crops to the overlap instead of failing, so check the size up front.
+            if mask.size != image.size:
+                raise ValueError(f"Mask size {mask.size} does not match image size {image.size}")
             mask = ImageOps.invert(mask)
         # TODO: probably shouldn't invert mask here... should user be required to do it?
 
