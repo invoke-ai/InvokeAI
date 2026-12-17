@@ -957,16 +957,13 @@ class TorchDevice:
         return cls.choose_float16_on_pre_ampere_dtype(device)
 
     @classmethod
-    def choose_krea2_text_encoder_dtype(cls, bundled: bool, device: Optional[torch.device] = None) -> torch.dtype:
-        """Choose the dtype a Qwen3-VL encoder runs in for Krea-2. Its loader and the text encoder node must agree.
+    def choose_krea2_text_encoder_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
+        """The Krea-2 encoder and vision tower's dtype, including standalone Qwen3-VL models.
 
-        The encoder bundled in a Krea-2 pipeline, and its vision tower, belong to Krea-2 and follow the
-        transformer into float16 on pre-Ampere NVIDIA GPUs. A standalone Qwen3-VL encoder is one cache entry
-        shared with the other families that use it, so it keeps the bfloat16-safe default.
+        Standalone loaders select this policy for the Krea-2 consumer and partition cached weights by
+        effective dtype, keeping other families on the shared bfloat16-safe policy.
         """
-        if bundled:
-            return cls.choose_float16_on_pre_ampere_dtype(device)
-        return cls.choose_bfloat16_safe_dtype(device)
+        return cls.choose_float16_on_pre_ampere_dtype(device)
 
 
 _PEER_AWARE_SENTINEL = "_invokeai_peer_aware"

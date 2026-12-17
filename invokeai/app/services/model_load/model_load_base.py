@@ -7,7 +7,7 @@ from typing import Callable, Iterable, Optional
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load import LoadedModel, LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
-from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
+from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, SubModelType
 
 
 class ModelLoadServiceBase(ABC):
@@ -19,12 +19,15 @@ class ModelLoadServiceBase(ABC):
         model_config: AnyModelConfig,
         submodel_type: Optional[SubModelType] = None,
         user_id: Optional[str] = None,
+        *,
+        model_family: Optional[BaseModelType] = None,
     ) -> LoadedModel:
         """
         Given a model's configuration, load it and return the LoadedModel object.
 
         :param model_config: Model configuration record (as returned by ModelRecordBase.get_model())
         :param submodel: For main (pipeline models), the submodel to fetch.
+        :param model_family: Runtime family consuming a shared component, for its opt-in dtype policy.
         :param user_id: The user whose action triggered the load, threaded into the model load
             events so they can be routed to that user's UI (defaults to the system user).
         """

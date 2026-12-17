@@ -734,12 +734,10 @@ def test_pre_ampere_float16_on_an_unreachable_device_still_raises(monkeypatch):
         TorchDevice.choose_float16_on_pre_ampere_dtype(torch.device("cuda:9"))
 
 
-@pytest.mark.parametrize(("bundled", "expected"), [(True, torch.float16), (False, torch.bfloat16)])
-def test_krea2_text_encoder_opts_into_float16_only_for_its_bundled_encoder(monkeypatch, bundled, expected):
-    """A standalone Qwen3-VL encoder is one cache entry shared with families that have not opted in."""
+def test_krea2_text_encoder_opts_into_float16(monkeypatch):
     _nvidia_gpus(monkeypatch, {"cuda:0": (7, 5)})
 
-    assert TorchDevice.choose_krea2_text_encoder_dtype(bundled, torch.device("cuda:0")) is expected
+    assert TorchDevice.choose_krea2_text_encoder_dtype(torch.device("cuda:0")) is torch.float16
 
 
 @pytest.mark.parametrize(

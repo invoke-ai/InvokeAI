@@ -6,21 +6,20 @@ import torch
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLVisionTower_GGUF_Config
-from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
+from invokeai.backend.model_manager.load.qwen3_vl_dtype import Qwen3VLModelLoader
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl_mmproj import mmproj_to_vision_tower_state_dict
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
 from invokeai.backend.qwen3_vl.qwen3_vl_assets import load_bundled_qwen3_vl_config_dict
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 
 @ModelLoaderRegistry.register(
     base=BaseModelType.Any, type=ModelType.Qwen3VLVisionTower, format=ModelFormat.GGUFQuantized
 )
-class Qwen3VLVisionTowerGGUFLoader(ModelLoader):
+class Qwen3VLVisionTowerGGUFLoader(Qwen3VLModelLoader):
     """Loads a llama.cpp ``mmproj`` GGUF as the HuggingFace ``Qwen3VLVisionModel`` the other Qwen3-VL encoders' towers are.
 
     The model is the tower itself, not a submodel: an edit attaches it to a GGUF encoder (`attached_vision_tower`)
@@ -41,7 +40,7 @@ class Qwen3VLVisionTowerGGUFLoader(ModelLoader):
         if submodel_type is not None:
             raise ValueError("A Qwen3-VL vision tower has no submodels.")
 
-        dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
+        dtype = self._decision(config, submodel_type).dtype
         vision_config = Qwen3VLConfig.from_dict(load_bundled_qwen3_vl_config_dict(config.variant)).vision_config
 
         raw = gguf_sd_loader(Path(config.path), compute_dtype=dtype)

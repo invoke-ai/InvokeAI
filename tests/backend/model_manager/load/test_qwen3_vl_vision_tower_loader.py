@@ -33,8 +33,10 @@ def tiny_config(monkeypatch: pytest.MonkeyPatch):
     config.vision_config.deepstack_visual_indexes = _DEEPSTACK_BLOCKS
     config = Qwen3VLConfig.from_dict(config.to_dict())
     monkeypatch.setattr(f"{_MODULE}.load_bundled_qwen3_vl_config_dict", lambda _variant: config.to_dict())
-    monkeypatch.setattr(f"{_MODULE}.TorchDevice.choose_torch_device", lambda: torch.device("cpu"))
-    monkeypatch.setattr(f"{_MODULE}.TorchDevice.choose_bfloat16_safe_dtype", lambda _device: torch.float32)
+    monkeypatch.setattr("invokeai.backend.util.devices.TorchDevice.choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(
+        "invokeai.backend.util.devices.TorchDevice.choose_bfloat16_safe_dtype", lambda _device: torch.float32
+    )
     return config
 
 
@@ -101,6 +103,7 @@ def _write_mmproj(path: Path, tensors: dict[str, torch.Tensor]) -> Path:
 
 def _load(path: Path) -> torch.nn.Module:
     loader = object.__new__(Qwen3VLVisionTowerGGUFLoader)
+    loader._torch_device = torch.device("cpu")
     loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     config = Qwen3VLVisionTower_GGUF_Config.model_construct(

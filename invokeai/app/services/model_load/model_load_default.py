@@ -29,7 +29,7 @@ from invokeai.backend.model_manager.load import (
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
-from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
+from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.ram import model_load_oom_boundary
@@ -207,6 +207,8 @@ class ModelLoadService(ModelLoadServiceBase):
         model_config: AnyModelConfig,
         submodel_type: Optional[SubModelType] = None,
         user_id: Optional[str] = None,
+        *,
+        model_family: Optional[BaseModelType] = None,
     ) -> LoadedModel:
         """
         Given a model's configuration, load it and return the LoadedModel object.
@@ -224,25 +226,31 @@ class ModelLoadService(ModelLoadServiceBase):
 
         try:
             try:
-                return self._load(model_config, submodel_type)
+                return self._load(model_config, submodel_type, model_family=model_family)
             except StaleModelConfigError:
                 # The record changed after the caller read it: loading what it says now is what this call
                 # would have done had it been made a moment later. Retried here rather than by callers so
                 # every caller gets it.
-                return self._load(self._record_as(model_config), submodel_type)
+                return self._load(self._record_as(model_config), submodel_type, model_family=model_family)
             except FileNotFoundError:
                 # The same, when the model was moved and its record updated to the new path; a missing
                 # file under an unchanged (or deleted) record is the caller's real error.
                 current = self._moved_record(model_config)
                 if current is None:
                     raise
-                return self._load(current, submodel_type)
+                return self._load(current, submodel_type, model_family=model_family)
         finally:
             # Sent however the load ends, so a UI showing it as in progress can clear it.
             if hasattr(self, "_invoker"):
                 self._invoker.services.events.emit_model_load_complete(model_config, submodel_type, user_id or "system")
 
-    def _load(self, model_config: AnyModelConfig, submodel_type: Optional[SubModelType]) -> LoadedModel:
+    def _load(
+        self,
+        model_config: AnyModelConfig,
+        submodel_type: Optional[SubModelType],
+        *,
+        model_family: Optional[BaseModelType] = None,
+    ) -> LoadedModel:
         implementation, model_config, submodel_type = self._registry.get_implementation(model_config, submodel_type)  # type: ignore
         loader = implementation(
             app_config=self._app_config,
@@ -252,6 +260,7 @@ class ModelLoadService(ModelLoadServiceBase):
         if not isinstance(loader, ModelLoader):
             # Only `ModelLoader` applies the stale-config check before admitting a model to the cache.
             raise TypeError(f"{implementation!r} is not a ModelLoader, so it cannot be loaded safely")
+        loader.model_family = model_family
         if hasattr(self, "_invoker"):
             loader.config_check = self._check_config
         return loader.load_model(model_config, submodel_type)

@@ -92,7 +92,8 @@ class _LoRAInfo:
 
 
 def _context(lora_model, lora_infos: list | None = None) -> SimpleNamespace:
-    def load(identifier):
+    def load(identifier, *, model_family=None):
+        assert model_family is (BaseModelType.Krea2 if identifier.submodel_type is SubModelType.TextEncoder else None)
         if identifier.key == "lora":
             info = _LoRAInfo(lora_model)
             if lora_infos is not None:
@@ -142,12 +143,9 @@ def test_encode_applies_qwen3_vl_lora_and_returns_selected_hidden_layers(monkeyp
     assert lora_infos[0].pin_depth == 0
 
 
-@pytest.mark.parametrize(
-    ("encoder_base", "expected"), [(BaseModelType.Krea2, torch.float16), (BaseModelType.Any, torch.bfloat16)]
-)
-def test_encode_asks_the_loaders_dtype_policy_for_its_encoder(monkeypatch, encoder_base, expected) -> None:
-    """On a pre-Ampere GPU the bundled encoder loads in float16 and a standalone one in bfloat16, and the LoRA
-    patches and the dequantization reserve must use the dtype the loader built that encoder in."""
+@pytest.mark.parametrize("encoder_base", [BaseModelType.Krea2, BaseModelType.Any])
+def test_encode_asks_the_loaders_dtype_policy_for_its_encoder(monkeypatch, encoder_base) -> None:
+    """Bundled and standalone encoders use Krea-2's policy for loading, LoRA and dequantization."""
     device_policy = "invokeai.app.invocations.text_encoder.krea2_text_encoder.TorchDevice"
     monkeypatch.setattr(f"{device_policy}.choose_float16_on_pre_ampere_dtype", lambda _device=None: torch.float16)
     monkeypatch.setattr(f"{device_policy}.choose_bfloat16_safe_dtype", lambda _device=None: torch.bfloat16)
@@ -172,8 +170,8 @@ def test_encode_asks_the_loaders_dtype_policy_for_its_encoder(monkeypatch, encod
 
     _invocation(encoder_base)._encode(_context(ModelPatchRaw(layers={})))
 
-    assert patch_dtypes == [expected]
-    assert dequant_dtypes == [expected]
+    assert patch_dtypes == [torch.float16]
+    assert dequant_dtypes == [torch.float16]
 
 
 def test_encode_rejects_a_loaded_non_patch_lora(monkeypatch) -> None:
@@ -252,7 +250,7 @@ def test_encode_preserves_suffix_for_a_prompt_that_overflows_truncation(monkeypa
         def __exit__(self, *_args):
             return None
 
-    def load(identifier):
+    def load(identifier, *, model_family=None):
         if identifier.submodel_type is SubModelType.Tokenizer:
             return _TruncatingTokenizerInfo()
         return _CapturingEncoderInfo()
@@ -355,7 +353,7 @@ def test_encode_uses_reference_fixed_length_layout_and_position_ids(monkeypatch)
     )
     invocation = Krea2TextEncoderInvocation.model_construct(prompt="short prompt", qwen3_vl_encoder=field)
 
-    def load(identifier):
+    def load(identifier, *, model_family=None):
         if identifier.submodel_type is SubModelType.Tokenizer:
             return _ReferenceLayoutTokenizerInfo()
         return _ReferenceLayoutEncoderInfo()
@@ -491,8 +489,14 @@ def _edit_context(
     loaded without a submodel type is the standalone mmproj tower of a GGUF encoder."""
     from PIL import Image
 
-    def load(identifier):
+    def load(identifier, *, model_family=None):
         loaded.append(identifier)
+        expected_family = (
+            BaseModelType.Krea2
+            if identifier.submodel_type in (None, SubModelType.TextEncoder, SubModelType.VisionEncoder)
+            else None
+        )
+        assert model_family is expected_family
         if refuse_vision_weights and identifier.submodel_type is SubModelType.VisionEncoder:
             raise ValueError("The Qwen3-VL encoder 'encoder' has no vision weights")
         name = identifier.submodel_type.value if identifier.submodel_type is not None else "vision_tower_model"
