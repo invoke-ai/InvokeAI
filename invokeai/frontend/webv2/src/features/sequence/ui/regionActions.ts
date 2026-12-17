@@ -1,4 +1,5 @@
 import type { Clip, Keyframe, SequenceDocument } from '@features/sequence/core/document';
+import type { EditResult } from '@features/sequence/core/edits';
 import type { TimelineSpan } from '@features/sequence/core/timelineStore';
 
 import { galleryItems, galleryTransfers } from '@features/gallery';
@@ -13,10 +14,11 @@ import {
   regenerateSpan,
   regenerateSpanProblem,
   roomAt,
+  setRegionPrompt,
   spanOnClips,
   updateKeyframeFromSource,
 } from '@features/sequence/core/edits';
-import { acceptedSegments, modelSpanTicks } from '@features/sequence/core/regions';
+import { acceptedSegments, modelSpanTicks, promptAt } from '@features/sequence/core/regions';
 import { snapToFrame, TICKS_PER_SECOND } from '@features/sequence/core/ticks';
 import { frameTicks, spanItem } from '@features/sequence/core/timelineGesture';
 import { getEffectiveVideoModel, isVideoModeSupported } from '@features/video';
@@ -495,7 +497,15 @@ export const useRegenerateSpan = () => {
             ? regenerateSpan(latest, span.itemId, span.start, planned.end, { after, before })
             : regenerateSpan(fresh.document, fresh.clipId, span.start, planned.end, { after, before });
         };
-        const cut = withRegionFit(port, uncut, regenerated);
+        // The new region runs on the selection's prompt, else on what the part of the region it was cut from ran on.
+        const prompt = span.prompt?.trim() || (region && promptAt(region, span.start, ''));
+        const prompted = (latest: SequenceDocument): EditResult => {
+          const made = uncut(latest);
+          const regionId = made.ok ? regenerated(made.document) : undefined;
+          const named = made.ok && prompt && regionId ? setRegionPrompt(made.document, regionId, prompt) : made;
+          return named.ok && made.ok ? { ...named, blockedRegionIds: made.blockedRegionIds } : made;
+        };
+        const cut = withRegionFit(port, prompted, regenerated);
         if (!(region ? removingEdit(region.id, cut) : edit(cut))) {
           const regionId = regenerated(store.getSnapshot().document);
           store.setSpan(null);

@@ -1623,6 +1623,8 @@ describe('range spans', () => {
 
   it('selects part of a clip with the range tool, shows and takes its exact edges, and lets Escape clear it', async () => {
     withFox();
+    // The edge row's fields, not the inspector's, which share their names.
+    store.setInspector(false);
     await render();
     await userEvent.click(button('Range'));
     const rect = videoClip().getBoundingClientRect();
@@ -2079,8 +2081,8 @@ const anyButton = (name: string) =>
   });
 const rightClick = (element: Element) =>
   act(() => element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-const offerAndAccept = (regionId: string, videoName = 'take.mp4') => {
-  const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[0]!.id;
+const offerAndAccept = (regionId: string, videoName = 'take.mp4', segment = 0) => {
+  const segmentId = doc().regions.find((region) => region.id === regionId)!.segments[segment]!.id;
   store.edit((current) => ({
     blockedRegionIds: [],
     document: addSegmentCandidates(
@@ -2568,6 +2570,88 @@ describe('range spans in regions', () => {
     const item = await openSpanMenu();
     expect(item.getAttribute('aria-disabled')).toBe('true');
     expect(item.textContent).toContain('Accept a take for this part');
+  });
+
+  it('regenerates a selection from the inspector on its typed prompt, while the region’s Generate says whole region', async () => {
+    const submit = vi.fn();
+    generation = stubGenerationPort({
+      submit,
+      videoValues: { ...createDefaultVideoWidgetValues([WAN_I2V]), positivePrompt: 'a fox runs' },
+    });
+    const regionId = withRegionAt5();
+    offerAndAccept(regionId);
+    store.select(regionId);
+    store.setSpan({ end: 6 * SECOND, itemId: regionId, start: 5.5 * SECOND });
+    await render();
+    expect(
+      [...host!.querySelectorAll('button')].some((found) =>
+        found.textContent?.startsWith('Generate a take of the whole region')
+      )
+    ).toBe(true);
+    const prompt = host!.querySelector<HTMLTextAreaElement>('[data-selection-prompt]')!;
+    expect(prompt.placeholder).toBe('a fox runs');
+
+    await userEvent.type(prompt, 'a fox leaps');
+    await userEvent.click(await anyButton('Regenerate selection'));
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const region = doc().regions[0]!;
+    expect(region.prompt).toBe('a fox leaps');
+    expect(submit.mock.calls[0]![0]).toEqual([
+      expect.objectContaining({
+        target: expect.objectContaining({ regionId: region.id }),
+        values: expect.objectContaining({ positivePrompt: 'a fox leaps' }),
+      }),
+    ]);
+  });
+
+  it('gives a selection with no prompt of its own the prompt of the segment it was cut from', async () => {
+    withFox();
+    const keyframe = (id: string, at: number) => ({
+      at,
+      id,
+      image: { imageName: `${id}.png` },
+      link: null,
+      sourceChanged: false,
+    });
+    const region = createFreeRegion(doc().tracks[0]!.id, 5 * SECOND, 2 * SECOND, [
+      keyframe('k0', 0),
+      keyframe('k1', SECOND),
+      keyframe('k2', 2 * SECOND),
+    ]);
+    store.edit((current) => addRegion(current, region, { fps: 24, height: 720, width: 1280 }));
+    store.edit((current) => setSegmentPrompt(current, region.id, doc().regions[0]!.segments[1]!.id, 'a hen'));
+    offerAndAccept(region.id, 'one.mp4', 0);
+    offerAndAccept(region.id, 'two.mp4', 1);
+    store.setSpan({ end: 6.75 * SECOND, itemId: region.id, start: 6.25 * SECOND });
+    await render();
+
+    await rightClick(host!.querySelector('[data-span]')!);
+    await userEvent.click(await anyMenuItem('Regenerate selection'));
+    await vi.waitFor(() => expect(doc().regions.map((made) => made.id)).not.toContain(region.id));
+    expect(doc().regions.map((made) => made.prompt)).toEqual(['a hen']);
+  });
+
+  it('keeps a selection prompt typed when the inspector goes before the field is left', async () => {
+    const regionId = withRegionAt5();
+    offerAndAccept(regionId);
+    store.setSpan({ end: 6 * SECOND, itemId: regionId, start: 5.5 * SECOND });
+    await render();
+
+    await userEvent.type(host!.querySelector('[data-selection-prompt]')!, 'a fox leaps');
+    await act(() => store.setInspector(false));
+    expect(store.getSnapshot().span?.prompt).toBe('a fox leaps');
+  });
+
+  it('opens the inspector at the selection prompt from the range’s Prompt…', async () => {
+    const regionId = withRegionAt5();
+    offerAndAccept(regionId);
+    store.setInspector(false);
+    store.setSpan({ end: 6 * SECOND, itemId: regionId, start: 5.5 * SECOND });
+    await render();
+
+    await rightClick(host!.querySelector('[data-span]')!);
+    await userEvent.click(await anyMenuItem('Prompt…'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(host!.querySelector('[data-selection-prompt]')));
   });
 });
 
