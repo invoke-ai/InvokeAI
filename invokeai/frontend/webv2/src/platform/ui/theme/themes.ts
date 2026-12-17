@@ -21,7 +21,6 @@ export interface ThemeColors {
 export interface ThemeDefinition {
   id: WorkbenchThemeId;
   label: string;
-  description: string;
   colorScheme: 'dark' | 'light';
   colors: ThemeColors;
   /** 0–100 lean from foreground toward accent: near-grey surfaces want a trace, strongly tinted ones more. */
@@ -188,7 +187,6 @@ export const THEMES: ThemeDefinition[] = [
   {
     id: 'classic',
     label: 'Classic',
-    description: 'The legacy blue-on-graphite workbench.',
     colorScheme: 'dark',
     colors: classic,
     interactionTint: 15,
@@ -196,7 +194,6 @@ export const THEMES: ThemeDefinition[] = [
   {
     id: 'light',
     label: 'Light',
-    description: 'Bright, high-contrast surfaces for daylight work.',
     colorScheme: 'light',
     colors: light,
     interactionTint: 55,
@@ -204,7 +201,6 @@ export const THEMES: ThemeDefinition[] = [
   {
     id: 'ultradark',
     label: 'Ultra Dark',
-    description: 'Pure-black OLED surfaces for low-light rooms.',
     colorScheme: 'dark',
     colors: ultradark,
     interactionTint: 55,
@@ -212,7 +208,6 @@ export const THEMES: ThemeDefinition[] = [
   {
     id: 'mono',
     label: 'Mono',
-    description: 'Neutral grayscale with no color cast.',
     colorScheme: 'dark',
     colors: mono,
     interactionTint: 55,
@@ -220,7 +215,6 @@ export const THEMES: ThemeDefinition[] = [
   {
     id: 'osakaJade',
     label: 'Osaka Jade',
-    description: 'Deep jade stone with a cool green accent.',
     colorScheme: 'dark',
     colors: osakaJade,
     interactionTint: 55,
@@ -228,7 +222,6 @@ export const THEMES: ThemeDefinition[] = [
   {
     id: 'catppuccinMocha',
     label: 'Catppuccin Mocha',
-    description: 'Soothing pastel accents on deep violet-gray surfaces.',
     colorScheme: 'dark',
     colors: catppuccinMocha,
     interactionTint: 55,

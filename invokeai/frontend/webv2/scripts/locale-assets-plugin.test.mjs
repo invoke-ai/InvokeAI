@@ -173,12 +173,20 @@ test('availability distinguishes translated content from declared readiness and 
   );
   await writeFile(
     resolve(projectRoot, 'public/locales/fr.json'),
-    JSON.stringify({ common: { retry: 'Réessayer' }, unused: 'Ancien' })
+    JSON.stringify({ common: { retry: 'Réessayer', close: 'Fermer' }, unused: 'Ancien' })
+  );
+  await writeFile(
+    resolve(projectRoot, 'public/locales/de.json'),
+    JSON.stringify({ common: { retry: 'Erneut versuchen' } })
   );
   await writeFile(resolve(projectRoot, 'public/locales/ar.json'), '{}');
-  const plugin = localeAssetsPlugin({ projectRoot });
+  const plugin = localeAssetsPlugin({ projectRoot, readyLanguages: new Set(['en', 'de', 'ar']) });
   const { define } = await plugin.config();
   const availability = JSON.parse(JSON.parse(define['import.meta.env.LOCALE_AVAILABILITY']));
-  assert.deepEqual(availability, { en: { translated: 2, ready: true }, fr: { translated: 1 } });
-  assert.equal(plugin.transformIndexHtml('const ready=__READY_CONTENT_LANGUAGES__;'), 'const ready=["en"];');
+  assert.deepEqual(availability, {
+    de: { translated: 1, ready: true },
+    en: { translated: 2, ready: true },
+    fr: { translated: 2 },
+  });
+  assert.equal(plugin.transformIndexHtml('const ready=__READY_CONTENT_LANGUAGES__;'), 'const ready=["de","en"];');
 });
