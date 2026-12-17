@@ -22,6 +22,7 @@ const UPDATED_BASES = new Set([
   'krea-2',
   'wan',
   'minimax-h3',
+  'minimax-h3-image',
   'ltx-2',
   'qwen-image-2-1',
   'moss-image',

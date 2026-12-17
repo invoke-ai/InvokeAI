@@ -276,13 +276,21 @@ const WORKFLOW_CORE_MODULES = [
   '/features/models/core/architectureCapabilities.ts',
 ] as const;
 
-// The editor's boot hosts and the lazy library dialog share the transport; split out, it costs every boot a request.
-const WORKFLOW_QUERIES_MODULES = [
+// The Workflow widget, its library dialog and the graph preview all load the workflow transport and graph helpers.
+// Split by importer set, they cost Workflow activation four requests. The palette and run persistence read the queries.
+const WORKFLOW_SHARED_MODULES = [
+  '/features/workflow/core/graphLayout.ts',
+  '/features/workflow/core/modelRequirements.ts',
   '/features/workflow/data/api.ts',
   '/features/workflow/data/libraryCache.ts',
   '/features/workflow/data/publication.ts',
   '/features/workflow/data/savedWorkflowQueries.ts',
   '/features/workflow/queries.ts',
+  '/features/workflow/ui/graph-preview/flowTheme.ts',
+  '/features/workflow/ui/library/useWorkflowPublication.ts',
+  '/features/workflow/ui/loopLinkage.ts',
+  '/features/workflow/ui/nodeChrome.tsx',
+  '/platform/react/deferredModule.tsx',
 ] as const;
 
 // Keep widget metadata separate so Launchpad settings cannot import editor boot UI.
@@ -371,11 +379,11 @@ const GALLERY_STATE_MODULES = [
   '/features/queue/data/events.ts',
 ] as const;
 
-// Group boot-mounted widget hosts and their shared helpers; Launchpad must not load this chunk.
+// Group the hosts every editor mounts; Launchpad must not load this chunk. The workflow host loads on demand, so its
+// editor dialogs and transport stay out of boot.
 const WIDGET_HOST_MODULES = [
   '/platform/react/focusIfUnclaimed.ts',
   '/features/queue/ui/QueueDataRuntime.tsx',
-  '/features/workflow/ui/WorkflowWidgetChrome.tsx',
   '/workbench/widgets/image-map/ImageMapDataRuntime.tsx',
 ] as const;
 
@@ -474,6 +482,7 @@ const CANVAS_ENGINE_BOOT_MODULES = [
   '/workbench/canvas-engine/render/exactAdjustments.ts',
   '/workbench/canvas-engine/render/groupCompositeScopes.ts',
   '/workbench/canvas-engine/render/maskFill.ts',
+  '/workbench/canvas-engine/render/raster.ts',
   '/workbench/canvas-engine/render/rasterComposite.ts',
   '/workbench/canvas-engine/samCoordinates.ts',
 ];
@@ -483,6 +492,9 @@ const CANVAS_PROCESSING_SIZE_MODULES = [
   '/features/generation/canvasProcessingSize.ts',
   '/features/generation/core/canvas/canvasProcessingSize.ts',
 ];
+
+const LAZY_CHAKRA_COMPONENT =
+  /\/node_modules\/(?:@chakra-ui\/react\/dist\/[^/]+\/components\/(?:native-select|radio-group|table|tag|tags-input)|@ark-ui\/react\/dist\/components\/(?:radio-group|tags-input)|@zag-js\/tags-input\/dist)\//;
 
 const matchesAnySuffix = (id: string, suffixes: readonly string[]) => suffixes.some((suffix) => id.endsWith(suffix));
 
@@ -543,7 +555,7 @@ const getLegacyChunkName = (id: string): string | null => {
     return 'workflow-vendor';
   }
 
-  if (id.includes('/node_modules/perfect-freehand/') || id.includes('/node_modules/@dnd-kit/')) {
+  if (id.includes('/node_modules/@dnd-kit/')) {
     return 'editor-interactions';
   }
 
@@ -572,7 +584,9 @@ export default defineConfig({
               includeDependenciesRecursively: false,
               name: 'canvas-layer-shared',
               priority: 30,
+              // Strokes need perfect-freehand only once Canvas opens; legacy Canvas recall loads it on demand.
               test: (id) =>
+                id.includes('/node_modules/perfect-freehand/') ||
                 matchesAnySuffix(id, CANVAS_LAYER_SHARED_MODULES) ||
                 (id.includes('/src/workbench/canvas-engine/') &&
                   !matchesAnySuffix(id, WORKBENCH_RUNTIME_SHARED_MODULES) &&
@@ -628,9 +642,9 @@ export default defineConfig({
             },
             {
               includeDependenciesRecursively: false,
-              name: 'workflow-queries',
+              name: 'workflow-shared',
               priority: 30,
-              test: (id) => matchesAnySuffix(id, WORKFLOW_QUERIES_MODULES),
+              test: (id) => matchesAnySuffix(id, WORKFLOW_SHARED_MODULES),
             },
             {
               includeDependenciesRecursively: false,
@@ -673,6 +687,15 @@ export default defineConfig({
               name: 'chakra-command',
               priority: 30,
               test: (id) => /\/node_modules\/@chakra-ui\/react\/dist\/[^/]+\/components\/command\//.test(id),
+            },
+            {
+              // Components only lazy surfaces render (settings, model details, user management, project deletion). The
+              // `chakra` and `vendor` groups would load them and their state machines at startup. Barrels and anatomies
+              // stay behind: Chakra's eager anatomy module imports them.
+              includeDependenciesRecursively: false,
+              name: 'chakra-lazy',
+              priority: 30,
+              test: (id) => LAZY_CHAKRA_COMPONENT.test(id) && !/\/(index|namespace|[^/]*anatomy)\.m?js$/.test(id),
             },
             {
               // ~1 MB, only the lazy Image Map plot needs it.

@@ -178,6 +178,7 @@ export type GenerateReferenceImageConfig =
   /** For ai-toolkit edit LoRAs: up to three, in list order, never beside a style reference. */
   | { type: 'krea2_edit_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'qwen_image_2_1_reference_image'; image: GenerateReferenceImageAsset | null }
+  | { type: 'minimax_h3_image_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'external_reference_image'; image: GenerateReferenceImageAsset | null };
 
 export interface GenerateReferenceImage {

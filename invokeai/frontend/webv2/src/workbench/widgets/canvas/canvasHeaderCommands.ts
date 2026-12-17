@@ -20,8 +20,9 @@ export interface CanvasHeaderCommandContext {
   readonly document: CanvasDocumentContractV3;
   /** An in-flight operation owns the document; every mutating header action is inert. */
   readonly editingLocked: boolean;
-  readonly fitLayersRect: Rect | null;
-  readonly fitMasksRect: Rect | null;
+  /** Planned on demand: the header re-renders on every edit, and a fit walks every layer's bounds. */
+  readonly fitLayersRect: () => Rect | null;
+  readonly fitMasksRect: () => Rect | null;
   /** Opens the confirm dialog. The destructive replace only runs from its confirm. */
   readonly openNewCanvas: () => void;
   readonly reportStructuralCommit: (result: StructuralCommitResult) => void;
@@ -83,9 +84,9 @@ export const executeCanvasHeaderCommand = (commandId: string, ctx: CanvasHeaderC
   if (zoomPreset !== undefined) {
     zoomAtViewportCentre(ctx.engine, zoomPreset);
   } else if (commandId === 'canvas.fitBboxToLayers') {
-    applyFitBbox(ctx, ctx.fitLayersRect, true);
+    applyFitBbox(ctx, ctx.fitLayersRect(), true);
   } else if (commandId === 'canvas.fitBboxToMasks') {
-    applyFitBbox(ctx, ctx.fitMasksRect, false);
+    applyFitBbox(ctx, ctx.fitMasksRect(), false);
   } else if (commandId === 'canvas.newSession') {
     ctx.openNewCanvas();
   } else if (commandId === 'canvas.saveToGallery' && !ctx.editingLocked) {

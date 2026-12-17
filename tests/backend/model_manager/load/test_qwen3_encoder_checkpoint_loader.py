@@ -13,7 +13,6 @@ Comfy-Org publishes for neither: the projections stay int8-resident and an int8 
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -27,6 +26,7 @@ from invokeai.backend.model_manager.load.model_loaders.z_image import Qwen3Encod
 from invokeai.backend.model_manager.taxonomy import Qwen3VariantType
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_convrot
 
 # Not a known Qwen3 size, so the loader reads the head counts off the projections at its fixed head_dim of 128:
@@ -122,7 +122,7 @@ def test_an_fp4_mixed_encoder_loads_packed_and_encodes_like_its_dense_weights(
     monkeypatch.setattr(z_image.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(z_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float32)
     loader = object.__new__(Qwen3EncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device, loader._logger = torch.device("cpu"), MagicMock()
     config = Qwen3Encoder_Checkpoint_Config.model_construct(path=str(checkpoint), variant=Qwen3VariantType.Qwen3_4B)
 
@@ -209,7 +209,7 @@ def test_an_int8_convrot_encoder_stays_int8_resident_and_encodes_like_its_dense_
     monkeypatch.setattr(z_image.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(z_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float32)
     loader = object.__new__(Qwen3EncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device, loader._logger = torch.device("cpu"), MagicMock()
     config = Qwen3Encoder_Checkpoint_Config.model_construct(path=str(checkpoint), variant=Qwen3VariantType.Qwen3_8B)
 
@@ -268,7 +268,7 @@ def test_an_nvfp4_layer_missing_its_global_scale_is_refused_before_the_cache_is_
     monkeypatch.setattr(z_image.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(z_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float32)
     loader = object.__new__(Qwen3EncoderCheckpointLoader)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._torch_device, loader._logger = torch.device("cpu"), MagicMock()
     config = Qwen3Encoder_Checkpoint_Config.model_construct(path=str(checkpoint), variant=Qwen3VariantType.Qwen3_4B)
 
