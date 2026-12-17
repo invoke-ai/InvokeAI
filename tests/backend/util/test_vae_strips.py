@@ -1,9 +1,10 @@
-"""The FLUX.2 VAE over row strips gives the whole pass's result within the budget of a strip, and `decode_latents` and
-`encode_image` run the strips only where they run (`runs_in_strips`).
+"""A VAE pass over row strips gives the whole pass's result within the budget of a strip, and the dispatch runs the
+strips only where they run (`runs_in_strips`).
 
-The VAEs are real `AutoencoderKLFlux2`s of a quarter of the stock width on the CPU: the strips are the same arithmetic at
-any width, and in float32 the comparison is exact to rounding. The strip budget is the module's `STRIP_ELEMENTS`, set
-small enough that every layer takes several strips.
+The VAEs are real ones of a quarter of the stock width on the CPU: the strips are the same arithmetic at any width, and
+in float32 the comparison is exact to rounding. Most tests run an `AutoencoderKLFlux2`; an `AutoencoderKL` is built of
+the same blocks, and its passes are compared at every strip budget too. The strip budget is the module's
+`STRIP_ELEMENTS`, set small enough that every layer takes several strips.
 """
 
 from collections.abc import Iterator
@@ -12,7 +13,9 @@ from unittest.mock import patch
 
 import pytest
 import torch
+from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
+from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 from torch._subclasses.fake_tensor import FakeTensorMode
 
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
@@ -23,8 +26,11 @@ from invokeai.backend.util import vae_strips
 from invokeai.backend.util.vae_strips import (
     HELD_VALUES_PER_PIXEL,
     STRIP_ELEMENTS,
+    StripsVae,
+    decode,
     decode_in_strips,
     decode_latents,
+    encode,
     encode_image,
     encode_in_strips,
     runs_in_strips,
@@ -37,10 +43,12 @@ A_FEW_ROWS = 6000
 EVERYTHING = 10**9
 
 
-def _vae(**config: object) -> AutoencoderKLFlux2:
-    """A tiny FLUX.2 VAE with non-trivial norms: scale and shift of every group norm are random, so a wrong
-    statistic or a dropped affine term changes the result."""
+def _vae(cls: type[StripsVae] = AutoencoderKLFlux2, **config: object) -> StripsVae:
+    """A tiny VAE with non-trivial norms: scale and shift of every group norm are random, so a wrong statistic or a
+    dropped affine term changes the result."""
     options: dict[str, object] = {
+        "down_block_types": ("DownEncoderBlock2D",) * 4,
+        "up_block_types": ("UpDecoderBlock2D",) * 4,
         "block_out_channels": (32, 64, 64, 64),
         "layers_per_block": 2,
         "latent_channels": 32,
@@ -49,7 +57,7 @@ def _vae(**config: object) -> AutoencoderKLFlux2:
     }
     with torch.random.fork_rng():
         torch.manual_seed(0)
-        vae = AutoencoderKLFlux2(**{**options, **config}).eval()
+        vae = cls(**{**options, **config}).eval()
         for module in vae.modules():
             if isinstance(module, torch.nn.GroupNorm):
                 torch.nn.init.uniform_(module.weight, 0.5, 1.5)
@@ -62,26 +70,26 @@ def _image(batch: int = 1, height: int = 64, width: int = 64) -> torch.Tensor:
     return torch.randn(batch, 3, height, width, generator=generator)
 
 
-def _latents(batch: int = 1, height: int = 8, width: int = 8) -> torch.Tensor:
+def _latents(batch: int = 1, height: int = 8, width: int = 8, channels: int = 32) -> torch.Tensor:
     generator = torch.Generator().manual_seed(2)
-    return torch.randn(batch, 32, height, width, generator=generator)
+    return torch.randn(batch, channels, height, width, generator=generator)
 
 
-def _whole_decode(vae: AutoencoderKLFlux2, latents: torch.Tensor) -> torch.Tensor:
+def _whole_decode(vae: StripsVae, latents: torch.Tensor) -> torch.Tensor:
     with torch.no_grad():
         return vae.decode(latents, return_dict=False)[0]
 
 
-def _whole_encode(vae: AutoencoderKLFlux2, image: torch.Tensor) -> torch.Tensor:
+def _whole_encode(vae: StripsVae, image: torch.Tensor) -> torch.Tensor:
     with torch.no_grad():
         return vae.encode(image, return_dict=False)[0].parameters
 
 
-def _assert_decode_matches(vae: AutoencoderKLFlux2, latents: torch.Tensor) -> None:
+def _assert_decode_matches(vae: StripsVae, latents: torch.Tensor) -> None:
     torch.testing.assert_close(decode_in_strips(vae, latents), _whole_decode(vae, latents), rtol=1e-4, atol=1e-4)
 
 
-def _assert_encode_matches(vae: AutoencoderKLFlux2, image: torch.Tensor) -> None:
+def _assert_encode_matches(vae: StripsVae, image: torch.Tensor) -> None:
     torch.testing.assert_close(encode_in_strips(vae, image).parameters, _whole_encode(vae, image), rtol=1e-4, atol=1e-4)
 
 
@@ -97,6 +105,22 @@ def test_decode_matches_the_whole_pass_at_every_strip_budget(strip_budget: int) 
 
 def test_encode_matches_the_whole_pass_at_every_strip_budget(strip_budget: int) -> None:
     _assert_encode_matches(_vae(), _image())
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"latent_channels": 4},
+        {"latent_channels": 16, "use_quant_conv": False, "use_post_quant_conv": False},
+    ],
+    ids=["sd", "sd3-flux1"],
+)
+def test_the_autoencoders_of_the_other_families_match_the_whole_pass(
+    strip_budget: int, config: dict[str, object]
+) -> None:
+    vae = _vae(AutoencoderKL, **config)
+    _assert_decode_matches(vae, _latents(height=9, width=7, channels=vae.config.latent_channels))
+    _assert_encode_matches(vae, _image(height=72, width=56))
 
 
 def test_a_batch_matches_the_whole_pass(strip_budget: int) -> None:
@@ -284,15 +308,26 @@ def test_the_convolution_padding_is_restored_after_an_exception() -> None:
     } == paddings
 
 
-def test_only_the_flux2_autoencoder_on_a_cuda_device_runs_in_strips() -> None:
-    flux2 = _vae()
-    assert runs_in_strips(flux2, torch.device("cuda"))
-    assert runs_in_strips(flux2, torch.device("cuda", 1))
+@pytest.mark.parametrize("cls", [AutoencoderKL, AutoencoderKLFlux2])
+def test_the_autoencoders_run_in_strips_on_a_cuda_device_only(cls: type[StripsVae]) -> None:
+    vae = _vae(cls)
+    assert runs_in_strips(vae, torch.device("cuda"))
+    assert runs_in_strips(vae, torch.device("cuda", 1))
     for device in ("cpu", "mps", "xpu"):
-        assert not runs_in_strips(flux2, torch.device(device))
-    assert not runs_in_strips(torch.nn.Identity(), torch.device("cuda"))
+        assert not runs_in_strips(vae, torch.device(device))
 
 
+@pytest.mark.parametrize("cls", [torch.nn.Identity, AutoencoderTiny])
+def test_a_vae_of_another_class_does_not_run_in_strips(cls: type[torch.nn.Module]) -> None:
+    assert not runs_in_strips(cls(), torch.device("cuda"))
+
+
+def test_a_pass_with_seamless_axes_does_not_run_in_strips() -> None:
+    """Its convolutions wrap around the image: the rows above a strip are not its padding."""
+    assert not runs_in_strips(_vae(AutoencoderKL), torch.device("cuda"), seamless=True)
+
+
+@pytest.mark.parametrize("cls", [AutoencoderKL, AutoencoderKLFlux2])
 @pytest.mark.parametrize(
     "config",
     [
@@ -302,9 +337,11 @@ def test_only_the_flux2_autoencoder_on_a_cuda_device_runs_in_strips() -> None:
     ],
     ids=["activation", "up-block", "down-block"],
 )
-def test_a_vae_of_layers_the_strips_do_not_run_runs_diffusers_pass(config: dict[str, object]) -> None:
+def test_a_vae_of_layers_the_strips_do_not_run_runs_diffusers_pass(
+    config: dict[str, object], cls: type[StripsVae]
+) -> None:
     """A config.json can name them. Strips would leave the attention out, or apply another activation."""
-    assert not runs_in_strips(_vae(**config), torch.device("cuda"))
+    assert not runs_in_strips(_vae(cls, **config), torch.device("cuda"))
 
 
 MODULE = "invokeai.backend.util.vae_strips"
@@ -430,3 +467,36 @@ def test_an_untiled_pass_disables_tiling_the_vae_was_left_with(vae, latents) -> 
 
     assert seen == []
     assert vae.use_tiling, "the state it was left with is restored"
+
+
+@pytest.mark.parametrize(
+    ("tiling", "tile", "tiles"),
+    [(False, 128, False), (True, 128, True), (True, 192, False), (True, 256, False)],
+    ids=["off", "smaller-tile", "tile-of-the-image", "larger-tile"],
+)
+@torch.no_grad()
+def test_the_drop_ins_run_under_the_tiling_state_the_caller_set(
+    vae, latents, image, tiling: bool, tile: int, tiles: bool
+) -> None:
+    """The SD1/SDXL nodes set it themselves. Where diffusers would tile, it does; every other pass runs in strips."""
+    vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size = tiling, tile, tile // 8
+    before, expected = _tiling_state(vae), (_whole_decode(vae, latents), _whole_encode(vae, image))
+    with (
+        patch(f"{MODULE}.runs_in_strips", return_value=True),
+        patch(f"{MODULE}.decode_in_strips", wraps=decode_in_strips) as decode_strips,
+        patch(f"{MODULE}.encode_in_strips", wraps=encode_in_strips) as encode_strips,
+    ):
+        decoded, encoded = decode(vae, latents), encode(vae, image).parameters
+
+    assert decode_strips.call_count == encode_strips.call_count == (0 if tiles else 1)
+    torch.testing.assert_close(decoded, expected[0], rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(encoded, expected[1], rtol=1e-4, atol=1e-4)
+    assert _tiling_state(vae) == before
+
+
+@torch.no_grad()
+def test_the_tiny_autoencoder_runs_its_own_pass() -> None:
+    """The SD1/SDXL decode node takes one too."""
+    tiny, latents = AutoencoderTiny().eval(), _latents(channels=4)
+
+    assert torch.equal(decode(tiny, latents), tiny.decode(latents, return_dict=False)[0])

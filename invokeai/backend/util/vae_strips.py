@@ -1,9 +1,10 @@
-"""Which pass a FLUX.2 VAE runs, and the pass over row strips that a GPU runs: the whole-image result at a fraction
-of the memory.
+"""Which pass an SD1/SDXL, SD3, FLUX.1 or FLUX.2 VAE runs, and the pass over row strips that a GPU runs: the whole-image
+result at a fraction of the memory.
 
-A single pass on a CUDA or ROCm GPU runs over strips (`decode_latents`, `encode_image`), whether no tile was asked for
-or one that covers the image; a pass that splits into tiles, or one on any other device, is diffusers' own under
-`scoped_vae_tiling`. The working-memory estimate reads the same `runs_in_strips`, so it prices the pass that runs.
+A single pass on a CUDA or ROCm GPU runs over strips, whether no tile was asked for or one that covers the image; a pass
+that splits into tiles, or one on any other device, is diffusers' own. `decode_latents` and `encode_image` set the
+tiling state with `scoped_vae_tiling`; `decode` and `encode` run under the state the caller set (the SD1/SDXL nodes).
+The working-memory estimates read the same `runs_in_strips`, so they price the pass that runs.
 
 A diffusers pass keeps whole-image activations of its widest layers, several GB at 2048 px. In strips the norms and
 convolutions of the decoder and encoder run over rows, and each result is written into the tensor that holds the layer's
@@ -18,8 +19,9 @@ The result is the whole pass's, not a tiled approximation:
 - The convolutions and the mid block are called as modules, so partial loading, fp8 casting and quantized weights, which
   hook into the module call, keep working. A group norm's two weights are read and moved to the activation's device.
 
-Only the layers a FLUX.2 VAE is built of by default are handled: resnet blocks with SiLU, strided downsampling, nearest
-upsampling, and a mid block that is called as it is. A VAE whose config names others runs diffusers' pass.
+Only the layers these VAEs are built of by default are handled: resnet blocks with SiLU, strided downsampling, nearest
+upsampling, and a mid block that is called as it is. A VAE whose config names others runs diffusers' pass, and so does
+one with seamless axes, whose convolutions wrap around the image instead of padding it.
 """
 
 import math
@@ -30,11 +32,16 @@ from typing import Final, Literal
 
 import torch
 import torch.nn.functional as F
+from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
+from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
 from diffusers.models.resnet import ResnetBlock2D
 
 from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
+
+StripsVae = AutoencoderKL | AutoencoderKLFlux2
+"""The autoencoders that are built of the same blocks, which the strips run."""
 
 STRIP_ELEMENTS = 2**23
 """The most elements the largest tensor of one strip holds (16 MiB in bf16): rows enough to keep the GPU busy. The
@@ -51,43 +58,62 @@ intermediate result. The strips in flight come on top, about 0.1 GiB in bf16 at 
 never reserves less."""
 
 
-def decode_latents(vae: AutoencoderKLFlux2, latents: torch.Tensor, tile_size: int | None = None) -> torch.Tensor:
-    """The image ``(B, 3, H, W)`` of unpacked latents ``(B, 32, H/8, W/8)``.
+def decode_latents(
+    vae: StripsVae, latents: torch.Tensor, tile_size: int | None = None, *, seamless: bool = False
+) -> torch.Tensor:
+    """The image ``(B, 3, H, W)`` of unpacked latents ``(B, C, H/8, W/8)``.
 
     `tile_size` is `scoped_vae_tiling`'s: None runs one pass, any other value tiles at it (0 for the default size), which
     is one pass too where the tile covers the image. The VAE is the model cache's shared instance, so its tiling state is
-    set for this call only.
+    set for this call only. `seamless` as for `runs_in_strips`.
     """
     with scoped_vae_tiling(vae, tile_size):
-        if runs_in_strips(vae, latents.device) and not _splits(vae, latents, vae.tile_latent_min_size):
-            return decode_in_strips(vae, latents)
-        return vae.decode(latents, return_dict=False)[0]
+        return decode(vae, latents, seamless=seamless)
 
 
-def encode_image(
-    vae: AutoencoderKLFlux2, image: torch.Tensor, tile_size: int | None = None
-) -> DiagonalGaussianDistribution:
+def encode_image(vae: StripsVae, image: torch.Tensor, tile_size: int | None = None) -> DiagonalGaussianDistribution:
     """The latent distribution of an image ``(B, 3, H, W)`` in [-1, 1]; `tile_size` as for `decode_latents`."""
     with scoped_vae_tiling(vae, tile_size):
-        if runs_in_strips(vae, image.device) and not _splits(vae, image, vae.tile_sample_min_size):
-            return encode_in_strips(vae, image)
-        return vae.encode(image, return_dict=False)[0]
+        return encode(vae, image)
 
 
-def _splits(vae: AutoencoderKLFlux2, x: torch.Tensor, tile: int) -> bool:
+def decode(vae: StripsVae | AutoencoderTiny, latents: torch.Tensor, *, seamless: bool = False) -> torch.Tensor:
+    """``vae.decode(latents, return_dict=False)[0]`` under the tiling state `vae` is in, over strips where those run."""
+    if runs_in_strips(vae, latents.device, seamless=seamless) and not _splits(vae, latents, vae.tile_latent_min_size):
+        return decode_in_strips(vae, latents)
+    return vae.decode(latents, return_dict=False)[0]
+
+
+def encode(vae: StripsVae, image: torch.Tensor) -> DiagonalGaussianDistribution:
+    """``vae.encode(image, return_dict=False)[0]`` under the tiling state `vae` is in, over strips where those run."""
+    if runs_in_strips(vae, image.device) and not _splits(vae, image, vae.tile_sample_min_size):
+        return encode_in_strips(vae, image)
+    return vae.encode(image, return_dict=False)[0]
+
+
+def _splits(vae: StripsVae, x: torch.Tensor, tile: int) -> bool:
     """Whether diffusers splits `x` into tiles of `tile` rows and columns: its own condition."""
     return vae.use_tiling and max(x.shape[-2:]) > tile
 
 
-def runs_in_strips(vae: torch.nn.Module, device: torch.device) -> bool:
-    """Whether a single pass of `vae` on `device` runs over strips: the FLUX.2 autoencoder on a CUDA or ROCm GPU.
+def runs_in_strips(vae: torch.nn.Module, device: torch.device, *, seamless: bool = False) -> bool:
+    """Whether a single pass of `vae` on `device` runs over strips: an `AutoencoderKL` or `AutoencoderKLFlux2` on a CUDA
+    or ROCm GPU.
 
-    On the CPU strips measured up to 50 % slower in bf16, and on MPS and XPU nothing is measured.
+    `seamless` says that the node wraps the VAE's convolutions around the image (`SeamlessExt`), along one axis or both.
+    That replaces their padding, which a strip has to set itself, so such a pass runs whole. The estimates are taken
+    before the node wraps them, so the VAE alone does not tell. On the CPU strips measured up to 50 % slower in bf16, and
+    on MPS and XPU nothing is measured.
     """
-    return device.type == "cuda" and isinstance(vae, AutoencoderKLFlux2) and _has_only_handled_layers(vae)
+    return (
+        device.type == "cuda"
+        and not seamless
+        and isinstance(vae, (AutoencoderKL, AutoencoderKLFlux2))
+        and _has_only_handled_layers(vae)
+    )
 
 
-def _has_only_handled_layers(vae: AutoencoderKLFlux2) -> bool:
+def _has_only_handled_layers(vae: StripsVae) -> bool:
     """Whether `vae` is built of the blocks and the activation that `decode_in_strips` and `encode_in_strips` run."""
     config = vae.config
     return (
@@ -98,7 +124,7 @@ def _has_only_handled_layers(vae: AutoencoderKLFlux2) -> bool:
 
 
 @torch.no_grad()
-def decode_in_strips(vae: AutoencoderKLFlux2, latents: torch.Tensor) -> torch.Tensor:
+def decode_in_strips(vae: StripsVae, latents: torch.Tensor) -> torch.Tensor:
     """What ``vae.decode(latents, return_dict=False)[0]`` returns, with the memory of a strip."""
     decoder = vae.decoder
     if vae.post_quant_conv is not None:
@@ -118,7 +144,7 @@ def decode_in_strips(vae: AutoencoderKLFlux2, latents: torch.Tensor) -> torch.Te
 
 
 @torch.no_grad()
-def encode_in_strips(vae: AutoencoderKLFlux2, image: torch.Tensor) -> DiagonalGaussianDistribution:
+def encode_in_strips(vae: StripsVae, image: torch.Tensor) -> DiagonalGaussianDistribution:
     """What ``vae.encode(image, return_dict=False)[0]`` returns, with the memory of a strip."""
     encoder = vae.encoder
     x = _first_conv(image, encoder.conv_in)

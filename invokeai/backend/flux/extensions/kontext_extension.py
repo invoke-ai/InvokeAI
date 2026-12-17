@@ -10,7 +10,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux.sampling_utils import pack
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
-from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
+from invokeai.backend.util.vae_strips import encode_image
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux, vae_compute_dtype
 
 
@@ -143,12 +143,6 @@ class KontextExtension:
                 vae_dtype = vae_compute_dtype(vae)
                 image_tensor = image_tensor.to(device=vae_device, dtype=vae_dtype)
 
-                def encode_reference(x: torch.Tensor = image_tensor) -> torch.Tensor:
-                    # `.mode()` is the distribution mean without noise -- `sample=False` on the
-                    # class this used to be written for. `x` is bound as a default rather than
-                    # closed over: this runs inside a loop over the reference images.
-                    return vae.encode(x).latent_dist.mode()
-
                 # Nothing on this path resizes: the reference is encoded at whatever resolution the
                 # user supplied, so a large one reserves in proportion -- 19.3 GiB at 3072px, which
                 # no consumer card has spare beside a resident transformer. Untiled first, because
@@ -157,15 +151,15 @@ class KontextExtension:
                 # slower one. The FLUX.2 sibling forces a tile unconditionally
                 # (`flux2/ref_image_extension.py`); whether that trade is right here is a question
                 # about reference fidelity, not about memory, and is left open deliberately.
+                # `.mode()` is the distribution's mean, without noise.
                 try:
-                    moments = encode_reference()
+                    moments = encode_image(vae, image_tensor).mode()
                 except RuntimeError as e:
                     if not is_oom_error(e):
                         raise
                     e.__traceback__ = None
                     MemoryManager.reclaim_unused_memory(collect_cycles=False)
-                    with scoped_vae_tiling(vae, 0):
-                        moments = encode_reference()
+                    moments = encode_image(vae, image_tensor, 0).mode()
 
                 shift_factor = getattr(vae.config, "shift_factor", None)
                 if shift_factor is not None:

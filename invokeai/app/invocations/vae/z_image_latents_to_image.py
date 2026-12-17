@@ -18,7 +18,8 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
 from invokeai.backend.util.oom import is_oom_error
-from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
+from invokeai.backend.util.vae_strips import decode_latents
+from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux,
     should_pretile_vae_decode,
@@ -65,6 +66,7 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         config = context.config.get()
         use_tiling = self.tiled or config.force_tiled_decode
+        seamless = bool(self.vae.seamless_axes)
 
         # Estimate working memory needed for VAE decode
         estimated_working_memory = estimate_vae_working_memory_flux(
@@ -73,6 +75,7 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             vae=vae_info.model,
             tile_size=self.tile_size if use_tiling else None,
             device=vae_info.compute_device,
+            seamless=seamless,
         )
         if (
             not use_tiling
@@ -118,16 +121,9 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             if shift_factor is not None:
                 latents = latents + shift_factor
 
-            def decode() -> torch.Tensor:
-                return vae.decode(latents, return_dict=False)[0]
-
-            # The VAE belongs to the model cache and is shared with every other node that reaches
-            # this class -- FLUX.1 decode and encode, Anima, PiD. Tiling is a property of this one
-            # decode, not of the model, so the state is scoped and restored rather than left behind.
             with torch.inference_mode():
                 try:
-                    with scoped_vae_tiling(vae, self.tile_size if use_tiling else None):
-                        img = decode()
+                    img = decode_latents(vae, latents, self.tile_size if use_tiling else None, seamless=seamless)
                 except RuntimeError as e:
                     if use_tiling or not is_oom_error(e):
                         raise
@@ -151,8 +147,7 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                     # 0, not `self.tile_size`: the retry exists because the untiled pass did not
                     # fit, and the field may hold a size left over from a run where `tiled` was off.
                     # The FLUX sibling retries at 0 for the same reason.
-                    with scoped_vae_tiling(vae, 0):
-                        img = decode()
+                    img = decode_latents(vae, latents, 0, seamless=seamless)
 
             img = img.clamp(-1, 1)
             img = rearrange(img[0], "c h w -> h w c")

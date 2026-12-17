@@ -74,6 +74,11 @@ def _reservation(estimator: str, height: int, width: int, dtype: str) -> int:
     return BYTES_PER_PIXEL[dtype] * height * width
 
 
+def _tight_reservation(estimator: str, height: int, width: int, dtype: str) -> int:
+    """Four times as much, so that the card's memory bounds the cases below `MAX_STRIPS_SIDE`."""
+    return 4 * _reservation(estimator, height, width, dtype)
+
+
 QWEN3_8B = _model("qwen3-8b", BaseModelType.Any, ModelType.Qwen3Encoder, variant=Qwen3VariantType.Qwen3_8B)
 """The standalone text encoder Generate fills in for a FLUX.2 Klein 9B model, or one without a variant, that is no
 pipeline: without one, or a pipeline whose encoder fits, its graph does not compile."""
@@ -117,25 +122,25 @@ def _plan(
 
 def test_an_sdxl_model_runs_three_sizes_per_vae_precision() -> None:
     """24 GiB: a decode may claim 90% less 1 GiB for the VAE, 22119081574 bytes, and the calibration lock reserves
-    1.5x the estimate. At 1000 B/px (fp16) the largest square is 3840px (3904px would need 22.9e9 bytes); a quarter and
-    a half of its area are 1920px and 2715px, rounded down to 2688px. At 2000 B/px (fp32) the largest is 2688px."""
+    1.5x the estimate. At 4000 B/px (fp16) the largest square is 1920px (1984px would need 23.6e9 bytes); a quarter and
+    a half of its area are 960px and 1357px, rounded down to 1344px. At 8000 B/px (fp32) the largest is 1344px."""
     sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
 
-    plan = _plan(sdxl)
+    plan = _plan(sdxl, reservation=_tight_reservation)
 
     assert plan.supported and plan.reason is None
     assert plan.device_class is not None and plan.device_class.id == CARD.id
-    assert plan.estimators == ["vae.sd"]
+    assert plan.estimators == ["vae.strips"]
     assert [(case.line, case.width, case.height, case.settings) for case in plan.cases] == [
+        ("decode_fp16", 960, 960, {"vaePrecision": "fp16"}),
+        ("decode_fp16", 1344, 1344, {"vaePrecision": "fp16"}),
         ("decode_fp16", 1920, 1920, {"vaePrecision": "fp16"}),
-        ("decode_fp16", 2688, 2688, {"vaePrecision": "fp16"}),
-        ("decode_fp16", 3840, 3840, {"vaePrecision": "fp16"}),
+        ("decode_fp32", 640, 640, {"vaePrecision": "fp32"}),
+        ("decode_fp32", 896, 896, {"vaePrecision": "fp32"}),
         ("decode_fp32", 1344, 1344, {"vaePrecision": "fp32"}),
-        ("decode_fp32", 1856, 1856, {"vaePrecision": "fp32"}),
-        ("decode_fp32", 2688, 2688, {"vaePrecision": "fp32"}),
     ]
     assert {(case.mode, case.model_key, case.steps, case.estimator) for case in plan.cases} == {
-        ("txt2img", "sdxl", 2, "vae.sd")
+        ("txt2img", "sdxl", 2, "vae.strips")
     }
     assert len({case.id for case in plan.cases}) == 6
     assert (plan.repetitions.warm_up, plan.repetitions.measured) == (1, 2)
@@ -146,11 +151,11 @@ def test_an_sdxl_model_runs_three_sizes_per_vae_precision() -> None:
 @pytest.mark.parametrize(
     "base, precision, estimator, lines",
     [
-        (BaseModelType.StableDiffusion1, "auto", "vae.sd", ["decode_fp16", "decode_fp32"]),
-        (BaseModelType.StableDiffusion3, "auto", "vae.sd3", ["decode_fp16"]),
-        (BaseModelType.StableDiffusion3, "bfloat16", "vae.sd3", ["decode_bf16"]),
-        (BaseModelType.Flux, "auto", "vae.flux", ["decode_bf16"]),
-        (BaseModelType.ZImage, "auto", "vae.flux", ["decode_bf16"]),
+        (BaseModelType.StableDiffusion1, "auto", "vae.strips", ["decode_fp16", "decode_fp32"]),
+        (BaseModelType.StableDiffusion3, "auto", "vae.strips", ["decode_fp16"]),
+        (BaseModelType.StableDiffusion3, "bfloat16", "vae.strips", ["decode_bf16"]),
+        (BaseModelType.Flux, "auto", "vae.strips", ["decode_bf16"]),
+        (BaseModelType.ZImage, "auto", "vae.strips", ["decode_bf16"]),
         (BaseModelType.Flux2, "auto", "vae.strips", ["decode_bf16"]),
         (BaseModelType.CogView4, "auto", "vae.cogview4", ["decode_bf16"]),
     ],
@@ -167,30 +172,39 @@ def test_each_covered_base_plans_the_lines_its_decode_runs(base, precision, esti
 
 
 @pytest.mark.parametrize(
-    "platform, estimator",
+    "platform, in_strips",
     [
-        (Platform("cudnn", "native", "linux"), "vae.strips"),
-        (Platform("cudnn", "cudaMallocAsync", "windows"), "vae.strips"),
-        (Platform("miopen", "expandable", "windows"), "vae.strips"),
-        (Platform("mps", "native", "other"), "vae.flux2"),
-        (Platform("xpu", "native", "windows"), "vae.flux2"),
+        (Platform("cudnn", "native", "linux"), True),
+        (Platform("cudnn", "cudaMallocAsync", "windows"), True),
+        (Platform("miopen", "expandable", "windows"), True),
+        (Platform("mps", "native", "other"), False),
+        (Platform("xpu", "native", "windows"), False),
     ],
     ids=str,
 )
-def test_a_flux2_decode_is_planned_and_listed_on_the_estimator_it_prices_with_on_the_platform(
-    platform, estimator
+@pytest.mark.parametrize(
+    "base, whole_pass",
+    [
+        (BaseModelType.StableDiffusionXL, "vae.sd"),
+        (BaseModelType.StableDiffusion3, "vae.sd3"),
+        (BaseModelType.Flux, "vae.flux"),
+        (BaseModelType.Flux2, "vae.flux2"),
+    ],
+)
+def test_a_decode_is_planned_and_listed_on_the_estimator_it_prices_with_on_the_platform(
+    base, whole_pass, platform, in_strips
 ) -> None:
-    """The FLUX.2 decode node runs the VAE in strips, and prices them on `vae.strips`, on CUDA and ROCm only."""
-    vae = _model("vae", BaseModelType.Flux2, ModelType.VAE)
-    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    """The decode nodes run the VAE in strips, and price them on `vae.strips`, on CUDA and ROCm only."""
+    vae, main = _model("vae", base, ModelType.VAE), _model("main", base, format="diffusers")
+    estimator = "vae.strips" if in_strips else whole_pass
 
-    plan = _plan(klein, [vae, QWEN3_4B, QWEN3_8B], platform=platform)
-    listed = decode_lines_of(klein, "auto", GPU_VAE_DTYPES, [klein, vae], platform)
+    plan = _plan(main, [vae, QWEN3_4B, QWEN3_8B, *SD3_ENCODERS], platform=platform)
+    listed = decode_lines_of(main, "auto", GPU_VAE_DTYPES, [main, vae], platform)
 
     assert plan.supported and plan.estimators == [estimator]
     assert {case.estimator for case in plan.cases} == {estimator}
     assert all(case.id.startswith(f"{estimator}-decode-") for case in plan.cases)
-    assert listed == [(estimator, "decode_bf16")]
+    assert {listed_estimator for listed_estimator, _ in listed} == {estimator}
 
 
 def test_the_whole_pass_bounds_the_flux2_cases_where_strips_do_not_run() -> None:
@@ -223,21 +237,37 @@ def test_the_models_that_share_a_decode_line_are_those_that_price_on_the_same_es
     assert decode_lines_of(klein, "auto", GPU_VAE_DTYPES, models, CUDNN) == [("vae.strips", "decode_bf16")]
 
 
-def test_a_flux2_plan_lists_an_ideogram_single_file_as_sharing_its_line_and_a_flux1_plan_does_not() -> None:
-    pipeline = _model("pipeline", BaseModelType.Ideogram4, format="diffusers")
-    single_file = _model("single", BaseModelType.Ideogram4, format="checkpoint")
-    flux2 = _plan(
-        _model("klein", BaseModelType.Flux2, format="diffusers"),
-        [_model("vae", BaseModelType.Flux2, ModelType.VAE), pipeline, single_file, QWEN3_4B, QWEN3_8B],
-    )
-    flux1 = _plan(
-        _model("flux", BaseModelType.Flux, format="checkpoint"),
-        [_model("ae", BaseModelType.Flux, ModelType.VAE), pipeline, single_file, *FLUX1_ENCODERS],
-    )
+@pytest.mark.parametrize("base", [BaseModelType.Flux, BaseModelType.Flux2])
+@pytest.mark.parametrize(
+    "platform, sharing",
+    [
+        (CUDNN, ["flux", "klein", "single"]),
+        (Platform("mps", "native", "other"), ["flux", "klein", "pipeline", "single"]),
+    ],
+    ids=["strips", "whole"],
+)
+def test_a_plan_lists_the_models_whose_decode_shares_its_line(base, platform, sharing) -> None:
+    """In strips FLUX.1, FLUX.2 and an Ideogram 4 single file price on one line; an Ideogram 4 pipeline decodes whole,
+    on the line all of them share where no strips run."""
+    targets = {
+        BaseModelType.Flux: _model("flux", BaseModelType.Flux, format="checkpoint"),
+        BaseModelType.Flux2: _model("klein", BaseModelType.Flux2, format="diffusers"),
+    }
+    models = [
+        *targets.values(),
+        _model("pipeline", BaseModelType.Ideogram4, format="diffusers"),
+        _model("single", BaseModelType.Ideogram4, format="checkpoint"),
+        _model("ae", BaseModelType.Flux, ModelType.VAE),
+        *FLUX1_ENCODERS,
+        QWEN3_4B,
+        QWEN3_8B,
+    ]
+    target = targets[base]
 
-    assert [model.key for model in flux2.shared_with if model.base == "ideogram-4"] == ["single"]
-    # On cuDNN the FLUX.1 estimator carries the whole pass's entry, which the pipeline's vendored decode prices with too.
-    assert [model.key for model in flux1.shared_with if model.base == "ideogram-4"] == ["pipeline"]
+    plan = _plan(target, [model for model in models if model is not target], platform=platform)
+
+    mains = {model.key for model in plan.shared_with if model.type == ModelType.Main}
+    assert sorted(mains | {target.key}) == sharing
 
 
 FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16")
@@ -720,7 +750,8 @@ def test_a_standalone_vae_is_calibrated_through_a_compatible_main_model() -> Non
     sd_plan = _plan(sdxl_vae, [z_image, sdxl])
 
     # Z-Image decodes with a FLUX.1 VAE, through its `vae` slot.
-    assert (flux_plan.supported, flux_plan.calibrated_through, flux_plan.estimators) == (True, "z-image", ["vae.flux"])
+    assert (flux_plan.supported, flux_plan.calibrated_through) == (True, "z-image")
+    assert flux_plan.estimators == ["vae.strips"]
     assert {(case.model_key, tuple(case.components.items())) for case in flux_plan.cases} == {
         ("z-image", (("vae", "ae"),))
     }
@@ -860,11 +891,11 @@ _DECODE_NODES = {
 """The node each base's text-to-image graph decodes with (`invokeai/app/invocations/vae/`)."""
 
 
-def _flux2_vae() -> MagicMock:
-    """What `runs_in_strips` recognizes: an `AutoencoderKLFlux2` of the stock geometry."""
-    vae = MagicMock(spec=AutoencoderKLFlux2)
+def _stock_vae(cls: type = AutoencoderKL) -> MagicMock:
+    """What `runs_in_strips` recognizes: a diffusers autoencoder of the stock geometry."""
+    vae = MagicMock(spec=cls)
     vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.bfloat16)])
-    vae.config.latent_channels = 32
+    vae.config.latent_channels = 32 if cls is AutoencoderKLFlux2 else 16
     vae.config.block_out_channels = (128, 256, 512, 512)
     vae.config.act_fn = "silu"
     vae.config.down_block_types = ("DownEncoderBlock2D",) * 4
@@ -874,8 +905,9 @@ def _flux2_vae() -> MagicMock:
 
 
 def _decode_node_cases() -> list:
-    """(base, config of a model of it, the VAE its decode node is handed): FLUX.2 decodes with `AutoencoderKLFlux2`;
-    a Diffusers Ideogram 4 pipeline with its vendored autoencoder, and its single files with a standalone FLUX.2 VAE."""
+    """(base, config of a model of it, the VAE its decode node is handed): FLUX.2 decodes with `AutoencoderKLFlux2`, the
+    other bases with `AutoencoderKL`; a Diffusers Ideogram 4 pipeline with its vendored autoencoder, and its single files
+    with a standalone FLUX.2 VAE."""
     cases = []
     for base in sorted(DECODE_LINES, key=str):
         if base == BaseModelType.Ideogram4:
@@ -886,11 +918,14 @@ def _decode_node_cases() -> list:
             )
             cases.append(
                 pytest.param(
-                    base, _model("single", base, format="checkpoint"), _flux2_vae(), id="ideogram4-single-file"
+                    base,
+                    _model("single", base, format="checkpoint"),
+                    _stock_vae(AutoencoderKLFlux2),
+                    id="ideogram4-single-file",
                 )
             )
         else:
-            vae = _flux2_vae() if base == BaseModelType.Flux2 else torch.nn.Linear(1, 1).to(torch.bfloat16)
+            vae = _stock_vae(AutoencoderKLFlux2 if base == BaseModelType.Flux2 else AutoencoderKL)
             cases.append(pytest.param(base, _model("main", base, format="diffusers"), vae, id=str(base.value)))
     return cases
 

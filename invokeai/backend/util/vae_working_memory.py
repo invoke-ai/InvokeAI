@@ -480,10 +480,14 @@ def _sd_terms(features: Mapping[str, FeatureValue], values: Mapping[str, float])
     # The tiny autoencoder has no mid-block attention, so it is priced without a score matrix.
     if features["vae_class"] == "AutoencoderKL":
         terms = _peak_of_two_phases(terms, cast(int, features["score_matrix_bytes"]))
-    upcast_weight_bytes = cast(int, features["upcast_weight_bytes"])
-    if upcast_weight_bytes:
-        terms += (WorkingMemoryTerm("upcast_weights", upcast_weight_bytes, True),)
-    return terms
+    return terms + _upcast_weights(features)
+
+
+def _upcast_weights(features: Mapping[str, FeatureValue]) -> tuple[WorkingMemoryTerm, ...]:
+    """What the SD nodes' in-place cast adds to the resident weights (`_upcast_weight_bytes`), on top of the operation.
+    Only the SD estimator records it."""
+    upcast_weight_bytes = cast(int, features.get("upcast_weight_bytes", 0))
+    return (WorkingMemoryTerm("upcast_weights", upcast_weight_bytes, True),) if upcast_weight_bytes else ()
 
 
 VAE_SD_SPEC = register(
@@ -538,13 +542,16 @@ def estimate_vae_working_memory_sd15_sdxl(
     tile_size: int | None,
     fp32: bool,
     device: torch.device | None = None,
+    *,
+    seamless: bool = False,
 ) -> WorkingMemoryEstimate:
     """Estimate the working memory required to encode or decode the given tensor.
 
     It was found experimentally that the peak working memory is a line in the number of pixels, per dtype. This
     estimate is accurate for both SD1 and SDXL. It prices the dtype the node will cast the VAE to (`sd_vae_run_dtype`),
     not the one the cached VAE holds. `device` is where the VAE will run; it picks the platform's coefficients and
-    defaults to the session device.
+    defaults to the session device. A single pass that runs over row strips (`runs_in_strips`, which `seamless` is for)
+    is priced on `vae.strips`, every other one on `vae.sd`.
 
     `tile_size` is the node's field in output pixels, None for a single pass, and 0 or below for the VAE's own tile,
     which the node leaves in place then. A field above 0 is priced at the tile `patch_vae_tiling_params` gives the VAE
@@ -600,7 +607,8 @@ def estimate_vae_working_memory_sd15_sdxl(
             score_h, score_w, run_dtype, batch_size=batch_size, device=device
         )
 
-    return _estimate(VAE_SD_SPEC, features, device)
+    strips = tile_size is None and runs_in_strips(vae, device, seamless=seamless)
+    return _estimate(VAE_STRIPS_SPEC if strips else VAE_SD_SPEC, features, device)
 
 
 def _single_pass_terms(
@@ -609,22 +617,6 @@ def _single_pass_terms(
     """An untiled AutoencoderKL pass: the convolutions over the whole image, or the mid-block score matrix."""
     convolutions = _convolutions(features, values, cast(int, features["height"]) * cast(int, features["width"]))
     return _peak_of_two_phases(convolutions, cast(int, features["score_matrix_bytes"]))
-
-
-def _single_pass_features(
-    operation: Literal["encode", "decode"], image_tensor: torch.Tensor, vae: AutoencoderKL, device: torch.device
-) -> dict[str, FeatureValue]:
-    latent_scale_factor_for_operation = LATENT_SCALE_FACTOR if operation == "decode" else 1
-    height = latent_scale_factor_for_operation * image_tensor.shape[-2]
-    width = latent_scale_factor_for_operation * image_tensor.shape[-1]
-    dtype = vae_compute_dtype(vae)
-    return {
-        "operation": operation,
-        "height": height,
-        "width": width,
-        "dtype": dtype_name(dtype),
-        "score_matrix_bytes": _vae_mid_block_score_matrix_bytes(height, width, dtype, device=device),
-    }
 
 
 def _cogview4_terms(features: Mapping[str, FeatureValue], values: Mapping[str, float]) -> tuple[WorkingMemoryTerm, ...]:
@@ -702,8 +694,13 @@ def estimate_vae_working_memory_flux(
     vae: AutoencoderKL,
     tile_size: int | None = None,
     device: torch.device | None = None,
+    *,
+    seamless: bool = False,
 ) -> WorkingMemoryEstimate:
     """Estimate the working memory required by the invocation in bytes.
+
+    A single pass that runs over row strips (`runs_in_strips`, which `seamless` is for) is priced on `vae.strips`,
+    every other one on `vae.flux`.
 
     `tile_size` is in output pixels and defaults to None, i.e. a single pass -- the existing call
     sites that pass no tile depend on that signature. When set, the operation is priced on its
@@ -757,7 +754,8 @@ def estimate_vae_working_memory_flux(
             score_h, score_w, dtype, batch_size=batch_size, device=device
         ),
     }
-    return _estimate(VAE_FLUX_SPEC, features, device)
+    strips = tile is None and runs_in_strips(vae, device, seamless=seamless)
+    return _estimate(VAE_STRIPS_SPEC if strips else VAE_FLUX_SPEC, features, device)
 
 
 # The FLUX.2 VAE runs one attention block at the bottom of the encoder and one at the top of the
@@ -798,7 +796,7 @@ def _strips_terms(features: Mapping[str, FeatureValue], values: Mapping[str, flo
         WorkingMemoryTerm("floor_margin", float(SHIPPED_MARGIN) * held, True),
     )
     strips = _larger_phase(_convolutions(features, values, pixels, samples=batch_size), floor)
-    return _peak_of_two_phases(strips, cast(int, features["score_matrix_bytes"]))
+    return _peak_of_two_phases(strips, cast(int, features["score_matrix_bytes"])) + _upcast_weights(features)
 
 
 # The FLUX.2 loaders avoid fp16 (as FLUX.1's do), and none of them goes through the generic VAE loader.
@@ -823,7 +821,7 @@ VAE_STRIPS_SPEC = register(
     EstimatorSpec(
         id="vae.strips",
         version=1,
-        coefficients=_convolution_coefficients("bf16", "fp32"),
+        coefficients=_convolution_coefficients("fp16", "bf16", "fp32"),
         platform_keys=_PLATFORM_KEYS,
         terms=_strips_terms,
         line=convolution_line,
@@ -1466,14 +1464,33 @@ def estimate_vae_working_memory_sd3(
     image_tensor: torch.Tensor,
     vae: AutoencoderKL,
     device: torch.device | None = None,
+    *,
+    seamless: bool = False,
 ) -> WorkingMemoryEstimate:
     """Estimate the working memory required by the invocation in bytes.
 
     `device` is where the VAE will run; it picks the convolution backend's coefficients and defaults to the session
-    device.
+    device. A pass that runs over row strips (`runs_in_strips`, which `seamless` is for) is priced on `vae.strips`,
+    every other one on `vae.sd3`.
     """
     device = device if device is not None else TorchDevice.choose_torch_device()
-    return _estimate(VAE_SD3_SPEC, _single_pass_features(operation, image_tensor, vae, device), device)
+    latent_scale_factor_for_operation = LATENT_SCALE_FACTOR if operation == "decode" else 1
+    height = latent_scale_factor_for_operation * image_tensor.shape[-2]
+    width = latent_scale_factor_for_operation * image_tensor.shape[-1]
+    dtype = vae_compute_dtype(vae)
+    batch_size = image_tensor.shape[0] if image_tensor.dim() >= 4 else 1
+    features: dict[str, FeatureValue] = {
+        "operation": operation,
+        "height": height,
+        "width": width,
+        "dtype": dtype_name(dtype),
+        "score_matrix_bytes": _vae_mid_block_score_matrix_bytes(
+            height, width, dtype, batch_size=batch_size, device=device
+        ),
+    }
+    if runs_in_strips(vae, device, seamless=seamless):
+        return _estimate(VAE_STRIPS_SPEC, features | {"tile": None, "batch_size": batch_size}, device)
+    return _estimate(VAE_SD3_SPEC, features, device)
 
 
 def estimate_untiled_vae_decode(

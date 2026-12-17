@@ -1258,10 +1258,3 @@ class TestUntiledPassOnAGpuRunsInStrips:
         vendored = torch.nn.Conv2d(1, 1, 1).to(torch.bfloat16)
 
         assert self._estimate(vae=vendored).estimator == VAE_FLUX2_SPEC.id
-
-    def test_an_fp16_vae_has_no_strips_line(self):
-        vae = _mock_bf16_vae()
-        vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.float16)])
-
-        with pytest.raises(ValueError, match=r"'vae\.strips' has no fp16 decode line"):
-            self._estimate(vae=vae)

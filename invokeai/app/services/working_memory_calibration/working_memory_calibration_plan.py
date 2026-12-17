@@ -80,8 +80,8 @@ which the loaders give bf16 whatever the configured dtype: `Flux2DiffusersModel`
 and `FluxSDNQDiffusersModel._load_vae` and `_load_sdnq_vae` (a plain or an SDNQ-quantized VAE folder). A FLUX.1
 Diffusers pipeline decodes with a standalone VAE, never its own."""
 
-_SD = DecodeLines("vae.sd", ("fp16", "fp32"), precision_setting=True)
-_FLUX = DecodeLines("vae.flux")
+_SD = DecodeLines("vae.sd", ("fp16", "fp32"), precision_setting=True, strips_estimator="vae.strips")
+_FLUX = DecodeLines("vae.flux", strips_estimator="vae.strips")
 _FLUX2 = DecodeLines("vae.flux2", strips_estimator="vae.strips")
 
 DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
@@ -90,7 +90,7 @@ DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
     BaseModelType.StableDiffusionXL: _SD,
     BaseModelType.StableDiffusionXLRefiner: _SD,
     # The SD3 VAE runs in the configured precision (`_sd3_dtype`).
-    BaseModelType.StableDiffusion3: DecodeLines("vae.sd3"),
+    BaseModelType.StableDiffusion3: DecodeLines("vae.sd3", strips_estimator="vae.strips"),
     # Z-Image decodes with a FLUX.1 VAE.
     BaseModelType.Flux: _FLUX,
     BaseModelType.ZImage: _FLUX,
@@ -105,7 +105,8 @@ DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
 """Per base, the estimator its decode node prices with and, where fixed, the dtypes it runs in."""
 
 STRIPS_CONV_BACKENDS: Final = ("cudnn", "miopen")
-"""The convolution backends of the CUDA and ROCm GPUs, where `runs_in_strips` holds for a FLUX.2 VAE."""
+"""The convolution backends of the CUDA and ROCm GPUs, where `runs_in_strips` holds. A generation with seamless axes
+decodes whole all the same; the plan's cases have none."""
 
 
 def decode_estimator(model: ModelConfig, platform: Optional[Platform]) -> str:
