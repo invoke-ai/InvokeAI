@@ -61,6 +61,14 @@ class ModelInstallServiceBase(ABC):
         """Return the event service base object associated with the installer."""
 
     @abstractmethod
+    def active_sources_for_preview(self) -> set[str] | None:
+        """Return reserved or active install sources, or None until a restored snapshot is available."""
+
+    @abstractmethod
+    def estimate_download_size(self, source: str) -> tuple[int, bool]:
+        """Return known download bytes and whether any file size is unknown for a catalog source."""
+
+    @abstractmethod
     def register_path(
         self,
         model_path: Union[Path, str],
