@@ -359,9 +359,11 @@ on.
   built-in values carry. Measurements that a fragmented GPU memory pool inflated, or taken while the VAE was only partly
   on the GPU, are left out, and the Model Manager shows those sizes as not counted. Larger decodes use whichever of the
   measured and the built-in estimate is larger. A tiled decode uses the measurements for each tile where they
-  need more than the built-in values, and keeps the built-in values for what tiling adds. Other models that decode the same way (for example, SD1.5 and SDXL
-  models when you calibrate an SDXL model) use the measurements too. Because the estimate decides when a large decode is
-  split into tiles up front, a calibration can change which large images are decoded in tiles.
+  need more than the built-in values, and keeps the built-in values for what tiling adds. A model whose untiled decode
+  runs in [strips](#tiled-vae-decode-and-encode) (FLUX.2 on NVIDIA and AMD GPUs) is measured in strips only: its tiled
+  decodes keep the built-in values. Other models that decode the same way (for example, SD1.5 and SDXL models when you
+  calibrate an SDXL model) use the measurements too. Because the estimate decides when a large decode is split into
+  tiles up front, a calibration can change which large images are decoded in tiles.
 - **Where it applies**: on this kind of GPU only (identical cards share it), and only while the software that affects
   memory stays the same: the operating system, the PyTorch and GPU runtime versions, the memory-related environment
   variables and Invoke's memory settings. After such a change Invoke goes back to the built-in values until you

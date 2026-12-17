@@ -169,7 +169,7 @@ def test_an_activation_without_variance_matches_the_whole_pass(strip_budget: int
 
 
 def test_bf16_comes_as_close_to_float32_as_the_whole_pass(strip_budget: int) -> None:
-    """The dtype the loaders use. The result is in it too, and the norms add no rounding of their own."""
+    """The dtype the loaders use. The result is in it too."""
     vae, latents, image = _vae(), _latents(height=9, width=7), _image(height=72, width=56)
     exact = (_whole_decode(vae, latents), _whole_encode(vae, image))
     vae, latents, image = vae.to(torch.bfloat16), latents.bfloat16(), image.bfloat16()
@@ -182,6 +182,21 @@ def test_bf16_comes_as_close_to_float32_as_the_whole_pass(strip_budget: int) -> 
     for operation, reference, whole_pass, result in zip(OPERATIONS, exact, whole, strips, strict=True):
         assert result.dtype is torch.bfloat16, operation
         assert error(result, reference) <= 1.25 * error(whole_pass, reference), operation
+
+
+def test_a_norm_over_bf16_activations_is_the_float32_norm_of_them(strip_budget: int) -> None:
+    """Statistics rounded to bf16 would move every value of the image alike, which a small mean error does not show."""
+    generator = torch.Generator().manual_seed(3)
+    x = (torch.randn(2, 32, 24, 16, generator=generator) * 3 + 40).bfloat16()
+    norm = torch.nn.GroupNorm(8, 32, dtype=torch.bfloat16)
+    with torch.no_grad():
+        norm.weight.copy_(torch.rand(32, generator=generator) + 0.5)
+        norm.bias.copy_(torch.randn(32, generator=generator))
+
+    scale, shift = vae_strips._scale_and_shift(norm, x)
+
+    expected = torch.nn.functional.group_norm(x.float(), 8, norm.weight.float(), norm.bias.float(), norm.eps)
+    torch.testing.assert_close(scale * x.float() + shift, expected, rtol=1e-4, atol=1e-4)
 
 
 @contextmanager
@@ -280,7 +295,8 @@ def test_the_pass_holds_the_tensors_its_estimate_counts(operation: str, height: 
     image's size, 128 channels wide, would be 256 MiB."""
     meta, dtype = torch.device("meta"), torch.bfloat16
     with meta:
-        # The meta device materializes the score matrix of the mid block's attention, which the GPUs' kernels do not.
+        # The meta device materializes the whole score matrix of the mid block's attention, which CUDA's kernel does
+        # not and Invoke's ROCm path computes in chunks.
         vae = AutoencoderKLFlux2(block_out_channels=(128, 256, 512, 512), mid_block_add_attention=False).to(dtype)
     with PeakDeviceBytes(meta) as allocated:
         if operation == "decode":

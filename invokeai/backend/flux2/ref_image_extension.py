@@ -140,10 +140,10 @@ def encode_reference_image(
         vae_dtype = vae_compute_dtype(vae)
         image_tensor = image_tensor.to(device=device, dtype=vae_dtype)
 
-        # Where SDPA materializes the encoder mid-block's attention matrix (MPS, and ROCm builds without the
-        # chunking guard), an untiled encode grows quadratically -- ~15GB at 1024px, hundreds of GB at the 2024px
-        # reference cap. With the ROCm guard the matrix is computed in chunks of at most 1 GiB, but such an encode
-        # is tiled all the same. On CUDA it stays linear but can still outgrow a small card (see
+        # Where SDPA materializes the encoder mid-block's attention matrix whole (MPS, and ROCm builds without the
+        # chunking guard), an untiled encode grows with the square of the pixels -- an estimated 4 GiB at 1024px, 65
+        # GiB at the 2024px reference cap. With the ROCm guard the matrix is computed in chunks of at most 1 GiB, but
+        # such an encode is tiled all the same. On CUDA it stays linear but can still outgrow a small card (see
         # reference_encode_tile_size).
         # A tiled encode is bounded by one tile. The VAE's default tile size equals its sample_size
         # (1024), which still OOMs per tile where the matrix materializes, so force a 512px tile.

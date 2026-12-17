@@ -263,14 +263,14 @@ own, rounded up to two decimals, so a refit that moves one shows in the data tes
   1.32-1.33x, where the counted floor alone lies 1.25-1.27x above them. Under `cudaMallocAsync` FLUX.1's encodes at
   16384 and 20480 px, its six latent-wide tensors on top, at 1.32x.
 - The strips' points are the FLUX.2 VAE over row strips (`invokeai/backend/util/vae_strips.py`) on the RX 9060 XT. The
-  strips' tensors grow evenly with the image, and MIOpen's workspaces add the same 0.1 GiB at every size. Two things
-  that were small beside a whole pass are not beside strips. At 768 and 1024 px a bf16 encode peaks in the mid block's
-  attention, whose score matrix is computed in chunks there: it allocated 742 and 823 MiB against 373 and 602 MiB under
-  cuDNN, whose attention is fused. And with the native allocator the driver held 0.1 to 1.2 GiB above the allocator's
-  reserve in a process's first run, by size and up to 1536 px: that encode took 1.55 GiB at 768 px but 1.38 at
-  1024 px, 2.59 at 1536 px and 2.60 at 2048 px, an fp32 encode 2.09 GiB at 1024 px and 2.49 at 1536 px. A second run
-  from 768 to 1536 px measured the same bytes. The line has to cover the sizes that take the most, which holds the
-  others at 1.39-1.98x; with expandable segments, Windows' default, only the bf16 encode at 512 px, at 1.55x.
+  strips' tensors grow evenly with the image, and MIOpen's workspaces add up to 0.3 GiB that do not grow with it. Two
+  things that were small beside a whole pass are not beside strips. At 768 and 1024 px a bf16 encode peaks in the mid
+  block's attention, whose score matrix is computed in chunks there: it allocated 742 and 823 MiB against 373 and
+  602 MiB under cuDNN, whose attention is fused. And with the native allocator the driver held 0.1 to 1.2 GiB above the
+  allocator's reserve in a process's first run at most sizes up to 2048 px: the bf16 encode took 1.55 GiB at 768 px but
+  1.38 at 1024 px, 2.59 at 1536 px and 2.60 at 2048 px, the fp32 encode 2.09 GiB at 1024 px and 2.49 at 1536 px. A
+  second run from 768 to 1536 px measured the same bytes. The line has to cover the sizes that take the most, which
+  holds the others at 1.39-1.98x; with expandable segments, Windows' default, only the bf16 encode at 512 px, at 1.55x.
 - The FLUX.2 denoise points are the Klein 4B width at 1440px with a 77-token caption, 8177 tokens, on both cards: the
   native allocator served them from 1676 MiB (RTX 4090) and 1879 MiB (RX 9060 XT), while the 512-token caption at
   8612 tokens took 2382 and 2577 MiB. The line has to cover the latter. Under `cudaMallocAsync` and expandable

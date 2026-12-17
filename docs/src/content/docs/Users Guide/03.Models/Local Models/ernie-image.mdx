@@ -34,9 +34,9 @@ encoder about 7.7 GB. The three steps of a generation need VRAM one after anothe
 - **Denoising** needs the transformer. The encoder does not have to fit beside it: the model cache moves
   it out of VRAM when the transformer needs the room.
 - **Decoding** needs the FLUX.2 VAE (a few hundred MB) and, on top of it, working memory. On Nvidia and AMD
-  GPUs the decode runs in strips and takes about 1.1 GB at 1024×1024 and 2.1 GB at 1536×1536 on Nvidia,
-  1.4 GB and 2.4 GB on AMD. InvokeAI reserves this memory before the decode and moves the transformer out of
-  VRAM if the two don't fit together.
+  GPUs the decode runs in strips and takes about 1.1 GB at 1024×1024 and 2.1 GB at 1536×1536 on Nvidia, and
+  1.4 GB and 2.4 GB on AMD under Windows. On AMD under Linux, InvokeAI reserves 2.0 GB and 3.6 GB for it. The
+  memory is reserved before the decode, and the transformer moves out of VRAM if the two don't fit together.
 
 On smaller cards, [Low-VRAM mode](/configuration/optimization/low-vram-mode/) lets InvokeAI stream models
 that don't fit entirely in VRAM.

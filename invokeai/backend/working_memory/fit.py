@@ -51,10 +51,10 @@ A measurement whose demand includes an analytic term of its estimate fits no lin
 line from above where it holds an upper bound (`bounds.line_bounds`). The VAE mid-block score matrix is not such a
 term: an estimate reserves the larger of it and the convolutions, which peak apart, and on the builds that materialize
 it the convolutions stay the larger over the measured sizes (`vae_working_memory._peak_of_two_phases`); the CUDA points
-that force a math kernel are out of fit. Over row strips two MIOpen points do peak in the attention, above what the
-term prices; the line covers them, and the pass's counted floor keeps the estimate right past the measured sizes
-(`vae_working_memory._strips_terms`). Nor is a tiled VAE operation's floor, which the estimate reserves where it is the
-larger phase (above).
+that force a math kernel are out of fit. Over row strips MIOpen's bf16 encodes at 768 and 1024 px do peak in the
+attention, above what the term prices; the line covers them, and the pass's counted floor keeps the estimate right past
+the measured sizes (`vae_working_memory._strips_terms`). Nor is a tiled VAE operation's floor, which the estimate
+reserves where it is the larger phase (above).
 
 A point that bounds its estimate from below only (`MeasuredPoint.holds_upper_bound`, a `probe_demand` window) takes no
 part in the envelope: the fresh-process points cap a line. A fresh-process point that caps nothing (a VAE operation on a

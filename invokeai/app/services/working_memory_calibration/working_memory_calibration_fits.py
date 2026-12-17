@@ -235,9 +235,9 @@ def model_lines(
     by every model's counted windows (`exclusions`) of its environment that join the same user line, as estimates read
     it: those whose estimator resolves to the same carrying entry on the environment's platform. Its sizes also show,
     as not counted, the sizes only excluded windows measured. A window of any other estimator measured no line here, and
-    counts among the model's windows that fit none. A line whose ``<operation>_<dtype>`` the model's decode prices on
-    another estimator of `priced_on`, and not on this one, is not priced: its windows still feed the lines of the
-    models that do price on its estimator.
+    counts among the model's windows that fit none. In `current_env`, a line of an estimator `priced_on` does not name
+    is not priced where it names others: the decode no longer reads it untiled, whatever the dtype. Its windows still
+    feed the estimates of the models that price on its estimator, and the tiles of those that tile on it.
 
     The sizes, window counts and contributors show every such window, those of runs still running (`held_back`)
     included, so a running calibration shows what it measured so far; the windows of an aborted attempt show as not
@@ -314,13 +314,13 @@ def model_lines(
         return found
 
     priced_now = set(priced_on)
+    # What the decode prices with on a GPU that is not here is not known, so nothing is priced elsewhere then.
+    estimators_now = {estimator for estimator, _ in priced_now} if current_env is not None else set()
 
-    def priced_elsewhere(estimator: str, suffix: str) -> bool:
-        """Whether the model's decode prices ``<operation>_<dtype>`` with another estimator and not with this one: the
-        line's windows measured an estimator the decode no longer uses."""
-        return (estimator, suffix) not in priced_now and any(
-            other_suffix == suffix and other != estimator for other, other_suffix in priced_now
-        )
+    def priced_elsewhere(estimator: str) -> bool:
+        """Whether the model's decode prices with other estimators only: the line's windows measured one it no longer
+        uses for an untiled decode."""
+        return bool(estimators_now) and estimator not in estimators_now
 
     line_ids = set(own)
     if current_env is not None:
@@ -342,7 +342,7 @@ def model_lines(
         found_fit = env_fit(env_id)
         env, platform, fit = found_fit.env, found_fit.platform, found_fit.fit
         spec = specs.get(estimator)
-        priced = spec is not None and spec.version == version and not priced_elsewhere(estimator, suffix)
+        priced = spec is not None and spec.version == version and not priced_elsewhere(estimator)
         carrier = carrier_of(estimator, version, platform)
         line: Optional[UserLine] = None
         if priced and fit is not None and carrier is not None:

@@ -300,11 +300,17 @@ def provenance(point: Point, facts: Mapping[str, Any], date: str) -> str:
         if point.tile is None
         else f"tile field {point.tile}, a {applied_tile(point.family, point.tile)}px tile"
     )
+    node = _NODES[(point.family, point.operation)]
+    run = (
+        f"the whole pass its tiled lines sit on, in the window of `{node}`, which runs row strips on a GPU instead"
+        if _is_whole_pass(point)
+        else f"run as `{node}` runs it inside its model_on_device window"
+    )
     return (
         f"scripts/calibrate_vae_tiling_working_memory.py ({date}): {fresh_points.runtime_provenance(facts)}. "
-        f"Random-init {vae}, {point.operation} {tiling}, run as `{_NODES[(point.family, point.operation)]}` runs it "
-        "inside its model_on_device window; memory does not depend on weight values. A fresh process with the "
-        "server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+        f"Random-init {vae}, {point.operation} {tiling}, {run}; memory does not depend on weight values. A fresh "
+        "process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, "
+        "allocator retry or spill."
     )
 
 

@@ -35,8 +35,8 @@ encoder लगभग 7.7 GB का। किसी जनरेशन के त
   तो model cache उसे VRAM से बाहर कर देता है।
 - **Decoding** को FLUX.2 VAE (कुछ सौ MB) चाहिए और, उसके ऊपर, decode के लिए working memory।
   यह Nvidia और AMD GPUs पर strips में चलता है और Nvidia पर 1024×1024 पर लगभग 1.1 GB और 1536×1536 पर 2.1 GB लेता है,
-  AMD पर 1.4 GB और 2.4 GB। InvokeAI decode से पहले इसे reserve करता है, और अगर दोनों साथ फ़िट न हों तो transformer को VRAM से
-  बाहर कर देता है।
+  और Windows पर AMD के साथ 1.4 GB और 2.4 GB। Linux पर AMD के साथ InvokeAI इसके लिए 2.0 GB और 3.6 GB reserve करता है।
+  यह memory decode से पहले reserve होती है, और अगर दोनों साथ फ़िट न हों तो InvokeAI transformer को VRAM से बाहर कर देता है।
 
 छोटे cards पर, [Low-VRAM मोड](/configuration/optimization/low-vram-mode/) InvokeAI को ऐसे models stream करने देता है
 जो पूरी तरह VRAM में फ़िट नहीं होते।

@@ -348,7 +348,10 @@ entonces.
   llevan los valores integrados. Las mediciones infladas por un pool de memoria de GPU fragmentado, o tomadas mientras el VAE solo estaba parcialmente
   en la GPU, se excluyen, y el Model Manager muestra esos tamaños como no contabilizados. Las decodificaciones más grandes usan la mayor de las dos
   estimaciones, la medida o la integrada. Una decodificación con mosaicos usa las mediciones para cada mosaico cuando
-  necesitan más que los valores integrados, y mantiene los valores integrados para lo que añade la división en mosaicos. Otros modelos que decodifican de la misma forma (por ejemplo, los modelos SD1.5 y SDXL
+  necesitan más que los valores integrados, y mantiene los valores integrados para lo que añade la división en mosaicos. Un
+  modelo cuya decodificación sin mosaicos se ejecuta por [franjas](#tiled-vae-decode-and-encode) (FLUX.2 en GPU NVIDIA y
+  AMD) solo se mide por franjas: sus decodificaciones con mosaicos mantienen los valores integrados. Otros modelos que
+  decodifican de la misma forma (por ejemplo, los modelos SD1.5 y SDXL
   cuando calibras un modelo SDXL) también usan las mediciones. Como la estimación decide cuándo una decodificación grande se
   divide en mosaicos de antemano, una calibración puede cambiar qué imágenes grandes se decodifican en mosaicos.
 - **Dónde se aplica**: solo en este tipo de GPU (las tarjetas idénticas la comparten), y solo mientras el software que afecta a la
