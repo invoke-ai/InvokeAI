@@ -31,6 +31,13 @@ from invokeai.backend.flux2.denoise_working_memory import (
     estimate_flux2_denoise_working_memory,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader
+from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
+from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
+from invokeai.backend.patches.lora_conversions.flux_bfl_peft_lora_conversion_utils import (
+    lora_model_from_flux2_bfl_peft_state_dict,
+)
+from invokeai.backend.patches.lora_conversions.flux_lora_constants import FLUX_LORA_TRANSFORMER_PREFIX
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
@@ -85,6 +92,7 @@ def _estimate(
     text=512,
     batch=1,
     loras=0,
+    lora_patches=None,
     control_blocks=0,
     mask=None,
     resident=False,
@@ -96,7 +104,7 @@ def _estimate(
         ref_image_seq_len=refs,
         text_seq_len=text,
         batch_size=batch,
-        lora_count=loras,
+        lora_patches=lora_patches if lora_patches is not None else [(ModelPatchRaw({}), 1.0)] * loras,
         control_blocks=control_blocks,
         regional_attn_mask=mask,
         weights_resident=resident,
@@ -176,6 +184,75 @@ class TestEstimate:
 
         assert features["streamed_layer_bytes"] == 64 * 34
 
+    @pytest.mark.parametrize(
+        "layer, weight, residual",
+        [
+            # Streamed packed bytes, the second dequantization (bf16 copy, Q8_0 intermediates and packed bytes) and the
+            # residual at float32 plus its bf16 cast.
+            (
+                {"lokr_w1": torch.randn(4, 4), "lokr_w2": torch.randn(16, 16)},
+                1.0,
+                64 * 68 + (64 * 64 * (2 + 2) + 64 * 68) + 64 * 64 * (4 + 2),
+            ),
+            # The patcher skips a LoRA of weight 0.
+            ({"lokr_w1": torch.randn(4, 4), "lokr_w2": torch.randn(16, 16)}, 0.0, None),
+            # A low-rank layer adds only its output; DoRA's update is the DoRA term's.
+            ({"lora_down.weight": torch.randn(2, 64), "lora_up.weight": torch.randn(64, 2)}, 1.0, None),
+            (
+                {
+                    "lora_down.weight": torch.randn(2, 64),
+                    "lora_up.weight": torch.randn(64, 2),
+                    "dora_scale": torch.rand(64, 1) + 1,
+                },
+                1.0,
+                None,
+            ),
+        ],
+        ids=["lokr", "lokr-weight-0", "low-rank", "dora"],
+    )
+    def test_a_dense_sidecar_on_a_gguf_layer_reserves_its_residual(self, layer, weight, residual):
+        """A sidecar LoKR on a GGUF linear dequantizes the weight again after the plain forward and builds the full
+        residual beside it. #9966 measured that on an RTX 4090: a 3072x12288 Q8_0 linear with a full-size LoKr took 6.0
+        bytes per element where the dequant transient reserved 4.0. A Q8_0 weight stores 68 bytes per row of 64."""
+        model = torch.nn.Module()
+        model.proj = torch.nn.Linear(64, 64, bias=False)
+        quantized = GGMLTensor(
+            torch.zeros(64, 68, dtype=torch.uint8), GGMLQuantizationType.Q8_0, torch.Size([64, 64]), torch.bfloat16
+        )
+        model.proj.weight = torch.nn.Parameter(quantized, requires_grad=False)
+        patch = ModelPatchRaw({FLUX_LORA_TRANSFORMER_PREFIX + "proj": any_lora_layer_from_state_dict(layer)})
+
+        with ATTENTION["cuda"].answers():
+            estimate = _estimate(model, lora_patches=[(patch, weight)])
+
+        assert estimate.features.get("sidecar_residual_bytes") == residual
+        assert estimate.features["dequant_transient_bytes"] == 64 * 64 * (2 + 2) + 64 * 68
+
+    def test_a_bfl_low_rank_lora_on_the_final_modulation_reserves_its_residual(self):
+        """A BFL-format LoRA's `final_layer.adaLN_modulation.1` lands on `norm_out.linear` wrapped to swap the output
+        halves. The wrapper is no `LoRALayer`, so the forward aggregates it like a dense layer, and so does the
+        estimate."""
+        model = torch.nn.Module()
+        model.norm_out = torch.nn.Module()
+        model.norm_out.linear = torch.nn.Linear(64, 64, bias=False)
+        quantized = GGMLTensor(
+            torch.zeros(64, 68, dtype=torch.uint8), GGMLQuantizationType.Q8_0, torch.Size([64, 64]), torch.bfloat16
+        )
+        model.norm_out.linear.weight = torch.nn.Parameter(quantized, requires_grad=False)
+        patch = lora_model_from_flux2_bfl_peft_state_dict(
+            {
+                "diffusion_model.final_layer.adaLN_modulation.1.lora_A.weight": torch.randn(2, 64),
+                "diffusion_model.final_layer.adaLN_modulation.1.lora_B.weight": torch.randn(64, 2),
+            }
+        )
+        assert isinstance(patch.layers[FLUX_LORA_TRANSFORMER_PREFIX + "norm_out.linear"], SwappedHalvesLayerPatch)
+
+        with ATTENTION["cuda"].answers():
+            estimate = _estimate(model, lora_patches=[(patch, 1.0)])
+
+        streamed, second_dequantization, residual = 64 * 68, 64 * 64 * (2 + 2) + 64 * 68, 64 * 64 * (4 + 2)
+        assert estimate.features["sidecar_residual_bytes"] == streamed + second_dequantization + residual
+
     @pytest.mark.parametrize("side, batch", [(4608, 1), (9124, 1), (9124, 2)])
     def test_a_regional_mask_reserves_the_bias_and_a_padded_copy_per_sample(self, side, batch):
         """The memory-efficient kernel a masked forward runs on pads an unaligned bias into a new tensor; no point
@@ -201,7 +278,7 @@ class TestEstimate:
                 ref_image_seq_len=0,
                 text_seq_len=512,
                 batch_size=1,
-                lora_count=0,
+                lora_patches=[],
                 device=torch.device("cpu"),
                 dtype=dtype,
             )
@@ -349,7 +426,7 @@ class TestLegacyReservation:
                     ref_image_seq_len=refs,
                     text_seq_len=caption,
                     batch_size=batch,
-                    lora_count=loras,
+                    lora_patches=[(ModelPatchRaw({}), 1.0)] * loras,
                     regional_attn_mask=regional_mask,
                     device=attention_build.device,
                     dtype=torch.bfloat16,

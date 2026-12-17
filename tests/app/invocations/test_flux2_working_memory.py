@@ -15,7 +15,7 @@ points leave out. The tests here pin how the estimates are composed and what the
 each line's slope from the shipped data.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -32,6 +32,7 @@ from invokeai.backend.flux2.denoise_working_memory import (
 )
 from invokeai.backend.flux2.extensions.regional_prompting_extension import Flux2RegionalPromptingExtension
 from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.util.attention import (
     SDPA_MATH_BYTES_PER_SCORE_ELEMENT,
     _diffusers_attention_dispatch,
@@ -116,7 +117,7 @@ def _estimate(
             ref_image_seq_len=ref_image_seq_len,
             text_seq_len=text_seq_len,
             batch_size=batch_size,
-            lora_count=num_loras,
+            lora_patches=[(ModelPatchRaw({}), 1.0)] * num_loras,
             regional_attn_mask=torch.empty((side, side), device="meta") if regional else None,
             device=device,
             dtype=torch.bfloat16,
@@ -370,9 +371,10 @@ class TestFlux2DenoiseRequestsWorkingMemory:
         on_device=None,
         negative_tokens: int | None = None,
         regional_mask: torch.Tensor | None = None,
+        lora_patches: list[tuple[ModelPatchRaw, float]] | None = None,
     ):
         """Drive `_run_diffusion` up to the transformer load and return the reservation of the estimate it hands
-        `model_on_device()`.
+        `model_on_device()`. `lora_patches`, when given, stands in for the LoRAs the node loads.
 
         `transformer` replaces the mocked model the node reads before locking. It has to be a real
         module for anything that walks the module tree: a `MagicMock` iterates empty, so an int8
@@ -449,6 +451,11 @@ class TestFlux2DenoiseRequestsWorkingMemory:
             _priced_on_denoise_platform(),
             pytest.raises(_StopBeforeLoad),
             patch.object(Flux2RegionalPromptingExtension, "_prepare_restricted_attn_mask", return_value=regional_mask),
+            (
+                patch.object(Flux2DenoiseInvocation, "_materialize_lora_patches", return_value=lora_patches)
+                if lora_patches is not None
+                else nullcontext()
+            ),
         ):
             invocation._run_diffusion(context)
 
@@ -1110,6 +1117,39 @@ class TestTheInt8DequantTransientReachesTheReservation:
 
         added = harness._run(num_ref_tokens=0, transformer=dense_model) - harness._run(num_ref_tokens=0)
         assert added == (64 * 64 + 64) * torch.bfloat16.itemsize
+
+
+class TestTheGGUFSidecarResidualReachesTheReservation:
+    def test_a_lokr_on_a_gguf_build_reserves_its_residual_and_a_lora_of_weight_0_does_not(self):
+        """A sidecar LoKR dequantizes a GGUF weight again and builds the full residual beside it, which the node has
+        to hand the cache; a low-rank LoRA and a LoRA of weight 0, which the patcher skips, add only the per-LoRA
+        allowance both pay. A Q8_0 weight stores 68 bytes per row of 64."""
+        from gguf import GGMLQuantizationType
+
+        from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
+        from invokeai.backend.patches.lora_conversions.flux_lora_constants import FLUX_LORA_TRANSFORMER_PREFIX
+        from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+
+        model = torch.nn.Module()
+        model.proj = torch.nn.Linear(64, 64, bias=False)
+        quantized = GGMLTensor(
+            torch.zeros(64, 68, dtype=torch.uint8), GGMLQuantizationType.Q8_0, torch.Size([64, 64]), torch.bfloat16
+        )
+        model.proj.weight = torch.nn.Parameter(quantized, requires_grad=False)
+
+        def lora(values: dict[str, torch.Tensor]) -> ModelPatchRaw:
+            return ModelPatchRaw({FLUX_LORA_TRANSFORMER_PREFIX + "proj": any_lora_layer_from_state_dict(values)})
+
+        lokr = lora({"lokr_w1": torch.randn(4, 4), "lokr_w2": torch.randn(16, 16)})
+        low_rank = lora({"lora_down.weight": torch.randn(2, 64), "lora_up.weight": torch.randn(64, 2)})
+        harness = TestFlux2DenoiseRequestsWorkingMemory()
+
+        def reserved(patches: list[tuple[ModelPatchRaw, float]]) -> int:
+            return harness._run(num_ref_tokens=0, transformer=model, lora_patches=patches)
+
+        streamed, second_dequantization, residual = 64 * 68, 64 * 64 * (2 + 2) + 64 * 68, 64 * 64 * (4 + 2)
+        assert reserved([(lokr, 1.0)]) - reserved([(low_rank, 1.0)]) == streamed + second_dequantization + residual
+        assert reserved([(lokr, 0.0)]) == reserved([(low_rank, 1.0)])
 
 
 class TestTheSidecarDecisionReachesThePatcher:

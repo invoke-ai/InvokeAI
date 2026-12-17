@@ -91,18 +91,23 @@ The analytic terms:
   adapter over the plain forward. It is not measured for FLUX.2.
 - Half a GiB per LoRA and sample for the existing sidecar activation allowance. DoRA additionally prices
   its factors and its largest projection or norm pass from the loaded adapter shapes.
+- The residual of a sidecar layer that is no low-rank LoRA and no DoRA (LoKR, LoHA, a full or merged layer) on a GGUF,
+  fp8-stored or streamed layer: per forward it dequantizes or copies the weight again and builds the full residual
+  beside it (`sidecar_residual_bytes`, shared with Krea-2 and Qwen-Image). Once, for the largest such layer. DoRA is the
+  term above's, and a LoRA of weight 0, which the patcher skips, adds nothing.
 - The dequantization copy an int8_tensorwise, nvfp4 or GGUF build materializes per quantized linear and forward,
   alive alongside the activations and invisible to them (`peak_dequant_transient_bytes`); zero for every other build.
 - The compute-dtype copies of a layer's float8-stored weights that FP8 Storage, or a kept fp8 checkpoint, widens per
   forward (`peak_fp8_cast_transient_bytes`); zero for every other build.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Final, Optional, cast
 
 import torch
 
 from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
 from invokeai.backend.patches.layers.dora_layer import DoRALayer, WeightDecomposedLayer
 from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoRALayer
 from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
@@ -115,6 +120,7 @@ from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import Line, off_line_reasons
 from invokeai.backend.working_memory.platform import platform_for
+from invokeai.backend.working_memory.sidecar_residual import sidecar_residual_bytes
 from invokeai.backend.working_memory.spec import EstimatorSpec, register
 
 FLUX2_ATTENTION_HEAD_DIM: Final = 128
@@ -185,6 +191,7 @@ def _terms(features: Mapping[str, FeatureValue], values: Mapping[str, float]) ->
     streamed_layer_bytes = cast(int, features.get("streamed_layer_bytes", 0))
     padded_bias_bytes = cast(int, features.get("padded_bias_bytes", 0))
     dora_patch_bytes = cast(int, features.get("dora_patch_bytes", 0))
+    sidecar_residual = cast(int, features.get("sidecar_residual_bytes", 0))
     return (
         WorkingMemoryTerm.fitted("activations", f"k_{suffix}", cast(int, features["tokens"]) * batch, values),
         WorkingMemoryTerm.fitted("base", f"b_{suffix}", 1, values),
@@ -195,6 +202,7 @@ def _terms(features: Mapping[str, FeatureValue], values: Mapping[str, float]) ->
         WorkingMemoryTerm("control_hints", hint_bytes, True),
         WorkingMemoryTerm("lora_patches", cast(int, features["lora_count"]) * batch * _LORA_PATCH_BYTES, True),
         *((WorkingMemoryTerm("dora_patches", dora_patch_bytes, True),) if dora_patch_bytes else ()),
+        *((WorkingMemoryTerm("sidecar_patch_residual", sidecar_residual, True),) if sidecar_residual else ()),
         WorkingMemoryTerm("dequant_transient", cast(int, features["dequant_transient_bytes"]), True),
         WorkingMemoryTerm("fp8_cast_transient", cast(int, features["fp8_cast_transient_bytes"]), True),
     )
@@ -265,6 +273,13 @@ def flux2_dora_patch_bytes(
             retained += _patch_tensor_bytes(dora.tensors(), dtype)
             scratch = max(scratch, _dora_projection_workspace_bytes(module, dora, dtype, rows, wrapped=wrapped))
     return retained + scratch
+
+
+def _is_dora(layer: BaseLayerPatch) -> bool:
+    """Whether `flux2_dora_patch_bytes` prices `layer`."""
+    if isinstance(layer, SwappedHalvesLayerPatch):
+        layer = layer.layer
+    return isinstance(layer, (WeightDecomposedLayer, FusedInputDoRALayer))
 
 
 def _patch_tensor_bytes(tensors: Iterable[torch.Tensor | None], dtype: torch.dtype) -> int:
@@ -346,7 +361,7 @@ def estimate_flux2_denoise_working_memory(
     ref_image_seq_len: int,
     text_seq_len: int,
     batch_size: int,
-    lora_count: int,
+    lora_patches: Sequence[tuple[ModelPatchRaw, float]],
     dora_patch_bytes: int = 0,
     control_blocks: int = 0,
     regional_attn_mask: Optional[torch.Tensor] = None,
@@ -358,10 +373,12 @@ def estimate_flux2_denoise_working_memory(
 
     `transformer` is the model about to be locked, read unlocked for its dequantization and fp8 cast transients, and
     `hidden_size` its width. `image_seq_len`, `ref_image_seq_len` and `text_seq_len` are one sample's token counts, the
-    longer caption of a CFG pair, and `batch_size` the samples the forward runs. `control_blocks` is the
-    Fun-ControlNet branch's block count, 0 without one. `regional_attn_mask` is regional prompting's mask, which the
-    forward passes as an additive bias. `weights_resident` is True only where the caller knows every weight stays on
-    the device for the forward; otherwise the largest layer, which partial loading would stream, is reserved too.
+    longer caption of a CFG pair, and `batch_size` the samples the forward runs. `lora_patches` are the LoRAs the
+    node patches the transformer with and their weights, `dora_patch_bytes` what their DoRA layers need.
+    `control_blocks` is the Fun-ControlNet branch's block count, 0 without one. `regional_attn_mask` is regional
+    prompting's mask, which the forward passes as an additive bias. `weights_resident` is True only where the caller
+    knows every weight stays on the device for the forward; otherwise the largest layer, which partial loading would
+    stream, is reserved too.
     """
     dtype_name = _DTYPE_NAMES.get(dtype)
     if dtype_name is None or hidden_size not in FLUX2_HIDDEN_SIZES:
@@ -394,11 +411,21 @@ def estimate_flux2_denoise_working_memory(
             # including to a forced `math` backend.
             via_diffusers_dispatch=True,
         ),
-        "lora_count": lora_count,
+        "lora_count": len(lora_patches),
         "control_blocks": control_blocks,
         "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(transformer, dtype),
     }
     if dora_patch_bytes:
         features["dora_patch_bytes"] = dora_patch_bytes
+    residual = sidecar_residual_bytes(
+        transformer,
+        [patch for patch, weight in lora_patches if weight != 0],
+        FLUX_LORA_TRANSFORMER_PREFIX,
+        dtype,
+        weights_resident,
+        skip_layer=_is_dora,
+    )
+    if residual:
+        features["sidecar_residual_bytes"] = residual
     return FLUX2_DENOISE_SPEC.estimate(features, device)

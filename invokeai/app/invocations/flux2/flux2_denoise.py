@@ -510,7 +510,7 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
                 # broadcasts the two, so `x` is the only thing that knows how many samples actually go through the
                 # transformer. Reference latents are repeated to match it (`ensure_batch_size` below).
                 batch_size=x.shape[0],
-                lora_count=len(lora_patches),
+                lora_patches=lora_patches,
                 dora_patch_bytes=flux2_dora_patch_bytes(
                     transformer_info.model,
                     lora_patches,
