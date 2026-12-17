@@ -18,7 +18,7 @@ En las tablas, <kbd>Mod</kbd> significa <kbd>Ctrl</kbd> en Windows y Linux y <kb
 - Mientras escribes en un campo de texto, los atajos de una sola tecla no hacen nada, para que nunca se interrumpa lo que escribes. Los atajos que tienen sentido al escribir un prompt siguen funcionando ahí: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, las teclas del historial de prompts y del peso del prompt, Open Project Switcher, Open Settings, la paleta de comandos y las teclas de foco de regiones y widgets.
 - Mientras hay un diálogo abierto, solo funciona el atajo de la paleta de comandos.
 - Un menú o una lista abiertos conservan sus propias teclas de flecha, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> y teclas de letras.
-- <kbd>Space</kbd> o <kbd>Enter</kbd> sin modificadores sobre un botón o mosaico con el foco siempre lo pulsan, sea cual sea el atajo. Del mismo modo, un control deslizante o un grupo de botones de opción con el foco conservan sus teclas de flecha, <kbd>Home</kbd> y <kbd>End</kbd>.
+- <kbd>Space</kbd> o <kbd>Enter</kbd> sin modificadores sobre un botón o mosaico con el foco siempre lo pulsan, sea cual sea el atajo. Del mismo modo, un control deslizante, un grupo de botones de opción o un tirador de cambio de tamaño con el foco conservan sus teclas de flecha, <kbd>Home</kbd> y <kbd>End</kbd>.
 - Algunos atajos, como el zoom <kbd>Mod</kbd>+<kbd>1</kbd> del Canvas, también son atajos del navegador. Solo funcionan cuando el navegador pasa las teclas a la página.
 
 El chip **Shortcuts** de la barra de estado enumera las teclas de lo que tenga el foco, incluidos los gestos de puntero del Canvas y las teclas que se mantienen pulsadas y que no se pueden personalizar, como mantener <kbd>C</kbd> para la herramienta de marco.
@@ -187,7 +187,7 @@ Estos funcionan mientras la Preview tiene el foco. Las teclas de recuperación y
 | <kbd>C</kbd> | Swap comparison images | Intercambia las dos imágenes que se comparan |
 | <kbd>M</kbd> | Next comparison mode | Cambia al siguiente modo de comparación mientras comparas |
 | <kbd>Esc</kbd> | Cancel or exit compare | Cancela **Select for compare** mientras espera una segunda imagen, o cierra la comparación |
-| <kbd>R</kbd> | Remix | Recupera los ajustes de la imagen, excepto la semilla |
+| <kbd>R</kbd> | Remix | Recupera los ajustes de la imagen, excepto la semilla, y pone el modo de semilla en Random |
 | <kbd>A</kbd> | Recall All | Recupera todos los ajustes de la imagen |
 | <kbd>S</kbd> | Recall Seed | Recupera la semilla |
 | <kbd>P</kbd> | Recall Prompts | Recupera los prompts |
@@ -203,9 +203,9 @@ Estos funcionan mientras la galería tiene el foco. Consulta la [referencia de l
 | Teclas de flecha, o <kbd>Alt</kbd>+teclas de flecha | Gallery navigation up, right, down, left | Pasa al siguiente elemento y lo selecciona |
 | <kbd>Shift</kbd>+teclas de flecha | Extend gallery selection up, right, down, left | Amplía la selección |
 | <kbd>Mod</kbd>+teclas de flecha | Move gallery focus up, right, down, left without selecting | Mueve el foco sin cambiar la selección |
-| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery images on page | Selecciona todos los elementos de la página |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery items | Selecciona todos los elementos de la vista actual, incluidos los que aún no se han cargado, hasta 10.000 |
 | <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Delete gallery selection | Elimina los elementos seleccionados |
-| <kbd>R</kbd> | Remix | Recupera los ajustes de la imagen seleccionada, excepto la semilla |
+| <kbd>R</kbd> | Remix | Recupera los ajustes de la imagen seleccionada, excepto la semilla, y pone el modo de semilla en Random |
 | <kbd>.</kbd> | Toggle gallery image star | Marca o desmarca con estrella los elementos seleccionados |
 | <kbd>Esc</kbd> | Cancel or exit compare | Cancela **Select for compare** mientras espera una segunda imagen, o cierra la comparación |
 
@@ -221,26 +221,36 @@ Mientras el Image Map tiene el foco, <kbd>Esc</kbd> ejecuta **Clear cluster sele
 
 ## Timeline
 
-These work while a key press is aimed at the Timeline. You can change them in Settings, where they are listed under **App** with names starting "Timeline:".
+Estos funcionan cuando una pulsación de tecla va dirigida a la Timeline. Puedes cambiarlos en Settings, donde aparecen en **App** con nombres que empiezan por «Timeline:».
 
-| Keys | What it does |
+| Teclas | Qué hace |
 | --- | --- |
-| <kbd>S</kbd> | Splits the selected clip, and its linked clip, at the playhead |
-| <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Deletes the selected clip and its linked clip |
-| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undoes the last timeline edit |
-| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redoes the last timeline edit |
+| <kbd>S</kbd> | Divide el clip seleccionado, y su clip vinculado, en el cabezal de reproducción |
+| <kbd>R</kbd> | Activa o desactiva la herramienta Range. Arrastra sobre un clip de vídeo o una región para elegir qué regenerar, o sobre la regla o una parte vacía de una pista para marcar de entrada a salida |
+| <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Elimina el clip seleccionado y su clip vinculado, o la región de generación seleccionada |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Deshace la última edición de la timeline |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> o <kbd>Mod</kbd>+<kbd>Y</kbd> | Rehace la última edición de la timeline |
+| <kbd>Space</kbd> | Reproduce o pausa la secuencia en el monitor, o solo de entrada a salida cuando está marcado; mantenida, actúa una vez |
+| <kbd>K</kbd> | Pausa la secuencia |
+| <kbd>Home</kbd> o <kbd>End</kbd> | Lleva el cabezal al inicio o al final de la secuencia |
+| <kbd>I</kbd> o <kbd>O</kbd> | Marca la entrada o la salida en el cabezal; en ambos casos el rango incluye el fotograma del cabezal, así que <kbd>I</kbd> y luego <kbd>O</kbd> sin moverlo marcan ese único fotograma. Se guarda con la secuencia y lo usa «In to out» de Render. Sin el otro extremo, o con él en el lado equivocado, la entrada llega hasta el final de la secuencia y la salida desde su inicio |
+| <kbd>Alt</kbd>+<kbd>X</kbd> | Borra la entrada y la salida |
+| <kbd>Shift</kbd>+<kbd>L</kbd> | Activa o desactiva la reproducción en bucle: repite de entrada a salida, o toda la secuencia si no están marcadas |
 
-These act on the focused clip or the ruler and cannot be changed:
+Estos actúan sobre el clip o la región de generación con el foco, o sobre la regla, y no se pueden cambiar:
 
-| Keys | What it does |
+| Teclas | Qué hace |
 | --- | --- |
-| <kbd>Enter</kbd> or <kbd>Space</kbd> | Selects the focused clip |
-| <kbd>←</kbd> or <kbd>→</kbd> | Moves the focused clip, and its linked clip, one frame earlier or later |
-| <kbd>Alt</kbd>+<kbd>←</kbd> or <kbd>Alt</kbd>+<kbd>→</kbd> | Trims the start of the focused clip by one frame |
-| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> | Trims the end of the focused clip by one frame |
-| <kbd>Alt</kbd>+<kbd>↑</kbd> or <kbd>Alt</kbd>+<kbd>↓</kbd> | Moves the focused clip to the track of its kind above or below |
-| <kbd>Esc</kbd> | Cancels a clip drag in progress |
-| <kbd>←</kbd> or <kbd>→</kbd> on the ruler | Moves the playhead one frame; with <kbd>Shift</kbd>, one second |
-| <kbd>Home</kbd> or <kbd>End</kbd> on the ruler | Moves the playhead to the start or the end of the sequence |
+| <kbd>Enter</kbd> | Selecciona el clip o la región con el foco |
+| <kbd>Space</kbd> | Reproduce o pausa la secuencia, como en cualquier parte de la Timeline |
+| <kbd>←</kbd> o <kbd>→</kbd> | Mueve el clip con el foco, y su clip vinculado, o la región con el foco un fotograma antes o después |
+| <kbd>Alt</kbd>+<kbd>←</kbd> o <kbd>Alt</kbd>+<kbd>→</kbd> | Recorta el inicio del clip con el foco en un fotograma |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> o <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd> | Recorta el final del clip o la región con el foco en un fotograma |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> o <kbd>Alt</kbd>+<kbd>↓</kbd> | Mueve el clip con el foco a la pista de su tipo de arriba o de abajo |
+| <kbd>Esc</kbd> | Cancela el arrastre de un clip en curso |
+| <kbd>←</kbd> o <kbd>→</kbd> en la regla | Mueve el cabezal un fotograma; con <kbd>Shift</kbd>, un segundo |
+| <kbd>Home</kbd> o <kbd>End</kbd> en la regla | Lleva el cabezal al inicio o al final de la secuencia |
+| <kbd>←</kbd> o <kbd>→</kbd> en el tirador de entrada o salida | Mueve ese extremo un fotograma; con <kbd>Shift</kbd>, un segundo |
+| <kbd>Esc</kbd> | Cancela el arrastre de un tirador de entrada o salida en curso |
 
-With the mouse: click the ruler or an empty part of a track to move the playhead there. Hold <kbd>Mod</kbd> and scroll the wheel, or pinch on a trackpad, to zoom about the pointer. Drag with the middle button anywhere, or with the left button on the empty area below the tracks, to pan.
+Con el ratón: haz clic en la regla o en una parte vacía de una pista para llevar el cabezal allí. Con la herramienta Range activada, arrastra ahí para marcar de entrada a salida; <kbd>Esc</kbd> cancela el arrastre. Haz doble clic con la herramienta Select en una región de generación, o en una toma de la franja bajo las pistas, para reproducir esa toma en el monitor; <kbd>Esc</kbd> vuelve a la secuencia. Mantén <kbd>Mod</kbd> y gira la rueda, o pellizca en un trackpad, para hacer zoom alrededor del puntero. Arrastra con el botón central en cualquier sitio, o con el botón izquierdo en la zona vacía bajo las pistas, para desplazarte.
