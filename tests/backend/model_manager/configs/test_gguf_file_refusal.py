@@ -79,6 +79,7 @@ def test_a_readable_single_file_gguf_that_no_family_claims_is_not_refused(tmp_pa
     assert result.invalid_matches == []
 
 
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."], ids=["plain", "comfyui-prefixed"])
 @pytest.mark.parametrize(
     ("keys", "family"),
     [
@@ -88,13 +89,13 @@ def test_a_readable_single_file_gguf_that_no_family_claims_is_not_refused(tmp_pa
     ids=["minimax-h3", "minimax-h3-image"],
 )
 def test_a_minimax_h3_gguf_transformer_is_refused_with_the_reason(
-    tmp_path: Path, keys: tuple[str, ...], family: str
+    tmp_path: Path, keys: tuple[str, ...], family: str, prefix: str
 ) -> None:
     qtype = gguf.GGMLQuantizationType.Q8_0
     path = tmp_path / "transformer-Q8_0.gguf"
     writer = gguf.GGUFWriter(str(path), "minimax_h3")
     for name in keys:
-        writer.add_tensor(name, quantize(np.zeros((4, 32), dtype=np.float32), qtype), raw_dtype=qtype)
+        writer.add_tensor(prefix + name, quantize(np.zeros((4, 32), dtype=np.float32), qtype), raw_dtype=qtype)
     writer.write_header_to_file()
     writer.write_kv_data_to_file()
     writer.write_tensors_to_file()
