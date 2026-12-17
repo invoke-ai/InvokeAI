@@ -80,6 +80,10 @@ def _vae(cls=AutoencoderKL, dtype: torch.dtype = torch.float16, numel: int = 1, 
     # overlap the VAE carries.
     vae.config.block_out_channels = (128, 256, 512, 512)
     vae.tile_overlap_factor = 0.25
+    # The stock layers, which a FLUX.2 VAE runs in strips on a GPU.
+    vae.config.act_fn = "silu"
+    vae.config.down_block_types = ("DownEncoderBlock2D",) * 4
+    vae.config.up_block_types = ("UpDecoderBlock2D",) * 4
     return vae
 
 
@@ -484,13 +488,34 @@ def test_an_elongated_image_prices_the_tile_clamped_per_axis(on, spec, estimate,
 def test_a_tile_covering_the_image_is_priced_as_the_single_pass_it_runs(
     on, tile, spec, estimate, cls, channels, dtype, growth
 ) -> None:
-    """`AutoencoderKL` tiles only when a side is strictly larger than the tile."""
+    """`AutoencoderKL` tiles only when a side is strictly larger than the tile. A single pass of the FLUX.2 VAE on a
+    GPU runs over strips, which have lines of their own."""
     platform = Platform("miopen", "native", "windows")
     vae = _vae(cls, torch.float16 if spec is VAE_SD_SPEC else torch.bfloat16, numel=1000)
     result = estimate("decode", _image("decode", 1024, 1024, channels), vae, tile, on(platform))
 
+    single_pass = VAE_STRIPS_SPEC if spec is VAE_FLUX2_SPEC else spec
     assert result.features["tile"] is None
-    assert result.reservation_bytes == int(_line(spec, platform, "decode", dtype, 1024 * 1024) + growth)
+    assert result.estimator == single_pass.id
+    assert result.reservation_bytes == int(_line(single_pass, platform, "decode", dtype, 1024 * 1024) + growth)
+
+
+@pytest.mark.parametrize("platform", MEASURED, ids=str)
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32], ids=str)
+@pytest.mark.parametrize("operation, values_per_pixel", [("decode", 387), ("encode", 259)])
+def test_a_pass_over_strips_past_the_measured_sizes_reserves_what_it_holds(
+    on, platform, dtype, operation, values_per_pixel
+) -> None:
+    """A line fitted up to 4096 px need not grow as fast as the pass does. The values per pixel are the full-size
+    tensors the pass keeps at its peak: 256 + 128 channels and the image to decode, the image and 128 + 128 to
+    encode."""
+    side, batch = 16384, 2
+    vae = _vae(AutoencoderKLFlux2, dtype)
+    image = _image(operation, side, side, 32).expand(batch, -1, -1, -1)
+    result = estimate_vae_working_memory_flux2(operation, image, vae, None, on(platform))
+
+    assert result.estimator == VAE_STRIPS_SPEC.id
+    assert result.reservation_bytes >= int(1.05 * values_per_pixel * dtype.itemsize * batch * side * side)
 
 
 @pytest.mark.parametrize("field", [0, -8])

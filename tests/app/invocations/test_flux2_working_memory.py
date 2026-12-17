@@ -53,11 +53,15 @@ GB = 1024**3
 
 
 def _mock_bf16_vae() -> MagicMock:
-    """A bf16 `AutoencoderKLFlux2` stand-in for the estimator: the parameter dtype, and the stock geometry a tiled
-    estimate snaps its tile with as `scoped_vae_tiling` does, an 8x downsample and the 0.25 overlap."""
+    """A bf16 `AutoencoderKLFlux2` stand-in for the estimator: the parameter dtype, the stock geometry a tiled
+    estimate snaps its tile with as `scoped_vae_tiling` does, an 8x downsample and the 0.25 overlap, and the stock
+    layers, which run in strips."""
     vae = MagicMock(spec=AutoencoderKLFlux2)
     vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.bfloat16)])
     vae.config.block_out_channels = (128, 256, 512, 512)
+    vae.config.act_fn = "silu"
+    vae.config.down_block_types = ("DownEncoderBlock2D",) * 4
+    vae.config.up_block_types = ("UpDecoderBlock2D",) * 4
     vae.tile_overlap_factor = 0.25
     return vae
 
@@ -732,8 +736,7 @@ class TestVaeTermsDoNotAdd:
     """
 
     def _estimate(self, px, device, materializing, whole_pass=True):
-        vae = MagicMock(spec=AutoencoderKLFlux2)
-        vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.bfloat16)])
+        vae = _mock_bf16_vae()
         with _materializing() if materializing else _pinned_build(), _whole_pass() if whole_pass else _pinned_build():
             return estimate_vae_working_memory_flux2(
                 operation="decode", image_tensor=torch.zeros(1, 32, px // 8, px // 8), vae=vae, device=device
@@ -1195,8 +1198,9 @@ class TestTheSidecarDecisionReachesThePatcher:
 
 
 class TestUntiledPassOnAGpuRunsInStrips:
-    """An untiled pass of an `AutoencoderKLFlux2` on a device of type `cuda` (CUDA and ROCm) runs over row strips and
-    is priced on `vae.strips`; every other pass is the whole one, priced on `vae.flux2`."""
+    """A single pass of an `AutoencoderKLFlux2` on a device of type `cuda` (CUDA and ROCm) runs over row strips and
+    is priced on `vae.strips`; a tiled pass, and any pass elsewhere, runs its layers whole and is priced on
+    `vae.flux2`."""
 
     def _estimate(self, operation="decode", px=1024, device=torch.device("cuda"), tile_size=None, vae=None):
         tensor = torch.zeros(1, 32, px // 8, px // 8) if operation == "decode" else torch.zeros(1, 3, px, px)
@@ -1239,12 +1243,12 @@ class TestUntiledPassOnAGpuRunsInStrips:
         assert estimate.estimator == VAE_FLUX2_SPEC.id
         assert estimate.features["tile"] == 512
 
-    def test_a_tile_that_covers_the_image_runs_the_whole_pass_and_is_priced_as_it(self):
-        estimate = self._estimate(px=1024, tile_size=2048)
+    @pytest.mark.parametrize("tile_size", [1024, 2048])
+    def test_a_tile_that_covers_the_image_is_one_pass_and_is_priced_on_the_strips_lines(self, tile_size):
+        estimate = self._estimate(px=1024, tile_size=tile_size)
 
-        assert estimate.estimator == VAE_FLUX2_SPEC.id
-        assert estimate.features["tile"] is None
-        assert estimate.reservation_bytes == _vae_line("cudnn", "decode", 1024 * 1024)
+        assert estimate == self._estimate(px=1024)
+        assert estimate.estimator == VAE_STRIPS_SPEC.id
 
     def test_the_cpu_runs_the_whole_pass(self):
         assert self._estimate(device=FUSED).estimator == VAE_FLUX2_SPEC.id
@@ -1256,7 +1260,7 @@ class TestUntiledPassOnAGpuRunsInStrips:
         assert self._estimate(vae=vendored).estimator == VAE_FLUX2_SPEC.id
 
     def test_an_fp16_vae_has_no_strips_line(self):
-        vae = MagicMock(spec=AutoencoderKLFlux2)
+        vae = _mock_bf16_vae()
         vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.float16)])
 
         with pytest.raises(ValueError, match=r"'vae\.strips' has no fp16 decode line"):

@@ -61,9 +61,9 @@ class ErnieImageVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         # Denormalize + unpatchify before the model is locked, so the estimate sees the latent the decoder is
         # handed: [B, 32, H, W]. The packed [B, 128, H/2, W/2] one is half as wide per side and would
-        # under-reserve fourfold. The decode needs far more than the cache keeps free next to a resident ERNIE-Image
-        # transformer by default: on a GPU ~1 GB at 1024px in strips (`vae_strips`), ~4.3 GB as a whole pass
-        # elsewhere.
+        # under-reserve fourfold. The decode can take more than the cache keeps free next to a resident ERNIE-Image
+        # transformer by default: ~4.3 GB at 1024px and ~17 GB at 2048px as a whole pass, about a quarter of that in
+        # strips on a GPU (`vae_strips`).
         latents = latents.to(device=device, dtype=vae_dtype)
         latents = unpatchify_latents(vae_denormalize(latents, vae.bn))
 

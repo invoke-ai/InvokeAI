@@ -1,29 +1,37 @@
 """The FLUX.2 VAE over row strips gives the whole pass's result within the budget of a strip, and `decode_latents` and
 `encode_image` run the strips only where they run (`runs_in_strips`).
 
-The VAEs are real `AutoencoderKLFlux2`s of a quarter of the stock width, in float32 on the CPU: the strips are the same
-arithmetic at any width, and the comparison is exact to rounding. The strip budget is the module's `STRIP_ELEMENTS`,
-set small enough that every layer takes several strips.
+The VAEs are real `AutoencoderKLFlux2`s of a quarter of the stock width on the CPU: the strips are the same arithmetic at
+any width, and in float32 the comparison is exact to rounding. The strip budget is the module's `STRIP_ELEMENTS`, set
+small enough that every layer takes several strips.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
 import torch
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
+from torch._subclasses.fake_tensor import FakeTensorMode
 
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
 from invokeai.backend.util import vae_strips
 from invokeai.backend.util.vae_strips import (
+    HELD_VALUES_PER_PIXEL,
+    STRIP_ELEMENTS,
     decode_in_strips,
     decode_latents,
     encode_image,
     encode_in_strips,
     runs_in_strips,
 )
+from tests.fixtures.device_allocations import PeakDeviceBytes
 
+OPERATIONS = ("decode", "encode")
 ONE_ROW = 1
 A_FEW_ROWS = 6000
 EVERYTHING = 10**9
@@ -121,10 +129,55 @@ def test_activations_with_a_large_mean_keep_their_statistics(monkeypatch: pytest
     monkeypatch.setattr(vae_strips, "STRIP_ELEMENTS", A_FEW_ROWS)
     vae = _vae()
     with torch.no_grad():
-        vae.decoder.conv_in.bias.fill_(300.0)
-        vae.encoder.conv_in.bias.fill_(300.0)
+        vae.decoder.conv_in.bias.fill_(3000.0)
+        vae.encoder.conv_in.bias.fill_(3000.0)
     _assert_decode_matches(vae, _latents())
     _assert_encode_matches(vae, _image())
+
+
+def test_an_activation_without_variance_matches_the_whole_pass(strip_budget: int) -> None:
+    """Only the norm's epsilon keeps the scale of a constant activation finite."""
+    vae = _vae()
+    with torch.no_grad():
+        vae.encoder.conv_in.weight.zero_()
+        vae.encoder.conv_in.bias.fill_(1.0)
+    _assert_encode_matches(vae, _image())
+
+
+def test_bf16_comes_as_close_to_float32_as_the_whole_pass(strip_budget: int) -> None:
+    """The dtype the loaders use. The result is in it too, and the norms add no rounding of their own."""
+    vae, latents, image = _vae(), _latents(height=9, width=7), _image(height=72, width=56)
+    exact = (_whole_decode(vae, latents), _whole_encode(vae, image))
+    vae, latents, image = vae.to(torch.bfloat16), latents.bfloat16(), image.bfloat16()
+    whole = (_whole_decode(vae, latents), _whole_encode(vae, image))
+    strips = (decode_in_strips(vae, latents), encode_in_strips(vae, image).parameters)
+
+    def error(result: torch.Tensor, reference: torch.Tensor) -> float:
+        return (result.float() - reference).square().mean().sqrt().item()
+
+    for operation, reference, whole_pass, result in zip(OPERATIONS, exact, whole, strips, strict=True):
+        assert result.dtype is torch.bfloat16, operation
+        assert error(result, reference) <= 1.25 * error(whole_pass, reference), operation
+
+
+@contextmanager
+def _default_dtype(dtype: torch.dtype) -> Iterator[None]:
+    before = torch.get_default_dtype()
+    torch.set_default_dtype(dtype)
+    try:
+        yield
+    finally:
+        torch.set_default_dtype(before)
+
+
+def test_the_result_does_not_depend_on_the_default_dtype(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Diffusers sets it for the whole process while it loads a model, on another GPU's thread too."""
+    monkeypatch.setattr(vae_strips, "STRIP_ELEMENTS", A_FEW_ROWS)
+    vae, latents, image = _vae(), _latents(height=9, width=7), _image(height=72, width=56)
+    decoded, encoded = decode_in_strips(vae, latents), encode_in_strips(vae, image).parameters
+    with _default_dtype(torch.bfloat16):
+        assert torch.equal(decode_in_strips(vae, latents), decoded)
+        assert torch.equal(encode_in_strips(vae, image).parameters, encoded)
 
 
 def test_custom_layers_match_the_whole_pass(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,6 +190,25 @@ def test_custom_layers_match_the_whole_pass(monkeypatch: pytest.MonkeyPatch) -> 
 
     torch.testing.assert_close(decode_in_strips(vae, latents), expected_image, rtol=1e-4, atol=1e-4)
     torch.testing.assert_close(encode_in_strips(vae, image).parameters, expected_latents, rtol=1e-4, atol=1e-4)
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_weights_the_cache_left_in_ram_meet_activations_on_the_gpu(
+    dtype: torch.dtype, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fake tensors carry a device without one being there, and refuse an operation that mixes two."""
+    monkeypatch.setattr(vae_strips, "STRIP_ELEMENTS", A_FEW_ROWS)
+    monkeypatch.setattr(weight_streaming, "is_async_weight_streaming_enabled", lambda: False)
+    gpu = torch.device("cuda:0")
+    with FakeTensorMode():
+        with _default_dtype(dtype):
+            vae = AutoencoderKLFlux2(block_out_channels=(32, 64, 64, 64), norm_num_groups=8)
+        apply_custom_layers_to_model(vae, device_autocasting_enabled=True)
+        decoded = decode_latents(vae, torch.empty(1, 32, 9, 7, device=gpu, dtype=dtype))
+        encoded = encode_image(vae, torch.empty(1, 3, 72, 56, device=gpu, dtype=dtype)).parameters
+
+    assert (decoded.device, decoded.dtype, decoded.shape) == (gpu, dtype, (1, 3, 72, 56))
+    assert (encoded.device, encoded.dtype, encoded.shape) == (gpu, dtype, (1, 64, 9, 7))
 
 
 def _record_convolution_rows(vae: AutoencoderKLFlux2) -> list[tuple[str, torch.nn.Conv2d, torch.Size]]:
@@ -177,6 +249,25 @@ def test_no_strip_exceeds_the_budget(budget: int, monkeypatch: pytest.MonkeyPatc
     assert len(calls) > 2 * len({name for name, _, _ in calls})
 
 
+@pytest.mark.parametrize(("height", "width"), [(1024, 1024), (2048, 512)])
+@pytest.mark.parametrize("operation", OPERATIONS)
+def test_the_pass_holds_the_tensors_its_estimate_counts(operation: str, height: int, width: int) -> None:
+    """At the stock widths, counted on the meta device. A few strips of 16 MiB come on top; one more tensor of the
+    image's size, 128 channels wide, would be 256 MiB."""
+    meta, dtype = torch.device("meta"), torch.bfloat16
+    with meta:
+        # The meta device materializes the score matrix of the mid block's attention, which the GPUs' kernels do not.
+        vae = AutoencoderKLFlux2(block_out_channels=(128, 256, 512, 512), mid_block_add_attention=False).to(dtype)
+    with PeakDeviceBytes(meta) as allocated:
+        if operation == "decode":
+            decode_in_strips(vae, torch.empty(1, 32, height // 8, width // 8, device=meta, dtype=dtype))
+        else:
+            encode_in_strips(vae, torch.empty(1, 3, height, width, device=meta, dtype=dtype))
+
+    held = HELD_VALUES_PER_PIXEL[operation] * height * width * dtype.itemsize
+    assert held <= allocated.peak <= held + 8 * STRIP_ELEMENTS * dtype.itemsize
+
+
 def test_the_convolution_padding_is_restored_after_an_exception() -> None:
     vae = _vae()
     paddings = {name: module.padding for name, module in vae.named_modules() if isinstance(module, torch.nn.Conv2d)}
@@ -200,6 +291,20 @@ def test_only_the_flux2_autoencoder_on_a_cuda_device_runs_in_strips() -> None:
     for device in ("cpu", "mps", "xpu"):
         assert not runs_in_strips(flux2, torch.device(device))
     assert not runs_in_strips(torch.nn.Identity(), torch.device("cuda"))
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"act_fn": "gelu"},
+        {"up_block_types": ("AttnUpDecoderBlock2D", *("UpDecoderBlock2D",) * 3)},
+        {"down_block_types": (*("DownEncoderBlock2D",) * 3, "AttnDownEncoderBlock2D")},
+    ],
+    ids=["activation", "up-block", "down-block"],
+)
+def test_a_vae_of_layers_the_strips_do_not_run_runs_diffusers_pass(config: dict[str, object]) -> None:
+    """A config.json can name them. Strips would leave the attention out, or apply another activation."""
+    assert not runs_in_strips(_vae(**config), torch.device("cuda"))
 
 
 MODULE = "invokeai.backend.util.vae_strips"
@@ -227,28 +332,33 @@ def _tiling_state(vae: AutoencoderKLFlux2) -> tuple:
     return (vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size)
 
 
+SINGLE_PASS = pytest.mark.parametrize("tile_size", [None, 192, 1024], ids=["no-tile", "tile-of-the-image", "larger"])
+
+
+@SINGLE_PASS
 @torch.no_grad()
-def test_an_untiled_decode_runs_in_strips_where_they_run(vae, latents) -> None:
+def test_a_single_decode_pass_runs_in_strips_where_they_run(vae, latents, tile_size) -> None:
     with (
         patch(f"{MODULE}.runs_in_strips", return_value=True),
         patch(f"{MODULE}.decode_in_strips", wraps=decode_in_strips) as strips,
         patch.object(vae, "decode", wraps=vae.decode) as whole,
     ):
-        decoded = decode_latents(vae, latents)
+        decoded = decode_latents(vae, latents, tile_size)
 
     strips.assert_called_once()
     whole.assert_not_called()
     torch.testing.assert_close(decoded, vae.decode(latents, return_dict=False)[0], rtol=1e-4, atol=1e-4)
 
 
+@SINGLE_PASS
 @torch.no_grad()
-def test_an_untiled_encode_runs_in_strips_where_they_run(vae, image) -> None:
+def test_a_single_encode_pass_runs_in_strips_where_they_run(vae, image, tile_size) -> None:
     with (
         patch(f"{MODULE}.runs_in_strips", return_value=True),
         patch(f"{MODULE}.encode_in_strips", wraps=encode_in_strips) as strips,
         patch.object(vae, "encode", wraps=vae.encode) as whole,
     ):
-        distribution = encode_image(vae, image)
+        distribution = encode_image(vae, image, tile_size)
 
     strips.assert_called_once()
     whole.assert_not_called()
@@ -273,9 +383,13 @@ def test_the_whole_pass_runs_where_strips_do_not(vae, latents, image) -> None:
     assert distribution.parameters.shape == (1, 64, 24, 24)
 
 
+@pytest.mark.parametrize(("height", "width", "tile_size"), [(192, 192, 128), (192, 256, 192), (256, 192, 192)])
 @torch.no_grad()
-def test_a_tiled_pass_is_diffusers_tiled_pass_even_where_strips_run(vae, latents, image) -> None:
-    """Strips only replace the untiled pass: a tile size asks for tiles, and the strips' result is not a tiled one."""
+def test_a_pass_with_a_side_larger_than_its_tile_is_diffusers_tiled_pass_even_where_strips_run(
+    vae, height, width, tile_size
+) -> None:
+    """Strips only replace the single pass: a tile size asks for tiles, and the strips' result is not a tiled one."""
+    latents, image = torch.zeros(1, 32, height // 8, width // 8), torch.zeros(1, 3, height, width)
     with (
         patch(f"{MODULE}.runs_in_strips", return_value=True),
         patch(f"{MODULE}.decode_in_strips") as decode_strips,
@@ -283,8 +397,8 @@ def test_a_tiled_pass_is_diffusers_tiled_pass_even_where_strips_run(vae, latents
         patch.object(vae, "tiled_decode", wraps=vae.tiled_decode) as tiled_decode,
         patch.object(vae, "_tiled_encode", wraps=vae._tiled_encode) as tiled_encode,
     ):
-        decode_latents(vae, latents, tile_size=128)
-        encode_image(vae, image, tile_size=128)
+        decode_latents(vae, latents, tile_size)
+        encode_image(vae, image, tile_size)
 
     decode_strips.assert_not_called()
     encode_strips.assert_not_called()

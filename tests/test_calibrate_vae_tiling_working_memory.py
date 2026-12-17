@@ -172,8 +172,8 @@ def test_the_strips_family_runs_the_untiled_pass_in_strips_and_prices_it_on_thei
 
 @pytest.mark.parametrize("operation", ["decode", "encode"])
 def test_the_flux2_untiled_reference_stays_the_whole_pass_the_tiled_lines_sit_on(operation, strips_run) -> None:
-    """Strips would run an untiled pass of this family on a GPU: it is given a tile that covers the image instead, which
-    runs diffusers' whole pass and is priced as the single pass."""
+    """On a GPU the nodes run the untiled pass of this family over strips: the reference calls the VAE itself and is
+    priced on the whole pass's lines."""
     vae = _tiny_vae("flux2")
     point = Point("flux2", operation, "float32", SIDE, None)
     tensor = script.host_input(point, vae)

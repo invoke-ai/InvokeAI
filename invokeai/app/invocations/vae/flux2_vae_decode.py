@@ -70,8 +70,8 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         config = context.config.get()
         use_tiling = self.tiled or config.force_tiled_decode
 
-        # Decoding at FLUX.2 resolutions costs multiple GB of activations (~4.3GB at 1024x1024 as a whole pass, ~1GB
-        # in strips on a GPU, `vae_strips`), far above the default working memory the cache would otherwise reserve.
+        # Decoding at FLUX.2 resolutions can take more than the working memory the cache reserves by default: ~4.3GB at
+        # 1024x1024 and ~17GB at 2048x2048 as a whole pass, about a quarter of that in strips on a GPU (`vae_strips`).
         # Tell it up front so it offloads enough of the (possibly still resident) transformer to leave room.
         def estimate(tiled: bool) -> WorkingMemoryEstimate:
             return estimate_vae_working_memory_flux2(

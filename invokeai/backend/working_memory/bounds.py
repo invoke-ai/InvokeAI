@@ -156,13 +156,14 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
         "vae.sd-miopen,expandable,windows-decode-fp16-12288x12288-tile512-scores-RX9060XT-demand_peak": 1.33,
         "vae.sd-miopen,expandable,windows-decode-fp16-6144x6144-tile512-scores-RX9060XT-demand_peak": 1.32,
         "vae.sd-miopen,expandable,windows-decode-fp16-8192x8192-tile512-scores-RX9060XT-demand_peak": 1.33,
-        # A diffusers VAE over row strips: what MIOpen takes beside them jumps from size to size.
-        "vae.strips-miopen,expandable,windows-encode-bf16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.57,
+        # A diffusers VAE over row strips on MIOpen: its attention and the driver's first run beside them.
+        "vae.strips-miopen,expandable,windows-encode-bf16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.55,
         "vae.strips-miopen,native,windows-decode-fp32-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.49,
         "vae.strips-miopen,native,windows-encode-bf16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.84,
         "vae.strips-miopen,native,windows-encode-bf16-1024x1024-scores-AMDRadeonRX9060XT-demand_peak": 1.39,
         "vae.strips-miopen,native,windows-encode-bf16-2048x2048-scores-AMDRadeonRX9060XT-demand_peak": 1.48,
         "vae.strips-miopen,native,windows-encode-bf16-3072x3072-scores-AMDRadeonRX9060XT-demand_peak": 1.47,
+        "vae.strips-miopen,native,windows-encode-bf16-4096x4096-scores-AMDRadeonRX9060XT-demand_peak": 1.39,
         "vae.strips-miopen,native,windows-encode-fp32-1536x1536-scores-AMDRadeonRX9060XT-demand_peak": 1.90,
         "vae.strips-miopen,native,windows-encode-fp32-2048x2048-scores-AMDRadeonRX9060XT-demand_peak": 1.99,
         "vae.strips-miopen,native,windows-encode-fp32-3072x3072-scores-AMDRadeonRX9060XT-demand_peak": 1.98,
@@ -262,13 +263,14 @@ own, rounded up to two decimals, so a refit that moves one shows in the data tes
   1.32-1.33x, where the counted floor alone lies 1.25-1.27x above them. Under `cudaMallocAsync` FLUX.1's encodes at
   16384 and 20480 px, its six latent-wide tensors on top, at 1.32x.
 - The strips' points are the FLUX.2 VAE over row strips (`invokeai/backend/util/vae_strips.py`) on the RX 9060 XT. The
-  strips' tensors grow evenly with the image; what MIOpen takes beside them does not, and next to strips it is no
-  longer small. Its kernels' workspaces step with the strip: a bf16 encode at 512, 768 and 1024 px allocated 323, 742
-  and 823 MiB against 211, 373 and 602 MiB under cuDNN. With the native allocator the driver also held 0.3 to 1.2 GiB
-  above the allocator's reserve in a process's first run, by size: that encode took 1.55 GiB at 768 px but 1.38 at
+  strips' tensors grow evenly with the image, and MIOpen's workspaces add the same 0.1 GiB at every size. Two things
+  that were small beside a whole pass are not beside strips. At 768 and 1024 px a bf16 encode peaks in the mid block's
+  attention, whose score matrix is computed in chunks there: it allocated 742 and 823 MiB against 373 and 602 MiB under
+  cuDNN, whose attention is fused. And with the native allocator the driver held 0.1 to 1.2 GiB above the allocator's
+  reserve in a process's first run, by size and up to 1536 px: that encode took 1.55 GiB at 768 px but 1.38 at
   1024 px, 2.59 at 1536 px and 2.60 at 2048 px, an fp32 encode 2.09 GiB at 1024 px and 2.49 at 1536 px. A second run
   from 768 to 1536 px measured the same bytes. The line has to cover the sizes that take the most, which holds the
-  others at 1.39-1.98x; with expandable segments, Windows' default, only the bf16 encode at 512 px, at 1.56x.
+  others at 1.39-1.98x; with expandable segments, Windows' default, only the bf16 encode at 512 px, at 1.55x.
 - The FLUX.2 denoise points are the Klein 4B width at 1440px with a 77-token caption, 8177 tokens, on both cards: the
   native allocator served them from 1676 MiB (RTX 4090) and 1879 MiB (RX 9060 XT), while the 512-token caption at
   8612 tokens took 2382 and 2577 MiB. The line has to cover the latter. Under `cudaMallocAsync` and expandable

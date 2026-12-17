@@ -14,7 +14,7 @@ from invokeai.backend.model_manager.memory_capacity import execution_capacity_by
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.vae_strips import runs_in_strips
+from invokeai.backend.util.vae_strips import HELD_VALUES_PER_PIXEL, runs_in_strips
 from invokeai.backend.util.vae_tiling_scope import diffusers_tile, scoped_vae_tile
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import SHIPPED_MARGIN, convolution_line
@@ -457,7 +457,8 @@ def _peak_of_two_phases(
     reservation at `device_working_mem_gb` (3 GiB by default), which covers the whole crossover region with the default
     setting. On the builds that really do materialize -- gfx1100 and gfx1201 --
     the MIOpen coefficient keeps the linear term above the score term across the measured range, so the crossover does
-    not arise there at all.
+    not arise there at all. Over row strips it does, where the convolutions hold a quarter: there the line covers the
+    points that peak in the attention (`_strips_terms`).
 
     On a tie the convolutions are the ones reserved. A tiled decode's convolution phase is itself the largest of its
     tile, its assembly and its assembly's buffers (`_tiled_convolutions`); the score matrix is the tile's, so the
@@ -782,10 +783,22 @@ def _flux2_terms(features: Mapping[str, FeatureValue], values: Mapping[str, floa
 
 
 def _strips_terms(features: Mapping[str, FeatureValue], values: Mapping[str, float]) -> tuple[WorkingMemoryTerm, ...]:
+    """A pass over row strips: its line over the image's pixels, but at least the tensors it holds at once
+    (`vae_strips.HELD_VALUES_PER_PIXEL`) with the shipped lines' margin; or the mid block's score matrix.
+
+    The floor decides past the measured sizes only. A line fitted on small sizes can grow more slowly than the pass: on
+    MIOpen a bf16 encode at 768 and 1024 px peaks in the mid block's attention, which gives its line base for slope.
+    """
     batch_size = cast(int, features["batch_size"])
-    height, width = cast(int, features["height"]), cast(int, features["width"])
-    convolutions = _convolutions(features, values, height * width, samples=batch_size)
-    return _peak_of_two_phases(convolutions, cast(int, features["score_matrix_bytes"]))
+    pixels = cast(int, features["height"]) * cast(int, features["width"])
+    values_held = HELD_VALUES_PER_PIXEL[cast(Literal["encode", "decode"], features["operation"])] * pixels * batch_size
+    held = values_held * _ELEMENT_SIZES[cast(str, features["dtype"])]
+    floor = (
+        WorkingMemoryTerm("held_tensors", held, True),
+        WorkingMemoryTerm("floor_margin", float(SHIPPED_MARGIN) * held, True),
+    )
+    strips = _larger_phase(_convolutions(features, values, pixels, samples=batch_size), floor)
+    return _peak_of_two_phases(strips, cast(int, features["score_matrix_bytes"]))
 
 
 # The FLUX.2 loaders avoid fp16 (as FLUX.1's do), and none of them goes through the generic VAE loader.
@@ -850,9 +863,10 @@ def estimate_vae_working_memory_flux2(
 ) -> WorkingMemoryEstimate:
     """Estimate the working memory required to encode or decode with the FLUX.2 (32-channel) VAE.
 
-    An untiled pass of an `AutoencoderKLFlux2` on a CUDA or ROCm device runs over row strips
-    (`runs_in_strips`) and is priced on `vae.strips`. Every other pass -- a tiled one, one whose tile covers
-    the image, the vendored `AutoEncoder`, the CPU, MPS and XPU -- runs the whole pass of diffusers and is priced on
+    A single pass of an `AutoencoderKLFlux2` on a CUDA or ROCm device -- untiled, or with a tile that covers the
+    image -- runs over row strips (`runs_in_strips`) and is priced on `vae.strips`, which fits a pass through
+    `vae_strips.decode_latents` or `encode_image` only: a plain `vae.decode` takes about four times as much. Every other
+    pass -- a tiled one, the vendored `AutoEncoder`, the CPU, MPS and XPU -- runs whole layers and is priced on
     `vae.flux2`, which the rest of this docstring describes.
 
     Peak memory is a line in pixel area per dtype, as it is for the FLUX.1 VAE, from 512 to 2048px on
@@ -890,7 +904,7 @@ def estimate_vae_working_memory_flux2(
     other than `TILE_OVERLAP_FACTOR` is refused), and the score matrix is priced on the tile too,
     if one is materialized at all. That tile is clamped to the image per axis, as the slices
     `AutoencoderKLFlux2` takes are, and a tile covering the image on both axes is priced as the
-    single pass it runs, the whole one: the VAE tiles only when a side is strictly larger than the tile.
+    single pass it runs: the VAE tiles only when a side is strictly larger than the tile.
 
     Both terms are per sample. `vae.decode` takes whatever batch the latents carry, and a
     ``LatentsField`` is not pinned to one, so the batch has to multiply through: measured at 1024px
@@ -934,7 +948,7 @@ def estimate_vae_working_memory_flux2(
             seq_len=mid_block_seq_len,
         ),
     }
-    strips = tile_size is None and runs_in_strips(vae, device)
+    strips = tile is None and runs_in_strips(vae, device)
     return _estimate(VAE_STRIPS_SPEC if strips else VAE_FLUX2_SPEC, features, device)
 
 

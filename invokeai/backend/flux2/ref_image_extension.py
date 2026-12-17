@@ -44,7 +44,8 @@ REF_ENCODE_TILE_SIZE = 512
 # graph, the CUDA context and allocator slack. A whole-pass encode of a 1 MP reference (estimated 2.2 GB, measured 2.1
 # on an RTX 4090) stays untiled on an 8 GB card; a 4 MP one (8.6 GB, measured 8.3) is tiled there and untiled on a
 # 24 GB card. On a CUDA or ROCm GPU the untiled encode runs in strips (`invokeai.backend.util.vae_strips`) and takes
-# about a quarter of that, so little is tiled there.
+# about a quarter of that, so little is tiled on CUDA. On ROCm the score matrix is never zero, even in chunks
+# (`flux2_vae_attention_materializes`), so every reference is tiled there.
 UNTILED_REF_ENCODE_MAX_VRAM_FRACTION = 0.5
 
 
@@ -139,9 +140,11 @@ def encode_reference_image(
         vae_dtype = vae_compute_dtype(vae)
         image_tensor = image_tensor.to(device=device, dtype=vae_dtype)
 
-        # Where SDPA materializes the encoder mid-block's attention matrix (ROCm, MPS), an untiled
-        # encode grows quadratically -- ~15GB at 1024px, hundreds of GB at the 2024px reference cap;
-        # on CUDA it stays linear but can still outgrow a small card (see reference_encode_tile_size).
+        # Where SDPA materializes the encoder mid-block's attention matrix (MPS, and ROCm builds without the
+        # chunking guard), an untiled encode grows quadratically -- ~15GB at 1024px, hundreds of GB at the 2024px
+        # reference cap. With the ROCm guard the matrix is computed in chunks of at most 1 GiB, but such an encode
+        # is tiled all the same. On CUDA it stays linear but can still outgrow a small card (see
+        # reference_encode_tile_size).
         # A tiled encode is bounded by one tile. The VAE's default tile size equals its sample_size
         # (1024), which still OOMs per tile where the matrix materializes, so force a 512px tile.
         latent_dist = encode_image(vae, image_tensor, tile_size)

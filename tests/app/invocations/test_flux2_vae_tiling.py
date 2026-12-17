@@ -353,6 +353,18 @@ class TestStripsDispatch:
         assert vae.tiled_decode.call_count == 1
         assert [reservation.estimator for reservation in _reservations(context)] == ["vae.strips"]
 
+    def test_the_oom_retry_of_an_image_one_tile_covers_stays_in_strips(self, vae, strips_run):
+        """At 512x512 the retry's default tile is the image: the whole pass would take four times what the strips did."""
+        context = _context(vae, latents=torch.zeros(1, 32, 64, 64))
+        with patch(
+            "invokeai.backend.util.vae_strips.decode_in_strips",
+            side_effect=[torch.cuda.OutOfMemoryError("out of memory"), torch.zeros(1, 3, 512, 512)],
+        ) as strips:
+            _decode(context)
+
+        assert strips.call_count == 2
+        assert vae.decode.call_count == 0
+
     def test_the_oom_retry_of_a_strips_encode_is_a_tiled_encode(self, vae, image, strips_run):
         context = _context(vae)
         with patch(

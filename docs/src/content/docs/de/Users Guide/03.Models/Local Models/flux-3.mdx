@@ -144,7 +144,7 @@ Umschließen Sie im Workflow-Editor jedes Bild mit einem Node **Kontext Conditio
 davon, mit dem Eingang **Reference Images** von **Denoise - FLUX.3**.
 
 Auf Nvidia-GPUs werden Referenzbilder wie in den Referenz-Pipelines als Ganzes kodiert, es sei denn, die Karte ist für eine
-große Referenz zu klein (eine 4-MP-Referenz benötigt zum Kodieren als Ganzes etwa 8,5 GB, daher wird sie auf Karten unter 24 GB gekachelt). Auf AMD-GPUs und
+große Referenz zu klein (eine 4-MP-Referenz benötigt zum Kodieren als Ganzes in Streifen etwa 2,5 GB, daher wird sie nur auf Karten unter 6 GB gekachelt). Auf AMD-GPUs und
 Apple Silicon, wo die Attention des Encoders Speicher bräuchte, der mit dem Quadrat der Bildgröße wächst, werden sie
 immer in Kacheln von 512 px kodiert. Das Kacheln hält den Speicherbedarf begrenzt, verändert die Bearbeitung aber leicht.
 

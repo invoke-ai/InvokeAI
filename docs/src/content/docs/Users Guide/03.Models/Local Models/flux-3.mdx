@@ -144,9 +144,9 @@ In the workflow editor, wrap each image in a **Kontext Conditioning - FLUX** nod
 of them, to the **Reference Images** input of **Denoise - FLUX.3**.
 
 On Nvidia GPUs reference images are encoded whole, as in the reference pipelines, unless the card is too small for a
-large reference (a 4 MP reference needs about 8.5 GB to encode whole, so cards below 24 GB tile it). On AMD GPUs and
-Apple Silicon, where the encoder's attention would need memory that grows with the square of the image size, they
-are always encoded in 512 px tiles. Tiling keeps memory bounded but changes the edit slightly.
+large reference (a 4 MP reference needs about 2.5 GB to encode whole, in strips, so only cards below 6 GB tile it).
+On AMD GPUs and Apple Silicon, where the encoder's attention would need memory that grows with the square of the
+image size, they are always encoded in 512 px tiles. Tiling keeps memory bounded but changes the edit slightly.
 
 ## LoRAs
 

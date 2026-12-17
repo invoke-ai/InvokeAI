@@ -25,6 +25,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     VaeDtypes,
     build_plan,
     case_sides,
+    decode_estimator,
     decode_lines_of,
     vae_source,
 )
@@ -53,7 +54,7 @@ from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import dtype_name
 from invokeai.backend.working_memory import counters
 from invokeai.backend.working_memory.fingerprint import DeviceClass
-from invokeai.backend.working_memory.platform import Platform
+from invokeai.backend.working_memory.platform import Platform, platform_for
 from invokeai.backend.working_memory.probe import calibration_reservation
 from invokeai.backend.working_memory.spec import import_estimator_modules
 from tests.fixtures.working_memory_calibration import GPU, GPU_VAE_DTYPES, calibration_service
@@ -210,13 +211,33 @@ def test_the_whole_pass_bounds_the_flux2_cases_where_strips_do_not_run() -> None
 
 
 def test_the_models_that_share_a_decode_line_are_those_that_price_on_the_same_estimator() -> None:
-    """Ideogram 4 pipelines decode with the vendored autoencoder, which runs the whole pass: on a GPU its decode shares
-    no line with FLUX.2's."""
-    ideogram = _model("ideogram", BaseModelType.Ideogram4)
+    """A Diffusers Ideogram 4 pipeline decodes with the vendored autoencoder, which runs the whole pass: on a GPU its
+    decode shares no line with FLUX.2's. Its single files decode with a standalone FLUX.2 VAE, in strips."""
+    pipeline = _model("pipeline", BaseModelType.Ideogram4, format="diffusers")
+    single_file = _model("single", BaseModelType.Ideogram4, format="checkpoint")
     klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    models = [pipeline, single_file, klein]
 
-    assert decode_lines_of(ideogram, "auto", GPU_VAE_DTYPES, [ideogram, klein], CUDNN) == [("vae.flux2", "decode_bf16")]
-    assert decode_lines_of(klein, "auto", GPU_VAE_DTYPES, [ideogram, klein], CUDNN) == [("vae.strips", "decode_bf16")]
+    assert decode_lines_of(pipeline, "auto", GPU_VAE_DTYPES, models, CUDNN) == [("vae.flux2", "decode_bf16")]
+    assert decode_lines_of(single_file, "auto", GPU_VAE_DTYPES, models, CUDNN) == [("vae.strips", "decode_bf16")]
+    assert decode_lines_of(klein, "auto", GPU_VAE_DTYPES, models, CUDNN) == [("vae.strips", "decode_bf16")]
+
+
+def test_a_flux2_plan_lists_an_ideogram_single_file_as_sharing_its_line_and_a_flux1_plan_does_not() -> None:
+    pipeline = _model("pipeline", BaseModelType.Ideogram4, format="diffusers")
+    single_file = _model("single", BaseModelType.Ideogram4, format="checkpoint")
+    flux2 = _plan(
+        _model("klein", BaseModelType.Flux2, format="diffusers"),
+        [_model("vae", BaseModelType.Flux2, ModelType.VAE), pipeline, single_file, QWEN3_4B, QWEN3_8B],
+    )
+    flux1 = _plan(
+        _model("flux", BaseModelType.Flux, format="checkpoint"),
+        [_model("ae", BaseModelType.Flux, ModelType.VAE), pipeline, single_file, *FLUX1_ENCODERS],
+    )
+
+    assert [model.key for model in flux2.shared_with if model.base == "ideogram-4"] == ["single"]
+    # On cuDNN the FLUX.1 estimator carries the whole pass's entry, which the pipeline's vendored decode prices with too.
+    assert [model.key for model in flux1.shared_with if model.base == "ideogram-4"] == ["pipeline"]
 
 
 FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16")
@@ -252,8 +273,9 @@ def test_a_flux_vae_kept_in_fp32_plans_the_fp32_line_at_the_sizes_fp32_decodes_u
 ) -> None:
     """With the shipped cuDNN/native values (no materialized attention scores) on a 24 GiB card, the largest untiled
     FLUX.1 bf16 decode is 1792px and the fp32 one 1344px; the FLUX.2 VAE runs in strips and fits more than
-    `MAX_STRIPS_SIDE`, where its cases end. A configured float32 loads a standalone FLUX VAE in fp32, so the plan must size for that: planned at bf16, its
-    largest case would cross the pre-tiling threshold and measure nothing."""
+    `MAX_STRIPS_SIDE`, where its cases end. A configured float32 loads a standalone FLUX VAE in fp32, so the plan
+    must size for that: planned at bf16, its largest case would cross the pre-tiling threshold and measure
+    nothing."""
     with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
         at_bf16 = _plan(target, models, reservation=_shipped_untiled_decode)
         at_fp32 = _plan(target, models, vae_dtypes=FP32_VAES, reservation=_shipped_untiled_decode)
@@ -838,9 +860,52 @@ _DECODE_NODES = {
 """The node each base's text-to-image graph decodes with (`invokeai/app/invocations/vae/`)."""
 
 
-@pytest.mark.parametrize("base", sorted(DECODE_LINES, key=str))
-def test_each_base_plans_the_estimator_its_decode_node_prices_with(base: BaseModelType) -> None:
-    """`DECODE_LINES` restates what the decode nodes do; a node that switches its estimator must fail here."""
+def _flux2_vae() -> MagicMock:
+    """What `runs_in_strips` recognizes: an `AutoencoderKLFlux2` of the stock geometry."""
+    vae = MagicMock(spec=AutoencoderKLFlux2)
+    vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.bfloat16)])
+    vae.config.latent_channels = 32
+    vae.config.block_out_channels = (128, 256, 512, 512)
+    vae.config.act_fn = "silu"
+    vae.config.down_block_types = ("DownEncoderBlock2D",) * 4
+    vae.config.up_block_types = ("UpDecoderBlock2D",) * 4
+    vae.tile_overlap_factor = 0.25
+    return vae
+
+
+def _decode_node_cases() -> list:
+    """(base, config of a model of it, the VAE its decode node is handed): FLUX.2 decodes with `AutoencoderKLFlux2`;
+    a Diffusers Ideogram 4 pipeline with its vendored autoencoder, and its single files with a standalone FLUX.2 VAE."""
+    cases = []
+    for base in sorted(DECODE_LINES, key=str):
+        if base == BaseModelType.Ideogram4:
+            cases.append(
+                pytest.param(
+                    base, _model("pipeline", base, format="diffusers"), torch.nn.Linear(1, 1), id="ideogram4-pipeline"
+                )
+            )
+            cases.append(
+                pytest.param(
+                    base, _model("single", base, format="checkpoint"), _flux2_vae(), id="ideogram4-single-file"
+                )
+            )
+        else:
+            vae = _flux2_vae() if base == BaseModelType.Flux2 else torch.nn.Linear(1, 1).to(torch.bfloat16)
+            cases.append(pytest.param(base, _model("main", base, format="diffusers"), vae, id=str(base.value)))
+    return cases
+
+
+@pytest.mark.parametrize(
+    "device_name, hip",
+    [("cuda", None), ("cuda", "7.2.0"), ("mps", None), ("cpu", None)],
+    ids=["cuda", "rocm", "mps", "cpu"],
+)
+@pytest.mark.parametrize("base, model, vae", _decode_node_cases())
+def test_each_base_plans_the_estimator_its_decode_node_prices_with(
+    monkeypatch: pytest.MonkeyPatch, base: BaseModelType, model, vae, device_name: str, hip: str | None
+) -> None:
+    """`DECODE_LINES` and `decode_estimator` restate what the decode nodes do, on CUDA, ROCm, MPS and the CPU; a node
+    that switches its estimator, or a decode that stops running in strips, must fail here."""
     assert set(DECODE_LINES) == set(_DECODE_NODES)
     node = importlib.import_module(f"invokeai.app.invocations.vae.{_DECODE_NODES[base]}")
     [estimate] = [
@@ -848,14 +913,17 @@ def test_each_base_plans_the_estimator_its_decode_node_prices_with(base: BaseMod
         for name, value in vars(node).items()
         if name.startswith("estimate_vae_working_memory_") and value is getattr(vae_working_memory, name, None)
     ]
-    defaults = {"tile_size": None, "fp32": False, "device": GPU}
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: "native")
+    device = torch.device(device_name)
+    defaults = {"tile_size": None, "fp32": False, "device": device}
     kwargs = {name: defaults[name] for name in inspect.signature(estimate).parameters if name in defaults}
-    vae = torch.nn.Linear(1, 1).to(torch.bfloat16)
 
     with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
         priced = estimate("decode", torch.zeros(1, 16, 64, 64), vae, **kwargs)
 
-    assert priced.estimator == DECODE_LINES[base].estimator
+    assert priced.estimator == decode_estimator(model, platform_for(device))
 
 
 def test_the_sd_decode_precisions_are_the_dtypes_the_sd_nodes_cast_to() -> None:

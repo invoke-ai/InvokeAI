@@ -75,10 +75,10 @@ class Ideogram4LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
         # packed one is half as wide per side and would under-reserve fourfold.
         z = unpatchify_and_denormalize(latents.float().to(device), latent_shift.to(device), latent_scale.to(device))
 
-        # This is the 32-channel autoencoder FLUX.2 decodes with, at the same resolutions: ~4.3 GB
-        # of activations at 1024px, far above what the cache reserves by default (a GPU runs the diffusers VAE in
-        # strips at ~1 GB, `vae_strips`; the vendored decoder is always the whole pass). It matters more
-        # here than anywhere else, because both Ideogram transformers may still be resident.
+        # This is the 32-channel autoencoder FLUX.2 decodes with, at the same resolutions. The vendored one always
+        # runs the whole pass, ~4.3 GB of activations at 1024px, above what the cache reserves by default; a GPU runs
+        # the diffusers one in strips at about a quarter of that (`vae_strips`). It matters more here than anywhere
+        # else, because both Ideogram transformers may still be resident.
         estimated_working_memory = estimate_vae_working_memory_flux2(
             operation="decode", image_tensor=z, vae=vae_info.model, device=device
         )

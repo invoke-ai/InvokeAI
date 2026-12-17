@@ -207,16 +207,16 @@
         "b_encode_fp32": 246415360
       },
       "unmeasured_floor": {
-        "k_decode_bf16": 1301,
-        "b_decode_bf16": 781189120,
+        "k_decode_bf16": 951,
+        "b_decode_bf16": 297795584,
         "k_decode_fp32": 1891,
-        "b_decode_fp32": 1334837248,
-        "k_encode_bf16": 661,
-        "b_encode_bf16": 1357905920,
-        "k_encode_fp32": 2056,
-        "b_encode_fp32": 393216000
+        "b_decode_fp32": 404750336,
+        "k_encode_bf16": 554,
+        "b_encode_bf16": 297795584,
+        "k_encode_fp32": 1092,
+        "b_encode_fp32": 291504128
       },
-      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RTX 4090 (torch 2.13+cu130, Windows) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), 512 to 4096 px, an fp32 decode to 3072 px. Where this entry prices a platform nothing is measured on (another allocator on this backend), each value is floored at its largest over the measured platforms."
+      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RTX 4090 (torch 2.13+cu130, Windows) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), 512 to 4096 px, an fp32 decode to 3072 px. Where this entry prices another allocator on CUDA, which nothing is measured with, each value is floored at the larger of the two cuDNN entries'. The CPU, MPS and XPU, which other estimators price as cuDNN, run no strips."
     },
     {
       "estimator": "vae.cogview4",
@@ -911,7 +911,7 @@
         "k_encode_fp32": 2056,
         "b_encode_fp32": 393216000
       },
-      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Windows only. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments off, an empty MIOpen user database) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), 512 to 3072 px, an fp32 decode to 2048 px. What MIOpen takes beside the strips' tensors jumps from size to size, so a line that covers every size holds some above 1.3x (`bounds.UPPER_BOUND_EXCEPTIONS`). Where this entry prices a platform nothing is measured on (another allocator on this backend), each value is floored at its largest over the measured platforms."
+      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Windows only. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments off, an empty MIOpen user database) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), bf16 encodes 512 to 4096 px and decodes to 3072 px, fp32 encodes to 3072 px and decodes to 2048 px. A bf16 encode at 768 and 1024 px peaks in the mid block's attention, whose score matrix is computed in chunks. The driver holds up to 1.2 GiB above the allocator's reserve in a process's first run, by size. Both make a line that covers every size hold some above 1.3x (`bounds.UPPER_BOUND_EXCEPTIONS`). Where this entry prices a platform nothing is measured on (another allocator on this backend), each value is floored at its largest over the measured platforms."
     },
     {
       "estimator": "vae.cogview4",
@@ -1082,16 +1082,16 @@
         "os": "windows"
       },
       "values": {
-        "k_decode_bf16": 856,
-        "b_decode_bf16": 708837376,
+        "k_decode_bf16": 862,
+        "b_decode_bf16": 705691648,
         "k_decode_fp32": 1680,
         "b_decode_fp32": 664797184,
-        "k_encode_bf16": 466,
-        "b_encode_bf16": 961544192,
+        "k_encode_bf16": 501,
+        "b_encode_bf16": 940572672,
         "k_encode_fp32": 1058,
         "b_encode_fp32": 393216000
       },
-      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Windows only, where expandable segments are Invoke's ROCm default. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments, an empty MIOpen user database) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), 512 to 3072 px, an fp32 decode to 2048 px. What MIOpen takes beside the strips' tensors jumps from size to size, so a line that covers every size holds some above 1.3x (`bounds.UPPER_BOUND_EXCEPTIONS`)."
+      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Windows only, where expandable segments are Invoke's ROCm default. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments, an empty MIOpen user database) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), bf16 512 to 4096 px, fp32 encodes to 3072 px and decodes to 2048 px. A bf16 encode at 768 and 1024 px peaks in the mid block's attention, whose score matrix is computed in chunks. The line covers them, which holds the 512 px encode above 1.3x (`bounds.UPPER_BOUND_EXCEPTIONS`)."
     },
     {
       "estimator": "vae.cogview4",
@@ -26986,6 +26986,72 @@
         "score_matrix_bytes": 1073741824
       },
       "measured_bytes": 9921626112,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, encode untiled, run as `flux2_vae_encode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "bf16",
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 14430240768,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, decode untiled, run as `flux2_vae_decode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "bf16",
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 8896119808,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, encode untiled, run as `flux2_vae_encode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "bf16",
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 8986296320,
       "method": "demand_peak",
       "device": "AMD Radeon RX 9060 XT (gfx1200)",
       "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, encode untiled, run as `flux2_vae_encode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."

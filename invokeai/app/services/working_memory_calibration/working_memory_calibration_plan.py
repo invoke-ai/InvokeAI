@@ -58,6 +58,8 @@ class DecodeLines:
     strips_estimator: Optional[str] = None
     """The estimator the decode prices with instead on a GPU where the node runs it over row strips
     (`STRIPS_CONV_BACKENDS`)."""
+    own_decoder_in_diffusers: bool = False
+    """Whether a Diffusers pipeline decodes with an autoencoder of its own that never runs in strips."""
 
 
 @dataclass(frozen=True)
@@ -94,8 +96,9 @@ DECODE_LINES: Final[Mapping[BaseModelType, DecodeLines]] = {
     BaseModelType.ZImage: _FLUX,
     BaseModelType.Flux2: _FLUX2,
     # Decodes with the FLUX.2 VAE; shares its lines, but generates from structured prompts the plan does not write.
-    # Its pipelines decode with the vendored autoencoder, which runs the whole pass on every device.
-    BaseModelType.Ideogram4: DecodeLines("vae.flux2"),
+    # Its Diffusers pipelines decode with the vendored autoencoder, which runs the whole pass on every device; its
+    # single files and GGUFs decode with a standalone FLUX.2 VAE.
+    BaseModelType.Ideogram4: DecodeLines("vae.flux2", strips_estimator="vae.strips", own_decoder_in_diffusers=True),
     # The CogView4 loader forces bf16.
     BaseModelType.CogView4: DecodeLines("vae.cogview4", ("bf16",)),
 }
@@ -105,11 +108,21 @@ STRIPS_CONV_BACKENDS: Final = ("cudnn", "miopen")
 """The convolution backends of the CUDA and ROCm GPUs, where `runs_in_strips` holds for a FLUX.2 VAE."""
 
 
-def decode_estimator(base: BaseModelType, platform: Optional[Platform]) -> str:
-    """The estimator the decode node of `base` prices with on `platform`, the one it prices with on a GPU where
-    there is none to say (`platform` None)."""
-    lines = DECODE_LINES[base]
-    if lines.strips_estimator is not None and platform is not None and platform.conv_backend in STRIPS_CONV_BACKENDS:
+def decode_estimator(model: ModelConfig, platform: Optional[Platform]) -> str:
+    """The estimator the decode node prices `model`'s decode with on `platform`: the strips' where it runs over row
+    strips, else the whole pass's, which is also the answer for no platform (`platform` None: no GPU to say).
+
+    A Diffusers Ideogram 4 pipeline decodes with its vendored autoencoder, which runs the whole pass on every device.
+    Its single files and GGUFs have no VAE of their own: the standalone FLUX.2 VAE the node takes decodes, in strips on
+    a GPU. A Diffusers pipeline decodes with such a VAE too when one is picked on the model loader node, which the
+    model's config does not show."""
+    lines = DECODE_LINES[model.base]
+    if (
+        lines.strips_estimator is not None
+        and platform is not None
+        and platform.conv_backend in STRIPS_CONV_BACKENDS
+        and not (lines.own_decoder_in_diffusers and _is_diffusers(model))
+    ):
         return lines.strips_estimator
     return lines.estimator
 
@@ -530,7 +543,7 @@ def decode_lines_of(
         return []
     if not (_is_main(model) or (_is_vae(model) and _runs_on_gpu(model))):
         return []
-    estimator = decode_estimator(model.base, platform)
+    estimator = decode_estimator(model, platform)
     return [(estimator, f"decode_{dtype}") for dtype in decode_dtypes(model, precision, vae, models)]
 
 
@@ -557,7 +570,7 @@ def _lines(
     specs: Mapping[str, EstimatorSpec],
 ) -> set[tuple[EntryKey, str]]:
     """The lines a model's decode prices with on `platform`."""
-    estimator = decode_estimator(model.base, platform)
+    estimator = decode_estimator(model, platform)
     spec = specs.get(estimator)
     carrier = user_fit.carrier_key(estimator, spec.version, platform) if spec is not None else None
     if carrier is None:
@@ -690,7 +703,7 @@ def build_plan(
     `force_tiled_decode` is the setting, under which the decode nodes of `FORCE_TILED_BASES` run no untiled decode.
     """
     covered = target.base in DECODE_LINES and (_is_main(target) or _is_vae(target))
-    estimators = [decode_estimator(target.base, platform)] if covered else []
+    estimators = [decode_estimator(target, platform)] if covered else []
     if not covered:
         kind = f"{_value(target.base)} {_value(target.type)}"
         return _unsupported(
@@ -795,7 +808,7 @@ def build_plan(
         components = _gpu_vae_pick(main, models)
 
     lines = DECODE_LINES[target.base]
-    estimator = decode_estimator(target.base, platform)
+    estimator = decode_estimator(target, platform)
     budget = decode_budget(device_class, capacity_bytes)
     cases: list[WorkingMemoryCalibrationCase] = []
     # A standalone VAE target decodes as itself; a main model with a pipeline's own VAE, or what fills its slot.

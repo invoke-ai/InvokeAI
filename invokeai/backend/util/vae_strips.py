@@ -1,9 +1,9 @@
 """Which pass a FLUX.2 VAE runs, and the pass over row strips that a GPU runs: the whole-image result at a fraction
 of the memory.
 
-An untiled pass on a CUDA or ROCm GPU runs over strips (`decode_latents`, `encode_image`); a tiled pass, or one on any
-other device, is diffusers' own under `scoped_vae_tiling`. The working-memory estimate reads the same `runs_in_strips`,
-so it prices the pass that runs.
+A single pass on a CUDA or ROCm GPU runs over strips (`decode_latents`, `encode_image`), whether no tile was asked for
+or one that covers the image; a pass that splits into tiles, or one on any other device, is diffusers' own under
+`scoped_vae_tiling`. The working-memory estimate reads the same `runs_in_strips`, so it prices the pass that runs.
 
 A diffusers pass keeps whole-image activations of its widest layers, several GB at 2048 px. In strips the norms and
 convolutions of the decoder and encoder run over rows, and each result is written into the tensor that holds the layer's
@@ -15,16 +15,18 @@ The result is the whole pass's, not a tiled approximation:
 - A group norm's statistics are taken over the whole image first, then applied to each strip.
 - A 3x3 convolution reads one row of halo on each side of its strip. The image's own first and last row get the zero
   row the convolution's padding would add.
-- Every layer is called as a module, so quantized weights, partial loading and fp8 casting, which hook into the module
-  call, keep working.
+- The convolutions and the mid block are called as modules, so partial loading, fp8 casting and quantized weights, which
+  hook into the module call, keep working. A group norm's two weights are read and moved to the activation's device.
 
-Only the layer types of this VAE are handled: resnet blocks, strided downsampling, nearest upsampling, and a mid block
-that is called as it is.
+Only the layers a FLUX.2 VAE is built of by default are handled: resnet blocks with SiLU, strided downsampling, nearest
+upsampling, and a mid block that is called as it is. A VAE whose config names others runs diffusers' pass.
 """
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from types import MappingProxyType
+from typing import Final, Literal
 
 import torch
 import torch.nn.functional as F
@@ -40,16 +42,25 @@ fastest of 2**21 to 2**24 on an RTX 4090 at every size measured (768 to 2048 px)
 faster, but 2**22 gives a 512-channel layer 16 rows at 1024 and 2048 px, where MIOpen picks a kernel two to three times
 slower than at the heights around it."""
 
+HELD_VALUES_PER_PIXEL: Final[Mapping[Literal["decode", "encode"], int]] = MappingProxyType(
+    {"decode": 256 + 128 + 3, "encode": 3 + 128 + 128}
+)
+"""What a pass at the stock block widths (128, 256, 512, 512) holds at its peak, in values per output pixel: a decode
+its two buffers (`_decoder_buffers`) and the image, an encode the image, the first convolution's output and a resnet's
+intermediate result. The strips in flight come on top, about 0.1 GiB in bf16 at 1024 px. The working-memory estimate
+never reserves less."""
+
 
 def decode_latents(vae: AutoencoderKLFlux2, latents: torch.Tensor, tile_size: int | None = None) -> torch.Tensor:
     """The image ``(B, 3, H, W)`` of unpacked latents ``(B, 32, H/8, W/8)``.
 
-    `tile_size` is `scoped_vae_tiling`'s: None runs one pass, any other value tiles at it (0 for the default size).
-    The VAE is the model cache's shared instance, so its tiling state is set for this call only.
+    `tile_size` is `scoped_vae_tiling`'s: None runs one pass, any other value tiles at it (0 for the default size), which
+    is one pass too where the tile covers the image. The VAE is the model cache's shared instance, so its tiling state is
+    set for this call only.
     """
-    if tile_size is None and runs_in_strips(vae, latents.device):
-        return decode_in_strips(vae, latents)
     with scoped_vae_tiling(vae, tile_size):
+        if runs_in_strips(vae, latents.device) and not _splits(vae, latents, vae.tile_latent_min_size):
+            return decode_in_strips(vae, latents)
         return vae.decode(latents, return_dict=False)[0]
 
 
@@ -57,18 +68,33 @@ def encode_image(
     vae: AutoencoderKLFlux2, image: torch.Tensor, tile_size: int | None = None
 ) -> DiagonalGaussianDistribution:
     """The latent distribution of an image ``(B, 3, H, W)`` in [-1, 1]; `tile_size` as for `decode_latents`."""
-    if tile_size is None and runs_in_strips(vae, image.device):
-        return encode_in_strips(vae, image)
     with scoped_vae_tiling(vae, tile_size):
+        if runs_in_strips(vae, image.device) and not _splits(vae, image, vae.tile_sample_min_size):
+            return encode_in_strips(vae, image)
         return vae.encode(image, return_dict=False)[0]
 
 
+def _splits(vae: AutoencoderKLFlux2, x: torch.Tensor, tile: int) -> bool:
+    """Whether diffusers splits `x` into tiles of `tile` rows and columns: its own condition."""
+    return vae.use_tiling and max(x.shape[-2:]) > tile
+
+
 def runs_in_strips(vae: torch.nn.Module, device: torch.device) -> bool:
-    """Whether a pass of `vae` on `device` runs over strips: the FLUX.2 autoencoder on a CUDA or ROCm GPU.
+    """Whether a single pass of `vae` on `device` runs over strips: the FLUX.2 autoencoder on a CUDA or ROCm GPU.
 
     On the CPU strips measured up to 50 % slower in bf16, and on MPS and XPU nothing is measured.
     """
-    return isinstance(vae, AutoencoderKLFlux2) and device.type == "cuda"
+    return device.type == "cuda" and isinstance(vae, AutoencoderKLFlux2) and _has_only_handled_layers(vae)
+
+
+def _has_only_handled_layers(vae: AutoencoderKLFlux2) -> bool:
+    """Whether `vae` is built of the blocks and the activation that `decode_in_strips` and `encode_in_strips` run."""
+    config = vae.config
+    return (
+        config.act_fn in ("silu", "swish")
+        and set(config.down_block_types) == {"DownEncoderBlock2D"}
+        and set(config.up_block_types) == {"UpDecoderBlock2D"}
+    )
 
 
 @torch.no_grad()
@@ -148,6 +174,8 @@ def _rows_with_halo(x: torch.Tensor, start: int, end: int) -> torch.Tensor:
 def _with_padding_rows(rows: torch.Tensor, start: int, end: int, height: int) -> torch.Tensor:
     """`rows`, taken with their halo by `_rows_with_halo`, with the zero row a convolution's padding adds above the
     image's first row and below its last."""
+    if start > 0 and end < height:
+        return rows  # A pad of nothing would copy them.
     return F.pad(rows, (0, 0, int(start == 0), int(end == height)))
 
 
@@ -183,7 +211,8 @@ def _scale_and_shift(norm: torch.nn.GroupNorm, x: torch.Tensor) -> tuple[torch.T
         shares.append((end - start) / height)
         means.append(mean)
         variances.append(variance)
-    share = torch.tensor(shares, device=x.device)[:, None, None]
+    # Not the default dtype: `from_pretrained` changes that for the whole process while another thread loads a model.
+    share = torch.tensor(shares, dtype=torch.float32, device=x.device)[:, None, None]
     strip_means, strip_variances = torch.stack(means), torch.stack(variances)
     mean = (share * strip_means).sum(0)
     variance = (share * (strip_variances + (strip_means - mean).square())).sum(0)
@@ -203,7 +232,9 @@ def _norm_silu_conv(
     batch, channels, height, width = x.shape
     scale, shift = _scale_and_shift(norm, x)
     for start, end in _row_strips(height, batch * max(channels, conv.out_channels) * width):
-        rows = torch.addcmul(shift, _rows_with_halo(x, start, end).float(), scale).to(x.dtype)
+        rows = _rows_with_halo(x, start, end)
+        # Computed in float32, the dtype of `scale` and `shift`, and rounded to the activation's as it is written.
+        rows = torch.addcmul(shift, rows, scale, out=torch.empty_like(rows))
         rows = _conv_over_halo(conv, _with_padding_rows(F.silu(rows, inplace=True), start, end, height))
         if add:
             out[:, :, start:end].add_(rows)

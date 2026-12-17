@@ -41,9 +41,8 @@ the node's.
 - `vae.flux2`, decode: `flux2_vae_decode`: the latents moved to the device, `decode_latents`
   (`invokeai/backend/util/vae_strips.py`). The node's post-processing runs after its window.
 - `vae.flux2`, encode: `flux2_vae_encode`: the image moved to the device, `encode_image`, the distribution's mode.
-  An untiled reference of this family is the whole pass the tiled lines sit on, which `decode_latents` runs over
-  strips on a GPU when it is given no tile: so it is given a tile that covers the image (`pass_tile`), here and in its
-  estimate, where a covering tile is priced as the single pass.
+  An untiled reference of this family is the whole pass the tiled lines sit on (`_is_whole_pass`). The nodes run a
+  single pass over strips on a GPU, so the reference calls the VAE itself and is priced on `vae.flux2`.
 - `vae.strips`, decode and encode: the same nodes and functions, given no tile, so the FLUX.2 VAE runs over row
   strips (`invokeai/backend/util/vae_strips.py`): the untiled pass a CUDA or ROCm GPU runs. Untiled only, one point per
   `--sizes` side, in bf16 and fp32; not part of the default `--families`.
@@ -252,15 +251,6 @@ def applied_tile(family: Family, tile: int) -> int:
     return diffusers_latent_tile(requested, LATENT_SCALE_FACTOR, TILE_OVERLAP_FACTOR) * LATENT_SCALE_FACTOR
 
 
-def pass_tile(point: Point) -> int | None:
-    """The `tile_size` the FLUX.2 VAE functions and estimator are given for the point. `flux2`'s untiled reference is
-    the whole pass, which no tile size of None runs over strips on a GPU: a tile that covers the image does, and is
-    priced as the single pass. Its side is a snapped tile (`applied_tile`), which `scoped_vae_tiling` keeps."""
-    if point.tile is None and point.family == "flux2":
-        return point.side
-    return point.tile
-
-
 def plan(*, families: Sequence[Family], sizes: Sequence[int], tiles: Sequence[int]) -> list[Point]:
     """The operations a run measures, in order: per family, dtype and operation, the untiled reference at each tile's
     side, then each tile at the sides above the tile it runs. `flux2_strips` measures one untiled point per size."""
@@ -364,6 +354,7 @@ def estimate(
     """The node's own estimate for the point: its estimator with the arguments it passes, the host tensor, the VAE and
     the tile field (None untiled)."""
     from invokeai.backend.util.vae_working_memory import (
+        VAE_FLUX2_SPEC,
         estimate_vae_working_memory_flux,
         estimate_vae_working_memory_flux2,
         estimate_vae_working_memory_sd15_sdxl,
@@ -372,9 +363,8 @@ def estimate(
     if point.family == "flux":
         return estimate_vae_working_memory_flux(point.operation, tensor, vae, tile_size=point.tile, device=device)
     if point.family in ("flux2", "flux2_strips"):
-        return estimate_vae_working_memory_flux2(
-            point.operation, tensor, vae, tile_size=pass_tile(point), device=device
-        )
+        wm = estimate_vae_working_memory_flux2(point.operation, tensor, vae, tile_size=point.tile, device=device)
+        return VAE_FLUX2_SPEC.estimate(wm.features, device) if _is_whole_pass(point) else wm
     return estimate_vae_working_memory_sd15_sdxl(
         point.operation, tensor, vae, tile_size=point.tile, fp32=point.dtype == "float32", device=device
     )
@@ -428,13 +418,22 @@ def _flux_encode(point: Point, vae: Any, image: "torch.Tensor", device: "torch.d
     return run
 
 
+def _is_whole_pass(point: Point) -> bool:
+    """Whether the point is `flux2`'s untiled reference: diffusers' whole pass, which no node runs on a GPU."""
+    return point.family == "flux2" and point.tile is None
+
+
 def _flux2_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch.device") -> Callable[[], object]:
     """`flux2_vae_decode` inside its window; it post-processes after it."""
     from invokeai.backend.util.vae_strips import decode_latents
+    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 
     def run() -> object:
         z = latents.to(device=device, dtype=next(iter(vae.parameters())).dtype)
-        return decode_latents(vae, z, pass_tile(point))
+        if _is_whole_pass(point):
+            with scoped_vae_tiling(vae, None):
+                return vae.decode(z, return_dict=False)[0]
+        return decode_latents(vae, z, point.tile)
 
     return run
 
@@ -442,10 +441,14 @@ def _flux2_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torc
 def _flux2_encode(point: Point, vae: Any, image: "torch.Tensor", device: "torch.device") -> Callable[[], object]:
     """`flux2_vae_encode` inside its window."""
     from invokeai.backend.util.vae_strips import encode_image
+    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 
     def run() -> object:
         x = image.to(device=device, dtype=next(iter(vae.parameters())).dtype)
-        return encode_image(vae, x, pass_tile(point)).mode()
+        if _is_whole_pass(point):
+            with scoped_vae_tiling(vae, None):
+                return vae.encode(x, return_dict=False)[0].mode()
+        return encode_image(vae, x, point.tile).mode()
 
     return run
 

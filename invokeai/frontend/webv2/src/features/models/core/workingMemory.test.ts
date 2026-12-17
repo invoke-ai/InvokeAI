@@ -436,13 +436,14 @@ describe('describeCoverage', () => {
     state: WorkingMemoryLine['state'],
     {
       envId = 'current',
+      estimator = 'sd_vae_decode',
       lineName = 'decode_fp16',
       ownWindows = 3,
       version = 2,
-    }: { envId?: string; lineName?: string; ownWindows?: number; version?: number } = {}
+    }: { envId?: string; estimator?: string; lineName?: string; ownWindows?: number; version?: number } = {}
   ): Line => ({
     env_id: envId,
-    estimator: 'sd_vae_decode',
+    estimator,
     line: lineName,
     own_windows: ownWindows,
     sizes: [],
@@ -469,6 +470,17 @@ describe('describeCoverage', () => {
     expect(coverage([oldVersion]).state).toBe('unusable');
     expect(coverage([oldVersion, line('in_use', { lineName: 'decode_fp32' })]).state).toBe('unusable');
     expect(coverage([oldVersion, line('insufficient')]).state).toBe('unusable');
+  });
+
+  it('lets a line of the estimator the decode prices with now supersede the unusable line of another estimator', () => {
+    const whole = line('unusable', { estimator: 'vae.flux2' });
+    const strips = (state: WorkingMemoryLine['state']) => line(state, { estimator: 'vae.strips' });
+
+    expect(coverage([whole, strips('in_use')]).state).toBe('in_use');
+    expect(coverage([whole, strips('insufficient')]).state).toBe('unusable');
+    expect(coverage([whole, line('in_use', { estimator: 'vae.strips', lineName: 'decode_fp32' })]).state).toBe(
+      'unusable'
+    );
   });
 
   it('tells lines only other models measured from the model’s own', () => {

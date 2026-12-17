@@ -144,7 +144,7 @@ En el editor de workflows, envuelve cada imagen en un nodo **Kontext Conditionin
 de ellos, a la entrada **Reference Images** de **Denoise - FLUX.3**.
 
 En GPU Nvidia, las imágenes de referencia se codifican enteras, como en los pipelines de referencia, salvo que la tarjeta sea demasiado pequeña para una
-referencia grande (una referencia de 4 MP necesita unos 8.5 GB para codificarse entera, así que las tarjetas de menos de 24 GB la dividen en mosaicos). En GPU AMD y
+referencia grande (una referencia de 4 MP necesita unos 2.5 GB para codificarse entera, por franjas, así que solo las tarjetas de menos de 6 GB la dividen en mosaicos). En GPU AMD y
 Apple Silicon, donde la atención del codificador necesitaría una memoria que crece con el cuadrado del tamaño de la imagen,
 siempre se codifican en mosaicos de 512 px. Los mosaicos mantienen la memoria acotada, pero cambian ligeramente la edición.
 
