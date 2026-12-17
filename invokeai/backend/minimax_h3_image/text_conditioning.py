@@ -6,12 +6,14 @@ label (no angle brackets, unlike the ``<Picture i>`` the video model and the use
 block. The forward pass is shared with MiniMax-H3 video.
 """
 
-from dataclasses import dataclass
-
 import torch
 from PIL import Image
 
-from invokeai.backend.minimax_h3.text_conditioning import run_text_conditioner, validate_text_encoder_depth
+from invokeai.backend.minimax_h3.text_conditioning import (
+    Presentation,
+    run_text_conditioner,
+    validate_text_encoder_depth,
+)
 from invokeai.backend.minimax_h3_image.constants import IMAGE_TAG, MAX_TEXT_TOKENS, TEXT_TAG
 
 
@@ -36,17 +38,6 @@ def build_presentation(
         token_tags += [TEXT_TAG] * len(label_ids) + [IMAGE_TAG] * len(vision_ids)
     prompt_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"][:MAX_TEXT_TOKENS]
     return token_ids + prompt_ids, token_tags + [TEXT_TAG] * len(prompt_ids)
-
-
-@dataclass(frozen=True)
-class Presentation:
-    """A tokenized request: what the conditioner is fed, and what its size is known from before it runs."""
-
-    token_ids: list[int]
-    token_tags: list[int]
-    vision_inputs: dict[str, torch.Tensor] | None
-    num_vision_patches: int
-    """Rows the vision tower processes (``image_grid_thw.prod(dim=1).sum()``), before the 2x2 merge."""
 
 
 def build_request_presentation(
