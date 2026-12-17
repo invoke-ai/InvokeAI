@@ -17,7 +17,7 @@ import torch
 
 from invokeai.app.invocations.vae.flux_vae_decode import FluxVaeDecodeInvocation
 from invokeai.backend.util.vae_tiling_scope import DEFAULT_TILE_SAMPLE_MIN_SIZE
-from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux
+from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, estimate_vae_working_memory_flux
 
 PRETILE = "invokeai.backend.util.vae_working_memory.should_pretile_vae_decode"
 
@@ -151,21 +151,20 @@ class TestAskingForTiling:
             flux_shaped_vae(), torch.zeros(1, 16, 64, 64), torch.zeros(1, 3, 512, 512)
         )
         context.config.get.return_value.auto_tiled_decode = auto
+        vae_info.untiled_pass_limit_bytes.return_value = 10 * 2**30
         untiled, tiled = fixed_working_memory(20 * 2**30), fixed_working_memory(2 * 2**30)
-        with (
-            patch(f"{module}.estimate_vae_working_memory_flux", side_effect=[untiled, tiled]) as estimate,
-            patch(PRETILE, return_value=True) as pretile,
-        ):
+        with patch(f"{module}.estimate_vae_working_memory_flux", side_effect=[untiled, tiled]) as estimate:
             _build_invocation().invoke(context)
 
         if auto:
-            pretile.assert_called_once_with(vae_info, 20 * 2**30)
+            vae_info.untiled_pass_limit_bytes.assert_called_once_with(
+                untiled.reservation_bytes, VAE_PRETILE_VRAM_FRACTION
+            )
             assert estimate.call_args.kwargs["tile_size"] == 0
             vae_info.model_on_device.assert_called_once_with(working_memory=tiled)
             assert tiling_state[0]["use_tiling"] is True
             assert tiling_state[0]["tile_sample_min_size"] == DEFAULT_TILE_SAMPLE_MIN_SIZE
         else:
-            pretile.assert_not_called()
             vae_info.model_on_device.assert_called_once_with(working_memory=untiled)
             assert tiling_state[0]["use_tiling"] is False
 

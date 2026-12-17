@@ -28,12 +28,14 @@ if TYPE_CHECKING:
 VAE_PRETILE_VRAM_FRACTION = 0.9
 
 
-def should_pretile_vae_decode(
-    vae_info: "LoadedModelWithoutConfig", full_decode_bytes: int, vram_fraction: float = VAE_PRETILE_VRAM_FRACTION
-) -> bool:
-    """Whether a decode should be tiled up front because its untiled working memory exceeds what the VAE's device can
-    give it: ``vram_fraction`` of its memory budget, or less where other programs hold part of the card or the cache's
-    ``reserve_vram_gb`` keeps room free (`LoadedModelWithoutConfig.untiled_pass_limit_bytes`).
+def should_pretile_vae_decode(limit_bytes: int | None, full_decode_bytes: int) -> bool:
+    """Whether a decode should be tiled up front because its untiled working memory exceeds `limit_bytes`, what the
+    VAE's device can give it (`LoadedModelWithoutConfig.untiled_pass_limit_bytes`; None: no limit). That is a share of
+    the device's memory budget, or less where other programs hold part of the card or the cache's ``reserve_vram_gb``
+    keeps room free.
+
+    A caller that goes on to choose a tile does so by the same figure. Another reading can come out higher, or fail and
+    leave only the share, and then allow what this one refused.
 
     Waiting for an out-of-memory error does not work everywhere: on Windows, drivers page an allocation that does not
     fit into system memory instead of failing it (always for ROCm, by default for NVIDIA's sysmem fallback), and the
@@ -43,7 +45,6 @@ def should_pretile_vae_decode(
     Use the resident budget before committing to an untiled pass. Tiling a frame that would
     fit can change its output, so the estimator and the configured fraction still decide here.
     """
-    limit_bytes = vae_info.untiled_pass_limit_bytes(vram_fraction)
     if limit_bytes is None or full_decode_bytes <= limit_bytes:
         return False
     InvokeAILogger.get_logger(__name__).info(
@@ -54,20 +55,18 @@ def should_pretile_vae_decode(
     return True
 
 
-def automatic_tile_size(
-    vae_info: "LoadedModelWithoutConfig", untiled_bytes: int, tiled_bytes: Mapping[int, int]
-) -> int | None:
-    """The tile size for a pass that `should_pretile_vae_decode` refused as a whole, None if tiles do not help.
+def automatic_tile_size(limit_bytes: int | None, untiled_bytes: int, tiled_bytes: Mapping[int, int]) -> int | None:
+    """The tile size for a pass that `should_pretile_vae_decode` refused as a whole by `limit_bytes`, None if tiles do
+    not help.
 
     `untiled_bytes` is what the pass needs as a whole, and `tiled_bytes` maps each size in question to what it needs in
     such tiles by the same measure, the preferred size first. A size that needs no less is out: it covers the frame, or
-    costs more to assemble than it saves. Of the others it is the first within the limit the pass was refused by, or the
-    one that needs least if none is.
+    costs more to assemble than it saves. Of the others it is the first within the limit, or the one that needs least if
+    none is.
     """
-    limit = vae_info.untiled_pass_limit_bytes(VAE_PRETILE_VRAM_FRACTION)
     smaller = {size: needed for size, needed in tiled_bytes.items() if needed < untiled_bytes}
     for size, needed in smaller.items():
-        if limit is None or needed <= limit:
+        if limit_bytes is None or needed <= limit_bytes:
             return size
     return min(smaller, key=smaller.__getitem__, default=None)
 
@@ -105,16 +104,18 @@ def plan_vae_decode_tiling(
         if requested.features.get("tile", tile_size) is not None:
             return VaeDecodeTiling(tile_size, requested, retry_in_default_tiles=False)
     untiled = estimate(None)
-    if auto_tiled_decode and should_pretile_vae_decode(vae_info, untiled.reservation_bytes):
-        tiled = {size: estimate(size) for size in dict.fromkeys((tile_size, 0))}
-        chosen = automatic_tile_size(
-            vae_info,
-            untiled.reservation_bytes,
-            {size: tiles.reservation_bytes for size, tiles in tiled.items()},
-        )
-        if chosen is not None:
-            default_needs_less = tiled[0].reservation_bytes < tiled[chosen].reservation_bytes
-            return VaeDecodeTiling(chosen, tiled[chosen], retry_in_default_tiles=default_needs_less)
+    if auto_tiled_decode:
+        limit = vae_info.untiled_pass_limit_bytes(untiled.reservation_bytes, VAE_PRETILE_VRAM_FRACTION)
+        if should_pretile_vae_decode(limit, untiled.reservation_bytes):
+            tiled = {size: estimate(size) for size in dict.fromkeys((tile_size, 0))}
+            chosen = automatic_tile_size(
+                limit,
+                untiled.reservation_bytes,
+                {size: tiles.reservation_bytes for size, tiles in tiled.items()},
+            )
+            if chosen is not None:
+                default_needs_less = tiled[0].reservation_bytes < tiled[chosen].reservation_bytes
+                return VaeDecodeTiling(chosen, tiled[chosen], retry_in_default_tiles=default_needs_less)
     return VaeDecodeTiling(None, untiled, retry_in_default_tiles=True)
 
 

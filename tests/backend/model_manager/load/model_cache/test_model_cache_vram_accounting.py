@@ -994,6 +994,41 @@ def test_on_windows_a_reserve_short_by_a_sliver_after_a_deferred_trim_is_left_al
     assert [model.on_device for model in resident.values()] == list(models.values())
 
 
+@pytest.mark.parametrize(
+    ("host", "busy", "reserve", "models", "driver_free_after", "trims"),
+    [
+        ("win32", None, 14 * GB, {"idle": 4 * GB}, 16 * GB, [False, False]),
+        ("linux", None, 14 * GB, {"idle": 4 * GB}, 16 * GB, [False, False]),
+        ("win32", "peer", 14 * GB, {"idle": 4 * GB}, 16 * GB, [False, False, True]),
+        ("win32", None, 12 * GB + 100 * MB, {"idle": 4 * GB}, 12 * GB, []),
+        ("win32", None, 14 * GB, {}, 12 * GB, []),
+        ("win32", "own", 14 * GB, {"idle": 4 * GB}, 12 * GB, []),
+    ],
+    ids=["alone", "alone-off-windows", "busy-peer", "short-by-a-sliver", "nothing-to-offload", "outside-a-session"],
+)
+def test_a_pool_trimmed_before_the_reserve_release_does_not_keep_it_from_offloading(
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    busy: str | None,
+    reserve: int,
+    models: dict[str, int],
+    driver_free_after: int,
+    trims: list[bool],
+):
+    """An offload for the cache cap, or the tiling check of the decode about to run, has just returned all the pool had
+    unused. 12 GB are driver-free, and the cap leaves the idle model where it is: what the reserve is short of can only
+    come from its weights. Without any to offload there is nothing to trim the pool for, past a busy device or not."""
+    monkeypatch.setattr(sys, "platform", host)
+    pool = _Pool(monkeypatch, backend="cudaMallocAsync", reserved=12 * GB, allocated=12 * GB, fragmented=0, busy=busy)
+    cache = _pool_cache(max_vram_cache_size_gb=40.0)
+    _resident_models(monkeypatch, cache, pool, models)
+
+    cache.memory_manager._release_allocator_blocks_for_reserve(reserve)
+
+    assert pool.driver_free == driver_free_after
+    assert pool.trims == trims
+
+
 def test_off_windows_a_release_deferred_by_a_busy_peer_changes_nothing(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(sys, "platform", "linux")
     pool = _Pool(
@@ -1455,7 +1490,7 @@ def test_a_trim_past_a_busy_peer_that_the_backend_refuses_does_not_fail_the_offl
 
         assert models["idle"].on_device == 0
         assert pool.trims.count(True) == 1
-        assert "Could not return the offloaded weights to the driver: CUDA out of memory" in caplog.text
+        assert "Could not return the allocator's unused memory to the driver: CUDA out of memory" in caplog.text
     finally:
         cache._cached_models.pop("idle", None)
         cache._execution_device = torch.device("cpu")

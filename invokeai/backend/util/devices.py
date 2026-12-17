@@ -606,7 +606,8 @@ class TorchDevice:
         the allocator still holds, and (under cudaMallocAsync) the model cache's offload, once per lock or
         `make_room_in_vram` call and only from a thread that runs a session on the cache's device
         (`runs_session_on`), which would otherwise leave the freed weights in the pool for the load that follows to
-        find no room in.
+        find no room in. And, under cudaMallocAsync and expandable segments on Windows, the tiling check of a decode that
+        would fit with all the memory the allocator does not use (`MemoryManager.untiled_pass_limit_bytes`).
 
         ``torch.cuda.empty_cache()`` is process-global: it takes EVERY device's
         caching-allocator mutex and cudaFree/hipFrees their cached blocks, and a free on a

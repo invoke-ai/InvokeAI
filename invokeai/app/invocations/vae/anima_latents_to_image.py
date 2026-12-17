@@ -108,7 +108,10 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         # Not gated on `auto_tiled_decode`: this rule predates that setting and is a speed optimization, not a way
         # around an out-of-memory error. Turning the setting off here would hand an 8GB card the 7s decode above
         # instead of restoring anything.
-        use_tiling = should_pretile_vae_decode(vae_info, full_decode_working_memory, ANIMA_PRETILE_VRAM_FRACTION)
+        use_tiling = should_pretile_vae_decode(
+            vae_info.untiled_pass_limit_bytes(full_decode_working_memory, ANIMA_PRETILE_VRAM_FRACTION),
+            full_decode_working_memory,
+        )
         estimated_working_memory = estimate_vae_working_memory_anima(
             operation="decode",
             image_tensor=latents,

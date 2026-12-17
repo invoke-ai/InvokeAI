@@ -8,6 +8,7 @@ its own `reserve_vram_gb`.
 
 import math
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -18,6 +19,7 @@ from invokeai.app.services.config import get_config
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.util import devices as devices_module
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import (
     VAE_PRETILE_VRAM_FRACTION,
     plan_vae_decode_tiling,
@@ -28,6 +30,18 @@ from tests.fixtures.vae_handles import add_record
 
 GIB = 2**30
 TOTAL = 16 * GIB
+
+
+def _tiled_up_front(
+    vae: LoadedModelWithoutConfig, needed: int, vram_fraction: float = VAE_PRETILE_VRAM_FRACTION
+) -> bool:
+    """The decision on an untiled decode of `needed` bytes by the limit the model cache gives for `vae`."""
+    return should_pretile_vae_decode(vae.untiled_pass_limit_bytes(needed, vram_fraction), needed)
+
+
+def _room(vae: LoadedModelWithoutConfig) -> int | None:
+    """The limit for a pass that does not fit: all the room there is on a 24 GiB card, what a trim returns included."""
+    return vae.untiled_pass_limit_bytes(24 * GIB, 0.9)
 
 
 @pytest.fixture(autouse=True)
@@ -49,15 +63,15 @@ def test_a_gpu_decode_flips_at_the_share_of_its_devices_memory(fraction, vae_on,
         return MagicMock(total_memory=TOTAL, is_integrated=False)
 
     monkeypatch.setattr("torch.cuda.get_device_properties", properties)
-    assert should_pretile_vae_decode(vae, math.floor(boundary), fraction) is False
-    assert should_pretile_vae_decode(vae, math.ceil(boundary) + 1, fraction) is True
+    assert _tiled_up_front(vae, math.floor(boundary), fraction) is False
+    assert _tiled_up_front(vae, math.ceil(boundary) + 1, fraction) is True
     assert torch.device("cuda:1") in asked  # the VAE's own device, not whichever is current
 
 
 @pytest.mark.parametrize("device_type", ["cpu", "mps"])
 def test_a_decode_off_the_gpu_is_never_tiled_on_these_grounds(device_type, vae_on):
     """A cpu_only VAE runs in system RAM, and MPS shares it: device totals are not the constraint there."""
-    assert should_pretile_vae_decode(vae_on(device_type), 10**15, VAE_PRETILE_VRAM_FRACTION) is False
+    assert _tiled_up_front(vae_on(device_type), 10**15, VAE_PRETILE_VRAM_FRACTION) is False
 
 
 def test_a_cpu_only_vae_is_not_limited_by_the_gpu_its_cache_executes_on(caches, monkeypatch):
@@ -68,7 +82,7 @@ def test_a_cpu_only_vae_is_not_limited_by_the_gpu_its_cache_executes_on(caches, 
     cache = caches("cuda:0")
     vae = LoadedModelWithoutConfig(add_record(cache, "vae", device="cpu"), cache)
 
-    assert should_pretile_vae_decode(vae, 10**15, VAE_PRETILE_VRAM_FRACTION) is False
+    assert _tiled_up_front(vae, 10**15, VAE_PRETILE_VRAM_FRACTION) is False
 
 
 def test_1024px_stays_untiled_on_an_8gb_card_and_1536px_tiles_on_16gb(vae_on, monkeypatch):
@@ -78,11 +92,11 @@ def test_1024px_stays_untiled_on_an_8gb_card_and_1536px_tiles_on_16gb(vae_on, mo
     monkeypatch.setattr(
         "torch.cuda.get_device_properties", lambda device: MagicMock(total_memory=8 * GIB, is_integrated=False)
     )
-    assert not should_pretile_vae_decode(vae, 1024 * 1024 * 2 * 2900, VAE_PRETILE_VRAM_FRACTION)
+    assert not _tiled_up_front(vae, 1024 * 1024 * 2 * 2900, VAE_PRETILE_VRAM_FRACTION)
     monkeypatch.setattr(
         "torch.cuda.get_device_properties", lambda device: MagicMock(total_memory=TOTAL, is_integrated=False)
     )
-    assert should_pretile_vae_decode(vae, 1536 * 1536 * 2 * 3600, VAE_PRETILE_VRAM_FRACTION)
+    assert _tiled_up_front(vae, 1536 * 1536 * 2 * 3600, VAE_PRETILE_VRAM_FRACTION)
 
 
 def test_an_integrated_cuda_decode_uses_current_host_headroom(vae_on, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -92,8 +106,8 @@ def test_an_integrated_cuda_decode_uses_current_host_headroom(vae_on, monkeypatc
     monkeypatch.setattr(memory_manager.MemoryManager, "integrated_cuda_free", staticmethod(lambda _: headroom))
     vae = vae_on("cuda:1")
 
-    assert should_pretile_vae_decode(vae, math.floor(0.9 * headroom)) is False
-    assert should_pretile_vae_decode(vae, math.ceil(0.9 * headroom) + 1) is True
+    assert _tiled_up_front(vae, math.floor(0.9 * headroom)) is False
+    assert _tiled_up_front(vae, math.ceil(0.9 * headroom) + 1) is True
 
 
 def test_a_full_decode_is_limited_by_the_xpu_total_even_on_a_shared_pool(
@@ -101,7 +115,7 @@ def test_a_full_decode_is_limited_by_the_xpu_total_even_on_a_shared_pool(
 ) -> None:
     monkeypatch.setattr("invokeai.backend.util.devices.xpu_device_is_integrated", lambda _: True)
     monkeypatch.setattr(torch.xpu, "get_device_properties", lambda _: MagicMock(total_memory=TOTAL))
-    assert should_pretile_vae_decode(vae_on("xpu:1"), TOTAL)
+    assert _tiled_up_front(vae_on("xpu:1"), TOTAL)
 
 
 def test_the_pretile_gate_uses_the_memory_the_device_will_keep_resident(vae_on, monkeypatch):
@@ -131,7 +145,7 @@ def test_the_pretile_gate_uses_the_memory_the_device_will_keep_resident(vae_on, 
     assert estimate < VAE_PRETILE_VRAM_FRACTION * total_bytes, "test shape must look fine against the card total"
     assert estimate > budget_bytes, "test shape must exceed what Windows would keep resident"
 
-    assert should_pretile_vae_decode(vae_on("cuda:0"), estimate) is True
+    assert _tiled_up_front(vae_on("cuda:0"), estimate) is True
 
 
 def test_a_budget_below_our_own_residency_does_not_tile_a_decode_that_fits(vae_on, monkeypatch):
@@ -148,7 +162,7 @@ def test_a_budget_below_our_own_residency_does_not_tile_a_decode_that_fits(vae_o
     monkeypatch.setattr("invokeai.backend.util.wddm.local_video_memory", lambda device: (int(7.6 * GIB), 12 * GIB))
     monkeypatch.setattr("invokeai.backend.util.wddm.paged_bytes", lambda device: 0)  # alone: nothing paged out
 
-    assert should_pretile_vae_decode(vae_on("cuda:0"), estimate) is False
+    assert _tiled_up_front(vae_on("cuda:0"), estimate) is False
 
 
 def test_a_decode_beyond_both_the_budget_and_our_residency_is_tiled(vae_on, monkeypatch):
@@ -166,7 +180,7 @@ def test_a_decode_beyond_both_the_budget_and_our_residency_is_tiled(vae_on, monk
     monkeypatch.setattr("invokeai.backend.util.wddm.paged_bytes", lambda device: 0)
 
     assert estimate < VAE_PRETILE_VRAM_FRACTION * total_bytes, "the card total alone would let this through"
-    assert should_pretile_vae_decode(vae_on("cuda:0"), estimate) is True
+    assert _tiled_up_front(vae_on("cuda:0"), estimate) is True
 
 
 QWEN_1024_DECODE = int(8.93 * GIB)
@@ -196,7 +210,7 @@ def test_usage_windows_has_paged_out_does_not_lift_the_ceiling(vae_on, windows_r
     may override the budget; taking the whole usage priced this decode against a 12 GiB ceiling and let it page."""
     windows_rocm(budget=7.6, usage=12.0, paged=4.3)
 
-    assert should_pretile_vae_decode(vae_on("cuda:0"), QWEN_1024_DECODE) is True
+    assert _tiled_up_front(vae_on("cuda:0"), QWEN_1024_DECODE) is True
 
 
 def test_usage_beyond_the_card_leaves_the_budget_in_charge(vae_on, windows_rocm):
@@ -204,14 +218,14 @@ def test_usage_beyond_the_card_leaves_the_budget_in_charge(vae_on, windows_rocm)
     clamping it to the card size switched the correction off exactly while Windows was paging."""
     windows_rocm(budget=7.6, usage=None, paged=4.3)
 
-    assert should_pretile_vae_decode(vae_on("cuda:0"), QWEN_1024_DECODE) is True
+    assert _tiled_up_front(vae_on("cuda:0"), QWEN_1024_DECODE) is True
 
 
 def test_residency_unknown_leaves_the_budget_in_charge(vae_on, windows_rocm):
     """Without a paged-bytes reading the resident part is unknown, so a budget below our usage is taken as it is."""
     windows_rocm(budget=7.6, usage=12.0, paged=None)
 
-    assert should_pretile_vae_decode(vae_on("cuda:0"), 7 * GIB) is True
+    assert _tiled_up_front(vae_on("cuda:0"), 7 * GIB) is True
 
 
 def test_the_card_total_stands_when_windows_does_not_answer(vae_on, monkeypatch):
@@ -222,8 +236,8 @@ def test_the_card_total_stands_when_windows_does_not_answer(vae_on, monkeypatch)
     monkeypatch.setattr("invokeai.backend.util.wddm.local_video_memory", lambda device: None)
     vae = vae_on("cuda:0")
 
-    assert should_pretile_vae_decode(vae, 7 * GIB) is False
-    assert should_pretile_vae_decode(vae, 15 * GIB) is True
+    assert _tiled_up_front(vae, 7 * GIB) is False
+    assert _tiled_up_front(vae, 15 * GIB) is True
 
 
 FLUX2_2048_DECODE = int(17.4 * GIB)
@@ -238,10 +252,10 @@ def test_a_decode_that_fits_beside_another_program_stays_untiled_and_tiles_when_
     vae = vae_on("cuda:0")
 
     windows_nvidia_card["free"] = int(22.2 * GIB)
-    assert should_pretile_vae_decode(vae, FLUX2_2048_DECODE) is False
+    assert _tiled_up_front(vae, FLUX2_2048_DECODE) is False
 
     windows_nvidia_card["free"] = int(14.85 * GIB)
-    assert should_pretile_vae_decode(vae, FLUX2_2048_DECODE) is True
+    assert _tiled_up_front(vae, FLUX2_2048_DECODE) is True
 
 
 @pytest.mark.parametrize(
@@ -277,8 +291,8 @@ def test_only_what_the_cache_can_give_back_counts_as_room(
     if transformer is not None:
         add_record(cache, "transformer", size=6 * GIB, resident=6 * GIB, **transformer)
 
-    assert vae.untiled_pass_limit_bytes(0.9) == expected_room_gib * GIB
-    assert should_pretile_vae_decode(vae, FLUX2_2048_DECODE) is (expected_room_gib * GIB < FLUX2_2048_DECODE)
+    assert _room(vae) == expected_room_gib * GIB
+    assert _tiled_up_front(vae, FLUX2_2048_DECODE) is (expected_room_gib * GIB < FLUX2_2048_DECODE)
 
 
 def test_the_weights_of_a_model_on_the_cpu_are_no_room(windows_nvidia_card, caches):
@@ -293,7 +307,143 @@ def test_the_weights_of_a_model_on_the_cpu_are_no_room(windows_nvidia_card, cach
     cache.lock(text_encoder, None)
     cache.unlock(text_encoder)
 
-    assert vae.untiled_pass_limit_bytes(0.9) == 10 * GIB
+    assert _room(vae) == 10 * GIB
+
+
+@pytest.fixture
+def allocator(windows_nvidia_card, monkeypatch):
+    """`allocator(conf)` puts the allocator of that `pytorch_cuda_alloc_conf` on the card and returns the list of its
+    trims, the bytes each gave back. Each allocator returns the same memory to the driver: what is unused and not between
+    live allocations (`inactive`). Only for the native one without that setting does the cache know beforehand how much
+    that is."""
+    trims: list[int] = []
+    thread_under_test = threading.get_ident()
+
+    def release() -> None:
+        if threading.get_ident() != thread_under_test:
+            return  # a cache's background worker, which trims on a schedule of its own
+        unused = windows_nvidia_card["reserved"] - windows_nvidia_card["allocated"] - windows_nvidia_card["inactive"]
+        windows_nvidia_card["reserved"] -= unused
+        windows_nvidia_card["free"] += unused
+        trims.append(unused)
+
+    def use(conf: str) -> list[int]:
+        monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", conf)
+        backend = conf.removeprefix("backend:") if conf.startswith("backend:") else "native"
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: backend)
+        monkeypatch.setattr(torch.cuda, "empty_cache", release)
+        if backend == "cudaMallocAsync":
+            monkeypatch.setattr(torch.cuda, "memory_stats", lambda device=None: {})
+        return trims
+
+    return use
+
+
+@pytest.mark.parametrize("conf", ["backend:native", "backend:cudaMallocAsync", "expandable_segments:True"])
+@pytest.mark.parametrize(
+    ("between", "transformers", "expected_room"),
+    [
+        # A trim returns 1 of the 10 GiB the allocator does not use.
+        (9, [(12, True)], 2 + 1),
+        # It returns all of them.
+        (0, [(12, True)], 2 + 10),
+        # Half of what is allocated can leave, and half of what lies between comes back with it.
+        (8, [(6, True), (6, False)], 2 + 2 + 6 + 4),
+    ],
+    ids=["fragmented-around-a-locked-model", "all-in-free-blocks", "fragmented-around-two-models"],
+)
+def test_unused_memory_is_room_as_far_as_a_trim_returns_it(
+    windows_nvidia_card, allocator, caches, conf, between, transformers, expected_room
+):
+    """The allocator holds 22 GiB of a 24 GiB card, 12 of them in use. A cudaMallocAsync pool reports 10 GiB unused
+    whether they are free blocks or gaps between live tensors, which no decode can use."""
+    trims = allocator(conf)
+    windows_nvidia_card.update(free=2 * GIB, reserved=22 * GIB, allocated=12 * GIB, inactive=between * GIB)
+    cache = caches("cuda:0")
+    vae = LoadedModelWithoutConfig(add_record(cache, "vae"), cache)
+    for index, (size, locked) in enumerate(transformers):
+        add_record(cache, f"transformer-{index}", size=size * GIB, resident=size * GIB, locked=locked)
+
+    assert _room(vae) == expected_room * GIB
+    assert trims == ([] if conf == "backend:native" else [(10 - between) * GIB])
+    # A 1024x1024 bf16 decode of Qwen-Image-2.1's VAE.
+    assert _tiled_up_front(vae, int(8.38 * GIB)) is (expected_room < 8.38)
+
+
+@pytest.mark.parametrize("conf", ["backend:cudaMallocAsync", "expandable_segments:True"])
+@pytest.mark.parametrize(
+    ("other_gpu_busy", "in_a_session", "pass_gib", "between", "expected_room", "trims"),
+    [
+        (False, True, 2, 0, 2, 0),
+        (False, True, 13, 0, 12, 1),
+        (True, True, 8, 0, 12, 1),
+        (True, True, 8, 9, 3, 1),
+        (True, True, 13, 0, 2, 0),
+        (True, False, 8, 0, 2, 0),
+    ],
+    ids=[
+        "the-pass-fits-without-a-trim",
+        "the-tiles-get-what-a-trim-returns",
+        "past-a-busy-gpu-for-a-pass-that-may-fit",
+        "past-a-busy-gpu-for-a-pass-that-then-does-not-fit",
+        "not-past-a-busy-gpu-for-a-pass-that-cannot-fit",
+        "not-past-a-busy-gpu-from-outside-a-session",
+    ],
+)
+def test_the_allocator_is_trimmed_where_the_answer_depends_on_it(
+    windows_nvidia_card,
+    allocator,
+    vae_on,
+    monkeypatch,
+    conf,
+    other_gpu_busy,
+    in_a_session,
+    pass_gib,
+    between,
+    expected_room,
+    trims,
+):
+    """2 GiB are free, and the allocator holds 10 unused ones next to 12 that stay. A trim stalls a GPU that runs another
+    session, so it runs past one only for a pass that all of the unused memory would make fit."""
+    ran = allocator(conf)
+    windows_nvidia_card.update(free=2 * GIB, reserved=22 * GIB, allocated=12 * GIB, inactive=between * GIB)
+    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: other_gpu_busy))
+    monkeypatch.setattr(TorchDevice, "runs_session_on", classmethod(lambda cls, device: in_a_session))
+
+    assert vae_on("cuda:0").untiled_pass_limit_bytes(pass_gib * GIB, 0.9) == expected_room * GIB
+    assert len(ran) == trims
+
+
+@pytest.mark.parametrize(
+    ("pass_gib", "expected_room", "trims"),
+    [(17, 18, [10]), (20, 13, [])],
+    ids=["a-pass-the-rest-may-fit", "a-pass-the-rest-cannot-fit"],
+)
+def test_past_a_busy_gpu_what_leaves_with_the_weights_counts_once(
+    windows_nvidia_card, allocator, caches, monkeypatch, pass_gib, expected_room, trims
+):
+    """An idle model holds 6 of the 12 GiB in use, so half of the 10 unused GiB come back with its weights and are room
+    already: 13 GiB with the 2 free. A trim past the busy GPU adds only the other 5."""
+    ran = allocator("backend:cudaMallocAsync")
+    windows_nvidia_card.update(free=2 * GIB, reserved=22 * GIB, allocated=12 * GIB)
+    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: True))
+    monkeypatch.setattr(TorchDevice, "runs_session_on", classmethod(lambda cls, device: True))
+    cache = caches("cuda:0")
+    vae = LoadedModelWithoutConfig(add_record(cache, "vae"), cache)
+    add_record(cache, "idle", size=6 * GIB, resident=6 * GIB)
+
+    assert vae.untiled_pass_limit_bytes(pass_gib * GIB, 0.9) == expected_room * GIB
+    assert ran == [trim * GIB for trim in trims]
+
+
+def test_without_a_reading_after_the_trim_the_one_before_it_stands(windows_nvidia_card, allocator, vae_on, monkeypatch):
+    allocator("backend:cudaMallocAsync")
+    windows_nvidia_card.update(free=2 * GIB, reserved=22 * GIB, allocated=12 * GIB)
+    readings = iter([2 * GIB])
+    monkeypatch.setattr(devices_module.nvml, "free_memory", lambda device: next(readings, None))
+
+    assert _room(vae_on("cuda:0")) == 2 * GIB
 
 
 @pytest.mark.parametrize(
@@ -309,7 +459,7 @@ def test_the_splits_between_the_models_own_weights_come_back_with_them(
     windows_nvidia_card.update(free=4 * GIB, reserved=10 * GIB, allocated=6 * GIB, inactive=2 * GIB)
     vae = vae_on("cuda:0", size=3 * GIB, resident=resident * GIB, required=required * GIB)
 
-    assert vae.untiled_pass_limit_bytes(0.9) == expected_room * GIB
+    assert _room(vae) == expected_room * GIB
 
 
 def test_the_allocator_is_asked_about_the_device_of_the_cache(windows_nvidia_card, caches, monkeypatch):
@@ -330,7 +480,7 @@ def test_the_allocator_is_asked_about_the_device_of_the_cache(windows_nvidia_car
     vae = LoadedModelWithoutConfig(add_record(cache, "vae"), cache)
     add_record(cache, "transformer", size=6 * GIB, resident=6 * GIB)
 
-    assert vae.untiled_pass_limit_bytes(0.9) == (4 + 2 + 6 + 1.5) * GIB
+    assert _room(vae) == (4 + 2 + 6 + 1.5) * GIB
 
 
 @pytest.mark.parametrize(
@@ -361,8 +511,8 @@ def test_the_weights_a_pass_needs_in_place_are_no_room_for_it(
         partial=partial,
     )
 
-    assert vae.untiled_pass_limit_bytes(0.9) == pytest.approx(expected_room * GIB, abs=4)
-    assert should_pretile_vae_decode(vae, int(16.23 * GIB)) is tiled
+    assert _room(vae) == pytest.approx(expected_room * GIB, abs=4)
+    assert _tiled_up_front(vae, int(16.23 * GIB)) is tiled
 
 
 def test_the_fraction_still_binds_when_there_is_more_room_than_the_fraction_allows(windows_nvidia_card, vae_on):
@@ -370,22 +520,22 @@ def test_the_fraction_still_binds_when_there_is_more_room_than_the_fraction_allo
     windows_nvidia_card["free"] = 23 * GIB
     vae = vae_on("cuda:0")
 
-    assert should_pretile_vae_decode(vae, int(21.7 * GIB)) is True
-    assert should_pretile_vae_decode(vae, int(21.5 * GIB)) is False
+    assert _tiled_up_front(vae, int(21.7 * GIB)) is True
+    assert _tiled_up_front(vae, int(21.5 * GIB)) is False
 
 
 def test_unknown_nvml_keeps_the_rule_of_the_cards_size(windows_nvidia_card, vae_on):
     windows_nvidia_card["free"] = None
 
-    assert should_pretile_vae_decode(vae_on("cuda:0"), FLUX2_2048_DECODE) is False
+    assert _tiled_up_front(vae_on("cuda:0"), FLUX2_2048_DECODE) is False
 
 
 def test_reserve_vram_is_kept_out_of_an_untiled_decode(windows_nvidia_card, vae_on):
     """With 22.2 GiB of room, a 17.4 GiB decode leaves 4.8 GiB: a 6 GiB reserve is not met, so it tiles."""
     windows_nvidia_card["free"] = int(22.2 * GIB)
 
-    assert should_pretile_vae_decode(vae_on("cuda:0", reserve_vram_gb=4), FLUX2_2048_DECODE) is False
-    assert should_pretile_vae_decode(vae_on("cuda:0", reserve_vram_gb=6), FLUX2_2048_DECODE) is True
+    assert _tiled_up_front(vae_on("cuda:0", reserve_vram_gb=4), FLUX2_2048_DECODE) is False
+    assert _tiled_up_front(vae_on("cuda:0", reserve_vram_gb=6), FLUX2_2048_DECODE) is True
 
 
 @pytest.fixture
@@ -404,16 +554,16 @@ def test_the_reserve_is_the_one_of_the_cache_not_the_global_configuration(linux_
     Linux free whatever the global configuration says, so a 17.4 GiB decode tiles with the global reserve at 0; and a
     global reserve of 8 does not tile it where the cache keeps nothing."""
     monkeypatch.setattr(get_config(), "reserve_vram_gb", 0)
-    assert should_pretile_vae_decode(vae_on("cuda:0", reserve_vram_gb=8), FLUX2_2048_DECODE) is True
+    assert _tiled_up_front(vae_on("cuda:0", reserve_vram_gb=8), FLUX2_2048_DECODE) is True
 
     monkeypatch.setattr(get_config(), "reserve_vram_gb", 8)
-    assert should_pretile_vae_decode(vae_on("cuda:0", reserve_vram_gb=0), FLUX2_2048_DECODE) is False
+    assert _tiled_up_front(vae_on("cuda:0", reserve_vram_gb=0), FLUX2_2048_DECODE) is False
 
 
 def test_a_small_reserve_leaves_the_decision_alone_where_the_fraction_binds(linux_card, vae_on):
     """24 GiB card, nothing else on it, 2 GiB reserved: 22 GiB remain, more than the 21.6 GiB the fraction allows, so a
     21.5 GiB decode stays untiled. Subtracting the reserve from the fraction's figure would tile it."""
-    assert should_pretile_vae_decode(vae_on("cuda:0", reserve_vram_gb=2), int(21.5 * GIB)) is False
+    assert _tiled_up_front(vae_on("cuda:0", reserve_vram_gb=2), int(21.5 * GIB)) is False
 
 
 def test_the_room_is_read_for_the_device_the_decode_runs_on(windows_nvidia_card, vae_on, monkeypatch):
@@ -423,8 +573,8 @@ def test_the_room_is_read_for_the_device_the_decode_runs_on(windows_nvidia_card,
     monkeypatch.setattr(devices_module.nvml, "free_memory", lambda device: free[device.index])
     monkeypatch.setattr("torch.cuda.memory_reserved", lambda device=None: held[device.index])
 
-    assert should_pretile_vae_decode(vae_on("cuda:1"), FLUX2_2048_DECODE) is False
-    assert should_pretile_vae_decode(vae_on("cuda:0"), FLUX2_2048_DECODE) is True
+    assert _tiled_up_front(vae_on("cuda:1"), FLUX2_2048_DECODE) is False
+    assert _tiled_up_front(vae_on("cuda:0"), FLUX2_2048_DECODE) is True
 
 
 def test_a_1536px_flux2_decode_stays_untiled_on_a_12_gib_card_with_no_other_program(
@@ -439,10 +589,10 @@ def test_a_1536px_flux2_decode_stays_untiled_on_a_12_gib_card_with_no_other_prog
     vae = vae_on("cuda:0")
 
     windows_nvidia_card["free"] = int(10.25 * GIB)
-    assert should_pretile_vae_decode(vae, decode) is False
+    assert _tiled_up_front(vae, decode) is False
 
     windows_nvidia_card["free"] = int(9.5 * GIB)
-    assert should_pretile_vae_decode(vae, decode) is True
+    assert _tiled_up_front(vae, decode) is True
 
 
 # What a 1024x1024 decode reserves in GiB by the requested tile (None: one pass, 0: the default, 512px). A 1024px tile
@@ -450,6 +600,8 @@ def test_a_1536px_flux2_decode_stays_untiled_on_a_12_gib_card_with_no_other_prog
 SQUARE = {None: 8.0, 0: 2.0, 256: 1.0, 768: 5.0, 1024: 8.0}
 # A 528x784 frame's 512px tiles cost more to assemble than they save.
 SMALL = {None: 3.5, 0: 4.04, 1024: 3.5}
+# One pass fits the 24 GiB card, but not the 90% of it that a decode may take.
+LARGE = {None: 22.0, 0: 5.0}
 
 
 @pytest.mark.parametrize(
@@ -463,8 +615,10 @@ SMALL = {None: 3.5, 0: 4.04, 1024: 3.5}
         (SQUARE, False, True, 768, 4, 0, False),
         (SQUARE, False, True, 1024, 7, 0, False),
         (SQUARE, False, True, 768, 1, 0, False),
+        (SQUARE, False, True, 768, 0, 0, False),
         (SMALL, False, True, 0, 3, None, True),
         (SMALL, False, True, 1024, 3, None, True),
+        (LARGE, False, True, 0, 24, 0, False),
         (SQUARE, True, False, 768, 1, 768, False),
         (SQUARE, True, False, 1024, 1, None, True),
         (SQUARE, True, True, 1024, 7, 0, False),
@@ -479,8 +633,10 @@ SMALL = {None: 3.5, 0: 4.04, 1024: 3.5}
         "a-saved-field-whose-tiles-do-not-fit",
         "a-saved-field-that-covers-the-frame",
         "nothing-fits",
+        "other-programs-fill-the-card",
         "tiles-cost-more",
         "tiles-cost-more-and-the-field-covers-the-frame",
+        "the-pass-takes-more-than-its-share-of-the-card",
         "requested",
         "requested-tiles-that-cover-the-frame",
         "requested-tiles-that-cover-a-frame-too-large-for-one-pass",
@@ -506,3 +662,20 @@ def test_the_tile_size_a_decode_gets(
     assert plan.tile_size == expected
     assert plan.estimate == estimate(expected)
     assert plan.retry_in_default_tiles is retried
+
+
+def test_the_tiles_fit_the_limit_the_pass_was_refused_by(windows_nvidia_card, vae_on, monkeypatch):
+    """NVML answers once, with 4 GiB, and then fails. Judged without it, by the card's size, the saved 768px tiles and
+    their 5 GiB would do."""
+    readings = iter([4 * GIB])
+    monkeypatch.setattr(devices_module.nvml, "free_memory", lambda device: next(readings, None))
+
+    def estimate(tile: int | None) -> WorkingMemoryEstimate:
+        reserved = WorkingMemoryTerm("pass", SQUARE[tile] * GIB, True)
+        return WorkingMemoryEstimate("test", 1, {"tile": tile}, (reserved,), "test")
+
+    plan = plan_vae_decode_tiling(
+        vae_on("cuda:0"), estimate, tile_size=768, tiling_requested=False, auto_tiled_decode=True
+    )
+
+    assert (plan.tile_size, plan.estimate) == (0, estimate(0))

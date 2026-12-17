@@ -430,7 +430,7 @@ auto_tiled_decode: false
 ```
 
 Dekodierungen laufen dann ungekachelt, sofern kein Kacheln angefordert wird. Einer Dekodierung, die zu groß für die Karte ist, geht der Speicher aus: Die Dekodierungen von FLUX.1,
-FLUX.2 und Z-Image werden gekachelt wiederholt (das Log meldet `VAE decode ran out of memory; retrying with tiling`), die anderen
+FLUX.2 und Z-Image werden gekachelt wiederholt (das Log meldet `VAE decode ran out of memory; retrying in tiles of the default size`), die anderen
 schlagen fehl, und unter Windows verschiebt der Treiber die Dekodierung möglicherweise stattdessen in den Systemspeicher und führt sie sehr langsam aus. Bei einem ROCm-Build
 unter Windows vergleicht das automatische Kacheln mit dem Videospeicher-Budget, das Windows Invoke gewährt; dieses ist niedriger als der
 Gesamtspeicher der Karte und nochmals niedriger, während ein anderes Programm die GPU verwendet.

@@ -512,12 +512,13 @@ class LoadedModelWithoutConfig:
             minimum_bytes=minimum_bytes,
         )
 
-    def untiled_pass_limit_bytes(self, vram_fraction: float) -> int | None:
+    def untiled_pass_limit_bytes(self, pass_bytes: int, vram_fraction: float) -> int | None:
         """The largest single pass of this model, in bytes, that its compute device takes without paging, or None where
         it has no such limit (see `MemoryManager.untiled_pass_limit_bytes`). A pass above it is tiled up front: on
         Windows an allocation that does not fit is paged instead of refused, so waiting for an out-of-memory error does
-        not work there. `vram_fraction` is the share of the device a pass may take at most."""
-        return self._cache.untiled_pass_limit_bytes(self._cache_record, vram_fraction)
+        not work there. `pass_bytes` is what the pass in question needs: where it does not fit at once, the allocator
+        may be trimmed for the answer. `vram_fraction` is the share of the device a pass may take at most."""
+        return self._cache.untiled_pass_limit_bytes(self._cache_record, pass_bytes, vram_fraction)
 
     @staticmethod
     def prepare_for_switch(outgoing: "LoadedModelWithoutConfig | None") -> None:

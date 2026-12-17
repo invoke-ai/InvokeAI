@@ -431,7 +431,7 @@ auto_tiled_decode: false
 ```
 
 Entonces las decodificaciones se ejecutan sin mosaicos a menos que se soliciten. Una decodificación demasiado grande para la tarjeta se queda sin memoria: las decodificaciones de FLUX.1,
-FLUX.2 y Z-Image se reintentan con mosaicos (el registro dice `VAE decode ran out of memory; retrying with tiling`), las demás
+FLUX.2 y Z-Image se reintentan con mosaicos (el registro dice `VAE decode ran out of memory; retrying in tiles of the default size`), las demás
 fallan, y en Windows el driver puede mover la decodificación a la memoria del sistema y ejecutarla muy despacio en su lugar. Con una versión para ROCm
 en Windows, los mosaicos automáticos comparan con el presupuesto de memoria de video que Windows concede a Invoke, que es menor que el
 total de la tarjeta, y menor aún mientras otro programa usa la GPU.

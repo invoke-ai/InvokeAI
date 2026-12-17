@@ -23,6 +23,7 @@ from invokeai.backend.util.qwen_image_vae import (
     resolve_qwen_image_vae_tile_size,
 )
 from invokeai.backend.util.vae_working_memory import (
+    VAE_PRETILE_VRAM_FRACTION,
     automatic_tile_size,
     estimate_vae_working_memory_qwen_image,
     qwen_image_decode_peak_bytes,
@@ -81,10 +82,11 @@ class QwenImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
                 return qwen_image_decode_peak_bytes(latents, vae_info.model, vae_info.compute_device, tile_size)
 
             untiled_peak = peak(None)
-            if should_pretile_vae_decode(vae_info, untiled_peak):
+            limit = vae_info.untiled_pass_limit_bytes(untiled_peak, VAE_PRETILE_VRAM_FRACTION)
+            if should_pretile_vae_decode(limit, untiled_peak):
                 # The saved field first, then the default size where the field's tiles would not fit either.
                 sizes = dict.fromkeys((field_tile_size, resolve_qwen_image_vae_tile_size(0)))
-                effective_tile_size = automatic_tile_size(vae_info, untiled_peak, {size: peak(size) for size in sizes})
+                effective_tile_size = automatic_tile_size(limit, untiled_peak, {size: peak(size) for size in sizes})
         estimated_working_memory = estimate_vae_working_memory_qwen_image(
             operation="decode",
             image_tensor=latents,

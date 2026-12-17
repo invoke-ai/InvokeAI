@@ -40,6 +40,7 @@ from invokeai.backend.util.qwen_image_vae import (
     resolve_qwen_image_vae_tile_size,
 )
 from invokeai.backend.util.vae_working_memory import (
+    VAE_PRETILE_VRAM_FRACTION,
     estimate_vae_working_memory_wan,
     should_pretile_vae_decode,
 )
@@ -140,7 +141,8 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
         # tiling and budget for the tiled working set instead. (A cpu_only VAE runs in system RAM,
         # where the working set is not the constraint; the helper never tiles off-GPU.)
         use_tiling = context.config.get().auto_tiled_decode and should_pretile_vae_decode(
-            vae_info, estimated_working_memory
+            vae_info.untiled_pass_limit_bytes(estimated_working_memory, VAE_PRETILE_VRAM_FRACTION),
+            estimated_working_memory,
         )
         tile_size: int | None = None
         if use_tiling:

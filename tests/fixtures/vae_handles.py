@@ -138,11 +138,11 @@ def windows_nvidia_card(monkeypatch):
     return state
 
 
-def untiled_limit_of(vae_info: MagicMock) -> Callable[[float], int | None]:
+def untiled_limit_of(vae_info: MagicMock) -> Callable[[int, float], int | None]:
     """`untiled_pass_limit_bytes` for a mocked loaded VAE: the rule on its `compute_device` with nothing of the cache's
     in the room (no other records, no unused allocator blocks, no reserve), for nodes tested against a mock."""
 
-    def limit(vram_fraction: float) -> int | None:
+    def limit(pass_bytes: int, vram_fraction: float) -> int | None:
         device = vae_info.compute_device
         free = devices_module.windows_cuda_free_bytes(device)
         return untiled_decode_limit_bytes(device, vram_fraction, room_bytes=free, reserve_bytes=0)

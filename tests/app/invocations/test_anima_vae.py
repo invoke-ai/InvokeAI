@@ -26,8 +26,6 @@ from tests.fixtures.vae_handles import untiled_limit_of
 # diffusers-layout Qwen-Image export as AutoencoderKLQwenImage.
 WAN21_VAE_LAYOUTS = [AutoencoderKLWan, AutoencoderKLQwenImage]
 
-_L2I = "invokeai.app.invocations.vae.anima_latents_to_image"
-
 
 def _mock_vae(vae_class: type = AutoencoderKLWan, dtype: torch.dtype = torch.float16) -> MagicMock:
     vae = MagicMock(spec=vae_class)
@@ -366,9 +364,10 @@ class TestAnimaLatentsToImageOomFallback:
 
 
 class TestAnimaPretiling:
+    @pytest.mark.parametrize(("missing", "tiled"), [(1, True), (0, False)], ids=["a-byte-too-large", "fits"])
     @pytest.mark.parametrize("auto", [True, False], ids=["auto-tiled-decode-on", "auto-tiled-decode-off"])
-    def test_a_decode_too_large_for_its_gpu_is_tiled_up_front_either_way(self, auto):
-        """Anima asks with its own, lower fraction (measured on 8GB cards) about the VAE's own device, and does so
+    def test_a_decode_too_large_for_its_gpu_is_tiled_up_front_either_way(self, auto, missing, tiled):
+        """Anima asks for its own, lower fraction (measured on 8GB cards) of the VAE's own device, and does so
         whatever `auto_tiled_decode` says: tiling here is what makes a decode that size fast (~1s against 7s+ with
         the transformer evicted), not a way around an out-of-memory error."""
         decoded = torch.zeros(1, 3, 1, 64, 64)
@@ -377,15 +376,14 @@ class TestAnimaPretiling:
         full = estimate_vae_working_memory_anima(
             operation="decode", image_tensor=torch.zeros(1, 16, 32, 32), vae=vae, tile_size=None
         )
+        vae_info.untiled_pass_limit_bytes = lambda pass_bytes, vram_fraction: (
+            full - missing if (pass_bytes, vram_fraction) == (full, ANIMA_PRETILE_VRAM_FRACTION) else None
+        )
 
-        with (
-            patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cpu")),
-            patch(f"{_L2I}.should_pretile_vae_decode", return_value=True) as pretile,
-        ):
+        with patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cpu")):
             _build_l2i_invocation().invoke(context)
 
-        pretile.assert_called_once_with(vae_info, full, ANIMA_PRETILE_VRAM_FRACTION)
-        vae.enable_tiling.assert_called_once()
+        assert vae.enable_tiling.called is tiled
 
 
 class TestAnimaImageToLatentsEncode:

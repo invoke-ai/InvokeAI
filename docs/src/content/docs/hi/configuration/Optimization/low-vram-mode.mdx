@@ -428,7 +428,7 @@ auto_tiled_decode: false
 ```
 
 तब decodes untiled चलते हैं जब तक tiling की माँग न की जाए। Card के लिए बहुत बड़े decode की memory खत्म हो जाती है: FLUX.1,
-FLUX.2 और Z-Image decodes tiled के साथ दोबारा कोशिश करते हैं (log में `VAE decode ran out of memory; retrying with tiling` आता है), बाकी
+FLUX.2 और Z-Image decodes tiled के साथ दोबारा कोशिश करते हैं (log में `VAE decode ran out of memory; retrying in tiles of the default size` आता है), बाकी
 fail हो जाते हैं, और Windows पर driver इसके बजाय decode को system memory में ले जाकर बहुत धीरे चला सकता है। Windows के अंतर्गत ROCm build
 पर, automatic tiling उस video-memory budget से तुलना करती है जो Windows Invoke को देता है, जो
 card की कुल memory से कम होता है और जब कोई दूसरा program GPU इस्तेमाल करता है तो और भी कम।

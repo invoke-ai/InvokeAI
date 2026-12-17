@@ -10,7 +10,11 @@ from invokeai.app.invocations.vae.z_image_image_to_latents import ZImageImageToL
 from invokeai.app.invocations.vae.z_image_latents_to_image import ZImageLatentsToImageInvocation
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_tiling_scope import DEFAULT_TILE_SAMPLE_MIN_SIZE, MIN_TILE_SAMPLE_SIZE
-from invokeai.backend.util.vae_working_memory import VAE_FLUX_SPEC, estimate_vae_working_memory_flux
+from invokeai.backend.util.vae_working_memory import (
+    VAE_FLUX_SPEC,
+    VAE_PRETILE_VRAM_FRACTION,
+    estimate_vae_working_memory_flux,
+)
 from invokeai.backend.working_memory import spec as spec_module
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.platform import Platform
@@ -347,20 +351,19 @@ class TestTilingIsWired:
             flux_shaped_vae(), torch.zeros(1, 16, 64, 64), torch.zeros(1, 3, 512, 512)
         )
         context.config.get.return_value.auto_tiled_decode = auto
+        vae_info.untiled_pass_limit_bytes.return_value = 10 * 2**30
         untiled, tiled = fixed_working_memory(20 * 2**30), fixed_working_memory(2 * 2**30)
-        with (
-            patch(f"{module}.estimate_vae_working_memory_flux", side_effect=[untiled, tiled]) as estimate,
-            patch(PRETILE, return_value=True) as pretile,
-        ):
+        with patch(f"{module}.estimate_vae_working_memory_flux", side_effect=[untiled, tiled]) as estimate:
             _build_invocation().invoke(context)
 
         if auto:
-            pretile.assert_called_once_with(vae_info, 20 * 2**30)
+            vae_info.untiled_pass_limit_bytes.assert_called_once_with(
+                untiled.reservation_bytes, VAE_PRETILE_VRAM_FRACTION
+            )
             assert estimate.call_args.kwargs["tile_size"] == 0
             vae_info.model_on_device.assert_called_once_with(working_memory=tiled)
             assert state[0]["use_tiling"] is True
         else:
-            pretile.assert_not_called()
             assert estimate.call_count == 1
             vae_info.model_on_device.assert_called_once_with(working_memory=untiled)
             assert state[0]["use_tiling"] is False

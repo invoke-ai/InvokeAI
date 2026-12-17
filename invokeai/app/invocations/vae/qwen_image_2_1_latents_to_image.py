@@ -24,7 +24,8 @@ class QwenImage21LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoar
     latents: LatentsField = InputField(description=FieldDescriptions.latents, input=Input.Connection)
     vae: VAEField = InputField(description=FieldDescriptions.vae, input=Input.Connection)
     tiled: bool = InputField(default=False, description=FieldDescriptions.tiled)
-    # 0 means "pick for the device": the largest of 1024/768/512 that fits. Small tiles leave visible seams.
+    # 0 means "pick for the image and the device": the largest of 1024/768/512 that fits. Small tiles leave visible
+    # seams.
     tile_size: int = InputField(default=0, ge=0, multiple_of=16, description=FieldDescriptions.vae_tile_size)
 
     @torch.no_grad()

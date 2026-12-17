@@ -19,7 +19,7 @@ from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux
 from invokeai.app.invocations.vae.flux2_vae_decode import Flux2VaeDecodeInvocation
 from invokeai.app.invocations.vae.flux2_vae_encode import Flux2VaeEncodeInvocation
 from invokeai.backend.util.vae_tiling_scope import DEFAULT_TILE_SAMPLE_MIN_SIZE, MIN_TILE_SAMPLE_SIZE
-from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2
+from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, estimate_vae_working_memory_flux2
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 ENCODE_MODULE = "invokeai.app.invocations.vae.flux2_vae_encode"
@@ -280,18 +280,20 @@ class TestDecodeTiling:
         """On Windows an allocation that does not fit is paged rather than refused, so the OOM retry never fires
         and the decision has to be made from the estimate alone."""
         context = _context(vae, auto_tiled_decode=auto, latents=large_latents)
-        with patch(PRETILE, return_value=True) as pretile:
-            _decode(context)
-
         untiled_estimate = _expected_reservation("decode", large_latents, vae, None)
+        vae_info = context.models.load.return_value
+        vae_info.untiled_pass_limit_bytes.return_value = untiled_estimate.reservation_bytes - 1
+        _decode(context)
+
         if auto:
-            pretile.assert_called_once_with(context.models.load.return_value, untiled_estimate.reservation_bytes)
+            vae_info.untiled_pass_limit_bytes.assert_called_once_with(
+                untiled_estimate.reservation_bytes, VAE_PRETILE_VRAM_FRACTION
+            )
             assert vae.tiled_decode.call_count == 1
             assert _reservations(context) == [
                 _expected_reservation("decode", large_latents, vae, DEFAULT_TILE_SAMPLE_MIN_SIZE)
             ]
         else:
-            pretile.assert_not_called()
             assert vae.tiled_decode.call_count == 0
             assert _reservations(context) == [untiled_estimate]
 

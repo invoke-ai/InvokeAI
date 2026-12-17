@@ -440,7 +440,7 @@ auto_tiled_decode: false
 ```
 
 Decodes then run untiled unless tiling is requested. A decode too large for the card runs out of memory: the FLUX.1,
-FLUX.2 and Z-Image decodes retry tiled (the log says `VAE decode ran out of memory; retrying with tiling`), the others
+FLUX.2 and Z-Image decodes retry tiled (the log says `VAE decode ran out of memory; retrying in tiles of the default size`), the others
 fail, and on Windows the driver may move the decode into system memory and run it very slowly instead. On a ROCm build
 under Windows, automatic tiling compares against the video-memory budget Windows grants Invoke, which is lower than the
 card's total and lower again while another program uses the GPU.

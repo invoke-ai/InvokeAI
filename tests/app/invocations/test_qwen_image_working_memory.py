@@ -15,6 +15,7 @@ from invokeai.backend.util.qwen_image_vae import (
     patch_qwen_image_vae_tiling,
 )
 from invokeai.backend.util.vae_working_memory import (
+    VAE_PRETILE_VRAM_FRACTION,
     estimate_vae_working_memory_qwen_image,
     qwen_image_decode_peak_bytes,
 )
@@ -514,12 +515,19 @@ class TestQwenImageWorkingMemory:
         """Krea-2 decodes through this node, and it has no OOM retry at all: the estimate is the only trigger. The frame
         is 512px: a saved tile size that covers it would run the single pass the check refused, one whose tiles do not
         fit either would only fail in tiles. All of that is decided by the measured peaks; the reservations, padded for
-        other cards, are above the limit even where the peak fits."""
+        other cards, are above the limit even where the peak fits. And by one limit: the driver answers once here, and a
+        second question gets none, which every size would fit."""
         module = "invokeai.app.invocations.vae.qwen_image_latents_to_image"
         peaks = {None: 14 * 2**30, 256: 1 * 2**30, 384: 3 * 2**30, 512: 17 * 2**30}
         reserved = {None: 20 * 2**30, 256: 2 * 2**30, 384: 5 * 2**30, 512: 25 * 2**30}
         mock_vae, mock_vae_info = self._mock_vae_info()
-        mock_vae_info.untiled_pass_limit_bytes = lambda fraction: limit_gib * 2**30
+        limits = iter([limit_gib * 2**30])
+
+        def limit_once(pass_bytes: int, vram_fraction: float) -> int | None:
+            asked = (pass_bytes, vram_fraction) == (peaks[None], VAE_PRETILE_VRAM_FRACTION)
+            return next(limits, None) if asked else None
+
+        mock_vae_info.untiled_pass_limit_bytes = limit_once
         mock_vae.decode.side_effect = RuntimeError("stop at decode")
         mock_vae.config.z_dim = 16
         mock_vae.config.latents_mean = [0.0] * 16
@@ -552,7 +560,7 @@ class TestQwenImageWorkingMemory:
                 invocation.invoke(mock_context)
 
         if auto:
-            pretile.assert_called_once_with(mock_vae_info, peaks[None])
+            pretile.assert_called_once_with(limit_gib * 2**30, peaks[None])
             mock_vae.enable_tiling.assert_called_once()
             assert mock_vae.enable_tiling.call_args.kwargs["tile_sample_min_height"] == expected_tile
         else:
