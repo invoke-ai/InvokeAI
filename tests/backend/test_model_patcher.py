@@ -1,4 +1,5 @@
 import threading
+from contextlib import nullcontext
 from time import monotonic
 
 import pytest
@@ -118,6 +119,30 @@ def test_ti_restores_existing_rows_even_when_repeated_or_another_embedding_fails
             torch.testing.assert_close(text_encoder.get_input_embeddings().weight[token_id], ti.embedding[0])
 
     torch.testing.assert_close(text_encoder.get_input_embeddings().weight, original, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("fail_conditioning", [False, True])
+def test_ti_restores_the_same_table_without_allocating_after_conditioning(
+    tokenizer, text_encoder, ti, monkeypatch, fail_conditioning
+):
+    tokenizer.add_tokens("<existing>")
+    original = text_encoder.resize_token_embeddings(8, mean_resizing=False).weight.detach()
+    expected = original.clone()
+
+    def out_of_memory(*args, **kwargs):
+        raise torch.OutOfMemoryError("no room for another embedding table")
+
+    outcome = pytest.raises(ValueError, match="conditioning failed") if fail_conditioning else nullcontext()
+    with outcome, ModelPatcher.apply_ti(tokenizer, text_encoder, [("existing", ti), ("new", ti)]):
+        assert text_encoder.get_input_embeddings().weight.shape == (16, 8)
+        monkeypatch.setattr(torch.nn.Embedding, "__init__", out_of_memory)
+        if fail_conditioning:
+            raise ValueError("conditioning failed")
+
+    restored = text_encoder.get_input_embeddings()
+    assert restored.weight.untyped_storage() is original.untyped_storage()
+    assert restored.num_embeddings == text_encoder.config.vocab_size == text_encoder.vocab_size == 8
+    torch.testing.assert_close(restored.weight, expected, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize(

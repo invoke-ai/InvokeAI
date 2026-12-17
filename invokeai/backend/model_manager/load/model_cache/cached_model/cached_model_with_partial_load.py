@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
     CustomModuleMixin,
 )
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+from invokeai.backend.util.devices import device_matches
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.weight_transfer import synchronous_transfer_reserve_bytes
 
@@ -124,6 +125,10 @@ class CachedModelWithPartialLoad:
                     alias_groups[group_key] = group
                 break
         self._aliases = {key: tuple(group) for key, group in alias_groups.items() if len(group) > 1}
+        # Only a storage tie can be restored from one member. A group extended with quantization sidecars cannot.
+        self._storage_ties = {
+            key: group for key, group in aliases.groups.items() if len(group) == len(self._aliases[key])
+        }
         self._state_dict_bytes: dict[str, int] = {}
         for key, size in aliases.bytes_by_key.items():
             parent = self._state_dict_key_to_parameter_key.get(key)
@@ -220,8 +225,17 @@ class CachedModelWithPartialLoad:
         return tuple(
             group_key
             for group_key in self._aliases.get(key, (key,))
-            if group_key not in self._serialized_marker_keys and state_dict[group_key].device.type != device.type
+            if group_key not in self._serialized_marker_keys
+            and not device_matches(state_dict[group_key].device, device)
         )
+
+    def _split_resident_ties(self, state_dict: dict[str, torch.Tensor]) -> set[str]:
+        """A split tie with a local copy needs its other names rebound, but no additional device bytes."""
+        keys: set[str] = set()
+        for key, tie in self._storage_ties.items():
+            if key == tie[0] and 0 < len(self._group_off_device_keys(state_dict, key, self._compute_device)) < len(tie):
+                keys.update(tie)
+        return keys
 
     def _find_modules_that_support_autocast(self) -> dict[str, torch.nn.Module]:
         """Find all modules that support autocasting and let the cache stream their weights."""
@@ -305,7 +319,7 @@ class CachedModelWithPartialLoad:
 
     def _non_persistent_buffer_moves(self, device: torch.device) -> Iterator[tuple[torch.nn.Module, str, torch.Tensor]]:
         for module, name, buffer in self._non_persistent_buffers():
-            if buffer.device.type != device.type or (device.index is not None and buffer.device.index != device.index):
+            if not device_matches(buffer.device, device):
                 yield module, name, buffer
 
     def non_persistent_eviction_bytes(self, device: torch.device) -> tuple[int, int]:
@@ -325,7 +339,7 @@ class CachedModelWithPartialLoad:
         remaining: dict[torch.UntypedStorage | int, int] = {}
         on_device: set[torch.UntypedStorage | int] = set()
         for _, _, buffer in self._non_persistent_buffers():
-            resident = buffer.device.type == device.type and (device.index is None or buffer.device == device)
+            resident = device_matches(buffer.device, device)
             if not resident and buffer.device.type != "cpu":
                 continue
             storage = allocation(buffer)
@@ -366,7 +380,7 @@ class CachedModelWithPartialLoad:
 
     def _required_load(self, state_dict: dict[str, torch.Tensor]) -> tuple[set[str], int]:
         """Mandatory state-dict keys and the additional device bytes that their transfer requires."""
-        keys: set[str] = set()
+        keys = self._split_resident_ties(state_dict)
         nbytes = 0
         for key in self._keys_in_modules_that_do_not_support_autocast:
             off_device = self._group_off_device_keys(state_dict, key, self._compute_device)
@@ -453,7 +467,7 @@ class CachedModelWithPartialLoad:
             ]
         return self._ram_storages
 
-    def begin_streaming_lock(self, reserve_bytes: int = 0) -> None:
+    def begin_streaming_lock(self, reserve_bytes: int = 0, *, ram_only: bool = False) -> None:
         """Called by the cache as it takes a lock on this model, under its lock and before anything moves.
 
         While the lock lasts, the storages of the RAM copy are not unregistered (see `PinnedStorageRegistry`): the
@@ -462,6 +476,9 @@ class CachedModelWithPartialLoad:
         thread that is unregistering one of them makes this wait for it. Also withdraws the plan for streaming copies
         (`weight_streaming_reserve_bytes`) until this lock plans it again.
         """
+        if not ram_only:
+            # A holder may have moved weights between placements. Recount before admission, once per device lock.
+            self._cur_vram_bytes = None
         if self._streaming_locks == 0:
             self._streaming_reserve = 0
             if weight_streaming.can_stream_weights_to(self._compute_device, self._cpu_state_dict is not None):
@@ -600,15 +617,22 @@ class CachedModelWithPartialLoad:
         """Get the total size (in bytes) of all the weights in the model."""
         return self._total_bytes
 
+    def _weight_residency(self, state_dict: dict[str, torch.Tensor]) -> Iterator[tuple[str, bool, int]]:
+        """Yield each managed key, whether it is local, and the local bytes charged to it, including split ties."""
+        split_ties = self._split_resident_ties(state_dict)
+        for key, tensor in state_dict.items():
+            size = self._state_dict_bytes.get(key)
+            if size is None:
+                # Buffers added by a holder stay outside the cache's original budget and placement.
+                continue
+            local = device_matches(tensor.device, self._compute_device)
+            yield key, local, size if local or key in split_ties else 0
+
     def cur_vram_bytes(self) -> int:
         """Get the size (in bytes) of the weights that are currently in VRAM."""
         if self._cur_vram_bytes is None:
-            cur_state_dict = self._state_dict_for_residency()
-            self._cur_vram_bytes = sum(
-                self._state_dict_bytes[key]
-                for key, tensor in cur_state_dict.items()
-                if tensor.device.type == self._compute_device.type
-            )
+            residency = self._weight_residency(self._state_dict_for_residency())
+            self._cur_vram_bytes = sum(size for _, _, size in residency)
         return self._cur_vram_bytes
 
     @property
@@ -621,8 +645,8 @@ class CachedModelWithPartialLoad:
         return self.partial_load_to_vram(self.total_bytes() + self.non_persistent_bytes_to_load())
 
     def full_unload_from_vram(self) -> int:
-        """Unload all weights from VRAM."""
-        return self.partial_unload_from_vram(self.total_bytes())
+        """Return all state-dict weights to RAM and report the bytes freed on the compute device."""
+        return self.partial_unload_from_vram(None)
 
     @torch.no_grad()
     def repair_required_tensors_on_compute_device(self) -> int:
@@ -663,6 +687,13 @@ class CachedModelWithPartialLoad:
         self, state_dict: dict[str, torch.Tensor], keys_to_convert: set[str], target_device: torch.device
     ):
         keys_to_convert = keys_to_convert - self._serialized_marker_keys
+        # Module.to can split tied buffers. Bind the selected names to a single source before move_shared
+        # deduplicates by live storage, preferring a member already on the target.
+        for key, tie in self._storage_ties.items():
+            if key == tie[0] and key in keys_to_convert:
+                source = next((k for k in tie if device_matches(state_dict[k].device, target_device)), key)
+                for name in tie:
+                    state_dict[name] = state_dict[source]
         if self._cpu_state_dict is not None:
             # Run the fast version.
             self._load_state_dict_with_fast_device_conversion(
@@ -760,9 +791,8 @@ class CachedModelWithPartialLoad:
         reaches exactly the state a single uncapped call would have reached.
 
         Returns:
-            (resident state-dict weight bytes added, truncated): `truncated` is True iff the scan stopped because
-            `max_bytes` was reached while more weights would otherwise have been selected — i.e.
-            another call can make further progress toward the same `vram_bytes_to_load` budget.
+            (resident state-dict weight bytes added, truncated): `truncated` is True when the pacing cap
+            stopped selection with weights still off the compute device.
         """
         if max_bytes is not None and max_bytes <= 0:
             # A non-positive cap would return (0, truncated=True) forever and spin any caller that
@@ -782,31 +812,32 @@ class CachedModelWithPartialLoad:
                 "requested. This is the minimum set of weights in VRAM required to run the model."
             )
 
-        # Next, process the keys that can optionally be loaded into VRAM.
+        # A holder may have moved weights since the last count. Track what this pass leaves off-device.
+        off_device_bytes = 0
         fully_loaded = True
-        for key in cur_state_dict:
-            # Skip the keys that have already been processed above.
-            if key in keys_to_load:
+        for key, tensor in cur_state_dict.items():
+            if key in keys_to_load or key not in self._state_dict_bytes:
+                continue
+
+            if max_bytes is not None and vram_bytes_loaded >= max_bytes:
+                # After the cap, only count the remaining weights. The next pass will budget their groups.
+                if key not in self._serialized_marker_keys and not device_matches(tensor.device, self._compute_device):
+                    truncated = True
+                    off_device_bytes += self._state_dict_bytes[key]
                 continue
 
             off_device_keys = self._group_off_device_keys(cur_state_dict, key, self._compute_device)
             if not off_device_keys:
                 continue
 
-            if max_bytes is not None and vram_bytes_loaded >= max_bytes:
-                # The pacing cap is reached and at least one more off-device key exists. Whether
-                # that key would have fit the capacity budget is deliberately not checked here —
-                # the next pass re-derives it with a fresh budget.
-                truncated = True
-                break
-
             candidate_keys = self._aliases.get(key, (key,))
             candidate_bytes = sum(
                 self._state_dict_bytes[group_key] for group_key in off_device_keys if group_key not in keys_to_load
             )
             if vram_bytes_loaded + candidate_bytes > vram_bytes_to_load:
-                # TODO(ryand): Should we just break here? If we couldn't fit this parameter into VRAM, is it really
-                # worth continuing to search for a smaller parameter that would fit?
+                # Rejected groups are visited once per key. Charge only this key's missing bytes.
+                if key in off_device_keys:
+                    off_device_bytes += self._state_dict_bytes[key]
                 fully_loaded = False
                 continue
 
@@ -821,7 +852,7 @@ class CachedModelWithPartialLoad:
                 self._load_state_dict_with_device_conversion(cur_state_dict, keys_to_load, self._compute_device)
 
             if self._cur_vram_bytes is not None:
-                self._cur_vram_bytes += vram_bytes_loaded - buffer_bytes
+                self._cur_vram_bytes = self._total_bytes - off_device_bytes
 
             if fully_loaded and not truncated:
                 self._set_autocast_enabled_in_all_modules(False)
@@ -842,82 +873,86 @@ class CachedModelWithPartialLoad:
     @torch.no_grad()
     def partial_unload_from_vram(
         self,
-        vram_bytes_to_free: int,
+        vram_bytes_to_free: int | None,
         keep_required_weights_in_vram: bool = False,
         host_bytes_available: int | None = None,
     ) -> int:
-        """Unload weights from VRAM until vram_bytes_to_free bytes are freed. Or the entire model is unloaded.
+        """Trim the compute device by a byte target. None requests a whole-model return to RAM.
 
         :param keep_required_weights_in_vram: If True, any weights that must be kept in VRAM to run the model will be
             kept in VRAM.
 
         Returns:
-            The number of bytes unloaded from VRAM.
+            The number of bytes freed on the compute device.
         """
+        full_unload = vram_bytes_to_free is None and not keep_required_weights_in_vram
         vram_bytes_freed = 0
-        required_weights_in_vram = 0
-
-        offload_device = "cpu"
+        host_copy_bytes = 0
         available = max(host_bytes_available, 0) if host_bytes_available is not None else None
         cur_state_dict = self._state_dict_for_residency()
 
-        # Identify the keys that will be offloaded to CPU.
         keys_to_offload: set[str] = set()
+        resident_bytes = 0
+        for key, local, local_bytes in self._weight_residency(cur_state_dict):
+            # A holder may have moved weights. Keep counting even after reaching the trim target.
+            resident_bytes += local_bytes
+            if vram_bytes_to_free is not None and vram_bytes_freed >= vram_bytes_to_free:
+                continue
 
-        for key in cur_state_dict:
-            if vram_bytes_freed >= vram_bytes_to_free:
-                break
-
-            if cur_state_dict[key].device.type == offload_device:
+            if key in keys_to_offload or cur_state_dict[key].device.type == "cpu":
+                continue
+            if not full_unload and not local:
                 continue
 
             # A group is kept whenever any of its names is required: offloading it through one of its other names
             # would take the required tensor to the CPU with it, and the next forward would fail on the device
             # mismatch.
+            group = self._aliases.get(key, (key,))
             if keep_required_weights_in_vram and any(
-                group_key in self._keys_in_modules_that_do_not_support_autocast
-                for group_key in self._aliases.get(key, (key,))
+                group_key in self._keys_in_modules_that_do_not_support_autocast for group_key in group
             ):
-                required_weights_in_vram += self._state_dict_bytes[key]
                 continue
 
-            group = self._aliases.get(key, (key,))
-            vram_bytes_freed += sum(
-                self._state_dict_bytes[group_key]
-                for group_key in group
-                if group_key not in keys_to_offload and cur_state_dict[group_key].device.type != offload_device
-            )
             keys_to_offload.update(group)
+            if tie := self._storage_ties.get(key):
+                size = self._state_dict_bytes[tie[0]]
+                if not any(cur_state_dict[k].device.type == "cpu" for k in tie):
+                    host_copy_bytes += size
+                if any(device_matches(cur_state_dict[k].device, self._compute_device) for k in tie):
+                    vram_bytes_freed += size
+                continue
 
-        if available is not None:
-            host_bytes_needed = 0
-            if keys_to_offload:
-                # Serialization reconstructs NF4 metadata for every path, even those not selected to move.
-                host_bytes_needed = self._bnb_serializer_scratch_bytes
-                if self._cpu_state_dict is None:
-                    host_bytes_needed += vram_bytes_freed
+            for group_key in group:
+                source = cur_state_dict[group_key].device
+                # A sidecar on another GPU costs host memory but frees no space on this device.
+                if source.type != "cpu":
+                    host_copy_bytes += self._state_dict_bytes[group_key]
+                if device_matches(source, self._compute_device):
+                    vram_bytes_freed += self._state_dict_bytes[group_key]
 
-        if available is not None and host_bytes_needed > available:
-            raise HostMemoryAdmissionError(
-                f"Unloading {host_bytes_needed / MB:.2f}MB to host memory needs more than the "
-                f"{available / MB:.2f}MB available."
-            )
+        if available is not None and keys_to_offload:
+            # Serialization reconstructs NF4 metadata for every path, even those not selected to move.
+            host_bytes_needed = self._bnb_serializer_scratch_bytes
+            if self._cpu_state_dict is None:
+                host_bytes_needed += host_copy_bytes
+            if host_bytes_needed > available:
+                raise HostMemoryAdmissionError(
+                    f"Unloading {host_bytes_needed / MB:.2f}MB to host memory needs more than the "
+                    f"{available / MB:.2f}MB available."
+                )
 
         if self._bnb_parameter_keys and keys_to_offload:
             # Only now serialize: BnB state allocates cloned metadata and packed CPU markers for every layer.
             cur_state_dict = self._model.state_dict()
 
-        with self._transfer_operation():
-            if len(keys_to_offload) > 0:
-                self._load_state_dict_with_device_conversion(cur_state_dict, keys_to_offload, torch.device("cpu"))
-
-            if self._cur_vram_bytes is not None:
-                self._cur_vram_bytes -= vram_bytes_freed
-
-            # We may have gone from a fully-loaded model to a partially-loaded model, so we need to reapply the custom
-            # layers.
-            self._set_autocast_enabled_in_all_modules(True)
-
         if keys_to_offload:
+            with self._transfer_operation():
+                self._load_state_dict_with_device_conversion(cur_state_dict, keys_to_offload, torch.device("cpu"))
+                self._set_autocast_enabled_in_all_modules(True)
             self._pins_stale = True
+
+        if full_unload:
+            self._cur_vram_bytes = self.total_bytes() if self._compute_device.type == "cpu" else 0
+        else:
+            self._cur_vram_bytes = resident_bytes - vram_bytes_freed
         return vram_bytes_freed

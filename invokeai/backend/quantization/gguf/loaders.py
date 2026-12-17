@@ -534,6 +534,8 @@ def unpack_ggml_tensor(value: GGMLTensor) -> torch.Tensor:
     if qtype in UNQUANTIZED_GGML_TYPES:
         return value.get_dequantized_tensor()
     rows, per_row, step = _row_slices(value)
+    if rows.shape[0] <= step:
+        return value.get_dequantized_tensor()
     out = torch.empty(value.tensor_shape.numel(), dtype=value.compute_dtype, device=value.quantized_data.device)
     for start in range(0, rows.shape[0], step):
         chunk = rows[start : start + step]

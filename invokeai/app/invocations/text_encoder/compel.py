@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from typing import Iterator, List, Optional, Tuple, Union, cast
 
 import torch
@@ -19,6 +20,7 @@ from invokeai.app.invocations.model import CLIPField
 from invokeai.app.invocations.primitives import ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.ti_utils import load_textual_inversions
+from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_patcher import ModelPatcher
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -27,6 +29,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     SDXLConditioningInfo,
 )
+from invokeai.backend.textual_inversion import TextualInversionManager
 from invokeai.backend.util.devices import TorchDevice
 
 # unconditioned: Optional[torch.Tensor]
@@ -36,6 +39,40 @@ from invokeai.backend.util.devices import TorchDevice
 #    Compose = "compose"
 #    ComposeEx = "compose_ex"
 #    PerpNeg = "perp_neg"
+
+
+@contextmanager
+def _patched_clip(
+    context: InvocationContext, clip: CLIPField, text_encoder_info: LoadedModel, prompt: str, lora_prefix: str
+) -> Iterator[tuple[CLIPTextModel | CLIPTextModelWithProjection, CLIPTokenizer, TextualInversionManager]]:
+    def _lora_loader() -> Iterator[PatchSpec]:
+        for lora in clip.loras:
+            lora_info = context.models.load(lora.lora)
+            lora_model = lora_info.model
+            assert isinstance(lora_model, ModelPatchRaw)
+            yield lora_model, lora.weight, lora_info.model_in_ram()
+
+    with (
+        load_textual_inversions(prompt, text_encoder_info.config.base, context) as ti_list,
+        # Apply all patches while the model is on the target device.
+        text_encoder_info.model_on_device() as (cached_weights, text_encoder),
+        context.models.load(clip.tokenizer) as tokenizer,
+        LayerPatcher.apply_smart_model_patches(
+            model=text_encoder,
+            patches=_lora_loader(),
+            prefix=lora_prefix,
+            dtype=text_encoder.dtype,
+            cached_weights=cached_weights,
+        ),
+        # Apply CLIP Skip after LoRA to prevent LoRA application from failing on skipped layers.
+        ModelPatcher.apply_clip_skip(text_encoder, clip.skipped_layers),
+        ModelPatcher.apply_ti(
+            tokenizer, text_encoder, ti_list, temporary_host_allocation=text_encoder_info.temporary_host_allocation
+        ) as (patched_tokenizer, ti_manager),
+    ):
+        context.util.signal_progress("Building conditioning")
+        assert isinstance(tokenizer, CLIPTokenizer)
+        yield text_encoder, patched_tokenizer, ti_manager
 
 
 @invocation(
@@ -64,38 +101,13 @@ class CompelInvocation(BaseInvocation):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ConditioningOutput:
-        def _lora_loader() -> Iterator[PatchSpec]:
-            for lora in self.clip.loras:
-                lora_info = context.models.load(lora.lora)
-                assert isinstance(lora_info.model, ModelPatchRaw)
-                yield (lora_info.model, lora.weight, lora_info.model_in_ram())
-            return
-
-        # loras = [(context.models.get(**lora.dict(exclude={"weight"})).context.model, lora.weight) for lora in self.clip.loras]
-
         text_encoder_info = context.models.load(self.clip.text_encoder)
-        with (
-            load_textual_inversions(self.prompt, text_encoder_info.config.base, context) as ti_list,
-            # apply all patches while the model is on the target device
-            text_encoder_info.model_on_device() as (cached_weights, text_encoder),
-            context.models.load(self.clip.tokenizer) as tokenizer,
-            LayerPatcher.apply_smart_model_patches(
-                model=text_encoder,
-                patches=_lora_loader(),
-                prefix="lora_te_",
-                dtype=text_encoder.dtype,
-                cached_weights=cached_weights,
-            ),
-            # Apply CLIP Skip after LoRA to prevent LoRA application from failing on skipped layers.
-            ModelPatcher.apply_clip_skip(text_encoder, self.clip.skipped_layers),
-            ModelPatcher.apply_ti(tokenizer, text_encoder, ti_list) as (
-                patched_tokenizer,
-                ti_manager,
-            ),
+        with _patched_clip(context, self.clip, text_encoder_info, self.prompt, "lora_te_") as (
+            text_encoder,
+            patched_tokenizer,
+            ti_manager,
         ):
-            context.util.signal_progress("Building conditioning")
             assert isinstance(text_encoder, CLIPTextModel)
-            assert isinstance(tokenizer, CLIPTokenizer)
             compel = Compel(
                 tokenizer=patched_tokenizer,
                 text_encoder=text_encoder,
@@ -113,12 +125,7 @@ class CompelInvocation(BaseInvocation):
 
             c, _options = compel.build_conditioning_tensor_for_conjunction(conjunction)
 
-        del compel
-        del patched_tokenizer
-        del tokenizer
-        del ti_manager
-        del text_encoder
-        del text_encoder_info
+        del compel, patched_tokenizer, ti_manager, text_encoder, text_encoder_info
 
         c = c.detach().to("cpu")
 
@@ -167,38 +174,12 @@ class SDXLPromptInvocationBase:
                 c_pooled = None
             return c, c_pooled
 
-        def _lora_loader() -> Iterator[PatchSpec]:
-            for lora in clip_field.loras:
-                lora_info = context.models.load(lora.lora)
-                lora_model = lora_info.model
-                assert isinstance(lora_model, ModelPatchRaw)
-                yield (lora_model, lora.weight, lora_info.model_in_ram())
-            return
-
-        # loras = [(context.models.get(**lora.dict(exclude={"weight"})).context.model, lora.weight) for lora in self.clip.loras]
-
-        with (
-            load_textual_inversions(prompt, text_encoder_info.config.base, context) as ti_list,
-            # apply all patches while the model is on the target device
-            text_encoder_info.model_on_device() as (cached_weights, text_encoder),
-            context.models.load(clip_field.tokenizer) as tokenizer,
-            LayerPatcher.apply_smart_model_patches(
-                model=text_encoder,
-                patches=_lora_loader(),
-                prefix=lora_prefix,
-                dtype=text_encoder.dtype,
-                cached_weights=cached_weights,
-            ),
-            # Apply CLIP Skip after LoRA to prevent LoRA application from failing on skipped layers.
-            ModelPatcher.apply_clip_skip(text_encoder, clip_field.skipped_layers),
-            ModelPatcher.apply_ti(tokenizer, text_encoder, ti_list) as (
-                patched_tokenizer,
-                ti_manager,
-            ),
+        with _patched_clip(context, clip_field, text_encoder_info, prompt, lora_prefix) as (
+            text_encoder,
+            patched_tokenizer,
+            ti_manager,
         ):
-            context.util.signal_progress("Building conditioning")
             assert isinstance(text_encoder, (CLIPTextModel, CLIPTextModelWithProjection))
-            assert isinstance(tokenizer, CLIPTokenizer)
 
             text_encoder = cast(CLIPTextModel, text_encoder)
             compel = Compel(
@@ -226,12 +207,7 @@ class SDXLPromptInvocationBase:
             else:
                 c_pooled = None
 
-        del compel
-        del patched_tokenizer
-        del tokenizer
-        del ti_manager
-        del text_encoder
-        del text_encoder_info
+        del compel, patched_tokenizer, ti_manager, text_encoder, text_encoder_info
 
         c = c.detach().to("cpu")
         if c_pooled is not None:

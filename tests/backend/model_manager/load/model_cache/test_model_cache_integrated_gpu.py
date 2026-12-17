@@ -10,6 +10,7 @@ import logging
 import sys
 import threading
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -439,7 +440,7 @@ def test_integrated_cuda_public_partial_unload_refuses_before_cpu_transfer(mock_
             entry = _entry(cache, "m")
             model = entry.cached_model.model
             cpu_state_dict = model.state_dict()
-            model.state_dict = lambda: {key: SimpleNamespace(device=torch.device("cuda")) for key in cpu_state_dict}  # type: ignore[method-assign]
+            model.state_dict = lambda: {key: SimpleNamespace(device=cache.execution_device) for key in cpu_state_dict}  # type: ignore[method-assign]
             entry.cached_model._cur_vram_bytes = entry.cached_model.total_bytes()
             cache.memory_manager._get_physical_vram_available = MagicMock(return_value=2**30)  # type: ignore[method-assign]
             with patch.object(memory_manager, "_host_memory_available", return_value=0):
@@ -1036,9 +1037,6 @@ def test_integrated_cuda_make_room_skips_shadow_host_refusal_and_tries_next_entr
                     "_integrated_cuda_budget_limits",
                     side_effect=lambda *_args, host_scratch=0: (48, 48) if second_unloaded else (0, 0),
                 ),
-                # Keep the public make_room path, while making aggregate eviction accounting orthogonal to this
-                # candidate-order regression.
-                patch.object(cache.memory_manager, "_integrated_eviction_ceiling", return_value=(100, 100)),
                 MODEL_LOAD_LOCK.read_lock(),
             ):
                 assert cache.make_room_in_vram(48) > 0
@@ -1060,7 +1058,6 @@ def test_integrated_cuda_make_room_propagates_plain_unload_oom_and_deletes_cache
             entry.cached_model._is_in_vram = True
             with (
                 patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", return_value=(0, 0)),
-                patch.object(cache.memory_manager, "_integrated_eviction_ceiling", return_value=(100, 100)),
                 patch.object(
                     entry.cached_model, "full_unload_from_vram", side_effect=torch.OutOfMemoryError("transfer")
                 ),
@@ -1419,6 +1416,8 @@ def test_integrated_cuda_nf4_shadow_unload_admits_nested_quant_offset(mock_logge
 def test_integrated_cuda_partial_nf4_shadow_unload_admits_nested_quant_offset(
     mock_logger: MagicMock, host_bytes_delta: int, monkeypatch: pytest.MonkeyPatch
 ):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=True, working_mem_gb=0)
     try:
         with _patch_integrated_cuda():
@@ -1440,10 +1439,13 @@ def test_integrated_cuda_partial_nf4_shadow_unload_admits_nested_quant_offset(
             expected_host_bytes = NF4_SERIALIZER_SCRATCH_BYTES
             host_bytes = expected_host_bytes + host_bytes_delta
             cpu_state_dict = model.state_dict()
-            offload_state_dict = {
-                key: tensor if key == marker_key else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
-                for key, tensor in cpu_state_dict.items()
-            }
+            with FakeTensorMode():
+                offload_state_dict = {
+                    key: tensor
+                    if key == marker_key
+                    else torch.empty(tensor.shape, dtype=tensor.dtype, device=cached_model.compute_device)
+                    for key, tensor in cpu_state_dict.items()
+                }
             cached_model._cur_vram_bytes = expected_bytes
             transfer = MagicMock()
             state_dict_calls = 0
@@ -1800,6 +1802,48 @@ def test_integrated_cuda_pressure_keeps_a_no_shadow_model_reusable_while_its_han
             assert _offload_with_headroom(cache, size, lambda: 0) == size
             with pytest.raises(IndexError):
                 cache.get("m")
+    finally:
+        cache.shutdown()
+
+
+def test_cpu_handle_arms_first_use_before_pending_budget_reconcile(mock_logger: MagicMock):
+    budget = RamBudget(max_bytes=GB, shared_store=None)
+    cache = ModelCache(
+        execution_device_working_mem_gb=0,
+        execution_device="cpu",
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=False,
+        storage_device="cpu",
+        logger=mock_logger,
+        ram_budget=budget,
+    )
+    try:
+        cache.put("model", DummyModule(), prefetch=True)
+        entry = cache.get("model")
+        budget.add_non_shared(GB)
+        cache._budget_reconcile_pending.set()
+        loaded = LoadedModelWithoutConfig(entry, cache)
+        assert cache.get("model") is entry
+        loaded._end_first_use_window()
+    finally:
+        cache.shutdown()
+
+
+def test_handle_registration_finishes_pending_budget_reconcile(mock_logger: MagicMock):
+    budget = RamBudget(max_bytes=GB, shared_store=None)
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False, ram_budget=budget)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("idle", DummyModule())
+            cache.put("claimed", DummyModule())
+            entry, claim = cache.get_with_first_use_claim("claimed")
+            # A peer found the cache busy while registering the claimed handle.
+            budget.add_non_shared(GB - entry.cached_model.total_bytes())
+            cache._budget_reconcile_pending.set()
+            loaded = LoadedModelWithoutConfig(entry, cache, first_use_claim=claim)
+            assert budget.available() == 0
+            assert set(cache._cached_models) == {"claimed"}
+            loaded._end_first_use_window()
     finally:
         cache.shutdown()
 
@@ -3221,21 +3265,25 @@ def test_windows_integrated_external_load_drops_cpu_weights_only_for_remaining_c
 
 
 @pytest.mark.parametrize(
-    ("held", "requested", "available", "survivors"),
+    ("held", "with_middle", "requested", "available", "survivors"),
     [
-        ("small", 6 * MB, 0, {"small", "middle", "large"}),
-        ("middle", 4 * MB, 4 * MB, {"middle"}),
+        ("small", True, 6 * MB + 1, 0, {"small", "middle", "large"}),
+        ("small", True, 6 * MB, MB, {"large"}),
+        ("small", False, 4 * MB, 4 * MB, set()),
+        ("middle", True, 4 * MB, 4 * MB, {"middle"}),
     ],
-    ids=["released-before-snapshot", "released-after-snapshot"],
+    ids=["impossible", "ineffective-middle", "newly-idle-needed", "newly-idle-spared"],
 )
-def test_integrated_cuda_external_load_keeps_entries_outside_the_eviction_snapshot(
-    mock_logger: MagicMock, held: str, requested: int, available: int, survivors: set[str]
+def test_integrated_cuda_external_load_revisits_newly_idle_entries_only_if_needed(
+    mock_logger: MagicMock, held: str, with_middle: bool, requested: int, available: int, survivors: set[str]
 ):
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
     _ignore_device_counters(cache)
     try:
         with _patch_integrated_cuda():
             for size_mib, key in enumerate(("small", "middle", "large"), start=1):
+                if key == "middle" and not with_middle:
+                    continue
                 cache.put(key, torch.nn.Linear(512, size_mib * 512, bias=False, dtype=torch.float32))
                 _entry(cache, key).awaiting_first_use = False
             handle: LoadedModelWithoutConfig | None = LoadedModelWithoutConfig(_entry(cache, held), cache)
@@ -3261,7 +3309,245 @@ def test_integrated_cuda_external_load_keeps_entries_outside_the_eviction_snapsh
             ):
                 assert cache.make_room_in_vram(requested) == available
             assert set(cache._cached_models) == survivors
-            assert not _entry(cache, held).live_handles
+            assert handle is None
+            if held in survivors:
+                assert not _entry(cache, held).live_handles
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_external_load_revisits_cpu_after_a_newly_idle_device_drop(mock_logger: MagicMock):
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda():
+            for size_mib, key in enumerate(("cpu", "ineffective", "held"), start=1):
+                cache.put(key, torch.nn.Linear(512, size_mib * 512, bias=False), prefetch=True)
+                if key != "cpu":
+                    _entry(cache, key).cached_model.cur_vram_bytes = lambda: 2 * MB
+            handle = LoadedModelWithoutConfig(cache.get("held"), cache)
+            handle._end_first_use_window()
+            samples = 0
+
+            def limits(*_args, **_kwargs):
+                nonlocal handle, samples
+                samples += 1
+                # The CPU entry was deferred with only the ineffective device entry in the snapshot.
+                if samples == 2:
+                    handle = None
+                if "held" in cache._cached_models:
+                    return MB, 2 * MB
+                return (3 * MB if "cpu" in cache._cached_models else 4 * MB), 4 * MB
+
+            with (
+                patch.object(cache.memory_manager, "_uses_cuda_async_pool", return_value=False),
+                patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
+            ):
+                assert cache.make_room_in_vram(4 * MB) == 4 * MB
+            assert not cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_handle_registration_waits_for_eviction(mock_logger: MagicMock):
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    contended = threading.Event()
+
+    class ObservedRLock(type(threading.RLock())):
+        def __enter__(self):
+            if self.acquire(blocking=False):
+                return self
+            contended.set()
+            return super().__enter__()
+
+    try:
+        with _patch_integrated_cuda(), ThreadPoolExecutor(max_workers=1) as pool:
+            cache.put("claimed", DummyModule())
+            entry, claim = cache.get_with_first_use_claim("claimed")
+            cache.put("idle", DummyModule(), prefetch=True)
+            size = entry.cached_model.total_bytes()
+            registration = None
+
+            def limits(*_args, **_kwargs):
+                nonlocal registration
+                if registration is None:
+                    registration = pool.submit(LoadedModelWithoutConfig, entry, cache, first_use_claim=claim)
+                    assert contended.wait(timeout=5)
+                    assert not entry.live_handles
+                return (0 if "idle" in cache._cached_models else size), size
+
+            with (
+                patch.object(cache, "_lock", ObservedRLock()),
+                patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
+                MODEL_LOAD_LOCK.read_lock(),
+            ):
+                assert cache.make_room_in_vram(size) == size
+                assert registration is not None
+                loaded = registration.result(timeout=5)
+            assert loaded in entry.live_handles
+            loaded._end_first_use_window()
+    finally:
+        cache.shutdown()
+
+
+def test_windows_integrated_eviction_counts_full_private_storage(mock_logger: MagicMock):
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda(platform="win32"):
+            model = torch.nn.Module()
+            model.weight = torch.nn.Parameter(torch.empty(MB, dtype=torch.float32)[: MB // 4])
+            cache.put("model", model, prefetch=True)
+            del model
+
+            def limits(*_args, **_kwargs):
+                return (MB if "model" in cache._cached_models else 5 * MB), 8 * MB
+
+            with patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits):
+                assert cache.make_room_in_vram(5 * MB) == 5 * MB
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["aliased-parameters", "non-persistent-view"])
+def test_windows_integrated_eviction_counts_a_mapped_allocation_once(mock_logger: MagicMock, tmp_path, partial: bool):
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=partial, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda(platform="win32"):
+            path = tmp_path / "mapped.bin"
+            path.write_bytes(bytes(MB))
+            data = torch.from_file(str(path), shared=False, size=MB // 4)
+            mapping = data.data_ptr(), MB
+            model = torch.nn.Module()
+            if partial:
+                model.weight = torch.nn.Parameter(torch.empty(MB // 16))
+                model.register_buffer("view", data[: MB // 8], persistent=False)
+            else:
+                model.weight = torch.nn.Parameter(data)
+                model.alias = torch.nn.Parameter(data)
+                # Separate storage wrappers can start at the same address with different lengths.
+                array = torch.empty(MB // 4, dtype=torch.float32).numpy()
+                model.private = torch.nn.Parameter(torch.from_numpy(array))
+                model.prefix = torch.nn.Parameter(torch.from_numpy(array[: MB // 8]))
+                del array
+            cache.put("model", model)
+            del model, data
+            _entry(cache, "model").awaiting_first_use = False
+
+            def allocation(start, _nbytes):
+                return mapping if start == mapping[0] else False
+
+            capacity = 2 * MB + (MB // 4 if partial else MB)
+
+            def limits(*_args, **_kwargs):
+                return (MB if "model" in cache._cached_models else capacity), 8 * MB
+
+            with (
+                patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
+                patch("invokeai.backend.util._windows_weight_transfer.mapped_allocation", side_effect=allocation),
+            ):
+                assert cache.make_room_in_vram(capacity + 1) == MB
+                assert "model" in cache._cached_models
+                assert cache.make_room_in_vram(capacity) == capacity
+            assert "model" not in cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "device_room", "requested", "survivors"),
+    [
+        ("deferred", 3 * MB, 4 * MB, {"mapped", "private"}),
+        ("ordered", 8 * MB, 4 * MB, {"small", "mapped", "private"}),
+        ("shared", 8 * MB, 3 * MB + 1, {"mapped", "other", "private"}),
+        ("shared-fit", 8 * MB, 3 * MB, set()),
+        ("held", 8 * MB, 2 * MB + 1, {"mapped", "other", "private"}),
+        ("held-fit", 8 * MB, 2 * MB, {"mapped", "other"}),
+        ("slices", 8 * MB, 3 * MB + 1, {"mapped", "private"}),
+        ("fits", 8 * MB, 2 * MB, {"private"}),
+        ("released", 8 * MB, 4 * MB, set()),
+        ("passed", 8 * MB, 2 * MB + MB // 4, set()),
+        ("unknown", 8 * MB, 4 * MB, {"private"}),
+    ],
+)
+def test_windows_integrated_eviction_uses_only_reclaimable_allocations(
+    mock_logger: MagicMock, tmp_path, scenario: str, device_room: int, requested: int, survivors: set[str]
+):
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda(platform="win32"):
+            path = tmp_path / "mapped.bin"
+            path.write_bytes(bytes(MB))
+            weights = torch.from_file(str(path), shared=False, size=MB // 4)
+            base = weights.data_ptr()
+            held = scenario in ("held", "held-fit")
+            shared = held or scenario in ("shared", "shared-fit")
+            for i, key in enumerate(("mapped", "other") if shared else ("mapped",)):
+                model = torch.nn.Linear(512, 256, bias=False)
+                # Two overlapping storages can keep one view committed.
+                offset = i * MB // 16
+                view = weights[offset : offset + (3 * MB // 16 if shared else MB // 8)]
+                if scenario == "slices":
+                    model.weight = torch.nn.Parameter(view)
+                    model.bias = torch.nn.Parameter(weights[MB // 8 :])
+                else:
+                    model.weight = torch.nn.Parameter(torch.from_numpy(view.numpy()))
+                cache.put(key, model)
+            del model, weights, view
+            if scenario == "ordered":
+                cache.put("small", torch.nn.Linear(512, 128, bias=False))
+            private_rows = {"released": 1536, "passed": 128}.get(scenario, 512)
+            cache.put("private", torch.nn.Linear(512, private_rows, bias=False))
+            for key in cache._cached_models:
+                _entry(cache, key).awaiting_first_use = False
+            if scenario == "deferred":
+                # Device-resident weights no longer own their original CPU storage.
+                _entry(cache, "private").cached_model.model.to("meta")
+                _entry(cache, "private").cached_model.cur_vram_bytes = lambda: MB
+            handle = None
+            if held or scenario in ("released", "passed"):
+                handle = LoadedModelWithoutConfig(cache.get("other" if held else "private"), cache)
+                handle._end_first_use_window()
+
+            def query(_process, address, _kind, info, _size, _returned):
+                nonlocal handle
+                assert base <= address < base + MB
+                if scenario in ("released", "passed"):
+                    handle = None
+                info._obj.AllocationBase = base
+                info._obj.RegionSize = 4 * MB if scenario == "released" else MB
+                info._obj.Flags = 2  # MappedDataFile
+                return scenario != "unknown"
+
+            def limits(*_args, **_kwargs):
+                if scenario in ("shared-fit", "held-fit"):
+                    # Only the last owner gives the mapping back.
+                    mapping_freed = {"mapped", "other"}.isdisjoint(cache._cached_models)
+                    return MB * (1 + mapping_freed + ("private" not in cache._cached_models)), device_room
+                if scenario == "released" and "private" not in cache._cached_models:
+                    return 4 * MB, device_room
+                if scenario in ("fits", "unknown") and "mapped" not in cache._cached_models:
+                    return requested, device_room
+                if scenario == "passed":
+                    return MB + (0 if "mapped" in cache._cached_models else MB) + (
+                        0 if "private" in cache._cached_models else MB // 4
+                    ), device_room
+                return MB, device_room
+
+            with (
+                patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
+                patch.object(cache.memory_manager, "_inactive_cuda_split_bytes", return_value=0),
+                patch(
+                    "invokeai.backend.util._windows_weight_transfer._memory_api",
+                    return_value=(None, SimpleNamespace(QueryVirtualMemoryInformation=query)),
+                ),
+            ):
+                fits = scenario in ("released", "passed", "fits", "shared-fit", "held-fit", "unknown")
+                assert cache.make_room_in_vram(requested) == (requested if fits else MB)
+            assert set(cache._cached_models) == survivors
     finally:
         cache.shutdown()
 
@@ -3273,14 +3559,29 @@ def test_integrated_cuda_external_load_keeps_entries_outside_the_eviction_snapsh
         ("private", MB, 8 * MB, False),
         ("device-short", MB, MB, False),
         ("ineffective", MB, 8 * MB, True),
-        # Both entries initially cover the shortfall. Only after the first drop fails to help
-        # does the manager need to check the remaining entry for a mapping.
-        ("late-scan", 2 * MB, 8 * MB, True),
+        ("ineffective-unknown", MB, 8 * MB, True),
+        # Both half-MiB device drops must help for the request to fit.
+        ("ineffective-device", 4 * MB, 3 * MB, True),
+        # Only device room starts short. Commit falls after the first device drop.
+        ("late-scan", 4 * MB, 3 * MB, True),
+        ("partly-resident", -MB // 2, 8 * MB, True),
         ("late-handle", MB, 8 * MB, True),
         ("linux", MB, 8 * MB, False),
         ("locked", MB, 8 * MB, False),
     ],
-    ids=["mapped", "private", "device-short", "ineffective", "late-scan", "late-handle", "linux", "locked"],
+    ids=[
+        "mapped",
+        "private",
+        "device-short",
+        "ineffective",
+        "ineffective-unknown",
+        "ineffective-device",
+        "late-scan",
+        "partly-resident",
+        "late-handle",
+        "linux",
+        "locked",
+    ],
 )
 def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commit(
     mock_logger: MagicMock, tmp_path, scenario: str, host_room: int, device_room: int, drop: bool
@@ -3312,37 +3613,45 @@ def test_windows_integrated_external_load_drops_mapped_partial_weights_for_commi
                 handle = LoadedModelWithoutConfig(entry, cache)
                 handle._end_first_use_window()
 
-            ineffective = scenario in ("ineffective", "late-scan")
-            if ineffective or scenario == "locked":
-                # Take the snapshot before reaching the locked mapping so its lock must exclude it.
-                private = torch.nn.Linear(512, 256 if scenario == "locked" else 768, bias=False)
+            ineffective = scenario.startswith("ineffective")
+            if ineffective or scenario in ("locked", "late-scan"):
+                # A smaller entry makes the walk take its first snapshot before reaching the mapping.
+                private = torch.nn.Linear(512, 768 if ineffective else 256, bias=False)
                 cache.put("private", private)
                 _entry(cache, "private").awaiting_first_use = False
                 del private
 
-            def is_mapped(start, _nbytes):
+            def mapped_allocation(start, _nbytes):
                 nonlocal handle
                 if scenario == "late-handle":
                     handle = None
-                return start == mapped_start
+                if scenario == "ineffective-unknown" and start == mapped_start:
+                    return None
+                return (start, 4 * MB) if start == mapped_start else False
 
             def limits(*_args, **_kwargs):
                 if "mapped" not in cache._cached_models and not ineffective:
                     return 8 * MB, 8 * MB
+                if scenario == "late-scan" and "private" not in cache._cached_models:
+                    return MB, device_room + MB // 2
                 return host_room, device_room
 
             with (
                 patch.object(cache.memory_manager, "_integrated_cuda_budget_limits", side_effect=limits),
                 patch.object(CachedModelWithPartialLoad, "cur_vram_bytes", return_value=MB // 2),
                 patch.object(cache.memory_manager, "_inactive_cuda_split_bytes", return_value=0),
-                patch("invokeai.backend.util._windows_weight_transfer.is_mapped", side_effect=is_mapped),
+                patch(
+                    "invokeai.backend.util._windows_weight_transfer.mapped_allocation", side_effect=mapped_allocation
+                ),
             ):
                 available = cache.make_room_in_vram(4 * MB)
-            assert available == (8 * MB if scenario in ("mapped", "late-handle") else min(host_room, device_room))
+            assert available == (8 * MB if drop and not ineffective else min(host_room, device_room))
 
             assert ("mapped" not in cache._cached_models) is drop
             if ineffective:
                 assert set(cache._cached_models) == {"private"}
+            if scenario == "late-scan":
+                assert not cache._cached_models
             if scenario == "late-handle":
                 assert set(cache._cached_models) == {"lora"}
                 assert handle is None
