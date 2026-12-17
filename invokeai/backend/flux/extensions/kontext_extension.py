@@ -144,8 +144,8 @@ class KontextExtension:
                 image_tensor = image_tensor.to(device=vae_device, dtype=vae_dtype)
 
                 # Nothing on this path resizes: the reference is encoded at whatever resolution the
-                # user supplied, so a large one reserves in proportion -- 19.3 GiB at 3072px, which
-                # no consumer card has spare beside a resident transformer. Untiled first, because
+                # user supplied, so a large one reserves in proportion -- 5.1 GiB at 3072px in strips,
+                # 19.3 GiB as a whole pass, beside a resident transformer. Untiled first, because
                 # tiling changes the reference latents and with them the generation; tiled only when
                 # the untiled attempt has already failed, which turns a dead generation into a
                 # slower one. The FLUX.2 sibling forces a tile unconditionally

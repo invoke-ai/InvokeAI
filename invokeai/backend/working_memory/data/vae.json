@@ -197,34 +197,34 @@
         "allocator": "native"
       },
       "values": {
-        "k_decode_bf16": 951,
-        "b_decode_bf16": 264241152,
-        "k_decode_fp32": 1891,
-        "b_decode_fp32": 404750336,
+        "k_decode_bf16": 973,
+        "b_decode_bf16": 258998272,
+        "k_decode_fp32": 1890,
+        "b_decode_fp32": 407896064,
         "k_encode_bf16": 549,
         "b_encode_bf16": 257949696,
         "k_encode_fp32": 1092,
         "b_encode_fp32": 246415360,
-        "k_decode_fp16": 951,
-        "b_decode_fp16": 264241152,
-        "k_encode_fp16": 549,
-        "b_encode_fp16": 257949696
+        "k_decode_fp16": 1001,
+        "b_decode_fp16": 178257920,
+        "k_encode_fp16": 566,
+        "b_encode_fp16": 193986560
       },
       "unmeasured_floor": {
-        "k_decode_bf16": 951,
+        "k_decode_bf16": 973,
         "b_decode_bf16": 297795584,
-        "k_decode_fp32": 1891,
-        "b_decode_fp32": 404750336,
+        "k_decode_fp32": 1890,
+        "b_decode_fp32": 407896064,
         "k_encode_bf16": 554,
         "b_encode_bf16": 297795584,
         "k_encode_fp32": 1092,
         "b_encode_fp32": 291504128,
-        "k_decode_fp16": 951,
-        "b_decode_fp16": 297795584,
-        "k_encode_fp16": 554,
-        "b_encode_fp16": 297795584
+        "k_decode_fp16": 1001,
+        "b_decode_fp16": 260046848,
+        "k_encode_fp16": 566,
+        "b_encode_fp16": 227540992
       },
-      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RTX 4090 (torch 2.13+cu130, Windows) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), 512 to 4096 px, an fp32 decode to 3072 px. Where this entry prices another allocator on CUDA, which nothing is measured with, each value is floored at the larger of the two cuDNN entries'. The CPU, MPS and XPU, which other estimators price as cuDNN, run no strips."
+      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the block widths (128, 256, 512, 512) the SD 1.5, SDXL, SD3, FLUX.1 and stock FLUX.2 VAEs share: the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. Tiled and whole passes stay on the families' own estimators. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RTX 4090 (torch 2.13+cu130, Windows) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (bf16 and fp32), sd_strips (the SDXL VAE, fp16 and fp32) and flux_strips (bf16 at 1024 and 2048 px) (2026-12-17), 512 to 4096 px, an fp32 decode to 3072 px. Where this entry prices another allocator on CUDA, which nothing is measured with, each value is floored at the larger of the two cuDNN entries'. The CPU, MPS and XPU, which other estimators price as cuDNN, run no strips."
     },
     {
       "estimator": "vae.cogview4",
@@ -393,12 +393,12 @@
         "b_encode_bf16": 297795584,
         "k_encode_fp32": 1092,
         "b_encode_fp32": 291504128,
-        "k_decode_fp16": 948,
-        "b_decode_fp16": 297795584,
-        "k_encode_fp16": 554,
-        "b_encode_fp16": 297795584
+        "k_decode_fp16": 967,
+        "b_decode_fp16": 260046848,
+        "k_encode_fp16": 546,
+        "b_encode_fp16": 227540992
       },
-      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RTX 4090 (torch 2.13+cu130, Windows, backend:cudaMallocAsync) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), 512 to 4096 px, an fp32 decode to 3072 px."
+      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the block widths (128, 256, 512, 512) the SD 1.5, SDXL, SD3, FLUX.1 and stock FLUX.2 VAEs share: the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. Tiled and whole passes stay on the families' own estimators. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RTX 4090 (torch 2.13+cu130, Windows, backend:cudaMallocAsync) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (bf16 and fp32), sd_strips (the SDXL VAE, fp16 and fp32) and flux_strips (bf16 at 1024 and 2048 px) (2026-12-17), 512 to 4096 px, an fp32 decode to 3072 px."
     },
     {
       "estimator": "vae.cogview4",
@@ -649,16 +649,16 @@
       "values": {
         "k_decode_bf16": 1301,
         "b_decode_bf16": 781189120,
-        "k_decode_fp32": 1891,
-        "b_decode_fp32": 1334837248,
+        "k_decode_fp32": 1980,
+        "b_decode_fp32": 1276116992,
         "k_encode_bf16": 661,
         "b_encode_bf16": 1357905920,
         "k_encode_fp32": 2056,
         "b_encode_fp32": 393216000,
-        "k_decode_fp16": 1301,
-        "b_decode_fp16": 781189120,
-        "k_encode_fp16": 661,
-        "b_encode_fp16": 1357905920
+        "k_decode_fp16": 1320,
+        "b_decode_fp16": 788529152,
+        "k_encode_fp16": 566,
+        "b_encode_fp16": 1223688192
       },
       "stand_ins": [
         "k_decode_bf16",
@@ -677,18 +677,18 @@
       "unmeasured_floor": {
         "k_decode_bf16": 1301,
         "b_decode_bf16": 781189120,
-        "k_decode_fp32": 1891,
-        "b_decode_fp32": 1334837248,
+        "k_decode_fp32": 1980,
+        "b_decode_fp32": 1276116992,
         "k_encode_bf16": 661,
         "b_encode_bf16": 1357905920,
         "k_encode_fp32": 2056,
         "b_encode_fp32": 393216000,
-        "k_decode_fp16": 1301,
-        "b_decode_fp16": 781189120,
-        "k_encode_fp16": 661,
-        "b_encode_fp16": 1357905920
+        "k_decode_fp16": 1320,
+        "b_decode_fp16": 788529152,
+        "k_encode_fp16": 566,
+        "b_encode_fp16": 1223688192
       },
-      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Every OS but Windows, which has its own entry. No point measures the strips here: every line is a stand-in at its unmeasured floor, the largest of each value over the measured platforms (RTX 4090 native and cudaMallocAsync, RX 9060 XT native and expandable segments on Windows). The same floors apply where this entry prices a platform nothing is measured on."
+      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the block widths (128, 256, 512, 512) the SD 1.5, SDXL, SD3, FLUX.1 and stock FLUX.2 VAEs share: the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. Tiled and whole passes stay on the families' own estimators. Every OS but Windows, which has its own entry. No point measures the strips here: every line is a stand-in at its unmeasured floor, the largest of each value over the measured platforms (RTX 4090 native and cudaMallocAsync, RX 9060 XT native and expandable segments on Windows). The same floors apply where this entry prices a platform nothing is measured on."
     },
     {
       "estimator": "vae.cogview4",
@@ -918,32 +918,32 @@
       "values": {
         "k_decode_bf16": 1301,
         "b_decode_bf16": 781189120,
-        "k_decode_fp32": 1881,
-        "b_decode_fp32": 1334837248,
+        "k_decode_fp32": 1980,
+        "b_decode_fp32": 1276116992,
         "k_encode_bf16": 661,
         "b_encode_bf16": 1357905920,
         "k_encode_fp32": 2056,
         "b_encode_fp32": 200278016,
-        "k_decode_fp16": 1301,
-        "b_decode_fp16": 781189120,
-        "k_encode_fp16": 661,
-        "b_encode_fp16": 1357905920
+        "k_decode_fp16": 1320,
+        "b_decode_fp16": 788529152,
+        "k_encode_fp16": 476,
+        "b_encode_fp16": 1223688192
       },
       "unmeasured_floor": {
         "k_decode_bf16": 1301,
         "b_decode_bf16": 781189120,
-        "k_decode_fp32": 1891,
-        "b_decode_fp32": 1334837248,
+        "k_decode_fp32": 1980,
+        "b_decode_fp32": 1276116992,
         "k_encode_bf16": 661,
         "b_encode_bf16": 1357905920,
         "k_encode_fp32": 2056,
         "b_encode_fp32": 393216000,
-        "k_decode_fp16": 1301,
-        "b_decode_fp16": 781189120,
-        "k_encode_fp16": 661,
-        "b_encode_fp16": 1357905920
+        "k_decode_fp16": 1320,
+        "b_decode_fp16": 788529152,
+        "k_encode_fp16": 566,
+        "b_encode_fp16": 1223688192
       },
-      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Windows only. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments off, an empty MIOpen user database) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), bf16 encodes 512 to 4096 px and decodes to 3072 px, fp32 encodes to 3072 px and decodes to 2048 px. A bf16 encode at 768 and 1024 px peaks in the mid block's attention, whose score matrix is computed in chunks. The driver holds up to 1.2 GiB above the allocator's reserve in a process's first run, by size. Both make a line that covers every size hold some above 1.3x (`bounds.UPPER_BOUND_EXCEPTIONS`). Where this entry prices a platform nothing is measured on (another allocator on this backend), each value is floored at its largest over the measured platforms."
+      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the block widths (128, 256, 512, 512) the SD 1.5, SDXL, SD3, FLUX.1 and stock FLUX.2 VAEs share: the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. Tiled and whole passes stay on the families' own estimators. Windows only. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments off, an empty MIOpen user database) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (bf16 and fp32), sd_strips (the SDXL VAE, fp16 and fp32) and flux_strips (bf16 at 1024 and 2048 px) (2026-12-17), bf16 and fp16 encodes 512 to 4096 px and decodes to 3072 px, fp32 encodes to 3072 px and decodes to 2048 px. A bf16 or fp16 encode at 768 and 1024 px peaks in the mid block's attention, whose score matrix is computed in chunks. The driver holds up to 1.2 GiB above the allocator's reserve in a process's first run, by size. Both make a line that covers every size hold some above 1.3x (`bounds.UPPER_BOUND_EXCEPTIONS`). Where this entry prices a platform nothing is measured on (another allocator on this backend), each value is floored at its largest over the measured platforms."
     },
     {
       "estimator": "vae.cogview4",
@@ -1122,12 +1122,12 @@
         "b_encode_bf16": 940572672,
         "k_encode_fp32": 1058,
         "b_encode_fp32": 393216000,
-        "k_decode_fp16": 862,
-        "b_decode_fp16": 705691648,
-        "k_encode_fp16": 501,
-        "b_encode_fp16": 940572672
+        "k_decode_fp16": 860,
+        "b_decode_fp16": 734003200,
+        "k_encode_fp16": 490,
+        "b_encode_fp16": 975175680
       },
-      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the FLUX.2 VAE's stock block widths (128, 256, 512, 512): the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. A tiled pass and the whole pass stay on vae.flux2. Windows only, where expandable segments are Invoke's ROCm default. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments, an empty MIOpen user database) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (2026-12-17), bf16 512 to 4096 px, fp32 encodes to 3072 px and decodes to 2048 px. A bf16 encode at 768 and 1024 px peaks in the mid block's attention, whose score matrix is computed in chunks. The line covers them, which holds the 512 px encode above 1.3x (`bounds.UPPER_BOUND_EXCEPTIONS`)."
+      "provenance": "The untiled pass of a diffusers VAE over row strips (`invokeai/backend/util/vae_strips.py`, on every CUDA and ROCm GPU), at the block widths (128, 256, 512, 512) the SD 1.5, SDXL, SD3, FLUX.1 and stock FLUX.2 VAEs share: the untiled convolution lines `<operation>_<dtype>`, bytes per output pixel and a base. Tiled and whole passes stay on the families' own estimators. Windows only, where expandable segments are Invoke's ROCm default. Every line is working_memory/fit.py's upper envelope of the in-fit points, plus 5%: the RX 9060 XT (gfx1200, torch 2.13+rocm10, Windows, expandable segments, an empty MIOpen user database) points of scripts/calibrate_vae_tiling_working_memory.py --families flux2_strips (bf16 and fp32), sd_strips (the SDXL VAE, fp16 and fp32) and flux_strips (bf16 at 1024 and 2048 px) (2026-12-17), bf16 and fp16 512 to 4096 px, fp32 encodes to 3072 px and decodes to 2048 px. A bf16 or fp16 encode at 768 and 1024 px peaks in the mid block's attention, whose score matrix is computed in chunks. The line covers them, which holds the 512 px encode above 1.3x (`bounds.UPPER_BOUND_EXCEPTIONS`)."
     },
     {
       "estimator": "vae.cogview4",
@@ -24975,15 +24975,15 @@
         "operation": "decode",
         "height": 2048,
         "width": 2048,
+        "dtype": "bf16",
         "tile": null,
         "batch_size": 1,
-        "dtype": "bf16",
         "score_matrix_bytes": 0
       },
-      "measured_bytes": 3944742912,
+      "measured_bytes": 4129292288,
       "method": "demand_peak",
       "device": "NVIDIA GeForce RTX 4090",
-      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, decode untiled, run as `flux2_vae_decode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init FLUX.1 AutoencoderKL with its loader's geometry, over row strips, decode untiled, run as `z_image_l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
     },
     {
       "estimator": "vae.strips",
@@ -25500,15 +25500,15 @@
         "operation": "decode",
         "height": 1024,
         "width": 1024,
+        "dtype": "bf16",
         "tile": null,
         "batch_size": 1,
-        "dtype": "bf16",
         "score_matrix_bytes": 0
       },
-      "measured_bytes": 1090519040,
+      "measured_bytes": 1092616192,
       "method": "demand_peak",
       "device": "NVIDIA GeForce RTX 4090",
-      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, decode untiled, run as `flux2_vae_decode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init FLUX.1 AutoencoderKL with its loader's geometry, over row strips, decode untiled, run as `z_image_l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
     },
     {
       "estimator": "vae.strips",
@@ -25542,15 +25542,15 @@
         "operation": "decode",
         "height": 2048,
         "width": 2048,
+        "dtype": "bf16",
         "tile": null,
         "batch_size": 1,
-        "dtype": "bf16",
         "score_matrix_bytes": 0
       },
-      "measured_bytes": 3909091328,
+      "measured_bytes": 3978297344,
       "method": "demand_peak",
       "device": "NVIDIA GeForce RTX 4090",
-      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, decode untiled, run as `flux2_vae_decode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init FLUX.1 AutoencoderKL with its loader's geometry, over row strips, decode untiled, run as `z_image_l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
     },
     {
       "estimator": "vae.strips",
@@ -26246,15 +26246,15 @@
         "operation": "encode",
         "height": 2048,
         "width": 2048,
+        "dtype": "bf16",
         "tile": null,
         "batch_size": 1,
-        "dtype": "bf16",
         "score_matrix_bytes": 1073741824
       },
-      "measured_bytes": 2518417408,
+      "measured_bytes": 2581331968,
       "method": "demand_peak",
       "device": "AMD Radeon RX 9060 XT (gfx1200)",
-      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, encode untiled, run as `flux2_vae_encode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init FLUX.1 AutoencoderKL with its loader's geometry, over row strips, encode untiled, run as `flux_vae_encode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
     },
     {
       "estimator": "vae.strips",
@@ -27091,6 +27091,2400 @@
       "method": "demand_peak",
       "device": "AMD Radeon RX 9060 XT (gfx1200)",
       "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init FLUX.2 AutoencoderKLFlux2 with block widths (128, 256, 512, 512), over row strips, encode untiled, run as `flux2_vae_encode` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 419430400,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 713031680,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1145044992,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2365587456,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 4127195136,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 9158262784,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 15414067200,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 325058560,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 497025024,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 748683264,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1415577600,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2365587456,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 5079302144,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 8883535872,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 780140544,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1449132032,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2103443456,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 4406116352,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 7753170944,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 17337155584,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 490733568,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 847249408,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1308622848,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2667577344,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 4571791360,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 10003415040,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 17609785344,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (torch reports the native allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 488636416,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 757071872,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1092616192,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2300575744,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 4011851776,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 8877244416,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 15688794112,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 320864256,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 522190848,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 723517440,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1394606080,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2367684608,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 5119148032,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 8910798848,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 715128832,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1254096896,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2023751680,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 4341104640,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 7627341824,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 17024679936,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 515899392,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 851443712,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 1354760192,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 2730491904,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 4609540096,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 10011803648,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 0
+      },
+      "measured_bytes": 17628659712,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): NVIDIA GeForce RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync (torch reports the cudaMallocAsync allocator). Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 285212672
+      },
+      "measured_bytes": 741343232,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1181745152,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1370488832,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2440036352,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 3949985792,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 8333033472,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 14435745792,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 285212672
+      },
+      "measured_bytes": 699400192,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1202716672,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1328545792,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1664090112,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2440036352,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 4949278720,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 8745123840,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 285212672
+      },
+      "measured_bytes": 1052377088,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1534722048,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2289696768,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 4302962688,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 7218003968,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 285212672
+      },
+      "measured_bytes": 528089088,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 968491008,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1345978368,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2545681408,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 4449108992,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 9880732672,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 285212672
+      },
+      "measured_bytes": 854589440,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1492123648,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2068840448,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 3343908864,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 5002756096,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 9740222464,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 285212672
+      },
+      "measured_bytes": 738197504,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1432354816,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1323302912,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2166358016,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2241855488,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 3072,
+        "width": 3072,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 4957667328,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 4096,
+        "width": 4096,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp16",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 8759803904,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 285212672
+      },
+      "measured_bytes": 1228537856,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2327445504,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 3099197440,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 5664014336,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "decode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 8660844544,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, decode untiled, run as `l2i` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 512,
+        "width": 512,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 285212672
+      },
+      "measured_bytes": 703201280,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 768,
+        "width": 768,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 1221197824,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1024,
+        "width": 1024,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2242510848,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 1536,
+        "width": 1536,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 2668232704,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
+    },
+    {
+      "estimator": "vae.strips",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "operation": "encode",
+        "height": 2048,
+        "width": 2048,
+        "tile": null,
+        "batch_size": 1,
+        "dtype": "fp32",
+        "vae_class": "AutoencoderKL",
+        "upcast_weight_bytes": 0,
+        "score_matrix_bytes": 1073741824
+      },
+      "measured_bytes": 4452253696,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "scripts/calibrate_vae_tiling_working_memory.py (2026-12-17): AMD Radeon RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (torch reports the native allocator), MIOPEN_FIND_MODE=2, TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1, ROCm SDPA guard installed. Random-init SDXL AutoencoderKL from the released config, over row strips, encode untiled, run as `i2l` runs it inside its model_on_device window; memory does not depend on weight values. A fresh process with the server's runtime, the larger demand of a cold and a warm run; no failed allocation, allocator retry or spill."
     }
   ]
 }

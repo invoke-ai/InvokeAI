@@ -85,7 +85,8 @@ etwa ein Viertel davon, bei geringen Qualitätseinbußen; die Seite jeder Famili
 </MemoryOption>
 <MemoryOption id="tiled-decode" title="Große Bilder: gekachelte Dekodierung">
 Auf einer GPU mit 16 GB oder weniger kachelt Invoke Dekodierungen von FLUX, MOSS-Image, Z-Image, Qwen-Image, Krea-2, Anima und Wan
-von selbst, wenn sie nicht passen würden. Dekodierungen von SD 1.5 und SDXL werden nie automatisch gekachelt: Für große SD-1.5- oder SDXL-Bilder setzen Sie
+von selbst, wenn sie nicht passen würden. Dekodierungen von SD 1.5 und SDXL werden nie automatisch gekachelt. Auf NVIDIA- und AMD-GPUs
+braucht eine Dekodierung dieser Modelle ohne Kacheln bei 2048x2048 etwa 4 GiB und bei 4096x4096 etwa 14 GiB: Passt sie bei Ihnen nicht, setzen Sie
 `force_tiled_decode: true` oder schalten Sie **Tiled** im Node ein.
 [Gekachelte VAE-Dekodierung und -Kodierung](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode).
 </MemoryOption>

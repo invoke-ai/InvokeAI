@@ -812,11 +812,12 @@ VAE_FLUX2_SPEC = register(
     )
 )
 
-# An untiled pass of a diffusers VAE on a CUDA or ROCm GPU runs over row strips (`invokeai.backend.util.vae_strips`) and
-# holds about a quarter of what the whole pass does, so it has lines of its own: the untiled ones, per operation and
-# dtype. Only the untiled pass is priced on them. The mid block's attention runs whole in either, so a score matrix
-# that is materialized still counts (`_strips_terms`). The line is the stock block widths' (128, 256, 512, 512), which
-# a narrower decoder stays below.
+# An untiled pass of the SD1/SDXL, SD3, FLUX.1 or FLUX.2 VAE on a CUDA or ROCm GPU runs over row strips
+# (`invokeai.backend.util.vae_strips`) and holds about a quarter of what the whole pass does (in fp16 on MIOpen, whose
+# whole pass needs little as it is, a third to a half). So it has lines of its own, one per operation and dtype for all of
+# these VAEs, and only the untiled pass is priced on them. The mid block's attention runs whole in either, so a score
+# matrix that is materialized still counts (`_strips_terms`). The line is the stock block widths' (128, 256, 512, 512),
+# which a narrower decoder stays below.
 VAE_STRIPS_SPEC = register(
     EstimatorSpec(
         id="vae.strips",

@@ -183,19 +183,19 @@ def test_each_covered_base_plans_the_lines_its_decode_runs(base, precision, esti
     ids=str,
 )
 @pytest.mark.parametrize(
-    "base, whole_pass",
+    "base, format, whole_pass",
     [
-        (BaseModelType.StableDiffusionXL, "vae.sd"),
-        (BaseModelType.StableDiffusion3, "vae.sd3"),
-        (BaseModelType.Flux, "vae.flux"),
-        (BaseModelType.Flux2, "vae.flux2"),
+        (BaseModelType.StableDiffusionXL, "diffusers", "vae.sd"),
+        (BaseModelType.StableDiffusion3, "diffusers", "vae.sd3"),
+        (BaseModelType.Flux, "checkpoint", "vae.flux"),
+        (BaseModelType.Flux2, "diffusers", "vae.flux2"),
     ],
 )
 def test_a_decode_is_planned_and_listed_on_the_estimator_it_prices_with_on_the_platform(
-    base, whole_pass, platform, in_strips
+    base, format, whole_pass, platform, in_strips
 ) -> None:
     """The decode nodes run the VAE in strips, and price them on `vae.strips`, on CUDA and ROCm only."""
-    vae, main = _model("vae", base, ModelType.VAE), _model("main", base, format="diffusers")
+    vae, main = _model("vae", base, ModelType.VAE), _model("main", base, format=format)
     estimator = "vae.strips" if in_strips else whole_pass
 
     plan = _plan(main, [vae, QWEN3_4B, QWEN3_8B, *SD3_ENCODERS], platform=platform)
@@ -279,39 +279,28 @@ def _shipped_untiled_decode(estimator: str, height: int, width: int, dtype: str)
 
 
 @pytest.mark.parametrize(
-    "target, models, bf16_sides, fp32_sides",
+    "target, models",
     [
-        (
-            _model("flux", BaseModelType.Flux),
-            [_model("ae", BaseModelType.Flux, ModelType.VAE), *FLUX1_ENCODERS],
-            (896, 1216, 1792),
-            (640, 896, 1344),
-        ),
-        # The strips' stand-in lines fit 3776px and 2688px on this card; a strips decode is planned up to
-        # `MAX_STRIPS_SIDE` only.
+        (_model("flux", BaseModelType.Flux), [_model("ae", BaseModelType.Flux, ModelType.VAE), *FLUX1_ENCODERS]),
         (
             _model("flux2-vae", BaseModelType.Flux2, ModelType.VAE),
             [_model("klein", BaseModelType.Flux2, format="diffusers")],
-            (1024, 1408, 2048),
-            (1024, 1408, 2048),
         ),
     ],
     ids=["flux-main", "flux2-vae"],
 )
-def test_a_flux_vae_kept_in_fp32_plans_the_fp32_line_at_the_sizes_fp32_decodes_untiled(
-    target, models, bf16_sides, fp32_sides
-) -> None:
-    """With the shipped cuDNN/native values (no materialized attention scores) on a 24 GiB card, the largest untiled
-    FLUX.1 bf16 decode is 1792px and the fp32 one 1344px; the FLUX.2 VAE runs in strips and fits more than
-    `MAX_STRIPS_SIDE`, where its cases end. A configured float32 loads a standalone FLUX VAE in fp32, so the plan
-    must size for that: planned at bf16, its largest case would cross the pre-tiling threshold and measure
-    nothing."""
+def test_a_flux_vae_kept_in_fp32_plans_the_fp32_line_at_the_sizes_fp32_decodes_untiled(target, models) -> None:
+    """With the shipped cuDNN/native values (no materialized attention scores) the largest fp32 decode that stays
+    untiled on a 10 GiB card is 1664px, while the bf16 cases end at `MAX_STRIPS_SIDE`. A configured float32 loads a
+    standalone FLUX VAE in fp32, so the plan must size for that: planned at bf16, its largest case would cross the
+    pre-tiling threshold and measure nothing."""
+    card = CARD.model_copy(update={"name": "Test GPU 10GB", "total_mib": 10 * 1024})
     with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
-        at_bf16 = _plan(target, models, reservation=_shipped_untiled_decode)
-        at_fp32 = _plan(target, models, vae_dtypes=FP32_VAES, reservation=_shipped_untiled_decode)
+        at_bf16 = _plan(target, models, device_class=card, reservation=_shipped_untiled_decode)
+        at_fp32 = _plan(target, models, device_class=card, vae_dtypes=FP32_VAES, reservation=_shipped_untiled_decode)
 
-    assert [(case.line, case.width) for case in at_bf16.cases] == [("decode_bf16", side) for side in bf16_sides]
-    assert [(case.line, case.width) for case in at_fp32.cases] == [("decode_fp32", side) for side in fp32_sides]
+    assert [(case.line, case.width) for case in at_bf16.cases] == [("decode_bf16", s) for s in (1024, 1408, 2048)]
+    assert [(case.line, case.width) for case in at_fp32.cases] == [("decode_fp32", s) for s in (832, 1152, 1664)]
 
 
 def test_a_configured_fp32_leaves_a_z_image_pipeline_decoding_in_its_own_vaes_dtype() -> None:

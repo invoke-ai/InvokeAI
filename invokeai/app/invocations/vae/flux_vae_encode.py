@@ -125,9 +125,9 @@ class FluxVaeEncodeInvocation(BaseInvocation):
             if use_tiling or not is_oom_error(e):
                 raise
             # Same fallback the decode node has, and the same reason: an encode that does not fit
-            # should become a slower encode, not a failed generation. The FLUX autoencoder's
-            # mid-block attention is one head over the whole latent grid, so an untiled encode grows
-            # quadratically -- at 3072px it asks for 18.8 GiB where a tiled one asks for 0.8 GiB.
+            # should become a slower encode, not a failed generation. An untiled encode grows with the
+            # image: at 3072px it asks for 4.8 GiB in strips and 18.8 GiB as a whole pass, where a tiled
+            # one asks for 0.8 GiB.
             context.util.signal_progress("VAE encode ran out of memory, retrying tiled")
             context.logger.warning(
                 "VAE encode ran out of memory; retrying with tiling. The tiled result is not identical to an "
