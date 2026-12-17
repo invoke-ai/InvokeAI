@@ -1,5 +1,6 @@
 import type * as GalleryQueries from '@features/gallery/queries';
 import type { ModelConfig } from '@features/models';
+import type { SequenceDocument } from '@features/sequence/core/document';
 import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
 
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
@@ -22,6 +23,7 @@ import {
   setInOut,
   setKeyframe,
   setRegionPrompt,
+  setSegmentPrompt,
   trimClip,
   unlinkClip,
   updateTrack,
@@ -1860,7 +1862,18 @@ describe('edits made while frames are read', () => {
     expect(clipsOf('video')).toHaveLength(1);
   });
 
-  it('queues nothing when the region changed while its keyframe images were looked up', async () => {
+  it.each([
+    [
+      'a keyframe',
+      (regionId: string) => (current: SequenceDocument) =>
+        setKeyframe(current, regionId, 'start', { imageName: 'b.png' }),
+    ],
+    [
+      'a segment prompt',
+      (regionId: string) => (current: SequenceDocument) =>
+        setSegmentPrompt(current, regionId, current.regions[0]!.segments[0]!.id, 'a hen'),
+    ],
+  ])('queues nothing when %s changed while its keyframe images were looked up', async (_, change) => {
     const submit = vi.fn();
     const i2v = { ...WAN, key: 'wan-i2v', variant: 'i2v_a14b' } as ModelConfig;
     generation = stubGenerationPort({
@@ -1879,7 +1892,7 @@ describe('edits made while frames are read', () => {
       candidate.textContent?.startsWith('Generate')
     )!;
     await userEvent.click(generate);
-    await act(() => void store.edit((current) => setKeyframe(current, region.id, 'start', { imageName: 'b.png' })));
+    await act(() => void store.edit(change(region.id)));
     await act(() => release());
     await new Promise((resolve) => {
       setTimeout(resolve, 50);
@@ -2567,6 +2580,29 @@ describe('inspector', () => {
     expect(inspector()).toBeNull();
   });
 
+  it('gives a typed gain to the clip it was typed for when another clip is clicked first', async () => {
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    const [first, second] = clipsOf('video');
+    store.select(first!.id);
+    await render();
+
+    await userEvent.click(inspector()!.querySelector<HTMLButtonElement>('button[data-part="value"]')!);
+    await userEvent.type(inspector()!.querySelector<HTMLInputElement>('input[data-part="value"]')!, '-6');
+    await userEvent.click(host!.querySelector(`[data-clip-id="${second!.id}"]`)!);
+    await vi.waitFor(() => expect(store.getSnapshot().selectedId).toBe(second!.id));
+    expect(clipsOf('audio').map((clip) => clip.gainDb)).toEqual([-6, undefined]);
+
+    // A digit pressed on the focused slider opens the editor with it, and is kept the same way.
+    await act(() => inspector()!.querySelector<HTMLElement>('[role="slider"]')!.focus());
+    await userEvent.keyboard('6');
+    await userEvent.click(host!.querySelector(`[data-clip-id="${first!.id}"]`)!);
+    await vi.waitFor(() => expect(store.getSnapshot().selectedId).toBe(first!.id));
+    expect(clipsOf('audio').map((clip) => clip.gainDb)).toEqual([-6, 6]);
+  });
+
   it('changes a dissolve duration, sliding the next clip', async () => {
     withFox();
     store.edit((document) =>
@@ -2593,6 +2629,36 @@ describe('inspector', () => {
 
     await typeIn('End', '00:04.00');
     await vi.waitFor(() => expect(doc().regions[0]).toMatchObject({ duration: 3 * SECOND, start: SECOND }));
+  });
+
+  it("edits a segment's own prompt, shown over the region's", async () => {
+    const keyframe = (id: string, at: number) => ({
+      at,
+      id,
+      image: { imageName: `${id}.png` },
+      link: null,
+      sourceChanged: false,
+    });
+    store.edit((current) =>
+      addRegion(
+        current,
+        createFreeRegion(current.tracks[0]!.id, 0, 2 * SECOND, [
+          keyframe('k0', 0),
+          keyframe('k1', SECOND),
+          keyframe('k2', 2 * SECOND),
+        ]),
+        { fps: 24, height: 720, width: 1280 }
+      )
+    );
+    store.edit((current) => setRegionPrompt(current, current.regions[0]!.id, 'a fox'));
+    store.select(doc().regions[0]!.id);
+    await render();
+    const prompts = () => [...inspector()!.querySelectorAll('textarea')];
+    expect(prompts().map((textarea) => textarea.placeholder)).toEqual(['', 'a fox', 'a fox']);
+
+    await userEvent.type(prompts()[2]!, 'a hen');
+    await userEvent.click(prompts()[0]!);
+    expect(doc().regions[0]!.segments.map((segment) => segment.prompt)).toEqual([null, 'a hen']);
   });
 
   it('commits typing to the region it was typed for when another is selected first, and Escape reverts the prompt', async () => {

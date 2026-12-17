@@ -1,4 +1,5 @@
-import type { BlendingType, Clip, Region, Transition } from '@features/sequence/core/document';
+import type { BlendingType, Clip, Region, SequenceDocument, Transition } from '@features/sequence/core/document';
+import type { EditResult } from '@features/sequence/core/edits';
 import type { FrameRate } from '@features/sequence/core/ticks';
 import type { ChangeEvent, KeyboardEvent } from 'react';
 
@@ -9,6 +10,7 @@ import {
   setClipSound,
   setRegionEdge,
   setRegionPrompt,
+  setSegmentPrompt,
   setTransitionDuration,
   setTransitionType,
   soundBlend,
@@ -23,6 +25,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { TimecodeField } from './EdgeFields';
+import { useSequenceGeneration } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 /** Edits the selected clip's sound, transition or region beside the monitor. */
@@ -114,12 +117,17 @@ const ClipSound = ({
   const edit = useTimelineEdit();
   // A drag shows its value as it goes and becomes one edit when it ends.
   const [draftGain, setDraftGain] = useState<number | null>(null);
+  const store = useTimelineStore();
+  // The field keeps the handler a value was typed with and commits it on unmount; not onto a document loaded since.
+  const loads = useTimeline((state) => state.loads);
   const commitGain = useCallback(
     (gainDb: number) => {
       setDraftGain(null);
-      edit((doc) => setClipSound(doc, clip.id, { gainDb }));
+      if (store.getSnapshot().loads === loads) {
+        edit((doc) => setClipSound(doc, clip.id, { gainDb }));
+      }
     },
-    [clip.id, edit]
+    [clip.id, edit, loads, store]
   );
   const commitFade = useCallback(
     ({ fade, id }: FadeTarget, at: number) => edit((doc) => setClipSound(doc, id, { [fade]: at })),
@@ -147,6 +155,7 @@ const ClipSound = ({
         </Text>
       ) : null}
       <ScrubberField
+        commitTypedOnUnmount
         defaultValue={0}
         formatValue={formatGain}
         label={t('widgets.timeline.inspector.gain')}
@@ -237,53 +246,19 @@ type RegionEdge = { id: string; edge: 'start' | 'end' };
 
 const RegionFields = ({ fps, region }: { fps: FrameRate; region: Region }) => {
   const { t } = useTranslation();
-  const store = useTimelineStore();
   const edit = useTimelineEdit();
   const commitEdge = useCallback(
     ({ edge, id }: RegionEdge, at: number) => edit((doc) => setRegionEdge(doc, id, edge, at)),
     [edit]
   );
-  // Typed text shows over the saved prompt until it is committed: on blur, or when the field goes with the selection.
-  // The typed text with what commits it, taken as it is typed, so the ref below never changes and runs only on unmount.
-  const [draft, setDraft] = useState<string | null>(null);
-  const pending = useRef<{ commit: () => void; loads: number } | null>(null);
   const regionId = region.id;
-  const changePrompt = useCallback(
-    (event: ChangeEvent<HTMLTextAreaElement>) => {
-      const prompt = event.currentTarget.value.trim();
-      // An unchanged prompt makes no edit: the store leaves history alone.
-      pending.current = {
-        commit: () => edit((doc) => setRegionPrompt(doc, regionId, prompt)),
-        loads: store.getSnapshot().loads,
-      };
-      setDraft(event.currentTarget.value);
-    },
-    [edit, regionId, store]
+  // What a segment without its own prompt runs on.
+  const { videoValues } = useSequenceGeneration();
+  const fallbackPrompt = region.prompt.trim() || (videoValues?.positivePrompt ?? '');
+  const regionPrompt = useCallback(
+    (prompt: string) => (doc: SequenceDocument) => setRegionPrompt(doc, regionId, prompt),
+    [regionId]
   );
-  // Gone with the selection, the field commits; gone with a loaded document, the text was for the one replaced.
-  const promptRef = useCallback(
-    (_textarea: HTMLTextAreaElement) => () => {
-      const typed = pending.current;
-      pending.current = null;
-      if (typed && typed.loads === store.getSnapshot().loads) {
-        typed.commit();
-      }
-    },
-    [store]
-  );
-  const blurPrompt = useCallback(() => {
-    pending.current?.commit();
-    pending.current = null;
-    setDraft(null);
-  }, []);
-  const handlePromptKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      pending.current = null;
-      setDraft(null);
-      event.currentTarget.blur();
-    }
-  }, []);
   const edges = { end: region.start + region.duration, start: region.start };
   const targets = useMemo(
     () => ({ end: { edge: 'end', id: region.id }, start: { edge: 'start', id: region.id } }) as const,
@@ -303,16 +278,118 @@ const RegionFields = ({ fps, region }: { fps: FrameRate; region: Region }) => {
           />
         </Field>
       ))}
-      <Field helpText={t('widgets.timeline.region.promptHint')} label={t('widgets.timeline.region.promptTitle')}>
-        <Textarea
-          ref={promptRef}
-          rows={4}
-          value={draft ?? region.prompt}
-          onBlur={blurPrompt}
-          onChange={changePrompt}
-          onKeyDown={handlePromptKeyDown}
-        />
-      </Field>
+      <PromptField
+        helpText={t('widgets.timeline.region.promptHint')}
+        label={t('widgets.timeline.region.promptTitle')}
+        rows={4}
+        toCommand={regionPrompt}
+        value={region.prompt}
+      />
+      {/* A segment's own prompt wins over the region's for its run; one segment just has the region's. */}
+      {region.segments.length > 1
+        ? region.segments.map((segment, index) => (
+            <SegmentPromptField
+              key={segment.id}
+              label={t('widgets.timeline.region.segment', { index: index + 1 })}
+              placeholder={fallbackPrompt}
+              regionId={regionId}
+              segment={segment}
+            />
+          ))
+        : null}
     </>
+  );
+};
+
+const SegmentPromptField = ({
+  label,
+  placeholder,
+  regionId,
+  segment,
+}: {
+  label: string;
+  placeholder: string;
+  regionId: string;
+  segment: Region['segments'][number];
+}) => {
+  const segmentId = segment.id;
+  const toCommand = useCallback(
+    (prompt: string) => (doc: SequenceDocument) => setSegmentPrompt(doc, regionId, segmentId, prompt),
+    [regionId, segmentId]
+  );
+  return (
+    <PromptField label={label} placeholder={placeholder} rows={2} toCommand={toCommand} value={segment.prompt ?? ''} />
+  );
+};
+
+/**
+ * A prompt whose typed text shows over the saved one until it is committed: on blur, or when the field goes with the
+ * selection, but not onto a document loaded since. Escape reverts it.
+ */
+const PromptField = ({
+  helpText,
+  label,
+  placeholder,
+  rows,
+  toCommand,
+  value,
+}: {
+  helpText?: string;
+  label: string;
+  placeholder?: string;
+  rows: number;
+  toCommand: (prompt: string) => (doc: SequenceDocument) => EditResult;
+  value: string;
+}) => {
+  const store = useTimelineStore();
+  const edit = useTimelineEdit();
+  const [draft, setDraft] = useState<string | null>(null);
+  // Taken as it is typed, so the ref below never changes and runs only on unmount.
+  const pending = useRef<{ commit: () => void; loads: number } | null>(null);
+  const handleChange = useCallback(
+    (event: ChangeEvent<HTMLTextAreaElement>) => {
+      const command = toCommand(event.currentTarget.value.trim());
+      // An unchanged prompt makes no edit: the store leaves history alone.
+      pending.current = { commit: () => edit(command), loads: store.getSnapshot().loads };
+      setDraft(event.currentTarget.value);
+    },
+    [edit, store, toCommand]
+  );
+  const textareaRef = useCallback(
+    (_textarea: HTMLTextAreaElement) => () => {
+      const typed = pending.current;
+      pending.current = null;
+      if (typed && typed.loads === store.getSnapshot().loads) {
+        typed.commit();
+      }
+    },
+    [store]
+  );
+  const handleBlur = useCallback(() => {
+    pending.current?.commit();
+    pending.current = null;
+    setDraft(null);
+  }, []);
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      pending.current = null;
+      setDraft(null);
+      event.currentTarget.blur();
+    }
+  }, []);
+
+  return (
+    <Field helpText={helpText} label={label}>
+      <Textarea
+        ref={textareaRef}
+        placeholder={placeholder}
+        rows={rows}
+        value={draft ?? value}
+        onBlur={handleBlur}
+        onChange={handleChange}
+        onKeyDown={handleKeyDown}
+      />
+    </Field>
   );
 };

@@ -125,3 +125,7 @@ export const modelSpanTicks = (length: number, room: number, grid: ModelFrameGri
   }
   return best;
 };
+
+/** The prompt a segment's run takes: its own, else the region's, else `fallback` (the Video panel's). */
+export const segmentPrompt = (region: Region, index: number, fallback: string): string =>
+  region.segments[index]?.prompt?.trim() || region.prompt.trim() || fallback;
