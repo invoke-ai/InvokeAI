@@ -56,7 +56,7 @@ def _config(path: Path, cpu_only: bool | None = None) -> WanT5Encoder_WanT5Encod
 class _CpuHostedCache(ModelCache):
     """Expose a simulated execution target while keeping the storage device on CPU."""
 
-    selected_device: torch.device
+    selected_device: torch.device = torch.device("cpu")
 
     @property
     def execution_device(self) -> torch.device:
@@ -552,9 +552,9 @@ def test_transformers_shard_dispatch_and_estimate(tmp_path: Path, kind: str, mon
     reference = UMT5EncoderModel.from_pretrained(str(tmp_path), dtype=torch.float32, local_files_only=True)
     loader = _loader(tmp_path)
     reserve = loader.ram_cache.make_room = MagicMock(wraps=loader.ram_cache.make_room)
-    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(loader.ram_cache.memory_manager, "host_admission_applies", lambda: True)
     monkeypatch.setattr(
-        "invokeai.backend.model_manager.load.model_cache.model_cache._host_memory_available", lambda: 2**30
+        "invokeai.backend.model_manager.load.model_cache.memory_manager._host_memory_available", lambda: 2**30
     )
     with loader.load_model(_config(tmp_path), ENCODER) as actual:
         torch.testing.assert_close(actual.shared.weight, reference.shared.weight)
