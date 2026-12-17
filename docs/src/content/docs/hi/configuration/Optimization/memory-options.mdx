@@ -86,7 +86,7 @@ unpack होती हैं, इसलिए अलग से चालू क
 <MemoryOption id="tiled-decode" title="बड़ी इमेज: tiled decoding">
 16GB या उससे कम वाले GPU पर, Invoke FLUX, MOSS-Image, Z-Image, Qwen-Image, Krea-2, Anima और Wan decodes को
 अपने-आप tile करता है जब वे नहीं आते। SD 1.5 और SDXL decodes कभी अपने-आप tile नहीं होते। NVIDIA और AMD GPUs पर, tiles के बिना
-इन models का 2048x2048 decode लगभग 4 GiB लेता है और 4096x4096 वाला लगभग 14 GiB: अगर आपका नहीं आता, तो
+ऐसा एक decode 2048x2048 पर लगभग 7 GiB और 3072x3072 पर लगभग 16 GiB लेता है, या **VAE Precision** fp16 होने पर उसका आधा: अगर आपका नहीं आता, तो
 `force_tiled_decode: true` सेट करें, या node में **Tiled** चालू करें।
 [Tiled VAE decode and encode](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode)।
 </MemoryOption>

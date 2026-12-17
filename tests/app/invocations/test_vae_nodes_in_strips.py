@@ -175,6 +175,20 @@ def test_a_decode_with_seamless_axes_stays_one_whole_pass(node: str, vae: Autoen
     assert not np.array_equal(image, _decode(node, elsewhere, _latents())), "the axes change nothing"
 
 
+@pytest.mark.parametrize("node", ["z-image"])
+def test_a_seamless_decode_in_one_tile_is_priced_as_a_whole_pass(node: str, vae: AutoencoderKL) -> None:
+    """A decode too large for the card is priced again with its tile. One that covers the image runs the whole pass."""
+    on_gpu = _loaded(vae)
+    with (
+        _on_a_gpu() as strips,
+        patch("invokeai.app.invocations.vae.z_image_latents_to_image.should_pretile_vae_decode", return_value=True),
+    ):
+        _decode(node, on_gpu, _latents(), tile_size=512, seamless_axes=["x"])
+
+    strips.decode.assert_not_called()
+    assert _estimators(on_gpu) == ["vae.flux"]
+
+
 @pytest.mark.parametrize("node", ["sd", "flux", "z-image"])
 def test_a_tiled_decode_and_encode_stay_diffusers_tiles(node: str, vae: AutoencoderKL) -> None:
     decoded, encoded = _loaded(vae), _loaded(vae)
@@ -208,16 +222,51 @@ def test_a_tile_that_covers_the_image_is_one_pass_in_strips(node: str, tile_size
     assert _estimators(decoded) == _estimators(encoded) == ["vae.strips"]
 
 
+@pytest.mark.parametrize("node", ["sd"])
+def test_a_pass_is_not_tiled_because_the_one_before_it_was(node: str, vae: AutoencoderKL) -> None:
+    """The SD nodes leave tiling switched on, on a VAE that the cache hands to the next node."""
+    encode, _ = ENCODES[node]
+    with _on_a_gpu() as strips:
+        _decode(node, _loaded(vae), _latents(), tiled=True, tile_size=128)
+        assert vae.use_tiling
+        _decode(node, _loaded(vae), _latents(), tile_size=128)
+        encode(_loaded(vae), _image(), True, 128)
+        assert vae.use_tiling
+        encode(_loaded(vae), _image(), False, 128)
+
+    strips.decode.assert_called_once()
+    strips.encode.assert_called_once()
+
+
 @pytest.mark.parametrize("node", ["flux", "z-image"])
 def test_the_oom_retry_of_a_decode_in_strips_is_a_tiled_decode(node: str, vae: AutoencoderKL) -> None:
+    """At the default tile, not at the node's field, which is ignored while tiling is off and covers the image here."""
     vae_info = _loaded(vae)
     with (
         _on_a_gpu() as strips,
         patch.object(vae, "tiled_decode", wraps=vae.tiled_decode) as tiled_decode,
     ):
         strips.decode.side_effect = torch.cuda.OutOfMemoryError("out of memory")
-        image = _decode(node, vae_info, _latents(side=576))
+        image = _decode(node, vae_info, _latents(side=576), tile_size=1024)
 
     strips.decode.assert_called_once()
     tiled_decode.assert_called_once()
     assert image.shape == (576, 576, 3)
+
+
+@pytest.mark.parametrize("node", ["z-image"])
+def test_the_oom_retry_of_a_seamless_decode_keeps_its_axes(node: str, vae: AutoencoderKL) -> None:
+    """The default tile covers this image, so the retry is one pass too: whole again, not in strips."""
+    whole, real, calls = _decode(node, _loaded(vae), _latents(), seamless_axes=["x"]), vae.decode, []
+
+    def fail_once(latents: torch.Tensor, return_dict: bool = True):
+        calls.append(latents)
+        if len(calls) == 1:
+            raise torch.cuda.OutOfMemoryError("out of memory")
+        return real(latents, return_dict=return_dict)
+
+    with _on_a_gpu() as strips, patch.object(vae, "decode", fail_once):
+        image = _decode(node, _loaded(vae), _latents(), seamless_axes=["x"])
+
+    strips.decode.assert_not_called()
+    assert len(calls) == 2 and np.array_equal(image, whole)

@@ -153,9 +153,12 @@ def strips_run():
 
 
 @pytest.mark.parametrize("operation", ["decode", "encode"])
-def test_the_strips_family_runs_the_untiled_pass_in_strips_and_prices_it_on_their_lines(operation, strips_run) -> None:
-    vae = _tiny_vae("flux2")
-    point = Point("flux2_strips", operation, "float32", SIDE, None)
+@pytest.mark.parametrize("family", ["flux", "flux2", "sd"])
+def test_a_strips_family_runs_the_untiled_pass_in_strips_and_prices_it_on_their_lines(
+    family, operation, strips_run
+) -> None:
+    vae = _tiny_vae(family)
+    point = Point(f"{family}_strips", operation, "float32", SIDE, None)
     tensor = script.host_input(point, vae)
     function = "decode_in_strips" if operation == "decode" else "encode_in_strips"
 
@@ -171,11 +174,12 @@ def test_the_strips_family_runs_the_untiled_pass_in_strips_and_prices_it_on_thei
 
 
 @pytest.mark.parametrize("operation", ["decode", "encode"])
-def test_the_flux2_untiled_reference_stays_the_whole_pass_the_tiled_lines_sit_on(operation, strips_run) -> None:
-    """On a GPU the nodes run the untiled pass of this family over strips: the reference calls the VAE itself and is
-    priced on the whole pass's lines."""
-    vae = _tiny_vae("flux2")
-    point = Point("flux2", operation, "float32", SIDE, None)
+@pytest.mark.parametrize("family", ["flux", "flux2", "sd"])
+def test_an_untiled_reference_stays_the_whole_pass_the_tiled_lines_sit_on(family, operation, strips_run) -> None:
+    """On a GPU the nodes run the untiled pass over strips: the reference calls the VAE itself and is priced on the
+    whole pass's lines."""
+    vae = _tiny_vae(family)
+    point = Point(family, operation, "float32", SIDE, None)
     tensor = script.host_input(point, vae)
     seen = _record_tiles(vae, operation)
 
@@ -190,7 +194,7 @@ def test_the_flux2_untiled_reference_stays_the_whole_pass_the_tiled_lines_sit_on
     encode.assert_not_called()
     assert seen == [SIDE]
     estimate = script.estimate(point, vae, tensor, CPU)
-    assert (estimate.estimator, estimate.features["tile"]) == ("vae.flux2", None)
+    assert (estimate.estimator, estimate.features["tile"]) == (f"vae.{family}", None)
 
 
 @pytest.mark.platform_independent
@@ -205,13 +209,13 @@ def test_the_strips_family_plans_one_untiled_point_per_side_in_both_dtypes() -> 
     ]
 
 
-def test_the_strips_family_is_left_out_of_a_default_run(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_the_strips_families_are_left_out_of_a_default_run(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     def planned(*arguments: str) -> str:
         monkeypatch.setattr("sys.argv", ["calibrate", "--dry-run", "--sizes", "1024", "--tiles", "512", *arguments])
         script.main()
         return capsys.readouterr().out
 
-    assert "flux2_strips" not in planned()
+    assert "_strips" not in planned()
     assert "flux2_strips" in planned("--families", "flux2_strips")
 
 

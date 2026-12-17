@@ -25,6 +25,7 @@ from invokeai.backend.util.vae_working_memory import (
     should_pretile_vae_decode,
     vae_compute_dtype,
 )
+from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 
 @invocation(
@@ -68,28 +69,24 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         use_tiling = self.tiled or config.force_tiled_decode
         seamless = bool(self.vae.seamless_axes)
 
-        # Estimate working memory needed for VAE decode
-        estimated_working_memory = estimate_vae_working_memory_flux(
-            operation="decode",
-            image_tensor=latents,
-            vae=vae_info.model,
-            tile_size=self.tile_size if use_tiling else None,
-            device=vae_info.compute_device,
-            seamless=seamless,
-        )
+        def estimate(tiled: bool) -> WorkingMemoryEstimate:
+            return estimate_vae_working_memory_flux(
+                operation="decode",
+                image_tensor=latents,
+                vae=vae_info.model,
+                tile_size=self.tile_size if tiled else None,
+                device=vae_info.compute_device,
+                seamless=seamless,
+            )
+
+        estimated_working_memory = estimate(use_tiling)
         if (
             not use_tiling
             and config.auto_tiled_decode
             and should_pretile_vae_decode(vae_info.compute_device, estimated_working_memory.reservation_bytes)
         ):
             use_tiling = True
-            estimated_working_memory = estimate_vae_working_memory_flux(
-                operation="decode",
-                image_tensor=latents,
-                vae=vae_info.model,
-                tile_size=self.tile_size,
-                device=vae_info.compute_device,
-            )
+            estimated_working_memory = estimate(use_tiling)
 
         # Seamless applies to every VAE this node accepts. It used to be skipped for the FLUX
         # autoencoder, which had no circular-padding path -- that class is gone, and a standalone

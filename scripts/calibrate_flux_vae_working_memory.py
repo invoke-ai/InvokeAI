@@ -13,20 +13,23 @@ This is the third calibrator of its family and the only one that was never check
 ``calibrate_wan_vae_working_memory.py`` covers the Wan VAE. Modelled on them deliberately: same
 subprocess isolation, same reserved-delta method, same output shape, so the numbers are comparable.
 
-What it measures that its ancestors did not
--------------------------------------------
-The **tiled** rows. FLUX.1 gained a tiled encode when its VAE became a diffusers ``AutoencoderKL``.
-The estimator prices a tiled operation on its tile, on the untiled line, plus a fitted tiled line in
-the image's pixels, and a tiled decode on the larger of that and a fitted assembly line
-(`vae_working_memory._tiled_convolutions`); `scripts/calibrate_vae_tiling_working_memory.py` measures
-the points they are fitted on. What this checks is the estimator's own answer on this machine, which
-is what it compares against.
+What it measures
+----------------
+What the nodes run (`invokeai/backend/util/vae_strips.py`). Without a tile that is one pass over row
+strips, which the estimator prices on `vae.strips`.
 
-Runs on CUDA and on ROCm/HIP unchanged (``torch.cuda.*`` covers both). Two cautions on ROCm/Windows,
-both measured on an RX 9060 XT: ``max_memory_reserved`` counts host memory the driver silently pages
-into, so an over-budget row reports an inflated peak instead of failing; and the fused SDPA backends
-are unavailable there, so the VAE's mid-block attention materialises its score matrix and an untiled
-3072px encode asks for 81 GiB rather than the 18.8 GiB a 4090 needs.
+The **tiled** rows are what its ancestors did not measure: FLUX.1 gained a tiled encode when its VAE
+became a diffusers ``AutoencoderKL``. The estimator prices a tiled operation on its tile, on the
+untiled line, plus a fitted tiled line in the image's pixels, and a tiled decode on the larger of
+that and a fitted assembly line (`vae_working_memory._tiled_convolutions`);
+`scripts/calibrate_vae_tiling_working_memory.py` measures the points they are fitted on. What this
+checks is the estimator's own answer on this machine, which is what it compares against.
+
+Runs on CUDA and on ROCm/HIP unchanged (``torch.cuda.*`` covers both), with the server's monkeypatches:
+without them the VAE's mid-block attention materialises its whole score matrix on ROCm/Windows, 81 GiB
+for an untiled 3072px encode. One caution there, measured on an RX 9060 XT: ``max_memory_reserved``
+counts host memory the driver silently pages into, so an over-budget row reports an inflated peak
+instead of failing.
 
 Usage
 -----
@@ -68,10 +71,12 @@ def discover_vae() -> Path | None:
 def _worker(vae_path: str, operation: str, h: int, w: int, dtype_name: str, tile_size: str) -> None:
     import torch
 
+    from invokeai.app.util.startup_utils import apply_monkeypatches
     from invokeai.backend.model_manager.load.model_loaders.flux import FluxVAELoader
-    from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
+    from invokeai.backend.util.vae_strips import decode_latents, encode_image
     from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux
 
+    apply_monkeypatches()
     dtype = {"float16": torch.float16, "bfloat16": torch.bfloat16, "float32": torch.float32}[dtype_name]
     tile = None if tile_size == "none" else int(tile_size)
 
@@ -94,20 +99,20 @@ def _worker(vae_path: str, operation: str, h: int, w: int, dtype_name: str, tile
     else:
         x = torch.randn(1, 3, h, w, device="cuda", dtype=dtype)
 
-    estimate = estimate_vae_working_memory_flux(operation, x, vae, tile_size=tile).reservation_bytes
+    estimate = estimate_vae_working_memory_flux(operation, x, vae, tile_size=tile)
 
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats()
     before_reserved = torch.cuda.memory_reserved()
 
-    with torch.inference_mode(), scoped_vae_tiling(vae, tile):
+    with torch.inference_mode():
         if operation == "decode":
-            out = vae.decode(x, return_dict=False)[0]
+            out = decode_latents(vae, x, tile)
         else:
             # `.sample(generator)`, not `.mean`: that is what the nodes call, and it allocates a
             # noise tensor and a std tensor the mean path never touches.
-            out = vae.encode(x).latent_dist.sample(torch.Generator(device="cuda").manual_seed(0))
+            out = encode_image(vae, x, tile).sample(torch.Generator(device="cuda").manual_seed(0))
     torch.cuda.synchronize()
 
     delta = max(0, torch.cuda.max_memory_reserved() - before_reserved)
@@ -122,8 +127,9 @@ def _worker(vae_path: str, operation: str, h: int, w: int, dtype_name: str, tile
                 "element_size": next(vae.parameters()).element_size(),
                 "reserved_delta": delta,
                 "peak_alloc": torch.cuda.max_memory_allocated(),
-                "estimate": estimate,
-                "headroom": (estimate / delta) if delta else None,
+                "estimator": estimate.estimator,
+                "estimate": estimate.reservation_bytes,
+                "headroom": (estimate.reservation_bytes / delta) if delta else None,
             }
         )
     )
@@ -219,7 +225,8 @@ def main() -> None:
             print(f"    {r['operation']} {r['h']}x{r['w']} tile={r['tile']}  headroom {r['headroom']:.2f}x")
         print()
         print("  The cache under-reserves here, so it keeps other models resident and the VAE can")
-        print("  OOM in the last step of a generation. The vae.flux coefficients for this convolution")
+        estimators = " and ".join(sorted({r["estimator"] for r in under}))
+        print(f"  OOM in the last step of a generation. The {estimators} coefficients for this convolution")
         print("  backend in `invokeai/backend/working_memory/data/vae.json` need refitting.")
     else:
         worst = min(measured, key=lambda r: r["headroom"]) if measured else None
@@ -242,6 +249,7 @@ def main() -> None:
             "element_size",
             "reserved_delta",
             "peak_alloc",
+            "estimator",
             "estimate",
             "headroom",
             "oom",

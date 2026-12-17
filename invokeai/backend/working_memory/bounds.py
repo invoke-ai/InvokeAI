@@ -214,7 +214,7 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
 )
 """In-fit points, by `point_id`, whose envelope sits more than 1.3x above them, with the ratio they are held to: their
 own, rounded up to two decimals, so a refit that moves one shows in the data test. Grouped by cause; with the default
-`device_working_mem_gb` the cache reserves 3 GiB anyway for the 56 of them that estimate less.
+`device_working_mem_gb` the cache reserves 3 GiB anyway for the 61 of them that estimate less.
 
 - Untiled demand, concave under MIOpen's native allocator on Windows: first-run driver spikes at small sizes and a
   second run reserving up to 1.6x the first at large ones, so a line that covers every point cannot stay within 1.3x

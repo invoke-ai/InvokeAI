@@ -393,7 +393,7 @@ decoded tiles और इमेज की दो copies एक साथ रख�
 post-processing इसके ऊपर आते हैं। 512 px tile पर 24576x24576 FLUX.1 decode ने RX 9060 XT पर 13.4 GiB और RTX 4090 पर 16.5 GiB
 मापा, और Invoke कम से कम उतना reserve करता है। छोटी इमेज पर tiling में कुछ speed जाती है, और tiled result, untiled result के pixel-identical नहीं होता।
 
-NVIDIA और AMD GPU पर, tiling बंद होने पर SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 और Z-Image के VAE strips में चलते हैं: नतीजा पूरी इमेज पर चले pass जैसा ही रहता है, और 2048x2048 पर एक decode को 16.6 GiB की जगह लगभग 3.6 GiB चाहिए (RTX 4090 पर मापा गया)। FLUX.3, ERNIE-Image, MOSS-Image और standalone VAE वाला Ideogram 4 FLUX.2 VAE इस्तेमाल करते हैं। जहाँ tiling automatic है (नीचे की table देखें), वहाँ वह तब सिर्फ़ बहुत बड़ी इमेज पर शुरू होती है। CPU, Apple GPU और Intel GPU पर, और seamless tiling वाली इमेज के लिए, VAE अब भी पूरा चलता है।
+NVIDIA और AMD GPU पर, tiling बंद होने पर SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 और Z-Image के VAE strips में चलते हैं: नतीजा पूरी इमेज पर चले pass जैसा ही रहता है, और 2048x2048 पर एक decode को 16.6 GiB की जगह 4 GiB से कम चाहिए (RTX 4090 पर half precision में मापा गया)। fp32 में, जो SD 1.5 और SDXL की default **VAE Precision** है, उसे लगभग 7 GiB चाहिए। FLUX.3, ERNIE-Image, MOSS-Image और standalone VAE वाला Ideogram 4 FLUX.2 VAE इस्तेमाल करते हैं। जहाँ tiling automatic है (नीचे की table देखें), वहाँ वह तब सिर्फ़ बहुत बड़ी इमेज पर शुरू होती है। CPU, Apple GPU और Intel GPU पर, और seamless tiling वाली इमेज के लिए, VAE अब भी पूरा चलता है।
 
 | Model | Automatic (`auto_tiled_decode`) | हमेशा (`force_tiled_decode`) | हर node में (**Tiled** field) | Out of memory के बाद tiled के साथ दोबारा कोशिश |
 | --- | --- | --- | --- | --- |

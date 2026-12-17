@@ -95,7 +95,8 @@ def _vae_mid_block_score_matrix_bytes(
 # they are fitted on (`backend/working_memory/fit.py`): calibration runs in a running server measure them on a card,
 # and `scripts/working_memory/build_shipped.py` turns their exports into shipped points. Every spec here declares that
 # line (`fit.convolution_line`) and opts in to user calibration (`user_calibrated`), so a calibration run's decode
-# windows refit these lines per device.
+# windows refit the line they are priced on per device. On CUDA and ROCm that is `vae.strips` for every VAE but
+# CogView4's.
 #
 # None of the three scales out of the line. The demand does not follow the element size: on MIOpen fp16 needs about a
 # third of what bf16 does, and on both backends fp32 needs less per value byte than bf16. The allocator matters as
@@ -551,7 +552,8 @@ def estimate_vae_working_memory_sd15_sdxl(
     estimate is accurate for both SD1 and SDXL. It prices the dtype the node will cast the VAE to (`sd_vae_run_dtype`),
     not the one the cached VAE holds. `device` is where the VAE will run; it picks the platform's coefficients and
     defaults to the session device. A single pass that runs over row strips (`runs_in_strips`, which `seamless` is for)
-    is priced on `vae.strips`, every other one on `vae.sd`.
+    is priced on `vae.strips`, which fits a pass through `vae_strips.decode` or `encode` only: a plain `vae.decode`
+    takes several times as much. Every other pass is priced on `vae.sd`.
 
     `tile_size` is the node's field in output pixels, None for a single pass, and 0 or below for the VAE's own tile,
     which the node leaves in place then. A field above 0 is priced at the tile `patch_vae_tiling_params` gives the VAE
@@ -700,7 +702,8 @@ def estimate_vae_working_memory_flux(
     """Estimate the working memory required by the invocation in bytes.
 
     A single pass that runs over row strips (`runs_in_strips`, which `seamless` is for) is priced on `vae.strips`,
-    every other one on `vae.flux`.
+    which fits a pass through `vae_strips.decode_latents` or `encode_image` only: a plain `vae.decode` takes several
+    times as much. Every other pass is priced on `vae.flux`.
 
     `tile_size` is in output pixels and defaults to None, i.e. a single pass -- the existing call
     sites that pass no tile depend on that signature. When set, the operation is priced on its
@@ -733,9 +736,9 @@ def estimate_vae_working_memory_flux(
     tile = scoped_vae_tile(vae, tile_size)[0] if tile_size is not None else None
 
     # `_tiled_decode` short-circuits to a single pass once the tile covers the image on both axes,
-    # so a tile that large has to be priced as the untiled decode it will actually run. The node
-    # field carries no upper bound: a 2048px tile on a 1024px image would otherwise reserve ~23GB
-    # for a decode that needs ~4.6GB, evicting the transformer from the cache for nothing.
+    # so a tile that large has to be priced as the single pass it will actually run. The node field
+    # carries no upper bound: a 2048px tile on a 1024px image would otherwise reserve a tile's 4.6 GiB
+    # for a pass that takes 1.2 GiB over strips, evicting the transformer from the cache for nothing.
     if tile is not None and (tile < out_h or tile < out_w):
         score_h, score_w = min(tile, out_h), min(tile, out_w)
         _check_tile_overlap(vae, vae.tile_overlap_factor)
@@ -814,10 +817,10 @@ VAE_FLUX2_SPEC = register(
 
 # An untiled pass of the SD1/SDXL, SD3, FLUX.1 or FLUX.2 VAE on a CUDA or ROCm GPU runs over row strips
 # (`invokeai.backend.util.vae_strips`) and holds about a quarter of what the whole pass does (in fp16 on MIOpen, whose
-# whole pass needs little as it is, a third to a half). So it has lines of its own, one per operation and dtype for all of
-# these VAEs, and only the untiled pass is priced on them. The mid block's attention runs whole in either, so a score
-# matrix that is materialized still counts (`_strips_terms`). The line is the stock block widths' (128, 256, 512, 512),
-# which a narrower decoder stays below.
+# whole pass needs little as it is, up to about 60% at 1024 px and less for larger images). So it has lines of its own,
+# one per operation and dtype for all of these VAEs, and only the untiled pass is priced on them. The mid block's
+# attention runs whole in either, so a score matrix that is materialized still counts (`_strips_terms`). The line is the
+# stock block widths' (128, 256, 512, 512), which a narrower decoder stays below.
 VAE_STRIPS_SPEC = register(
     EstimatorSpec(
         id="vae.strips",
@@ -1472,7 +1475,8 @@ def estimate_vae_working_memory_sd3(
 
     `device` is where the VAE will run; it picks the convolution backend's coefficients and defaults to the session
     device. A pass that runs over row strips (`runs_in_strips`, which `seamless` is for) is priced on `vae.strips`,
-    every other one on `vae.sd3`.
+    which fits a pass through `vae_strips.decode_latents` or `encode_image` only: a plain `vae.decode` takes several
+    times as much. Every other pass is priced on `vae.sd3`.
     """
     device = device if device is not None else TorchDevice.choose_torch_device()
     latent_scale_factor_for_operation = LATENT_SCALE_FACTOR if operation == "decode" else 1

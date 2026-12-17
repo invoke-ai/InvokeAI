@@ -1477,6 +1477,21 @@ def test_the_score_matrix_of_a_batch_is_that_many_single_samples(estimate, cls, 
     assert batch.features["score_matrix_bytes"] == 2 * single.features["score_matrix_bytes"]
 
 
+@pytest.mark.parametrize("bytes_per_score", [0, 100], ids=["convolutions", "scores"])
+def test_an_sd3_decode_over_strips_reserves_every_sample_of_its_batch(bytes_per_score) -> None:
+    """Its node decodes the whole batch: that many samples' convolutions, or score matrices where those are larger."""
+    vae, device = _vae(), torch.device("cuda", 0)
+    with patch(
+        "invokeai.backend.util.vae_working_memory.sdpa_score_matrix_bytes",
+        side_effect=lambda **kwargs: kwargs["num_heads"] * kwargs["seq_len"] ** 2 * bytes_per_score,
+    ):
+        single, batch = (
+            estimate_vae_working_memory_sd3("decode", _batch("decode", 1024, 16, n), vae, device) for n in (1, 2)
+        )
+
+    assert batch.reservation_bytes == pytest.approx(2 * single.reservation_bytes, abs=2)
+
+
 def test_the_sd_decode_node_decodes_and_prices_only_the_first_sample_of_a_batch(cached_vae) -> None:
     """`l2i` returns the first image only, so the VAE and the estimate see a batch of one."""
     vae, seen = _sd_shaped_vae(), []

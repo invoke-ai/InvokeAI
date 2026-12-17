@@ -9,8 +9,8 @@ swapped order offsets every reference latent by ~0.042 in latent space: referenc
 and nothing raises.
 
 **Nothing on this path resizes.** `flux_kontext.py` only wraps the `ImageField`; the reference is
-encoded at whatever resolution the user supplied. At 3072px that reserves 19.3 GiB, which no
-consumer card has spare beside a resident transformer -- so the encode carries an OOM fallback, and
+encoded at whatever resolution the user supplied. At 3072px that reserves 5.1 GiB in strips and
+19.8 GiB as a whole pass, beside a resident transformer -- so the encode carries an OOM fallback, and
 the fallback has to produce a usable latent rather than merely not crash.
 """
 
@@ -27,7 +27,7 @@ import invokeai.backend.flux.extensions.kontext_extension as kontext_extension
 from invokeai.backend.flux.extensions.kontext_extension import KontextExtension
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.sdnq.utils import SDNQQuantizationType
-from invokeai.backend.util.vae_strips import encode_in_strips
+from invokeai.backend.util.vae_strips import encode_in_strips, runs_in_strips
 
 
 def _tiny_vae() -> AutoencoderKL:
@@ -140,20 +140,28 @@ def test_cpu_vae_encodes_kontext_before_moving_conditioning_to_the_transformer(m
 
 
 def test_the_reference_is_encoded_in_strips_where_they_run_to_the_same_latents():
-    """Its estimate prices the pass that runs: both read `runs_in_strips`, and a CPU stands in for the GPU."""
-    vae, image = _tiny_vae(), _reference_image(edge=128)
+    """And priced as that pass, though the image is larger than a tile. A CPU stands in for the GPU."""
+    vae, image = _tiny_vae(), _reference_image(edge=576)
     whole = _extension(vae, image).kontext_latents
-    estimator = Mock(wraps=kontext_extension.estimate_vae_working_memory_flux)
+    real_estimate, estimates = kontext_extension.estimate_vae_working_memory_flux, []
+
+    def estimate(*args, **kwargs):
+        estimates.append(real_estimate(*args, **kwargs))
+        return estimates[-1]
+
+    def on_cuda(vae, device, *, seamless=False):
+        return runs_in_strips(vae, torch.device("cuda"), seamless=seamless)
+
     with (
-        patch("invokeai.backend.util.vae_strips.runs_in_strips", return_value=True),
-        patch("invokeai.backend.util.vae_working_memory.runs_in_strips", return_value=True),
+        patch("invokeai.backend.util.vae_strips.runs_in_strips", on_cuda),
+        patch("invokeai.backend.util.vae_working_memory.runs_in_strips", on_cuda),
         patch("invokeai.backend.util.vae_strips.encode_in_strips", wraps=encode_in_strips) as strips,
-        patch.object(kontext_extension, "estimate_vae_working_memory_flux", estimator),
+        patch.object(kontext_extension, "estimate_vae_working_memory_flux", estimate),
     ):
         latents = _extension(vae, image).kontext_latents
 
     strips.assert_called_once()
-    assert estimator.call_args.kwargs["vae"] is vae
+    assert [priced.estimator for priced in estimates] == ["vae.strips"]
     torch.testing.assert_close(latents, whole, rtol=1e-4, atol=1e-4)
 
 
