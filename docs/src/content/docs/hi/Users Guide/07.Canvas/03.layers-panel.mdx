@@ -1,0 +1,249 @@
+---
+title: Layers पैनल गाइड
+description: Canvas के Layers पैनल की विस्तृत गाइड — color picker, layers मैनेज करना, history, layer मेनू, और Properties pane में हर layer type की सेटिंग्स।
+lastUpdated: 2026-11-02
+---
+
+import { Image } from 'astro:assets';
+import layersPanel from '../assets/layers-panel.webp';
+import layersContext from '../assets/layers-context-menu.webp';
+import history from '../assets/layers-history.webp';
+
+**Layers** पैनल, **Edit** layout में Canvas के दाईं ओर होता है। इसके तीन हिस्से हैं, ऊपर से नीचे:
+
+1. **Color** — painting टूल्स द्वारा उपयोग किया जाने वाला color picker और swatches।
+2. **Layers** और **History** — canvas की layers, या उसका undo इतिहास।
+3. **Properties**, **Transform** और **Overview** — सक्रिय टूल और चुनी गई layer की सेटिंग्स।
+
+हिस्सों का आकार बदलने के लिए उनके बीच के dividers को खींचें, और Color तथा Properties टैब को collapse करने के लिए उनके दाईं ओर के chevron का उपयोग करें। आकार project के साथ सहेजे जाते हैं।
+
+<Image src={layersPanel} alt="Layers पैनल: ऊपर color wheel; Inpaint Masks, Regional Guidance, Control Layers और Raster Layers वाली layer सूची, जिसमें mask, regional guidance और control पंक्तियों के अंत में एक बिंदु, एक आँख और एक ताला है और raster पंक्तियों के अंत में एक आँख और एक ताला, आँखें और ताले अपने-अपने एक कॉलम में; City raster layer के नीचे child पंक्ति के रूप में एक Exposure adjustment, जो एक connector रेखा से उससे जुड़ा है, उसकी आँख उसी कॉलम में; और Properties pane, जो चुनी गई depth control layer की सेटिंग्स दिखा रहा है।" width={420} />
+
+Layer types के परिचय के लिए, [Canvas से इमेज बनाना](/users-guide/canvas/introduction/#canvas-concepts) देखें।
+
+## Color
+
+**Color** टैब दो painting रंगों को एडिट करता है: **Foreground color**, जिसका उपयोग brush और टेक्स्ट करते हैं, और **Background color**। आप किसे एडिट कर रहे हैं, यह चुनने के लिए किसी chip पर क्लिक करें।
+
+* Color wheel, या **Switch to box picker** के ज़रिए एक box picker, और hex मान, जो हमेशा दिखता है। उसके बगल का format बटन केवल hex, RGB, HSB और HSL के बीच बदलता है, हर channel के लिए एक फ़ील्ड जोड़ते हुए।
+* **Swap foreground and background colors** (**X**) और **Reset colors to black and white** (**D**)।
+* **Pick a color from the canvas** — eyedropper। आप Brush, Eraser, Gradient, Text या Pan टूल के साथ canvas पर **Alt** दबाए भी रख सकते हैं। एक magnifying loupe pointer के नीचे इमेज का रंग और उसके RGB मान दिखाता है, Inpaint Mask और Regional Guidance overlays को अनदेखा करते हुए। Mask के अपने रंग तक पहुँचने के लिए mask की Properties में **Fill color** का उपयोग करें। [Canvas गाइड](/users-guide/canvas/canvas-guide/#tools) देखें।
+* जब कोई inpaint mask या regional guidance layer चुनी होती है, तो एक तीसरा chip, **Mask tint**, उसके overlay का रंग एडिट करता है।
+
+Canvas पर **Alt** से रंग उठाने पर वह उसमें लिखा जाता है जिसे आप एडिट कर रहे हैं: **Mask tint** चुना होने पर mask tint, चुनी गई shape layer का fill (foreground chip) या stroke (background chip), चुनी गई text layer का रंग, और अन्यथा सक्रिय foreground या background रंग। रंग उठाने से कभी ऐसा fill या stroke चालू नहीं होता जो shape में नहीं है: ऐसी shape पर यह इसके बजाय सक्रिय foreground या background रंग सेट करता है। Layer बदलने वाला रंग उठाना एक undo योग्य step है। Eyedropper बटन **Mask tint** चुना होने पर mask tint सेट करता है, और अन्यथा सक्रिय foreground या background रंग।
+
+Canvas की tool keys, जैसे Brush के लिए **B**, और **[**, **]**, **X** और **D**, तब भी काम करती हैं जब Layers पैनल या Color टैब पर focus हो, सिवाय तब जब आप किसी फ़ील्ड में टाइप कर रहे हों।
+
+**Swatches** टैब में built-in **Swatches**, आपके **Recent colors**, और **Project palette** होते हैं: किसी रंग को project के साथ सहेजने के लिए **+** (**Add current color to palette**) पर क्लिक करें, और किसी swatch को हटाने के लिए उस पर राइट-क्लिक करें।
+
+## Layers
+
+### Layer सूची
+
+Layers चार stacks में समूहित होती हैं: **Inpaint Masks**, **Regional Guidance**, **Control Layers** और **Raster Layers**। किसी stack के अंदर, ऊपर की layers नीचे की layers के ऊपर बनाई जाती हैं। किसी stack को collapse करने के लिए उसके हेडर पर क्लिक करें। हेडर के दाईं ओर के बटन **New layer** पर खत्म होते हैं, जो उस type की एक layer जोड़ता है। Inpaint Masks, Regional Guidance और Control Layers हेडर में उससे ठीक पहले **Hide all on canvas** (या **Show all on canvas**) होता है, जो केवल stack की layers को नज़र से हटाता है: वे अब भी जनरेशन को प्रभावित करती हैं। Raster Layers हेडर में इसके बजाय **Merge visible** और **Export to PSD** होते हैं। जब आप किसी दूसरे खुले project पर स्विच करके वापस आते हैं, तो collapse किए गए stacks और groups वैसे ही रहते हैं जैसे आपने छोड़े थे।
+
+हर पंक्ति, बाएँ से दाएँ, दिखाती है:
+
+* एक रंगीन पट्टी, अगर आपने layer को color label दिया है।
+* एक thumbnail, layer type और नाम।
+* Inpaint masks, regional guidance और control layers पर, दो बटन, ताकि कोई layer नज़र से बाहर होकर भी इमेज को आकार दे सके:
+  * एक बिंदु (**Use in generation**)। भरा होने पर, layer जनरेशन में हिस्सा लेती है; layer को बाहर रखने के लिए उस पर क्लिक करें, तब वह न canvas पर बनाई जाती है न उपयोग होती है। डैश वाली रिंग का मतलब है कि layer चालू है लेकिन उसके ऊपर का कोई group बाहर रखा गया है।
+  * एक आँख (**Show on canvas**), जो केवल layer को canvas से हटाती है: वह अब भी जनरेशन को प्रभावित करती है। बिंदु बंद होने पर, आँख धुंधली होती है लेकिन layer के फिर से उपयोग होने के लिए अपनी सेटिंग बनाए रखती है।
+* Raster layers पर, एक आँख बटन (**Show or hide layer**)। छिपी हुई raster layer canvas से बाहर होती है और जनरेशन में कोई हिस्सा नहीं लेती।
+* एक ताला बटन (**Toggle lock**), जो editing को रोकता है। Lock की गई layer पर paint करना, उसे ले जाना या transform करना एक सूचना के साथ अस्वीकार कर दिया जाता है जो यह बताती है।
+
+पंक्तियों की child पंक्तियाँ हो सकती हैं, जो एक chevron के साथ दिखती हैं: raster layers पर adjustments और regenerate regions, inpaint masks पर noise और denoise limits, और regional guidance layers पर reference इमेज। Child पंक्ति अपना आइकन (या reference इमेज), अपना नाम, जहाँ हो वहाँ अपना मान, और अपना आँख बटन (**Enable/disable**) दिखाती है, जो उसे हटाए बिना बंद कर देता है। जब उसकी layer जनरेशन में हिस्सा नहीं लेती, तो child पंक्ति की आँख धुंधली होती है और child का कोई असर नहीं होता। Properties में child पंक्ति को एडिट करने के लिए उसे चुनें। हर खुली हुई layer या group से उसकी child पंक्तियों और उसके अंदर की layers तक पतली रेखाएँ जाती हैं, ताकि आप देख सकें कि क्या कहाँ का है।
+
+Layers और child पंक्तियों के आँख बटन सूची के दाएँ किनारे पर एक कॉलम में होते हैं, उनके बगल में एक कॉलम में ताला बटन, और उनसे पहले एक कॉलम में mask, regional guidance और control पंक्तियों के बिंदु, चाहे कोई layer groups में कितनी भी गहराई में हो।
+
+किसी adjustment का क्रम बदलने के लिए उसे खींचें, या उसे किसी दूसरी raster layer या group पर, या उस layer के adjustments के बीच छोड़ें, ताकि वह एक undo योग्य step के रूप में वहाँ चला जाए। Reference इमेज भी इसी तरह regional guidance layers के बीच जाती हैं। Child पंक्ति के राइट-क्लिक मेनू में एक **Move to layer** submenu भी होता है, जो उन layers को सूचीबद्ध करता है जो उसे ले सकती हैं।
+
+### Layers के साथ काम करना
+
+* Layers और History टैब के बगल के **+** बटन से, या सूची में खाली जगह पर राइट-क्लिक करके एक layer **जोड़ें**। नई layer चुनी गई layer के ऊपर रखी जाती है और चुनी जाती है।
+* किसी layer पर क्लिक करके उसे **चुनें**। **Ctrl**-click selection में layers जोड़ता या हटाता है, और **Shift**-click एक range चुनता है।
+* किसी layer के नाम पर डबल-क्लिक करके या **F2** दबाकर उसका **नाम बदलें**। **Enter** सहेजता है और **Escape** रद्द करता है।
+* Layers को खींचकर, या **Alt+↑** और **Alt+↓** से उनका **क्रम बदलें**। Layers केवल अपने stack के अंदर ही जा सकती हैं।
+* सूची के ऊपर की पंक्ति में **Blend mode** और **Opacity** चुनी गई layer पर लागू होते हैं। 16 blend modes हैं, Normal और Multiply से लेकर Color और Luminosity तक।
+* **Group selected layers** से, या canvas पर **Ctrl+G** से layers को फ़ोल्डरों में **group करें**। **Alt+→** किसी layer को उसके ऊपर के group में ले जाता है और **Alt+←** उसे बाहर ले जाता है। किसी group के बटन उसके अंदर की हर चीज़ पर लागू होते हैं: raster group की आँख और ताला, और mask, regional guidance या control group का बिंदु, आँख और ताला।
+* सूची के नीचे **Filter layers** केवल उन layers को दिखाता है जिनके नाम मेल खाते हैं।
+* फ़िल्टर के बगल के बटन: **Duplicate selected layers**, **Group selected layers** और **Delete selected layers**।
+
+## History
+
+**History** टैब canvas के edits सूचीबद्ध करता है, सबसे पुराना पहले, मौजूदा step हाइलाइट किया हुआ और undo किए गए steps italic में। पहली पंक्ति, **Start**, सबसे पुराने रखे गए step से पहले का canvas है। किसी step पर पीछे या आगे जाने के लिए उस पर क्लिक करें, या **Undo** और **Redo** बटनों (**Ctrl+Z**, और **Ctrl+Shift+Z** या **Ctrl+Y**) का उपयोग करें। जब कोई Filter या Select Object ऑपरेशन चल रहा होता है, तो steps उसके खत्म होने तक इंतज़ार करते हैं। **Clear history** आपकी पुष्टि के बाद undo steps हटा देता है; canvas खुद नहीं बदलता।
+
+<Image src={history} alt="History टैब, जो canvas के हाल के edits सूचीबद्ध कर रहा है, जैसे Brush stroke, Regional guidance और Positive prompt।" width={420} />
+
+History आखिरी 64 steps रखती है; जब पुराने steps हटाए जाते हैं, तो Start पंक्ति बताती है कि कितने। यह केवल तब तक रहती है जब तक project आपके browser में खुला है: पेज reload करने या canvas साफ़ करने से यह साफ़ हो जाती है, और किसी project के canvas को कुछ समय तक बंद छोड़ने से भी, जिसे तब Start पंक्ति नोट करती है।
+
+Steps के नीचे, **Restore points** उन canvases को सूचीबद्ध करते हैं जिन्हें किसी **Clear canvas** ने बदल दिया और उन नतीजों को जिन्हें किसी **Discard all** ने हटा दिया, सबसे नया पहले, इसके साथ कि हर एक क्या वापस लाता है। **Restore** साफ़ किए गए canvas को वापस रखता है (उसके staged नतीजे भी) और जिस canvas की जगह वह लेता है उसे एक restore point के रूप में रखता है, **Undo** के साथ; हटाए गए नतीजों वाला point अपने नतीजों को समीक्षा के लिए वापस रखता है। एक project हर तरह के अपने पाँच सबसे नए restore points रखता है, जो उसके साथ सहेजे जाते हैं। किसी canvas को restore करने से पहले अभी अपलोड हो रहे strokes सहेजे जाते हैं, और नतीजे staged होने या canvas जनरेशन चलने के दौरान यह इंतज़ार करता है, क्योंकि restore करने से वे नतीजे फेंक दिए जाएँगे; सूचना यह बताती है। हटाए गए नतीजे किसी भी समय वापस लाए जा सकते हैं।
+
+## Layer मेनू
+
+किसी layer का मेनू खोलने के लिए उस पर राइट-क्लिक करें, या उसे चुनकर **Shift+F10** दबाएँ। Canvas पर राइट-क्लिक करने से चुनी गई layer के लिए वही मेनू खुलता है।
+
+<Image src={layersContext} alt="Raster layer का मेनू, जिसमें Transform, Rename layer, Fit to frame, Add adjustment, Add regenerate region, Filter, Select object, Merge down, Copy to, Convert to, Crop layer to frame, Save layer to board, Disable layer, Lock layer, Bookmark for quick switch, Color label और Delete layer हैं।" width={500} />
+
+ऊपर के आइकन layer को **Arrange** करते हैं (उसे सबसे आगे, आगे, पीछे या सबसे पीछे ले जाते हैं), **Duplicate layer** और **Group layers**। उनके नीचे:
+
+* **हर layer के लिए:**
+  * **Layer properties**, **Properties** टैब खोलता है और उसे layer के **Layer** सेक्शन तक scroll करता है।
+  * **Rename layer** और **Fit to frame** (layer को जनरेशन frame के अंदर फ़िट होने के लिए scale करता है)।
+  * **Merge down** — layer को उसके नीचे वाली layer के साथ मिलाता है। हर layer के adjustments मिले हुए pixels में bake हो जाते हैं; undo दोनों layers को उनके adjustments के साथ वापस लाता है।
+  * **Copy to** — **Copy layer to clipboard** सहित, और दूसरे layer types में कॉपी।
+  * **Crop layer to frame** — layer का केवल वह हिस्सा रखता है जो जनरेशन frame के अंदर है। यह, कारण बताते हुए, ऐसी layer को अस्वीकार करता है जो lock है या किसी lock किए गए group के अंदर है, ऐसी layer जो पूरी तरह frame के बाहर है (crop करने से वह खाली रह जाएगी), और ऐसी layer जिसकी इमेज पढ़ी नहीं जा सकी, उदाहरण के लिए क्योंकि उसे Gallery से डिलीट कर दिया गया था। Crop की गई control layer अपना **Type** बनाए रखती है, लेकिन उसका crop किया गया map उसकी इमेज बन जाता है: जिस मूल इमेज से उसे detect किया गया था वह अब नहीं रखी जाती, और **Detection** बदलकर **None** हो जाता है।
+  * **Save layer to board** — layer को Gallery में एक अपलोड के रूप में सहेजता है, Uncategorized में या उसके submenu से चुने गए किसी board में।
+  * **Hide layer** (inpaint masks, regional guidance और control layers पर, **Exclude from generation**, पंक्ति के बिंदु की तरह; दोनों तरह की layers चुनी होने पर, **Turn off selected**), **Lock layer**, **Bookmark for quick switch** और **Color label**। Bookmark की गई layer वह है जहाँ canvas पर **Q** स्विच करता है; वापस आने के लिए **Q** फिर से दबाएँ। Bookmark project में सहेजा नहीं जाता: यह तब तक रहता है जब तक project आपके browser में खुला है और reload पर रीसेट हो जाता है।
+  * **Remove from group** — किसी group के अंदर की layer के लिए: उसे बाहर, group के ठीक ऊपर ले जाता है। कई layers चुनी होने पर, यह तब दिखता है जब वे सभी एक ही group में हों, और उन्हें उनके मौजूदा क्रम में एक साथ ले जाता है। खाली हुआ group बना रहता है।
+  * **Delete layer**।
+* **Raster layers:**
+  * **Transform** (**Shift+T**) — transform handles तुरंत दिखाता है। यह सामग्री वाली किसी भी सक्षम layer पर काम करता है: raster और control layers, inpaint masks और regional guidance।
+  * **Flip** — **Flip horizontal** या **Flip vertical** layer को उसी जगह उसके केंद्र के आर-पार, एक undo योग्य step के रूप में, दर्पण की तरह उलट देता है। यह raster, control और vector layers, inpaint masks और regional guidance पर काम करता है।
+  * **Add adjustment** — Brightness/Contrast, Exposure, Levels, Curves, Saturation, Hue, Invert, Texture, Clarity, Dehaze या Noise। Adjustments non-destructive होते हैं और child पंक्तियों के रूप में दिखते हैं। Texture, Clarity और Dehaze डिटेल और contrast बदलते हैं; Noise, film grain जोड़ता है।
+  * **Add regenerate region** — जहाँ layer में सामग्री है वहाँ दोबारा जनरेट करता है, एक live inpaint mask की तरह: layer पर मौजूद हर चीज़ दोबारा जनरेट होने वाले क्षेत्र को चिह्नित करती है, और जैसे-जैसे आप layer को एडिट करते रहते हैं, यह उसका पालन करता है। मेनू आइटम के नीचे इसे "Inpaint where this layer has content." के रूप में संक्षेप में बताता है।
+  * **Filter**, **Select object** और **Run workflow** — layer को process करते हैं; [Canvas गाइड](/users-guide/canvas/canvas-guide/#filters-and-object-selection) देखें।
+  * **Use as control layer** — layer के pixels को एक नई control layer में कॉपी करता है, जिसकी Properties फिर उसका **Type** पूछती हैं।
+  * **Boolean operations** — layer को उसके नीचे वाली layer के साथ मिलाते हैं: intersect, cut out, cut away या exclude।
+  * **Convert to** — इसे control layer, inpaint mask या regional guidance layer बनाता है। Text, shape और gradient layers को सामान्य pixels में rasterize भी किया जा सकता है। Control layers में adjustments नहीं होते, इसलिए adjustments वाली layer को control layer में बदलने, या उसे control layer के रूप में उपयोग करने से, वे layer के scaling और rotation के साथ उसके pixels में bake हो जाते हैं; undo raster layer को उसके adjustments के साथ वापस लाता है।
+* **Control layers:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer**, और **Hide on canvas**, पंक्ति की आँख की तरह। Control layer का map, Properties में उसकी **Detection** पंक्ति से आता है, इसलिए उसमें **Filter** नहीं होता।
+* **Inpaint masks:** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (इमेज के mask किए गए हिस्से को एक नई layer में कॉपी करता है), और **Hide on canvas**।
+* **Regional guidance:** **Transform**, **Enable auto-negative**, **Add reference image**, और **Hide on canvas**।
+
+जब कई layers चुनी होती हैं, तो मेनू **Merge selected layers** भी देता है। जब केवल inpaint masks चुने होते हैं, तो यह इसके बजाय **Merge masks** देता है: masks को एक नए inpaint mask में मिला दिया जाता है, जिसका नाम सबसे ऊपर वाले mask के नाम के साथ "merged" जोड़कर रखा जाता है। यह हर उस जगह को कवर करता है जिसे किसी भी mask ने कवर किया था, हर mask की opacity चाहे जो हो, पूरी strength पर, और सबसे ऊपर वाले mask का fill रंग और style लेता है। नया mask वहाँ रखा जाता है जहाँ सबसे ऊपर वाला था, भले ही masks अलग-अलग groups में हों, और उनकी जगह ले लेता है। Merge masks के लिए सामग्री वाले दो या अधिक सक्षम, बिना lock के inpaint masks चाहिए, जिनकी noise और denoise limit सेटिंग्स मेल खाती हों, क्योंकि नया mask अपने पूरे क्षेत्र पर एक ही सेटिंग लागू करता है। जब आइटम उपलब्ध नहीं होता, तो उसे हाइलाइट करने पर कारण दिखता है। एक undo मूल masks को वापस लाता है।
+
+## Properties
+
+**Properties** टैब के ऊपर एक हेडिंग बताती है कि वह क्या एडिट कर रहा है: **Layer:** या **Group:** के बाद चुनी गई layer या group का नाम, Filter या Select Object ऑपरेशन चलने के दौरान **Operation:** के बाद ऑपरेशन का नाम, या *No layer selected*। scroll करते समय यह नज़र में रहती है, ताकि आप हमेशा बता सकें कि नीचे की सेटिंग्स किस layer की हैं।
+
+हेडिंग के नीचे, टैब अधिकतम तीन सेक्शन दिखाता है, इस क्रम में:
+
+1. चल रहे ऑपरेशन की सेटिंग्स — जब कोई **Filter** या **Select Object** ऑपरेशन चल रहा हो। किसी layer के मेनू से इनमें से कोई भी शुरू करने पर Layers पैनल इसी टैब पर खुलता है। काम करते समय सेक्शन का हेडर दिखाता है कि ऑपरेशन क्या कर रहा है, और ऑपरेशन के नाम पर hover करने से वह layer दिखती है जिस पर वह चलता है। इसके बटन इसकी सेटिंग्स के बाद आते हैं, और उनके नीचे कोई error दिखती है।
+2. **Tool** — सक्रिय canvas टूल के विकल्प; [Canvas गाइड](/users-guide/canvas/canvas-guide/#tool-options) देखें।
+3. **Layer** — चुनी गई layer की सेटिंग्स।
+
+:::tip[Layer की सेटिंग्स के लिए नीचे scroll करें]
+**Layer** सेक्शन tool विकल्पों के बाद आता है, इसलिए ज़्यादातर स्क्रीन पर यह pane के दिखाई देने वाले हिस्से के नीचे शुरू होता है। उस पर जाने के लिए layer पर राइट-क्लिक करें और **Layer properties** चुनें, Properties pane को नीचे scroll करें, या pane के ऊपर के divider को ऊपर खींचकर उसे लंबा करें।
+:::
+
+Filter या Select Object चलने के दौरान Layer सेक्शन धुंधला रहता है।
+
+### Raster layer
+
+* **Lock transparency** — केवल वहाँ paint करें जहाँ layer में पहले से pixels हैं, पारदर्शी हिस्सों को पारदर्शी ही छोड़ते हुए, Photoshop के "Lock transparent pixels" की तरह। इसका उपयोग किसी shape के आसपास paint फैलाए बिना उसका रंग बदलने, या पारदर्शी layer पर paint किए गए subject की outline बढ़ाए बिना उसे refine करने के लिए करें। Brushes, shapes और pen इनपुट सभी lock का सम्मान करते हैं, और इसके चालू रहने पर Eraser और Shape cutout pixels नहीं हटा सकते।
+* **Shape appearance** — किसी shape layer के चुने होने पर, उसका **Fill**, **Stroke** और stroke **Width** **Appearance** के तहत दिखते हैं, चाहे कोई भी canvas टूल सक्रिय हो। हर gesture एक undo योग्य step है और केवल चुनी गई shape को बदलता है। Shape टूल का अपना **Appearance** समूह बनाने के defaults अलग से सेट करता है।
+* **Filter** — Filter ऑपरेशन शुरू करें।
+
+Brush और Eraser किसी चुनी गई इमेज layer पर, जैसे कोई स्वीकार किया गया नतीजा या जोड़ी गई तस्वीर, नई layer जोड़ने के बजाय सीधे paint करते हैं। पहला stroke उसे एक paint layer में बदल देता है, जिसमें उसकी स्थिति, scale और adjustments उसके pixels पर लागू हो जाते हैं; एक undo मूल इमेज layer को वापस लाता है।
+
+Adjustment child पंक्तियों में से हर एक की अपनी सेटिंग्स होती हैं, जैसे **Brightness** और **Contrast**, **Exposure**, channel selector के साथ **Levels** और **Curves**, **Saturation**, और **Hue**। Regenerate region में एक **Fill color** और **Fill style** होता है।
+
+**Noise** इन सेटिंग्स के साथ film grain जोड़ता है:
+
+* **Distribution** — प्राकृतिक, film जैसे grain के लिए **Gaussian**, या समान फैलाव के लिए **Uniform**। एक ही amount पर दोनों की strength एक जैसी होती है; बड़े grain साइज़ किसी भी तरह gaussian दिखते हैं।
+* **Grain** — **Mono** केवल brightness बदलता है; **Color** हर color channel को अलग-अलग बदलता है; **Chroma** केवल hue और रंगीनपन बदलता है और brightness को नहीं छूता, digital sensor के color speckle की तरह।
+* **Tonal response** — **Midtones** (डिफ़ॉल्ट) midtones में पूरा grain देता है और शुद्ध काले और सफ़ेद में उसे शून्य तक घटा देता है, जैसा film करती है; **Even** हर tone पर एक जैसा grain देता है।
+* **Size** — हर grain कितना बड़ा है, 1 px (हर pixel अपने आप बदलता है, डिफ़ॉल्ट) से 8 px तक। बड़ा grain नरम और गुच्छेदार होता है लेकिन strength वही रहती है।
+* **Amount** — grain की strength। 2–5% हल्का grain देता है, लगभग 10% (डिफ़ॉल्ट) साफ़ दिखने वाला grain, और ऊँचे मान बहुत भारी noise।
+* **New pattern** (dice बटन) — एक अलग रैंडम grain pattern चुनता है।
+
+Noise के बारे में जानने योग्य बातें:
+
+* **Pattern वहीं रहता है।** हर Noise adjustment अपना grain pattern तब तक रखता है जब तक आप नया नहीं चुनते, और project reload करने पर भी वह बना रहता है। Noise adjustment को duplicate करने से कॉपी को एक नया pattern मिलता है।
+* **जो grain आप देखते हैं, वही मिलता है।** जनरेट करना, export करना, merge करना और PSD में सहेजना, सभी एक ही pattern और strength का उपयोग करते हैं। एक अपवाद: PSD में group adjustments नहीं होते, इसलिए किसी group का Noise उसकी हर layer पर अलग से bake होता है, और जहाँ group में अर्ध-पारदर्शी layers एक-दूसरे पर आती हैं, वहाँ PSD थोड़ा अलग दिख सकता है।
+* **Grain अपनी layer का पालन करता है।** यह layer के साथ हिलता, scale होता और घूमता है; group पर, यह इसके बजाय canvas पर स्थिर रहता है। Selection खींचते समय, खींचे गए pixels अपना grain बनाए रखते हैं; रखे जाने के बाद, वे अपनी नई स्थिति पर layer का grain ले लेते हैं।
+* **Baking।** जिस text, shape या gradient layer का Noise adjustment सक्षम है, उसे rasterize करने से उसका पूरा adjustment stack pixels में bake होकर हट जाता है, इसलिए grain वहीं रहता है जहाँ था। **Merge down** हर layer के adjustments को इसी तरह bake करता है।
+* **Invoke के पुराने वर्ज़न।** एक बार जब किसी project में Noise adjustment रहा हो, तो उसे Noise adjustments वाले Invoke वर्ज़न की ज़रूरत होती है, adjustment हटाने के बाद भी; पुराने वर्ज़न उसे खोलने से इनकार करते हैं।
+
+**Texture**, **Clarity** और **Dehaze** pixel-दर-pixel के बजाय किसी क्षेत्र में डिटेल और contrast पर काम करते हैं। ये [Clarity, Texture और Contrast Dehaze workflow nodes](/users-guide/workflows/image-adjustments/) से मेल खाते हैं:
+
+* **Texture** — बारीक डिटेल, जैसे त्वचा, कपड़ा या पत्तियाँ। Positive amounts इसे उभारते हैं; negative amounts इसे चिकना करते हैं।
+* **Clarity** — बड़े आकारों में midtone contrast। Positive amounts असर बढ़ाते हैं; negative amounts इमेज को नरम करते हैं।
+* **Dehaze** — व्यापक contrast और रंग की तीव्रता। Positive amounts दोनों को बढ़ाते हैं, जिससे सपाट, फीकी इमेज उभर सकती है; negative amounts दोनों को घटाते हैं। यह एक सौंदर्यात्मक अनुमान है, भौतिक धुंध हटाना नहीं: यह असली धुंध का अनुमान नहीं लगाता या खोई डिटेल वापस नहीं लाता, और तेज़ सेटिंग्स tones या रंगों को clip कर सकती हैं।
+
+इनकी सेटिंग्स:
+
+* **Amount** — −200 से 200 तक। डिफ़ॉल्ट, 0, कुछ नहीं बदलता। इसे रीसेट करने के लिए फ़ील्ड पर डबल-क्लिक करें या उसमें **Backspace** दबाएँ।
+* **Size** (केवल Texture और Clarity) — adjustment जिस डिटेल को प्रभावित करता है वह कितनी बड़ी है: Texture के लिए 1 से 100 px (डिफ़ॉल्ट रूप से 8) और Clarity के लिए 4 से 1000 px (डिफ़ॉल्ट रूप से 40)। इसे layer के अपने pixels में मापा जाता है, layer के scale होने से पहले, इसलिए layer का आकार बदलने से यह नहीं बदलता कि कौन सी डिटेल प्रभावित होती है। Group पर, इसे canvas pixels में मापा जाता है।
+
+Texture, Clarity और Dehaze के बारे में जानने योग्य बातें:
+
+* **इनकी गणना बैकग्राउंड में होती है।** हर एक पूरी layer को देखता है, इसलिए canvas इसकी गणना बैकग्राउंड में करता है और responsive बना रहता है। इस बीच, canvas पिछला नतीजा दिखाता है, या उस पर paint करने के बाद इनके बिना layer। जब काम में थोड़ा ज़्यादा समय लगता है, तो layer की पंक्ति पर एक छोटा spinner दिखता है।
+* **साइज़ सीमा।** ये 4096 × 4096 px (16.8 megapixels, जिसे layer की दिखाई देने वाली सामग्री के फैलाव वाले क्षेत्र पर मापा जाता है, layer के अपने pixels में किसी भी scaling से पहले; group के लिए, document resolution पर) से बड़ी सामग्री पर नहीं चल सकते। तब layer या group की पंक्ति पर एक चेतावनी आइकन दिखता है, canvas इन्हें छोड़ देता है, और ऐसी कोई भी चीज़ जो इनके साथ layer के pixels का उपयोग करती है — जनरेट करना, export करना, merge करना, rasterize करना, filter करना, control layer में बदलना या उसके रूप में उपयोग करना, frame तक crop करना (एक layer, या सभी layers जब यह layer frame से आगे जाती है), PSD में सहेजना, इमेज layer पर paint करना — layer या group का नाम बताने वाले एक संदेश के साथ अस्वीकार कर दी जाती है। इन्हें निष्क्रिय करें या हटाएँ, या सामग्री को crop करें। जब canvas memory पर्याप्त न हो या गणना विफल हो जाए, तब भी यही चेतावनी दिखती है; क्या करना है जानने के लिए उस पर hover करें, या Properties में इसे पढ़ने के लिए adjustment चुनें।
+* **जो आप देखते हैं, वही मिलता है।** जनरेट करना, export करना, merge करना, rasterize करना और PSD में सहेजना canvas वाले नतीजे का ही उपयोग करते हैं, और अगर canvas अभी उस पर काम कर रहा है तो पहले उसकी गणना करते हैं। एक अपवाद: PSD में group adjustments नहीं होते, इसलिए किसी group के Texture, Clarity और Dehaze उसकी हर layer पर अलग से लागू होते हैं, और PSD, canvas से अलग दिख सकता है।
+* **Selection खींचते समय**, खींचे गए pixels इनके बिना दिखते हैं; रखे जाने के बाद, layer की गणना इनके साथ फिर से होती है।
+* उन layers के **Thumbnails**, जिन्हें canvas ने अभी तक नहीं दिखाया है, इन्हें छोड़ सकते हैं।
+* **Baking।** इनमें से किसी एक के सक्षम रहते हुए text, shape या gradient layer को rasterize करने से उसका पूरा adjustment stack pixels में bake होकर हट जाता है। **Merge down** हर layer के adjustments को इसी तरह bake करता है।
+* **Invoke के पुराने वर्ज़न।** Noise की तरह, एक बार जब किसी project में इनमें से कोई adjustment रहा हो, तो Invoke के पुराने वर्ज़न उसे खोलने से इनकार करते हैं, adjustment हटाने के बाद भी।
+
+### Control layer
+
+Control layer के Layer सेक्शन में हमेशा वही पंक्तियाँ होती हैं, इस क्रम में: **Image**, **Type**, **Detection** और **Model**, फिर **Weight**, **Steps** और **Priority**। पंक्तियाँ अपनी जगह पर रहती हैं; केवल उनके मान बदलते हैं।
+
+* **Image** — वह तस्वीर जिससे guide आती है। खाली layer पर, पंक्ति में तीन बटन होते हैं: अपने कंप्यूटर से एक इमेज **Upload** करें, **Frame** का उपयोग करें (जनरेशन frame के अंदर जो दिखता है), या layer पर control इमेज खुद **Draw** करें। आप अपने कंप्यूटर से एक इमेज फ़ाइल को canvas पर खींचकर **Add as control layer** पर भी छोड़ सकते हैं: वह Gallery में अपलोड होती है और चुनी गई layer को भरती है, जब तक वह layer अभी खाली है। Layer में इमेज आने के बाद, पंक्ति उसका thumbnail और एक label दिखाती है, जैसे फ़ाइल का नाम, और **Replace** वही तीन विकल्प देता है। Layer इस मूल इमेज को detect किए गए map के बगल में रखती है, ताकि उस पर detection फिर से चल सके।
+* **Type** — layer क्या नियंत्रित करती है: **Pose**, **Depth**, **Edges**, **Soft edges**, **Line art**, **Sketch**, **Color** या **Tile**। मेनू में, हर type दिखाता है कि उसके लिए कितने इंस्टॉल किए गए models बने हैं, जब केवल कोई Union model उसे कवर करता है तो *via Union*, या *Not installed*। Type बदलने से **Model** वापस automatic पर चला जाता है, और इमेज वाली layer पर यह नए type का डिफ़ॉल्ट detector चलाता है, जब तक मौजूदा detector भी नए type का न हो।
+* **Detection** — वह detector जो इमेज को type के map में बदलता है, उदाहरण के लिए Depth के लिए Depth Anything या normal map, Edges के लिए Canny या MLSD, और Pose के लिए DW Openpose या Mediapipe Face। **None** विकल्प, जैसे *None: image is already a depth map*, इमेज को जैसी है वैसे उपयोग करता है। जब तक layer में इमेज नहीं होती, पंक्ति *Chosen when an image is added* दिखाती है और उसके detectors चुने नहीं जा सकते; पहली इमेज को type का डिफ़ॉल्ट detector मिलता है। **Sketch**, और आपके द्वारा खुद बनाई गई इमेज, **None** का उपयोग करती हैं; बनाई गई इमेज एक stroke होने के बाद गिनी जाती है। **Tile** का कोई detector नहीं है और यह इमेज को सीधे उपयोग करता है।
+  * इसके बगल का **Detector settings** बटन detector के विकल्प खोलता है। Detector या उसकी सेटिंग्स बदलने से बैकग्राउंड में detection फिर से चलता है। इंतज़ार के दौरान *Waiting to run* और detector के नाम के साथ, और चलने के दौरान *Running* और detector के नाम के साथ एक spinner दिखता है।
+  * अगर detection विफल होता है, तो एक **Run again** बटन दिखता है; कारण के लिए उस पर hover करें। अगर map पुराना हो गया है, तो एक **Detect again** बटन दिखता है।
+* **Model** — आपके लिए इस क्रम में चुना जाता है: इस layer के लिए आपके द्वारा चुना गया model; उसी main model परिवार पर इस type के लिए आपके द्वारा पिछली बार चुना गया model; type के लिए बना एकमात्र इंस्टॉल किया हुआ model; type को कवर करने वाला कोई Union model। जब कई models बराबर रूप से फ़िट होते हैं, तो पंक्ति आपसे एक चुनने को कहती है। पंक्ति के नीचे की लाइन बताती है कि कौन सा मामला लागू होता है, उदाहरण के लिए *ControlNet · your only depth model*। मेनू models को type के लिए **Made for**, **Union** और **Purpose not set** के तहत समूहित करता है; बिना type वाली layer **Installed models** के तहत model परिवार के लिए हर इंस्टॉल किया हुआ control model सूचीबद्ध करती है। Type के लिए बना model, या type को कवर करने वाला Union model चुनने से वह उस type और model परिवार की हर layer के लिए, हर project में, याद रखा जाता है; **Purpose not set** वाला model, या किसी दूसरे type के लिए बना model, केवल इसी layer के लिए उपयोग होता है। **Reset** इस layer का अपना चुनाव हटा देता है, ताकि याद रखा गया model, अगर कोई हो, या automatic चुनाव लागू हो; जब याद रखा गया model ही उपयोग में हो, तो Reset उसे भूल जाता है और layer automatic पर लौट आती है। अगर कोई model फ़िट नहीं होता, तो लाइन यह बताती है। Anima के लिए, सूची में ControlNet-LLLite control adapters होते हैं लेकिन Inpainting adapter नहीं, जिसे इसके बजाय Generate पैनल के Components सेक्शन में **Inpaint Adapter** के रूप में चुना जाता है, और हर LLLite model हर जनरेशन में केवल एक control layer चला सकता है।
+* **Weight** — guide का कितनी मज़बूती से पालन होता है। Slider 0 से 2 तक जाता है; ControlNet, T2I Adapter और Control LoRA के लिए, number फ़ील्ड −1 तक के मान भी स्वीकार करता है। ControlNet के लिए डिफ़ॉल्ट 0.75 है।
+* **Steps** — जनरेशन का वह हिस्सा, शुरू से अंत तक, जिसमें guide लागू होती है।
+* **Priority** — **Prompt**, **Balanced** या **Control**: जनरेशन prompt की ओर झुकता है या guide की ओर। यह केवल SD 1.5 और SDXL ControlNet models पर लागू होता है। पहले के **Unbalanced** मोड के साथ सहेजी गई layer इसे चौथे, चुने हुए विकल्प के रूप में तब तक दिखाती है जब तक आप कोई दूसरा नहीं चुनते; नई layers इसे नहीं देतीं।
+
+सूची में layer की पंक्ति *Type · Detector · weight* दिखाती है, उदाहरण के लिए *Depth · Depth Anything · 0.75*, या layer अधूरी होने पर *No image* या *Choose a type*। जब उसका detector इंतज़ार कर रहा हो या चल रहा हो, तो पंक्ति पर एक spinner दिखता है, और जब layer पर ध्यान देने की ज़रूरत हो, तो एक चेतावनी आइकन; कारण के लिए आइकन पर hover करें।
+
+Map detect होने के बाद, canvas के ऊपर एक switch layer को उसकी **Original** इमेज, detect किए गए **Map**, या दोनों के **Overlay** के रूप में दिखाता है। यह केवल view बदलता है। Layer मेनू में **Enable transparent preview**, layer को इमेज के ऊपर अर्ध-पारदर्शी रूप में दिखाता है।
+
+बिना इमेज वाली, या बिना type और बिना model वाली control layer केवल एक चेतावनी दिखाती है: Invoke उपलब्ध रहता है और layer कोई योगदान नहीं देती। इमेज वाली layer Invoke को तब ब्लॉक करती है जब उसके लिए कोई model चुना नहीं जा सकता या जब उसका map पुराना हो। तब **Invoke** समस्याओं की संख्या दिखाता है; उन्हें सूचीबद्ध करने के लिए उस पर क्लिक करें, और ध्यान देने वाली layer को चुनने के लिए **Show layer** चुनें।
+
+Invoke के पुराने वर्ज़न में बनाई गई control layer अपना model बनाए रखती है और बिना type के काम करती है; उसकी पंक्ति उसका adapter और weight दिखाती है। उसके लिए **Type** चुनने से उसका model वापस automatic पर चला जाता है और उसके pixels पर type का डिफ़ॉल्ट detector चल सकता है।
+
+### Inpaint mask
+
+नया Canvas एक coral inpaint mask (`#e07575`) के साथ शुरू होता है। सेशन में आपके द्वारा जोड़ा गया पहला mask हरे (`#83d683`) से शुरू होता है। जोड़े गए masks दस रंगों के बीच बारी-बारी से बदलते हैं। जब तक अप्रयुक्त रंग बचे हों, यह चक्र मौजूदा Canvas पर उस mask type द्वारा पहले से उपयोग किए गए रंगों को छोड़ देता है। Regional Guidance उसी palette को एक अलग चक्र में उपयोग करता है, जो भी हरे से शुरू होता है। आप Properties में किसी भी layer का fill रंग बदल सकते हैं।
+
+* **Fill color** और **Fill style** (Solid, Grid, Crosshatch, Diagonal Left, Diagonal Right, Horizontal या Vertical) — mask स्क्रीन पर कैसे बनाया जाता है। Canvas को zoom करने पर रेखाएँ अपनी दूरी बनाए रखती हैं।
+* **Invert mask** — mask किए गए और बिना mask वाले हिस्सों की अदला-बदली करें।
+
+इसकी child पंक्तियाँ, जो layer मेनू से जोड़ी जाती हैं, **Noise** (जनरेट करने से पहले mask के अंदर जोड़ा गया noise, डिफ़ॉल्ट रूप से 25%) और **Denoise limit** (mask किया गया क्षेत्र अधिकतम कितना बदल सकता है, डिफ़ॉल्ट रूप से 80%) सेट करती हैं।
+
+### Regional guidance
+
+* **Positive prompt** और **Negative prompt** — इस region के prompts। फ़ील्ड से हटकर क्लिक करने पर हर एक सहेजा जाता है। Region बिना negative prompt के शुरू होता है: एक जोड़ने के लिए **+ Negative prompt…** पर क्लिक करें, और उसे region से, टेक्स्ट सहित, हटाने के लिए **Remove negative prompt** (उसके label के बगल का **X**)। जब चुना गया model regional negatives का उपयोग नहीं करता, तो negative prompt और उसका बटन छिपे रहते हैं, और उसमें मौजूद कोई भी टेक्स्ट दूसरे models के लिए रखा जाता है।
+* **Auto-Negative** — region के positive prompt को region के बाहर negative prompt के रूप में भी उपयोग करता है।
+* **Fill color**, **Fill style** और **Invert mask**, inpaint masks की तरह।
+
+अगर चुना गया model regional guidance को सपोर्ट नहीं करता, तो एक संदेश बताता है कि जनरेशन के दौरान layer छोड़ दी जाती है।
+
+### Regional reference image
+
+Regional guidance layer की reference इमेज एक child पंक्ति है। इन्हें सेट करने के लिए इसे चुनें:
+
+* इमेज: Gallery से **Choose image**, उस पर कोई gallery इमेज छोड़ें, या एक फ़ाइल **Upload** करें।
+* **Model** — एक IP-Adapter (SD 1.5, SDXL) या FLUX Redux (FLUX.1) model।
+* IP-Adapter के लिए, **Method** (Full, Style, Composition, Style (strong) या Style (precise)) और **Weight**। FLUX Redux के लिए, **Image influence**।
+
+## Transform और Overview
+
+**Transform** टैब चुनी गई layer की **Position**, **Size** और **Rotation** को संख्याओं के रूप में सेट करता है, जैसा Transform टूल के विकल्प करते हैं: **Position** के बगल का reference point तय करता है कि संख्याएँ layer के किस बिंदु को रखती और स्थिर रखती हैं, और **Size** के बगल का aspect lock उसके अनुपात बनाए रखता है। **W** और **H** मौजूदा साइज़ का `50%`, `*2` या `/4` भी लेते हैं। **Rotation** के बगल के flip बटन layer को उसी जगह उसके केंद्र के आर-पार दर्पण की तरह उलटते हैं। हर बदलाव एक अलग undo योग्य step है।
+
+**Overview** टैब पूरे canvas का एक thumbnail दिखाता है, जिसमें दिखाई देने वाला क्षेत्र रेखांकित होता है। View को हिलाने के लिए उस पर क्लिक करें।
+
+## कीबोर्ड शॉर्टकट
+
+Layer सूची में:
+
+| Shortcut | Action |
+|---|---|
+| **↑** / **↓**, **Home** / **End** | Layers के बीच जाएँ |
+| **→** / **←** | Expand / collapse करें, या parent group पर जाएँ |
+| **Enter** या **Space** | चुनें |
+| **F2** | नाम बदलें |
+| **Delete** / **Backspace** | Layer डिलीट करें |
+| **Ctrl+C** | Layer को clipboard में कॉपी करें |
+| **Alt+↑** / **Alt+↓** | Layer को ऊपर / नीचे ले जाएँ |
+| **Alt+→** / **Alt+←** | ऊपर के group में ले जाएँ / उसके group से बाहर ले जाएँ |
+| **Shift+F10** | Layer मेनू खोलें |
+| **Ctrl+Z** / **Ctrl+Shift+Z** | Undo / redo |
+
+macOS पर, **Ctrl** की जगह **Cmd** का उपयोग करें। Layer के और shortcuts, जैसे duplicate, merge और arrange, तब काम करते हैं जब canvas पर focus हो; [Canvas गाइड](/users-guide/canvas/canvas-guide/#keyboard-shortcuts) देखें।

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import safetensors
 import torch
 from diffusers.loaders.single_file_utils import convert_sd3_transformer_checkpoint_to_diffusers
 from diffusers.models.transformers.transformer_sd3 import SD3Transformer2DModel
@@ -28,6 +29,7 @@ from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.backend.model_manager.load.sd3_gguf_fixture import TINY_CONFIG, mmdit_shapes
 from tests.fixtures.loader_seams import Seam, prepare
+from tests.fixtures.safetensors_files import record_reads
 
 _BUNDLE = {
     "first_stage_model.decoder.conv_in.weight": torch.zeros(64, 64),
@@ -172,6 +174,29 @@ def test_incomplete_or_unsupported_native_transformer_is_refused_at_install(tmp_
     assert reason in str(refusal)
 
 
+def test_sd35_medium_missing_first_image_qkv_is_refused_at_install(tmp_path):
+    geometry = {
+        **TINY_CONFIG,
+        "in_channels": 16,
+        "out_channels": 16,
+        "attention_head_dim": 64,
+        "num_attention_heads": 1,
+    }
+    state = {key: torch.zeros(shape, dtype=torch.float16) for key, shape in mmdit_shapes(geometry).items()}
+    path = tmp_path / "sd3.5_medium.safetensors"
+    save_file(state, path)
+    assert isinstance(_identify(path).config, Main_Checkpoint_SD3_Config)
+
+    del state[_QKV]
+    save_file(state, path)
+    result = _identify(path)
+
+    assert result.config is None
+    refusal = result.details[Main_Checkpoint_SD3_Config.__name__]
+    assert isinstance(refusal, InvalidMatchError)
+    assert f"1 tensor(s) are missing, e.g. '{_QKV}'" in str(refusal)
+
+
 def test_mixed_transformer_namespaces_are_refused(tmp_path):
     geometry = {**TINY_CONFIG, "in_channels": 16, "out_channels": 16}
     state = _checkpoint_state(geometry, torch.float16)
@@ -184,6 +209,25 @@ def test_mixed_transformer_namespaces_are_refused(tmp_path):
     refusal = result.details[Main_Checkpoint_SD3_Config.__name__]
     assert isinstance(refusal, InvalidMatchError)
     assert "outside the SD3 transformer prefix" in str(refusal)
+
+
+def test_native_checkpoint_identification_and_sizing_open_only_the_header(tmp_path, monkeypatch):
+    geometry = {**TINY_CONFIG, "in_channels": 16, "out_channels": 16}
+    state = _checkpoint_state(geometry, torch.float16)
+    path = tmp_path / "weights.safetensors"
+    save_file(state | _BUNDLE, path)
+    mod = ModelOnDisk(path)
+    fields = ModelConfigFactory.build_common_fields(mod)
+
+    log = record_reads(monkeypatch)
+    monkeypatch.setattr(safetensors_checkpoint, "safe_open", safetensors.safe_open)
+    config = Main_Checkpoint_SD3_Config.from_model_on_disk(mod, fields)
+    assert log.events == [("open", "pread")]
+
+    run = prepare(Seam(sd3.SD3CheckpointModel, sd3, entry="_load_model", casts_fp8_storage=False), monkeypatch)
+    expected = (sum(t.numel() for t in state.values()) + max(t.numel() for t in state.values())) * 4
+    assert run.loader.get_size_fs(config, path, SubModelType.Transformer) == expected
+    assert log.events == [("open", "pread"), ("open", "pread")]
 
 
 def test_truncated_native_checkpoint_is_refused_at_install(tmp_path):
@@ -306,9 +350,9 @@ def test_public_loader_reserves_the_cast_peak_once_and_reuses_the_model(tmp_path
     reservations = []
     real_make_room = cache.make_room
 
-    def record_reservation(size):
-        reservations.append(size)
-        return real_make_room(size)
+    def record_reservation(size, *, host_bytes_needed):
+        reservations.append((size, host_bytes_needed))
+        return real_make_room(size, host_bytes_needed=host_bytes_needed)
 
     monkeypatch.setattr(cache, "make_room", record_reservation)
     expected = sum(t.numel() * 2 for t in state.values()) + max(t.nbytes for t in state.values())
@@ -319,6 +363,6 @@ def test_public_loader_reserves_the_cast_peak_once_and_reuses_the_model(tmp_path
             assert model.dtype is torch.float16
         with loader.load_model(config, component) as second:
             assert model is second
-        assert reservations == [expected]
+        assert reservations == [(expected, expected)]
     finally:
         cache.shutdown()

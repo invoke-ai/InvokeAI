@@ -13,6 +13,7 @@ which GGML blocks never cross.
 """
 
 import math
+import re
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Literal
 
@@ -43,17 +44,25 @@ def is_mmdit_transformer_key(key: str) -> bool:
     return key.startswith(COMFYUI_KEY_PREFIXES) or key.split(".", 1)[0] in _MMDIT_MODULES
 
 
-def is_sd3_mmdit(sd: Mapping[Any, Any]) -> bool:
+def is_sd3_mmdit(sd: Mapping[Any, Any], *, allow_missing_first_qkv: bool = False) -> bool:
     """Whether a bare-named state dict is an SD3 MMDiT: fused joint-block attention, a T5-wide (4096) context
     embedder and a pooled CLIP-L + CLIP-G (2048) embedder."""
     context = sd.get("context_embedder.weight")
     pooled = sd.get("y_embedder.mlp.0.weight")
-    return (
-        "joint_blocks.0.x_block.attn.qkv.weight" in sd
-        and context is not None
-        and tuple(context.shape)[1:] == (4096,)
-        and pooled is not None
-        and tuple(pooled.shape)[1:] == (2048,)
+    if context is None or tuple(context.shape)[1:] != (4096,) or pooled is None or tuple(pooled.shape)[1:] != (2048,):
+        return False
+    if "joint_blocks.0.x_block.attn.qkv.weight" in sd:
+        return True
+    if not allow_missing_first_qkv:
+        return False
+
+    # Identify a damaged checkpoint so completeness validation can name the missing weight.
+    width = context.shape[0]
+    return width > 0 and any(
+        isinstance(key, str)
+        and re.fullmatch(r"joint_blocks\.(?:0|[1-9][0-9]*)\.(?:x_block|context_block)\.attn\.qkv\.weight", key)
+        and tuple(tensor.shape) == (3 * width, width)
+        for key, tensor in sd.items()
     )
 
 

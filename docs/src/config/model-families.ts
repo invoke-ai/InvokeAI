@@ -104,6 +104,15 @@ const modelFamilies: ModelFamily[] = [
     formats: ['NF4', 'FP8', 'int8', 'GGUF'],
   },
   {
+    slug: 'minimax-h3-image',
+    name: 'MiniMax-H3-Image',
+    link: `${localModels}/minimax-h3-image/`,
+    kind: 'image',
+    license: { kind: 'restricted', label: 'MiniMax-H3-Image Community' },
+    vram: 24,
+    formats: ['int8'],
+  },
+  {
     slug: 'ernie-image',
     name: 'ERNIE-Image',
     link: `${localModels}/ernie-image/`,

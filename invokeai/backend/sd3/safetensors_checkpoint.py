@@ -55,7 +55,7 @@ class SD3CheckpointHeader:
 def _match_header(tensors: dict[str, TensorInfo]) -> SD3CheckpointHeader | None:
     prefix = CheckpointPrefix.detect(tensors)
     transformer = prefix.strip(tensors, drop_foreign=True)
-    if not is_sd3_mmdit(transformer):
+    if not is_sd3_mmdit(transformer, allow_missing_first_qkv=True):
         return None
     if prefix.prefix and len(transformer) != len(tensors):
         extra = next(key for key in tensors if not key.startswith(prefix.prefix))
@@ -65,9 +65,9 @@ def _match_header(tensors: dict[str, TensorInfo]) -> SD3CheckpointHeader | None:
 
 @contextmanager
 def open_sd3_checkpoint(
-    path: Path, *, backend: Literal["mmap", "pread"] = "mmap"
+    path: Path, *, backend: Literal["mmap", "pread"] = "pread"
 ) -> Iterator[tuple[SD3CheckpointHeader, safe_open] | None]:
-    """Identify a dense SD3 transformer from its header and keep that same file open for selective reads."""
+    """Validate the header and keep the file open for reads, avoiding a mapping by default for pre-admission probes."""
     if path.suffix.lower() != ".safetensors":
         yield None
         return

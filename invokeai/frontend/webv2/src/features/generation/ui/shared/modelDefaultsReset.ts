@@ -14,7 +14,7 @@ import {
   getSettingsWithModelDefaults,
   resolveModelDefaultVae,
 } from '@features/generation/core/baseGenerationPolicies';
-import { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot } from '@features/generation/core/componentDefaults';
+import { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot } from '@features/generation/core/componentSlots';
 import {
   clampDimension,
   getActiveAspectRatio,
@@ -68,6 +68,9 @@ const isShown = (setting: DescribedSetting, model: GenerateModelConfig): boolean
   const policy = getGenerationUiPolicy(model);
 
   switch (setting) {
+    case 'steps':
+    case 'cfgScale':
+      return !policy.samplingFixed;
     case 'scheduler':
       return policy.schedulerVisible;
     case 'cfgRescaleMultiplier':
@@ -97,11 +100,14 @@ const getOwnSizePatch = (
 
   const isLocked = isAspectRatioLocked(settings);
   const ratio = getActiveAspectRatio(settings);
-  const { grid } = getGenerationDimensions(model);
+  const { grid, max } = getGenerationDimensions(model);
 
   return hasWidth
-    ? { height: isLocked ? clampDimension(defaults.width / ratio, grid) : settings.height, width: defaults.width }
-    : { height: defaults.height, width: isLocked ? clampDimension(defaults.height * ratio, grid) : settings.width };
+    ? { height: isLocked ? clampDimension(defaults.width / ratio, grid, max) : settings.height, width: defaults.width }
+    : {
+        height: defaults.height,
+        width: isLocked ? clampDimension(defaults.height * ratio, grid, max) : settings.width,
+      };
 };
 
 /** The ratio a lock holds, by built-in id or value; one value for every unlocked state, whose stored ratio is unused. */

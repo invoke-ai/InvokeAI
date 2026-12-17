@@ -1,12 +1,7 @@
 /** Settings fixtures that satisfy every base's required components, shared by graph and recall coverage. */
 
-import type {
-  ComponentPolicyContext,
-  ComponentSlotPolicy,
-  GenerateComponentValueKey,
-  ReferenceVisionComponents,
-  SupportedGenerateBase,
-} from './baseGenerationPolicies';
+import type { ComponentSlotPolicy, ReferenceVisionComponents, SupportedGenerateBase } from './baseGenerationPolicies';
+import type { GenerateComponentValueKey } from './componentSlots';
 import type {
   ComponentModelConfig,
   ExternalImageGeneratorModelConfig,
@@ -22,7 +17,7 @@ import type {
 
 import {
   addReferenceImages,
-  GENERATE_COMPONENT_VALUE_KEYS,
+  getComponentPolicyContext,
   getComponentSectionPolicy,
   getDefaultGenerateSettings,
   getGenerationDimensions,
@@ -33,6 +28,7 @@ import {
   SUPPORTED_GENERATE_BASES,
 } from './baseGenerationPolicies';
 import { isVaeCompatibleWithGenerateModel } from './componentCompatibility';
+import { GENERATE_COMPONENT_VALUE_KEYS } from './componentSlots';
 import { getIsPidSupportedBase } from './pid';
 import { clampDimension, deriveAspectRatioId } from './settings';
 
@@ -72,6 +68,12 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
     ...DEFAULT_SHAPES,
     { ggufEncoder: true, label: 'standalone-gguf-encoder', overrides: { format: 'gguf_quantized' } },
   ],
+  // The encoder comes from the model's own folder, from the Qwen3-VL slot, or (single file) beside a component source.
+  'minimax-h3-image': [
+    { label: 'diffusers-bundled-encoder', overrides: { format: 'diffusers', submodels: { text_encoder: {} } } },
+    { label: 'diffusers-standalone-encoder', overrides: { format: 'diffusers' } },
+    { label: 'single-file', overrides: { format: 'checkpoint' } },
+  ],
   flux3: [
     { label: 'klein-diffusers', overrides: { format: 'diffusers', variant: 'flux3_klein' } },
     { label: 'klein-standalone', overrides: { format: 'gguf_quantized', variant: 'flux3_klein' } },
@@ -82,7 +84,8 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
 const shapesForBase = (base: SupportedGenerateBase): readonly ModelShape[] => SHAPE_OVERRIDES[base] ?? DEFAULT_SHAPES;
 
 /** Search component candidates through policy rather than copy compatibility rules. */
-const CANDIDATE_BASES = ['any', ...SUPPORTED_GENERATE_BASES] as const;
+// `minimax-h3`: MiniMax-H3-Image's encoder is installed under the video base.
+const CANDIDATE_BASES = ['any', 'minimax-h3', ...SUPPORTED_GENERATE_BASES] as const;
 const CANDIDATE_VARIANTS = [
   undefined,
   'qwen3_06b',
@@ -131,22 +134,6 @@ export const candidatesForSlot = (slot: ComponentSlotPolicy): ModelIdentifierCon
   return candidates;
 };
 
-export const buildContext = (
-  model: MainModelConfig,
-  settings: GenerateSettings,
-  slots: readonly ComponentSlotPolicy[]
-): ComponentPolicyContext => {
-  // Derive keys from slots so new slots enter coverage automatically.
-  const keys = new Set<GenerateComponentValueKey>(slots.map((slot) => slot.key));
-  const selectedComponents = {} as ComponentPolicyContext['selectedComponents'];
-
-  for (const key of keys) {
-    selectedComponents[key] = settings[key] as never;
-  }
-
-  return { model, settings, selectedComponents };
-};
-
 /** Fill to a fixed point: selecting a component source can change required slots. */
 const satisfyRequiredComponents = (
   model: MainModelConfig,
@@ -157,7 +144,7 @@ const satisfyRequiredComponents = (
 
   for (let pass = 0; pass < 5; pass++) {
     const { slots } = getComponentSectionPolicy(model, settings);
-    const context = buildContext(model, settings, slots);
+    const context = getComponentPolicyContext(model, settings);
     let changed = false;
 
     for (const slot of slots) {
@@ -211,7 +198,8 @@ export const satisfiedSettingsFor = (base: SupportedGenerateBase, shape: ModelSh
   const slot = getComponentSectionPolicy(model, settings).slots.find(
     (candidate) => candidate.key === 'qwen3VLVisionTowerModel'
   );
-  const tower = slot && candidatesForSlot(slot).find((c) => slot.filter?.(c, buildContext(model, settings, [slot])));
+  const tower =
+    slot && candidatesForSlot(slot).find((c) => slot.filter?.(c, getComponentPolicyContext(model, settings)));
 
   return tower
     ? {
@@ -233,7 +221,7 @@ export const fullyFilledSettingsFor = (base: SupportedGenerateBase, shape: Model
 
   for (let pass = 0; pass < 5; pass++) {
     const { slots } = getComponentSectionPolicy(model, settings);
-    const context = buildContext(model, settings, slots);
+    const context = getComponentPolicyContext(model, settings);
     let changed = false;
 
     for (const slot of slots) {
@@ -271,6 +259,10 @@ const tunedReferenceImagesFor = (
     return [{ config: { image, type: 'qwen_image_2_1_reference_image' }, id: 'edit', isEnabled: true }];
   }
 
+  if (model.base === 'minimax-h3-image') {
+    return [{ config: { image, type: 'minimax_h3_image_reference_image' }, id: 'edit', isEnabled: true }];
+  }
+
   return undefined;
 };
 
@@ -285,7 +277,7 @@ export const tunedSettingsFor = (base: SupportedGenerateBase, shape: ModelShape)
   const upsamplerModel =
     upsamplerSlot &&
     candidatesForSlot(upsamplerSlot).find((c) =>
-      upsamplerSlot.filter?.(c, buildContext(model, upsamplerOn, [upsamplerSlot]))
+      upsamplerSlot.filter?.(c, getComponentPolicyContext(model, upsamplerOn))
     );
 
   return {
@@ -433,10 +425,10 @@ export const recallTunedSettingsFor = (base: SupportedGenerateBase, shape: Model
   const filled: GenerateSettings =
     base === 'z-image' && fullyFilled.pidMode === 'fit' ? { ...fullyFilled, pidMode: 'native' } : fullyFilled;
   const defaults = getDefaultGenerateSettings(model);
-  const { grid } = getGenerationDimensions(model, filled.pidMode);
+  const { grid, max } = getGenerationDimensions(model, filled.pidMode);
   const settings = withRecallTuning(model, filled, {
-    height: clampDimension(defaults.height * 0.75, grid),
-    width: clampDimension(defaults.width + grid, grid),
+    height: clampDimension(defaults.height * 0.75, grid, max),
+    width: clampDimension(defaults.width + grid, grid, max),
   });
 
   return {

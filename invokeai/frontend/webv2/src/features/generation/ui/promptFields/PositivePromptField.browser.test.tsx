@@ -47,6 +47,7 @@ const parseDynamicPrompts = vi.hoisted(() => vi.fn());
 
 vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  useSelectedGalleryImage: () => null,
   useGenerationUi: () => ({
     promptHistory: {
       clear: ui.clearHistory,
@@ -56,7 +57,6 @@ vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) =>
       restore: ui.restoreHistory,
     },
     capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-    gallery: { selectedImage: null },
     models: { catalog: [], ensureLoaded: vi.fn() },
     notifications: { reportError: vi.fn(), undoable: ui.undoable },
     project: { activeProjectId: 'project-1' },
@@ -165,7 +165,9 @@ it('colours and weights attention syntax only while the selected model reads it'
       );
     });
   const textarea = () => host!.querySelector('textarea')!;
+  // Plain text renders as bare text; only syntax gets a coloured span.
   const colouredSegments = () => [...host!.querySelectorAll('pre span')].map((span) => span.textContent);
+  const highlightedText = () => host!.querySelector('pre')?.textContent;
   const weightCat = async () => {
     let weighted = false;
 
@@ -179,7 +181,8 @@ it('colours and weights attention syntax only while the selected model reads it'
   };
 
   await render(sdxl);
-  expect(colouredSegments()).toEqual(['a cat', '+']);
+  expect(colouredSegments()).toEqual(['+']);
+  expect(highlightedText()).toBe('a cat+');
 
   await render(krea);
   expect(host.querySelector('pre')).toBeNull();
@@ -187,7 +190,8 @@ it('colours and weights attention syntax only while the selected model reads it'
   expect(textarea().value).toBe('a cat+');
 
   await render(sdxl);
-  expect(colouredSegments()).toEqual(['a cat', '+']);
+  expect(colouredSegments()).toEqual(['+']);
+  expect(highlightedText()).toBe('a cat+');
   expect(await weightCat()).toBe(true);
   await expect.poll(() => textarea().value).toBe('a cat++');
 });
@@ -357,6 +361,36 @@ describe('the dynamic prompts notice under the prompt', () => {
     });
     await vi.waitFor(() => expect(notice()).toBe(''));
     expect(parseDynamicPrompts).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the merged template view', () => {
+  it('stays open for a selection made to copy, and a plain click goes back to editing', async () => {
+    const onTemplateViewModeChange = vi.fn();
+
+    await renderField({
+      isTemplateViewMode: true,
+      onTemplateViewModeChange,
+      promptTemplate: PHOTO_TEMPLATE,
+      value: 'a cat',
+    });
+
+    const trigger = buttonNamed('widgets.generate.addPromptTrigger');
+    expect(trigger.disabled).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    await act(() => {
+      textarea().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      textarea().setSelectionRange(0, 8);
+      textarea().click();
+    });
+    expect(onTemplateViewModeChange).not.toHaveBeenCalled();
+
+    // On the selected text: the browser keeps the selection until after the click.
+    await act(async () => {
+      await userEvent.click(textarea(), { position: { x: 24, y: 18 } });
+    });
+    expect(onTemplateViewModeChange).toHaveBeenCalledWith(false);
   });
 });
 

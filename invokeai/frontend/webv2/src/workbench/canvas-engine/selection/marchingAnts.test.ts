@@ -115,6 +115,38 @@ describe('createAntsAnimator', () => {
     animator.stop();
   });
 
+  it('sleeps until the next step while nothing animates smoothly, polling frames again once something does', () => {
+    vi.useFakeTimers();
+    const driver = createDriver();
+    const onStep = vi.fn();
+    let smooth = false;
+    const animator = createAntsAnimator({
+      cancelFrame: driver.cancelFrame,
+      clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      intervalMs: 100,
+      now: () => driver.now() + Date.now(),
+      onStep,
+      requestFrame: driver.requestFrame,
+      setTimer: (callback, ms) => setTimeout(callback, ms),
+      smooth: () => smooth,
+    });
+
+    animator.start();
+    driver.flush();
+    expect(onStep).toHaveBeenCalledTimes(1);
+    expect(driver.pending()).toBe(0);
+    vi.advanceTimersByTime(100);
+    expect(onStep).toHaveBeenCalledTimes(2);
+    expect(driver.pending()).toBe(0);
+
+    smooth = true;
+    animator.start();
+    expect(driver.pending()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    animator.stop();
+    vi.useRealTimers();
+  });
+
   it('stop cancels the pending frame and halts rescheduling (no timer leak)', () => {
     const driver = createDriver();
     const onStep = vi.fn();

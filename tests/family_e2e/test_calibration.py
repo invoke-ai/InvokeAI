@@ -1,10 +1,7 @@
 """Calibration runs against the fake server: the calibrate route instead of enqueue_batch, refusals per case or for
 the run, and the store of every server lifetime saved into the run."""
 
-import errno
 import json
-import os
-import sys
 from pathlib import Path
 
 import psutil
@@ -15,7 +12,14 @@ from scripts.family_e2e import calibration, runner, server
 from scripts.family_e2e.__main__ import main
 from scripts.family_e2e.calibration import PROBE_REASON, CalibrationError
 from scripts.family_e2e.records import Record, load_records, load_run_info, remaining_steps, write_run_info
-from tests.family_e2e.test_flow import FOREIGN_PID, MODEL, FakeGpu, isolated_runner, setup  # noqa: F401 - fixtures
+from tests.family_e2e.test_flow import (
+    FOREIGN_PID,
+    MODEL,
+    FakeGpu,
+    crash_during_first_measure,
+    isolated_runner,  # noqa: F401 - fixture
+    setup,  # noqa: F401 - fixture
+)
 
 DEVICE_CLASS_ID = "0123456789abcdef"
 
@@ -40,13 +44,13 @@ def _store(run_dir: Path, path: str) -> dict:
 def test_a_calibration_run_measures_every_step_once_and_saves_every_lifetimes_store(
     setup: tuple[Path, Path],  # noqa: F811 - fixture
     isolated_runner: None,  # noqa: F811 - fixture
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manifest_path, _ = setup
-    # The first server dies in its second queue item, the first measure.
-    (manifest_path.parent / "code" / "crash-at-enqueue").write_text("2")
     gpu = FakeGpu()
 
     run_dir = runner.new_run(manifest_path, [], [], calibrate=True)
+    crash_during_first_measure(monkeypatch, manifest_path, run_dir)
     assert runner.run(run_dir, gpu_factory=lambda _: gpu.gpu(), export=_export) == 0
 
     records = load_records(run_dir)
@@ -323,15 +327,24 @@ def test_a_server_that_may_outlive_its_kill_keeps_its_scratch_root_and_store_unt
     gpu = FakeGpu()
     run_dir = runner.new_run(manifest_path, [], [], calibrate=True)
     store = runner._Session.store
-    wait_procs = psutil.wait_procs
+    launched: server.ServerProcess | None = None
+    identities = {}
 
-    def kill(*args: object) -> None:
-        if failure == "kill refused":
-            raise PermissionError(errno.EPERM, "Operation not permitted")
+    def fail_stop(process: server.ServerProcess) -> None:
+        nonlocal launched
+        launched = process
+        identities["server_launcher"] = runner.process_identity(process.process.pid)
+        identities["server"] = runner.process_identity(process.pid)
+        if ending == "second interrupt":
+            raise KeyboardInterrupt
+        raise server.TerminationError(failure, [identities["server"]])
 
-    def kill_process(process: psutil.Process) -> None:
+    def fail_kill(identity: list[float] | None) -> bool:
+        if identity is None:
+            return False
         if failure == "kill refused":
-            raise psutil.AccessDenied(process.pid)
+            raise psutil.AccessDenied(int(identity[0]))
+        return True
 
     def store_then_end(session: runner._Session, record: Record) -> None:
         store(session, record)
@@ -340,24 +353,17 @@ def test_a_server_that_may_outlive_its_kill_keeps_its_scratch_root_and_store_unt
         elif ending in ("interrupt", "second interrupt"):
             raise KeyboardInterrupt
 
-    def interrupted_wait(*args: object, **kwargs: object) -> object:
-        raise KeyboardInterrupt
-
     raised = {"completes": runner.RunnerError, "stop": runner.RunStopped}.get(ending, KeyboardInterrupt)
     try:
         with monkeypatch.context() as m:
-            m.setattr(server, "STOP_TIMEOUT_S", 0.05)
-            m.setattr(runner, "KILL_WAIT_S", 0.05)
-            m.setattr(server.KillOnCloseJob, "close", kill)
-            m.setattr(psutil.Process, "kill", kill_process)
-            if sys.platform != "win32":
-                m.setattr(os, "killpg", kill)
+            # Simulate both failed OS kills at their boundaries. The heartbeat, survivor checks and
+            # later CLI stop still act on the real server, whose process and job we keep until cleanup.
+            m.setattr(server.ServerProcess, "stop", fail_stop)
+            m.setattr(runner, "kill_identified", fail_kill)
             m.setattr(runner._Session, "store", store_then_end)
-            if ending == "second interrupt":
-                m.setattr(psutil, "wait_procs", interrupted_wait)
             with pytest.raises(raised):
                 runner.run(run_dir, gpu_factory=lambda _: gpu.gpu(), export=_export)
-        assert psutil.wait_procs is wait_procs
+        assert launched is not None
 
         info = load_run_info(run_dir)
         # A stop or an interrupt stays a stop; the kept root is logged.
@@ -365,7 +371,9 @@ def test_a_server_that_may_outlive_its_kill_keeps_its_scratch_root_and_store_unt
         assert ending == "completes" or "may still run after its kill" in caplog.text
         # What names the server for `stop` and `resume`.
         heartbeat = runner.read_heartbeat(run_dir)
-        assert all(runner.is_alive(heartbeat[role]) for role in runner.SERVER_ROLES)
+        for role in runner.SERVER_ROLES:
+            assert heartbeat[role] == identities[role]
+            assert runner.is_alive(heartbeat[role]), (role, heartbeat[role], launched.end_status())
         # The store the export saved while the server ran, if it got that far; the root that holds the store stays,
         # and nothing is copied from it.
         exported = ["api"] if ending == "completes" else []
@@ -384,5 +392,5 @@ def test_a_server_that_may_outlive_its_kill_keeps_its_scratch_root_and_store_unt
         assert not root.exists()
         assert [e.source for e in load_run_info(run_dir).calibration_exports] == [*exported, "store_file"]
     finally:
-        for role in runner.SERVER_ROLES:
-            runner.kill_identified(runner.read_heartbeat(run_dir).get(role))
+        if launched is not None:
+            launched.stop()

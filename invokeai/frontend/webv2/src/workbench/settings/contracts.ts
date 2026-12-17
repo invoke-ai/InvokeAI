@@ -66,7 +66,6 @@ export interface StoredGeneratePreset {
 }
 
 export interface WorkbenchPreferences {
-  betaNoticeAcknowledged: boolean;
   whatsNewSeenVersion: string | null;
   themeId: WorkbenchThemeId;
   reduceMotion: boolean;
@@ -82,6 +81,7 @@ export interface WorkbenchPreferences {
   enableInformationalPopovers: boolean;
   enableModelDescriptions: boolean;
   notifyOnEnqueue: boolean;
+  notifyOnSuccess: boolean;
   exportIncludesWorkspace: boolean;
   installInPlace: boolean;
   preferNumericAttentionStyle: boolean;

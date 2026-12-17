@@ -165,8 +165,14 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       const edit = stores.vectorEditSession.get();
       let vectorEdit: VectorEditOverlay | null = null;
       const vectorGuides: VectorGuideLayer[] = [];
-      for (const leaf of compileDocumentLeaves(doc)) {
-        if (leaf.layer.type !== 'vector' || !leaf.contributionEnabled || leaf.documentHidden) {
+      // Hover and ants ticks describe every frame; documents without vectors skip the leaf walk.
+      for (const leaf of doc.stacks.vector?.length ? compileDocumentLeaves(doc) : []) {
+        if (
+          leaf.stack !== 'vector' ||
+          leaf.layer.type !== 'vector' ||
+          !leaf.contributionEnabled ||
+          leaf.documentHidden
+        ) {
           continue;
         }
         const transform = { ...leaf.layer.transform, ...transformOverrides.get(leaf.id) };
