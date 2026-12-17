@@ -15,6 +15,7 @@ import {
   panelMediaIgnored,
   useOneAtATime,
   usePlayTake,
+  useNewRegionInvoke,
   useRegionGenerate,
   useSoundtrackGenerate,
   useTakeLookup,
@@ -64,16 +65,50 @@ export const RegionStaging = () => {
   if (region) {
     return <RegionStagingBar region={region} />;
   }
-  if (soundtracked?.soundtrack) {
-    return <SoundtrackStagingBar clip={soundtracked} segment={soundtracked.soundtrack} />;
-  }
-  return hasTakes ? (
-    <StagingStrip>
-      <Text color="fg.muted" flex="none" fontSize="sm">
-        {t('widgets.timeline.region.selectHint')}
-      </Text>
-    </StagingStrip>
-  ) : null;
+  return (
+    <>
+      <NewRegionInvokeClaim />
+      {soundtracked?.soundtrack ? (
+        <SoundtrackStagingBar clip={soundtracked} segment={soundtracked.soundtrack} />
+      ) : hasTakes ? (
+        <StagingStrip>
+          <Text color="fg.muted" flex="none" fontSize="sm">
+            {t('widgets.timeline.region.selectHint')}
+          </Text>
+        </StagingStrip>
+      ) : null}
+    </>
+  );
+};
+
+/** A timeline that cannot show its sequence still takes the Video editor's Invoke, to say why it cannot run. */
+export const RefusedInvokeClaim = ({ reason }: { reason: string }) => {
+  const { claimInvoke } = useSequenceGeneration();
+  useEffect(
+    () => claimInvoke({ description: reason, run: () => Promise.resolve(), unavailableReason: reason }),
+    [claimInvoke, reason]
+  );
+  return null;
+};
+
+/** With no region selected, the main Invoke into the Video editor adds one at the playhead and generates into it. */
+const NewRegionInvokeClaim = () => {
+  const { t } = useTranslation();
+  const { run, unavailableReason } = useNewRegionInvoke();
+  const { claimInvoke, videoValues } = useSequenceGeneration();
+  // The panel's first and last frames become the region's keyframes; the rest of its media is left out.
+  const ignored = panelMediaIgnored(videoValues && { ...videoValues, firstFrameImage: null, lastFrameImage: null });
+  const runClaimed = useEffectEvent((prepend: boolean) => run(prepend));
+  // As the selected region's bar: re-published only when what Invoke says changes.
+  useEffect(() => {
+    const description = t('widgets.timeline.region.invokeNewTarget');
+    return claimInvoke({
+      description: ignored ? `${description} ${t('widgets.timeline.region.newRegionMediaIgnored')}` : description,
+      run: (prepend) => runClaimed(prepend),
+      unavailableReason,
+    });
+  }, [claimInvoke, ignored, t, unavailableReason]);
+  return null;
 };
 
 type Segment = Region['segments'][number];

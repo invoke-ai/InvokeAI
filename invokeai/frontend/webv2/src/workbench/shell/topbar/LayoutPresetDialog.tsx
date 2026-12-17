@@ -11,6 +11,7 @@ import { Select } from '@platform/ui/Select';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { getNaturalDestination } from '@workbench/graphWidgets';
 import { WidgetIcon } from '@workbench/iconResolver';
+import { getSourceDestinations } from '@workbench/invocation';
 import { getWidgetById } from '@workbench/widgetRegistry';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -62,6 +63,7 @@ export const LayoutPresetDialog = ({
   onSubmit,
   sourceOptions,
   submitLabel,
+  timelinePlaced,
   title,
 }: {
   defaultRoute?: LayoutPresetRoute;
@@ -74,13 +76,15 @@ export const LayoutPresetDialog = ({
   onSubmit: (value: LayoutPresetDialogValue) => void;
   sourceOptions: readonly GraphWidgetSource[];
   submitLabel: string;
+  /** Whether the arrangement holds the Timeline, so Video defaults to the Video editor. */
+  timelinePlaced: boolean;
   title: string;
 }) => {
   const { t } = useTranslation();
   const [name, setName] = useState(initialName);
   const [iconId, setIconId] = useState(() => getInitialLayoutPresetIconId(initialIconId));
   const [defaultRoute, setDefaultRoute] = useState(() =>
-    getInitialLayoutPresetRoute(initialDefaultRoute, sourceOptions)
+    getInitialLayoutPresetRoute(initialDefaultRoute, sourceOptions, timelinePlaced)
   );
   const nameRef = useRef<HTMLInputElement>(null);
   const sourceCollection = useMemo(
@@ -143,18 +147,24 @@ export const LayoutPresetDialog = ({
     },
     [iconId]
   );
-  const handleSourceChange = useCallback((event: { value: string[] }) => {
-    const sourceId = event.value[0] as InvocationSourceId | undefined;
+  const handleSourceChange = useCallback(
+    (event: { value: string[] }) => {
+      const sourceId = event.value[0] as InvocationSourceId | undefined;
 
-    if (!sourceId) {
-      return;
-    }
+      if (!sourceId) {
+        return;
+      }
 
-    setDefaultRoute((route) => ({
-      destination: route?.destination ?? getNaturalDestination(sourceId),
-      sourceId,
-    }));
-  }, []);
+      setDefaultRoute((route) => ({
+        destination:
+          route && getSourceDestinations(sourceId).includes(route.destination)
+            ? route.destination
+            : getNaturalDestination(sourceId, timelinePlaced),
+        sourceId,
+      }));
+    },
+    [timelinePlaced]
+  );
   const handleDestinationChange = useCallback((destination: ResultDestination) => {
     setDefaultRoute((route) => (route ? { ...route, destination } : route));
   }, []);
@@ -236,6 +246,7 @@ export const LayoutPresetDialog = ({
                     <RoutingDestinationSegments
                       ariaLabel={t('topbar.presets.defaultDestination')}
                       disabled={!defaultRoute}
+                      options={getSourceDestinations(defaultRoute?.sourceId ?? 'generate')}
                       value={defaultRoute?.destination ?? null}
                       onChange={handleDestinationChange}
                     />

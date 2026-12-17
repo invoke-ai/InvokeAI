@@ -14,6 +14,7 @@ import type { SubmitResolvedInvocationDeps } from './invocationSubmit';
 import type { PrepareCanvasInvocationArgs } from './widgets/canvas/invoke/prepareCanvasInvocation';
 import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
 
+import { getPreviewRoute } from './autoRoutePolicy';
 import { createDeferredResource } from './deferredResource';
 import { isInvocationRouteValid, resolveInvocationRoute } from './invocation';
 import {
@@ -94,16 +95,13 @@ export const submitActiveInvocation = async (
   activeRuntime.flushDrafts();
   const snapshot = queries.getSnapshot();
   const active = snapshot.activeProject.invocation;
-  const invocation = {
-    ...active,
-    ...(destinationOverride ? { destination: destinationOverride } : {}),
-    ...(sourceId ? { sourceId, sourceLocked: true } : {}),
-    ...(sourceId === 'video' ? { destination: 'gallery' as const } : {}),
-  };
-  // A widget's claimed run (the timeline's selected region) replaces the Video panel's own; a graph preview never.
-  const claim = sourceId ? null : getVideoInvokeClaim();
-  if (claim && invocation.sourceId === 'video') {
-    if (claim.unavailableReason !== undefined || snapshot.backendConnection.status !== 'connected') {
+  const overridden = destinationOverride ? { ...active, destination: destinationOverride } : active;
+  const invocation = sourceId ? getPreviewRoute(overridden, sourceId) : overridden;
+  // The Video editor destination runs the timeline's claim (its selected region, else a new one); a graph preview never.
+  if (!sourceId && invocation.sourceId === 'video' && invocation.destination === 'timeline') {
+    const claim = getVideoInvokeClaim();
+    // No timeline on screen to run into: never a silent Gallery run instead.
+    if (!claim || claim.unavailableReason !== undefined || snapshot.backendConnection.status !== 'connected') {
       return;
     }
     // The lease the Invoke button waits on: a shortcut must not start a run beside one being prepared.

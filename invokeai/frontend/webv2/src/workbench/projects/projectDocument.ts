@@ -1,3 +1,4 @@
+import type { ResultDestination } from '@workbench/invocationContracts';
 import type { Project } from '@workbench/projectContracts';
 import type { ProjectWorkflowCollection } from '@workbench/projectWorkflows';
 import type { LayeredSettingKey } from '@workbench/settings/projectSettings';
@@ -136,6 +137,14 @@ export const serializeProjectDocument = (project: Project): Record<string, unkno
   };
 };
 
+const KNOWN_DESTINATIONS: Record<ResultDestination, true> = { canvas: true, gallery: true, timeline: true };
+
+/** A destination this build does not know (a newer build's) loads as Gallery, which takes every source's results. */
+const normalizeInvocationDestination = (destination: unknown): ResultDestination =>
+  typeof destination === 'string' && Object.hasOwn(KNOWN_DESTINATIONS, destination)
+    ? (destination as ResultDestination)
+    : 'gallery';
+
 const normalizeInvocationSourceId = (sourceId: unknown): unknown => {
   if (sourceId === 'project-graph') {
     return 'workflow';
@@ -262,7 +271,11 @@ export const migrateProjectDocument = (data: Record<string, unknown>): ProjectDo
       ...coerceSettingsLayering(rest),
       documentSchemaVersion: PROJECT_DOCUMENT_SCHEMA_VERSION,
       invocation: isRecord(invocation)
-        ? { ...invocation, sourceId: normalizeInvocationSourceId(invocation.sourceId) }
+        ? {
+            ...invocation,
+            destination: normalizeInvocationDestination(invocation.destination),
+            sourceId: normalizeInvocationSourceId(invocation.sourceId),
+          }
         : invocation,
       workflows: collection,
     },

@@ -7,6 +7,7 @@ import { addSegmentCandidates } from './document';
 import {
   acceptCandidate,
   addGeneratedTransition,
+  addInvokeRegion,
   addRegion,
   addTransition,
   convertRegionToClips,
@@ -946,5 +947,61 @@ describe('a take’s sound that cannot follow its region', () => {
     };
     const result = trimClip(locked, 'c', 'out', 1.5 * SECOND);
     expect(result.ok && result.blockedRegionIds).toEqual([regionOf(doc).id]);
+  });
+});
+
+describe('addInvokeRegion', () => {
+  // A Wan-like rule: 24 fps, 4n + 1 frames, at most 121.
+  const run = {
+    grid: { fps: 24, maxFrames: 121, snap: (frames: number) => Math.round((frames - 1) / 4) * 4 + 1 },
+    model: MEDIA,
+    numFrames: 81,
+  };
+  const noImages = { first: null, last: null };
+  const v2 = { id: 'v2', kind: 'video' as const, locked: false, name: 'V2', off: false, solo: false };
+
+  it('goes on the first empty video track from the playhead on the frame grid, as long as the run', () => {
+    const doc = makeDocument({
+      clips: [makeClip('c1')],
+      format: FORMAT_24,
+      tracks: [...makeDocument().tracks, v2],
+    });
+
+    const region = expectDocument(addInvokeRegion(doc, 'r', SECOND + 20_000, run, noImages)).regions[0]!;
+
+    expect(region).toMatchObject({
+      duration: 81 * FRAME_24,
+      id: 'r',
+      keyframes: [],
+      kind: 'free',
+      start: 25 * FRAME_24,
+    });
+    expect(region.trackId).toBe('v2');
+  });
+
+  it('adds a video track after the last one when every video track holds something or is locked', () => {
+    const [v1, a1] = makeDocument().tracks;
+    const doc = makeDocument({
+      clips: [makeClip('c1')],
+      format: FORMAT_24,
+      tracks: [v1!, { ...v2, locked: true }, a1!],
+    });
+
+    const next = expectDocument(addInvokeRegion(doc, 'r', 0, run, noImages));
+
+    expect(next.tracks.map((track) => track.name)).toEqual(['V1', 'V2', 'V3', 'A1']);
+    expect(next.regions[0]!.trackId).toBe(next.tracks[2]!.id);
+  });
+
+  it("takes the panel's frames as keyframes at its ends and sets the format of an empty sequence", () => {
+    const next = expectDocument(addInvokeRegion(makeDocument(), 'r', 0, run, { first: 'a.png', last: 'b.png' }));
+
+    expect(next.format).toMatchObject({ fps: { den: 1, num: 24 }, height: 720, width: 1280 });
+    expect(next.regions[0]!.trackId).toBe('v1');
+    expect(next.regions[0]!.keyframes.map(({ at, image }) => ({ at, image: image.imageName }))).toEqual([
+      { at: 0, image: 'a.png' },
+      { at: 81 * FRAME_24, image: 'b.png' },
+    ]);
+    expect(next.regions[0]!.segments).toHaveLength(1);
   });
 });

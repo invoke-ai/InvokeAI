@@ -22,6 +22,7 @@ import type {
   InvocationRoute,
   InvocationSourceId,
   ResolvedInvocationRoute,
+  OutputDestination,
   ResultDestination,
   UpscaleSourceMetadata,
 } from '@workbench/invocationContracts';
@@ -113,6 +114,7 @@ import type { WorkbenchQueueItem as QueueItem } from './queueHistoryContracts';
 import {
   getChangedValueKeys,
   getRouteAfterHighConfidenceEdit,
+  getRouteForSource,
   isHighConfidenceCanvasEdit,
   isHighConfidenceCanvasEditIntent,
   isHighConfidenceGenerateEdit,
@@ -245,13 +247,14 @@ import {
   writeRegionOrder,
   type RegionOrderSlot,
 } from './floatingWindows';
-import { getSourceIdForWidgetTypeId } from './graphWidgets';
+import { getPlacedWidgetTypeIds, getSourceIdForWidgetTypeId } from './graphWidgets';
 import {
   defaultInvocationRoute,
   getDynamicPromptsExpansionSource,
   isInvocationRouteValid,
   isSameDynamicPromptsExpansionSource,
   isInvocationSourceAvailable,
+  getOutputDestination,
   isResultDestinationAvailable,
   resolveInvocationRoute,
 } from './invocation';
@@ -1373,7 +1376,7 @@ type CanvasStagingFollow = NonNullable<WorkbenchState['canvasStagingFollow']>[st
 
 const NO_STAGING_FOLLOW: CanvasStagingFollow = { framedSlotIds: [], held: false, pinnedSlotId: null };
 
-export type AutoSwitchHolds = Readonly<Record<ResultDestination, boolean>>;
+export type AutoSwitchHolds = Readonly<Record<OutputDestination, boolean>>;
 
 /** Per destination: Preview follows a project's gallery results, its Canvas staging its canvas results. */
 export const getAutoSwitchHolds = (
@@ -3147,7 +3150,11 @@ const switchActiveProjectLayoutPreset = (state: WorkbenchState, preset: LayoutPr
         summary: 'Updated active layout',
         type: 'layout-updated',
       }),
-      invocation: getInvocationAfterLayoutPreset(nextProject.invocation, preset),
+      // Routed by the arrangement laid out: a working copy can differ from the shipped preset (no Timeline, say).
+      invocation: getInvocationAfterLayoutPreset(
+        nextProject.invocation,
+        workingArrangement ? { ...preset, snapshot: workingArrangement } : preset
+      ),
       presetWorkingLayouts: captureOutgoingWorkingLayout(state.account, project, preset.id),
     };
   });
@@ -3164,7 +3171,7 @@ const resetActiveLayoutToSaved = (state: WorkbenchState): WorkbenchState => {
 
 const updateActiveInvocation = (
   state: WorkbenchState,
-  getInvocation: (invocation: InvocationRoute) => InvocationRoute
+  getInvocation: (invocation: InvocationRoute, project: Project) => InvocationRoute
 ): WorkbenchState =>
   updateActiveProject(state, (project) => {
     const nextProject = pushUndo(project, 'Update invocation route');
@@ -3177,7 +3184,7 @@ const updateActiveInvocation = (
         summary: 'Updated invocation source or destination',
         type: 'invocation-updated',
       }),
-      invocation: getInvocation(project.invocation),
+      invocation: getInvocation(project.invocation, project),
     };
   });
 
@@ -3191,7 +3198,11 @@ const applyAutoRouteForEdit = (
     return project;
   }
 
-  const invocation = getRouteAfterHighConfidenceEdit(project.invocation, sourceId);
+  const invocation = getRouteAfterHighConfidenceEdit(
+    project.invocation,
+    sourceId,
+    getPlacedWidgetTypeIds(project).has('timeline')
+  );
 
   return invocation === project.invocation ? project : { ...project, invocation };
 };
@@ -3322,7 +3333,7 @@ const compileInvocationSnapshot = (
     const resolvedValues: UpscaleWidgetValues = { ...currentValues, seed: resolveUpscaleSeed(currentValues) };
     const compiledGraph = compileUpscaleGraph(
       resolvedValues,
-      route.destination,
+      getOutputDestination(route.destination),
       projectSettings,
       randDevice,
       upscaleSourceMetadata?.metadata ?? null
@@ -3391,7 +3402,7 @@ const compileInvocationSnapshot = (
   const compiledGraph = compileGenerateGraph(
     resolvedSettings,
     resolvedSettings.model,
-    route.destination,
+    getOutputDestination(route.destination),
     projectSettings,
     randDevice
   ).graph;
@@ -3762,7 +3773,7 @@ const resumePreviewAutoSwitch = (state: WorkbenchState, projectId: string): Work
 const releaseAutoSwitchHoldForSubmission = (
   state: WorkbenchState,
   projectId: string,
-  destination: ResultDestination
+  destination: OutputDestination
 ): WorkbenchState => {
   const project = state.projects.find((candidate) => candidate.id === projectId);
 
@@ -4006,7 +4017,7 @@ const routeQueueItemPartialResults = (
   holds: AutoSwitchHolds
 ): Project => {
   const queueItem = project.queue.items.find((item) => item.id === queueItemId);
-  const destination = queueItem?.snapshot.destination ?? project.invocation.destination;
+  const destination = queueItem?.snapshot.destination ?? getOutputDestination(project.invocation.destination);
   const previousSelectedSlot = getSelectedCanvasStagingSlot(project);
   const nextProject = updateQueueItem(project, queueItemId, (item) => ({
     ...item,
@@ -4078,7 +4089,7 @@ const routeQueueItemResults = (
 ): Project => {
   const queueItem = sourceProject.queue.items.find((item) => item.id === queueItemId);
   const project = recordWorkflowRunPreview(sourceProject, queueItem, images);
-  const destination = queueItem?.snapshot.destination ?? project.invocation.destination;
+  const destination = queueItem?.snapshot.destination ?? getOutputDestination(project.invocation.destination);
   const previousSelectedSlot = getSelectedCanvasStagingSlot(project);
   const nextProject = updateQueueItem(project, queueItemId, (item) => ({
     ...item,
@@ -4144,7 +4155,7 @@ const enqueueCompiledSnapshot = (
   backendSupportsCancellation: boolean,
   canvasSnapshot?: CanvasStateContractV3,
   prepend = false,
-  keepInvocationRoute = false
+  keepWidgetGraph = false
 ): Project => {
   const submittedAt = now();
   const queueItemId = createId('queue-item');
@@ -4272,7 +4283,7 @@ const enqueueCompiledSnapshot = (
         },
         documentRevision: submittedCanvas.documentRevision,
       },
-      destination: route.destination,
+      destination: getOutputDestination(route.destination),
       filterIntermediateResults: route.sourceId === 'workflow',
       galleryBoardId,
       graph: { id: graph.id, label: graph.label },
@@ -4340,18 +4351,11 @@ const enqueueCompiledSnapshot = (
               positivePrompt: videoSettings.positivePrompt,
             })
           : project.promptHistory,
-    invocation: keepInvocationRoute
-      ? { ...project.invocation, lastSubmittedRunId: queueItemId }
-      : {
-          ...project.invocation,
-          destination: route.destination,
-          lastSubmittedRunId: queueItemId,
-          sourceId: route.sourceId,
-        },
+    // A preview's or Invoke To Other Destination's route is one-shot: the project's own route stays as set.
+    invocation: { ...project.invocation, lastSubmittedRunId: queueItemId },
     queue: { items: [queueItem, ...project.queue.items] },
     widgetGraphs:
-      !keepInvocationRoute &&
-      (route.sourceId === 'generate' || route.sourceId === 'upscale' || route.sourceId === 'video')
+      !keepWidgetGraph && (route.sourceId === 'generate' || route.sourceId === 'upscale' || route.sourceId === 'video')
         ? { ...project.widgetGraphs, [route.sourceId]: cloneGraph(graph) }
         : project.widgetGraphs,
   };
@@ -4377,7 +4381,7 @@ const submitModelOnlyUpscale = (
 ): Project => {
   const route: InvocationRoute = { ...project.invocation, destination: 'gallery', sourceId: 'upscale' };
   const compiled = compileModelOnlyUpscaleGraph({
-    destination: route.destination,
+    destination: 'gallery',
     image,
     scale,
     sourceMetadata,
@@ -5052,7 +5056,9 @@ const reduceWorkbenchAction = (
         return state;
       }
 
-      return updateActiveInvocation(state, (invocation) => ({ ...invocation, sourceId: action.sourceId }));
+      return updateActiveInvocation(state, (invocation, project) =>
+        getRouteForSource(invocation, action.sourceId, getPlacedWidgetTypeIds(project).has('timeline'))
+      );
     }
     case 'setInvocationDestination': {
       return updateActiveInvocation(state, (invocation) => ({ ...invocation, destination: action.destination }));

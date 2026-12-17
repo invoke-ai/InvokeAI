@@ -26,7 +26,7 @@ import { getApiErrorMessage } from '@platform/transport/http';
 import type { PrepareCanvasInvocationArgs } from './widgets/canvas/invoke/prepareCanvasInvocation';
 import type { WorkbenchCommands } from './workbenchStore';
 
-import { getDynamicPromptsExpansionSource } from './invocation';
+import { getDynamicPromptsExpansionSource, getOutputDestination } from './invocation';
 import { captureInvocationRuntimeInputs } from './invocationPreparation';
 import { getActiveProjectWorkflow } from './projectWorkflows';
 import { getEffectiveProjectSettings, PROJECT_SETTINGS_OWNER } from './settings/projectSettings';
@@ -343,7 +343,7 @@ const dispatchResolvedInvocation = async (
     const canvasValues = getResolvedProjectWidgetValues(project, 'canvas', scopedDefaults);
     await prepareCanvasInvocation({
       compositing: readCanvasCompositingSettings(canvasValues),
-      destination: route.destination,
+      destination: getOutputDestination(route.destination),
       commands,
       formatCanvasInvocationFailure,
       generateValues: getProjectWidgetValues(project, 'generate'),
