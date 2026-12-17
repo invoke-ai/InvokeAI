@@ -36,28 +36,31 @@ def test_auto_slicing_uses_the_latent_devices_raw_free_memory(monkeypatch, devic
 
 
 @pytest.mark.parametrize(
-    ("mode", "mps", "free", "expected"),
+    ("mode", "device_name", "free", "expected"),
     [
-        ("auto", False, 4607, ["max"]),
-        ("auto", False, 4608, ["disabled"]),
-        ("auto", True, 4607, []),
-        ("sliced", True, 4608, ["max"]),
-        ("sliced", False, 4608, ["balanced"]),
+        ("auto", "cpu", 4607, ["max"]),
+        ("auto", "cpu", 4608, ["disabled"]),
+        ("auto", "mps", 4607, []),
+        ("auto", "cuda", 0, []),
+        ("auto", "xpu", 0, []),
+        ("sliced", "mps", 4608, ["max"]),
+        ("sliced", "cpu", 4608, ["balanced"]),
     ],
 )
-def test_pipeline_preserves_automatic_and_explicit_slicing_rules(monkeypatch, mode, mps, free, expected):
+def test_pipeline_preserves_automatic_and_explicit_slicing_rules(monkeypatch, mode, device_name, free, expected):
     settings = SimpleNamespace(attention_type=mode, attention_slice_size="auto")
     monkeypatch.setattr(diffusers_pipeline, "get_config", lambda: settings)
-    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: device_name == "mps")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(psutil, "virtual_memory", lambda: SimpleNamespace(free=free, available=65536))
     changes = []
     pipeline = SimpleNamespace(
-        unet=SimpleNamespace(device=torch.device("mps" if mps else "cpu")),
+        # The device of a UNet whose first layer the model cache left in RAM: it must not count.
+        unet=SimpleNamespace(device=torch.device("cpu")),
         enable_attention_slicing=lambda slice_size: changes.append(slice_size),
         disable_attention_slicing=lambda: changes.append("disabled"),
     )
-    # In auto mode the UNet supplies the device, even if the latent tensor is stored elsewhere.
-    latents = torch.empty((1, 4, 2, 3), dtype=torch.float16, device="meta" if mode == "auto" else "cpu")
+    tensor = torch.empty((1, 4, 2, 3), dtype=torch.float16)
+    latents = SimpleNamespace(device=torch.device(device_name), size=tensor.size, element_size=tensor.element_size)
     diffusers_pipeline.StableDiffusionGeneratorPipeline._adjust_memory_efficient_attention(pipeline, latents)
     assert changes == expected
