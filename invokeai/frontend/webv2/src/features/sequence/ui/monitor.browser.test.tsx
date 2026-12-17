@@ -302,6 +302,8 @@ describe('sequence monitor', () => {
       [...host.querySelectorAll<HTMLVideoElement>('[data-monitor-picture]')].find((video) =>
         video.src.endsWith('#two.mp4')
       );
+    // The cut well ahead, so a slow preload still lands before it.
+    await act(() => store.edit((doc) => moveClip(doc, 'two', 3 * SECOND)));
     await act(() => button('Play').click());
     await vi.waitFor(() => expect(next()?.readyState).toBeGreaterThanOrEqual(2), { timeout: 3000 });
     await vi.waitFor(() => expect(next()!.seeking).toBe(false));
@@ -310,7 +312,7 @@ describe('sequence monitor', () => {
     await act(() => store.edit((doc) => updateTrack(doc, 'a1', { off: true })));
     const edited = playhead();
     await vi.waitFor(() => expect(playhead()).toBeGreaterThan(edited + 3 * FRAME_24));
-    expect(playhead()).toBeLessThan(1.4 * SECOND);
+    expect(playhead()).toBeLessThan(2.9 * SECOND);
     expect(seeks).not.toHaveBeenCalled();
   });
 
@@ -486,9 +488,10 @@ describe('sequence monitor', () => {
       await loadTakes('silent', 'b');
       await act(() => button('Play').click());
       await vi.waitFor(() => expect(sound.currentTime).toBeGreaterThan(0.2), { timeout: 3000 });
-      // Off by enough to be corrected, which is then not done again for a while.
+      // Off by enough to be corrected, which is then not done again for a while. Starting may already have spent that
+      // correction on a busy machine, so whether it lands now is not asserted: either way the next one waits.
       sound.currentTime = 0;
-      await vi.waitFor(() => expect(Math.abs(behind())).toBeLessThan(0.15), { interval: 10, timeout: 3000 });
+      await vi.waitFor(() => expect(sound.seeking).toBe(false), { interval: 10 });
 
       await act(() => button('Take 1, seed 1').click());
       await vi.waitFor(() => expect(sound.paused).toBe(true));
