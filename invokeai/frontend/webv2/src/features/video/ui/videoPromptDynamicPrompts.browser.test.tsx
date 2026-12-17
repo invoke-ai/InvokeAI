@@ -21,9 +21,9 @@ const parseDynamicPrompts = vi.hoisted(() => vi.fn());
 
 vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  useSelectedGalleryImage: () => null,
   useGenerationUi: () => ({
     capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
-    gallery: { selectedImage: null },
     models: { catalog: [], ensureLoaded: vi.fn() },
     notifications: { reportError: vi.fn(), undoable: vi.fn() },
     project: { activeProjectId: 'project-1' },

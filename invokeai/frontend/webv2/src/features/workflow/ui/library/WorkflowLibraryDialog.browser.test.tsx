@@ -253,6 +253,7 @@ vi.mock('@features/workflow/data/libraryBrowseStore', async (original) => {
     ensureWorkflowLibraryBrowseLoaded: browse.ensureWorkflowLibraryBrowseLoaded,
     loadWorkflowLibraryPlaceTotals: browse.loadWorkflowLibraryPlaceTotals,
     getWorkflowLibraryBrowseSnapshot: store.getSnapshot,
+    getWorkflowLibraryScrollAnchor: () => null,
     loadWorkflowLibraryRange: browse.loadWorkflowLibraryRange,
     refreshWorkflowLibraryBrowse: vi.fn(() => Promise.resolve()),
     rememberWorkflowLibraryScroll: vi.fn(),

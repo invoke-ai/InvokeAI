@@ -23,6 +23,7 @@ import {
   getExternalModeReason,
   getExternalProviderNodeType,
   getFlux2ComponentSource,
+  getFlux2StandaloneEncoder,
   getGenerationDimensions,
   getGenerationValidationReasons,
   isStrengthOnlyIPAdapterBase,
@@ -37,11 +38,10 @@ import {
   isErnieImageMistralEncoder,
   isGgufQwen3Vl4bEncoder,
   isGgufQwen3Vl8bEncoder,
-  isFlux2MistralEncoder,
-  isFlux2Qwen3EncoderForModel,
   isQwen3Vl4bVisionTower,
   isQwen3Vl8bEncoder,
   isQwen3Vl8bVisionTower,
+  isMiniMaxH3ImageEncoder,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
   isVisionTextLlm,
@@ -69,6 +69,7 @@ import {
   toGraphContract,
 } from './graphBuilder';
 import { addKrea2ConditioningEnhancers } from './krea2Conditioning';
+import { getMiniMaxH3ImageCanvasSize } from './minimaxH3ImageCanvas';
 import { addPidDecode, getPidDenoiseSize, getPidMetadata, shouldUsePidDecode } from './pidGraph';
 import { getCompelPromptNodeType } from './prompt/compel';
 import { getEffectiveReferenceImage, getEnabledReferenceImages } from './referenceImage';
@@ -96,6 +97,9 @@ const FLUX2_ENCODE_TYPE = 'flux2_vae_encode';
 /** Qwen-Image's VAE encode; Krea-2 shares the Qwen-Image VAE. Canvas and reference-image encodes use it alike. */
 const QWEN_IMAGE_ENCODE_TYPE = 'qwen_image_i2l';
 const QWEN_IMAGE_2_1_ENCODE_TYPE = 'qwen_image_2_1_i2l';
+const MINIMAX_H3_IMAGE_ENCODE_TYPE = 'minimax_h3_image_i2l';
+/** The denoise's fixed schedule; the metadata records it where other families record their steps. */
+const MINIMAX_H3_IMAGE_STEPS = 6;
 
 const toImageField = (image: GenerateReferenceImageAsset) => ({
   image_name: getEffectiveReferenceImage(image).image_name,
@@ -387,7 +391,9 @@ type GenerateGraphBuilder = (
   settings: GenerateSettings,
   model: MainModelConfig,
   outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
+  projectSettings: GenerationProjectSettings,
+  /** Canvas sizes the frame itself and resizes the result to the bbox, so the builder must not grow it again. */
+  options?: { sizeIsFinal?: boolean }
 ) => FamilyGraph;
 
 /** What a decode hook is handed: the latents to decode, the VAE and what PiD conditions its decode on. */
@@ -734,7 +740,6 @@ const buildSdPipeline = (input: FamilyPipelineInput, extras: SdPipelineExtras = 
     },
     layoutPrompt: null,
     output,
-    vaeModel: vaeOverride,
   };
 };
 
@@ -790,7 +795,7 @@ const buildSDGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediat
         }
       : {}),
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
-    ...(refiner ? getRefinerMetadata(settings, model, refiner) : {}),
+    ...(refiner ? getRefinerMetadata(settings, model) : {}),
     scheduler,
   });
   addReferenceImageMetadata(graph, settings);
@@ -866,11 +871,7 @@ const buildSD3Graph = (
   addEdge(graph, negCond, 'conditioning', denoise, 'negative_conditioning');
   addEdge(graph, seed, 'value', denoise, 'seed');
   addMetadata(graph, output, settings, model, 'sd3_txt2img', projectSettings, {
-    clip_g_model: modelLoader.clip_g_model,
-    clip_l_model: modelLoader.clip_l_model,
     scheduler: undefined,
-    t5_encoder: modelLoader.t5_encoder_model,
-    vae: vaeModel ?? undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
 
@@ -958,7 +959,6 @@ const buildFluxPipeline = (input: FamilyPipelineInput, extras: PipelineExtras = 
   addEdge(graph, seed, 'value', denoise, 'seed');
 
   return {
-    components: { clipEmbedModel, t5EncoderModel },
     conditioning: {
       fluxReduxCollector: null,
       ipAdapterCollector: null,
@@ -972,7 +972,6 @@ const buildFluxPipeline = (input: FamilyPipelineInput, extras: PipelineExtras = 
     latents: { encodeType: 'flux_vae_encode', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
     output,
-    vaeModel,
   };
 };
 
@@ -982,21 +981,18 @@ const buildFluxGraph: GenerateGraphBuilder = (settings, model, outputIsIntermedi
     toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
     { decode: getGenerateDecode(settings, model, outputIsIntermediate), denoiseFields: dype }
   );
-  const { components, denoise, graph, output, vaeModel } = pipeline;
+  const { denoise, graph, output } = pipeline;
 
   // Generation validation has checked that the enabled Kontext references belong to this model.
   addFluxKontextReferenceImages(graph, settings, denoise, 'flux_kontext_reference_image');
   const ipAdapterCollector = addIPAdapterReferenceImages(graph, settings, model, denoise);
   const fluxReduxCollector = addFluxReduxReferenceImages(graph, settings, model, denoise);
   addMetadata(graph, output, settings, model, 'flux_txt2img', projectSettings, {
-    clip_embed_model: components.clipEmbedModel ?? undefined,
     guidance: settings.cfgScale,
     ...dype,
     // Recorded even when off, so recall can restore it over a preset the panel has since turned on.
     dype_preset: settings.fluxDypePreset,
     scheduler: coerceSchedulerForGraph(model, settings.scheduler),
-    t5_encoder: components.t5EncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
   addReferenceImageMetadata(graph, settings);
@@ -1009,15 +1005,9 @@ const buildFlux2Pipeline = (input: FamilyPipelineInput, extras: PipelineExtras =
   const isDev = model.variant === 'dev';
   const sourceModel = getFlux2ComponentSource(model, settings);
   const hasBundledComponents = isBundledFlux2Main(model) || sourceModel;
-  const mistralEncoderModel =
-    settings.mistralEncoderModel && isFlux2MistralEncoder(settings.mistralEncoderModel)
-      ? settings.mistralEncoderModel
-      : null;
-  const qwen3EncoderModel =
-    !isDev && settings.qwen3EncoderModel && isFlux2Qwen3EncoderForModel(model)(settings.qwen3EncoderModel)
-      ? settings.qwen3EncoderModel
-      : null;
-  const encoderModel = isDev ? mistralEncoderModel : qwen3EncoderModel;
+  // Both loaders take a source only for a main that bundles no components, so a pick left in the panel never loads.
+  const loaderSource = isBundledFlux2Main(model) ? undefined : sourceModel;
+  const encoderModel = getFlux2StandaloneEncoder(model, settings);
   const vaeModel = getCompatibleVae(settings, model);
 
   if (!hasBundledComponents && (!vaeModel || !encoderModel)) {
@@ -1035,8 +1025,8 @@ const buildFlux2Pipeline = (input: FamilyPipelineInput, extras: PipelineExtras =
     isDev
       ? {
           id: 'model_loader',
-          mistral_encoder_model: mistralEncoderModel ?? undefined,
-          mistral_source_model: sourceModel,
+          mistral_encoder_model: encoderModel ?? undefined,
+          mistral_source_model: loaderSource,
           model,
           type: 'flux2_dev_model_loader',
           vae_model: vaeModel ?? undefined,
@@ -1044,8 +1034,8 @@ const buildFlux2Pipeline = (input: FamilyPipelineInput, extras: PipelineExtras =
       : {
           id: 'model_loader',
           model,
-          qwen3_encoder_model: qwen3EncoderModel ?? undefined,
-          qwen3_source_model: sourceModel,
+          qwen3_encoder_model: encoderModel ?? undefined,
+          qwen3_source_model: loaderSource,
           type: 'flux2_klein_model_loader',
           vae_model: vaeModel ?? undefined,
         }
@@ -1102,7 +1092,6 @@ const buildFlux2Pipeline = (input: FamilyPipelineInput, extras: PipelineExtras =
   addEdge(graph, seed, 'value', denoise, 'seed');
 
   return {
-    components: { mistralEncoderModel, qwen3EncoderModel, sourceModel },
     conditioning: {
       fluxReduxCollector: null,
       ipAdapterCollector: null,
@@ -1116,7 +1105,6 @@ const buildFlux2Pipeline = (input: FamilyPipelineInput, extras: PipelineExtras =
     latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
     output,
-    vaeModel,
   };
 };
 
@@ -1125,15 +1113,11 @@ const buildFlux2Graph: GenerateGraphBuilder = (settings, model, outputIsIntermed
     toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
     { decode: getGenerateDecode(settings, model, outputIsIntermediate) }
   );
-  const { components, denoise, graph, output, vaeModel } = pipeline;
+  const { denoise, graph, output } = pipeline;
 
   addFluxKontextReferenceImages(graph, settings, denoise, 'flux2_reference_image');
   addMetadata(graph, output, settings, model, 'flux2_txt2img', projectSettings, {
-    ...(model.variant === 'dev'
-      ? { mistral_encoder: components.mistralEncoderModel ?? undefined }
-      : { qwen3_encoder: components.qwen3EncoderModel ?? undefined, qwen3_source: components.sourceModel }),
-    scheduler: coerceSchedulerForGraph(model, settings.scheduler),
-    vae: vaeModel ?? undefined,
+    scheduler: denoise.scheduler,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
   addReferenceImageMetadata(graph, settings);
@@ -1207,11 +1191,12 @@ const buildErnieImageGraph = (
   const modelLoader = addNode(graph, {
     id: 'model_loader',
     model,
-    text_encoder_model: mistralEncoderModel ?? undefined,
+    // A Diffusers pipeline loads both from itself, so a pick left in the panel never reaches the loader.
+    text_encoder_model: isDiffusers ? undefined : (mistralEncoderModel ?? undefined),
     type: 'ernie_image_model_loader',
     // Unload the unused enhancer because it cannot idle-offload.
     use_prompt_enhancer: false,
-    vae_model: vaeModel ?? undefined,
+    vae_model: isDiffusers ? undefined : (vaeModel ?? undefined),
   });
   // ERNIE-Image LoRAs train the transformer only; the Ministral encoder field carries none.
   const loraSource = activeLoras.length
@@ -1248,9 +1233,7 @@ const buildErnieImageGraph = (
 
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
-  addMetadata(graph, output, settings, model, 'ernie_image_txt2img', projectSettings, {
-    mistral_encoder: mistralEncoderModel ?? undefined,
-  });
+  addMetadata(graph, output, settings, model, 'ernie_image_txt2img', projectSettings);
 
   return {
     conditioning: null,
@@ -1284,7 +1267,8 @@ const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePip
   const activeLoras = getActiveCompatibleLoras(settings, model);
   const useCfg = settings.cfgScale > 1;
   const modelLoader = addNode(graph, {
-    component_source: sourceModel,
+    // A Diffusers main supplies its own VAE and encoder before any source, so a pick left in the panel never loads.
+    component_source: model.format === 'diffusers' ? undefined : sourceModel,
     id: 'model_loader',
     model,
     qwen_vl_encoder_model: settings.qwenVLEncoderModel ?? undefined,
@@ -1335,7 +1319,6 @@ const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePip
   addEdge(graph, seed, 'value', denoise, 'seed');
 
   return {
-    components: { sourceModel },
     conditioning: null,
     denoise,
     denoiseSize: input.denoiseSize,
@@ -1344,7 +1327,6 @@ const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePip
     layoutPrompt: null,
     output,
     positiveEncoder: posCond,
-    vaeModel,
   };
 };
 
@@ -1360,7 +1342,7 @@ const buildQwenImageGraph: GenerateGraphBuilder = (settings, model, outputIsInte
         settings.qwenImageEncoderQuantization === 'none' ? {} : { quantization: settings.qwenImageEncoderQuantization },
     }
   );
-  const { components, denoise, graph, output, positiveEncoder: posCond, vaeModel } = pipeline;
+  const { denoise, graph, output, positiveEncoder: posCond } = pipeline;
   // The VAE the graph decodes with, which encodes the edit reference too.
   const vae = pipeline.latents.vae;
   const qwenReferenceImages =
@@ -1407,11 +1389,8 @@ const buildQwenImageGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     }
   }
   addMetadata(graph, output, settings, model, 'qwen_image_txt2img', projectSettings, {
-    qwen_image_component_source: components.sourceModel,
     qwen_image_quantization: settings.qwenImageEncoderQuantization,
-    qwen_image_qwen_vl_encoder: settings.qwenVLEncoderModel ?? undefined,
     qwen_image_shift: settings.qwenImageShift ?? 'auto',
-    qwen_image_vae: vaeModel ?? undefined,
     scheduler: undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
@@ -1498,7 +1477,6 @@ const buildZImagePipeline = (input: FamilyPipelineInput, extras: ConditionedPipe
   addEdge(graph, seed, 'value', denoise, 'seed');
 
   return {
-    components: { qwen3EncoderModel, sourceModel },
     conditioning: {
       fluxReduxCollector: null,
       ipAdapterCollector: null,
@@ -1512,7 +1490,6 @@ const buildZImagePipeline = (input: FamilyPipelineInput, extras: ConditionedPipe
     latents: { encodeType: 'z_image_i2l', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
     output,
-    vaeModel,
   };
 };
 
@@ -1542,13 +1519,10 @@ const buildZImageGraph: GenerateGraphBuilder = (settings, model, outputIsInterme
           : undefined,
     }
   );
-  const { components, graph, output, vaeModel } = pipeline;
+  const { graph, output } = pipeline;
 
   addMetadata(graph, output, settings, model, 'z_image_txt2img', projectSettings, {
-    qwen3_encoder: components.qwen3EncoderModel ?? undefined,
-    qwen3_source: components.sourceModel,
     scheduler: coerceSchedulerForGraph(model, settings.scheduler),
-    vae: vaeModel ?? undefined,
     z_image_seed_variance_enabled: settings.zImageSeedVarianceEnabled,
     z_image_seed_variance_randomize_percent: settings.zImageSeedVarianceRandomizePercent,
     z_image_seed_variance_strength: settings.zImageSeedVarianceStrength,
@@ -1632,7 +1606,6 @@ const buildAnimaPipeline = (input: FamilyPipelineInput) => {
   addEdge(graph, denoise, 'latents', output, 'latents');
 
   return {
-    components: { qwen35EncoderModel, qwen3EncoderModel },
     conditioning: {
       fluxReduxCollector: null,
       ipAdapterCollector: null,
@@ -1646,7 +1619,6 @@ const buildAnimaPipeline = (input: FamilyPipelineInput) => {
     latents: { encodeType: 'anima_i2l', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
     output,
-    vaeModel,
   };
 };
 
@@ -1657,14 +1629,11 @@ const buildAnimaGraph: GenerateGraphBuilder = (settings, model, outputIsIntermed
       width: settings.width,
     })
   );
-  const { components, denoise, graph, output, vaeModel } = pipeline;
+  const { denoise, graph, output } = pipeline;
   const ipAdapterCollector = addIPAdapterReferenceImages(graph, settings, model, denoise);
 
   addMetadata(graph, output, settings, model, 'anima_txt2img', projectSettings, {
-    qwen3_encoder: components.qwen3EncoderModel,
-    ...(components.qwen35EncoderModel ? { qwen3_5_encoder: components.qwen35EncoderModel } : {}),
     scheduler: coerceSchedulerForGraph(model, settings.scheduler),
-    vae: vaeModel,
   });
   addReferenceImageMetadata(graph, settings);
 
@@ -1797,7 +1766,7 @@ const buildKrea2Pipeline = (input: FamilyPipelineInput, extras: Krea2PipelineExt
   addEdge(graph, denoise, 'latents', output, 'latents');
 
   return {
-    components: { loadsLoras: activeLoras.length > 0, qwen3VlEncoderModel, qwen3VlVisionTowerModel },
+    components: { loadsLoras: activeLoras.length > 0 },
     conditioning: {
       fluxReduxCollector: null,
       ipAdapterCollector: null,
@@ -1811,7 +1780,6 @@ const buildKrea2Pipeline = (input: FamilyPipelineInput, extras: Krea2PipelineExt
     latents: { encodeType: QWEN_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
     output,
-    vaeModel,
   };
 };
 
@@ -1827,7 +1795,7 @@ const buildKrea2Graph: GenerateGraphBuilder = (settings, model, outputIsIntermed
       visionTower: settings.qwen3VLVisionTowerModel,
     }
   );
-  const { components, conditioning, denoise, graph, output, vaeModel } = pipeline;
+  const { components, conditioning, denoise, graph, output } = pipeline;
   // The VAE the graph decodes with, which encodes the references too.
   const vaeSource = pipeline.latents.vae.node;
   // Validation keeps edit and style references apart; the denoise refuses the two together.
@@ -1877,9 +1845,6 @@ const buildKrea2Graph: GenerateGraphBuilder = (settings, model, outputIsIntermed
     krea2_seed_variance_strength: settings.krea2SeedVarianceStrength,
     ...(styleReference ? { krea2_style_strength: styleReference.config.styleStrength } : {}),
     ...(referenceKvCache === undefined ? {} : { krea2_reference_kv_cache: referenceKvCache }),
-    qwen3_vl_encoder: components.qwen3VlEncoderModel ?? undefined,
-    qwen3_vl_vision_tower: components.qwen3VlVisionTowerModel ?? undefined,
-    vae: vaeModel ?? undefined,
   });
   addReferenceImageMetadata(graph, settings);
 
@@ -1948,11 +1913,7 @@ const buildQwenImage21Graph = (
     modelLoader,
   });
   // The denoise adds its prefix-cache mode to the record, so metadata passes through it.
-  addMetadata(graph, denoise, settings, model, 'qwen_image_2_1_txt2img', projectSettings, {
-    qwen3_vl_encoder: qwen3VlEncoderModel ?? undefined,
-    qwen3_vl_vision_tower: qwen3VlVisionTowerModel ?? undefined,
-    vae: vaeModel ?? undefined,
-  });
+  addMetadata(graph, denoise, settings, model, 'qwen_image_2_1_txt2img', projectSettings, {});
   addEdge(graph, denoise, 'metadata', output, 'metadata');
   addReferenceImageMetadata(graph, settings);
 
@@ -2020,6 +1981,103 @@ const addQwenImage21ReferenceImages = (
     addEdge(graph, imageCollect, 'collection', conditioning, 'reference_images');
   }
   addEdge(graph, latentsCollect, 'collection', nodes.denoise, 'reference_latents');
+};
+
+const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
+  settings,
+  model,
+  outputIsIntermediate,
+  projectSettings,
+  options
+) => {
+  const { grid, max } = getGenerationDimensions(model);
+  const requested = { height: settings.height, width: settings.width };
+  // A request below the model's minimum area is denoised on a larger canvas and resized back after the decode.
+  const canvas = options?.sizeIsFinal ? requested : getMiniMaxH3ImageCanvasSize(requested, grid, max);
+  const needsResize = canvas.width !== requested.width || canvas.height !== requested.height;
+  const componentSource = getCompatibleComponentSource(settings, model);
+  const encoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isMiniMaxH3ImageEncoder);
+  const referenceImages = getEnabledReferenceImages(settings.referenceImages, 'minimax_h3_image_reference_image');
+
+  const graph: BackendGraphContract = { edges: [], id: createId('minimax_h3_image_graph'), nodes: {} };
+  // Positive-only: the model is distilled to one pass, so there is no negative prompt and no guidance.
+  const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const modelLoader = addNode(graph, {
+    // A Diffusers main supplies itself; naming it again would only record it twice.
+    component_source: componentSource && componentSource.key !== model.key ? componentSource : undefined,
+    id: 'model_loader',
+    model,
+    qwen3_vl_encoder_model: encoderModel ?? undefined,
+    type: 'minimax_h3_image_model_loader',
+  });
+  const activeLoras = getActiveCompatibleLoras(settings, model);
+  const loraSource = activeLoras.length
+    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'minimax_h3_image_lora_collection_loader', modelLoader, [
+        'transformer',
+      ])
+    : modelLoader;
+  const posCond = addNode(graph, {
+    id: 'pos_cond',
+    // The encoder reads the references through its vision tower; the denoise encodes them with the VAE itself.
+    ...(referenceImages.length > 0
+      ? { reference_images: referenceImages.map(({ config }) => toImageField(config.image!)) }
+      : {}),
+    type: 'minimax_h3_image_text_encoder',
+  });
+  const denoise = addNode(graph, {
+    height: canvas.height,
+    id: 'denoise_latents',
+    type: 'minimax_h3_image_denoise',
+    width: canvas.width,
+  });
+  const decode = addNode(graph, {
+    id: needsResize ? 'minimax_h3_image_l2i' : 'canvas_output',
+    is_intermediate: needsResize || outputIsIntermediate,
+    type: 'minimax_h3_image_l2i',
+    use_cache: false,
+  });
+  const output = needsResize
+    ? addNode(graph, {
+        height: requested.height,
+        id: 'canvas_output',
+        is_intermediate: outputIsIntermediate,
+        resample_mode: 'lanczos',
+        type: 'img_resize',
+        use_cache: false,
+        width: requested.width,
+      })
+    : decode;
+
+  addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
+  addEdge(graph, modelLoader, 'text_encoder', posCond, 'text_encoder');
+  addEdge(graph, modelLoader, 'vae', decode, 'vae');
+  if (referenceImages.length > 0) {
+    addEdge(graph, modelLoader, 'vae', denoise, 'vae');
+  }
+  addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
+  addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
+  addEdge(graph, seed, 'value', denoise, 'seed');
+  addEdge(graph, denoise, 'latents', decode, 'latents');
+  if (needsResize) {
+    addEdge(graph, decode, 'image', output, 'image');
+  }
+  // The denoise records its own mode, steps and LoRAs on top of this record, so the metadata passes through it.
+  addMetadata(graph, denoise, settings, model, 'minimax_h3_image_txt2img', projectSettings, {
+    cfg_scale: undefined,
+    scheduler: undefined,
+    steps: MINIMAX_H3_IMAGE_STEPS,
+  });
+  addEdge(graph, denoise, 'metadata', output, 'metadata');
+  addReferenceImageMetadata(graph, settings);
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: canvas,
+    graph,
+    latents: { encodeType: MINIMAX_H3_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+  };
 };
 
 interface MossImagePipelineExtras extends PipelineExtras {
@@ -2099,7 +2157,6 @@ const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePip
   addEdge(graph, seed, 'value', denoise, 'seed');
 
   return {
-    components: { qwen35EncoderModel },
     conditioning: null,
     denoise,
     denoiseSize: input.denoiseSize,
@@ -2107,7 +2164,6 @@ const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePip
     latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null as BackendInvocationContract | null,
     output,
-    vaeModel,
   };
 };
 
@@ -2134,12 +2190,10 @@ const buildMossImageGraph: GenerateGraphBuilder = (settings, model, outputIsInte
       },
     }
   );
-  const { components, graph, output, vaeModel } = pipeline;
+  const { graph, output } = pipeline;
 
   addMetadata(graph, output, settings, model, 'moss_image_txt2img', projectSettings, {
     moss_image_uncond_skip_layers: [...settings.mossImageUncondSkipLayers],
-    qwen3_5_encoder: components.qwen35EncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
   const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
@@ -2250,9 +2304,6 @@ const buildFlux3Graph = (
   const metadata = addMetadata(graph, output, settings, model, 'flux3_txt2img', projectSettings, {
     // FLUX.3 offers no scheduler: its denoise node always runs the reference Euler sampler.
     scheduler: 'euler',
-    ...(upsamplerModel ? { flux3_prompt_upsampler: toModelIdentifier(upsamplerModel) } : {}),
-    qwen3_vl_encoder: qwen3VlEncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
   if (upsamplerModel) {
@@ -2343,12 +2394,10 @@ const buildIdeogram4Graph = (
     steps: sampling.steps,
     ideogram4_color_palette: settings.ideogram4ColorPalette,
     ideogram4_guidance_scale: settings.ideogram4GuidanceScale ?? null,
-    ideogram4_mu: settings.ideogram4Mu ?? null,
+    // The backend reads exactly 0 as unset and uses the preset's mu, so it records no mu for 0.
+    ...(settings.ideogram4Mu === null || settings.ideogram4Mu === 0 ? {} : { ideogram4_mu: settings.ideogram4Mu }),
     ideogram4_sampler_preset: settings.ideogram4SamplerPreset,
     ideogram4_steps: settings.ideogram4Steps ?? null,
-    ideogram4_unconditional_model: isDiffusers ? undefined : (unconditionalModel ?? undefined),
-    qwen3_vl_encoder: qwen3VlEncoderModel ?? undefined,
-    vae: vaeModel ?? undefined,
   });
   // Record the caption the encoder saw; the positive prompt alone does not show regions or palette.
   addEdge(graph, captionBuilder, 'value', metadata, 'ideogram4_caption');
@@ -2383,7 +2432,8 @@ const buildWanGraph = (
   const { negativePrompt, positivePrompt, seed } = addPromptAndSeedNodes(graph);
   const activeLoras = getActiveCompatibleLoras(settings, model);
   const modelLoader = addNode(graph, {
-    component_source: sourceModel,
+    // A Diffusers main supplies its own VAE and encoder before any source, so the main is no source of its own either.
+    component_source: model.format === 'diffusers' ? undefined : sourceModel,
     id: 'model_loader',
     model,
     // The second A14B expert. Omitted, the high-noise expert covers the whole schedule.
@@ -2421,11 +2471,7 @@ const buildWanGraph = (
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
   addMetadata(graph, output, settings, model, 'wan_txt2img', projectSettings, {
-    vae: vaeModel ?? undefined,
-    wan_component_source: sourceModel,
     wan_guidance_scale_low_noise: settings.wanGuidanceScaleLowNoise ?? null,
-    wan_t5_encoder_model: wanT5EncoderModel ?? undefined,
-    wan_transformer_low_noise: lowNoiseModel ?? undefined,
   });
 
   return {
@@ -2522,6 +2568,7 @@ export const GRAPH_BUILDERS = {
   flux3: buildFlux3Graph,
   anima: buildAnimaGraph,
   'moss-image': buildMossImageGraph,
+  'minimax-h3-image': buildMiniMaxH3ImageGraph,
   wan: buildWanGraph,
 } satisfies Record<SupportedGenerateBase, GenerateGraphBuilder>;
 

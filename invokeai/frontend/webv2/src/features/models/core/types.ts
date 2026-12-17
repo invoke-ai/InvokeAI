@@ -25,6 +25,7 @@ export type ModelBase =
   | 'krea-2'
   | 'anima'
   | 'moss-image'
+  | 'minimax-h3-image'
   /** Wan 2.2. A video architecture, used here for image generation at `num_frames=1`. */
   | 'wan'
   /** MiniMax H3. A video architecture that generates video with synchronized audio. */
@@ -109,7 +110,7 @@ export interface MainModelDefaultSettings {
   height?: number | null;
   guidance?: number | null;
   fp8_storage?: boolean | null;
-  /** Default component models by slot name (`generation/core/componentDefaults`), each a model key; null when none. */
+  /** Default component models by slot name (`generation/core/componentSlots`), each a model key; null when none. */
   components?: Record<string, string> | null;
 }
 

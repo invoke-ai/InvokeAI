@@ -4,6 +4,7 @@ export {
   calculateNewSize,
   clampAnimaInpaintAdapterWeight,
   clampDimension,
+  fitDimensions,
   cloneGenerateWidgetValues,
   DEFAULT_LORA_WEIGHT_CONFIG,
   DEFAULT_NEGATIVE_PROMPT_HEIGHT_PX,
@@ -54,6 +55,8 @@ export {
   coerceSchedulerForGraph,
   createReferenceImageId,
   getCompatibleReferenceImages,
+  getComponentSlotsSuppliedByRecord,
+  getSourceSuppliableSlots,
   getDefaultGenerateSettings,
   getDenoisingStartClipping,
   type StepClipping,
@@ -66,6 +69,7 @@ export {
   getModelDefaultFills,
   isComponentCompatibleWithModel,
   getDimensionGrid,
+  getDimensionMax,
   getGenerationDimensions,
   getGenerateInvocationIssues,
   getGenerationModelAvailabilityReasons,
@@ -99,7 +103,7 @@ export {
   type GenerationIssue,
   type GenerationIssueFix,
 } from './core/generationIssues';
-export { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot } from './core/componentDefaults';
+export { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot, getComponentSlot } from './core/componentSlots';
 export {
   describeExternalCanvasRefusal,
   GEMINI_TEMPERATURE_MAX,

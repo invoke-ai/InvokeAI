@@ -93,13 +93,27 @@ export const serializeProjectDocumentV3 = (project: Project): ProjectDocumentV3 
   return document;
 };
 
-export const serializeProjectDocumentV3Json = (
-  project: Project
-): { byteSize: number; document: ProjectDocumentV3; documentJson: string } => {
-  const document = serializeProjectDocumentV3(project);
-  const documentJson = JSON.stringify(document);
+type SerializedProjectDocumentV3 = Readonly<{ byteSize: number; document: ProjectDocumentV3; documentJson: string }>;
 
-  return { byteSize: new TextEncoder().encode(documentJson).byteLength, document, documentJson };
+const utf8 = new TextEncoder();
+/**
+ * Projects are immutable per identity, so each serializes once however many saves and unload checkpoints read it, and
+ * comparisons against an earlier result of the same project compare one string with itself. Callers never mutate it.
+ */
+const serializedProjects = new WeakMap<Project, SerializedProjectDocumentV3>();
+
+export const serializeProjectDocumentV3Json = (project: Project): SerializedProjectDocumentV3 => {
+  let serialized = serializedProjects.get(project);
+
+  if (!serialized) {
+    const document = serializeProjectDocumentV3(project);
+    const documentJson = JSON.stringify(document);
+
+    serialized = { byteSize: utf8.encode(documentJson).byteLength, document, documentJson };
+    serializedProjects.set(project, serialized);
+  }
+
+  return serialized;
 };
 
 /** Keeps fields this client does not know, minus session state, stamped with the current schema. */

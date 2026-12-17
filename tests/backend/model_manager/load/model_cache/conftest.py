@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -13,6 +14,16 @@ def _no_windows_video_memory_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     making the expected figures depend on the machine running the suite. Tests of the cap patch it back in.
     """
     monkeypatch.setattr("invokeai.backend.util.devices.video_memory_budget", lambda device: None)
+
+
+@pytest.fixture(autouse=True)
+def _native_cuda_allocator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Budget these tests as with torch's native caching allocator, whatever the machine configures.
+
+    A cudaMallocAsync machine would otherwise change the credit and the offload policy under the fake devices. Tests
+    of the async pool patch the backend back in.
+    """
+    monkeypatch.setattr("torch.cuda.get_allocator_backend", lambda: "native")
 
 
 class FakeRuntime:
@@ -45,6 +56,8 @@ def fake_streaming(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(weight_streaming, "_registration_self_test", lambda device=None: None)
     monkeypatch.setattr(weight_streaming, "can_stream_weights_to", lambda device, has_ram_copy: has_ram_copy)
     monkeypatch.setattr(weight_streaming, "_streamers", {})
+    # The driverless default has a single host pool. Windows cases supply their CUDA and commit limits.
+    monkeypatch.setattr(weight_streaming, "sys", SimpleNamespace(platform="linux"))
     # Registration selects the model's device, which does not exist here.
     monkeypatch.setattr(torch.cuda, "device", lambda device: nullcontext())
     return registry, runtime

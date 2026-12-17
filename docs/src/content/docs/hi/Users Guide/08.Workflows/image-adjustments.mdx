@@ -1,0 +1,30 @@
+---
+title: Image Detail और Contrast Nodes
+description: Workflows में Clarity, Texture और Contrast Dehaze को उनके controls और image-format सीमाओं के साथ इस्तेमाल करें।
+sidebar:
+  order: 6
+---
+
+Clarity, Texture और Contrast Dehaze ऐसे इमेज nodes हैं जो workflow में local detail या व्यापक contrast में बदलाव करते हैं। Node picker से एक जोड़ें और एक इमेज जोड़ें; हर node एक processed इमेज output करता है।
+
+## Node चुनें
+
+| Node | क्या समायोजित करता है | Controls |
+| --- | --- | --- |
+| **Clarity** | व्यापक स्तर पर midtone detail। Positive amounts local detail को उभारते हैं; negative amounts उसे नरम करते हैं। | **Amount:** −200 से 200, default 0। **Size:** 4 से 1000, default 40। |
+| **Texture** | बारीक स्तर का detail। Positive amounts texture को उभारते हैं; negative amounts उसे घटाते हैं। | **Amount:** −200 से 200, default 0। **Size:** 1 से 100, default 8। |
+| **Contrast Dehaze (approximation)** | व्यापक luminance अलगाव और रंग की तीव्रता। Positive amounts दोनों को बढ़ाते हैं; negative amounts दोनों को घटाते हैं। | **Amount:** −200 से 200, default 0। |
+
+Clarity और Texture के लिए, **Size** input इमेज के pixels में एक scale है। यह प्रभावित होने वाली detail संरचनाओं का size नियंत्रित करता है, output dimensions नहीं। बड़ी values व्यापक संरचनाओं पर असर डालती हैं; छोटी values बारीक detail को target करती हैं। Amount एक signed strength control है, किसी खास visual बदलाव की प्रतिशत गारंटी नहीं। नतीजे इमेज पर निर्भर करते हैं।
+
+## इमेज formats और alpha
+
+ये nodes 8-bit RGB, RGBA, grayscale (`L`), और alpha के साथ grayscale (`LA`) इमेज स्वीकार करते हैं। ये input dimensions और mode को बनाए रखते हैं। जब इमेज में alpha हो, तो alpha channel बना रहता है। पूरी तरह transparent pixels अपनी मूल छिपी हुई color values बनाए रखते हैं; processing के दौरान पास के दिखाई देने वाले रंग इस्तेमाल होते हैं ताकि छिपे हुए रंग filtering edges न बनाएँ।
+
+`0` का **Amount** input की बिना बदली copy लौटाता है। यह किसी node को tune करने से पहले workflow में जोड़ते समय उपयोगी है।
+
+## Contrast Dehaze की सीमाएँ
+
+Contrast Dehaze एक सौंदर्य-आधारित contrast और chroma समायोजन है। यह वायुमंडलीय haze का अनुमान नहीं लगाता, scene depth या खोया हुआ detail वापस नहीं लाता, या haze के भौतिक कारणों को model नहीं करता। यह Dark Channel Prior (DCP) नहीं है और proprietary dehazing tools के बराबर होने का दावा नहीं करता। तेज़ सेटिंग्स tonal या color detail को clip कर सकती हैं, इसलिए output की input से तुलना करें और ज़रूरत हो तो कम amount इस्तेमाल करें।
+
+Implementation first-party है और documented image-processing equations और standard operations से बना है। कोई patent search या योग्य patent clearance नहीं की गई है; विवरण के लिए [implementation provenance और licensing record](/development/guides/image-manipulation-provenance/) देखें।

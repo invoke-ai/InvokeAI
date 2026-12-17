@@ -12,56 +12,109 @@ import type { InvocationFlowNode as InvocationFlowNodeType } from './flowAdapter
 
 import { isInvocationFlowNodeInvalid } from './InvocationFlowNode';
 
-/**
- * The run state of this editor's nodes that the minimap shows, as `id:status` lines for the running and failed ones. A
- * string snapshot, so progress ticks and unrelated project changes do not render the minimap.
- */
-const useMinimapRunStates = (nodeIds: readonly string[]): Map<string, 'failed' | 'running'> => {
-  const { nodeExecution, project } = useWorkflowUi();
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      const unsubscribers = [
-        ...nodeIds.map((nodeId) => nodeExecution.subscribe(nodeId, listener)),
-        nodeExecution.subscribeOrigin(listener),
-        project.subscribe(listener),
-      ];
+type MinimapRunState = 'failed' | 'running';
+type WorkflowNodeExecutionPort = ReturnType<typeof useWorkflowUi>['nodeExecution'];
+type WorkflowProjectPort = ReturnType<typeof useWorkflowUi>['project'];
 
-      return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-    },
-    [nodeExecution, nodeIds, project]
-  );
-  const getSnapshot = useCallback(() => {
+const toMinimapRunState = (status: string | undefined): MinimapRunState | null =>
+  status === 'running' || status === 'failed' ? status : null;
+
+/**
+ * The running and failed nodes of this editor, as one map that changes only when a node enters or leaves one of those
+ * states: a progress tick checks its own node, and a project edit checks only whether the run still belongs here.
+ */
+const areSameRunStates = (a: ReadonlyMap<string, MinimapRunState>, b: ReadonlyMap<string, MinimapRunState>) =>
+  a.size === b.size && [...a].every(([nodeId, state]) => b.get(nodeId) === state);
+
+const createMinimapRunStatesSource = (
+  nodeExecution: WorkflowNodeExecutionPort,
+  project: WorkflowProjectPort,
+  nodeIds: readonly string[]
+) => {
+  let isOwnRun = false;
+  let states: Map<string, MinimapRunState> = new Map();
+
+  const readIsOwnRun = () => {
     const origin = nodeExecution.getOrigin();
     const snapshot = project.getSnapshot();
 
-    if (!origin || origin.projectId !== snapshot.id || origin.workflowId !== snapshot.activeWorkflowId) {
-      return '';
+    return Boolean(origin && origin.projectId === snapshot.id && origin.workflowId === snapshot.activeWorkflowId);
+  };
+  // Keeps the current map when nothing changed, so a full read never renders the minimap by itself.
+  const readAll = (): boolean => {
+    isOwnRun = readIsOwnRun();
+    const next = new Map<string, MinimapRunState>();
+
+    if (isOwnRun) {
+      for (const nodeId of nodeIds) {
+        const state = toMinimapRunState(nodeExecution.get(nodeId)?.status);
+
+        if (state) {
+          next.set(nodeId, state);
+        }
+      }
     }
 
-    return nodeIds
-      .flatMap((nodeId) => {
-        const status = nodeExecution.get(nodeId)?.status;
+    if (areSameRunStates(states, next)) {
+      return false;
+    }
 
-        return status === 'running' || status === 'failed' ? [`${nodeId}:${status}`] : [];
-      })
-      .join('\n');
-  }, [nodeExecution, nodeIds, project]);
-  const states = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    states = next;
+    return true;
+  };
 
-  return useMemo(
-    () =>
-      new Map(
-        states
-          .split('\n')
-          .filter(Boolean)
-          .map((line) => {
-            const separator = line.lastIndexOf(':');
+  readAll();
 
-            return [line.slice(0, separator), line.slice(separator + 1) as 'failed' | 'running'];
-          })
-      ),
-    [states]
+  const subscribe = (listener: () => void) => {
+    const onNodeChange = (nodeId: string) => {
+      const state = isOwnRun ? toMinimapRunState(nodeExecution.get(nodeId)?.status) : null;
+
+      if ((states.get(nodeId) ?? null) === state) {
+        return;
+      }
+
+      states = new Map(states);
+
+      if (state) {
+        states.set(nodeId, state);
+      } else {
+        states.delete(nodeId);
+      }
+
+      listener();
+    };
+    const onOwnerChange = () => {
+      if (readAll()) {
+        listener();
+      }
+    };
+    const unsubscribers = [
+      ...nodeIds.map((nodeId) => nodeExecution.subscribe(nodeId, () => onNodeChange(nodeId))),
+      nodeExecution.subscribeOrigin(onOwnerChange),
+      project.subscribe(() => {
+        if (readIsOwnRun() !== isOwnRun) {
+          onOwnerChange();
+        }
+      }),
+    ];
+
+    // Catches changes between the first read and this subscription.
+    onOwnerChange();
+
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  };
+
+  return { getSnapshot: () => states, subscribe };
+};
+
+const useMinimapRunStates = (nodeIds: readonly string[]): ReadonlyMap<string, MinimapRunState> => {
+  const { nodeExecution, project } = useWorkflowUi();
+  const source = useMemo(
+    () => createMinimapRunStatesSource(nodeExecution, project, nodeIds),
+    [nodeExecution, nodeIds, project]
   );
+
+  return useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot);
 };
 
 /**

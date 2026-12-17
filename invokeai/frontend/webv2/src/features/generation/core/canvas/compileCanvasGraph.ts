@@ -7,6 +7,7 @@ import type { ComponentModelConfig, GenerateModelConfig, GenerateSettings } from
 
 import {
   getDenoisingStartClipping,
+  getGenerationUiPolicy,
   getGenerationValidationReasons,
   hasEnabledKrea2EditReferences,
 } from '@features/generation/core/baseGenerationPolicies';
@@ -19,6 +20,7 @@ import {
   addEdge,
   addNode,
   addOutputPostprocessors,
+  getRecordedVaePrecision,
   renameNode,
   replaceCanvasOutput,
   toGraphContract,
@@ -61,8 +63,11 @@ const canvasDenoisingStart = (model: GenerateModelConfig, strength: number): num
   if (isFluxFillModel(model)) {
     return 0;
   }
-  const usesOptimizedCurve = getDenoisingStartClipping(model)?.kind === 'sigma';
-  return 1 - strength ** (usesOptimizedCurve ? 0.2 : 1);
+  const clipping = getDenoisingStartClipping(model);
+  if (clipping?.kind === 'sigma') {
+    return 1 - strength ** 0.2;
+  }
+  return Math.min(1 - strength, clipping?.maxStart ?? 1);
 };
 
 /** Re-derives the base denoise range from the strength; the refiner hand-over rule stays with its owner. */
@@ -102,7 +107,8 @@ const getCanvasPidValidationReasons = (input: CompileCanvasGraphInput, processin
   return reasons;
 };
 
-const getCanvasValidationReasons = (input: CompileCanvasGraphInput, processingSize: CanvasSize): string[] => {
+/** Canvas-specific validation reasons layered on top of the shared generate ones. */
+export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, processingSize: CanvasSize): string[] => {
   const { bbox, compositeImageName, maskImageName, mode, model, settings, strength } = input;
   const reasons: string[] = [];
 
@@ -358,30 +364,64 @@ const recordCanvasInputs = (graph: BackendGraphContract, input: CompileCanvasGra
   }
 };
 
-/** Sets the metadata `generation_mode` variant + strength (legacy parity). */
-const setMetadataMode = (graph: BackendGraphContract, mode: string, strength: number): void => {
+const setMetadataMode = (
+  { denoise, graph }: FamilyGraph,
+  mode: Exclude<CompileCanvasGraphInput['mode'], 'txt2img'>,
+  strength: number
+): void => {
   const metadata = findMetadataNode(graph);
   if (metadata) {
     if (typeof metadata.generation_mode === 'string') {
       metadata.generation_mode = metadata.generation_mode.replace('txt2img', mode);
     }
     metadata.strength = strength;
+
+    if (denoise.type === 'flux2_denoise') {
+      const start = denoise.denoising_start;
+      // The FLUX.2 invocation takes the manual Euler path for a mask or a start above this tolerance.
+      if (mode !== 'img2img' || (typeof start === 'number' && start > 1e-5)) {
+        denoise.scheduler = 'euler';
+      }
+      metadata.scheduler = denoise.scheduler;
+    }
   }
 };
 
+/**
+ * Adds the family's image-to-latents encode node fed by `imageName`. Colour compensation reaches the encode, and the
+ * record, only where the panel shows the switch, so a setting left over from another model does not.
+ */
 const addEncodeNode = (
   graph: BackendGraphContract,
   latents: FamilyLatentSpace,
+  model: GenerateModelConfig,
   settings: GenerateSettings,
   imageName: string | null
-): BackendInvocationContract =>
-  addNode(graph, {
+): BackendInvocationContract => {
+  const hasColorCompensation = latents.encodeType === 'i2l' && getGenerationUiPolicy(model).colorCompensationVisible;
+  const metadata = findMetadataNode(graph);
+
+  if (hasColorCompensation && metadata) {
+    metadata.color_compensation = settings.colorCompensation;
+  }
+
+  const encode = addNode(graph, {
     id: 'canvas_i2l',
     ...(imageName ? { image: { image_name: imageName } } : {}),
     type: latents.encodeType,
     ...(latents.fp32 === undefined ? {} : { fp32: latents.fp32 }),
-    ...(latents.encodeType === 'i2l' ? { color_compensation: settings.colorCompensation ? 'SDXL' : 'None' } : {}),
+    ...(latents.encodeType === 'i2l'
+      ? { color_compensation: hasColorCompensation && settings.colorCompensation ? 'SDXL' : 'None' }
+      : {}),
   });
+
+  // The encode takes the precision even where the decode (PiD) does not.
+  if (metadata) {
+    Object.assign(metadata, getRecordedVaePrecision(graph));
+  }
+
+  return encode;
+};
 
 const connectEncode = (family: FamilyGraph, latents: FamilyLatentSpace, encode: BackendInvocationContract): void => {
   addEdge(family.graph, latents.vae.node, latents.vae.field, encode, 'vae');
@@ -423,7 +463,7 @@ const graftImageToImage = (
   // Native PiD denoises at a quarter of the processing size (legacy `addPidImageToImageNative`).
   const encodeSize = family.denoiseSize;
   const needsResize = !sizesMatch(bbox, encodeSize);
-  const encode = addEncodeNode(graph, latents, settings, needsResize ? null : compositeImageName);
+  const encode = addEncodeNode(graph, latents, model, settings, needsResize ? null : compositeImageName);
 
   if (needsResize) {
     const resize = addInputResizeNode(graph, 'canvas_resize_initial_to_processing', compositeImageName, encodeSize);
@@ -433,7 +473,7 @@ const graftImageToImage = (
   connectEncode(family, latents, encode);
   setCanvasDenoisingRange(family.denoise, model, settings, strength);
 
-  setMetadataMode(graph, 'img2img', strength);
+  setMetadataMode(family, 'img2img', strength);
 };
 
 /** The backend infill node for the selected method (legacy `getInfill`). */
@@ -617,7 +657,7 @@ const graftMaskTail = (
   const gradientMask = addNode(graph, {
     coherence_mode: compositing.coherenceMode,
     edge_radius: compositing.coherenceEdgeSize,
-    fp32: latents.fp32 ?? false,
+    ...(latents.fp32 === undefined ? {} : { fp32: latents.fp32 }),
     id: 'create_gradient_mask',
     ...(args.gradientImageEdge ? {} : { image: { image_name: initialImageName } }),
     minimum_denoise: compositing.coherenceMinDenoise,
@@ -771,7 +811,7 @@ const graftFluxFill = (
     processingSize,
   });
 
-  setMetadataMode(graph, mode, input.strength);
+  setMetadataMode(family, mode, input.strength);
   return { image: { image_name: initialImageName }, mask };
 };
 
@@ -802,7 +842,7 @@ const graftInpaint = (
       ? addInputResizeNode(graph, 'canvas_resize_noise_mask_to_processing', input.noiseMaskImageName, processingSize)
       : null;
 
-  const encode = addEncodeNode(graph, latents, input.settings, null);
+  const encode = addEncodeNode(graph, latents, input.model, input.settings, null);
   const noiseResult = addNoiseBeforeEncode(
     graph,
     initialImageName,
@@ -833,7 +873,7 @@ const graftInpaint = (
     settings: input.settings,
   });
 
-  setMetadataMode(graph, 'inpaint', strength);
+  setMetadataMode(family, 'inpaint', strength);
   return inpaint;
 };
 
@@ -881,7 +921,7 @@ const graftOutpaint = (
       ? addInputResizeNode(graph, 'canvas_resize_noise_mask_to_processing', input.noiseMaskImageName, processingSize)
       : null;
 
-  const encode = addEncodeNode(graph, latents, input.settings, null);
+  const encode = addEncodeNode(graph, latents, input.model, input.settings, null);
   const noiseResult = addNoiseBeforeEncode(graph, initialImageName, input.noiseMaskImageName, infill, noiseMaskResize);
   if (noiseResult.edgeFrom) {
     addEdge(graph, noiseResult.edgeFrom, 'image', encode, 'image');
@@ -902,7 +942,7 @@ const graftOutpaint = (
     settings: input.settings,
   });
 
-  setMetadataMode(graph, 'outpaint', strength);
+  setMetadataMode(family, 'outpaint', strength);
   return inpaint;
 };
 
@@ -1114,7 +1154,7 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
     throw new Error(`Canvas generation is not supported for ${model.name}.`);
   }
 
-  const family = builder(settings, model, outputIsIntermediate, runtimeProjectSettings);
+  const family = builder(settings, model, outputIsIntermediate, runtimeProjectSettings, { sizeIsFinal: true });
   const backendGraph = family.graph;
   const { compositing } = input;
 

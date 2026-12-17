@@ -18,8 +18,13 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     SubModelType,
 )
-from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, reject_quantized_side_channel
+from invokeai.backend.quantization.fp8_scaled import (
+    load_safetensors_checkpoint,
+    reject_quantized_side_channel,
+    safetensors_backend,
+)
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
+from invokeai.backend.util.ram import state_dict_cast_bytes
 
 # The geometry of the released ERNIE-Image transformer, from the pipeline's `transformer/config.json`.
 # A single file carries no config, and `ErnieImageTransformer2DModel`'s own defaults describe a
@@ -75,13 +80,9 @@ class ErnieImageDiffusersModel(GenericDiffusersLoader):
             return result
 
         dtype = self._decision(config, submodel_type).dtype
-        try:
-            result = load_class.from_pretrained(model_path, torch_dtype=dtype, variant=variant, local_files_only=True)
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, local_files_only=True)
-            else:
-                raise
+        result = self._load_pretrained_variant(
+            load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
+        )
 
         return self._apply_fp8_layerwise_casting(result, config, submodel_type)
 
@@ -94,6 +95,7 @@ class ErnieImageCheckpointModel(ModelLoader):
     encoder, VAE and (optional) prompt enhancer are separate models, chosen on the loader node.
     """
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _default_submodel_type = SubModelType.Transformer
 
     _bfloat16_safe = True
@@ -115,9 +117,14 @@ class ErnieImageCheckpointModel(ModelLoader):
 
         model_dtype = self._decision(config, SubModelType.Transformer).dtype
 
-        sd = load_safetensors_checkpoint(Path(config.path))
+        model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
+        sd = load_safetensors_checkpoint(model_path)
         reject_quantized_side_channel(sd, f"ERNIE-Image checkpoint {Path(config.path).name}")
-        self._ram_cache.make_room(sum(t.nelement() * model_dtype.itemsize for t in sd.values()))
+        reserved_bytes, additional_bytes = state_dict_cast_bytes(
+            sd, model_dtype, in_place=True, source_tensors_mapped=source_tensors_mapped
+        )
+        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=additional_bytes)
         for key in sd:
             sd[key] = sd[key].to(model_dtype)
 
@@ -169,7 +176,9 @@ class ErnieImageGGUFModel(ModelLoader):
         with accelerate.init_empty_weights():
             model = ErnieImageTransformer2DModel(**ERNIE_IMAGE_TRANSFORMER_CONFIG)
 
-        unpacked = unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
 
         # Strict: every published GGUF is key-for-key the diffusers transformer.
         model.load_state_dict(sd, strict=True, assign=True)

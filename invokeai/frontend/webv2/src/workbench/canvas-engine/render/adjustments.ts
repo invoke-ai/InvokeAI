@@ -520,34 +520,58 @@ export interface AdjustmentOrigin {
   readonly y: number;
 }
 
+// One monomorphic pass per segment: every intermediate is an integer in 0..255, so storing it between passes is exact.
+// Color segments ignore alpha, and a transparent pixel's color never reaches a canvas, so those pixels are skipped.
 const applyColorSegments = (data: Uint8ClampedArray, segments: readonly CompiledAdjustmentSegment[]): void => {
-  for (let i = 0; i + 3 < data.length; i += 4) {
-    let r = data[i];
-    let g = data[i + 1];
-    let b = data[i + 2];
-    for (const segment of segments) {
-      if (segment.kind === 'lut') {
-        r = segment.r[r];
-        g = segment.g[g];
-        b = segment.b[b];
-      } else if (segment.kind === 'saturation') {
-        const lum = LUMA_R * r + LUMA_G * g + LUMA_B * b;
-        r = clamp255(Math.round(lum + (r - lum) * segment.factor));
-        g = clamp255(Math.round(lum + (g - lum) * segment.factor));
-        b = clamp255(Math.round(lum + (b - lum) * segment.factor));
-      } else if (segment.kind === 'matrix') {
-        const { m } = segment;
-        const nr = m[0] * r + m[1] * g + m[2] * b;
-        const ng = m[3] * r + m[4] * g + m[5] * b;
-        const nb = m[6] * r + m[7] * g + m[8] * b;
-        r = clamp255(Math.round(nr));
-        g = clamp255(Math.round(ng));
-        b = clamp255(Math.round(nb));
-      }
+  for (const segment of segments) {
+    if (segment.kind === 'lut') {
+      applyLut(data, segment.r, segment.g, segment.b);
+    } else if (segment.kind === 'saturation') {
+      applySaturation(data, segment.factor);
+    } else if (segment.kind === 'matrix') {
+      applyMatrix(data, segment.m);
     }
-    data[i] = r;
-    data[i + 1] = g;
-    data[i + 2] = b;
+  }
+};
+
+const applyLut = (data: Uint8ClampedArray, lr: Uint8ClampedArray, lg: Uint8ClampedArray, lb: Uint8ClampedArray) => {
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    if (data[i + 3] === 0) {
+      continue;
+    }
+    data[i] = lr[data[i]];
+    data[i + 1] = lg[data[i + 1]];
+    data[i + 2] = lb[data[i + 2]];
+  }
+};
+
+const applySaturation = (data: Uint8ClampedArray, factor: number): void => {
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    if (data[i + 3] === 0) {
+      continue;
+    }
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const lum = LUMA_R * r + LUMA_G * g + LUMA_B * b;
+    data[i] = clamp255(Math.round(lum + (r - lum) * factor));
+    data[i + 1] = clamp255(Math.round(lum + (g - lum) * factor));
+    data[i + 2] = clamp255(Math.round(lum + (b - lum) * factor));
+  }
+};
+
+const applyMatrix = (data: Uint8ClampedArray, m: readonly number[]): void => {
+  const [m0, m1, m2, m3, m4, m5, m6, m7, m8] = m;
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    if (data[i + 3] === 0) {
+      continue;
+    }
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    data[i] = clamp255(Math.round(m0 * r + m1 * g + m2 * b));
+    data[i + 1] = clamp255(Math.round(m3 * r + m4 * g + m5 * b));
+    data[i + 2] = clamp255(Math.round(m6 * r + m7 * g + m8 * b));
   }
 };
 

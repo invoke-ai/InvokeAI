@@ -1,0 +1,80 @@
+---
+title: Wan 2.2
+lastUpdated: 2026-11-02
+alsoListedIn:
+  - users-guide/models/local-models
+sidebar:
+   order: 1
+---
+
+Wan 2.2 crea videos cortos a partir de un prompt de solo texto, o de un prompt
+más imágenes iniciales para el primer fotograma, el último o ambos. A diferencia de LTX-2 o
+MiniMax H3, Wan no puede generar una banda sonora (pero puedes usar el
+[modo de condicionamiento](../introduction#conditioning-clip-ltx-2-only) de LTX-2 para añadir una).
+
+### Licencia
+
+Wan 2.2 (T2V-A14B, I2V-A14B y TI2V-5B), su codificador de texto y los LoRAs Lightning se publican bajo **Apache 2.0**, que permite el uso comercial. Ninguna de las descargas tiene acceso restringido.
+
+Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página del modelo en HuggingFace antes de usar un modelo con fines comerciales.
+
+### Los modelos Wan
+
+Wan 2.2 incluye tres variantes de transformer, además de un codificador de texto compartido y dos VAE. Todas comparten el mismo muestreo de tipo difusión, pero difieren en tamaño, condicionamiento y tarea prevista.
+
+| Variante | Tarea | Parámetros | VAE | Condicionamiento |
+|---|---|---|---|---|
+| **T2V-A14B** | Texto → Video | 14B × 2 expertos | VAE A14B (16 canales, 8× espacial) | Solo texto |
+| **I2V-A14B** | Imagen+Texto → Video | 14B × 2 expertos | VAE A14B (16 canales, 8× espacial) | Texto + imagen de referencia (concatenación de 36 canales) |
+| **TI2V-5B** | Texto → Video O Imagen+Texto → Video | 5B (único) | Wan 2.2-VAE (48 canales, 16× espacial) | Texto, opcionalmente con imagen de referencia (mezcla con máscara del primer fotograma) |
+
+* **T2V-A14B** genera videos solo a partir de un prompt de texto. Es la que mejor coherencia de movimiento y seguimiento del prompt ofrece de las tres.
+* **I2V-A14B** fija el primer fotograma a una imagen de referencia que proporcionas, y también se encarga de la interpolación del primer al último fotograma y de la extensión. Es la que mejor conserva el sujeto.
+* **TI2V-5B** es la variante pequeña de un solo experto. Hace tanto texto a video como imagen a video con mucha menos VRAM, con una coherencia a largo plazo algo menos estable.
+
+#### Transformers de ruido alto y de ruido bajo (solo variantes A14B)
+
+Los modelos A14B son un par de **mezcla de expertos (MoE)**: *dos* transformers de 14B por variante. El bucle de eliminación de ruido alterna entre ellos en un paso de tiempo límite definido por el modelo:
+
+* El **experto de ruido alto** se ejecuta al principio, cuando los latentes todavía son casi todo ruido: composición, disposición, movimiento general.
+* El **experto de ruido bajo** se ejecuta al final, cuando los latentes están casi limpios: detalle y textura.
+
+InvokeAI gestiona el cambio automáticamente. En el panel Video, un modelo principal A14B de un solo archivo recibe a su pareja a través de la ranura de componente **Transformer (Low Noise)**; un modelo principal A14B en formato Diffusers lleva ambos expertos internamente. **TI2V-5B es de un solo experto**: sin cambio, sin CFG de ruido bajo, sin segunda ranura.
+
+#### Lightning (la vía rápida de Wan)
+
+Las variantes A14B estándar necesitan ~40–50 pasos de eliminación de ruido. Los **LoRAs de destilación Lightning** lo reducen a **4 pasos** con CFG 1 y una pérdida de calidad mínima: aproximadamente 10× más rápido. Hay un par por variante (uno por experto); el interruptor Lightning del panel conecta ambos automáticamente.
+
+:::tip
+**TI2V-5B no tiene LoRA Lightning.** Su menor tamaño hace que cada paso sea barato; ejecútalo con 40–50 pasos para obtener un tiempo real similar al de A14B + Lightning.
+:::
+
+#### Instalar los modelos Wan
+
+El paquete inicial **Wan 2.2** (~56 GB) instala el codificador de texto UMT5-XXL, ambos VAE, TI2V-5B Q4_K_M, T2V-A14B Q4_K_M (alto + bajo) con T2V Lightning (alto + bajo) e I2V-A14B Q4_K_M (alto + bajo) con I2V Lightning (alto + bajo).
+
+Las cuantizaciones Q8_0 de mayor calidad y las versiones Diffusers completas están disponibles por separado en la lista de modelos iniciales.
+
+El codificador UMT5-XXL también está disponible como archivo GGUF: **Wan T5 Encoder (UMT5-XXL, GGUF Q8_0)** en los modelos iniciales (~6 GB, aproximadamente la mitad que el codificador Diffusers), o cualquier otra cuantización de [`umt5-xxl-encoder-gguf` de city96](https://huggingface.co/city96/umt5-xxl-encoder-gguf). Lleva su propio tokenizador; selecciónalo en la ranura **Wan T5 Encoder**. Las cuantizaciones más bajas cambian el condicionamiento de texto: entre las versiones cuantizadas, Q8_0 es la que más se acerca al codificador Diffusers, mientras que Q4_K_M se desvía aproximadamente un 21 % (error L2 relativo, coseno del peor token 0.40). Un GGUF de UMT5 instalado por una versión anterior de InvokeAI aparece como codificador T5 de FLUX/SD 3: usa **Re-identify model** en el Model Manager para convertirlo en un codificador Wan T5.
+
+:::tip
+**En una tarjeta con 12 GB de VRAM**: usa TI2V-5B, que cubre tanto texto a video como imagen a video y cabe con holgura. El paquete lo incluye; para evitar las descargas de A14B, instala por separado el modelo inicial **Wan 2.2 TI2V-5B (Q4_K_M)**, que trae su VAE y el codificador UMT5-XXL. Técnicamente, las variantes A14B se ejecutan mediante una descarga agresiva a la memoria del sistema, pero son lentas y propensas a quedarse sin memoria (OOM).
+:::
+
+#### RAM del codificador de texto GGUF en CPU
+
+En CPU, ya sea con **Run on CPU** o sin un acelerador, el codificador GGUF UMT5-XXL mantiene sus pesos desempaquetados en float32. Los pesos residentes ocupan unos 9 GB con Q8_0 y unos 23 GB con los GGUF F16, BF16 y F32. Cuando el codificador se ejecuta en bfloat16 en un acelerador, los mismos pesos ocupan unos 7 GB y 11 GB, respectivamente. La carga también necesita espacio de trabajo temporal. Si la RAM es limitada, prefiere Q8_0. Si el sistema tiene RAM suficiente, aumenta `max_cache_ram_gb` para dar más espacio a la caché de modelos.
+
+Estas estimaciones se basan en las formas de tensor estándar de UMT5-XXL. No incluyen el espacio de trabajo de la carga ni otros modelos. La cifra de ~6 GB del modelo inicial es su tamaño de descarga.
+
+#### Versiones fp8 escaladas de ComfyUI
+
+Los transformers A14B y TI2V-5B de un solo archivo en el formato `fp8_scaled` de ComfyUI se cargan como cualquier otro archivo único, con la misma configuración de dos expertos para A14B. Con [FP8 Storage](/configuration/optimization/fp8-storage/) activado, algo que la instalación de un archivo así hace por sí sola, o con [FP8 Compute](/configuration/optimization/fp8-compute/) en una GPU compatible, las capas escaladas se mantienen en fp8 en memoria con la escala que traía el archivo, así que un experto A14B ocupa aproximadamente la mitad de memoria que uno bf16 (un archivo de 14.3 GB en lugar de unos 28 GB). Los LoRAs, incluido Lightning, se aplican junto a los pesos fp8 en lugar de fusionarse con ellos. Las capas que no pueden mantenerse en fp8 se amplían al dtype de cómputo al cargarse, con su escala aplicada, y FP8 Storage las deja así: el embebedor de condiciones, que el modelo lee fuera de una multiplicación de matrices, las capas float8_e5m2 y las capas con una escala por bloque (archivos MXFP8). Sin ninguno de los dos ajustes activado, el archivo se amplía al dtype de cómputo al cargarse, y un experto ocupa la misma memoria que un archivo bf16.
+
+En una máquina Windows con una RTX 4090 y los ajustes de caché predeterminados (par T2V A14B `fp8_scaled`, 832x480, 17 fotogramas, 8 pasos), mantener las capas en fp8 alcanzó un pico de unos 16 GB de RAM y 18.5 GB de VRAM, con unos 72 s por clip, frente a unos 40 GB de RAM, 22.8 GB de VRAM y unos 102 s con el archivo ampliado a bf16. Otros sistemas darán resultados distintos.
+
+#### Versiones int8 de ComfyUI
+
+Los transformers A14B y TI2V-5B de un solo archivo en el formato `int8_tensorwise` (convrot) de ComfyUI se cargan como cualquier otro archivo único, con la misma configuración de dos expertos para A14B. Los pesos de atención y de feed-forward se mantienen en int8 en memoria, lo que ahorra memoria. De forma predeterminada se descuantizan capa por capa en cada pasada hacia delante; [int8 Compute](/configuration/optimization/int8-compute/) puede, en cambio, ejecutarlos en los núcleos tensoriales int8 de NVIDIA. Los LoRAs, incluido Lightning, se aplican junto a los pesos int8 en lugar de fusionarse con ellos. Los archivos marcados solo con `{"convrot": true}`, sin una entrada `format`, y las versiones int4 se rechazan al instalarlos.
+
+En una máquina Windows con una RTX 4090 (T2V A14B, 832x480, 17 fotogramas), un archivo de experto int8 ocupa unos 14.5 GB frente a unos 28.6 GB de un experto bf16. Con ambos expertos y el codificador UMT5 en la caché de RAM, la versión int8 alcanzó un pico de unos 41 GB de RAM. Con `max_cache_ram_gb: 16` sigue funcionando, pero vuelve a cargar los expertos en cada clip, y alcanzó un pico de unos 16 GB de RAM, ya que el experto saliente se libera antes de que se cargue el siguiente. Estas cifras son el conjunto de trabajo del proceso; Windows también cuenta la VRAM en la memoria comprometida de un proceso, así que el valor comprometido es mayor que la RAM en uso. int8 ahorra sobre todo memoria; cuánto cambia la velocidad depende de si el modelo cabría en la VRAM de otro modo. Otros sistemas darán resultados distintos.

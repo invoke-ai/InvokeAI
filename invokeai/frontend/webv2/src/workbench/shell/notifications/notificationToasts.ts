@@ -32,7 +32,7 @@ export const resolveNotificationText = (
 export interface NotificationToastSources {
   actionContext: NotificationActionContext;
   getNotifications: () => readonly WorkbenchNotification[];
-  getPreferences: () => Pick<WorkbenchPreferences, 'notifyOnEnqueue'>;
+  getPreferences: () => Pick<WorkbenchPreferences, 'notifyOnEnqueue' | 'notifyOnSuccess'>;
   subscribe: (listener: () => void) => () => void;
 }
 
