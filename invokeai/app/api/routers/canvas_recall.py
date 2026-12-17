@@ -20,7 +20,12 @@ from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_board_write_access, assert_image_read_access, assert_project_owned
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
-from invokeai.app.api.sockets import CanvasRecallStatus, SocketIO, TooManyPendingCanvasRecallsError
+from invokeai.app.api.sockets import (
+    CANVAS_RECALL_LAYER_ID_MAX_LENGTH,
+    CanvasRecallStatus,
+    SocketIO,
+    TooManyPendingCanvasRecallsError,
+)
 from invokeai.app.services.events.events_common import (
     CanvasRecallBbox,
     CanvasRecallInpaintMask,
@@ -39,6 +44,7 @@ from invokeai.app.services.image_records.image_records_common import (
 canvas_recall_router = APIRouter(prefix="/v1/recall/canvas", tags=["recall"])
 
 MAX_LAYERS_PER_KIND = 32
+MAX_REMOVED_LAYERS = 256
 MAX_CANVAS_DIMENSION = 16384
 MAX_CANVAS_COORDINATE = 100_000
 MAX_LAYER_SCALE = 16.0
@@ -55,11 +61,13 @@ NOTHING_COMMITTED_FAILURE_REASONS = frozenset(
         "project_mismatch",
         "editing_locked",
         "stale_document",
+        "layers_locked",
     }
 )
 
 MediaName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
 LayerName = Annotated[str, StringConstraints(max_length=255)]
+LayerId = Annotated[str, StringConstraints(min_length=1, max_length=CANVAS_RECALL_LAYER_ID_MAX_LENGTH)]
 Prompt = Annotated[str, StringConstraints(max_length=MAX_PROMPT_LENGTH)]
 Coordinate = Annotated[int, Field(ge=-MAX_CANVAS_COORDINATE, le=MAX_CANVAS_COORDINATE)]
 Dimension = Annotated[int, Field(gt=0, le=MAX_CANVAS_DIMENSION)]
@@ -152,6 +160,20 @@ class CanvasRecallRequest(BaseModel):
     inpaint_masks: list[CanvasRecallInpaintMaskParameter] = Field(
         default_factory=list, max_length=MAX_LAYERS_PER_KIND, description="Inpaint masks to add"
     )
+    remove_layer_ids: list[LayerId] = Field(
+        default_factory=list,
+        max_length=MAX_REMOVED_LAYERS,
+        description=(
+            "Canvas layer ids to remove, e.g. `layer_ids` of an earlier recall; `append` only. They go in the same"
+            " undo step as the added layers. Ids not on the canvas are skipped; a locked one fails the recall"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _removal_needs_append(self) -> "CanvasRecallRequest":
+        if self.remove_layer_ids and self.mode != "append":
+            raise ValueError("remove_layer_ids needs mode `append`; `replace` already clears the canvas")
+        return self
 
 
 class CanvasRecallResponse(BaseModel):
@@ -165,6 +187,16 @@ class CanvasRecallResponse(BaseModel):
     queue_id: str = Field(description="The queue id the recall was made on")
     reason: Optional[str] = Field(default=None, description="Why the recall failed or is unconfirmed, a short code")
     layers_added: Optional[int] = Field(default=None, description="How many layers the tab added, as it reported")
+    layer_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance,"
+            " inpaint masks). Empty otherwise"
+        ),
+    )
+    layers_removed: int = Field(
+        default=0, description="When `applied`: how many of `remove_layer_ids` were on the canvas and removed"
+    )
 
 
 class CanvasRecallMaskUploadResponse(BaseModel):
@@ -345,6 +377,8 @@ def _build_event(
         raster_layers=raster_layers,
         regional_guidance=regional_guidance,
         inpaint_masks=inpaint_masks,
+        # Each id is removed once, so the tab's count stays within the deduplicated list.
+        remove_layer_ids=list(dict.fromkeys(request.remove_layer_ids)),
     )
 
 
@@ -411,6 +445,8 @@ async def recall_canvas(
         queue_id=queue_id,
         reason=outcome.reason,
         layers_added=outcome.layers_added,
+        layer_ids=list(outcome.layer_ids),
+        layers_removed=outcome.layers_removed,
     )
 
 

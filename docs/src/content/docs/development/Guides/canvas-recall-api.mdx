@@ -91,6 +91,11 @@ webv2 applies the recall in the tab it was sent to, as ordinary canvas edits:
   destination of new generations. `none` selects Uncategorized.
 - **Replace** — `mode: "replace"` clears the canvas before adding the layers. The
   canvas keeps a restore point, so undo brings the previous content back.
+- **Remove** — in `append` mode, `remove_layer_ids` removes those layers in the same
+  undo step that adds the new ones, so one undo restores the removed layers where they
+  were and drops the new ones. Ids not on the canvas are skipped. A listed group is
+  removed with its children. When a listed layer is locked or holds a locked layer,
+  nothing changes and the tab reports `failed` with reason `layers_locked`.
 - **Layers** — each layer is placed with its top-left corner at `(x, y)` in canvas
   pixels. A raster layer shows its image at the computed scale. Each regional
   guidance layer carries its own prompts.
@@ -115,6 +120,7 @@ Every field is optional. Unknown fields are rejected with `422`.
 | `raster_layers` | up to 32 raster layers | `[]` | Bottom to top |
 | `regional_guidance` | up to 32 regional guidance layers | `[]` | |
 | `inpaint_masks` | up to 32 inpaint masks | `[]` | |
+| `remove_layer_ids` | up to 256 canvas layer ids, each 1–255 characters | `[]` | Layers to remove, of any kind. `append` mode only: with `replace` it is rejected with `422`. Duplicates are ignored. Pass the `layer_ids` of an earlier recall to swap its layers. |
 
 ### Raster layer
 
@@ -167,7 +173,7 @@ reference them. They are deleted when the recall ends as `no_editor`, or fails b
 it is sent (for example, a later mask's file is missing). They are also deleted when it
 ends as `failed` with a reason the tab reports only before changing the canvas:
 `invalid_payload`, `account_changed`, `no_active_project`, `project_mismatch`,
-`editing_locked` or `stale_document`. They are kept for `applied`, `unconfirmed`, and
+`editing_locked`, `layers_locked` or `stale_document`. They are kept for `applied`, `unconfirmed`, and
 any other `failed` (including `error`, an unknown reason or none), because the tab may
 have committed layers that reference them. The original images are never deleted.
 
@@ -228,15 +234,25 @@ if result["status"] != "applied":
 Recall, always HTTP `200`:
 
 ```json
-{ "status": "applied", "request_id": "6f1c…", "queue_id": "default", "reason": null, "layers_added": 2 }
+{
+  "status": "applied",
+  "request_id": "6f1c…",
+  "queue_id": "default",
+  "reason": null,
+  "layers_added": 2,
+  "layer_ids": ["layer-1a2b…", "layer-3c4d…"],
+  "layers_removed": 1
+}
 ```
 
 | `status` | Meaning |
 |---|---|
-| `applied` | The editor tab applied the recall. `layers_added` is the number of layers it added, as it reported. `reason` is `null`, or: `bbox_refused` (layers were added but the canvas refused the new bounding box); `post_commit_error` (layers were added but a later step such as board selection or viewport fit failed). |
-| `failed` | The editor tab declined or could not apply it. `reason` is one of: `invalid_payload`, `account_changed`, `no_active_project`, `project_mismatch` (the tab's active project is not `project_id`), `editing_locked` (another canvas operation holds the canvas), `stale_document` (the project was switched or closed mid-apply), or `error` (nothing was committed, for any other cause). |
+| `applied` | The editor tab applied the recall. `layers_added` is the number of layers it added, as it reported. `layer_ids` are their ids in the canvas document, in request order (`raster_layers`, then `regional_guidance`, then `inpaint_masks`); a later recall can remove them with `remove_layer_ids`. `layers_removed` is the number of distinct `remove_layer_ids` that were on the canvas; a group's children removed with it are not counted. `reason` is `null`, or: `bbox_refused` (layers were added or removed but the canvas refused the new bounding box); `post_commit_error` (the layers changed but a later step such as board selection or viewport fit failed). |
+| `failed` | The editor tab declined or could not apply it. `reason` is one of: `invalid_payload`, `account_changed`, `no_active_project`, `project_mismatch` (the tab's active project is not `project_id`), `editing_locked` (another canvas operation holds the canvas), `layers_locked` (a layer in `remove_layer_ids` is locked or holds a locked layer), `stale_document` (the project was switched or closed mid-apply), or `error` (nothing was committed, for any other cause). |
 | `unconfirmed` | The recall was sent, but its outcome is unknown. The tab may still have applied it. `reason` is one of: `timeout` (the tab did not report within `timeout_seconds`); `editor_disconnected` (the tab closed or lost its connection first); `editor_closed` (the tab left the editor first). |
 | `no_editor` | The caller has no open editor tab. Nothing was sent. |
+
+`layer_ids` is `[]` and `layers_removed` is `0` for every status but `applied`.
 
 Mask upload, HTTP `201`:
 
@@ -278,6 +294,7 @@ Delivered once, to the target tab only:
 | `raster_layers` | list of `{image_name, width, height, x, y, scale_x, scale_y, name}` | `width`, `height`: the image's native size. The displayed size is native size × scale. |
 | `regional_guidance` | list of `{image_name, width, height, x, y, positive_prompt, negative_prompt, name}` | `image_name`: the alpha mask, converted if needed |
 | `inpaint_masks` | list of `{image_name, width, height, x, y, name}` | `image_name`: the alpha mask, converted if needed |
+| `remove_layer_ids` | list of string | Layers to remove in the same undo step; empty unless `mode` is `append` |
 
 ### `register_editor` (editor tab → server)
 
@@ -307,11 +324,13 @@ are ordered, so those results settle the recalls before the unregistration does.
 
 ### `canvas_recall_result` (editor tab → server)
 
-`{ "request_id": string, "status": "applied" | "failed", "reason"?: string | null, "layers_added"?: integer | null }`.
+`{ "request_id": string, "status": "applied" | "failed", "reason"?: string | null, "layers_added"?: integer | null, "layer_ids"?: string[], "layers_removed"?: integer }`.
 
 Only the tab the recall was sent to can settle it, and the first valid report wins.
-`reason` is cut to 200 characters. Malformed reports, and reports for unknown or
-settled recalls, are ignored.
+`reason` is cut to 200 characters. An `applied` report's `layer_ids` must be unique
+strings of 1–255 characters, no more than the layers requested, and `layers_removed`
+must be between 0 and the number of removals requested. Malformed reports, and reports
+for unknown or settled recalls, are ignored. `failed` reports carry no layer ids.
 
 ## Implementation
 

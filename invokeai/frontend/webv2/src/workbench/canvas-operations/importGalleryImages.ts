@@ -34,6 +34,7 @@ import {
   advanceMaskFillColors,
   captureInsertionAnchor,
   createControlLayer,
+  createDocumentModel,
   getDocumentLeaves,
   nextControlLayerName,
   nextMaskFillColor,
@@ -404,16 +405,30 @@ export interface CanvasLayerRecallRequest {
     readonly negativePrompt: string | null;
   })[];
   readonly inpaintMasks: readonly CanvasLayerRecallPlacement[];
+  /**
+   * Layers an append removes in the same undo step as its additions; ids absent from the canvas are skipped. A listed
+   * group goes with its children. Ignored by a replace, which clears everything.
+   */
+  readonly removeLayerIds: readonly string[];
 }
 
 export type CanvasLayerRecallOutcome =
   /**
    * `restorePointId` keeps the replaced canvas (null when it was blank or for an append). `bboxRefused`: the layers
-   * landed but the canvas refused the requested frame, which stays as it was.
+   * landed but the canvas refused the requested frame, which stays as it was. `layersRemoved` counts the distinct
+   * requested ids that were on the canvas.
    */
-  | { status: 'applied'; layerIds: string[]; restorePointId: string | null; bboxRefused: boolean }
+  | {
+      status: 'applied';
+      layerIds: string[];
+      layersRemoved: number;
+      restorePointId: string | null;
+      bboxRefused: boolean;
+    }
   /** An operation holds the document, so nothing changed. */
   | { status: 'editing-locked' }
+  /** A layer to remove is locked (or holds a locked layer), so nothing changed. */
+  | { status: 'layers-locked' }
   /** The canvas refused the layers or the frame (limits, contention); nothing changed. */
   | { status: 'refused' }
   /** The latest strokes could not be saved, so replacing would lose them; nothing changed. */
@@ -421,7 +436,11 @@ export type CanvasLayerRecallOutcome =
   /** The project closed or stopped being active before the canvas changed. */
   | { status: 'gone' };
 
-export type CanvasLayerRecallCommitted = (committed: { layerIds: string[]; restorePointId: string | null }) => void;
+export type CanvasLayerRecallCommitted = (committed: {
+  layerIds: string[];
+  layersRemoved: number;
+  restorePointId: string | null;
+}) => void;
 
 const RECALL_STACKS = ['raster', 'regional_guidance', 'inpaint_mask'] as const;
 
@@ -508,6 +527,54 @@ const storeDocumentEngine = (apply: (mutation: CanvasProjectMutation) => boolean
   lifecycle: { flushPendingUploads: () => Promise.resolve() },
 });
 
+type RecallRemoval =
+  | { status: 'none' }
+  | { status: 'locked' }
+  | { status: 'refused' }
+  | {
+      status: 'prepared';
+      count: number;
+      removeIds: string[];
+      restore: CanvasNodeInsertion[];
+      selectionAfter: string | null;
+    };
+
+/** The requested ids still on the canvas, prepared as one removal that restores them in place on undo. */
+const prepareRecallRemoval = (
+  request: CanvasLayerRecallRequest,
+  project: Project,
+  engine: RecallEngine | null
+): RecallRemoval => {
+  const model =
+    engine?.document.model() ??
+    createDocumentModel(project.canvas.document, {
+      editRevision: engine ? engine.document.getEditRevision() : project.canvas.documentRevision,
+      projectId: project.id,
+    });
+  const ids = [...new Set(request.removeLayerIds)].filter((id) => model.getEntry(id) !== null);
+  if (ids.length === 0) {
+    return { status: 'none' };
+  }
+  const prepared = model.prepare({ ids, type: 'remove' });
+  if (prepared.status === 'locked') {
+    return { status: 'locked' };
+  }
+  if (prepared.status !== 'prepared') {
+    return { status: 'refused' };
+  }
+  const { forward, inverse, selectionAfter } = prepared.edit;
+  if (forward.type !== 'removeCanvasLayers' || inverse.type !== 'applyCanvasLayerStackMutation') {
+    return { status: 'refused' };
+  }
+  return {
+    count: ids.length,
+    removeIds: [...forward.ids],
+    restore: [...(inverse.add ?? [])],
+    selectionAfter,
+    status: 'prepared',
+  };
+};
+
 const appendRecallLayers = (
   request: CanvasLayerRecallRequest,
   project: Project,
@@ -517,10 +584,22 @@ const appendRecallLayers = (
   onCommitted: CanvasLayerRecallCommitted | undefined
 ): CanvasLayerRecallOutcome => {
   const document = project.canvas.document;
+  const removal = prepareRecallRemoval(request, project, engine);
+  if (removal.status === 'locked') {
+    return { status: 'layers-locked' };
+  }
+  if (removal.status === 'refused') {
+    return { status: 'refused' };
+  }
+  const removed = removal.status === 'prepared' ? removal : null;
+  const layersRemoved = removed?.count ?? 0;
   const layers = buildRecallLayers(request, document);
+  const layerIds = layers.map((layer) => layer.id);
   const commit = (label: string, forward: CanvasProjectMutation, inverse: CanvasProjectMutation): boolean =>
     engine ? engine.layers.commitStructural(label, forward, inverse).status === 'committed' : apply(forward);
-  if (layers.length > 0) {
+  if (layers.length > 0 || removed) {
+    // One undo step: the new layers land at their stacks' tops and the removed ones leave in the same mutation; undo
+    // restores the removed layers at their original places, then drops the new ones.
     const forward: CanvasProjectMutation = {
       add: RECALL_STACKS.filter((stack) => layers.some((layer) => layer.type === stack)).map((stack) => ({
         anchor: engine
@@ -534,19 +613,21 @@ const appendRecallLayers = (
         nodes: topFirst(layers, stack),
       })),
       enabledUpdates: [],
-      selectedLayerId: layers.at(-1)?.id ?? document.selectedLayerId,
+      ...(removed ? { removeIds: removed.removeIds } : {}),
+      selectedLayerId: layers.at(-1)?.id ?? (removed ? removed.selectionAfter : document.selectedLayerId),
       type: 'applyCanvasLayerStackMutation',
     };
     const inverse: CanvasProjectMutation = {
+      ...(removed ? { add: removed.restore } : {}),
       enabledUpdates: [],
-      removeIds: layers.map((layer) => layer.id),
+      removeIds: layerIds,
       selectedLayerId: document.selectedLayerId,
       type: 'applyCanvasLayerStackMutation',
     };
     if (!commit(labels.layers, forward, inverse)) {
       return { status: 'refused' };
     }
-    onCommitted?.({ layerIds: layers.map((layer) => layer.id), restorePointId: null });
+    onCommitted?.({ layerIds, layersRemoved, restorePointId: null });
     advanceRecalledMaskColors(layers);
   }
   // A separate undo step: no mutation carries both a stack edit and the frame. It follows the layers so a refused
@@ -555,12 +636,12 @@ const appendRecallLayers = (
     request.bbox &&
     !commit(labels.bbox, { bbox: request.bbox, type: 'setCanvasBbox' }, { bbox: document.bbox, type: 'setCanvasBbox' })
   ) {
-    // Layers already on the canvas stay applied; only a request that changed nothing is refused.
-    return layers.length > 0
-      ? { bboxRefused: true, layerIds: layers.map((layer) => layer.id), restorePointId: null, status: 'applied' }
+    // Layer changes already on the canvas stay applied; only a request that changed nothing is refused.
+    return layers.length > 0 || removed
+      ? { bboxRefused: true, layerIds, layersRemoved, restorePointId: null, status: 'applied' }
       : { status: 'refused' };
   }
-  return { bboxRefused: false, layerIds: layers.map((layer) => layer.id), restorePointId: null, status: 'applied' };
+  return { bboxRefused: false, layerIds, layersRemoved, restorePointId: null, status: 'applied' };
 };
 
 const roundBbox = (bbox: NonNullable<CanvasLayerRecallRequest['bbox']>): CanvasDocumentContractV3['bbox'] => ({
@@ -638,11 +719,16 @@ export const commitCanvasLayerRecall = async (options: {
   });
   switch (outcome.status) {
     case 'cleared':
-      onCommitted?.({ layerIds: layers.map((layer) => layer.id), restorePointId: outcome.restorePointId });
+      onCommitted?.({
+        layerIds: layers.map((layer) => layer.id),
+        layersRemoved: 0,
+        restorePointId: outcome.restorePointId,
+      });
       advanceRecalledMaskColors(layers);
       return {
         bboxRefused: false,
         layerIds: layers.map((layer) => layer.id),
+        layersRemoved: 0,
         restorePointId: outcome.restorePointId,
         status: 'applied',
       };

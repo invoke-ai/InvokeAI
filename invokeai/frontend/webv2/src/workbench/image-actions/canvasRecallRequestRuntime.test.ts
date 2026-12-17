@@ -145,11 +145,28 @@ describe('createCanvasRecallRequestRuntime', () => {
       })
     );
 
-    expect(results).toEqual([{ layers_added: 4, reason: null, request_id: 'request-1', status: 'applied' }]);
+    expect(results).toEqual([
+      {
+        layer_ids: expect.any(Array),
+        layers_added: 4,
+        layers_removed: 0,
+        reason: null,
+        request_id: 'request-1',
+        status: 'applied',
+      },
+    ]);
     // Stacks list topmost first; each request list runs bottom to top.
     expect(layerNames('raster')[0]).not.toBe('Base');
     expect(layerNames('raster')[1]).toBe('Base');
     const leaves = getDocumentLeaves(project().canvas.document);
+    // The created layers' canvas ids, in request order.
+    const nameOf = (id: string) => leaves.find((layer) => layer.id === id)?.name;
+    expect((results[0] as { layer_ids: string[] }).layer_ids.map(nameOf)).toEqual([
+      'Base',
+      layerNames('raster')[0],
+      'Sky',
+      'Hole',
+    ]);
     const base = leaves.find((layer) => layer.name === 'Base');
     expect(base).toMatchObject({
       source: { image: { height: 64, imageName: 'base.png', width: 128 }, type: 'image' },
@@ -182,6 +199,119 @@ describe('createCanvasRecallRequestRuntime', () => {
     runtime.dispose();
   });
 
+  it('removes listed layers in the additions’ undo step, skipping ids not on the canvas', async () => {
+    const { engine, layerNames, project, results, runtime, send } = setup({ withEngine: true });
+    const raster = (name: string) => ({ ...placement(`${name}.png`, 0, 0, name), scale_x: 1, scale_y: 1 });
+    await send(
+      request({
+        inpaint_masks: [placement('old-mask.png', 0, 0, 'Old mask')],
+        raster_layers: [raster('Old 1'), raster('Old 2')],
+      })
+    );
+    const [old1, , oldMask] = (results[0] as { layer_ids: string[] }).layer_ids;
+    const before = project().canvas.document;
+
+    await send(
+      request({
+        raster_layers: [raster('New')],
+        remove_layer_ids: [old1, oldMask, 'not-on-canvas', old1],
+        request_id: 'sync',
+      })
+    );
+
+    const added = getDocumentLeaves(project().canvas.document).find((layer) => layer.name === 'New')!;
+    expect(results.at(-1)).toEqual({
+      layer_ids: [added.id],
+      layers_added: 1,
+      layers_removed: 2,
+      reason: null,
+      request_id: 'sync',
+      status: 'applied',
+    });
+    expect(layerNames('raster').slice(0, 2)).toEqual(['New', 'Old 2']);
+    expect(layerNames('raster')).not.toContain('Old 1');
+    expect(layerNames('inpaint_mask')).not.toContain('Old mask');
+    expect(engine!.history.getEntries().past).toEqual([
+      'widgets.canvas.externalRecall.layersStep',
+      'widgets.canvas.externalRecall.layersStep',
+    ]);
+
+    // One undo brings the removed layers back where they were and drops the new one.
+    await engine!.history.undo();
+    expect(project().canvas.document.stacks).toEqual(before.stacks);
+    runtime.dispose();
+  });
+
+  it('removes a selected group with its listed child as one undoable step on a mounted canvas', async () => {
+    const { engine, layerNames, project, results, runtime, send } = setup({ withEngine: true });
+    const raster = (name: string) => ({ ...placement(`${name}.png`, 0, 0, name), scale_x: 1, scale_y: 1 });
+    await send(request({ raster_layers: [raster('A'), raster('B'), raster('C')] }));
+    const [a, b] = (results[0] as { layer_ids: string[] }).layer_ids;
+    // Grouping selects the new group.
+    const grouped = engine!.document.model()!.prepare({ groupId: 'group-1', ids: [a!, b!], name: 'G', type: 'group' });
+    if (grouped.status !== 'prepared') {
+      throw new Error(`grouping was ${grouped.status}`);
+    }
+    expect(engine!.layers.commitStructural('Group', grouped.edit.forward, grouped.edit.inverse)).toEqual({
+      status: 'committed',
+    });
+    const before = project().canvas.document;
+    expect(before.selectedLayerId).toBe('group-1');
+
+    await send(request({ remove_layer_ids: ['group-1', a], request_id: 'remove-group' }));
+
+    expect(results.at(-1)).toEqual({
+      layer_ids: [],
+      layers_added: 0,
+      layers_removed: 2,
+      reason: null,
+      request_id: 'remove-group',
+      status: 'applied',
+    });
+    const leafNames = getDocumentLeaves(project().canvas.document).map((layer) => layer.name);
+    expect(leafNames).toContain('C');
+    expect(leafNames).not.toContain('A');
+    expect(leafNames).not.toContain('B');
+    expect(layerNames('raster')).not.toContain('G');
+    expect(project().canvas.document.selectedLayerId).not.toBe('group-1');
+    expect(engine!.history.getEntries().past.at(-1)).toBe('widgets.canvas.externalRecall.layersStep');
+
+    await engine!.history.undo();
+    expect(project().canvas.document.stacks).toEqual(before.stacks);
+    expect(project().canvas.document.selectedLayerId).toBe('group-1');
+    runtime.dispose();
+  });
+
+  it('removes layers without a mounted canvas, and refuses to remove a locked one', async () => {
+    const { layerNames, project, projectId, results, runtime, send, store } = setup();
+    const raster = (name: string) => ({ ...placement(`${name}.png`, 0, 0, name), scale_x: 1, scale_y: 1 });
+    await send(request({ raster_layers: [raster('Gone'), raster('Locked')] }));
+    const [gone, locked] = (results[0] as { layer_ids: string[] }).layer_ids;
+
+    await send(request({ remove_layer_ids: [gone], request_id: 'remove' }));
+    expect(results.at(-1)).toEqual({
+      layer_ids: [],
+      layers_added: 0,
+      layers_removed: 1,
+      reason: null,
+      request_id: 'remove',
+      status: 'applied',
+    });
+    expect(layerNames('raster')).not.toContain('Gone');
+
+    store.commands.canvas.apply(projectId, {
+      enabledUpdates: [],
+      lockedUpdates: [{ id: locked!, isLocked: true }],
+      type: 'applyCanvasLayerStackMutation',
+    });
+    const before = project().canvas.document;
+    await send(request({ raster_layers: [raster('New')], remove_layer_ids: [locked], request_id: 'locked' }));
+
+    expect(results.at(-1)).toEqual({ reason: 'layers_locked', request_id: 'locked', status: 'failed' });
+    expect(project().canvas.document).toBe(before);
+    runtime.dispose();
+  });
+
   it('replaces the canvas behind a restore point with the requested layers and frame', async () => {
     const { layerNames, project, results, runtime, send } = setup({ withEngine: true });
     await send(request({ raster_layers: [{ ...placement('old.png', 0, 0, 'Old'), scale_x: 1, scale_y: 1 }] }));
@@ -196,7 +326,14 @@ describe('createCanvasRecallRequestRuntime', () => {
       })
     );
 
-    expect(results.at(-1)).toEqual({ layers_added: 2, reason: null, request_id: 'request-2', status: 'applied' });
+    expect(results.at(-1)).toEqual({
+      layer_ids: expect.any(Array),
+      layers_added: 2,
+      layers_removed: 0,
+      reason: null,
+      request_id: 'request-2',
+      status: 'applied',
+    });
     expect(layerNames('raster')).toEqual(['New']);
     // The request's masks supersede the blank canvas's empty one.
     expect(layerNames('inpaint_mask')).toEqual(['New mask']);
@@ -212,7 +349,16 @@ describe('createCanvasRecallRequestRuntime', () => {
 
     await send(request({ raster_layers: [{ ...placement('a.png', 0, 0, 'Recalled'), scale_x: 1, scale_y: 1 }] }));
 
-    expect(results).toEqual([{ layers_added: 1, reason: null, request_id: 'request-1', status: 'applied' }]);
+    expect(results).toEqual([
+      {
+        layer_ids: [expect.any(String)],
+        layers_added: 1,
+        layers_removed: 0,
+        reason: null,
+        request_id: 'request-1',
+        status: 'applied',
+      },
+    ]);
     expect(layerNames('raster')).toContain('Recalled');
     runtime.dispose();
   });
@@ -239,7 +385,14 @@ describe('createCanvasRecallRequestRuntime', () => {
     await send(request({ bbox: { height: 512, width: 512, x: 0, y: 0 }, request_id: 'frame-only' }));
 
     expect(results).toEqual([
-      { layers_added: 1, reason: 'bbox_refused', request_id: 'request-1', status: 'applied' },
+      {
+        layer_ids: [expect.any(String)],
+        layers_added: 1,
+        layers_removed: 0,
+        reason: 'bbox_refused',
+        request_id: 'request-1',
+        status: 'applied',
+      },
       // Nothing reached the canvas, so this one did fail.
       { reason: 'error', request_id: 'frame-only', status: 'failed' },
     ]);
@@ -280,8 +433,22 @@ describe('createCanvasRecallRequestRuntime', () => {
     await send(request({ board_id: 'board-7', raster_layers: raster('Second'), request_id: 'request-2' }));
 
     expect(results).toEqual([
-      { layers_added: 1, reason: 'post_commit_error', request_id: 'request-1', status: 'applied' },
-      { layers_added: 1, reason: 'post_commit_error', request_id: 'request-2', status: 'applied' },
+      {
+        layer_ids: [expect.any(String)],
+        layers_added: 1,
+        layers_removed: 0,
+        reason: 'post_commit_error',
+        request_id: 'request-1',
+        status: 'applied',
+      },
+      {
+        layer_ids: [expect.any(String)],
+        layers_added: 1,
+        layers_removed: 0,
+        reason: 'post_commit_error',
+        request_id: 'request-2',
+        status: 'applied',
+      },
     ]);
     expect(layerNames('raster')).toEqual(expect.arrayContaining(['First', 'Second']));
     runtime.dispose();
@@ -292,7 +459,9 @@ describe('createCanvasRecallRequestRuntime', () => {
 
     await send(request({ board_id: 'board-7', layout_edit: true }));
 
-    expect(results).toEqual([{ layers_added: 0, reason: null, request_id: 'request-1', status: 'applied' }]);
+    expect(results).toEqual([
+      { layer_ids: [], layers_added: 0, layers_removed: 0, reason: null, request_id: 'request-1', status: 'applied' },
+    ]);
     expect(project().layout.presetId).toBe('edit');
     expect(getProjectWidgetValues(project(), 'gallery')).toMatchObject({
       autoAddBoardId: 'board-7',

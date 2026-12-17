@@ -4676,11 +4676,14 @@
         "failedEditingLocked": "Finish the current canvas operation, then send the request again.",
         "failedError": "Something went wrong while applying the request.",
         "failedInvalid": "The request couldn’t be read.",
+        "failedLayersLocked": "A layer the request removes is locked, so nothing was changed. Unlock it, then send the request again.",
         "failedProjectMismatch": "The request is for another project. Open that project, then send the request again.",
         "failedRefused": "The canvas couldn’t take these layers. Nothing was changed.",
         "failedStale": "The project changed while the request was being applied. Nothing was changed.",
         "failedUnsaved": "Your latest strokes couldn’t be saved, so the canvas wasn’t replaced. Try again in a moment.",
         "layersStep": "Add recalled layers",
+        "removedLayers_one": "Removed {{count}} layer.",
+        "removedLayers_other": "Removed {{count}} layers.",
         "replacedMessage": "History keeps a restore point of the previous canvas."
       },
       "controls": {

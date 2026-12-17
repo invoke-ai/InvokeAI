@@ -119,6 +119,7 @@ class BulkDownloadSubscriptionEvent(BaseModel):
 CanvasRecallStatus: TypeAlias = Literal["applied", "failed", "unconfirmed", "no_editor"]
 
 CANVAS_RECALL_REASON_MAX_LENGTH = 200
+CANVAS_RECALL_LAYER_ID_MAX_LENGTH = 255
 
 # Recalls one user may have awaiting a report at once. A tab applies them one after another, so
 # this is far above real use; it only bounds what a misbehaving caller can park on the loop.
@@ -132,6 +133,10 @@ class CanvasRecallOutcome:
     status: CanvasRecallStatus
     reason: str | None = None
     layers_added: int | None = None
+    # Only an `applied` report carries these: the canvas ids of the layers it created, in request order, and how many
+    # of the requested layers it removed.
+    layer_ids: tuple[str, ...] = ()
+    layers_removed: int = 0
 
 
 class TooManyPendingCanvasRecallsError(Exception):
@@ -144,6 +149,9 @@ class _PendingCanvasRecall:
     outcome: "asyncio.Future[CanvasRecallOutcome]"
     # The tab it was sent to; `None` while the recall is reserved but not yet sent.
     sid: str | None = None
+    # What the sent recall asked for, bounding what its report may claim.
+    layers_requested: int = 0
+    removals_requested: int = 0
 
 
 def _is_epoch_ms(value: Any) -> bool:
@@ -998,6 +1006,8 @@ class SocketIO:
         if sid is None:
             return CanvasRecallOutcome(status="no_editor")
         pending.sid = sid
+        pending.layers_requested = len(event.raster_layers) + len(event.regional_guidance) + len(event.inpaint_masks)
+        pending.removals_requested = len(event.remove_layer_ids)
         try:
             await self._sio.emit(event.__event_name__, data=event.model_dump(mode="json"), to=sid)
             return await asyncio.wait_for(pending.outcome, timeout)
@@ -1040,11 +1050,31 @@ class SocketIO:
             return
         if layers_added is not None and (type(layers_added) is not int or layers_added < 0):
             return
+        layer_ids: tuple[str, ...] = ()
+        layers_removed = 0
+        if status == "applied":
+            reported_ids = data.get("layer_ids", [])
+            layers_removed = data.get("layers_removed", 0)
+            if (
+                not isinstance(reported_ids, list)
+                or len(reported_ids) > pending.layers_requested
+                or not all(
+                    isinstance(layer_id, str) and 0 < len(layer_id) <= CANVAS_RECALL_LAYER_ID_MAX_LENGTH
+                    for layer_id in reported_ids
+                )
+                or len(set(reported_ids)) != len(reported_ids)
+            ):
+                return
+            if type(layers_removed) is not int or not 0 <= layers_removed <= pending.removals_requested:
+                return
+            layer_ids = tuple(reported_ids)
         pending.outcome.set_result(
             CanvasRecallOutcome(
                 status=status,
                 reason=reason[:CANVAS_RECALL_REASON_MAX_LENGTH] if reason else None,
                 layers_added=layers_added,
+                layer_ids=layer_ids,
+                layers_removed=layers_removed,
             )
         )
 

@@ -9310,6 +9310,11 @@ export type components = {
              * @description Inpaint masks to add
              */
             inpaint_masks?: components["schemas"]["CanvasRecallInpaintMaskParameter"][];
+            /**
+             * Remove Layer Ids
+             * @description Canvas layer ids to remove, e.g. `layer_ids` of an earlier recall; `append` only. They go in the same undo step as the added layers. Ids not on the canvas are skipped; a locked one fails the recall
+             */
+            remove_layer_ids?: string[];
         };
         /**
          * CanvasRecallRequestedEvent
@@ -9386,6 +9391,11 @@ export type components = {
              * @description Inpaint masks to add
              */
             inpaint_masks: components["schemas"]["CanvasRecallInpaintMask"][];
+            /**
+             * Remove Layer Ids
+             * @description Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped
+             */
+            remove_layer_ids: string[];
         };
         /** CanvasRecallResponse */
         CanvasRecallResponse: {
@@ -9415,6 +9425,17 @@ export type components = {
              * @description How many layers the tab added, as it reported
              */
             layers_added?: number | null;
+            /**
+             * Layer Ids
+             * @description When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance, inpaint masks). Empty otherwise
+             */
+            layer_ids?: string[];
+            /**
+             * Layers Removed
+             * @description When `applied`: how many of `remove_layer_ids` were on the canvas and removed
+             * @default 0
+             */
+            layers_removed?: number;
         };
         /**
          * Canvas V2 Mask and Crop

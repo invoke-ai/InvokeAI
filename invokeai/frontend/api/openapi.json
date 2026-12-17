@@ -28085,6 +28085,17 @@
             "maxItems": 32,
             "title": "Inpaint Masks",
             "description": "Inpaint masks to add"
+          },
+          "remove_layer_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 256,
+            "title": "Remove Layer Ids",
+            "description": "Canvas layer ids to remove, e.g. `layer_ids` of an earlier recall; `append` only. They go in the same undo step as the added layers. Ids not on the canvas are skipped; a locked one fails the recall"
           }
         },
         "additionalProperties": false,
@@ -28191,6 +28202,14 @@
             },
             "title": "Inpaint Masks",
             "type": "array"
+          },
+          "remove_layer_ids": {
+            "description": "Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped",
+            "items": {
+              "type": "string"
+            },
+            "title": "Remove Layer Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -28206,7 +28225,8 @@
           "fit_viewport",
           "raster_layers",
           "regional_guidance",
-          "inpaint_masks"
+          "inpaint_masks",
+          "remove_layer_ids"
         ],
         "title": "CanvasRecallRequestedEvent",
         "type": "object"
@@ -28252,6 +28272,20 @@
             ],
             "title": "Layers Added",
             "description": "How many layers the tab added, as it reported"
+          },
+          "layer_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Layer Ids",
+            "description": "When `applied`: the canvas ids of the added layers, in request order (raster layers, regional guidance, inpaint masks). Empty otherwise"
+          },
+          "layers_removed": {
+            "type": "integer",
+            "title": "Layers Removed",
+            "description": "When `applied`: how many of `remove_layer_ids` were on the canvas and removed",
+            "default": 0
           }
         },
         "type": "object",

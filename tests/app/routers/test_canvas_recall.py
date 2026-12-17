@@ -144,6 +144,24 @@ class TestOutcomes:
 
         assert response.json()["status"] == "failed"
         assert response.json()["reason"] == "project_mismatch"
+        assert response.json()["layer_ids"] == [] and response.json()["layers_removed"] == 0
+
+    def test_an_append_removes_layers_and_answers_with_the_ids_it_added(
+        self, invoker: Invoker, client: TestClient, editor: Editor
+    ) -> None:
+        _save_record(invoker, "a.png")
+        editor.register("tab")
+        editor.replies(status="applied", layers_added=1, layer_ids=["new-layer"], layers_removed=1)
+
+        response = client.post(
+            RECALL,
+            json={"raster_layers": [{"image_name": "a.png"}], "remove_layer_ids": ["old-1", "old-2", "old-1"]},
+        )
+
+        assert _sent_payload(editor)["remove_layer_ids"] == ["old-1", "old-2"]
+        body = response.json()
+        assert body["status"] == "applied"
+        assert (body["layers_added"], body["layer_ids"], body["layers_removed"]) == (1, ["new-layer"], 1)
 
     def test_no_report_in_time_is_unconfirmed(self, invoker: Invoker, client: TestClient, editor: Editor) -> None:
         editor.register("tab")
@@ -376,6 +394,7 @@ class TestMaskCleanup:
             ({"status": "failed", "reason": "error"}, True),
             ({"status": "failed"}, True),
             ({"status": "failed", "reason": "project_mismatch"}, False),
+            ({"status": "failed", "reason": "layers_locked"}, False),
         ],
         ids=[
             "applied-keeps",
@@ -383,6 +402,7 @@ class TestMaskCleanup:
             "failed-error-keeps",
             "failed-no-reason-keeps",
             "failed-early-deletes",
+            "failed-locked-deletes",
         ],
     )
     def test_a_converted_mask_is_kept_only_if_the_tab_may_have_used_it(
@@ -462,6 +482,9 @@ class TestValidation:
             {"mode": "merge"},
             {"layers": []},
             {"raster_layers": [{"image_name": "a.png", "opacity": 0.5}]},
+            {"mode": "replace", "remove_layer_ids": ["layer"]},
+            {"remove_layer_ids": [""]},
+            {"remove_layer_ids": [f"layer-{i}" for i in range(257)]},
         ],
         ids=[
             "scale-and-width",
@@ -471,6 +494,9 @@ class TestValidation:
             "unknown-mode",
             "extra",
             "extra-layer",
+            "removal-on-replace",
+            "empty-removal-id",
+            "too-many-removals",
         ],
     )
     def test_malformed_requests_are_refused(

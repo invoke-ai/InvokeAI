@@ -19,7 +19,11 @@ from invokeai.app.api.sockets import (
     SocketIO,
     TooManyPendingCanvasRecallsError,
 )
-from invokeai.app.services.events.events_common import CanvasRecallRequestedEvent
+from invokeai.app.services.events.events_common import (
+    CanvasRecallInpaintMask,
+    CanvasRecallRasterLayer,
+    CanvasRecallRequestedEvent,
+)
 
 
 @pytest.fixture
@@ -42,7 +46,7 @@ async def _register(socket_io: SocketIO, sid: str, focused: bool, last_focused_a
     await socket_io._handle_register_editor(sid, {"focused": focused, "last_focused_at": last_focused_at})
 
 
-def _event(socket_io: SocketIO, user_id: str = "alice") -> CanvasRecallRequestedEvent:
+def _event(socket_io: SocketIO, user_id: str = "alice", **layers: Any) -> CanvasRecallRequestedEvent:
     return CanvasRecallRequestedEvent.build(
         queue_id="default",
         user_id=user_id,
@@ -50,7 +54,15 @@ def _event(socket_io: SocketIO, user_id: str = "alice") -> CanvasRecallRequested
         layout_edit=True,
         mode="append",
         fit_viewport=False,
+        **layers,
     )
+
+
+def _layered_event(socket_io: SocketIO) -> CanvasRecallRequestedEvent:
+    """A recall adding two layers and removing up to two."""
+    raster = CanvasRecallRasterLayer(image_name="a.png", width=8, height=8, x=0, y=0, scale_x=1, scale_y=1)
+    mask = CanvasRecallInpaintMask(image_name="m.png", width=8, height=8, x=0, y=0)
+    return _event(socket_io, raster_layers=[raster], inpaint_masks=[mask], remove_layer_ids=["old-1", "old-2"])
 
 
 async def _send(
@@ -316,3 +328,85 @@ class TestReports:
         )
 
         assert (await task).reason == "x" * 200
+
+    @pytest.mark.anyio
+    async def test_an_applied_report_carries_its_layer_ids_and_removals(self, socket_io: SocketIO) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True)
+        event = _layered_event(socket_io)
+
+        task = await _send(socket_io, event)
+        await socket_io._handle_canvas_recall_result(
+            "tab",
+            {
+                "request_id": event.request_id,
+                "status": "applied",
+                "layers_added": 2,
+                "layer_ids": ["new-raster", "new-mask"],
+                "layers_removed": 1,
+            },
+        )
+
+        assert await task == CanvasRecallOutcome(
+            status="applied", layers_added=2, layer_ids=("new-raster", "new-mask"), layers_removed=1
+        )
+
+    @pytest.mark.anyio
+    async def test_a_failed_report_carries_no_layer_ids(self, socket_io: SocketIO) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True)
+        event = _layered_event(socket_io)
+
+        task = await _send(socket_io, event)
+        await socket_io._handle_canvas_recall_result(
+            "tab",
+            {
+                "request_id": event.request_id,
+                "status": "failed",
+                "reason": "error",
+                "layer_ids": ["x"],
+                "layers_removed": 2,
+            },
+        )
+
+        assert await task == CanvasRecallOutcome(status="failed", reason="error")
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "claim",
+        [
+            {"layer_ids": "new-raster"},
+            {"layer_ids": ["a", "b", "c"]},
+            {"layer_ids": ["a", "a"]},
+            {"layer_ids": ["a", ""]},
+            {"layer_ids": ["a", 7]},
+            {"layer_ids": ["x" * 256]},
+            {"layers_removed": 3},
+            {"layers_removed": -1},
+            {"layers_removed": True},
+        ],
+        ids=[
+            "ids-not-a-list",
+            "more-ids-than-layers",
+            "duplicate-ids",
+            "empty-id",
+            "non-string-id",
+            "long-id",
+            "more-removed-than-asked",
+            "negative-removed",
+            "bool-removed",
+        ],
+    )
+    async def test_an_applied_report_claiming_more_than_was_asked_is_ignored(
+        self, socket_io: SocketIO, claim: dict[str, Any]
+    ) -> None:
+        _connect(socket_io, "tab", "alice")
+        await _register(socket_io, "tab", focused=True)
+        event = _layered_event(socket_io)
+
+        task = await _send(socket_io, event, timeout=0.05)
+        await socket_io._handle_canvas_recall_result(
+            "tab", {"request_id": event.request_id, "status": "applied", "layers_added": 2, **claim}
+        )
+
+        assert (await task).status == "unconfirmed"

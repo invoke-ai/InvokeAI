@@ -1115,6 +1115,10 @@ class CanvasRecallRequestedEvent(QueueEventBase):
     raster_layers: list[CanvasRecallRasterLayer] = Field(description="Raster layers to add, bottom to top")
     regional_guidance: list[CanvasRecallRegionalGuidance] = Field(description="Regional guidance layers to add")
     inpaint_masks: list[CanvasRecallInpaintMask] = Field(description="Inpaint masks to add")
+    remove_layer_ids: list[str] = Field(
+        default_factory=list,
+        description="Canvas layer ids to remove in the same undo step as the added layers; absent ids are skipped",
+    )
 
     @classmethod
     def build(
@@ -1131,6 +1135,7 @@ class CanvasRecallRequestedEvent(QueueEventBase):
         raster_layers: Optional[list[CanvasRecallRasterLayer]] = None,
         regional_guidance: Optional[list[CanvasRecallRegionalGuidance]] = None,
         inpaint_masks: Optional[list[CanvasRecallInpaintMask]] = None,
+        remove_layer_ids: Optional[list[str]] = None,
     ) -> "CanvasRecallRequestedEvent":
         return cls(
             queue_id=queue_id,
@@ -1145,6 +1150,7 @@ class CanvasRecallRequestedEvent(QueueEventBase):
             raster_layers=raster_layers or [],
             regional_guidance=regional_guidance or [],
             inpaint_masks=inpaint_masks or [],
+            remove_layer_ids=remove_layer_ids or [],
         )
 
 
