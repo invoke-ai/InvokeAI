@@ -53,6 +53,15 @@ describe('timeline store', () => {
     expect(store.getSnapshot().span).toBeNull();
   });
 
+  it('keeps a span’s typed prompt when the span is picked again on the same item, not on another', () => {
+    const store = createTimelineStore(twoClips);
+    store.setSpan({ itemId: 'v', end: SECOND, prompt: 'a fox leaps', start: SECOND / 2 });
+    store.setSpan({ itemId: 'v', end: SECOND, start: SECOND / 4 });
+    expect(store.getSnapshot().span?.prompt).toBe('a fox leaps');
+    store.setSpan({ itemId: 'w', end: 5 * SECOND, start: 4 * SECOND });
+    expect(store.getSnapshot().span?.prompt).toBeUndefined();
+  });
+
   const take = (id: string) => ({ id, queueItemId: 'q', seed: 1, videoName: `${id}.mp4` });
   const staged = (acceptedCandidateId: string | null) => {
     const region = makeRegion('r', { start: 6 * SECOND });

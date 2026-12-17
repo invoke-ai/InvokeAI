@@ -7219,6 +7219,9 @@
       "span": {
         "label": "Selected range",
         "regenerate": "Regenerate selection",
+        "prompt": "Prompt…",
+        "promptTitle": "Selection prompt",
+        "title": "Selection",
         "edge": "Leave at least a frame of the clip on each side",
         "transition": "Keep the selection clear of the clip's transitions",
         "bothEnds": "This clip blends into the clips on both sides; remove one of those transitions first, so its sound can stay with one piece",
@@ -7432,6 +7435,8 @@
         "generateSound_one": "Generate a sound take",
         "generateSound_other": "Generate {{count}} sound takes",
         "generateSegments": "Generate {{segments}} segments × {{count}} video takes",
+        "generateWhole_one": "Generate a take of the whole region",
+        "generateWhole_other": "Generate {{count}} takes of the whole region",
         "keyframeMissing": "A keyframe image is no longer in the gallery",
         "cannotGenerate": "This region cannot generate yet",
         "panelMediaIgnored": "Runs here leave out the Video panel's first and last frames, video to extend, conditioning clip and references",

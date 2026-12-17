@@ -17,14 +17,19 @@ import {
   soundClipOf,
   transitionDurationBounds,
 } from '@features/sequence/core/edits';
+import { promptAt } from '@features/sequence/core/regions';
+import { moveSpanEdge } from '@features/sequence/core/timelineGesture';
 import { formatTimecode } from '@features/sequence/core/timelineScale';
+import { Button } from '@platform/ui/Button';
 import { Field } from '@platform/ui/Field';
 import { ScrubberField, type ScrubberScale } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
+import { SparklesIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { TimecodeField } from './EdgeFields';
+import { useRegenerateSpan } from './regionActions';
 import { useSequenceGeneration } from './SequenceProjectContext';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
@@ -48,12 +53,13 @@ export const TimelineInspector = () => {
     const region = doc.regions.find((candidate) => candidate.id === selectedId);
     return region ? { kind: 'region' as const, region } : null;
   });
-  if (!shown || !selected || !fps) {
+  const spanItemId = useTimeline((state) => state.span?.itemId);
+  if (!shown || !(selected || spanItemId) || !fps) {
     return null;
   }
   return (
     <Stack
-      aria-label={t(`widgets.timeline.inspector.${selected.kind}`)}
+      aria-label={selected ? t(`widgets.timeline.inspector.${selected.kind}`) : t('widgets.timeline.span.title')}
       borderColor="border.subtle"
       borderLeftWidth="1px"
       flex="none"
@@ -63,10 +69,13 @@ export const TimelineInspector = () => {
       role="group"
       w="64"
     >
-      <Text fontSize="lg" fontWeight="semibold">
-        {t(`widgets.timeline.inspector.${selected.kind}`)}
-      </Text>
-      {selected.kind === 'clip' ? (
+      {spanItemId ? <SelectionFields key={`selection:${spanItemId}`} fps={fps} /> : null}
+      {selected ? (
+        <Text fontSize="lg" fontWeight="semibold">
+          {t(`widgets.timeline.inspector.${selected.kind}`)}
+        </Text>
+      ) : null}
+      {!selected ? null : selected.kind === 'clip' ? (
         <ClipSound
           key={selected.clip.id}
           blend={selected.blend}
@@ -391,5 +400,119 @@ const PromptField = ({
         onKeyDown={handleKeyDown}
       />
     </Field>
+  );
+};
+
+/**
+ * The range span's edges, the prompt its new region runs on, and its Regenerate selection, as in the span's menu. The
+ * prompt is kept on the span (view state), so a range picked anew starts without one.
+ */
+const SelectionFields = ({ fps }: { fps: FrameRate }) => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  const span = useTimeline((state) => state.span!, Object.is);
+  const document = useTimeline((state) => state.document, Object.is);
+  const mediaTicks = useTimeline((state) => state.mediaTicks, Object.is);
+  const { videoValues } = useSequenceGeneration();
+  const { plan, run } = useRegenerateSpan();
+  const planned = useMemo(() => plan(document, span, mediaTicks), [document, mediaTicks, plan, span]);
+  const panelPrompt = videoValues?.positivePrompt ?? '';
+  const region = document.regions.find((candidate) => candidate.id === span.itemId);
+  const placeholder = region ? promptAt(region, span.start, panelPrompt) : panelPrompt;
+  const [draft, setDraft] = useState<string | null>(null);
+  const targets = useMemo(
+    () => ({ end: { edge: 'end', id: span.itemId }, start: { edge: 'start', id: span.itemId } }) as const,
+    [span.itemId]
+  );
+  const commitEdge = useCallback(
+    ({ edge, id }: { edge: 'start' | 'end'; id: string }, at: number) => {
+      const { document: doc, span: current } = store.getSnapshot();
+      if (current?.itemId === id) {
+        store.setSpan(moveSpanEdge(doc, current, edge, at));
+      }
+    },
+    [store]
+  );
+  const { itemId } = span;
+  // Taken as it is typed, so it is committed on unmount (inspector hidden, span cleared or moved) as well as on blur.
+  const pending = useRef<string | null>(null);
+  /** The span as it now is, with what is typed; null once it is gone or on another item, so nothing lands there. */
+  const typed = useCallback(() => {
+    const current = store.getSnapshot().span;
+    if (current?.itemId !== itemId) {
+      return null;
+    }
+    return pending.current === null ? current : { ...current, prompt: pending.current };
+  }, [itemId, store]);
+  const commit = useCallback(() => {
+    const next = pending.current === null ? null : typed();
+    pending.current = null;
+    if (next) {
+      store.setSpan(next);
+    }
+  }, [store, typed]);
+  const textareaRef = useCallback((_textarea: HTMLTextAreaElement) => commit, [commit]);
+  const handleChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
+    pending.current = event.currentTarget.value;
+    setDraft(event.currentTarget.value);
+  }, []);
+  const handleBlur = useCallback(() => {
+    commit();
+    setDraft(null);
+  }, [commit]);
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      pending.current = null;
+      setDraft(null);
+      event.currentTarget.blur();
+    }
+  }, []);
+  const regenerate = useCallback(() => {
+    const next = typed();
+    if (next) {
+      void run(next);
+    }
+  }, [run, typed]);
+
+  return (
+    <Stack aria-label={t('widgets.timeline.span.title')} gap="3" role="group">
+      <Text fontSize="lg" fontWeight="semibold">
+        {t('widgets.timeline.span.title')}
+      </Text>
+      {(['start', 'end'] as const).map((edge) => (
+        <Field key={edge} label={t(`widgets.timeline.edges.selection.${edge}`)}>
+          <TimecodeField
+            fps={fps}
+            label={t(`widgets.timeline.edges.selection.${edge}`)}
+            target={targets[edge]}
+            ticks={span[edge]}
+            onCommit={commitEdge}
+          />
+        </Field>
+      ))}
+      <Field label={t('widgets.timeline.span.promptTitle')}>
+        <Textarea
+          ref={textareaRef}
+          // What the range's Prompt… focuses.
+          data-selection-prompt=""
+          placeholder={placeholder}
+          rows={4}
+          value={draft ?? span.prompt ?? ''}
+          onBlur={handleBlur}
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
+        />
+      </Field>
+      <Button
+        size="xs"
+        unavailableReason={'reason' in planned ? planned.reason : undefined}
+        variant="outline"
+        onClick={regenerate}
+      >
+        <SparklesIcon />
+        {t('widgets.timeline.span.regenerate')}
+      </Button>
+    </Stack>
   );
 };
