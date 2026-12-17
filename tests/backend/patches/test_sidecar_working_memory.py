@@ -35,12 +35,17 @@ PREFIX = "lora_transformer-"
 _W = 64  # A Linear wide enough that only weight-sized tensors count against half a copy of its weight.
 
 
-def _storage(tensor: torch.Tensor) -> int | None:
-    """The address of `tensor`'s storage; None for a wrapper subclass such as `GGMLTensor`, which has none."""
-    try:
-        return tensor.untyped_storage().data_ptr()
-    except RuntimeError:
-        return None
+def _untyped_storage(tensor: torch.Tensor) -> torch.UntypedStorage:
+    """`tensor`'s storage; for a `GGMLTensor`, a wrapper subclass with none of its own, its packed data's. Any other
+    storage-less tensor raises rather than going uncounted."""
+    if isinstance(tensor, GGMLTensor):
+        tensor = tensor.quantized_data
+    return tensor.untyped_storage()
+
+
+def _storage(tensor: torch.Tensor) -> int:
+    """The address of `tensor`'s storage."""
+    return _untyped_storage(tensor).data_ptr()
 
 
 class _PeakAllocation(TorchDispatchMode):
@@ -60,14 +65,12 @@ class _PeakAllocation(TorchDispatchMode):
         if self.counting:
             for tensor in (t for t in tree_leaves(out) if isinstance(t, torch.Tensor)):
                 storage = _storage(tensor)
-                if storage is None:
-                    continue
                 if storage not in inputs:
                     self._made.add(storage)
                 # A view keeps its storage alive after the tensor it was taken from is gone.
                 if storage in self._made:
                     self._tensors[next(self._ids)] = tensor
-            live = {t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in self._tensors.values()}
+            live = {_storage(t): _untyped_storage(t).nbytes() for t in self._tensors.values()}
             self.peak = max(self.peak, sum(live.values()))
         return out
 
@@ -227,10 +230,9 @@ def test_a_decomposed_lokr_holds_no_spare_copy_of_its_update() -> None:
 
 def _gguf_transformer() -> torch.nn.Module:
     """A transformer whose modulation is a `_W`-wide Q8_0 Linear computing in float32."""
-    torch.manual_seed(0)
-    np.random.seed(0)
     qtype = gguf.GGMLQuantizationType.Q8_0
-    packed = torch.from_numpy(gguf.quantize(np.random.randn(_W, _W).astype(np.float32), qtype))
+    values = np.random.default_rng(0).standard_normal((_W, _W), dtype=np.float32)
+    packed = torch.from_numpy(gguf.quantize(values, qtype))
     linear = torch.nn.Linear(_W, _W, bias=False)
     linear.weight = torch.nn.Parameter(GGMLTensor(packed, qtype, torch.Size((_W, _W)), torch.float32), False)
     transformer = torch.nn.Module()

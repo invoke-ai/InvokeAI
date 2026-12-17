@@ -91,10 +91,12 @@ The analytic terms:
   adapter over the plain forward. It is not measured for FLUX.2.
 - Half a GiB per LoRA and sample for the existing sidecar activation allowance. DoRA additionally prices
   its factors and its largest projection or norm pass from the loaded adapter shapes.
-- The residual of a sidecar layer that is no low-rank LoRA and no DoRA (LoKR, LoHA, a full or merged layer) on a GGUF,
-  fp8-stored or streamed layer: per forward it dequantizes or copies the weight again and builds the full residual
-  beside it (`sidecar_residual_bytes`, shared with Krea-2 and Qwen-Image). Once, for the largest such layer. DoRA is the
-  term above's, and a LoRA of weight 0, which the patcher skips, adds nothing.
+- The residual of a sidecar layer that is no low-rank LoRA and no DoRA (LoKR, LoHA, a full or merged layer): per
+  forward a GGUF, fp8-stored or streamed layer dequantizes or copies the weight again and builds the full residual
+  beside it (`sidecar_residual_bytes`, shared with Krea-2 and Qwen-Image). Once, for the largest such layer. Until a
+  caller declares the weights resident, a dense layer the runtime patches directly is charged as well, since which
+  layers partial loading streams is not known here: an over-reservation, never an under-one. In the residual term, DoRA
+  is priced by the term above instead, and a LoRA of weight 0, which the patcher skips, adds nothing.
 - The dequantization copy an int8_tensorwise, nvfp4 or GGUF build materializes per quantized linear and forward,
   alive alongside the activations and invisible to them (`peak_dequant_transient_bytes`); zero for every other build.
 - The compute-dtype copies of a layer's float8-stored weights that FP8 Storage, or a kept fp8 checkpoint, widens per

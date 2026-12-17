@@ -1120,12 +1120,14 @@ class TestTheInt8DequantTransientReachesTheReservation:
 
 
 class TestTheGGUFSidecarResidualReachesTheReservation:
-    def test_a_lokr_on_a_gguf_build_reserves_its_residual_and_a_lora_of_weight_0_does_not(self):
-        """A sidecar LoKR dequantizes a GGUF weight again and builds the full residual beside it, which the node has
-        to hand the cache; a low-rank LoRA and a LoRA of weight 0, which the patcher skips, add only the per-LoRA
-        allowance both pay. A Q8_0 weight stores 68 bytes per row of 64."""
+    @pytest.mark.parametrize("kind", ["lokr", "loha", "full", "merged"])
+    def test_a_dense_layer_on_a_gguf_build_reserves_its_residual_and_a_lora_of_weight_0_does_not(self, kind):
+        """A sidecar LoKR, LoHA, full or merged layer dequantizes a GGUF weight again and builds the full residual
+        beside it, which the node has to hand the cache; a low-rank LoRA and a LoRA of weight 0, which the patcher
+        skips, add only the per-LoRA allowance both pay. A Q8_0 weight stores 68 bytes per row of 64."""
         from gguf import GGMLQuantizationType
 
+        from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch, Range
         from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
         from invokeai.backend.patches.lora_conversions.flux_lora_constants import FLUX_LORA_TRANSFORMER_PREFIX
         from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -1137,19 +1139,36 @@ class TestTheGGUFSidecarResidualReachesTheReservation:
         )
         model.proj.weight = torch.nn.Parameter(quantized, requires_grad=False)
 
-        def lora(values: dict[str, torch.Tensor]) -> ModelPatchRaw:
-            return ModelPatchRaw({FLUX_LORA_TRANSFORMER_PREFIX + "proj": any_lora_layer_from_state_dict(values)})
+        def low_rank_values(rows: int) -> dict[str, torch.Tensor]:
+            return {"lora_down.weight": torch.randn(2, 64), "lora_up.weight": torch.randn(rows, 2)}
 
-        lokr = lora({"lokr_w1": torch.randn(4, 4), "lokr_w2": torch.randn(16, 16)})
-        low_rank = lora({"lora_down.weight": torch.randn(2, 64), "lora_up.weight": torch.randn(64, 2)})
+        def lora(layer) -> ModelPatchRaw:
+            return ModelPatchRaw({FLUX_LORA_TRANSFORMER_PREFIX + "proj": layer})
+
+        dense_layers = {
+            "lokr": lambda: any_lora_layer_from_state_dict(
+                {"lokr_w1": torch.randn(4, 4), "lokr_w2": torch.randn(16, 16)}
+            ),
+            "loha": lambda: any_lora_layer_from_state_dict(
+                {f"hada_w{i}_{s}": torch.randn(64, 2) if s == "a" else torch.randn(2, 64) for i in (1, 2) for s in "ab"}
+            ),
+            "full": lambda: any_lora_layer_from_state_dict({"diff": torch.randn(64, 64)}),
+            # A low-rank LoRA split across a fused projection, as a converted qkv lands.
+            "merged": lambda: MergedLayerPatch(
+                [any_lora_layer_from_state_dict(low_rank_values(rows)) for rows in (48, 16)],
+                [Range(0, 48), Range(48, 64)],
+            ),
+        }
+        dense = lora(dense_layers[kind]())
+        low_rank = lora(any_lora_layer_from_state_dict(low_rank_values(64)))
         harness = TestFlux2DenoiseRequestsWorkingMemory()
 
         def reserved(patches: list[tuple[ModelPatchRaw, float]]) -> int:
             return harness._run(num_ref_tokens=0, transformer=model, lora_patches=patches)
 
         streamed, second_dequantization, residual = 64 * 68, 64 * 64 * (2 + 2) + 64 * 68, 64 * 64 * (4 + 2)
-        assert reserved([(lokr, 1.0)]) - reserved([(low_rank, 1.0)]) == streamed + second_dequantization + residual
-        assert reserved([(lokr, 0.0)]) == reserved([(low_rank, 1.0)])
+        assert reserved([(dense, 1.0)]) - reserved([(low_rank, 1.0)]) == streamed + second_dequantization + residual
+        assert reserved([(dense, 0.0)]) == reserved([(low_rank, 1.0)])
 
 
 class TestTheSidecarDecisionReachesThePatcher:

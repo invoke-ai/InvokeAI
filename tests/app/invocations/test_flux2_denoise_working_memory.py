@@ -31,7 +31,6 @@ from invokeai.backend.flux2.denoise_working_memory import (
     estimate_flux2_denoise_working_memory,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader
-from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
 from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
 from invokeai.backend.patches.lora_conversions.flux_bfl_peft_lora_conversion_utils import (
     lora_model_from_flux2_bfl_peft_state_dict,
@@ -195,9 +194,9 @@ class TestEstimate:
                 64 * 68 + (64 * 64 * (2 + 2) + 64 * 68) + 64 * 64 * (4 + 2),
             ),
             # The patcher skips a LoRA of weight 0.
-            ({"lokr_w1": torch.randn(4, 4), "lokr_w2": torch.randn(16, 16)}, 0.0, None),
+            ({"lokr_w1": torch.randn(4, 4), "lokr_w2": torch.randn(16, 16)}, 0.0, 0),
             # A low-rank layer adds only its output; DoRA's update is the DoRA term's.
-            ({"lora_down.weight": torch.randn(2, 64), "lora_up.weight": torch.randn(64, 2)}, 1.0, None),
+            ({"lora_down.weight": torch.randn(2, 64), "lora_up.weight": torch.randn(64, 2)}, 1.0, 0),
             (
                 {
                     "lora_down.weight": torch.randn(2, 64),
@@ -205,7 +204,7 @@ class TestEstimate:
                     "dora_scale": torch.rand(64, 1) + 1,
                 },
                 1.0,
-                None,
+                0,
             ),
         ],
         ids=["lokr", "lokr-weight-0", "low-rank", "dora"],
@@ -225,7 +224,7 @@ class TestEstimate:
         with ATTENTION["cuda"].answers():
             estimate = _estimate(model, lora_patches=[(patch, weight)])
 
-        assert estimate.features.get("sidecar_residual_bytes") == residual
+        assert estimate.features.get("sidecar_residual_bytes", 0) == residual
         assert estimate.features["dequant_transient_bytes"] == 64 * 64 * (2 + 2) + 64 * 68
 
     def test_a_bfl_low_rank_lora_on_the_final_modulation_reserves_its_residual(self):
@@ -245,7 +244,6 @@ class TestEstimate:
                 "diffusion_model.final_layer.adaLN_modulation.1.lora_B.weight": torch.randn(64, 2),
             }
         )
-        assert isinstance(patch.layers[FLUX_LORA_TRANSFORMER_PREFIX + "norm_out.linear"], SwappedHalvesLayerPatch)
 
         with ATTENTION["cuda"].answers():
             estimate = _estimate(model, lora_patches=[(patch, 1.0)])
