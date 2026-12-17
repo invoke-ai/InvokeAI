@@ -22,7 +22,8 @@ export type MonitorPicture = ({ kind: 'video' } & MonitorSource) | { imageName: 
 export interface MonitorFrame {
   /** Null shows black. */
   picture: MonitorPicture | null;
-  sound: MonitorSource | null;
+  /** `volume`: the clip's gain as element volume, 0..1. */
+  sound: (MonitorSource & { volume: number }) | null;
 }
 
 type MediaTicks = Readonly<Record<string, number>>;
@@ -111,6 +112,8 @@ export const monitorFrame = (doc: SequenceDocument, t: number, media: MediaTicks
       ...source(sound.id, sound.source.videoName, sound.source.in, sound.start, t),
       // Without the clip: sound plays on across a split, and from a staged take into the clip accepting it adds.
       key: `${sound.source.videoName}:${sound.source.in - sound.start}`,
+      // shortcut: a boost plays at full volume and fades are not heard; a Web Audio gain node would play both.
+      volume: Math.min(1, 10 ** ((sound.gainDb ?? 0) / 20)),
     },
   };
 };

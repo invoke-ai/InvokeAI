@@ -2538,3 +2538,101 @@ describe('range spans in regions', () => {
     expect(item.textContent).toContain('Accept a take for this part');
   });
 });
+
+describe('inspector', () => {
+  const inspector = () =>
+    host!.querySelector<HTMLElement>(
+      '[role="group"]:is([aria-label="Clip"], [aria-label="Transition"], [aria-label="Region"])'
+    );
+  const inspectorField = (name: string) => inspector()!.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!;
+  const typeIn = async (name: string, text: string) => {
+    await userEvent.clear(inspectorField(name));
+    await userEvent.type(inspectorField(name), `${text}{Enter}`);
+  };
+
+  it("sets a picture's gain and fade on its linked sound as one edit each, and hides with its toggle", async () => {
+    withFox();
+    store.select(clipsOf('video')[0]!.id);
+    await render();
+    expect(inspector()!.getAttribute('aria-label')).toBe('Clip');
+
+    await userEvent.click(inspector()!.querySelector<HTMLButtonElement>('button[data-part="value"]')!);
+    await userEvent.type(inspector()!.querySelector<HTMLInputElement>('input[data-part="value"]')!, '-6{Enter}');
+    await vi.waitFor(() => expect(clipsOf('audio')[0]!.gainDb).toBe(-6));
+    await typeIn('Fade in', '00:00.12');
+    await vi.waitFor(() => expect(clipsOf('audio')[0]!.fadeIn).toBe(SECOND / 2));
+    expect(store.getSnapshot().past).toHaveLength(2);
+
+    await userEvent.click(button('Inspector'));
+    expect(inspector()).toBeNull();
+  });
+
+  it('changes a dissolve duration, sliding the next clip', async () => {
+    withFox();
+    store.edit((document) =>
+      placeVideo(document, { ...FOX, audio: 'linked' }, { start: 4 * SECOND, trackId: document.tracks[0]!.id })
+    );
+    store.edit((document) => addTransition(document, clipsOf('video')[0]!.id, 'dissolve'));
+    store.select(doc().transitions[0]!.id);
+    await render();
+
+    await typeIn('Duration', '00:02.00');
+    await vi.waitFor(() => expect(doc().clips.map((clip) => clip.start)).toEqual([0, 0, 2 * SECOND, 2 * SECOND]));
+  });
+
+  it("moves a selected region's end", async () => {
+    store.edit((current) =>
+      addRegion(current, createFreeRegion(current.tracks[0]!.id, SECOND, 2 * SECOND), {
+        fps: 24,
+        height: 720,
+        width: 1280,
+      })
+    );
+    store.select(doc().regions[0]!.id);
+    await render();
+
+    await typeIn('End', '00:04.00');
+    await vi.waitFor(() => expect(doc().regions[0]).toMatchObject({ duration: 3 * SECOND, start: SECOND }));
+  });
+
+  it('commits typing to the region it was typed for when another is selected first, and Escape reverts the prompt', async () => {
+    for (const start of [0, 4 * SECOND]) {
+      store.edit((current) =>
+        addRegion(current, createFreeRegion(current.tracks[0]!.id, start, SECOND), {
+          fps: 24,
+          height: 720,
+          width: 1280,
+        })
+      );
+    }
+    const [first, second] = doc().regions.map((region) => region.id);
+    store.select(first!);
+    await render();
+    const prompt = () => inspector()!.querySelector('textarea')!;
+
+    await userEvent.clear(inspectorField('End'));
+    await userEvent.type(inspectorField('End'), '00:02.00');
+    await act(() => store.select(second!));
+    await userEvent.type(prompt(), 'a fox');
+    await act(() => store.select(first!));
+    expect(doc().regions.map((region) => [region.prompt, region.duration])).toEqual([
+      ['', 2 * SECOND],
+      ['a fox', SECOND],
+    ]);
+
+    await userEvent.type(prompt(), 'a cat{Escape}');
+    expect(prompt().value).toBe('');
+    expect(doc().regions[0]!.prompt).toBe('');
+
+    // A document loaded under the typing (a reload from the project) takes none of it.
+    const loaded = doc();
+    await userEvent.clear(inspectorField('Start'));
+    await userEvent.type(inspectorField('Start'), '00:00.12');
+    await act(() => store.load(loaded));
+    expect(doc()).toBe(loaded);
+    await act(() => store.select(first!));
+    await userEvent.type(prompt(), 'a hen');
+    await act(() => store.load(loaded));
+    expect(doc()).toBe(loaded);
+  });
+});

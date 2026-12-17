@@ -7369,6 +7369,24 @@
         "remove": "Remove transition",
         "generateNoRoom": "There is no room to move the next clip on"
       },
+      "inspector": {
+        "toggle": "Inspector",
+        "clip": "Clip",
+        "transition": "Transition",
+        "region": "Region",
+        "noSound": "This clip has no sound.",
+        "linkedSound": "Sets the sound of its linked audio clip.",
+        "gain": "Gain",
+        "gainValue": "{{value}} dB",
+        "fadeIn": "Fade in",
+        "fadeOut": "Fade out",
+        "fadeByTransition": "Set by the transition",
+        "type": "Type",
+        "duration": "Duration",
+        "start": "Start",
+        "end": "End",
+        "generatedDuration": "Lasts {{duration}}, the length of its bridge region."
+      },
       "notices": {
         "locked": "{{track}} is locked",
         "invalid": "That edit does not fit the sequence",
