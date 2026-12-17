@@ -23813,6 +23813,109 @@ export type components = {
             bulk_download_item_name?: string | null;
         };
         /**
+         * ImagineArt Image Generation
+         * @description Generate images using an ImagineArt-hosted external model.
+         */
+        ImagineArtImageGenerationInvocation: {
+            /**
+             * @description The board to save the image to
+             * @default null
+             */
+            board?: components["schemas"]["BoardField"] | null;
+            /**
+             * @description Optional metadata to be saved with the image
+             * @default null
+             */
+            metadata?: components["schemas"]["MetadataField"] | null;
+            /**
+             * Id
+             * @description The id of this instance of an invocation. Must be unique among all instances of invocations.
+             */
+            id: string;
+            /**
+             * Is Intermediate
+             * @description Whether or not this is an intermediate invocation.
+             * @default false
+             */
+            is_intermediate?: boolean;
+            /**
+             * Use Cache
+             * @description Whether or not to use the cache
+             * @default true
+             */
+            use_cache?: boolean;
+            /**
+             * @description Main model (UNet, VAE, CLIP) to load
+             * @default null
+             */
+            model?: components["schemas"]["ModelIdentifierField"] | null;
+            /**
+             * Mode
+             * @description Generation mode. Not all modes are supported by every model; unsupported modes raise at runtime.
+             * @default txt2img
+             * @enum {string}
+             */
+            mode?: "txt2img" | "img2img" | "inpaint";
+            /**
+             * Prompt
+             * @description Prompt
+             * @default null
+             */
+            prompt?: string | null;
+            /**
+             * Seed
+             * @description Seed for random number generation
+             * @default null
+             */
+            seed?: number | null;
+            /**
+             * Num Images
+             * @description Number of images to generate
+             * @default 1
+             */
+            num_images?: number;
+            /**
+             * Width
+             * @description Width of output (px)
+             * @default 1024
+             */
+            width?: number;
+            /**
+             * Height
+             * @description Height of output (px)
+             * @default 1024
+             */
+            height?: number;
+            /**
+             * Image Size
+             * @description Image size preset (e.g. 1K, 2K, 4K)
+             * @default null
+             */
+            image_size?: string | null;
+            /**
+             * @description Init image for img2img/inpaint
+             * @default null
+             */
+            init_image?: components["schemas"]["ImageField"] | null;
+            /**
+             * @description Mask image for inpaint
+             * @default null
+             */
+            mask_image?: components["schemas"]["ImageField"] | null;
+            /**
+             * Reference Images
+             * @description Reference images
+             * @default []
+             */
+            reference_images?: components["schemas"]["ImageField"][];
+            /**
+             * type
+             * @default imagineart_image_generation
+             * @constant
+             */
+            type: "imagineart_image_generation";
+        };
+        /**
          * Solid Color Infill
          * @description Infills transparent areas of an image with a solid color
          */
@@ -25247,6 +25350,7 @@ export type components = {
             image_generator: components["schemas"]["ImageGeneratorOutput"];
             image_mask_to_tensor: components["schemas"]["MaskOutput"];
             image_panel_layout: components["schemas"]["ImagePanelCoordinateOutput"];
+            imagineart_image_generation: components["schemas"]["ImageCollectionOutput"];
             img_blur: components["schemas"]["ImageOutput"];
             img_chan: components["schemas"]["ImageOutput"];
             img_channel_multiply: components["schemas"]["ImageOutput"];
@@ -25772,8 +25876,10 @@ export type components = {
          *         external_atlascloud_api_key: API key for Atlas Cloud image generation.
          *         external_atlascloud_base_url: Base URL override for Atlas Cloud image generation.
          *         external_gemini_api_key: API key for Gemini image generation.
+         *         external_imagineart_api_key: API key for ImagineArt image generation.
          *         external_openai_api_key: API key for OpenAI image generation.
          *         external_gemini_base_url: Base URL override for Gemini image generation.
+         *         external_imagineart_base_url: Base URL override for ImagineArt image generation.
          *         external_openai_base_url: Base URL override for OpenAI image generation.
          *         external_seedream_api_key: API key for Seedream image generation.
          *         external_seedream_base_url: Base URL override for Seedream image generation.
@@ -26416,6 +26522,11 @@ export type components = {
              */
             external_gemini_api_key?: string | null;
             /**
+             * External Imagineart Api Key
+             * @description API key for ImagineArt image generation.
+             */
+            external_imagineart_api_key?: string | null;
+            /**
              * External Openai Api Key
              * @description API key for OpenAI image generation.
              */
@@ -26425,6 +26536,11 @@ export type components = {
              * @description Base URL override for Gemini image generation.
              */
             external_gemini_base_url?: string | null;
+            /**
+             * External Imagineart Base Url
+             * @description Base URL override for ImagineArt image generation.
+             */
+            external_imagineart_base_url?: string | null;
             /**
              * External Openai Base Url
              * @description Base URL override for OpenAI image generation.
