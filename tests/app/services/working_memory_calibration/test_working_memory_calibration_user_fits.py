@@ -47,6 +47,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     SettingValue,
     WorkingMemoryCalibrationService,
 )
+from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import VaeDtypes
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import CalibrationStore
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.backend.util.vae_working_memory import VAE_FLUX2_SPEC, VAE_SD_SPEC, VAE_STRIPS_SPEC
@@ -2522,6 +2523,13 @@ def test_denoise_windows_are_kept_but_feed_no_user_line_and_count_as_fitting_non
     assert Z_IMAGE_DENOISE_SPEC.estimate(features, GPU) == Z_IMAGE_DENOISE_SPEC.evaluate(features, shipped)
 
 
+def _install_flux2(monkeypatch: pytest.MonkeyPatch, key: str = "flux2") -> None:
+    model = SimpleNamespace(
+        key=key, name=key.upper(), hash=None, base=BaseModelType.Flux2, type=ModelType.Main, format="checkpoint"
+    )
+    monkeypatch.setitem(MODELS, key, model)
+
+
 def _flux2_window(run_id: str, spec, side: int, demand: int, model_key: str = "flux2:vae"):
     features = {"operation": "decode", "height": side, "width": side, "tile": None, "batch_size": 1, "dtype": "bf16",
                 "score_matrix_bytes": 0}  # fmt: skip
@@ -2535,10 +2543,7 @@ def test_windows_of_the_whole_pass_price_no_line_of_a_flux2_decode_that_runs_in_
     """A FLUX.2 model calibrated before its decode ran in strips has windows on vae.flux2. They measure an estimator
     its decode no longer prices with: the line shows them, but with no range and no estimates, and calibrating again
     adds the line the decode uses."""
-    flux2 = SimpleNamespace(
-        key="flux2", name="FLUX2", hash=None, base=BaseModelType.Flux2, type=ModelType.Main, format="checkpoint"
-    )
-    monkeypatch.setitem(MODELS, "flux2", flux2)
+    _install_flux2(monkeypatch)
     service = started(tmp_path)
     whole_pass = _create(service, "flux2")
     service.record_windows(
@@ -2567,16 +2572,58 @@ def test_windows_of_the_whole_pass_price_no_line_of_a_flux2_decode_that_runs_in_
     assert all(size.user_bytes is not None for size in lines["vae.strips"].sizes)
 
 
+def test_a_whole_pass_line_stays_unpriced_once_the_decode_runs_in_another_dtype(
+    tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the VAE now in fp32, no line the decode prices on shares the old bf16 line's dtype. It is still one of an
+    estimator the decode no longer reads."""
+    _install_flux2(monkeypatch)
+    service = started(tmp_path, vae_dtypes=VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp32"))
+    run_id = _create(service, "flux2")
+    service.record_windows(
+        run_id,
+        [_flux2_window(run_id, VAE_FLUX2_SPEC, side, 4100 * side**2 + 300 * MIB) for side in (512, 768, 1024)],
+    )
+
+    [line] = service.get_model_summary("flux2").lines
+
+    assert (line.estimator, line.line, line.state) == ("vae.flux2", "decode_bf16", "unusable")
+    assert line.measured_range is None and [size.user_bytes for size in line.sizes] == [None] * 3
+
+
+@pytest.mark.parametrize("spec", [VAE_FLUX2_SPEC, VAE_STRIPS_SPEC], ids=["whole pass", "strips"])
+def test_the_lines_of_a_gpu_that_is_not_here_keep_their_range_and_estimates(
+    tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch, spec
+) -> None:
+    """What a decode prices with on a GPU that is not in the machine is not known. Its stored lines are shown as
+    measured, whichever estimator they are of, and say that no such GPU is present."""
+    _install_flux2(monkeypatch)
+    facts = {"os": "windows", "cuda": "13.0", "torch": "2.13", "allocator_backend": "native"}
+    service = started(tmp_path, environment_for=_environment(facts))
+    run_id = _create(service, "flux2")
+    service.record_windows(
+        run_id, [_flux2_window(run_id, spec, side, 900 * side**2 + 240 * MIB) for side in (1024, 1408, 2048)]
+    )
+
+    with_another_gpu = started(tmp_path, device_class=OTHER_CLASS)
+    [line] = with_another_gpu.get_model_summary("flux2", GPU_CLASS.id).lines
+
+    assert (line.estimator, line.state, line.problem) == (
+        spec.id,
+        "unusable",
+        "No generation device of this class is present.",
+    )
+    assert line.measured_range is not None and line.slope_bytes_per_pixel is not None
+    assert all(size.shipped_bytes is not None and size.user_bytes is not None for size in line.sizes)
+
+
 def test_a_flux2_model_never_calibrated_sees_the_strips_line_another_flux2_model_measured(
     tmp_path: Path, started, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The lines a model's decode prices on follow the platform of the GPU present: on CUDA a FLUX.2 decode prices on
     vae.strips, so the line another FLUX.2 model measured there is its own to show."""
     for key in ("flux2", "flux2-b"):
-        model = SimpleNamespace(
-            key=key, name=key.upper(), hash=None, base=BaseModelType.Flux2, type=ModelType.Main, format="checkpoint"
-        )
-        monkeypatch.setitem(MODELS, key, model)
+        _install_flux2(monkeypatch, key)
     service = started(tmp_path)
     run_id = _create(service, "flux2-b")
     service.record_windows(

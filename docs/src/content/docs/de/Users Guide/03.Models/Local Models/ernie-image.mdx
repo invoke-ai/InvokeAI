@@ -33,8 +33,9 @@ Siehe die Tabelle der [Systemanforderungen](/start-here/system-requirements/). Z
   ihn aus dem VRAM, wenn der Transformer den Platz braucht.
 - **Dekodierung** benötigt den FLUX.2 VAE (einige hundert MB) und darüber hinaus VRAM als Arbeitsspeicher. Auf
   Nvidia- und AMD-GPUs läuft sie in Streifen und braucht etwa 1,1 GB bei 1024×1024 und 2,1 GB bei 1536×1536
-  auf Nvidia, 1,4 GB und 2,4 GB auf AMD. InvokeAI reserviert diesen Speicher vor der Dekodierung und verschiebt
-  den Transformer aus dem VRAM, wenn beide nicht zusammen hineinpassen.
+  auf Nvidia sowie 1,4 GB und 2,4 GB auf AMD unter Windows. Auf AMD unter Linux reserviert InvokeAI dafür 2,0 GB
+  und 3,6 GB. Der Speicher wird vor der Dekodierung reserviert, und der Transformer wird aus dem VRAM verschoben,
+  wenn beide nicht zusammen hineinpassen.
 
 Auf kleineren Karten ermöglicht der [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/) InvokeAI, Modelle zu streamen,
 die nicht vollständig in den VRAM passen.

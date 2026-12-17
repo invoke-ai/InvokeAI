@@ -15411,7 +15411,7 @@ export type components = {
             end_step_percent?: number;
             /**
              * Tiled
-             * @description Encode the control images in tiles. The denoise encodes them at generation size, where an untiled FLUX.2 VAE encode takes several GB.
+             * @description Encode the control images in tiles. The denoise encodes them at generation size, where an untiled FLUX.2 VAE encode takes 1 to 3 GB on NVIDIA and AMD GPUs, and more on other devices.
              * @default false
              */
             tiled?: boolean;
@@ -62374,7 +62374,7 @@ export type components = {
             env_id: string;
             /**
              * State
-             * @description in_use: the user line applies; stale: it applies, but the soft facts of the newest finished run that contributed a window differ from the current ones; unusable: hard facts differ from the current environment (or no GPU of this class generates here), so shipped values apply; insufficient: the windows of finished, complete attempts cannot fit a line (yet); `problem` says why
+             * @description in_use: the user line applies; stale: it applies, but the soft facts of the newest finished run that contributed a window differ from the current ones; unusable: hard facts differ from the current environment, no GPU of this class generates here, or the model's decode no longer prices on this estimator version, so shipped values apply; insufficient: the windows of finished, complete attempts cannot fit a line (yet); `problem` says why
              * @enum {string}
              */
             state: "in_use" | "stale" | "unusable" | "insufficient";
@@ -62385,7 +62385,7 @@ export type components = {
             changed_facts: string[];
             /**
              * Problem
-             * @description Why no line could be fitted, when it could not
+             * @description Why no line could be fitted, or why an unusable one whose facts all match is not used
              */
             problem: string | null;
             /** @description The sizes the user line was fitted on, over every model's windows of the line from finished runs */

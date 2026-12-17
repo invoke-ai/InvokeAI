@@ -1981,7 +1981,7 @@
       "helpStale": "Still used, but {{facts}} changed since.",
       "helpUnusable": "Built-in estimates apply: {{facts}} differs.",
       "helpUnusableNoFacts": "Built-in estimates apply: measured on a GPU not present here.",
-      "helpUnusableEstimator": "No longer used: this version estimates the decode differently.",
+      "helpUnusableEstimator": "Not used for untiled decodes: this version estimates them differently.",
       "helpInsufficient": "Built-in estimates apply until more sizes are measured.",
       "helpInterrupted": "Measured only by an interrupted calibration. Built-in estimates apply until you calibrate again.",
       "sharedWith_one": "Also changes {{count}} other model",
