@@ -302,18 +302,18 @@
           "signature": "(name: str, base: BaseModelType, type: ModelType, submodel_type: Optional[SubModelType] = None) -> LoadedModel"
         },
         {
-          "description": "Load the model file located at the indicated path\nIf a loader callable is provided, it will be invoked to load the model. Otherwise,\n`safetensors.torch.load_file()` or `torch.load()` will be called to load the model.\nBe aware that the LoadedModelWithoutConfig object has no `config` attribute",
+          "description": "Load and cache a local model using the default loader for its format or a custom loader.",
           "name": "load_local_model",
           "parameters": [
             {
               "default": "",
-              "description": "",
+              "description": "Path to the model file or directory.",
               "name": "model_path",
               "type": "Path"
             },
             {
               "default": "None",
-              "description": "A Callable that expects a Path and returns a dict[str|int, Any]",
+              "description": "Callable that takes a `Path`. For managed device placement, return a CPU `torch.nn.Module`. A plain checkpoint dictionary stays in RAM and its handle reports CPU as `compute_device`.",
               "name": "loader",
               "type": "Optional[Callable[[Path], AnyModel]]"
             },
@@ -331,28 +331,28 @@
             }
           ],
           "return_type": "LoadedModelWithoutConfig",
-          "returns": "A LoadedModelWithoutConfig object.",
+          "returns": "A `LoadedModelWithoutConfig` handle without a `config` attribute.",
           "signature": "(model_path: Path, loader: Optional[Callable[[Path], AnyModel]] = None, part_of: Optional[tuple[str, str]] = None, *, estimate_host_bytes: Optional[Callable[[Path], int]] = None) -> LoadedModelWithoutConfig"
         },
         {
-          "description": "Download, cache, and load the model file located at the indicated URL or repo_id.\nIf the model is already downloaded, it will be loaded from the cache.\nIf the a loader callable is provided, it will be invoked to load the model. Otherwise,\n`safetensors.torch.load_file()` or `torch.load()` will be called to load the model.\nBe aware that the LoadedModelWithoutConfig object has no `config` attribute",
+          "description": "Download and cache a model if needed, then load it as in `load_local_model()`.",
           "name": "load_remote_model",
           "parameters": [
             {
               "default": "",
-              "description": "A URL or huggingface repoid.",
+              "description": "A URL or Hugging Face repository ID.",
               "name": "source",
               "type": "str | AnyHttpUrl"
             },
             {
               "default": "None",
-              "description": "A Callable that expects a Path and returns a dict[str|int, Any]",
+              "description": "Callable that takes the downloaded `Path`. For managed device placement, return a CPU `torch.nn.Module`. A plain checkpoint dictionary stays in RAM and its handle reports CPU as `compute_device`.",
               "name": "loader",
               "type": "Optional[Callable[[Path], AnyModel]]"
             }
           ],
           "return_type": "LoadedModelWithoutConfig",
-          "returns": "A LoadedModelWithoutConfig object.",
+          "returns": "A `LoadedModelWithoutConfig` handle without a `config` attribute.",
           "signature": "(source: str | AnyHttpUrl, loader: Optional[Callable[[Path], AnyModel]] = None) -> LoadedModelWithoutConfig"
         },
         {

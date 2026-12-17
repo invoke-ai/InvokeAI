@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import pickle
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Any, Generator, Iterator, List, Optional, Tuple, Type, Union
 
 import torch
@@ -13,8 +15,10 @@ from transformers.utils.output_capturing import maybe_install_capturing_hooks
 
 from invokeai.app.shared.models import FreeUConfig
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES
 from invokeai.backend.model_manager.load.optimizations import skip_torch_weight_init
 from invokeai.backend.textual_inversion import TextualInversionManager, TextualInversionModelRaw
+from invokeai.backend.util.ram import model_load_oom_boundary
 
 
 class ModelPatcher:
@@ -45,6 +49,8 @@ class ModelPatcher:
         tokenizer: CLIPTokenizer,
         text_encoder: Union[CLIPTextModel, CLIPTextModelWithProjection],
         ti_list: List[Tuple[str, TextualInversionModelRaw]],
+        *,
+        temporary_host_allocation: Callable[[Callable[[], int]], AbstractContextManager[None]] | None = None,
     ) -> Iterator[Tuple[CLIPTokenizer, TextualInversionManager]]:
         if len(ti_list) == 0:
             yield tokenizer, TextualInversionManager(tokenizer)
@@ -59,17 +65,22 @@ class ModelPatcher:
         # For references to the current discussion please see https://github.com/invoke-ai/InvokeAI/pull/4817
         pad_to_multiple_of = 8
 
-        def _resize_embeddings(new_num_tokens: int | None) -> torch.nn.Embedding:
+        def _resize_embeddings(
+            new_num_tokens: int | None, *, restore: torch.Tensor | None = None
+        ) -> torch.nn.Embedding:
             # Accelerate patches register_parameter to put new parameters on meta; skip-init also saves/restores
             # global reset_parameters functions. Exclude concurrent construction before installing skip-init.
             # Resizing copies retained rows. New TI rows are overwritten below; padding rows have no token.
-            with MODEL_LOAD_LOCK.write_lock(), skip_torch_weight_init():
+            lock = (
+                nullcontext() if MODEL_LOAD_LOCK.write_lock_held_by_current_thread() else MODEL_LOAD_LOCK.write_lock()
+            )
+            with lock, skip_torch_weight_init():
+                if restore is not None:
+                    # Rebind before the same-size resize refreshes metadata. Cleanup cannot assume room for a new table.
+                    text_encoder.get_input_embeddings().weight.data = restore
                 return text_encoder.resize_token_embeddings(new_num_tokens, pad_to_multiple_of, mean_resizing=False)
 
-        # CLIPTokenizer cannot remove tokens. A pickle roundtrip is faster than deepcopy for the full vocabulary.
-        ti_tokenizer = pickle.loads(pickle.dumps(tokenizer))
-        ti_manager = TextualInversionManager(ti_tokenizer)
-        init_tokens_count, embedding_dim = _resize_embeddings(None).weight.shape
+        embedding_dim = text_encoder.get_input_embeddings().weight.shape[1]
 
         def _get_trigger(ti_name: str, index: int) -> str:
             return f"<{ti_name}-!pad-{index}>" if index else f"<{ti_name}>"
@@ -81,12 +92,34 @@ class ModelPatcher:
                 return ti.embedding_2
             return ti.embedding
 
-        new_tokens_added = sum(
-            ti_tokenizer.add_tokens(_get_trigger(name, i)) for name, ti in ti_list for i in range(_vectors(ti).shape[0])
-        )
+        def _peak_bytes() -> int:
+            # Count every vector before copying the tokenizer. Reused triggers can only reduce growth.
+            weight = text_encoder.get_input_embeddings().weight
+            rows = weight.shape[0]
+            added = sum(_vectors(ti).shape[0] for _, ti in ti_list)
+            padded = math.ceil(rows / pad_to_multiple_of) * pad_to_multiple_of
+            grown = padded + math.ceil(added / pad_to_multiple_of) * pad_to_multiple_of
+            # An unaligned table is first padded, then copied again into the expanded table.
+            new_rows = grown + (padded if padded != rows else 0)
+            return TOKENIZER_RUNTIME_OVERHEAD_BYTES + new_rows * embedding_dim * weight.element_size()
+
+        new_tokens_added = 0
         saved_rows: dict[int, torch.Tensor] = {}
         try:
-            weights = _resize_embeddings(init_tokens_count + new_tokens_added).weight.detach()
+            allocation = temporary_host_allocation(_peak_bytes) if temporary_host_allocation else nullcontext()
+            with model_load_oom_boundary("textual inversion"), allocation:
+                # CLIPTokenizer cannot remove tokens. A pickle roundtrip is faster than deepcopy for the full vocabulary.
+                ti_tokenizer = pickle.loads(pickle.dumps(tokenizer))
+                ti_manager = TextualInversionManager(ti_tokenizer)
+                padded_weights = _resize_embeddings(None).weight.detach()
+                init_tokens_count = padded_weights.shape[0]
+                new_tokens_added = sum(
+                    ti_tokenizer.add_tokens(_get_trigger(name, i))
+                    for name, ti in ti_list
+                    for i in range(_vectors(ti).shape[0])
+                )
+                weights = _resize_embeddings(init_tokens_count + new_tokens_added).weight.detach()
+
             for name, ti in ti_list:
                 vectors = _vectors(ti)
                 ti_tokens = []
@@ -103,8 +136,8 @@ class ModelPatcher:
                             f" {vectors.shape[1]}, but the current model has token dimension {row.shape[0]}."
                         )
 
-                    # A trigger can reuse an existing token or a padding row that survives the final resize.
-                    if token_id < init_tokens_count and token_id not in saved_rows:
+                    # Without growth, reused tokens are patched directly in the original table.
+                    if not new_tokens_added and token_id not in saved_rows:
                         saved_rows[token_id] = row.clone()
                     row.copy_(vectors[i].detach())
                     ti_tokens.append(token_id)
@@ -117,14 +150,16 @@ class ModelPatcher:
         finally:
             # A retained traceback must not keep the expanded weight storage or source vectors alive.
             weights = row = vectors = ti = None
-            del ti_list
+            ti_list = []
             try:
-                for token_id in saved_rows:
-                    text_encoder.get_input_embeddings().weight.detach()[token_id].copy_(saved_rows[token_id])
-            finally:
-                saved_rows.clear()
                 if new_tokens_added:
-                    _resize_embeddings(init_tokens_count)
+                    _resize_embeddings(init_tokens_count, restore=padded_weights)
+                else:
+                    for token_id in saved_rows:
+                        padded_weights[token_id].copy_(saved_rows[token_id])
+            finally:
+                padded_weights = None
+                saved_rows.clear()
 
     @classmethod
     @contextmanager

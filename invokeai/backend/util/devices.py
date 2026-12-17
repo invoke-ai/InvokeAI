@@ -170,6 +170,11 @@ def _unusable_rocm_windows_igpu(device: torch.device) -> bool:
     return any(device_is_integrated(torch.device("cuda", i)) is False for i in range(torch.cuda.device_count()))
 
 
+def device_matches(actual: torch.device, target: torch.device) -> bool:
+    """An unindexed placement target accepts any device of its type."""
+    return actual == target if target.index is not None else actual.type == target.type
+
+
 def device_is_integrated(device: torch.device) -> Optional[bool]:
     """Return True/False if ``device`` is an integrated GPU, or None if it cannot be determined.
 
