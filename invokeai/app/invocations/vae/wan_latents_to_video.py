@@ -166,7 +166,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
                 context.logger.info(
                     f"Not tiling the Wan VAE decode: tiled it would need ~{tiled_working_memory / 2**30:.1f} GiB, "
                     f"more than the ~{estimated_working_memory / 2**30:.1f} GiB untiled, which is already more than "
-                    "the GPU keeps resident."
+                    "the GPU can give it."
                 )
                 use_tiling = False
                 tile_size = None

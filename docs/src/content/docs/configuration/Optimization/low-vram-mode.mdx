@@ -92,7 +92,7 @@ none of them.
 | --- | --- | --- | --- |
 | `enable_partial_loading` | `true` | Every model you use fits in VRAM and you want them loaded whole. | Off, a model larger than free VRAM runs out of memory. |
 | `device_working_mem_gb` | `3` | You get out-of-memory errors during generation. | More working memory leaves less VRAM for model layers, so more of them stream from RAM. |
-| `reserve_vram_gb` | `0` | Another GPU program needs VRAM that Invoke should leave alone. | Models are offloaded or partially loaded sooner. |
+| `reserve_vram_gb` | `0` | Other GPU programs may take VRAM later that Invoke should leave to them. | Models are offloaded or partially loaded sooner, and automatic tiling starts sooner. |
 | `max_cache_vram_gb` | unset: measured | You want Invoke to use less VRAM than it could. | On a dedicated GPU, the cache can miss memory pressure from other programs. |
 | `max_cache_ram_gb` | unset: half your RAM minus 2 GB, within limits; Spark uses its shared pool | You want more model weights cached, or Invoke to use less system RAM. | More can keep models warm longer, but uses more RAM - on an integrated GPU like Spark, that is the same memory the GPU uses. |
 | `model_cache_keep_alive_min` | `0` (keep models indefinitely) | You want Invoke to release cached models while it is idle, e.g. so another app can use the memory. | After the timeout, the next model use reloads its weights. |
@@ -142,7 +142,8 @@ A large VAE decode can need more than 3 GiB. For each operation, Invoke budgets 
 <summary><span>`reserve_vram_gb`: VRAM kept outside the model cache</span></summary>
 
 This reserve leaves VRAM available for other GPU workloads. The example sets aside 1 GiB in addition to the
-working memory budget.
+working memory budget. Invoke already accounts for VRAM that other programs are using: the reserve is extra room for
+what they may take later. Automatic tiling keeps the reserve free too.
 
 ```yaml
 reserve_vram_gb: 1
@@ -158,7 +159,7 @@ All GPUs in one Invoke process share the `max_cache_ram_gb` budget. Shared CPU w
 can take total memory use above these budgets.
 
 - **VRAM**: unless you set `max_cache_vram_gb`, Invoke measures the free VRAM before each load, taking into account
-  what other programs use (with a ROCm build on Windows, the budget Windows grants Invoke).
+  what other programs use (under Windows too; with a ROCm build there, the budget Windows grants Invoke).
 - **RAM**: unless you set `max_cache_ram_gb`, the cache gets half your system RAM minus 2GB. On a GPU with dedicated
   memory that is capped at its VRAM minus `device_working_mem_gb` (or at `max_cache_vram_gb` if you set it), elsewhere
   at 32GB, and it is never below 4GB. The log shows this calculation at startup:
@@ -415,11 +416,12 @@ on an RTX 4090, and Invoke reserves at least that. Tiling costs some speed on sm
 | Wan 2.2 | video decode (**Latents to Video - Wan 2.2**) | – | – | – |
 | SD 3, LTX-2 | – | – | – | – |
 
-- **Automatic** tiling starts only when an untiled decode would take most of the memory the GPU keeps resident, so it
-  kicks in only for images too large for the card: for Z-Image on a 16GB GPU, from about 1850x1850 on NVIDIA and from
-  about 1500x1500 on AMD, whose convolution library needs more memory. Anima tiles a little earlier, because its untiled
-  decode pushes the Anima model out of VRAM on 8GB cards. Wan videos tile from 832x480 on 8GB cards and from 720p on
-  16GB cards.
+- **Automatic** tiling starts when an untiled decode would take most of the memory the GPU keeps resident, when it would
+  not fit beside other programs on an NVIDIA card under Windows, or when it would leave less than `reserve_vram_gb`
+  free. Without those, it kicks in only for images too large for the card: for Z-Image on a 16GB GPU, from about
+  1850x1850 on NVIDIA and from about 1500x1500 on AMD, whose convolution library needs more memory. Anima tiles a
+  little earlier, because its untiled decode pushes the Anima model out of VRAM on 8GB cards. Wan videos tile from
+  832x480 on 8GB cards and from 720p on 16GB cards.
 - **Krea-2** decodes with the Qwen-Image **Latents to Image** node, so it follows that node's settings and field.
 - **MOSS-Image** encodes and decodes with the FLUX.2 **Latents to Image** and **Image to Latents** nodes, so it
   follows the FLUX.2 row for decodes and encodes.

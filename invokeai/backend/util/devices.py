@@ -12,6 +12,7 @@ import torch
 from deprecated import deprecated
 
 from invokeai.app.services.config.config_default import get_config
+from invokeai.backend.util import nvml
 from invokeai.backend.util.host_platform import is_windows_arm64
 from invokeai.backend.util.level_zero import xpu_device_is_integrated, xpu_memory_info
 from invokeai.backend.util.logging import InvokeAILogger
@@ -198,6 +199,26 @@ def device_is_integrated(device: torch.device) -> Optional[bool]:
 def device_is_integrated_cuda(device: torch.device) -> bool:
     """Return whether a CUDA device is integrated NVIDIA hardware (not ROCm)."""
     return device.type == "cuda" and torch.version.hip is None and device_is_integrated(device) is True
+
+
+# The part of NVML's free figure that was not obtainable in the measurement: Windows started to page this far above 0
+# free. Measured on one card, an RTX 4090, by growing touched 64 and 256 MiB blocks until `wddm.process_paged_bytes`
+# rose: paging began at 420 to 571 MiB of NVML free, with no other program and next to 3, 5 and 7 GiB. The figures in
+# `wddm.py` give about the same distance on a 16 GiB ROCm card.
+_WINDOWS_UNOBTAINABLE_FREE_BYTES = 512 * 2**20
+
+
+def windows_cuda_free_bytes(device: torch.device) -> Optional[int]:
+    """The free bytes NVML reports on a dedicated NVIDIA card under Windows, other programs' memory included; ``None``
+    elsewhere or when NVML does not answer.
+
+    Off Windows torch's own figure is already card-wide (not checked under WSL2). On ROCm the WDDM budget stands in
+    for it (`TorchDevice.cuda_mem_get_info`), and integrated CUDA allocates from system memory."""
+    if sys.platform != "win32" or device.type != "cuda" or torch.version.hip is not None:
+        return None
+    if device_is_integrated_cuda(device):
+        return None
+    return nvml.free_memory(device)
 
 
 def device_has_dedicated_vram(device: torch.device) -> bool:
@@ -787,17 +808,27 @@ class TorchDevice:
     def cuda_mem_get_info(cls, device: torch.device) -> tuple[int, int]:
         """Return ``(free, total)`` VRAM in bytes for a CUDA or ROCm device.
 
-        ``torch.cuda.mem_get_info``, except that on a ROCm build under Windows the free figure is capped by what the
-        Windows video-memory budget still allows this process (`wddm.video_memory_budget`). There, torch's figure is
-        the device total minus this process's own live allocations: it ignores other processes, and Windows pages
-        allocations into shared system memory well before it is exhausted instead of failing them. Native CUDA uses
-        the CUDA allocation budget directly; its WDDM resident budget is a separate constraint.
+        ``torch.cuda.mem_get_info``, except that under Windows its free figure is capped by what other programs leave.
+        There torch's figure ignores them until the card as a whole is about 75% full (measured on an RTX 4090 next to
+        a program holding 7 GiB: 22.4 GiB free, while 14.85 GiB were), and Windows pages an allocation that does not
+        fit into shared system memory instead of failing it.
+
+        On NVIDIA the cap is NVML's free figure (`windows_cuda_free_bytes`) less `_WINDOWS_UNOBTAINABLE_FREE_BYTES`, so
+        the cache leaves that margin free instead of filling the card to the last megabyte, where Windows pages. On a
+        ROCm build it is the Windows video-memory budget still left to this process (`wddm.video_memory_budget`);
+        torch's figure there is the device total minus this process's own live allocations. Native CUDA uses the CUDA
+        allocation budget directly; its WDDM resident budget is a separate constraint, and it flips at the same point
+        as torch's figure, so it adds nothing. `total` stays the card's size.
         """
         free, total = torch.cuda.mem_get_info(device)
         if torch.version.hip is not None:
             budget = video_memory_budget(device)
             if budget is not None:
                 free = min(free, max(budget - (total - free), 0))
+        else:
+            nvml_free = windows_cuda_free_bytes(device)
+            if nvml_free is not None:
+                free = min(free, max(nvml_free - _WINDOWS_UNOBTAINABLE_FREE_BYTES, 0))
         return free, total
 
     @classmethod

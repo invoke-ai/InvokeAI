@@ -78,6 +78,7 @@ _DIRECT_POLICY = {
     "xpu_memory_info",
     "local_video_memory",
     "video_memory_budget",
+    "windows_cuda_free_bytes",
     "memory_allocated",
     "memory_reserved",
     "memory_stats",

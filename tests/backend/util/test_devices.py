@@ -3,6 +3,7 @@ Test abstract device class.
 """
 
 import ctypes
+import sys
 import threading
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1011,17 +1012,72 @@ def test_cuda_mem_get_info_is_capped_by_the_windows_video_memory_budget(budget_g
     mock_budget.assert_called_once_with(device)
 
 
-def test_native_cuda_mem_get_info_does_not_apply_wddm_resident_budget(monkeypatch):
-    device = torch.device("cuda", 0)
+@pytest.fixture
+def windows_nvidia(monkeypatch: pytest.MonkeyPatch):
+    """A dedicated NVIDIA card under Windows, answering for nothing: no WDDM budget, and NVML unknown until a test
+    sets it. Returns the list of devices NVML was asked about."""
+    asked: list[torch.device] = []
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="win32", maxsize=sys.maxsize))
     monkeypatch.setattr(torch.version, "hip", None)
-    with (
-        patch.object(torch.cuda, "mem_get_info", return_value=(10, 16)),
-        patch(
-            "invokeai.backend.util.devices.video_memory_budget",
-            side_effect=AssertionError("WDDM resident budget is not CUDA allocation budget"),
-        ),
-    ):
-        assert TorchDevice.cuda_mem_get_info(device) == (10, 16)
+    monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: False)
+    monkeypatch.setattr(
+        devices_module,
+        "video_memory_budget",
+        lambda device: pytest.fail("WDDM resident budget is not CUDA allocation budget"),
+    )
+
+    def free_memory(device: torch.device) -> int | None:
+        asked.append(device)
+        return None
+
+    monkeypatch.setattr(devices_module.nvml, "free_memory", free_memory)
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("torch_free_gib", "nvml_free_gib", "expected_free_gib"),
+    [(22, 15, 14.5), (10, 14, 10), (10, None, 10), (10, 0.25, 0)],
+    ids=["other-program-nvml-tighter", "torch-tighter", "nvml-unknown", "less-free-than-the-margin"],
+)
+def test_nvidia_cuda_mem_get_info_under_windows_takes_the_smaller_free_figure(
+    windows_nvidia, monkeypatch, torch_free_gib, nvml_free_gib, expected_free_gib
+):
+    """Torch's figure sees no other program until the card is about 75% full; NVML's does, less the margin the cache leaves
+    (`_WINDOWS_UNOBTAINABLE_FREE_BYTES`), since Windows pages once NVML's figure is that low."""
+    gib = 1024**3
+    device = torch.device("cuda", 0)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (torch_free_gib * gib, 24 * gib))
+    monkeypatch.setattr(
+        devices_module.nvml, "free_memory", lambda d: None if nvml_free_gib is None else int(nvml_free_gib * gib)
+    )
+
+    assert TorchDevice.cuda_mem_get_info(device) == (int(expected_free_gib * gib), 24 * gib)
+
+
+def test_nvidia_cuda_mem_get_info_asks_nvml_about_the_device_it_was_given(windows_nvidia, monkeypatch):
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (10, 16))
+    device = torch.device("cuda", 1)
+
+    assert TorchDevice.cuda_mem_get_info(device) == (10, 16)
+    assert windows_nvidia == [device]
+
+
+@pytest.mark.parametrize("case", ["linux", "rocm", "integrated"])
+def test_cuda_mem_get_info_does_not_ask_nvml_where_torch_or_the_wddm_budget_answers(windows_nvidia, monkeypatch, case):
+    """Off Windows torch's figure is card-wide already; ROCm has no NVML; integrated CUDA allocates system memory."""
+    if case == "linux":
+        monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="linux", maxsize=sys.maxsize))
+    elif case == "rocm":
+        monkeypatch.setattr(torch.version, "hip", "7.14.0")
+        monkeypatch.setattr(devices_module, "video_memory_budget", lambda device: None)
+    else:
+        monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: True)
+    monkeypatch.setattr(
+        devices_module.nvml, "free_memory", lambda device: pytest.fail("NVML is not this device's free memory")
+    )
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (10, 16))
+
+    assert TorchDevice.cuda_mem_get_info(torch.device("cuda", 0)) == (10, 16)
 
 
 def test_get_generation_devices_auto_expands_to_all_xpu():

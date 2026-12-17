@@ -87,7 +87,7 @@ memory इस्तेमाल करने के लिए, model का क�
 | --- | --- | --- | --- |
 | `enable_partial_loading` | `true` | आपके इस्तेमाल किए जाने वाले हर model VRAM में समा जाते हैं और आप उन्हें पूरा लोड करना चाहते हैं। | बंद होने पर, free VRAM से बड़े model की memory खत्म हो जाती है। |
 | `device_working_mem_gb` | `3` | जनरेशन के दौरान आपको out-of-memory errors मिलते हैं। | ज़्यादा working memory model layers के लिए कम VRAM छोड़ती है, इसलिए उनमें से ज़्यादा RAM से stream होती हैं। |
-| `reserve_vram_gb` | `0` | किसी दूसरे GPU program को ऐसी VRAM चाहिए जिसे Invoke को नहीं छूना चाहिए। | Models जल्दी offload या आंशिक रूप से लोड होते हैं। |
+| `reserve_vram_gb` | `0` | दूसरे GPU programs बाद में ऐसी VRAM ले सकते हैं जो Invoke को उनके लिए छोड़नी चाहिए। | Models जल्दी offload या आंशिक रूप से लोड होते हैं, और automatic tiling जल्दी शुरू होती है। |
 | `max_cache_vram_gb` | unset: मापा जाता है | आप चाहते हैं कि Invoke जितनी VRAM इस्तेमाल कर सकता है उससे कम करे। | Dedicated GPU पर cache दूसरे programs के memory उपयोग को नज़रअंदाज़ कर सकता है। |
 | `max_cache_ram_gb` | डिफ़ॉल्ट रूप से कुछ सीमाओं के साथ आधी RAM से 2 GB कम। Spark साझा memory इस्तेमाल करता है। | आप ज़्यादा model weights cache करना चाहते हैं या RAM का उपयोग घटाना चाहते हैं। | ज़्यादा models लोड रखने पर ज़्यादा RAM लगती है। Spark जैसे integrated GPU भी यही memory इस्तेमाल करते हैं। |
 | `model_cache_keep_alive_min` | `0` (समय सीमा नहीं) | आप चाहते हैं कि खाली समय में Invoke दूसरे programs के लिए memory खाली करे। | तय समय के बाद अगली बार model के weights फिर लोड होते हैं। |
@@ -137,7 +137,7 @@ device_working_mem_gb: 4
 <summary><span>`reserve_vram_gb`: model cache के बाहर रखी गई VRAM</span></summary>
 
 यह reserve दूसरे GPU programs के लिए VRAM खाली रखता है। इस उदाहरण में working memory के अलावा 1 GiB की जगह
-अलग रखी जाती है।
+अलग रखी जाती है। दूसरे programs जो VRAM पहले से इस्तेमाल करते हैं, वह reserve के बिना भी गिनी जाती है: reserve उसके लिए अतिरिक्त जगह है जो वे बाद में ले सकते हैं। Automatic tiling भी reserve को खाली रखती है।
 
 ```yaml
 reserve_vram_gb: 1
@@ -153,7 +153,7 @@ reserve_vram_gb: 1
 कुल memory उपयोग इन बजट से ज़्यादा हो सकता है।
 
 - **VRAM**: जब तक आप `max_cache_vram_gb` सेट नहीं करते, Invoke हर load से पहले free VRAM मापता है, इस बात का ध्यान रखते हुए
-  कि दूसरे programs कितनी इस्तेमाल करते हैं (Windows पर ROCm build के साथ, वह budget जो Windows Invoke को देता है)।
+  कि दूसरे programs कितनी इस्तेमाल करते हैं (Windows पर भी; वहाँ ROCm build के साथ, वह budget जो Windows Invoke को देता है)।
 - **RAM** के लिए `max_cache_ram_gb` सेट न होने पर cache को आधी system RAM से 2 GB कम मिलता है। Dedicated memory वाले GPU पर
   ऊपरी सीमा VRAM से `device_working_mem_gb` घटाकर मिलती है, या `max_cache_vram_gb` सेट होने पर वही सीमा होती है।
   बाकी जगह ऊपरी सीमा 32 GB है। कम से कम 4 GB मिलते हैं। शुरू होने पर log में `Calculated model RAM cache size: … MB` दिखता है।
@@ -404,7 +404,7 @@ post-processing इसके ऊपर आते हैं। 512 px tile पर
 | Wan 2.2 | video decode (**Latents to Video - Wan 2.2**) | – | – | – |
 | SD 3, LTX-2 | – | – | – | – |
 
-- **Automatic** tiling सिर्फ़ तब शुरू होती है जब untiled decode उस memory का ज़्यादातर हिस्सा ले लेता जो GPU resident रखता है, इसलिए यह
+- **Automatic** tiling तब शुरू होती है जब untiled decode उस memory का ज़्यादातर हिस्सा ले लेता जो GPU resident रखता है, Windows पर NVIDIA card पर दूसरे programs के बगल में नहीं समाता, या `reserve_vram_gb` से कम खाली छोड़ता। इनके बिना यह
   सिर्फ़ card के लिए बहुत बड़ी इमेज के लिए लागू होती है: 16GB GPU पर Z-Image के लिए, NVIDIA पर लगभग 1850x1850 से और
   AMD पर लगभग 1500x1500 से, जिसकी convolution library को ज़्यादा memory चाहिए। Anima थोड़ा पहले tile करता है, क्योंकि इसका untiled
   decode 8GB cards पर Anima model को VRAM से बाहर धकेल देता है। Wan वीडियो 8GB cards पर 832x480 से और

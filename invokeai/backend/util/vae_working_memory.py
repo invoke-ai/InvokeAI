@@ -10,7 +10,7 @@ from diffusers.models.autoencoders.autoencoder_kl_wan import AutoencoderKLWan
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 
 from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
-from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
+from invokeai.backend.model_manager.memory_capacity import untiled_decode_limit_bytes
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
@@ -29,8 +29,9 @@ VAE_PRETILE_VRAM_FRACTION = 0.9
 def should_pretile_vae_decode(
     device: torch.device, full_decode_bytes: int, vram_fraction: float = VAE_PRETILE_VRAM_FRACTION
 ) -> bool:
-    """Whether a decode should be tiled up front because its untiled working memory exceeds a share of the memory
-    budget available to ``device``.
+    """Whether a decode should be tiled up front because its untiled working memory exceeds what ``device`` can give
+    it: ``vram_fraction`` of its memory budget, or less where other programs hold part of the card or
+    ``reserve_vram_gb`` keeps room free (`untiled_decode_limit_bytes`).
 
     Waiting for an out-of-memory error does not work everywhere: on Windows, drivers page an allocation that does not
     fit into system memory instead of failing it (always for ROCm, by default for NVIDIA's sysmem fallback), and the
@@ -40,12 +41,13 @@ def should_pretile_vae_decode(
     Use the resident budget before committing to an untiled pass. Tiling a frame that would
     fit can change its output, so the estimator and the configured fraction still decide here.
     """
-    total_bytes = execution_capacity_bytes(device, purpose="vae_pretile")
-    if total_bytes is None or full_decode_bytes <= vram_fraction * total_bytes:
+    limit_bytes = untiled_decode_limit_bytes(device, vram_fraction)
+    if limit_bytes is None or full_decode_bytes <= limit_bytes:
         return False
-    InvokeAILogger.get_logger(__name__).debug(
-        f"Decoding in tiles: an untiled decode would need ~{full_decode_bytes / 2**30:.1f} GiB of working memory, more "
-        f"than {vram_fraction:.0%} of the {total_bytes / 2**30:.1f} GiB the GPU keeps resident."
+    InvokeAILogger.get_logger(__name__).info(
+        f"An untiled VAE pass would need ~{full_decode_bytes / 2**30:.1f} GiB, more than the "
+        f"{limit_bytes / 2**30:.1f} GiB it may take on this GPU. VRAM held by other programs and reserve_vram_gb "
+        "lower that limit."
     )
     return True
 

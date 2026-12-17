@@ -22,6 +22,7 @@ from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.util import devices as devices_module
+from invokeai.backend.util import nvml
 from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 
@@ -561,6 +562,30 @@ class TestReserveRelease:
     @pytest.mark.parametrize("device", ["xpu", "mps"])
     def test_other_devices_are_left_alone(self, monkeypatch, device):
         assert self._release(monkeypatch, driver_free_mb=0, releasable_mb=4096, working_mb=4096, device=device) == []
+
+    def test_another_program_holding_the_card_makes_the_reserve_short_although_torch_sees_room(self, monkeypatch):
+        """Next to another program torch reports free memory that is not there (measured on an RTX 4090 next to a
+        program holding 7 GiB: 22.4 GiB by torch, 14.85 by NVML). The reserve is judged on NVML's figure, so the
+        cached blocks go back to the driver before cuDNN loads its kernels."""
+        cache = self._cache("cuda")
+        calls: list = []
+        monkeypatch.setattr(torch.version, "hip", None)
+        monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: False)
+        monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (6 * GB, 24 * GB))
+        monkeypatch.setattr(nvml, "free_memory", lambda device: 2 * GB)
+        monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 3 * GB)
+        monkeypatch.setattr(memory_manager, "expandable_segments_enabled", lambda: False)
+        monkeypatch.setattr(
+            TorchDevice, "empty_cache", classmethod(lambda cls, force=False: calls.append(force) or True)
+        )
+
+        cache.memory_manager._release_allocator_blocks_for_reserve(4 * GB)
+        assert calls == [True]
+
+        calls.clear()
+        monkeypatch.setattr(nvml, "free_memory", lambda device: None)
+        cache.memory_manager._release_allocator_blocks_for_reserve(4 * GB)
+        assert calls == [], "with NVML unknown, torch's 6 GiB cover the 4 GiB reserve"
 
     def test_off_windows_the_release_waits_for_a_busy_peer(self, monkeypatch):
         """Where a driver allocation that does not fit fails instead of hanging, a forced release would only bring

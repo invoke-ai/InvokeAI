@@ -5,12 +5,16 @@ Waiting for an out-of-memory error does not work where the driver pages into sys
 """
 
 import math
+import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
 
+from invokeai.app.services.config import get_config
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
+from invokeai.backend.util import devices as devices_module
 from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, should_pretile_vae_decode
 
 TOTAL = 16 * 2**30
@@ -25,7 +29,7 @@ def test_a_gpu_decode_flips_at_the_share_of_its_devices_memory(fraction):
     ) as props:
         assert should_pretile_vae_decode(device, math.floor(boundary), fraction) is False
         assert should_pretile_vae_decode(device, math.ceil(boundary) + 1, fraction) is True
-    props.assert_called_with(device)  # the VAE's own device, not whichever is current
+    props.assert_any_call(device)  # the VAE's own device, not whichever is current
 
 
 @pytest.mark.parametrize("device_type", ["cpu", "mps"])
@@ -175,3 +179,137 @@ def test_the_card_total_stands_when_windows_does_not_answer(monkeypatch):
 
     assert should_pretile_vae_decode(torch.device("cuda", 0), 7 * 2**30) is False
     assert should_pretile_vae_decode(torch.device("cuda", 0), 15 * 2**30) is True
+
+
+GIB = 2**30
+FLUX2_2048_DECODE = int(17.4 * GIB)
+
+
+@pytest.fixture
+def windows_nvidia_card(monkeypatch):
+    """A 24 GiB NVIDIA card under Windows. Returns the state to set: `free`, what NVML reports free (None: it does not
+    answer), and `reserved`, the bytes this process's allocator holds."""
+    state = {"free": None, "reserved": 0}
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="win32", maxsize=sys.maxsize))
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: False)
+    monkeypatch.setattr(
+        "torch.cuda.get_device_properties", lambda device: MagicMock(total_memory=24 * GIB, is_integrated=False)
+    )
+    monkeypatch.setattr("invokeai.backend.util.wddm.local_video_memory", lambda device: None)
+    monkeypatch.setattr("torch.cuda.memory_reserved", lambda device=None: state["reserved"])
+    monkeypatch.setattr(devices_module.nvml, "free_memory", lambda device: state["free"])
+    return state
+
+
+def set_reserve_vram_gb(monkeypatch, gib: float) -> None:
+    monkeypatch.setattr(get_config(), "reserve_vram_gb", gib)
+
+
+def test_a_decode_that_fits_beside_another_program_stays_untiled_and_tiles_when_it_does_not(
+    windows_nvidia_card,
+):
+    """FLUX.2 Klein at 2048px (17.4 GiB decode) on a 24 GiB RTX 4090: alone, NVML reads 22.2 GiB free and it stays
+    untiled; next to a program holding 7 GiB, NVML reads
+    14.85 GiB and the decode would page."""
+    device = torch.device("cuda", 0)
+
+    windows_nvidia_card["free"] = int(22.2 * GIB)
+    assert should_pretile_vae_decode(device, FLUX2_2048_DECODE) is False
+
+    windows_nvidia_card["free"] = int(14.85 * GIB)
+    assert should_pretile_vae_decode(device, FLUX2_2048_DECODE) is True
+
+
+def test_what_this_process_holds_counts_as_room_since_the_cache_gives_it_up(windows_nvidia_card):
+    """Beside a 3 GiB program, 10 GiB are free and our allocator holds 9: once the cache has offloaded, 10 + 9 = 19 GiB
+    are room for a 17.4 GiB decode. Counting only the free 10 GiB would tile it."""
+    windows_nvidia_card["free"] = 10 * GIB
+    windows_nvidia_card["reserved"] = 9 * GIB
+
+    assert should_pretile_vae_decode(torch.device("cuda", 0), FLUX2_2048_DECODE) is False
+
+    windows_nvidia_card["reserved"] = 7 * GIB  # 17 GiB of room
+    assert should_pretile_vae_decode(torch.device("cuda", 0), FLUX2_2048_DECODE) is True
+
+
+def test_the_fraction_still_binds_when_there_is_more_room_than_the_fraction_allows(windows_nvidia_card):
+    """23 GiB of room, but 0.9 x the 24 GiB card is 21.6: a 21.7 GiB decode tiles as it did before."""
+    windows_nvidia_card["free"] = 23 * GIB
+
+    assert should_pretile_vae_decode(torch.device("cuda", 0), int(21.7 * GIB)) is True
+    assert should_pretile_vae_decode(torch.device("cuda", 0), int(21.5 * GIB)) is False
+
+
+def test_unknown_nvml_keeps_the_rule_of_the_cards_size(windows_nvidia_card):
+    windows_nvidia_card["free"] = None
+
+    assert should_pretile_vae_decode(torch.device("cuda", 0), FLUX2_2048_DECODE) is False
+
+
+def test_reserve_vram_is_kept_out_of_an_untiled_decode(windows_nvidia_card, monkeypatch):
+    """With 22.2 GiB of room, a 17.4 GiB decode leaves 4.8 GiB: a 6 GiB reserve is not met, so it tiles."""
+    windows_nvidia_card["free"] = int(22.2 * GIB)
+    device = torch.device("cuda", 0)
+
+    set_reserve_vram_gb(monkeypatch, 4)
+    assert should_pretile_vae_decode(device, FLUX2_2048_DECODE) is False
+    set_reserve_vram_gb(monkeypatch, 6)
+    assert should_pretile_vae_decode(device, FLUX2_2048_DECODE) is True
+
+
+def test_reserve_vram_applies_on_linux_too(monkeypatch):
+    """A 24 GiB card with nothing else on it: 0.9 x 24 = 21.6 GiB without a reserve; with 8 GiB reserved only 16 GiB
+    remain for the 17.4 GiB decode."""
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="linux", maxsize=sys.maxsize))
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(
+        "torch.cuda.get_device_properties", lambda device: MagicMock(total_memory=24 * GIB, is_integrated=False)
+    )
+    monkeypatch.setattr("invokeai.backend.util.wddm.local_video_memory", lambda device: None)
+    device = torch.device("cuda", 0)
+
+    set_reserve_vram_gb(monkeypatch, 0)
+    assert should_pretile_vae_decode(device, FLUX2_2048_DECODE) is False
+    set_reserve_vram_gb(monkeypatch, 8)
+    assert should_pretile_vae_decode(device, FLUX2_2048_DECODE) is True
+
+
+def test_a_small_reserve_leaves_the_decision_alone_where_the_fraction_binds(monkeypatch):
+    """24 GiB card, nothing else on it, 2 GiB reserved: 22 GiB remain, more than the 21.6 GiB the fraction allows, so a
+    21.5 GiB decode stays untiled. Subtracting the reserve from the fraction's figure would tile it."""
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="linux", maxsize=sys.maxsize))
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(
+        "torch.cuda.get_device_properties", lambda device: MagicMock(total_memory=24 * GIB, is_integrated=False)
+    )
+    monkeypatch.setattr("invokeai.backend.util.wddm.local_video_memory", lambda device: None)
+    set_reserve_vram_gb(monkeypatch, 2)
+
+    assert should_pretile_vae_decode(torch.device("cuda", 0), int(21.5 * GIB)) is False
+
+
+def test_the_room_is_read_for_the_device_the_decode_runs_on(windows_nvidia_card, monkeypatch):
+    """Two cards: device 0 has 5 GiB free and holds 1 GiB, device 1 has 22 GiB free. Each decode is judged on its own."""
+    free = {0: 5 * GIB, 1: 22 * GIB}
+    held = {0: 1 * GIB, 1: 0}
+    monkeypatch.setattr(devices_module.nvml, "free_memory", lambda device: free[device.index])
+    monkeypatch.setattr("torch.cuda.memory_reserved", lambda device=None: held[device.index])
+
+    assert should_pretile_vae_decode(torch.device("cuda", 1), FLUX2_2048_DECODE) is False
+    assert should_pretile_vae_decode(torch.device("cuda", 0), FLUX2_2048_DECODE) is True
+
+
+def test_a_1536px_flux2_decode_stays_untiled_on_a_12_gib_card_with_no_other_program(windows_nvidia_card, monkeypatch):
+    """Measured on a simulated 12 GiB card: the decode reserves 10.02 GiB and peaks at 9.5, so it fits without paging
+    when NVML reads 10.25 GiB free; with 9.5 GiB free it does not."""
+    monkeypatch.setattr(
+        "torch.cuda.get_device_properties", lambda device: MagicMock(total_memory=12 * GIB, is_integrated=False)
+    )
+    decode = int(10.02 * GIB)
+
+    windows_nvidia_card["free"] = int(10.25 * GIB)
+    assert should_pretile_vae_decode(torch.device("cuda", 0), decode) is False
+
+    windows_nvidia_card["free"] = int(9.5 * GIB)
+    assert should_pretile_vae_decode(torch.device("cuda", 0), decode) is True
