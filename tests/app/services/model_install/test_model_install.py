@@ -2766,8 +2766,13 @@ def test_huggingface_blob_url_uses_resolve_download_url(mm2_installer: ModelInst
 
 
 @pytest.mark.timeout(timeout=10, method="thread")
-def test_huggingface_install(mm2_installer: ModelInstallServiceBase, mm2_app_config: InvokeAIAppConfig) -> None:
-    source = URLModelSource(url=Url("https://huggingface.co/stabilityai/sdxl-turbo"))
+@pytest.mark.parametrize(
+    "url", ["https://huggingface.co/stabilityai/sdxl-turbo", "https://huggingface.co/stabilityai/sdxl-turbo/"]
+)
+def test_huggingface_install(
+    mm2_installer: ModelInstallServiceBase, mm2_app_config: InvokeAIAppConfig, url: str
+) -> None:
+    source = URLModelSource(url=Url(url))
 
     bus: TestEventService = mm2_installer.event_bus
     store = mm2_installer.record_store
