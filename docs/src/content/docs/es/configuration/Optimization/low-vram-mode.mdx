@@ -412,9 +412,9 @@ En las GPU de NVIDIA y AMD, los VAE de SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 y Z-Im
 
 - Los mosaicos **automáticos** solo se activan cuando una decodificación sin mosaicos ocuparía la mayor parte de la memoria que la GPU mantiene residente, así que
   solo entran en juego con imágenes demasiado grandes para la tarjeta: con FLUX.1, FLUX.2 y Z-Image en una GPU de 16GB, a partir de unos 3950x3950 en NVIDIA
-  y a partir de unos 4100x4100 en AMD con Windows. Anima usa mosaicos un poco antes, porque su decodificación sin mosaicos
-  expulsa el modelo Anima de la VRAM en tarjetas de 8GB. Los videos de Wan usan mosaicos a partir de 832x480 en tarjetas de 8GB y a partir de 720p en
-  tarjetas de 16GB.
+  y a partir de unos 4100x4100 en AMD con Windows. Anima usa mosaicos mucho antes, a partir de unos 1440x1440 en una GPU
+  de 16GB, porque su decodificación sin mosaicos expulsa el modelo Anima de la VRAM en tarjetas de 8GB. Los videos de
+  Wan usan mosaicos a partir de 832x480 en tarjetas de 8GB y a partir de 720p en tarjetas de 16GB.
 - **Krea-2** decodifica con el nodo **Latents to Image** de Qwen-Image, así que sigue los ajustes y el campo de ese nodo.
 - **MOSS-Image** codifica y decodifica con los nodos **Latents to Image** e **Image to Latents** de FLUX.2, así que
   sigue la fila de FLUX.2 para decodificaciones y codificaciones.

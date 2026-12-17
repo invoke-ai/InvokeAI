@@ -428,9 +428,9 @@ GPUs and Intel GPUs, and for an image with seamless tiling.
 
 - **Automatic** tiling starts only when an untiled decode would take most of the memory the GPU keeps resident, so it
   kicks in only for images too large for the card: for FLUX.1, FLUX.2 and Z-Image on a 16GB GPU, from about 3950x3950
-  on NVIDIA and from about 4100x4100 on AMD under Windows. Anima tiles a little earlier, because its untiled
-  decode pushes the Anima model out of VRAM on 8GB cards. Wan videos tile from 832x480 on 8GB cards and from 720p on
-  16GB cards.
+  on NVIDIA and from about 4100x4100 on AMD under Windows. Anima tiles much earlier, from about 1440x1440 on a
+  16GB GPU, because its untiled decode pushes the Anima model out of VRAM on 8GB cards. Wan videos tile from 832x480 on
+  8GB cards and from 720p on 16GB cards.
 - **Krea-2** decodes with the Qwen-Image **Latents to Image** node, so it follows that node's settings and field.
 - **MOSS-Image** encodes and decodes with the FLUX.2 **Latents to Image** and **Image to Latents** nodes, so it
   follows the FLUX.2 row for decodes and encodes.

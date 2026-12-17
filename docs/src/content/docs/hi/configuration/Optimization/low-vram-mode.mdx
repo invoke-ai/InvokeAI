@@ -410,9 +410,9 @@ NVIDIA और AMD GPU पर, tiling बंद होने पर SD 1.5, SDXL,
 
 - **Automatic** tiling सिर्फ़ तब शुरू होती है जब untiled decode उस memory का ज़्यादातर हिस्सा ले लेता जो GPU resident रखता है, इसलिए यह
   सिर्फ़ card के लिए बहुत बड़ी इमेज के लिए लागू होती है: 16GB GPU पर FLUX.1, FLUX.2 और Z-Image के लिए, NVIDIA पर लगभग 3950x3950 से और
-  Windows के साथ AMD पर लगभग 4100x4100 से। Anima थोड़ा पहले tile करता है, क्योंकि इसका untiled
-  decode 8GB cards पर Anima model को VRAM से बाहर धकेल देता है। Wan वीडियो 8GB cards पर 832x480 से और
-  16GB cards पर 720p से tile होते हैं।
+  Windows के साथ AMD पर लगभग 4100x4100 से। Anima काफ़ी पहले tile करता है, 16GB GPU पर लगभग 1440x1440 से,
+  क्योंकि इसका untiled decode 8GB cards पर Anima model को VRAM से बाहर धकेल देता है। Wan वीडियो 8GB cards पर 832x480
+  से और 16GB cards पर 720p से tile होते हैं।
 - **Krea-2** Qwen-Image **Latents to Image** node से decode करता है, इसलिए यह उस node की सेटिंग्स और field का पालन करता है।
 - **MOSS-Image** FLUX.2 **Latents to Image** और **Image to Latents** nodes से encode और decode करता है, इसलिए यह
   decodes और encodes के लिए FLUX.2 row का पालन करता है।

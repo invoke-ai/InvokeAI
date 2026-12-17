@@ -25,11 +25,11 @@ that and a fitted assembly line (`vae_working_memory._tiled_convolutions`);
 `scripts/calibrate_vae_tiling_working_memory.py` measures the points they are fitted on. What this
 checks is the estimator's own answer on this machine, which is what it compares against.
 
-Runs on CUDA and on ROCm/HIP unchanged (``torch.cuda.*`` covers both), with the server's monkeypatches:
-without them the VAE's mid-block attention materialises its whole score matrix on ROCm/Windows, 81 GiB
-for an untiled 3072px encode. One caution there, measured on an RX 9060 XT: ``max_memory_reserved``
-counts host memory the driver silently pages into, so an over-budget row reports an inflated peak
-instead of failing.
+Runs on CUDA and on ROCm/HIP unchanged (``torch.cuda.*`` covers both). Each row runs with the server's
+allocator and attention kernels (`apply_server_runtime` in `invokeai/app/run_app.py`): without them the
+VAE's mid-block attention materialises its whole score matrix on ROCm/Windows, 81 GiB for an untiled
+3072px encode. One caution there, measured on an RX 9060 XT: ``max_memory_reserved`` counts host memory
+the driver silently pages into, so an over-budget row reports an inflated peak instead of failing.
 
 Usage
 -----
@@ -52,6 +52,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Does not import torch: a measuring process has to configure the allocator before torch is imported.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.working_memory import fresh_points  # noqa: E402
+
 DEFAULT_RESOLUTIONS = [(512, 512), (1024, 1024), (1536, 1536), (2048, 2048), (3072, 3072)]
 QUICK_RESOLUTIONS = [(1024, 1024), (2048, 2048)]
 LATENT_SCALE = 8
@@ -69,14 +73,14 @@ def discover_vae() -> Path | None:
 
 
 def _worker(vae_path: str, operation: str, h: int, w: int, dtype_name: str, tile_size: str) -> None:
+    fresh_points.apply_server_runtime("", "calibrate_flux_vae")
+
     import torch
 
-    from invokeai.app.util.startup_utils import apply_monkeypatches
     from invokeai.backend.model_manager.load.model_loaders.flux import FluxVAELoader
     from invokeai.backend.util.vae_strips import decode_latents, encode_image
     from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux
 
-    apply_monkeypatches()
     dtype = {"float16": torch.float16, "bfloat16": torch.bfloat16, "float32": torch.float32}[dtype_name]
     tile = None if tile_size == "none" else int(tile_size)
 

@@ -411,9 +411,9 @@ Auf NVIDIA- und AMD-GPUs laufen die VAEs von SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 
 
 - **Automatisches** Kacheln beginnt nur, wenn eine ungekachelte Dekodierung den größten Teil des Speichers beanspruchen würde, den die GPU resident hält; es
   greift also nur bei Bildern, die zu groß für die Karte sind: bei FLUX.1, FLUX.2 und Z-Image auf einer 16GB-GPU ab etwa 3950x3950 bei NVIDIA
-  und ab etwa 4100x4100 bei AMD unter Windows. Anima kachelt etwas früher, weil seine ungekachelte
-  Dekodierung das Anima-Modell auf 8GB-Karten aus dem VRAM verdrängt. Wan-Videos werden auf 8GB-Karten ab 832x480 und auf
-  16GB-Karten ab 720p gekachelt.
+  und ab etwa 4100x4100 bei AMD unter Windows. Anima kachelt deutlich früher, auf einer 16GB-GPU ab etwa
+  1440x1440, weil seine ungekachelte Dekodierung das Anima-Modell auf 8GB-Karten aus dem VRAM verdrängt. Wan-Videos
+  werden auf 8GB-Karten ab 832x480 und auf 16GB-Karten ab 720p gekachelt.
 - **Krea-2** dekodiert mit dem Node **Latents to Image** von Qwen-Image und folgt daher den Einstellungen und dem Feld dieses Nodes.
 - **MOSS-Image** kodiert und dekodiert mit den FLUX.2-Nodes **Latents to Image** und **Image to Latents** und
   folgt daher bei Dekodierungen und Kodierungen der FLUX.2-Zeile.

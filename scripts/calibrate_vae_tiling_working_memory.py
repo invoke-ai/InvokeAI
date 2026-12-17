@@ -45,7 +45,7 @@ the node's.
   off, `patch_vae_tiling_params` for a tile field above 0, `TorchDevice.empty_cache()`, the scaling,
   `vae_strips.decode`, the denormalization and clamp, the copy to the host and the PIL image.
 - `vae.sd`, encode: `i2l`: the tiling switch and patch, the image moved to the device in the VAE's dtype,
-  `ImageToLatentsInvocation._encode_to_tensor` (the node's own: encode and sample), the scaling.
+  `ImageToLatentsInvocation._encode_to_tensor` (the node's own: encode, the distribution's mode), the scaling.
 - `vae.strips`, decode and encode: the same nodes and functions, given no tile, so the VAE runs over row strips: the
   untiled pass a CUDA or ROCm GPU runs. The families `flux2_strips`, `flux_strips` and `sd_strips` measure it: untiled
   only, one point per `--sizes` side; not part of the default `--families`.
@@ -525,7 +525,7 @@ def _sd_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch.d
 
 
 def _sd_encode(point: Point, vae: Any, image: "torch.Tensor", device: "torch.device") -> Callable[[], object]:
-    """`i2l` inside its window (`ImageToLatentsInvocation.vae_encode`), the node's sampling included."""
+    """`i2l` inside its window (`ImageToLatentsInvocation.vae_encode`)."""
     import torch
 
     from invokeai.app.invocations.vae.image_to_latents import ImageToLatentsInvocation
@@ -756,9 +756,7 @@ def main() -> None:
         help="Default: flux,flux2,sd. flux_strips, flux2_strips and sd_strips measure the untiled pass over strips, "
         "one point per size.",
     )
-    parser.add_argument(
-        "--sizes", type=_sizes, default="1024,1536,2048,3072,4096,6144,8192", help="Tiled image sides, px."
-    )
+    parser.add_argument("--sizes", type=_sizes, default="1024,1536,2048,3072,4096,6144,8192", help="Image sides, px.")
     parser.add_argument("--tiles", type=_tiles, default="512,1024,0", help="Tile fields; 0 is the node default.")
     parser.add_argument(
         "--alloc-conf",
