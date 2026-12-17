@@ -1584,6 +1584,25 @@ describe('generation regions', () => {
     await vi.waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith(['run-1'], true));
   });
 
+  it("draws an accepted take's frames in the Clip frames mode, as a clip does", async () => {
+    const regionId = withRegion();
+    offerAndAccept(regionId);
+    await render();
+    const frameTimes = () =>
+      [...regionElement().querySelectorAll('img')]
+        .filter((img) => img.src.includes('#'))
+        .map((img) => Number(img.src.split('#')[1]));
+
+    await vi.waitFor(() => expect(frameTimes()).toEqual([0]));
+    // The 5 s region is 200 px wide at 40 px/s; a 16:9 tile is 76 px.
+    await act(() => store.setClipFrames('headTail'));
+    await vi.waitFor(() => expect(frameTimes()).toEqual([0, 5 * SECOND - SECOND / 24]));
+    await act(() => store.setClipFrames('filmstrip'));
+    await vi.waitFor(() => expect(frameTimes()).toEqual([0, (45 * SECOND) / 24, (91 * SECOND) / 24]));
+    await act(() => store.setClipFrames('none'));
+    await vi.waitFor(() => expect(frameTimes()).toEqual([]));
+  });
+
   it('says to convert a region that follows a clip before adding a transition to it', async () => {
     withRegion(4 * SECOND);
     await render();
