@@ -497,6 +497,16 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
 
     _bfloat16_safe = True
 
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        # The VAE keeps the shared bfloat16-safe policy; only the components the Krea-2 nodes run opt into float16.
+        if submodel_type is SubModelType.Transformer:
+            return TorchDevice.choose_krea2_transformer_dtype(is_gguf=False, device=device)
+        if submodel_type in (SubModelType.TextEncoder, SubModelType.VisionEncoder):
+            return TorchDevice.choose_krea2_text_encoder_dtype(bundled=True, device=device)
+        return super()._select_model_dtype(config, submodel_type, device)
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
@@ -598,6 +608,11 @@ class Krea2CheckpointModel(ModelLoader):
 
     _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        return TorchDevice.choose_krea2_transformer_dtype(is_gguf=False, device=device)
 
     def _load_model(
         self,

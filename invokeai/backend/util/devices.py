@@ -857,7 +857,7 @@ class TorchDevice:
 
     @classmethod
     def choose_bfloat16_safe_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
-        """Return bfloat16 where supported, avoiding emulation on pre-Ampere CUDA.
+        """Return bfloat16 if supported on the device, else fallback to float16/float32.
 
         This is useful for models that require bfloat16 precision (e.g., Z-Image, Flux)
         but need to run on hardware that may not support bfloat16.
@@ -870,19 +870,10 @@ class TorchDevice:
             device: The target device. If None, uses choose_torch_device().
 
         Returns:
-            torch.bfloat16 if supported, torch.float16 for pre-Ampere CUDA or CUDA that rejects bfloat16, or
+            torch.bfloat16 if supported, torch.float16 for CUDA that rejects bfloat16, or
             torch.float32 for any other device that rejects it (CPU, MPS, XPU).
         """
         device = device or cls.choose_torch_device()
-        # Pre-Ampere NVIDIA GPUs accept bf16 storage but emulate its math. ROCm also uses
-        # the CUDA API, but its capability numbers are not NVIDIA compute capabilities.
-        if (
-            device.type == "cuda"
-            and torch.version.hip is None
-            and torch.cuda.is_available()
-            and torch.cuda.get_device_capability(device)[0] < 8
-        ):
-            return torch.float16
         try:
             # Zero elements, because this is a question about the dtype and not about memory. A
             # backend rejects an unsupported dtype from a size-independent check it runs before
@@ -930,18 +921,51 @@ class TorchDevice:
         return NAME_TO_PRECISION[config.precision]
 
     @classmethod
+    def choose_float16_on_pre_ampere_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
+        """`choose_bfloat16_safe_dtype`, except float16 on NVIDIA GPUs older than Ampere.
+
+        Those GPUs accept bfloat16 tensors but emulate bfloat16 math through float32, which is much slower
+        than their float16 path. Many families overflow or fail in float16, so this is opt-in per family: only a family
+        whose float16 output has been checked may ask it, and its loader, nodes and working-memory estimate
+        must all ask it, so they agree on one dtype. ROCm also uses the CUDA API, but its capability numbers
+        are not NVIDIA compute capabilities, so it keeps the default.
+        """
+        device = device or cls.choose_torch_device()
+        if (
+            device.type == "cuda"
+            and torch.version.hip is None
+            and torch.cuda.is_available()
+            and torch.cuda.get_device_capability(device)[0] < 8
+        ):
+            return torch.float16
+        return cls.choose_bfloat16_safe_dtype(device)
+
+    @classmethod
     def choose_krea2_transformer_dtype(cls, is_gguf: bool, device: Optional[torch.device] = None) -> torch.dtype:
         """Choose the dtype a Krea-2 transformer runs in. Its loader and the denoise step must agree.
 
         GGUF on MPS runs in float32: with bfloat16 it produces noise there. The GGUF compute dtype is
         not only the dequantization target -- on MPS every GGUF Linear casts its input to it, so the
         whole transformer, and therefore the latents, conditioning and LoRA sidecar weights fed to it,
-        must use the same dtype. Everything else keeps the bfloat16-safe default. ``config.precision``
-        is deliberately not consulted, since the Krea-2 text encoder and other loaders ignore it too.
+        must use the same dtype. Everything else runs in float16 on pre-Ampere NVIDIA GPUs (checked for
+        Krea-2) and otherwise keeps the bfloat16-safe default. ``config.precision`` is deliberately not
+        consulted, since the Krea-2 text encoder and other loaders ignore it too.
         """
         device = device or cls.choose_torch_device()
         if is_gguf and device.type == "mps":
             return torch.float32
+        return cls.choose_float16_on_pre_ampere_dtype(device)
+
+    @classmethod
+    def choose_krea2_text_encoder_dtype(cls, bundled: bool, device: Optional[torch.device] = None) -> torch.dtype:
+        """Choose the dtype a Qwen3-VL encoder runs in for Krea-2. Its loader and the text encoder node must agree.
+
+        The encoder bundled in a Krea-2 pipeline, and its vision tower, belong to Krea-2 and follow the
+        transformer into float16 on pre-Ampere NVIDIA GPUs. A standalone Qwen3-VL encoder is one cache entry
+        shared with the other families that use it, so it keeps the bfloat16-safe default.
+        """
+        if bundled:
+            return cls.choose_float16_on_pre_ampere_dtype(device)
         return cls.choose_bfloat16_safe_dtype(device)
 
 

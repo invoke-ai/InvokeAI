@@ -647,7 +647,6 @@ def test_the_bfloat16_probe_asks_the_named_device_for_nothing(monkeypatch):
     how a dtype query once failed a run -- and it must be asked of the device in question, not of
     whichever device is convenient."""
     asked = _record_constructors(monkeypatch)
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     device = torch.device("cuda:0")
 
     assert TorchDevice.choose_bfloat16_safe_dtype(device) is torch.bfloat16
@@ -655,46 +654,7 @@ def test_the_bfloat16_probe_asks_the_named_device_for_nothing(monkeypatch):
     assert all(request["device"] == device for request in asked)
 
 
-@pytest.mark.parametrize("use_session_device", [False, True])
-@pytest.mark.parametrize(
-    ("capability", "expected"),
-    [((7, 5), torch.float16), ((8, 0), torch.bfloat16), ((9, 0), torch.bfloat16)],
-)
-def test_cuda_bfloat16_dtype_uses_the_target_gpu_capability(monkeypatch, capability, expected, use_session_device):
-    """Accepting bf16 storage does not imply native bf16 math, and another GPU may have different support."""
-    asked = _record_constructors(monkeypatch)
-    monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    device = torch.device("cuda:1")
-    monkeypatch.setattr(
-        torch.cuda, "get_device_capability", lambda target=None: capability if target == device else (8, 0)
-    )
-
-    if use_session_device:
-        TorchDevice.set_session_device(device)
-    try:
-        assert TorchDevice.choose_bfloat16_safe_dtype(None if use_session_device else device) is expected
-    finally:
-        if use_session_device:
-            TorchDevice.clear_session_device()
-    assert all(request["size"] in (0, (), []) and request["device"] == device for request in asked)
-
-
-@pytest.mark.parametrize("device_name", ["cpu", "mps", "xpu", "cuda"])
-def test_bfloat16_probe_keeps_non_nvidia_backends(monkeypatch, device_name):
-    _record_constructors(monkeypatch)
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(torch.version, "hip", "7.15" if device_name == "cuda" else None)
-
-    def no_nvidia_capability(*args, **kwargs):
-        pytest.fail("NVIDIA compute capability does not describe this backend")
-
-    monkeypatch.setattr(torch.cuda, "get_device_capability", no_nvidia_capability)
-    assert TorchDevice.choose_bfloat16_safe_dtype(torch.device(device_name)) is torch.bfloat16
-
-
-@pytest.mark.parametrize("failure_source", ["capability", "allocation"])
-def test_an_unreachable_device_still_raises_rather_than_guessing(monkeypatch, failure_source):
+def test_an_unreachable_device_still_raises_rather_than_guessing(monkeypatch):
     """A device that cannot be reached -- an out-of-range ordinal, a backend this build lacks --
     is a broken configuration, not a dtype verdict. Answering it with a plausible dtype buries
     the real error in whichever loader allocates first."""
@@ -702,17 +662,84 @@ def test_an_unreachable_device_still_raises_rather_than_guessing(monkeypatch, fa
     def invalid_device(*args, **kwargs):
         raise RuntimeError("CUDA error: invalid device ordinal")
 
-    _record_constructors(monkeypatch)
-    monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (8, 0))
-    if failure_source == "capability":
-        monkeypatch.setattr(torch.cuda, "get_device_capability", invalid_device)
-    else:
-        monkeypatch.setattr(torch, "empty", invalid_device)
+    monkeypatch.setattr(torch, "empty", invalid_device)
 
     with pytest.raises(RuntimeError, match="invalid device ordinal"):
         TorchDevice.choose_bfloat16_safe_dtype(torch.device("cuda:9"))
+
+
+# ===== choose_float16_on_pre_ampere_dtype (opt-in per family) =====
+
+
+def _nvidia_gpus(monkeypatch, capabilities: dict[str, tuple[int, int]]) -> list[dict]:
+    """NVIDIA GPUs with the given compute capabilities, whose bfloat16 probe accepts the dtype as a real one does."""
+    asked = _record_constructors(monkeypatch)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: capabilities[str(device)])
+    return asked
+
+
+@pytest.mark.parametrize("use_session_device", [False, True])
+@pytest.mark.parametrize(
+    ("capability", "expected"),
+    [((6, 1), torch.float16), ((7, 5), torch.float16), ((8, 0), torch.bfloat16), ((9, 0), torch.bfloat16)],
+)
+def test_pre_ampere_float16_follows_the_target_gpu_capability(monkeypatch, capability, expected, use_session_device):
+    """Accepting bf16 storage does not imply native bf16 math, and another GPU in the box may differ."""
+    device = torch.device("cuda:1")
+    _nvidia_gpus(monkeypatch, {"cuda:0": (8, 9), "cuda:1": capability})
+
+    if use_session_device:
+        TorchDevice.set_session_device(device)
+    try:
+        assert TorchDevice.choose_float16_on_pre_ampere_dtype(None if use_session_device else device) is expected
+    finally:
+        if use_session_device:
+            TorchDevice.clear_session_device()
+
+
+def test_the_shared_bfloat16_policy_keeps_bfloat16_on_pre_ampere_gpus(monkeypatch):
+    """Families that overflow in float16 (Z-Image, Qwen-Image) and FLUX.2-type pipeline VAEs ask the shared policy,
+    so only a family that opts in may move to float16 there."""
+    _nvidia_gpus(monkeypatch, {"cuda:0": (7, 5)})
+
+    assert TorchDevice.choose_bfloat16_safe_dtype(torch.device("cuda:0")) is torch.bfloat16
+
+
+@pytest.mark.parametrize("device_name", ["cpu", "mps", "xpu", "cuda"])
+def test_pre_ampere_float16_leaves_non_nvidia_backends_to_the_shared_policy(monkeypatch, device_name):
+    _record_constructors(monkeypatch)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    # On ROCm the device type is still "cuda", but its capability numbers are not NVIDIA's.
+    monkeypatch.setattr(torch.version, "hip", "7.15" if device_name == "cuda" else None)
+
+    def no_nvidia_capability(*args, **kwargs):
+        pytest.fail("NVIDIA compute capability does not describe this backend")
+
+    monkeypatch.setattr(torch.cuda, "get_device_capability", no_nvidia_capability)
+    assert TorchDevice.choose_float16_on_pre_ampere_dtype(torch.device(device_name)) is torch.bfloat16
+
+
+def test_pre_ampere_float16_on_an_unreachable_device_still_raises(monkeypatch):
+    def invalid_device(*args, **kwargs):
+        raise RuntimeError("CUDA error: invalid device ordinal")
+
+    _record_constructors(monkeypatch)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", invalid_device)
+
+    with pytest.raises(RuntimeError, match="invalid device ordinal"):
+        TorchDevice.choose_float16_on_pre_ampere_dtype(torch.device("cuda:9"))
+
+
+@pytest.mark.parametrize(("bundled", "expected"), [(True, torch.float16), (False, torch.bfloat16)])
+def test_krea2_text_encoder_opts_into_float16_only_for_its_bundled_encoder(monkeypatch, bundled, expected):
+    """A standalone Qwen3-VL encoder is one cache entry shared with families that have not opted in."""
+    _nvidia_gpus(monkeypatch, {"cuda:0": (7, 5)})
+
+    assert TorchDevice.choose_krea2_text_encoder_dtype(bundled, torch.device("cuda:0")) is expected
 
 
 @pytest.mark.parametrize(
@@ -1610,9 +1637,16 @@ def test_choose_krea2_transformer_dtype_otherwise_ignores_precision(monkeypatch,
     """The loader and denoise both ask this; precision must not split them (Krea-2 text encoding ignores it too)."""
     monkeypatch.setattr(get_config(), "precision", precision)
     device = torch.device(device_type)
-    with patch.object(TorchDevice, "choose_bfloat16_safe_dtype", return_value=torch.bfloat16) as mock_safe:
+    with patch.object(TorchDevice, "choose_float16_on_pre_ampere_dtype", return_value=torch.bfloat16) as mock_policy:
         assert TorchDevice.choose_krea2_transformer_dtype(is_gguf=is_gguf, device=device) is torch.bfloat16
-    mock_safe.assert_called_once_with(device)
+    mock_policy.assert_called_once_with(device)
+
+
+@pytest.mark.parametrize("is_gguf", [False, True])
+def test_choose_krea2_transformer_dtype_runs_in_float16_on_pre_ampere_gpus(monkeypatch, is_gguf):
+    _nvidia_gpus(monkeypatch, {"cuda:0": (7, 5)})
+
+    assert TorchDevice.choose_krea2_transformer_dtype(is_gguf=is_gguf, device=torch.device("cuda:0")) is torch.float16
 
 
 class _CountingObserver:

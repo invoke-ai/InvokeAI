@@ -25,7 +25,7 @@ from invokeai.backend.krea2.text_encoding import (
     working_memory_bytes,
 )
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
-from invokeai.backend.model_manager.taxonomy import ModelFormat, SubModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, SubModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import KREA2_LORA_QWEN3VL_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -114,6 +114,8 @@ class Krea2TextEncoderInvocation(BaseInvocation):
         images = [prepare_vlm_reference(context.images.get_pil(field.image_name)) for field in self.reference_images]
         encoder_config = context.models.get_config(self.qwen3_vl_encoder.text_encoder)
         text_encoder_format = encoder_config.format
+        # The encoder bundled in a Krea-2 pipeline is Krea-2's own; a standalone one is shared with other families.
+        bundled_encoder = self.qwen3_vl_encoder.text_encoder.base is BaseModelType.Krea2
         # Chosen on the config, before anything heavy loads. A GGUF encoder has no tower of its own: it reads the
         # model the field names, the mmproj file (not a submodel of anything). Any other encoder carries its own.
         vision_identifier = None
@@ -150,7 +152,8 @@ class Krea2TextEncoderInvocation(BaseInvocation):
         # not cover. Read from the unlocked model, before the lock the reservation applies to; zero for
         # other builds.
         working_mem_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
+            text_encoder_info.model,
+            TorchDevice.choose_krea2_text_encoder_dtype(bundled_encoder, text_encoder_info.compute_device),
         )
         if image_inputs is not None:
             # The references lengthen the sequence, and attention grows with its square. The image path does not
@@ -182,7 +185,7 @@ class Krea2TextEncoderInvocation(BaseInvocation):
                     model=text_encoder,
                     patches=self._lora_iterator(context),
                     prefix=KREA2_LORA_QWEN3VL_PREFIX,
-                    dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
+                    dtype=TorchDevice.choose_krea2_text_encoder_dtype(bundled_encoder, device),
                     cached_weights=cached_weights,
                     force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
                     suppress_warning_layers=_VISUAL_TOWER_LORA_LAYERS,

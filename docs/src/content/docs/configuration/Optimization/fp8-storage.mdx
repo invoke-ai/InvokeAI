@@ -150,7 +150,7 @@ for int8 builds, FLUX.3 for int8 and nvfp4 builds). Checkpoints that store FP8 w
 
 ## Sharing across devices and CPU encoders
 
-For the FP8-aware checkpoint and encoder loaders, device caches distinguish policies that retain FP8 weights from those that unpack them, and distinguish their compute dtypes. The ERNIE-Image and SD3 GGUF transformer loaders also distinguish compute dtypes. When PyTorch rejects BF16, loaders using the BF16-safe policy fall back to FP16 on CUDA and FP32 on other devices. Matching policies can reuse the same CPU allocation without another checkpoint read.
+For the FP8-aware checkpoint and encoder loaders, device caches distinguish policies that retain FP8 weights from those that unpack them, and distinguish their compute dtypes. The ERNIE-Image and SD3 GGUF transformer loaders also distinguish compute dtypes. When PyTorch rejects BF16, loaders using the BF16-safe policy fall back to FP16 on CUDA and FP32 on other devices. Pre-Ampere NVIDIA GPUs (GTX 16, RTX 20 and older) accept BF16 but emulate its math; that policy still uses BF16 there, except for families that opt into FP16 on those GPUs (Krea-2's transformer and its bundled Qwen3-VL encoder). Matching policies can reuse the same CPU allocation without another checkpoint read.
 
 For int8 and int4 builds that decline FP8 Storage, mixed-capability devices can also retain separate CPU copies even though the resulting weights are identical.
 

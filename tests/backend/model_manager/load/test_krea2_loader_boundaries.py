@@ -294,6 +294,55 @@ def test_diffusers_loader_reaches_transformer_from_pretrained(monkeypatch, tmp_p
     )
 
 
+def _pre_ampere_gpu(monkeypatch) -> torch.device:
+    """An NVIDIA GPU of compute capability 7.5, which accepts bfloat16 but emulates its math."""
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (7, 5))
+    # The bfloat16 probe itself, which such a GPU passes.
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.krea2.TorchDevice.choose_bfloat16_safe_dtype",
+        lambda _device=None: torch.bfloat16,
+    )
+    return torch.device("cuda:0")
+
+
+@pytest.mark.parametrize(
+    ("submodel_type", "expected"),
+    [
+        (SubModelType.Transformer, torch.float16),
+        (SubModelType.TextEncoder, torch.float16),
+        (SubModelType.VisionEncoder, torch.float16),
+        (SubModelType.VAE, torch.bfloat16),
+    ],
+)
+def test_diffusers_loader_runs_krea2_components_in_float16_on_pre_ampere_gpus(
+    monkeypatch, submodel_type, expected
+) -> None:
+    """The components the Krea-2 nodes run opt into float16; the VAE keeps the shared bfloat16-safe policy."""
+    device = _pre_ampere_gpu(monkeypatch)
+    config = Main_Diffusers_Krea2_Config.model_construct(repo_variant=None)
+
+    assert object.__new__(Krea2DiffusersModel)._select_model_dtype(config, submodel_type, device) is expected
+
+
+def test_pre_ampere_float16_reaches_krea2_checkpoints_but_not_shared_qwen3_vl_encoders(monkeypatch) -> None:
+    """A standalone Qwen3-VL encoder is shared with families that have not opted into float16."""
+    device = _pre_ampere_gpu(monkeypatch)
+    transformer = Main_Checkpoint_Krea2_Config.model_construct()
+    encoder = Qwen3VLEncoder_Checkpoint_Config.model_construct()
+
+    transformer_dtype = object.__new__(Krea2CheckpointModel)._select_model_dtype(
+        transformer, SubModelType.Transformer, device
+    )
+    encoder_dtype = object.__new__(Qwen3VLEncoderCheckpointLoader)._select_model_dtype(
+        encoder, SubModelType.TextEncoder, device
+    )
+
+    assert transformer_dtype is torch.float16
+    assert encoder_dtype is torch.bfloat16
+
+
 def test_gguf_loader_constructs_and_materializes_model(monkeypatch, tmp_path) -> None:
     import diffusers
 

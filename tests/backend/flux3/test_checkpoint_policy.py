@@ -103,8 +103,6 @@ def test_native_factory_uses_the_key_snapshot_after_bfloat_rejection(monkeypatch
         return empty(*shape, **kwargs)
 
     monkeypatch.setattr(torch, "empty", reject_bfloat)
-    # The fixture GPUs are bf16-class, so only the probe decides; real CUDA cannot describe cuda:1.
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (8, 0))
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda d: d == torch.device("cuda:1"))
     (loader,) = _device_loaders(flux3.Flux3CheckpointModel, tmp_path, ["cuda:1"])
     config = Main_Checkpoint_Flux3_Config.model_construct(key="snapshot", name="native", path=str(path))
@@ -136,8 +134,6 @@ def test_gguf_compute_dtype_partitions_shared_weights_after_bfloat_rejection(mon
         return empty(*shape, **kwargs)
 
     monkeypatch.setattr(torch, "empty", reject_bfloat)
-    # The fixture GPUs are bf16-class, so only the probe decides; real CUDA cannot describe cuda:1.
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (8, 0))
     half, full, peer = _device_loaders(flux3.Flux3GGUFCheckpointModel, tmp_path, ["cuda:0", "xpu:0", "cuda:1"])
 
     def config():
