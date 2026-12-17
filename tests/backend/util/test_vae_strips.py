@@ -8,14 +8,15 @@ small enough that every layer takes several strips.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 import torch
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
-from torch._subclasses.fake_tensor import FakeTensorMode
+from torch.utils._python_dispatch import TorchDispatchMode
+from torch.utils._pytree import tree_leaves
 
-from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -207,20 +208,30 @@ def test_custom_layers_match_the_whole_pass(monkeypatch: pytest.MonkeyPatch) -> 
     torch.testing.assert_close(encode_in_strips(vae, image).parameters, expected_latents, rtol=1e-4, atol=1e-4)
 
 
+class _OneDevicePerOperation(TorchDispatchMode):
+    """Refuses an operation on tensors of two devices, as a GPU does. The meta device runs some: a convolution of its
+    activations with weights in RAM, for one."""
+
+    def __torch_dispatch__(self, func: Any, types: Any, args: Any = (), kwargs: Any = None) -> Any:
+        kwargs = kwargs or {}
+        devices = {x.device for x in tree_leaves((args, kwargs)) if isinstance(x, torch.Tensor)}
+        assert len(devices) <= 1, f"{func} mixes {devices}"
+        return func(*args, **kwargs)
+
+
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
 def test_weights_the_cache_left_in_ram_meet_activations_on_the_gpu(
     dtype: torch.dtype, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fake tensors carry a device without one being there, and refuse an operation that mixes two."""
+    """The meta device stands in for the GPU; the weights are in RAM."""
     monkeypatch.setattr(vae_strips, "STRIP_ELEMENTS", A_FEW_ROWS)
-    monkeypatch.setattr(weight_streaming, "is_async_weight_streaming_enabled", lambda: False)
-    gpu = torch.device("cuda:0")
-    with FakeTensorMode():
-        with _default_dtype(dtype):
-            vae = AutoencoderKLFlux2(block_out_channels=(32, 64, 64, 64), norm_num_groups=8)
-        apply_custom_layers_to_model(vae, device_autocasting_enabled=True)
-        decoded = decode_latents(vae, torch.empty(1, 32, 9, 7, device=gpu, dtype=dtype))
-        encoded = encode_image(vae, torch.empty(1, 3, 72, 56, device=gpu, dtype=dtype)).parameters
+    gpu = torch.device("meta")
+    with _default_dtype(dtype):
+        vae = AutoencoderKLFlux2(block_out_channels=(32, 64, 64, 64), norm_num_groups=8)
+    apply_custom_layers_to_model(vae, device_autocasting_enabled=True)
+    with _OneDevicePerOperation():
+        decoded = decode_in_strips(vae, torch.empty(1, 32, 9, 7, device=gpu, dtype=dtype))
+        encoded = encode_in_strips(vae, torch.empty(1, 3, 72, 56, device=gpu, dtype=dtype)).parameters
 
     assert (decoded.device, decoded.dtype, decoded.shape) == (gpu, dtype, (1, 3, 72, 56))
     assert (encoded.device, encoded.dtype, encoded.shape) == (gpu, dtype, (1, 64, 9, 7))
