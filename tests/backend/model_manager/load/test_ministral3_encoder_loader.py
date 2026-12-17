@@ -8,8 +8,6 @@ safetensors files, and check what comes out the other end.
 """
 
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -23,6 +21,7 @@ from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import (
     _build_ministral3_config,
 )
 from invokeai.backend.model_manager.taxonomy import MistralVariantType
+from tests.fixtures.loader_seams import admission_cache
 
 # The released RoPE settings, from `baidu/ERNIE-Image`'s `text_encoder/config.json`. The loader
 # leaves these to `Ministral3Config`'s defaults rather than restating them; this is the copy that
@@ -83,7 +82,7 @@ def _load(path: Path, variant: MistralVariantType) -> torch.nn.Module:
     loader._logger = loader_module.InvokeAILogger.get_logger("test")
     # The loader reserves before it folds or casts. Nothing here is about the size it asks for, but the
     # reservation is sized from the model it just built, so a variant the prediction cannot walk fails here.
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     return loader._load_text_encoder(config)
 
 

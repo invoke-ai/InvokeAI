@@ -2,7 +2,7 @@ import type { GalleryItem, GalleryItemKey } from '@features/gallery/core/items';
 import type { GalleryItemsFilter } from '@features/gallery/data/queries';
 
 import { parseGalleryItemKey, toGalleryItemKey } from '@features/gallery/core/items';
-import { GALLERY_SELECTION_MAX_ITEMS } from '@features/gallery/core/selection';
+import { GALLERY_SELECTION_MAX_ITEMS, noteGallerySelectionIntent } from '@features/gallery/core/selection';
 import { galleryItemNamesOptions } from '@features/gallery/data/queries';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { useQueryClient } from '@tanstack/react-query';
@@ -172,14 +172,17 @@ export const useGallerySelectAll = ({
       },
       selectItem: (...args) => {
         cancel();
+        noteGallerySelectionIntent();
         actions.selectItem(...args);
       },
       selectItemRange: (...args) => {
         cancel();
+        noteGallerySelectionIntent();
         actions.selectItemRange(...args);
       },
       toggleItemInSelection: (...args) => {
         cancel();
+        noteGallerySelectionIntent();
         actions.toggleItemInSelection(...args);
       },
     }),

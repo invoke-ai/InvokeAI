@@ -1,8 +1,13 @@
 import type { GalleryVideoItem } from '@features/gallery';
 import type { AccountScope } from '@platform/state/accountLifecycle';
+import type { WorkbenchFocusTarget } from '@workbench/focusRegions';
 import type { ImageRecallKind } from '@workbench/image-actions/imageRecall';
 import type { VideoRecallKind } from '@workbench/image-actions/videoRecall';
 import type { ResultDestination } from '@workbench/invocationContracts';
+import type { WidgetRegion } from '@workbench/layoutContracts';
+import type { Project } from '@workbench/projectContracts';
+import type { RegisteredWidget } from '@workbench/widgetContracts';
+import type { WorkbenchWidgetCommands } from '@workbench/workbenchStore';
 
 import {
   adjustFocusedPromptAttention,
@@ -32,11 +37,13 @@ import {
   cycleRegionWidget,
   getOpenableWidgetPlacement,
   openWidgetPlacement,
+  revealWidgetBeside,
   toggleCenterPreview,
 } from '@workbench/widgetPlacementCommands';
 import { getWidgetPlacementProject } from '@workbench/widgetPlacementMeta';
 import { getWidgetsForRegion } from '@workbench/widgetRegistry';
 import { describeCanvasInvocationFailure } from '@workbench/widgets/canvas/invoke/canvasInvocationFailure';
+import { getPreviewMetadataOpen } from '@workbench/widgets/preview/previewSettings';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { useWorkbenchCommands, useWorkbenchExtensions, useWorkbenchQueries } from '@workbench/WorkbenchContext';
 import { resolvePanelToggle } from '@workbench/workbenchState';
@@ -106,12 +113,50 @@ export const FIRST_PARTY_APP_COMMAND_IDS = [
 export const FIRST_PARTY_IMAGE_RECALL_COMMAND_IDS = Object.keys(imageRecallCommands);
 /** Loads the selected image's embedded workflow; shares the recall commands' selected-image lookup. */
 const LOAD_WORKFLOW_COMMAND_ID = 'viewer.loadWorkflow';
+const TOGGLE_DETAILS_COMMAND_ID = 'viewer.toggleMetadata';
 
 export const FIRST_PARTY_COMMAND_IDS = [
   ...FIRST_PARTY_APP_COMMAND_IDS,
   ...Object.keys(imageRecallCommands),
   LOAD_WORKFLOW_COMMAND_ID,
+  TOGGLE_DETAILS_COMMAND_ID,
 ] as const;
+
+/**
+ * Toggles Preview's details. Pressed where Preview is out of sight (the Gallery), it brings Preview into view with its
+ * details open, never over the region the key was pressed in, and leaves focus there to keep browsing.
+ */
+export const toggleItemDetails = ({
+  focusTarget,
+  getWidgetsForRegion,
+  project,
+  widgets,
+}: {
+  focusTarget: WorkbenchFocusTarget | null;
+  getWidgetsForRegion: (region: WidgetRegion) => RegisteredWidget[];
+  project: Project;
+  widgets: WorkbenchWidgetCommands;
+}): void => {
+  const preview = revealWidgetBeside({
+    getWidgetsForRegion,
+    keepFrontRegion: focusTarget?.kind === 'region' ? focusTarget.region : undefined,
+    keepFrontWindow: focusTarget?.kind === 'floating' ? focusTarget.instanceId : undefined,
+    project,
+    typeId: 'preview',
+    widgets,
+  });
+
+  // Preview cannot be shown: a stored flip would change nothing visible.
+  if (preview === null) {
+    return;
+  }
+
+  widgets.patchValues(
+    'preview',
+    (values) => ({ metadataOpen: preview === 'revealed' || !getPreviewMetadataOpen(values) }),
+    project.id
+  );
+};
 
 const getAvailableModels = () => {
   const snapshot = getModelsSnapshot();
@@ -662,6 +707,17 @@ export const useRegisterFirstPartyCommands = () => {
         handler: () => loadSelectedItemWorkflow(),
         id: LOAD_WORKFLOW_COMMAND_ID,
         title: 'Load workflow from image or video',
+      }),
+      commandApi.register({
+        handler: () =>
+          toggleItemDetails({
+            focusTarget: getFocusTarget(),
+            getWidgetsForRegion,
+            project: queries.getSnapshot().activeProject,
+            widgets,
+          }),
+        id: TOGGLE_DETAILS_COMMAND_ID,
+        title: 'Toggle details',
       }),
     ];
 

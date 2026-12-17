@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import type { CSSProperties, ReactNode, Ref } from 'react';
 
 import { Box, Command, Icon, Kbd, Spacer, Text, VisuallyHidden, chakra } from '@chakra-ui/react';
 import { Scrollable } from '@platform/ui/Scrollable';
@@ -116,6 +116,8 @@ const EntryRowContent = ({ entry, matchIndexes }: { entry: PaletteEntry; matchIn
   );
 };
 
+const getRowOffsetStyle = (offsetPx: number): CSSProperties => ({ transform: `translateY(${offsetPx}px)` });
+
 const VirtualPaletteRow = ({
   activeRowId,
   measureElement,
@@ -134,8 +136,9 @@ const VirtualPaletteRow = ({
     data-index={virtualIndex}
     left="0"
     position="absolute"
+    // Inline: each distinct style-prop offset would leave a CSS rule behind as the list scrolls.
+    style={getRowOffsetStyle(virtualStart)}
     top="0"
-    transform={`translateY(${virtualStart}px)`}
     w="full"
   >
     {row.kind === 'label' ? (
@@ -230,7 +233,7 @@ export const CommandPaletteRows = ({
       </span>
       <Scrollable maxH="min(400px, 55dvh)" viewportRef={setScrollElement} w="full">
         <Command.List aria-busy={isBusy} pb="1.5">
-          <Box h={`${virtualizer.getTotalSize()}px`} position="relative" w="full">
+          <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const row = rows[virtualRow.index];
 
@@ -245,7 +248,7 @@ export const CommandPaletteRows = ({
                 />
               ) : null;
             })}
-          </Box>
+          </div>
         </Command.List>
       </Scrollable>
     </>

@@ -577,7 +577,7 @@ def test_prefill_refuses_oversized_attention_before_forward(language_model, monk
     from invokeai.backend.sensenova import text_generation
 
     backbone = language_model.model
-    monkeypatch.setattr(text_generation, "_host_memory_available", lambda: available)
+    monkeypatch.setattr(text_generation, "allocation_headroom_bytes", lambda device: available)
     # Four heads, four queries, four keys: the FP32 score tensor is 256 bytes.
     prefix = torch.tensor([[1, 7, 8, 11]])
     if available < 256:
@@ -603,7 +603,7 @@ def test_feedback_refuses_oversized_attention_without_growing_cache(
     _, cache = forward_text_tokens(backbone, head, torch.tensor([[1, 7, 11]]), next_position=5)
     # Seven queries (six features plus end token), ten keys, four heads.
     # The full mask stays at 280 bytes even when only one query is active.
-    monkeypatch.setattr(text_generation, "_host_memory_available", lambda: required - 1)
+    monkeypatch.setattr(text_generation, "allocation_headroom_bytes", lambda device: required - 1)
     monkeypatch.setattr(backbone, "forward", lambda **kwargs: pytest.fail("Feedback forward must not run"))
     original_index = backbone.current_index
     features = torch.zeros(6, 64)
@@ -625,7 +625,7 @@ def test_feedback_refuses_oversized_attention_without_growing_cache(
 
 
 def test_attention_headroom_credits_idle_allocator_without_recounting_live_tensors(monkeypatch):
-    from invokeai.backend.sensenova import text_generation
+    from invokeai.backend.model_manager import memory_capacity
 
     device = torch.device("cuda:1")
 
@@ -643,5 +643,12 @@ def test_attention_headroom_credits_idle_allocator_without_recounting_live_tenso
 
     monkeypatch.setattr(torch.cuda, "memory_allocated", allocated)
     monkeypatch.setattr(torch.cuda, "memory_reserved", reserved)
-    monkeypatch.setattr(text_generation.TorchDevice, "memory_available_to_process", capacity)
-    assert text_generation._attention_allocation_headroom(device) == 600
+    monkeypatch.setattr(memory_capacity.TorchDevice, "memory_available_to_process", capacity)
+    assert memory_capacity.allocation_headroom_bytes(device) == 600
+
+
+def test_allocation_headroom_uses_host_capacity_on_cpu(monkeypatch):
+    from invokeai.backend.model_manager import memory_capacity
+
+    monkeypatch.setattr(memory_capacity, "_host_memory_available", lambda: 1024)
+    assert memory_capacity.allocation_headroom_bytes(torch.device("cpu")) == 1024

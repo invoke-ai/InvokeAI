@@ -20,6 +20,7 @@ export const SUPPORTED_GENERATE_BASES = [
   'wan',
   'anima',
   'moss-image',
+  'minimax-h3-image',
   'sensenova',
 ] as const satisfies readonly KnownGenerationModelBase[];
 

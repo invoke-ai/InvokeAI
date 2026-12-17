@@ -92,13 +92,18 @@ def _failing_vram_load(cache: ModelCache, monkeypatch: pytest.MonkeyPatch, settl
     passes = iter([False] if settles_first else [])
 
     def load_locked_model(
-        cache_entry, working_mem_bytes=None, max_move_bytes=None, stream_started_at=None, offload_ledger=None
+        cache_entry,
+        working_mem_bytes=None,
+        max_move_bytes=None,
+        stream_started_at=None,
+        offload_ledger=None,
+        max_resident_bytes=None,
     ) -> bool:
         for settled in passes:
             return settled
         raise torch.OutOfMemoryError("no room")
 
-    monkeypatch.setattr(cache, "_load_locked_model", load_locked_model)
+    monkeypatch.setattr(cache.memory_manager, "load_locked_model", load_locked_model)
     monkeypatch.setattr(cache, "_log_cache_state", lambda *args, **kwargs: None)
     return vae
 

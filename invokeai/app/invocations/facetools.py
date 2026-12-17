@@ -1,7 +1,7 @@
 import math
 import re
 from pathlib import Path
-from typing import Optional, TypedDict
+from typing import TYPE_CHECKING, Optional, TypedDict
 
 import cv2
 import numpy as np
@@ -19,7 +19,10 @@ from invokeai.app.invocations.fields import ImageField, InputField, OutputField,
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.image_records.image_records_common import ImageCategory
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.image_util.mediapipe_face import mediapipe_import_error
+from invokeai.backend.image_util.mediapipe_face import FACE_LANDMARKER_MODEL_URL
+
+if TYPE_CHECKING:
+    from mediapipe.tasks.python.vision import FaceLandmarker
 
 
 @invocation_output("face_mask_output")
@@ -174,8 +177,7 @@ def prepare_faces_list(
 
 
 def generate_face_box_mask(
-    context: InvocationContext,
-    minimum_confidence: float,
+    landmarker: "FaceLandmarker",
     x_offset: float,
     y_offset: float,
     pil_image: ImageType,
@@ -194,86 +196,65 @@ def generate_face_box_mask(
         # Convert RGBA to RGB by removing the alpha channel.
         np_image = np_image[:, :, :3]
 
-    # Create a FaceMesh object for face landmark detection and mesh generation. Imported here, not at
-    # module level: mediapipe is absent on Windows ARM64 and this module is imported at startup.
-    try:
-        from mediapipe.python.solutions.face_mesh import FaceMesh  # type: ignore[import]
-    except ImportError as e:
-        raise mediapipe_import_error(e) from e
+    # Detect the face landmarks and mesh in the input image. Imported here, not at module level: importing
+    # mediapipe is slow and logs to stderr, and this module is imported at startup.
+    from invokeai.backend.image_util.mediapipe_face.mediapipe_face_common import detect_face_landmarks
 
-    face_mesh = FaceMesh(
-        max_num_faces=999,
-        min_detection_confidence=minimum_confidence,
-        min_tracking_confidence=minimum_confidence,
-    )
+    # The model returns 478 landmarks; the last 10 are iris points, which the face mesh bounds, center and mask
+    # do not include.
+    all_landmarks = [face[:468].astype(np.float64) for face in detect_face_landmarks(landmarker, np_image)]
 
-    # Detect the face landmarks and mesh in the input image.
-    results = face_mesh.process(np_image)
+    for face_landmarks in all_landmarks:
+        # Get the bounding box of the face mesh.
+        x_min, x_max = face_landmarks[:, 0].min(), face_landmarks[:, 0].max()
+        y_min, y_max = face_landmarks[:, 1].min(), face_landmarks[:, 1].max()
 
-    # Check if any face is detected.
-    if results.multi_face_landmarks:  # type: ignore # this are via protobuf and not typed
-        # Search for the face_id in the detected faces.
-        for _face_id, face_landmarks in enumerate(results.multi_face_landmarks):  # type: ignore #this are via protobuf and not typed
-            # Get the bounding box of the face mesh.
-            x_coordinates = [landmark.x for landmark in face_landmarks.landmark]
-            y_coordinates = [landmark.y for landmark in face_landmarks.landmark]
-            x_min, x_max = min(x_coordinates), max(x_coordinates)
-            y_min, y_max = min(y_coordinates), max(y_coordinates)
+        # Calculate the width and height of the face mesh.
+        mesh_width = int((x_max - x_min) * np_image.shape[1])
+        mesh_height = int((y_max - y_min) * np_image.shape[0])
 
-            # Calculate the width and height of the face mesh.
-            mesh_width = int((x_max - x_min) * np_image.shape[1])
-            mesh_height = int((y_max - y_min) * np_image.shape[0])
+        # Get the center of the face.
+        face_landmark_points = face_landmarks[:, :2] * np.array([np_image.shape[1], np_image.shape[0]])
 
-            # Get the center of the face.
-            x_center = np.mean([landmark.x * np_image.shape[1] for landmark in face_landmarks.landmark])
-            y_center = np.mean([landmark.y * np_image.shape[0] for landmark in face_landmarks.landmark])
+        # Apply the scaling offsets to the face landmark points with a multiplier.
+        scale_multiplier = 0.2
+        x_center = np.mean(face_landmark_points[:, 0])
+        y_center = np.mean(face_landmark_points[:, 1])
 
-            face_landmark_points = np.array(
-                [
-                    [landmark.x * np_image.shape[1], landmark.y * np_image.shape[0]]
-                    for landmark in face_landmarks.landmark
-                ]
+        if draw_mesh:
+            x_scaled = face_landmark_points[:, 0] + scale_multiplier * x_offset * (
+                face_landmark_points[:, 0] - x_center
+            )
+            y_scaled = face_landmark_points[:, 1] + scale_multiplier * y_offset * (
+                face_landmark_points[:, 1] - y_center
             )
 
-            # Apply the scaling offsets to the face landmark points with a multiplier.
-            scale_multiplier = 0.2
-            x_center = np.mean(face_landmark_points[:, 0])
-            y_center = np.mean(face_landmark_points[:, 1])
+            convex_hull = cv2.convexHull(np.column_stack((x_scaled, y_scaled)).astype(np.int32))
 
-            if draw_mesh:
-                x_scaled = face_landmark_points[:, 0] + scale_multiplier * x_offset * (
-                    face_landmark_points[:, 0] - x_center
-                )
-                y_scaled = face_landmark_points[:, 1] + scale_multiplier * y_offset * (
-                    face_landmark_points[:, 1] - y_center
-                )
+            # Generate a binary face mask using the face mesh.
+            mask_image = np.full(np_image.shape[:2], 255, dtype=np.uint8)
+            cv2.fillConvexPoly(mask_image, convex_hull, 0)  # type: ignore[call-overload]  # numpy dtype generics vs cv2 stubs
 
-                convex_hull = cv2.convexHull(np.column_stack((x_scaled, y_scaled)).astype(np.int32))
+            # Convert the binary mask image to a PIL Image.
+            init_mask_pil = Image.fromarray(mask_image, mode="L")
+            w, h = init_mask_pil.size
+            mask_pil = create_white_image(w + chunk_x_offset, h + chunk_y_offset)
+            mask_pil.paste(init_mask_pil, (chunk_x_offset, chunk_y_offset))
 
-                # Generate a binary face mask using the face mesh.
-                mask_image = np.ones(np_image.shape[:2], dtype=np.uint8) * 255
-                cv2.fillConvexPoly(mask_image, convex_hull, 0)
+        x_center = float(x_center)
+        y_center = float(y_center)
+        face = FaceResultData(
+            image=pil_image,
+            mask=mask_pil or create_white_image(*pil_image.size),
+            x_center=x_center + chunk_x_offset,
+            y_center=y_center + chunk_y_offset,
+            mesh_width=mesh_width,
+            mesh_height=mesh_height,
+            chunk_x_offset=chunk_x_offset,
+            chunk_y_offset=chunk_y_offset,
+        )
 
-                # Convert the binary mask image to a PIL Image.
-                init_mask_pil = Image.fromarray(mask_image, mode="L")
-                w, h = init_mask_pil.size
-                mask_pil = create_white_image(w + chunk_x_offset, h + chunk_y_offset)
-                mask_pil.paste(init_mask_pil, (chunk_x_offset, chunk_y_offset))
-
-            x_center = float(x_center)
-            y_center = float(y_center)
-            face = FaceResultData(
-                image=pil_image,
-                mask=mask_pil or create_white_image(*pil_image.size),
-                x_center=x_center + chunk_x_offset,
-                y_center=y_center + chunk_y_offset,
-                mesh_width=mesh_width,
-                mesh_height=mesh_height,
-                chunk_x_offset=chunk_x_offset,
-                chunk_y_offset=chunk_y_offset,
-            )
-
-            result.append(face)
+        result.append(face)
 
     return result
 
@@ -359,6 +340,39 @@ def extract_face(
     )
 
 
+_CHUNKING_MESSAGE = "FaceTools --> Chunking image (chunk toggled on, or no face found in full image)."
+_NO_FACE_IN_CHUNKS_MESSAGE = "FaceTools --> No face detected in chunked input image. Passing through original image."
+
+
+def _image_chunks(context: InvocationContext, image: ImageType) -> list[tuple[ImageType, int, int]]:
+    """Square crops of a non-square image with their x and y offsets; empty for a square image."""
+    width, height = image.size
+    chunks: list[tuple[ImageType, int, int]] = []
+
+    # If width == height, there's nothing more we can do... otherwise...
+    if width > height:
+        # Landscape - slice the image horizontally
+        fx = 0.0
+        steps = int(width * 2 / height) + 1
+        increment = (width - height) / (steps - 1)
+        while fx <= (width - height):
+            x = int(fx)
+            chunks.append((image.crop((x, 0, x + height, height)), x, 0))
+            fx += increment
+            context.logger.info(f"FaceTools --> Chunk starting at x = {x}")
+    elif height > width:
+        # Portrait - slice the image vertically
+        fy = 0.0
+        steps = int(height * 2 / width) + 1
+        increment = (height - width) / (steps - 1)
+        while fy <= (height - width):
+            y = int(fy)
+            chunks.append((image.crop((0, y, width, y + width)), 0, y))
+            fy += increment
+            context.logger.info(f"FaceTools --> Chunk starting at y = {y}")
+    return chunks
+
+
 def get_faces_list(
     context: InvocationContext,
     image: ImageType,
@@ -368,14 +382,44 @@ def get_faces_list(
     y_offset: float,
     draw_mesh: bool = True,
 ) -> list[FaceResultDataWithId]:
-    result = []
+    # Imported here, not at module level: importing mediapipe is slow and logs to stderr.
+    from invokeai.backend.image_util.mediapipe_face.mediapipe_face_common import face_landmarker
+
+    # With chunking on, the chunks are all there is to detect in: a square image has none, and then the model
+    # (a download on first use) is not needed.
+    chunks: list[tuple[ImageType, int, int]] | None = None
+    if should_chunk:
+        context.logger.info(_CHUNKING_MESSAGE)
+        chunks = _image_chunks(context, image)
+        if not chunks:
+            context.logger.warning(_NO_FACE_IN_CHUNKS_MESSAGE)
+            return []
+
+    model_path = context.models.download_and_cache_model(FACE_LANDMARKER_MODEL_URL)
+    # One landmarker for the whole call, since chunking can run detection many times (see `face_landmarker`).
+    with face_landmarker(model_path, num_faces=999, min_detection_confidence=minimum_confidence) as landmarker:
+        result = _detect_faces(context, landmarker, image, chunks, x_offset, y_offset, draw_mesh)
+
+    return prepare_faces_list(result)
+
+
+def _detect_faces(
+    context: InvocationContext,
+    landmarker: "FaceLandmarker",
+    image: ImageType,
+    chunks: list[tuple[ImageType, int, int]] | None,
+    x_offset: float,
+    y_offset: float,
+    draw_mesh: bool,
+) -> list[FaceResultData]:
+    """Detects faces in the full image, or in `chunks` when given; with no chunks given, falls back to chunking."""
+    result: list[FaceResultData] = []
 
     # Generate the face box mask and get the center of the face.
-    if not should_chunk:
+    if chunks is None:
         context.logger.info("FaceTools --> Attempting full image face detection.")
         result = generate_face_box_mask(
-            context=context,
-            minimum_confidence=minimum_confidence,
+            landmarker=landmarker,
             x_offset=x_offset,
             y_offset=y_offset,
             pil_image=image,
@@ -383,62 +427,28 @@ def get_faces_list(
             chunk_y_offset=0,
             draw_mesh=draw_mesh,
         )
-    if should_chunk or len(result) == 0:
-        context.logger.info("FaceTools --> Chunking image (chunk toggled on, or no face found in full image).")
-        width, height = image.size
-        image_chunks = []
-        x_offsets = []
-        y_offsets = []
-        result = []
+        if result:
+            return result
+        context.logger.info(_CHUNKING_MESSAGE)
+        chunks = _image_chunks(context, image)
 
-        # If width == height, there's nothing more we can do... otherwise...
-        if width > height:
-            # Landscape - slice the image horizontally
-            fx = 0.0
-            steps = int(width * 2 / height) + 1
-            increment = (width - height) / (steps - 1)
-            while fx <= (width - height):
-                x = int(fx)
-                image_chunks.append(image.crop((x, 0, x + height, height)))
-                x_offsets.append(x)
-                y_offsets.append(0)
-                fx += increment
-                context.logger.info(f"FaceTools --> Chunk starting at x = {x}")
-        elif height > width:
-            # Portrait - slice the image vertically
-            fy = 0.0
-            steps = int(height * 2 / width) + 1
-            increment = (height - width) / (steps - 1)
-            while fy <= (height - width):
-                y = int(fy)
-                image_chunks.append(image.crop((0, y, width, y + width)))
-                x_offsets.append(0)
-                y_offsets.append(y)
-                fy += increment
-                context.logger.info(f"FaceTools --> Chunk starting at y = {y}")
+    for idx, (chunk, chunk_x, chunk_y) in enumerate(chunks):
+        context.logger.info(f"FaceTools --> Evaluating faces in chunk {idx}")
+        result = result + generate_face_box_mask(
+            landmarker=landmarker,
+            x_offset=x_offset,
+            y_offset=y_offset,
+            pil_image=chunk,
+            chunk_x_offset=chunk_x,
+            chunk_y_offset=chunk_y,
+            draw_mesh=draw_mesh,
+        )
 
-        for idx in range(len(image_chunks)):
-            context.logger.info(f"FaceTools --> Evaluating faces in chunk {idx}")
-            result = result + generate_face_box_mask(
-                context=context,
-                minimum_confidence=minimum_confidence,
-                x_offset=x_offset,
-                y_offset=y_offset,
-                pil_image=image_chunks[idx],
-                chunk_x_offset=x_offsets[idx],
-                chunk_y_offset=y_offsets[idx],
-                draw_mesh=draw_mesh,
-            )
+    if len(result) == 0:
+        # Give up
+        context.logger.warning(_NO_FACE_IN_CHUNKS_MESSAGE)
 
-        if len(result) == 0:
-            # Give up
-            context.logger.warning(
-                "FaceTools --> No face detected in chunked input image. Passing through original image."
-            )
-
-    all_faces = prepare_faces_list(result)
-
-    return all_faces
+    return result
 
 
 @invocation(

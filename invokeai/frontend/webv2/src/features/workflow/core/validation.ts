@@ -83,12 +83,42 @@ export const validateConnectionTypes = (sourceType: FieldType, targetType: Field
   );
 };
 
+const edgesBySourceCache = new WeakMap<WorkflowEdge[], Map<string, WorkflowEdge[]>>();
+
+const getEdgesBySource = (edges: WorkflowEdge[]): Map<string, WorkflowEdge[]> => {
+  const cached = edgesBySourceCache.get(edges);
+  if (cached) {
+    return cached;
+  }
+
+  const bySource = new Map<string, WorkflowEdge[]>();
+
+  for (const edge of edges) {
+    const list = bySource.get(edge.source);
+    if (list) {
+      list.push(edge);
+    } else {
+      bySource.set(edge.source, [edge]);
+    }
+  }
+
+  edgesBySourceCache.set(edges, bySource);
+  return bySource;
+};
+
 /** True if adding source→target would close a cycle: target must not already reach source. */
-export const wouldCreateCycle = (sourceNodeId: string, targetNodeId: string, edges: WorkflowEdge[]): boolean => {
+export const wouldCreateCycle = (
+  sourceNodeId: string,
+  targetNodeId: string,
+  edges: WorkflowEdge[],
+  index?: WorkflowGraphIndex,
+  ignoredEdgeId?: string
+): boolean => {
   if (sourceNodeId === targetNodeId) {
     return true;
   }
 
+  const edgesBySource = index ? index.edgesBySource : getEdgesBySource(edges);
   const visited = new Set<string>();
   const stack = [targetNodeId];
 
@@ -105,13 +135,16 @@ export const wouldCreateCycle = (sourceNodeId: string, targetNodeId: string, edg
 
     visited.add(nodeId);
 
-    for (const edge of edges) {
-      if (edge.type === 'loop_linkage') {
+    const outgoing = edgesBySource.get(nodeId);
+    if (!outgoing) {
+      continue;
+    }
+
+    for (const edge of outgoing) {
+      if (edge.type === 'loop_linkage' || (ignoredEdgeId !== undefined && edge.id === ignoredEdgeId)) {
         continue;
       }
-      if (edge.source === nodeId) {
-        stack.push(edge.target);
-      }
+      stack.push(edge.target);
     }
   }
 
@@ -125,7 +158,12 @@ export const hasAnyCycle = (nodes: WorkflowNode[], edges: WorkflowEdge[]): boole
     if (edge.type === 'loop_linkage') {
       continue;
     }
-    adjacency.set(edge.source, [...(adjacency.get(edge.source) ?? []), edge.target]);
+    const targets = adjacency.get(edge.source);
+    if (targets) {
+      targets.push(edge.target);
+    } else {
+      adjacency.set(edge.source, [edge.target]);
+    }
   }
 
   const state = new Map<string, 'visiting' | 'done'>();
@@ -195,7 +233,8 @@ export const getCompatibleOutputTemplate = (
 ): FieldOutputTemplate | null => {
   return (
     Object.values(template.outputs).find(
-      (outputTemplate) => targetType === null || validateConnectionTypes(outputTemplate.type, targetType)
+      (outputTemplate) =>
+        !outputTemplate.uiHidden && (targetType === null || validateConnectionTypes(outputTemplate.type, targetType))
     ) ?? null
   );
 };
@@ -507,21 +546,40 @@ const isValidLoopLinkageConnection = (
   return false;
 };
 
+const ignoredEdgeDocumentCache = new WeakMap<WorkflowEdge[], { edges: WorkflowEdge[]; ignoredEdgeId: string }>();
+
+const getEdgesWithoutIgnored = (edges: WorkflowEdge[], ignoredEdgeId: string): WorkflowEdge[] => {
+  const cached = ignoredEdgeDocumentCache.get(edges);
+  if (cached && cached.ignoredEdgeId === ignoredEdgeId) {
+    return cached.edges;
+  }
+
+  const filtered = edges.filter((edge) => edge.id !== ignoredEdgeId);
+  ignoredEdgeDocumentCache.set(edges, { edges: filtered, ignoredEdgeId });
+  return filtered;
+};
+
+export interface ValidateConnectionOptions {
+  ignoredEdgeId?: string;
+}
+
 /** Returns a human-readable rejection reason, or null when the connection is valid. */
 export const validateConnection = (
   candidate: ConnectionCandidate,
   document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
-  templates: InvocationTemplates
+  templates: InvocationTemplates,
+  options?: ValidateConnectionOptions
 ): string | null => {
   const { sourceHandle, sourceNodeId, targetHandle, targetNodeId } = candidate;
-  const index = createWorkflowGraphIndex(document.nodes, document.edges);
+  const ignoredEdgeId = options?.ignoredEdgeId;
 
   if (sourceNodeId === targetNodeId) {
     return 'A node cannot connect to itself.';
   }
 
-  const sourceNode = index.nodesById.get(sourceNodeId);
-  const targetNode = index.nodesById.get(targetNodeId);
+  const baseIndex = createWorkflowGraphIndex(document.nodes, document.edges);
+  const sourceNode = baseIndex.nodesById.get(sourceNodeId);
+  const targetNode = baseIndex.nodesById.get(targetNodeId);
 
   if (!sourceNode || !targetNode) {
     return 'Both ends of a connection must be workflow nodes.';
@@ -531,13 +589,35 @@ export const validateConnection = (
     return 'One of the fields has no known definition.';
   }
 
+  const needsFilteredGraph =
+    ignoredEdgeId !== undefined &&
+    (isConnectorNode(sourceNode) ||
+      isConnectorNode(targetNode) ||
+      isLoopLinkageHandle(sourceHandle) ||
+      isLoopLinkageHandle(targetHandle));
+
+  const effectiveEdges = needsFilteredGraph ? getEdgesWithoutIgnored(document.edges, ignoredEdgeId) : document.edges;
+  const effectiveDocument = needsFilteredGraph ? { edges: effectiveEdges, nodes: document.nodes } : document;
+  const index = needsFilteredGraph ? createWorkflowGraphIndex(document.nodes, effectiveEdges) : baseIndex;
+  const effectiveIgnoredEdgeId = needsFilteredGraph ? undefined : ignoredEdgeId;
+
   const sourceConnectorLoopLinkage =
     isConnectorNode(sourceNode) &&
     sourceHandle === CONNECTOR_OUTPUT_HANDLE &&
     resolveConnectorSourceIndexed(sourceNode.id, index, templates)?.fieldName === LOOP_LINKAGE_FIELD;
 
   if (isLoopLinkageHandle(sourceHandle) || isLoopLinkageHandle(targetHandle) || sourceConnectorLoopLinkage) {
-    if (!isValidLoopLinkageConnection(sourceNode, sourceHandle, targetNode, targetHandle, document, index, templates)) {
+    if (
+      !isValidLoopLinkageConnection(
+        sourceNode,
+        sourceHandle,
+        targetNode,
+        targetHandle,
+        effectiveDocument,
+        index,
+        templates
+      )
+    ) {
       return 'For loop linkage must connect a For to its ForReturn.';
     }
   }
@@ -547,11 +627,15 @@ export const validateConnection = (
       return 'Connectors only accept input on their left handle.';
     }
 
-    if (index.edgesByTarget.get(targetNodeId)?.some((edge) => edge.targetHandle === targetHandle)) {
+    if (
+      index.edgesByTarget
+        .get(targetNodeId)
+        ?.some((edge) => edge.id !== effectiveIgnoredEdgeId && edge.targetHandle === targetHandle)
+    ) {
       return 'Connector already has an input.';
     }
 
-    const sourceFieldType = getSourceFieldType(sourceNode, sourceHandle, document, templates, index);
+    const sourceFieldType = getSourceFieldType(sourceNode, sourceHandle, effectiveDocument, templates, index);
     const targetFieldTypes = resolveConnectorTargetsIndexed(targetNodeId, index, templates)
       .map((target) => target.type)
       .filter((type): type is FieldType => type !== null);
@@ -562,7 +646,7 @@ export const validateConnection = (
       }
     }
 
-    if (wouldCreateCycle(sourceNodeId, targetNodeId, document.edges)) {
+    if (wouldCreateCycle(sourceNodeId, targetNodeId, effectiveEdges, index, effectiveIgnoredEdgeId)) {
       return 'This connection would create a cycle.';
     }
 
@@ -574,7 +658,7 @@ export const validateConnection = (
   }
 
   const targetTemplate = templates[targetNode.data.type];
-  const sourceFieldType = getSourceFieldType(sourceNode, sourceHandle, document, templates, index);
+  const sourceFieldType = getSourceFieldType(sourceNode, sourceHandle, effectiveDocument, templates, index);
   const targetField = getNodeInputTemplate(targetNode, targetTemplate, targetHandle);
 
   if (sourceFieldType === undefined || !targetField) {
@@ -589,6 +673,7 @@ export const validateConnection = (
     .get(sourceNodeId)
     ?.some(
       (edge) =>
+        edge.id !== effectiveIgnoredEdgeId &&
         edge.source === sourceNodeId &&
         edge.sourceHandle === sourceHandle &&
         edge.target === targetNodeId &&
@@ -599,7 +684,9 @@ export const validateConnection = (
     return 'This connection already exists.';
   }
 
-  const hasInboundEdge = index.edgesByTarget.get(targetNodeId)?.some((edge) => edge.targetHandle === targetHandle);
+  const hasInboundEdge = index.edgesByTarget
+    .get(targetNodeId)
+    ?.some((edge) => edge.id !== effectiveIgnoredEdgeId && edge.targetHandle === targetHandle);
 
   if (hasInboundEdge && !allowsMultipleInboundEdges(targetNode, targetHandle)) {
     return `${targetField.title} already has a connection.`;
@@ -609,7 +696,7 @@ export const validateConnection = (
     return `${sourceFieldType.name} cannot connect to ${targetField.type.name}.`;
   }
 
-  if (wouldCreateCycle(sourceNodeId, targetNodeId, document.edges)) {
+  if (wouldCreateCycle(sourceNodeId, targetNodeId, effectiveEdges, index, effectiveIgnoredEdgeId)) {
     return 'This connection would create a cycle.';
   }
 

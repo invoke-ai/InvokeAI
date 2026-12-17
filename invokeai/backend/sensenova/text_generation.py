@@ -8,36 +8,11 @@ import torch
 from torch import nn
 from transformers.cache_utils import Cache
 
+from invokeai.backend.model_manager.memory_capacity import allocation_headroom_bytes
 from invokeai.backend.sensenova._vendor.modeling_qwen3 import (
     Qwen3Model,
     create_block_causal_mask,
 )
-from invokeai.backend.util.devices import TorchDevice, _host_memory_available, device_has_dedicated_vram
-
-
-def _attention_allocation_headroom(device: torch.device) -> int:
-    """Best-effort room for an individual allocation, not a residency budget.
-
-    Credit idle allocator storage optimistically here: unlike a cache residency
-    estimate, this guard only rejects allocations that exceed even that room.
-    Fragmentation, other work and streaming can still cause a later OOM.
-    """
-    if device.type == "cpu":
-        return _host_memory_available()
-    if device.type == "cuda":
-        allocated = torch.cuda.memory_allocated(device)
-        idle = max(0, torch.cuda.memory_reserved(device) - allocated)
-        return max(0, TorchDevice.memory_available_to_process(device) - allocated + idle)
-    if device.type == "xpu":
-        allocated = torch.xpu.memory_allocated(device)
-        idle = max(0, torch.xpu.memory_reserved(device) - allocated)
-        if device_has_dedicated_vram(device):
-            return max(0, TorchDevice.memory_available_to_process(device) - allocated + idle)
-        return _host_memory_available() + idle
-    if device.type == "mps":
-        idle = max(0, torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory())
-        return _host_memory_available() + idle
-    raise ValueError(f"Unsupported SenseNova attention device: {device.type}")
 
 
 def _require_attention_headroom(
@@ -57,7 +32,7 @@ def _require_attention_headroom(
     mask_bytes = 4 * query_tokens * key_tokens
     score_bytes = 4 * backbone.config.num_attention_heads * active_queries * key_tokens
     required = max(mask_bytes, score_bytes)
-    available = _attention_allocation_headroom(device)
+    available = allocation_headroom_bytes(device)
     if required > available:
         raise torch.OutOfMemoryError(
             f"SenseNova self-correction {phase} needs an attention allocation of at least "

@@ -21,6 +21,7 @@ export type ModelBaseColorPalette =
   | 'lime'
   | 'mint'
   | 'orange'
+  | 'peach'
   | 'periwinkle'
   | 'pink'
   | 'purple'
@@ -137,6 +138,11 @@ export const MODEL_BASES = {
     base: 'moss-image',
     label: 'MOSS-Image',
     colorPalette: 'lime',
+  },
+  'minimax-h3-image': {
+    base: 'minimax-h3-image',
+    label: 'MiniMax-H3-Image',
+    colorPalette: 'peach',
   },
   sensenova: {
     base: 'sensenova',
