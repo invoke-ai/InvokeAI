@@ -8,19 +8,22 @@ import dataclasses
 import functools
 import math
 from collections.abc import Mapping
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
 import torch
 from PIL import Image
 
 from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
-from invokeai.backend.util.vae_working_memory import should_pretile_vae_decode
+from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, should_pretile_vae_decode
 from invokeai.backend.working_memory.coefficients import find_entry, shipped_data
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import SHIPPED_MARGIN, Line, convolution_line
 from invokeai.backend.working_memory.platform import Platform, platform_for, priced_as
 from invokeai.backend.working_memory.spec import EstimatorSpec, register
+
+if TYPE_CHECKING:
+    from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 
 SPATIAL_SCALE = 16
 
@@ -222,15 +225,23 @@ def untiled_peak_bytes(
     return last_bytes
 
 
-def default_tile_size(operation: Literal["encode", "decode"], device: torch.device, element_size: int) -> int:
-    """The largest tile whose estimate takes at most half the available memory budget."""
+def default_tile_size(
+    operation: Literal["encode", "decode"], vae_info: "LoadedModelWithoutConfig", element_size: int
+) -> int:
+    """The largest tile whose estimate takes at most half the device's memory, and no more than a pass may take where
+    that is less (`should_pretile_vae_decode` decides on the same limit: a tile it asked for must fit it)."""
+    device = vae_info.compute_device
     total = execution_capacity_bytes(device, purpose="vae_tile")
     if total is None:
         return _TILE_SIZES[0]
+    budget = total // 2
+    pass_limit = vae_info.untiled_pass_limit_bytes(VAE_PRETILE_VRAM_FRACTION)
+    if pass_limit is not None:
+        budget = min(budget, pass_limit)
     for size in _TILE_SIZES:
         # Priced as one tile of a larger frame, as it will run and be reserved, tiling overhead included.
         tiled = estimate_working_memory(operation, 2 * size, 2 * size, size, element_size, device)
-        if tiled.reservation_bytes <= total // 2:
+        if tiled.reservation_bytes <= budget:
             return size
     return _TILE_SIZES[-1]
 
@@ -240,7 +251,7 @@ def choose_tile_size(
     height: int,
     width: int,
     element_size: int,
-    device: torch.device,
+    vae_info: "LoadedModelWithoutConfig",
     *,
     tiled: bool,
     tile_size: int,
@@ -250,15 +261,21 @@ def choose_tile_size(
 
     `tiled` is the node's request (or `force_tiled_decode`); `auto_tile` (`auto_tiled_decode`) also tiles a frame
     whose untiled peak (`untiled_peak_bytes`) would claim too much of the device. `tile_size` is the node field: 0 picks the
-    largest tile for the device, anything else is floored at `MIN_TILE_SIZE`.
+    largest tile for the device, anything else is floored at `MIN_TILE_SIZE`. An automatic tiling ignores a field that
+    covers the frame, which would run the single pass the check refused.
     """
-    if not tiled and not (
-        auto_tile
-        and should_pretile_vae_decode(device, untiled_peak_bytes(operation, height, width, element_size, device))
-    ):
-        return None
+    if not tiled:
+        if not (
+            auto_tile
+            and should_pretile_vae_decode(
+                vae_info, untiled_peak_bytes(operation, height, width, element_size, vae_info.compute_device)
+            )
+        ):
+            return None
+        if tile_size >= max(height, width):
+            return default_tile_size(operation, vae_info, element_size)
     if tile_size <= 0:
-        return default_tile_size(operation, device, element_size)
+        return default_tile_size(operation, vae_info, element_size)
     return max(tile_size, MIN_TILE_SIZE)
 
 

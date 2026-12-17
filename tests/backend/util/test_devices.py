@@ -1036,14 +1036,15 @@ def windows_nvidia(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.parametrize(
     ("torch_free_gib", "nvml_free_gib", "expected_free_gib"),
-    [(22, 15, 14.5), (10, 14, 10), (10, None, 10), (10, 0.25, 0)],
+    [(22, 15, 14.5), (10, 14, 10), (10, None, 10), (10, 0.25, -0.25)],
     ids=["other-program-nvml-tighter", "torch-tighter", "nvml-unknown", "less-free-than-the-margin"],
 )
 def test_nvidia_cuda_mem_get_info_under_windows_takes_the_smaller_free_figure(
     windows_nvidia, monkeypatch, torch_free_gib, nvml_free_gib, expected_free_gib
 ):
     """Torch's figure sees no other program until the card is about 75% full; NVML's does, less the margin the cache leaves
-    (`_WINDOWS_UNOBTAINABLE_FREE_BYTES`), since Windows pages once NVML's figure is that low."""
+    (`_WINDOWS_UNOBTAINABLE_FREE_BYTES`), since Windows pages once NVML's figure is that low. With less free than the
+    margin the figure is negative, not zero: the cache has to fill the margin from blocks it returns to the driver."""
     gib = 1024**3
     device = torch.device("cuda", 0)
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (torch_free_gib * gib, 24 * gib))

@@ -9,7 +9,6 @@ from typing import Literal
 import psutil
 import torch
 
-from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.util import wddm
 from invokeai.backend.util.devices import (
     TorchDevice,
@@ -66,18 +65,23 @@ def _resident_capacity_bytes(device: torch.device, total: int) -> int:
     return min(total, budget)
 
 
-def untiled_decode_limit_bytes(device: torch.device, vram_fraction: float) -> int | None:
+def untiled_decode_limit_bytes(
+    device: torch.device, vram_fraction: float, *, recoverable_bytes: int, reserve_bytes: int
+) -> int | None:
     """The largest untiled VAE decode, in bytes, that `device` takes without paging; None where there is no such limit
-    (`execution_capacity_bytes` for ``vae_pretile``).
+    (`execution_capacity_bytes` for ``vae_pretile``). The model cache supplies `recoverable_bytes` and `reserve_bytes`
+    (`MemoryManager.untiled_pass_limit_bytes`).
 
     The smaller of two figures. One is `vram_fraction` of the capacity: a decode that fits beside what is not ours is
     tiled as before, on every platform (a tiled decode is not pixel-identical). The other is the room the decode has
-    beside what is not ours, less `reserve_vram_gb`, which the model cache keeps free too. The room is the capacity,
-    and on Windows with an NVIDIA card at most NVML's free figure (`windows_cuda_free_bytes`) plus what this process
-    holds, since the cache offloads all of that for a decode. The fraction is not applied to the room: it is already
-    net of the desktop and the driver. Nor is `_WINDOWS_UNOBTAINABLE_FREE_BYTES` taken off: most estimates carry a
-    margin of their own, and counting both would tile decodes that fit (a 1536px FLUX.2 decode on a 12 GiB card). The
-    Qwen-Image VAE's estimates are bare measured peaks, so a decode within about 0.5 GiB of the limit can still page.
+    beside what is not ours, less `reserve_bytes`, which the model cache keeps free too. The room is the capacity,
+    and on Windows with an NVIDIA card at most NVML's free figure (`windows_cuda_free_bytes`) plus the
+    `recoverable_bytes` the cache can give back for this decode: what this process holds is not all of that, since
+    locked models, the decode's own weights and live tensors stay. The fraction is not applied to the room: it is
+    already net of the desktop and the driver. Nor is `_WINDOWS_UNOBTAINABLE_FREE_BYTES` taken off: most estimates
+    carry a margin of their own, and counting both would tile decodes that fit (a 1536px FLUX.2 decode on a 12 GiB
+    card). The Qwen-Image VAE's estimates are bare measured peaks, so a decode within about 0.5 GiB of the limit can
+    still page.
 
     While some of our own memory is paged out, the NVML room reads too high by that amount. `wddm.process_paged_bytes`
     cannot correct it: on CUDA it also counts page-locked host memory.
@@ -89,9 +93,8 @@ def untiled_decode_limit_bytes(device: torch.device, vram_fraction: float) -> in
     if device.type == "cuda":
         free_beside_others = windows_cuda_free_bytes(device)
         if free_beside_others is not None:
-            room = min(room, free_beside_others + torch.cuda.memory_reserved(device))
-    reserve = int(get_config().reserve_vram_gb * 2**30)
-    return min(int(vram_fraction * capacity), max(room - reserve, 0))
+            room = min(room, free_beside_others + recoverable_bytes)
+    return min(int(vram_fraction * capacity), max(room - reserve_bytes, 0))
 
 
 def raw_free_bytes(device: torch.device) -> int:
@@ -120,7 +123,9 @@ def cuda_copies_fit(index: int, needed_bytes: int) -> bool:
         - stats.get("allocated_bytes.all.current", 0)
         - stats.get("inactive_split_bytes.all.current", 0)
     )
-    return needed_bytes <= free + max(cached, 0)
+    # `free` is negative with less than the margin free. Reusing a cached block takes nothing from the driver, so that
+    # shortfall does not come off the blocks.
+    return needed_bytes <= max(free, 0) + max(cached, 0)
 
 
 def device_scratch_bytes(device: torch.device, *, host_bytes: int) -> int:

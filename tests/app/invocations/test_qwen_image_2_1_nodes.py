@@ -402,7 +402,9 @@ def meta_is_miopen(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
             module, "platform_for", lambda d: Platform("miopen", "native", "linux") if d.type == "meta" else real(d)
         )
-    monkeypatch.setattr(vae, "should_pretile_vae_decode", lambda device, needed: device == META and needed > 20 * GIB)
+    monkeypatch.setattr(
+        vae, "should_pretile_vae_decode", lambda vae_info, needed: vae_info.compute_device == META and needed > 20 * GIB
+    )
 
 
 class _Float32Params:
@@ -420,7 +422,9 @@ def _vae_context(vae, reservations: list, **extra) -> SimpleNamespace:
 
     return SimpleNamespace(
         models=SimpleNamespace(
-            load=lambda _identifier: SimpleNamespace(compute_device=META, model=vae, model_on_device=on_device)
+            load=lambda _identifier: SimpleNamespace(
+                compute_device=META, model=vae, model_on_device=on_device, untiled_pass_limit_bytes=lambda _: None
+            )
         ),
         config=SimpleNamespace(get=lambda: SimpleNamespace(force_tiled_decode=False, auto_tiled_decode=True)),
         util=SimpleNamespace(signal_progress=lambda _message: None),
@@ -1738,3 +1742,126 @@ def test_another_familys_lora_is_named_with_the_qwen_image_hint_only_for_qwen_im
     message = str(refused.value)
     assert f"for {base.value} models" in message
     assert ("Qwen Image LoRAs" in message) is hinted
+
+
+@pytest.fixture
+def card_with_7_gib_left(vae_on, windows_nvidia_card, monkeypatch: pytest.MonkeyPatch):
+    """A 24 GiB NVIDIA card under Windows with another program next to us: NVML reads 7 GiB free. Returns the VAE's
+    loaded handle on it, whose limit the model cache answers, and prices a CUDA device as cuDNN with the native
+    allocator."""
+    from invokeai.backend.qwen_image_2_1 import vae
+    from invokeai.backend.working_memory import spec
+    from invokeai.backend.working_memory.platform import Platform
+
+    real = spec.platform_for
+    for module in (spec, vae):
+        monkeypatch.setattr(
+            module, "platform_for", lambda d: Platform("cudnn", "native", "windows") if d.type == "cuda" else real(d)
+        )
+    windows_nvidia_card["free"] = 7 * GIB
+
+    # The card is faked, so the nodes' moves of tensors onto it stay on the CPU.
+    real_to = torch.Tensor.to
+
+    def to(self, *args, **kwargs):
+        args = [torch.device("cpu") if arg == torch.device("cuda") else arg for arg in args]
+        if kwargs.get("device") == torch.device("cuda"):
+            kwargs["device"] = torch.device("cpu")
+        return real_to(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "to", to)
+    return vae_on("cuda")
+
+
+class _GeometryRecordingVAE(_DecodingVAE):
+    """A bf16 VAE that remembers the tile edge it decoded or encoded with (None: one pass)."""
+
+    ran_tile: int | None = -1
+
+    def enable_tiling(self, **geometry) -> None:
+        self.use_tiling = True
+        self.tile_sample_min_height = geometry["tile_sample_min_height"]
+
+    def decode(self, z: torch.Tensor, return_dict: bool = False):
+        self.ran_tile = self.tile_sample_min_height if self.use_tiling else None
+        return super().decode(z, return_dict)
+
+    def encode(self, pixels: torch.Tensor):
+        self.ran_tile = self.tile_sample_min_height if self.use_tiling else None
+        latents = torch.zeros(1, LATENT_CHANNELS, 1, pixels.shape[-2] // 16, pixels.shape[-1] // 16)
+        return SimpleNamespace(latent_dist=SimpleNamespace(mode=lambda: latents))
+
+
+def _cuda_vae_context(handle, vae, reservations: list, **extra) -> SimpleNamespace:
+    @contextmanager
+    def on_device(**kwargs):
+        reservations.append(kwargs)
+        yield None, vae
+
+    info = SimpleNamespace(
+        compute_device=torch.device("cuda"),
+        model=vae,
+        model_on_device=on_device,
+        untiled_pass_limit_bytes=handle.untiled_pass_limit_bytes,
+    )
+    return SimpleNamespace(
+        models=SimpleNamespace(load=lambda _identifier: info),
+        config=SimpleNamespace(get=lambda: SimpleNamespace(force_tiled_decode=False, auto_tiled_decode=True)),
+        util=SimpleNamespace(signal_progress=lambda _message: None),
+        **extra,
+    )
+
+
+def test_a_decode_next_to_another_program_runs_the_tile_that_fits_the_room_it_was_tiled_for(
+    card_with_7_gib_left,
+) -> None:
+    """A 1024x1024 bf16 decode peaks at 8.38 GiB, over the 7 GiB left. It runs 768px tiles and reserves their 5.49 GiB;
+    against half the card the tile would be the whole frame, one pass on the reservation of the untiled decode."""
+    from invokeai.app.invocations.vae.qwen_image_2_1_latents_to_image import QwenImage21LatentsToImageInvocation
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        card_with_7_gib_left,
+        vae,
+        reservations,
+        tensors=SimpleNamespace(load=lambda _name: torch.zeros(1, LATENT_CHANNELS, 64, 64)),
+        images=SimpleNamespace(save=lambda image: SimpleNamespace(image_name="out.png", width=64, height=64)),
+    )
+    QwenImage21LatentsToImageInvocation.model_construct(
+        latents=LatentsField(latents_name="latents"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    device = torch.device("cuda")
+    assert vae.ran_tile == 768
+    assert reservations == [{"working_memory": estimate_working_memory("decode", 1024, 1024, 768, 2, device)}]
+    assert reservations[0]["working_memory"].reservation_bytes <= 7 * GIB
+    assert estimate_working_memory("decode", 1024, 1024, None, 2, device).reservation_bytes > 7 * GIB
+
+
+def test_an_encode_next_to_another_program_runs_the_tile_that_fits_the_room_it_was_tiled_for(
+    card_with_7_gib_left,
+) -> None:
+    from PIL import Image
+
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        card_with_7_gib_left,
+        vae,
+        reservations,
+        images=SimpleNamespace(get_pil=lambda _name: Image.new("RGB", (1024, 1024))),
+        tensors=SimpleNamespace(save=lambda tensor: "latents"),
+    )
+    QwenImage21ImageToLatentsInvocation.model_construct(
+        image=ImageField(image_name="in.png"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    device = torch.device("cuda")
+    assert vae.ran_tile == 768
+    assert reservations == [{"working_memory": estimate_working_memory("encode", 1024, 1024, 768, 2, device)}]
+    assert reservations[0]["working_memory"].reservation_bytes <= 7 * GIB
+    assert estimate_working_memory("encode", 1024, 1024, None, 2, device).reservation_bytes > 7 * GIB

@@ -288,7 +288,9 @@ def test_only_a_known_element_size_is_priced() -> None:
         untiled_peak_bytes("decode", 1024, 1024, 8, CPU)
 
 
-def test_on_rocm_the_tiling_decision_follows_the_measured_untiled_curve(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_on_rocm_the_tiling_decision_follows_the_measured_untiled_curve(
+    monkeypatch: pytest.MonkeyPatch, vae_on
+) -> None:
     _pin(monkeypatch, "miopen")
     decode_1024 = _measured(_W7900, "decode", "bf16", 1024, 1024)
     decode_1088 = _measured(_W7900, "decode", "bf16", 1088, 1088)
@@ -305,20 +307,20 @@ def test_on_rocm_the_tiling_decision_follows_the_measured_untiled_curve(monkeypa
     # On a card that holds less than the 1024px decode reserves but more than it measured, it stays whole; and an encode
     # reads its own curve, not the decode's (32.6 GiB at 1536px).
     ceiling = (decode_1024 + _reserved("decode", 1024, None, 2, GPU)) // 2
-    monkeypatch.setattr(vae_module, "should_pretile_vae_decode", lambda device, needed: needed > ceiling)
-    assert choose_tile_size("decode", 1024, 1024, 2, GPU, tiled=False, tile_size=768, auto_tile=True) is None
+    monkeypatch.setattr(vae_module, "should_pretile_vae_decode", lambda vae_info, needed: needed > ceiling)
+    assert choose_tile_size("decode", 1024, 1024, 2, vae_on("cuda"), tiled=False, tile_size=768, auto_tile=True) is None
     assert untiled_peak_bytes("encode", 1536, 1536, 2, GPU) == _measured(_W7900, "encode", "bf16", 1536, 1536)
-    assert choose_tile_size("encode", 1536, 1536, 2, GPU, tiled=False, tile_size=768, auto_tile=True) is None
-    assert choose_tile_size("decode", 1536, 1536, 2, GPU, tiled=False, tile_size=768, auto_tile=True) == 768
+    assert choose_tile_size("encode", 1536, 1536, 2, vae_on("cuda"), tiled=False, tile_size=768, auto_tile=True) is None
+    assert choose_tile_size("decode", 1536, 1536, 2, vae_on("cuda"), tiled=False, tile_size=768, auto_tile=True) == 768
 
 
-def test_nothing_is_tiled_unless_asked_or_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_nothing_is_tiled_unless_asked_or_too_large(monkeypatch: pytest.MonkeyPatch, vae_on) -> None:
     # Stand in for the device: it holds 12 GiB of working memory.
-    monkeypatch.setattr(vae_module, "should_pretile_vae_decode", lambda device, needed: needed > 12 * GIB)
+    monkeypatch.setattr(vae_module, "should_pretile_vae_decode", lambda vae_info, needed: needed > 12 * GIB)
 
     def choose(size: int, **kwargs) -> int | None:
         defaults = {"tiled": False, "tile_size": 0, "auto_tile": True}
-        return choose_tile_size("decode", size, size, 2, CPU, **(defaults | kwargs))
+        return choose_tile_size("decode", size, size, 2, vae_on("cpu"), **(defaults | kwargs))
 
     assert choose(1024) is None
     # 2048x2048 untiled needs ~32 GiB: tiled, at the device's tile size.
@@ -328,17 +330,17 @@ def test_nothing_is_tiled_unless_asked_or_too_large(monkeypatch: pytest.MonkeyPa
 
 
 def test_the_default_tile_is_the_largest_whose_working_memory_fits_half_the_device(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, vae_on
 ) -> None:
     _pin(monkeypatch, "miopen")
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(total_memory=42 * GIB))
     # On a 42 GiB MIOpen card a 1024px fp32 decode tile reserves 23.32 GiB, over half of it -- priced as a tile: as an
     # untiled 1024px frame it would be 19.75 GiB, and fit. A 1024px encode tile (6.64 GiB) fits.
-    assert default_tile_size("decode", GPU, 4) == 768
-    assert default_tile_size("encode", GPU, 4) == 1024
+    assert default_tile_size("decode", vae_on("cuda"), 4) == 768
+    assert default_tile_size("encode", vae_on("cuda"), 4) == 1024
 
 
-def test_an_integrated_cuda_default_tile_uses_current_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_integrated_cuda_default_tile_uses_current_host_headroom(monkeypatch: pytest.MonkeyPatch, vae_on) -> None:
     _pin(monkeypatch, "cudnn")
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(MemoryManager, "integrated_cuda_free", lambda _: 16 * GIB)
@@ -346,29 +348,29 @@ def test_an_integrated_cuda_default_tile_uses_current_host_headroom(monkeypatch:
         torch.cuda, "get_device_properties", lambda _: SimpleNamespace(total_memory=64 * GIB, is_integrated=True)
     )
 
-    assert default_tile_size("decode", torch.device("cuda:1"), 2) == 768
+    assert default_tile_size("decode", vae_on("cuda:1"), 2) == 768
 
 
 @pytest.mark.parametrize("device", ["cpu", "mps"])
-def test_the_largest_tile_is_default_without_a_device_limit(device: str) -> None:
-    assert default_tile_size("decode", torch.device(device), 2) == 1024
+def test_the_largest_tile_is_default_without_a_device_limit(device: str, vae_on) -> None:
+    assert default_tile_size("decode", vae_on(device), 2) == 1024
 
 
-def test_an_unreported_card_size_uses_the_smallest_default_tile(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unreported_card_size_uses_the_smallest_default_tile(monkeypatch: pytest.MonkeyPatch, vae_on) -> None:
     _pin(monkeypatch, "cudnn")
     monkeypatch.setattr(
         torch.cuda, "get_device_properties", lambda _: SimpleNamespace(total_memory=0, is_integrated=False)
     )
-    assert default_tile_size("decode", torch.device("cuda:1"), 2) == 512
+    assert default_tile_size("decode", vae_on("cuda:1"), 2) == 512
 
 
-def test_an_encode_takes_its_own_default_tile(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_encode_takes_its_own_default_tile(monkeypatch: pytest.MonkeyPatch, vae_on) -> None:
     _pin(monkeypatch, "miopen", "expandable", "windows")
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(total_memory=16 * GIB))
     # On a 16 GiB card with expandable segments a 1024px bf16 encode tile fits in half of it; a decode tile does not.
     choose = {"tiled": True, "tile_size": 0, "auto_tile": False}
-    assert choose_tile_size("encode", 2048, 2048, 2, GPU, **choose) == 1024
-    assert choose_tile_size("decode", 2048, 2048, 2, GPU, **choose) == 768
+    assert choose_tile_size("encode", 2048, 2048, 2, vae_on("cuda"), **choose) == 1024
+    assert choose_tile_size("decode", 2048, 2048, 2, vae_on("cuda"), **choose) == 768
 
 
 @pytest.mark.parametrize(
@@ -382,7 +384,7 @@ def test_an_encode_takes_its_own_default_tile(monkeypatch: pytest.MonkeyPatch) -
 )
 @pytest.mark.parametrize(("tile", "below"), [(1024, 768), (768, 512)])
 def test_the_default_bf16_decode_tile_changes_exactly_at_each_memory_tier(
-    conv_backend: str, allocator: str, os: str, tile: int, below: int, monkeypatch: pytest.MonkeyPatch
+    conv_backend: str, allocator: str, os: str, tile: int, below: int, monkeypatch: pytest.MonkeyPatch, vae_on
 ) -> None:
     _pin(monkeypatch, conv_backend, allocator, os)
     # A tile is picked once its reservation, priced as one tile of a frame twice its side, fits half the card.
@@ -391,7 +393,7 @@ def test_the_default_bf16_decode_tile_changes_exactly_at_each_memory_tier(
         monkeypatch.setattr(
             torch.cuda, "get_device_properties", lambda device, total=total: SimpleNamespace(total_memory=total)
         )
-        assert default_tile_size("decode", GPU, 2) == expected
+        assert default_tile_size("decode", vae_on("cuda"), 2) == expected
 
 
 @pytest.mark.parametrize(
@@ -464,20 +466,20 @@ def test_the_tiling_decision_never_falls_across_the_w7900s_dip_below_the_step(
     ],
 )
 def test_on_nvidia_the_tiling_decision_grows_from_the_measured_point(
-    size: int, total_gib: int, tiled: bool, allocator: str, monkeypatch: pytest.MonkeyPatch
+    size: int, total_gib: int, tiled: bool, allocator: str, monkeypatch: pytest.MonkeyPatch, vae_on
 ) -> None:
     _pin(monkeypatch, "cudnn", allocator)
     monkeypatch.setattr(wddm, "local_video_memory", lambda device: None)
     monkeypatch.setattr(
         torch.cuda, "get_device_properties", lambda device: SimpleNamespace(total_memory=total_gib * GIB)
     )
-    chosen = choose_tile_size("decode", size, size, 2, GPU, tiled=False, tile_size=0, auto_tile=True)
+    chosen = choose_tile_size("decode", size, size, 2, vae_on("cuda"), tiled=False, tile_size=0, auto_tile=True)
     assert (chosen is not None) == tiled
 
 
 @pytest.mark.parametrize(("total_gib", "expected"), [(9.5, None), (9.3, 512)])
 def test_on_nvidia_a_1024px_decode_tiles_on_its_measured_bytes(
-    total_gib: float, expected: int | None, monkeypatch: pytest.MonkeyPatch
+    total_gib: float, expected: int | None, monkeypatch: pytest.MonkeyPatch, vae_on
 ) -> None:
     _pin(monkeypatch, "cudnn")
     monkeypatch.setattr(wddm, "local_video_memory", lambda device: None)
@@ -485,7 +487,9 @@ def test_on_nvidia_a_1024px_decode_tiles_on_its_measured_bytes(
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(total_memory=total))
     # The tiling ceiling is 90% of the card: 9.18e9 bytes of 9.5 GiB, 8.99e9 of 9.3 GiB, around the 8997956485 measured.
     # The 8.80 GiB (9449M) reserved would tile on both.
-    assert choose_tile_size("decode", 1024, 1024, 2, GPU, tiled=False, tile_size=0, auto_tile=True) == expected
+    assert (
+        choose_tile_size("decode", 1024, 1024, 2, vae_on("cuda"), tiled=False, tile_size=0, auto_tile=True) == expected
+    )
 
 
 def test_under_cuda_malloc_async_the_tiling_decision_reads_the_native_allocators_points(
@@ -665,17 +669,20 @@ def test_a_tiled_stand_in_on_cudnn_prices_at_least_two_rgba_copies_of_the_frame_
 
 
 @pytest.mark.parametrize(("dedicated", "expected"), [(True, 512), (False, 1024)], ids=["discrete", "integrated"])
-def test_a_discrete_xpu_picks_its_tile_from_its_memory(dedicated: bool, expected: int, monkeypatch) -> None:
+def test_a_discrete_xpu_picks_its_tile_from_its_memory(dedicated: bool, expected: int, monkeypatch, vae_on) -> None:
     monkeypatch.setattr("invokeai.backend.util.devices.xpu_device_is_integrated", lambda _: not dedicated)
     monkeypatch.setattr(torch.xpu, "get_device_properties", lambda device: SimpleNamespace(total_memory=8 * GIB))
     # Priced as cuDNN: on 8 GiB only a 512px bf16 decode tile (2.93 GiB) fits in half. An integrated XPU shares system
     # RAM and keeps the largest tile.
-    assert default_tile_size("decode", torch.device("xpu"), 2) == expected
+    assert default_tile_size("decode", vae_on("xpu"), 2) == expected
 
 
-def test_a_tile_size_field_below_the_floor_is_raised_to_it() -> None:
-    assert choose_tile_size("decode", 2048, 2048, 2, CPU, tiled=True, tile_size=16, auto_tile=False) == MIN_TILE_SIZE
-    assert choose_tile_size("decode", 2048, 2048, 2, CPU, tiled=True, tile_size=768, auto_tile=False) == 768
+def test_a_tile_size_field_below_the_floor_is_raised_to_it(vae_on) -> None:
+    assert (
+        choose_tile_size("decode", 2048, 2048, 2, vae_on("cpu"), tiled=True, tile_size=16, auto_tile=False)
+        == MIN_TILE_SIZE
+    )
+    assert choose_tile_size("decode", 2048, 2048, 2, vae_on("cpu"), tiled=True, tile_size=768, auto_tile=False) == 768
 
 
 @pytest.mark.parametrize(
@@ -735,3 +742,38 @@ def test_a_reference_encodes_exactly_as_the_pipeline_preprocesses_it() -> None:
 
     # The alpha is the reference's own, unlike a canvas encode.
     assert torch.equal(to_vae_input(to_reference(image), keep_alpha=True), expected.float())
+
+
+def test_under_memory_pressure_the_picked_tile_fits_the_room_the_check_allowed(
+    vae_on, windows_nvidia_card, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 24 GiB card with another program next to us: NVML reads 7 GiB free. A 1024px bf16 decode peaks at 8.38 GiB,
+    so the check asks for tiling. Half the card (12 GiB) would pick the 1024px tile, which is the whole frame and
+    reserves the untiled 8.8 GiB; against the room the check used, the tile is 768px."""
+    _pin(monkeypatch, "cudnn", "native", "windows")
+    windows_nvidia_card["free"] = 7 * GIB
+    vae = vae_on("cuda")
+
+    tile = choose_tile_size("decode", 1024, 1024, 2, vae, tiled=False, tile_size=0, auto_tile=True)
+
+    assert tile == 768
+    assert _reserved("decode", 1024, tile, 2, GPU) <= 7 * GIB
+    assert _reserved("decode", 1024, None, 2, GPU) > 7 * GIB
+
+
+@pytest.mark.parametrize("operation", ["decode", "encode"])
+def test_a_tile_field_that_covers_the_frame_does_not_stop_the_up_front_tiling(
+    operation: str, vae_on, windows_nvidia_card, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`tiled` off and a saved field of 2048 on a 1024px frame: tiles of that size are the whole frame, the single
+    pass the check refused. A field the user asked for with `tiled` is taken as it is."""
+    _pin(monkeypatch, "cudnn", "native", "windows")
+    windows_nvidia_card["free"] = 7 * GIB
+    vae = vae_on("cuda")
+    monkeypatch.setattr(vae_module, "untiled_peak_bytes", lambda *args: 10 * GIB)
+
+    automatic = choose_tile_size(operation, 1024, 1024, 2, vae, tiled=False, tile_size=2048, auto_tile=True)
+    asked = choose_tile_size(operation, 1024, 1024, 2, vae, tiled=True, tile_size=2048, auto_tile=True)
+
+    assert automatic == default_tile_size(operation, vae, 2) < 1024
+    assert asked == 2048

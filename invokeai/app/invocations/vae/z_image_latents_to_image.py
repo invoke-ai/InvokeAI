@@ -21,9 +21,10 @@ from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux,
-    should_pretile_vae_decode,
+    plan_vae_decode_tiling,
     vae_compute_dtype,
 )
+from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 
 @invocation(
@@ -64,29 +65,24 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             )
 
         config = context.config.get()
-        use_tiling = self.tiled or config.force_tiled_decode
 
         # Estimate working memory needed for VAE decode
-        estimated_working_memory = estimate_vae_working_memory_flux(
-            operation="decode",
-            image_tensor=latents,
-            vae=vae_info.model,
-            tile_size=self.tile_size if use_tiling else None,
-            device=vae_info.compute_device,
-        )
-        if (
-            not use_tiling
-            and config.auto_tiled_decode
-            and should_pretile_vae_decode(vae_info.compute_device, estimated_working_memory.reservation_bytes)
-        ):
-            use_tiling = True
-            estimated_working_memory = estimate_vae_working_memory_flux(
+        def estimate(tile_size: int | None) -> WorkingMemoryEstimate:
+            return estimate_vae_working_memory_flux(
                 operation="decode",
                 image_tensor=latents,
                 vae=vae_info.model,
-                tile_size=self.tile_size,
+                tile_size=tile_size,
                 device=vae_info.compute_device,
             )
+
+        tile_size, estimated_working_memory = plan_vae_decode_tiling(
+            vae_info,
+            estimate,
+            tile_size=self.tile_size,
+            tiling_requested=self.tiled or config.force_tiled_decode,
+            auto_tiled_decode=config.auto_tiled_decode,
+        )
 
         # Seamless applies to every VAE this node accepts. It used to be skipped for the FLUX
         # autoencoder, which had no circular-padding path -- that class is gone, and a standalone
@@ -126,10 +122,10 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             # decode, not of the model, so the state is scoped and restored rather than left behind.
             with torch.inference_mode():
                 try:
-                    with scoped_vae_tiling(vae, self.tile_size if use_tiling else None):
+                    with scoped_vae_tiling(vae, tile_size):
                         img = decode()
                 except RuntimeError as e:
-                    if use_tiling or not is_oom_error(e):
+                    if tile_size is not None or not is_oom_error(e):
                         raise
                     # The working-memory estimate was insufficient on this system. Retry once with
                     # tiling, which caps the peak allocation regardless of resolution.

@@ -814,9 +814,12 @@ class TorchDevice:
         fit into shared system memory instead of failing it.
 
         On NVIDIA the cap is NVML's free figure (`windows_cuda_free_bytes`) less `_WINDOWS_UNOBTAINABLE_FREE_BYTES`, so
-        the cache leaves that margin free instead of filling the card to the last megabyte, where Windows pages. On a
-        ROCm build it is the Windows video-memory budget still left to this process (`wddm.video_memory_budget`);
-        torch's figure there is the device total minus this process's own live allocations. Native CUDA uses the CUDA
+        the cache leaves that margin free instead of filling the card to the last megabyte, where Windows pages. The
+        figure is not clamped at zero: with less than the margin free it is negative, the part of the margin that
+        unused allocator blocks have to fill once they are returned, and callers that add those blocks to it must see
+        that. A caller that shows the figure, or reuses the blocks without returning them, clamps it. On a ROCm build
+        the cap is the Windows video-memory budget still left to this process (`wddm.video_memory_budget`); torch's
+        figure there is the device total minus this process's own live allocations. Native CUDA uses the CUDA
         allocation budget directly; its WDDM resident budget is a separate constraint, and it flips at the same point
         as torch's figure, so it adds nothing. `total` stays the card's size.
         """
@@ -828,7 +831,7 @@ class TorchDevice:
         else:
             nvml_free = windows_cuda_free_bytes(device)
             if nvml_free is not None:
-                free = min(free, max(nvml_free - _WINDOWS_UNOBTAINABLE_FREE_BYTES, 0))
+                free = min(free, nvml_free - _WINDOWS_UNOBTAINABLE_FREE_BYTES)
         return free, total
 
     @classmethod
@@ -865,7 +868,8 @@ class TorchDevice:
 
     @classmethod
     def memory_available_to_process(cls, device: torch.device) -> int:
-        """What this process can hold on a GPU `device`, what it holds there included.
+        """What this process can hold on a GPU `device`, what it holds there included. Can be negative under Windows
+        with an NVIDIA card (see `cuda_mem_get_info`).
 
         On a device with its own memory (`device_has_dedicated_vram`): what the driver has free plus what torch has
         allocated. Integrated CUDA uses `integrated_cuda_memory_free` plus torch's allocations. MPS and integrated

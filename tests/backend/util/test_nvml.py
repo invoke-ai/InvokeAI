@@ -223,6 +223,8 @@ def test_on_hardware_free_memory_follows_allocated_and_written_memory():
     torch.cuda.empty_cache()
     before = free_memory(device)
     assert before is not None
+    if before < 3 * GIB:
+        pytest.skip("needs 2 GiB free on the card for the allocation, plus 1 GiB for other programs")
 
     block = torch.empty(2 * GIB, dtype=torch.uint8, device=device).fill_(1)
     torch.cuda.synchronize()

@@ -142,8 +142,10 @@ A large VAE decode can need more than 3 GiB. For each operation, Invoke budgets 
 <summary><span>`reserve_vram_gb`: VRAM kept outside the model cache</span></summary>
 
 This reserve leaves VRAM available for other GPU workloads. The example sets aside 1 GiB in addition to the
-working memory budget. Invoke already accounts for VRAM that other programs are using: the reserve is extra room for
-what they may take later. Automatic tiling keeps the reserve free too.
+working memory budget. It is extra room for what other programs may take later: what they use now, Invoke counts by
+itself, with two exceptions. On Windows with an NVIDIA card it needs NVML, which ships with the driver; without it
+Invoke uses PyTorch's figure, which can miss other programs. And on a dedicated GPU `max_cache_vram_gb` fixes the
+cache's budget, whatever other programs use. Automatic tiling keeps the reserve free too.
 
 ```yaml
 reserve_vram_gb: 1
@@ -159,7 +161,8 @@ All GPUs in one Invoke process share the `max_cache_ram_gb` budget. Shared CPU w
 can take total memory use above these budgets.
 
 - **VRAM**: unless you set `max_cache_vram_gb`, Invoke measures the free VRAM before each load, taking into account
-  what other programs use (under Windows too; with a ROCm build there, the budget Windows grants Invoke).
+  what other programs use (on Windows with an NVIDIA card through NVML; with a ROCm build there, the budget
+  Windows grants Invoke).
 - **RAM**: unless you set `max_cache_ram_gb`, the cache gets half your system RAM minus 2GB. On a GPU with dedicated
   memory that is capped at its VRAM minus `device_working_mem_gb` (or at `max_cache_vram_gb` if you set it), elsewhere
   at 32GB, and it is never below 4GB. The log shows this calculation at startup:

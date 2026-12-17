@@ -18,6 +18,7 @@ from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_qwen_image,
     qwen_image_untiled_decode_peak_bytes,
 )
+from tests.fixtures.vae_handles import untiled_limit_of
 
 
 class TestQwenImageWorkingMemoryEstimate:
@@ -146,6 +147,7 @@ class TestQwenImageWorkingMemory:
 
         # Create mock vae_info with a model_on_device context manager yielding (None, vae)
         mock_vae_info = MagicMock()
+        mock_vae_info.untiled_pass_limit_bytes = untiled_limit_of(mock_vae_info)
         mock_vae_info.model = mock_vae
         # Decode places latents on the VAE's intended compute device (see #9373); this must be a
         # real torch.device so `latents.to(device=...)` works instead of raising TypeError.
@@ -489,9 +491,19 @@ class TestQwenImageWorkingMemory:
         assert mock_estimate.call_args.kwargs["tile_size"] == QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE
         mock_vae.enable_tiling.assert_called_once()
 
-    @pytest.mark.parametrize("auto", [True, False], ids=["auto-tiled-decode-on", "auto-tiled-decode-off"])
-    def test_a_decode_too_large_for_its_gpu_is_tiled_up_front_unless_switched_off(self, auto):
-        """Krea-2 decodes through this node, and it has no OOM retry at all: the estimate is the only trigger."""
+    @pytest.mark.parametrize(
+        ("auto", "tile_size", "expected_tile"),
+        [
+            (True, 0, QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE),
+            (True, 384, 384),
+            (True, 512, QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE),
+            (False, 0, None),
+        ],
+        ids=["on", "on-with-a-tile-size", "on-with-a-tile-size-that-covers-the-frame", "off"],
+    )
+    def test_a_decode_too_large_for_its_gpu_is_tiled_up_front_unless_switched_off(self, auto, tile_size, expected_tile):
+        """Krea-2 decodes through this node, and it has no OOM retry at all: the estimate is the only trigger. The frame
+        is 512px: a saved tile size that covers it would run the single pass the check refused."""
         module = "invokeai.app.invocations.vae.qwen_image_latents_to_image"
         mock_vae, mock_vae_info = self._mock_vae_info()
         mock_vae.decode.side_effect = RuntimeError("stop at decode")
@@ -515,7 +527,7 @@ class TestQwenImageWorkingMemory:
                 latents=MagicMock(latents_name="test_latents"),
                 vae=MagicMock(vae=MagicMock(), seamless_axes=[]),
                 tiled=False,
-                tile_size=0,
+                tile_size=tile_size,
             )
             with pytest.raises(RuntimeError, match="stop at decode"):
                 invocation.invoke(mock_context)
@@ -523,10 +535,11 @@ class TestQwenImageWorkingMemory:
         if auto:
             # The decision is priced from the measured peak, not from the reservation, which is deliberately padded.
             peak.assert_called_once()
-            pretile.assert_called_once_with(mock_vae_info.compute_device, 14 * 2**30)
-            assert estimate.call_args.kwargs["tile_size"] == QWEN_IMAGE_VAE_DEFAULT_TILE_SIZE
+            pretile.assert_called_once_with(mock_vae_info, 14 * 2**30)
+            assert estimate.call_args.kwargs["tile_size"] == expected_tile
             mock_vae_info.model_on_device.assert_called_once_with(working_mem_bytes=2 * 2**30)
             mock_vae.enable_tiling.assert_called_once()
+            assert mock_vae.enable_tiling.call_args.kwargs["tile_sample_min_height"] == expected_tile
         else:
             peak.assert_not_called()
             pretile.assert_not_called()
@@ -643,6 +656,7 @@ class TestPretilingDoesNotFireOnReservationHeadroom:
         mock_vae = MagicMock(spec=AutoencoderKLQwenImage)
         mock_vae.parameters.side_effect = lambda: iter([torch.zeros(1, dtype=torch.float16)])
         mock_vae_info = MagicMock()
+        mock_vae_info.untiled_pass_limit_bytes = untiled_limit_of(mock_vae_info)
         mock_vae_info.model = mock_vae
         mock_vae_info.compute_device = torch.device("cuda", 0)
         # Stop the moment the decision has been made: everything after this would need a real GPU.
@@ -831,6 +845,7 @@ class TestQwenImageVaeTiling:
         which is why this is asserted end-to-end rather than only on the arguments.
         """
         vae_info = MagicMock()
+        vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
         vae_info.model = vae
         vae_info.compute_device = torch.device("cpu")
         cm = MagicMock()

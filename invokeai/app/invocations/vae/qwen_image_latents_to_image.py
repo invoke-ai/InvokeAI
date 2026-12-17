@@ -3,6 +3,7 @@ from einops import rearrange
 from PIL import Image
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
+from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
 from invokeai.app.invocations.fields import (
     FieldDescriptions,
     Input,
@@ -84,12 +85,14 @@ class QwenImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
             not tiled
             and config.auto_tiled_decode
             and should_pretile_vae_decode(
-                vae_info.compute_device,
+                vae_info,
                 qwen_image_untiled_decode_peak_bytes(latents, vae_info.model, vae_info.compute_device),
             )
         ):
             tiled = True
-            effective_tile_size = resolve_qwen_image_vae_tile_size(self.tile_size)
+            # A saved field that covers the frame would run the single pass the check refused.
+            covers_frame = self.tile_size >= LATENT_SCALE_FACTOR * max(latents.shape[-2:])
+            effective_tile_size = resolve_qwen_image_vae_tile_size(0 if covers_frame else self.tile_size)
             estimated_working_memory = estimate_vae_working_memory_qwen_image(
                 operation="decode",
                 image_tensor=latents,

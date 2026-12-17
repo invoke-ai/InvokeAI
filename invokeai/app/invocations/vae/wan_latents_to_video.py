@@ -140,7 +140,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
         # tiling and budget for the tiled working set instead. (A cpu_only VAE runs in system RAM,
         # where the working set is not the constraint; the helper never tiles off-GPU.)
         use_tiling = context.config.get().auto_tiled_decode and should_pretile_vae_decode(
-            vae_info.compute_device, estimated_working_memory
+            vae_info, estimated_working_memory
         )
         tile_size: int | None = None
         if use_tiling:

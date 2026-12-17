@@ -137,7 +137,10 @@ device_working_mem_gb: 4
 <summary><span>`reserve_vram_gb`: model cache के बाहर रखी गई VRAM</span></summary>
 
 यह reserve दूसरे GPU programs के लिए VRAM खाली रखता है। इस उदाहरण में working memory के अलावा 1 GiB की जगह
-अलग रखी जाती है। दूसरे programs जो VRAM पहले से इस्तेमाल करते हैं, वह reserve के बिना भी गिनी जाती है: reserve उसके लिए अतिरिक्त जगह है जो वे बाद में ले सकते हैं। Automatic tiling भी reserve को खाली रखती है।
+अलग रखी जाती है। यह उस VRAM के लिए अतिरिक्त जगह है जो दूसरे programs बाद में ले सकते हैं: जो वे अभी इस्तेमाल करते हैं, उसे Invoke
+खुद गिनता है, दो अपवादों के साथ। Windows पर NVIDIA card के साथ इसके लिए NVML चाहिए, जो driver के साथ आता है; उसके बिना
+Invoke PyTorch का आँकड़ा इस्तेमाल करता है, जो दूसरे programs को छोड़ सकता है। और dedicated GPU पर `max_cache_vram_gb` cache
+का budget तय कर देता है, चाहे दूसरे programs कितनी भी VRAM इस्तेमाल करें। Automatic tiling भी reserve को खाली रखती है।
 
 ```yaml
 reserve_vram_gb: 1
@@ -153,7 +156,8 @@ reserve_vram_gb: 1
 कुल memory उपयोग इन बजट से ज़्यादा हो सकता है।
 
 - **VRAM**: जब तक आप `max_cache_vram_gb` सेट नहीं करते, Invoke हर load से पहले free VRAM मापता है, इस बात का ध्यान रखते हुए
-  कि दूसरे programs कितनी इस्तेमाल करते हैं (Windows पर भी; वहाँ ROCm build के साथ, वह budget जो Windows Invoke को देता है)।
+  कि दूसरे programs कितनी इस्तेमाल करते हैं (Windows पर NVIDIA card के साथ NVML के ज़रिए; वहाँ ROCm build के साथ, वह
+  budget जो Windows Invoke को देता है)।
 - **RAM** के लिए `max_cache_ram_gb` सेट न होने पर cache को आधी system RAM से 2 GB कम मिलता है। Dedicated memory वाले GPU पर
   ऊपरी सीमा VRAM से `device_working_mem_gb` घटाकर मिलती है, या `max_cache_vram_gb` सेट होने पर वही सीमा होती है।
   बाकी जगह ऊपरी सीमा 32 GB है। कम से कम 4 GB मिलते हैं। शुरू होने पर log में `Calculated model RAM cache size: … MB` दिखता है।

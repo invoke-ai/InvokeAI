@@ -137,7 +137,11 @@ su estimación y `device_working_mem_gb` y suma `reserve_vram_gb`. Aun así, la 
 <summary><span>`reserve_vram_gb`: VRAM que queda fuera de la caché de modelos</span></summary>
 
 Esta reserva deja VRAM libre para otros programas que usan la GPU. El ejemplo reserva 1 GiB además de la memoria
-de trabajo. Invoke ya tiene en cuenta la VRAM que otros programas están usando: la reserva es espacio extra para lo que puedan ocupar después. Los mosaicos automáticos también dejan libre la reserva.
+de trabajo. Es espacio extra para lo que otros programas puedan ocupar después: lo que usan ahora, Invoke ya lo tiene en
+cuenta, con dos excepciones. En Windows con una tarjeta NVIDIA necesita NVML, que se incluye con el controlador; sin
+NVML, Invoke usa la cifra de PyTorch, que puede pasar por alto a otros programas. Y en una GPU dedicada,
+`max_cache_vram_gb` fija el presupuesto de la caché, sin importar lo que usen otros programas. Los mosaicos automáticos
+también dejan libre la reserva.
 
 ```yaml
 reserve_vram_gb: 1
@@ -153,7 +157,8 @@ Todas las GPU de un proceso de Invoke comparten el presupuesto de `max_cache_ram
 pueden hacer que el consumo total de memoria supere esos presupuestos.
 
 - **VRAM**: a menos que configures `max_cache_vram_gb`, Invoke mide la VRAM libre antes de cada carga, teniendo en cuenta
-  lo que usan otros programas (también en Windows; con una versión para ROCm allí, el presupuesto que Windows concede a Invoke).
+  lo que usan otros programas (en Windows con una tarjeta NVIDIA, a través de NVML; con una versión para ROCm allí, el
+  presupuesto que Windows concede a Invoke).
 - La **RAM** asignada por defecto si omites `max_cache_ram_gb` es la mitad de la RAM del sistema menos 2 GB. En GPU con
   memoria dedicada, el límite es la VRAM menos `device_working_mem_gb` o el valor de `max_cache_vram_gb` si lo configuras.
   En los demás casos es de 32 GB. El mínimo es de 4 GB. Al iniciar, el registro muestra `Calculated model RAM cache size: … MB`.

@@ -1,0 +1,135 @@
+"""Loaded-VAE handles on a real model cache whose device is only a policy.
+
+The decode nodes ask the handle what a pass may take (`LoadedModelWithoutConfig.untiled_pass_limit_bytes`), and the cache
+answers from its records, its allocator and its own `reserve_vram_gb`. A test states the device facts (card size, NVML's
+free bytes, what the allocator holds) by patching the torch and driver queries; no model weights are allocated, and no
+card is touched.
+"""
+
+import sys
+from collections.abc import Callable, Iterator
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import torch
+
+from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
+from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
+    CachedModelOnlyFullLoad,
+)
+from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
+    CachedModelWithPartialLoad,
+)
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.memory_capacity import untiled_decode_limit_bytes
+from invokeai.backend.util import devices as devices_module
+
+GIB = 2**30
+
+
+class _Weights(torch.nn.Module):
+    """A module of `size` bytes of weights that take no memory (the meta device)."""
+
+    def __init__(self, size: int):
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.empty(size, dtype=torch.uint8, device="meta"), requires_grad=False)
+
+
+def add_record(
+    cache: ModelCache,
+    key: str,
+    *,
+    device: str | None = None,
+    size: int = 160 * 2**20,
+    resident: int = 0,
+    partial: bool = True,
+    locked: bool = False,
+) -> CacheRecord:
+    """A record of `size` bytes of weights on `device` (default: the cache's), `resident` of them on the device."""
+    compute = torch.device(device) if device is not None else cache.execution_device
+    if partial:
+        model: CachedModelWithPartialLoad | CachedModelOnlyFullLoad = CachedModelWithPartialLoad(
+            _Weights(size), compute
+        )
+    else:
+        model = CachedModelOnlyFullLoad(_Weights(size), compute, size)
+    model.cur_vram_bytes = lambda: resident  # type: ignore[method-assign]
+    record = CacheRecord(key=key, cached_model=model)
+    if locked:
+        record._device_locks = 1
+    cache._cached_models[key] = record
+    return record
+
+
+@pytest.fixture
+def caches() -> Iterator[Callable[..., ModelCache]]:
+    """Builds caches on demand, with `execution_device` as their device (policy only: every device query is faked)
+    and their own `reserve_vram_gb`; shuts them down afterwards."""
+    made: list[ModelCache] = []
+
+    def make(execution_device: str, reserve_vram_gb: float = 0.0) -> ModelCache:
+        cache = ModelCache(
+            execution_device_working_mem_gb=1.0,
+            enable_partial_loading=True,
+            keep_ram_copy_of_weights=True,
+            reserve_vram_gb=reserve_vram_gb,
+            execution_device="cpu",
+            storage_device="cpu",
+            logger=MagicMock(),
+            shared_cpu_weights=None,
+        )
+        cache._execution_device = torch.device(execution_device)
+        # No allocator backend is asked about: tests state what the allocator holds.
+        cache.memory_manager._uses_cuda_async_pool = lambda: False  # type: ignore[method-assign]
+        made.append(cache)
+        return cache
+
+    yield make
+    for cache in made:
+        cache._execution_device = torch.device("cpu")
+        cache.shutdown()
+
+
+@pytest.fixture
+def vae_on(caches: Callable[..., ModelCache]) -> Callable[..., LoadedModelWithoutConfig]:
+    """A loaded VAE on `device`, in a cache of its own whose execution device is that device. `record` takes the
+    arguments of `add_record`."""
+
+    def make(device: str, *, reserve_vram_gb: float = 0.0, **record) -> LoadedModelWithoutConfig:
+        cache = caches(device, reserve_vram_gb)
+        return LoadedModelWithoutConfig(add_record(cache, "vae", **record), cache)
+
+    return make
+
+
+@pytest.fixture
+def windows_nvidia_card(monkeypatch):
+    """A 24 GiB NVIDIA card under Windows. Returns the state to set: `free`, what NVML reports free (None: it does not
+    answer), and the allocator's `reserved`, `allocated` and `inactive` (free bytes inside partly used segments)."""
+    state = {"free": None, "reserved": 0, "allocated": 0, "inactive": 0}
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="win32", maxsize=sys.maxsize))
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: False)
+    monkeypatch.setattr(
+        "torch.cuda.get_device_properties", lambda device: MagicMock(total_memory=24 * GIB, is_integrated=False)
+    )
+    monkeypatch.setattr("invokeai.backend.util.wddm.local_video_memory", lambda device: None)
+    monkeypatch.setattr("torch.cuda.memory_reserved", lambda device=None: state["reserved"])
+    monkeypatch.setattr("torch.cuda.memory_allocated", lambda device=None: state["allocated"])
+    monkeypatch.setattr(
+        "torch.cuda.memory_stats", lambda device=None: {"inactive_split_bytes.all.current": state["inactive"]}
+    )
+    monkeypatch.setattr(devices_module.nvml, "free_memory", lambda device: state["free"])
+    return state
+
+
+def untiled_limit_of(vae_info: MagicMock) -> Callable[[float], int | None]:
+    """`untiled_pass_limit_bytes` for a mocked loaded VAE: the rule on its `compute_device` with nothing of the cache's
+    in the room (no other records, no unused allocator blocks, no reserve), for nodes tested against a mock."""
+
+    def limit(vram_fraction: float) -> int | None:
+        return untiled_decode_limit_bytes(vae_info.compute_device, vram_fraction, recoverable_bytes=0, reserve_bytes=0)
+
+    return limit

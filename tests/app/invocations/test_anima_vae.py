@@ -20,6 +20,7 @@ from invokeai.app.invocations.vae.anima_latents_to_image import (
 from invokeai.backend.model_manager.load.model_loaders.vae import _WAN_TI2V_5B_VAE_CONFIG
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_anima
+from tests.fixtures.vae_handles import untiled_limit_of
 
 # The two classes the Wan 2.1 VAE loads as: the original-layout file as AutoencoderKLWan, the
 # diffusers-layout Qwen-Image export as AutoencoderKLQwenImage.
@@ -52,6 +53,7 @@ def _mock_vae(vae_class: type = AutoencoderKLWan, dtype: torch.dtype = torch.flo
 
 def _mock_vae_info(vae) -> MagicMock:
     vae_info = MagicMock()
+    vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
     vae_info.model = vae
     # The invocation places latents on the VAE's intended compute device (see #9373), so this
     # must be a real torch.device rather than a MagicMock for `latents.to(device=...)` to work.
@@ -203,6 +205,7 @@ def _flux_vae_info() -> MagicMock:
     from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 
     vae_info = MagicMock()
+    vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
     # The FLUX.1 autoencoder is loaded as a diffusers `AutoencoderKL`, which is *not* one of the two
     # classes `as_qwen_image_vae` accepts (`AutoencoderKLQwenImage`, `AutoencoderKLWan`). So the
     # refusal is still a class check here -- what changed is which class the FLUX VAE presents as.
@@ -265,6 +268,7 @@ class TestAnimaRefusesTheWan22Vae:
         with accelerate.init_empty_weights():
             vae = AutoencoderKLWan(**_WAN_TI2V_5B_VAE_CONFIG)
         vae_info = MagicMock()
+        vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
         vae_info.model = vae
         return vae_info
 
@@ -380,7 +384,7 @@ class TestAnimaPretiling:
         ):
             _build_l2i_invocation().invoke(context)
 
-        pretile.assert_called_once_with(vae_info.compute_device, full, ANIMA_PRETILE_VRAM_FRACTION)
+        pretile.assert_called_once_with(vae_info, full, ANIMA_PRETILE_VRAM_FRACTION)
         vae.enable_tiling.assert_called_once()
 
 

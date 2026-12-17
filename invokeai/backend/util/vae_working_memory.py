@@ -1,6 +1,6 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from typing import Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
 import torch
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
@@ -10,7 +10,6 @@ from diffusers.models.autoencoders.autoencoder_kl_wan import AutoencoderKLWan
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 
 from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
-from invokeai.backend.model_manager.memory_capacity import untiled_decode_limit_bytes
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
@@ -20,6 +19,9 @@ from invokeai.backend.working_memory.fit import SHIPPED_MARGIN, convolution_line
 from invokeai.backend.working_memory.platform import platform_for
 from invokeai.backend.working_memory.spec import EstimatorSpec, register
 
+if TYPE_CHECKING:
+    from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
+
 # Share of the device's memory an untiled decode may claim before the decode nodes tile it up front (see
 # `should_pretile_vae_decode`). High enough that common resolutions on common cards stay untiled -- tiled output is
 # not pixel-identical -- and low enough that a decode no card of that size can hold is tiled before it starts.
@@ -27,21 +29,21 @@ VAE_PRETILE_VRAM_FRACTION = 0.9
 
 
 def should_pretile_vae_decode(
-    device: torch.device, full_decode_bytes: int, vram_fraction: float = VAE_PRETILE_VRAM_FRACTION
+    vae_info: "LoadedModelWithoutConfig", full_decode_bytes: int, vram_fraction: float = VAE_PRETILE_VRAM_FRACTION
 ) -> bool:
-    """Whether a decode should be tiled up front because its untiled working memory exceeds what ``device`` can give
-    it: ``vram_fraction`` of its memory budget, or less where other programs hold part of the card or
-    ``reserve_vram_gb`` keeps room free (`untiled_decode_limit_bytes`).
+    """Whether a decode should be tiled up front because its untiled working memory exceeds what the VAE's device can
+    give it: ``vram_fraction`` of its memory budget, or less where other programs hold part of the card or the cache's
+    ``reserve_vram_gb`` keeps room free (`LoadedModelWithoutConfig.untiled_pass_limit_bytes`).
 
     Waiting for an out-of-memory error does not work everywhere: on Windows, drivers page an allocation that does not
     fit into system memory instead of failing it (always for ROCm, by default for NVIDIA's sysmem fallback), and the
-    decode just runs very slowly. ``device`` is where the VAE runs: a ``cpu_only`` VAE (and MPS, sharing system
-    memory) is never tiled on these grounds.
+    decode just runs very slowly. A ``cpu_only`` VAE (and MPS, sharing system memory) is never tiled on these
+    grounds.
 
     Use the resident budget before committing to an untiled pass. Tiling a frame that would
     fit can change its output, so the estimator and the configured fraction still decide here.
     """
-    limit_bytes = untiled_decode_limit_bytes(device, vram_fraction)
+    limit_bytes = vae_info.untiled_pass_limit_bytes(vram_fraction)
     if limit_bytes is None or full_decode_bytes <= limit_bytes:
         return False
     InvokeAILogger.get_logger(__name__).info(
@@ -50,6 +52,43 @@ def should_pretile_vae_decode(
         "lower that limit."
     )
     return True
+
+
+class VaeDecodeTiling(NamedTuple):
+    """How a decode runs: `tile_size` is None for one pass, else the node field's convention (0 is the default size),
+    and `estimate` is the working memory of exactly that."""
+
+    tile_size: int | None
+    estimate: WorkingMemoryEstimate
+
+
+def plan_vae_decode_tiling(
+    vae_info: "LoadedModelWithoutConfig",
+    estimate: Callable[[int | None], WorkingMemoryEstimate],
+    *,
+    tile_size: int,
+    tiling_requested: bool,
+    auto_tiled_decode: bool,
+) -> VaeDecodeTiling:
+    """Choose a decode's tile size and its working-memory estimate for the nodes that retry an out-of-memory error.
+
+    `estimate(tile)` prices a decode in `tile` pixel tiles (None: one pass, 0: the default size), `tile_size` is the
+    node field and `tiling_requested` is its `tiled` or the force setting; then the field decides. Otherwise a decode
+    is one pass, except under `auto_tiled_decode` when the up-front check wants tiling (`should_pretile_vae_decode`).
+    Tiles only help if they reserve less than the pass: a saved field that covers the frame runs one pass whatever it
+    is called, so it is tried first (a smaller field is the user's choice) and then the default size, and where
+    neither reserves less the decode stays one pass. The node retries an out-of-memory error with tile size 0 exactly
+    when this returned None.
+    """
+    if tiling_requested:
+        return VaeDecodeTiling(tile_size, estimate(tile_size))
+    untiled = estimate(None)
+    if auto_tiled_decode and should_pretile_vae_decode(vae_info, untiled.reservation_bytes):
+        for candidate in dict.fromkeys((tile_size, 0)):
+            tiled = estimate(candidate)
+            if tiled.reservation_bytes < untiled.reservation_bytes:
+                return VaeDecodeTiling(candidate, tiled)
+    return VaeDecodeTiling(None, untiled)
 
 
 # The diffusers AutoencoderKL (SD1/SDXL, SD3) and the FLUX.1 AutoEncoder run the same

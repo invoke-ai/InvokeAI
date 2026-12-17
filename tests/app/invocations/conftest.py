@@ -10,6 +10,7 @@ from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from invokeai.app.services.shared.invocation_context import ModelsInterface
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate, WorkingMemoryTerm
+from tests.fixtures.vae_handles import caches, vae_on, windows_nvidia_card  # noqa: F401  (fixtures)
 
 
 def _build_flux_shaped_vae() -> AutoencoderKL:

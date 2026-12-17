@@ -2246,6 +2246,12 @@ class ModelCache:
         )
 
     @synchronized
+    def untiled_pass_limit_bytes(self, cache_entry: CacheRecord, vram_fraction: float) -> int | None:
+        """The largest single pass of this record's model its compute device takes without paging, sampled under the
+        cache lock because other threads move and lock the records it sums."""
+        return self.memory_manager.untiled_pass_limit_bytes(cache_entry, vram_fraction)
+
+    @synchronized
     def working_mem_for_residency(self, cache_entry: CacheRecord, max_resident_bytes: int) -> int:
         """Legacy working-memory request that leaves space for the given resident weight target."""
         return self.memory_manager.working_mem_for_residency(cache_entry, max_resident_bytes)

@@ -54,6 +54,7 @@ def _build_context(vae: AutoencoderKLWan, latents: torch.Tensor):
     # The invocation places latents on the VAE's intended compute device (see #9373), so this must
     # be a real torch.device rather than a MagicMock for `latents.to(device=...)` to work.
     vae_info.compute_device = torch.device("cpu")
+    vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
     cm = MagicMock()
     cm.__enter__ = MagicMock(return_value=(None, vae))
     cm.__exit__ = MagicMock(return_value=None)
@@ -136,6 +137,7 @@ def _build_encode_context(vae: AutoencoderKLWan):
     vae_info = MagicMock()
     vae_info.model = vae
     vae_info.compute_device = torch.device("cpu")
+    vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
     cm = MagicMock()
     cm.__enter__ = MagicMock(return_value=(None, vae))
     cm.__exit__ = MagicMock(return_value=None)

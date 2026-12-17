@@ -80,7 +80,7 @@ class QwenImage21ImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoar
             height,
             width,
             element_size,
-            device,
+            vae_info,
             tiled=self.tiled or config.force_tiled_decode,
             tile_size=self.tile_size,
             auto_tile=config.auto_tiled_decode,

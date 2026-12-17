@@ -25,7 +25,7 @@ from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux2,
-    should_pretile_vae_decode,
+    plan_vae_decode_tiling,
     vae_compute_dtype,
 )
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
@@ -67,30 +67,28 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         was applied in the denoiser. The VAE expects (B, 32, H, W) format.
         """
         config = context.config.get()
-        use_tiling = self.tiled or config.force_tiled_decode
 
         # Decoding at FLUX.2 resolutions costs multiple GB of activations (~4.3GB at 1024x1024),
         # far above the default working memory the cache would otherwise reserve. Tell it up front so
         # it offloads enough of the (possibly still resident) transformer to leave room.
-        def estimate(tiled: bool) -> WorkingMemoryEstimate:
+        def estimate(tile_size: int | None) -> WorkingMemoryEstimate:
             return estimate_vae_working_memory_flux2(
                 operation="decode",
                 image_tensor=latents,
                 vae=vae_info.model,
-                tile_size=self.tile_size if tiled else None,
+                tile_size=tile_size,
                 device=vae_info.compute_device,
             )
 
-        estimated_working_memory = estimate(use_tiling)
-        # Where the untiled decode would claim most of what the device keeps resident, tile before it runs: on Windows
+        # Where the untiled decode would claim most of what the device can give it, tile before it runs: on Windows
         # an allocation that does not fit is paged rather than refused, so the retry below never fires.
-        if (
-            not use_tiling
-            and config.auto_tiled_decode
-            and should_pretile_vae_decode(vae_info.compute_device, estimated_working_memory.reservation_bytes)
-        ):
-            use_tiling = True
-            estimated_working_memory = estimate(use_tiling)
+        tile_size, estimated_working_memory = plan_vae_decode_tiling(
+            vae_info,
+            estimate,
+            tile_size=self.tile_size,
+            tiling_requested=self.tiled or config.force_tiled_decode,
+            auto_tiled_decode=config.auto_tiled_decode,
+        )
 
         with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
             vae_dtype = vae_compute_dtype(vae)
@@ -104,10 +102,10 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
             # The VAE is the cache's shared instance, so its tiling state is set for this decode only and restored.
             try:
-                with scoped_vae_tiling(vae, self.tile_size if use_tiling else None):
+                with scoped_vae_tiling(vae, tile_size):
                     decoded = decode()
             except RuntimeError as e:
-                if use_tiling or not is_oom_error(e):
+                if tile_size is not None or not is_oom_error(e):
                     raise
                 # The working-memory estimate was insufficient on this system. Retry once with
                 # tiling, which caps the peak allocation regardless of resolution.
@@ -120,7 +118,8 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 # The traceback pins the failed attempt's activations; see the FLUX.1 decode node.
                 e.__traceback__ = None
                 MemoryManager.reclaim_unused_memory(collect_cycles=False)
-                # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off.
+                # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off, or
+                # one that covers the frame.
                 with scoped_vae_tiling(vae, 0):
                     decoded = decode()
 

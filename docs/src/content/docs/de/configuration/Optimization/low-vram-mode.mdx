@@ -137,8 +137,11 @@ der Schätzung und `device_working_mem_gb` ein und addiert `reserve_vram_gb`. De
 <summary><span>`reserve_vram_gb`: VRAM außerhalb des Modell-Caches</span></summary>
 
 Diese zusätzliche Reserve hält VRAM für andere GPU-Programme frei. Das Beispiel reserviert 1 GiB zusätzlich zum
-Speicher für Berechnungen. VRAM, den andere Programme schon belegen, wird auch ohne sie berücksichtigt: Die Reserve ist zusätzlicher
-Platz für das, was sie später belegen könnten. Das automatische Kacheln lässt die Reserve ebenfalls frei.
+Speicher für Berechnungen. Sie ist zusätzlicher Platz für das, was andere Programme später belegen könnten: Was sie
+jetzt belegen, berücksichtigt Invoke von selbst, mit zwei Ausnahmen. Unter Windows mit einer NVIDIA-Karte braucht es
+dafür NVML, das mit dem Treiber kommt; ohne NVML nutzt Invoke den Wert von PyTorch, der andere Programme übersehen
+kann. Und auf einer dedizierten GPU legt `max_cache_vram_gb` das Budget des Caches fest, egal was andere Programme
+belegen. Das automatische Kacheln lässt die Reserve ebenfalls frei.
 
 ```yaml
 reserve_vram_gb: 1
@@ -154,7 +157,8 @@ Alle GPUs eines Invoke-Prozesses teilen sich das Budget `max_cache_ram_gb`. Geme
 können den gesamten Speicherverbrauch über diese Budgets hinaus erhöhen.
 
 - **VRAM**: Sofern Sie `max_cache_vram_gb` nicht setzen, misst Invoke vor jedem Ladevorgang den freien VRAM und berücksichtigt dabei,
-  was andere Programme verwenden (auch unter Windows; bei einem ROCm-Build dort das Budget, das Windows Invoke gewährt).
+  was andere Programme verwenden (unter Windows mit einer NVIDIA-Karte über NVML; bei einem ROCm-Build dort das Budget, das
+  Windows Invoke gewährt).
 - **RAM** wird ohne `max_cache_ram_gb` auf die Hälfte des System-RAM minus 2 GB angesetzt. Bei dediziertem Speicher gilt als
   Obergrenze der VRAM abzüglich `device_working_mem_gb` oder das gesetzte `max_cache_vram_gb`, sonst 32 GB. Das Minimum
   beträgt 4 GB. Beim Start erscheint `Calculated model RAM cache size: … MB` im Log.

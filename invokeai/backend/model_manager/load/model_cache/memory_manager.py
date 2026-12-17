@@ -23,6 +23,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
     HostMemoryAdmissionError,
 )
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
+from invokeai.backend.model_manager.memory_capacity import untiled_decode_limit_bytes
 from invokeai.backend.util import devices
 from invokeai.backend.util.devices import (
     EmptyCacheOutcome,
@@ -526,6 +527,47 @@ class MemoryManager:
         if self._max_vram_cache_size_gb is not None:
             available = min(available, int(self._max_vram_cache_size_gb * GB) - live)
         return available - int(self._reserve_vram_gb * GB)
+
+    def untiled_pass_limit_bytes(self, entry: CacheRecord, vram_fraction: float) -> int | None:
+        """The largest single pass of the model of `entry`, in bytes, that its compute device takes without paging, or
+        None where it has no such limit (a CPU model, an unknown device size). `untiled_decode_limit_bytes` holds the
+        rule; this supplies what it needs from the cache: the room a pass gets once the cache has given back all it can
+        (`_recoverable_for_pass`) and this cache's own `reserve_vram_gb`, which an embedder can set apart from the global
+        configuration. The caller holds the cache lock.
+        """
+        device = entry.cached_model.compute_device
+        recoverable = self._recoverable_for_pass(entry) if device.type == "cuda" else 0
+        return untiled_decode_limit_bytes(
+            device, vram_fraction, recoverable_bytes=recoverable, reserve_bytes=int(self._reserve_vram_gb * GB)
+        )
+
+    def _recoverable_for_pass(self, entry: CacheRecord) -> int:
+        """What the cache can give back on its execution device for one pass of the model of `entry`, in bytes.
+
+        The allocator's unused blocks: all of `reserved - allocated` where the offload returns them (expandable
+        segments, cudaMallocAsync: `_offload_unlocked_models` trims after each move), else the blocks outside inactive
+        splits, which cannot serve a large allocation. The weights of every other record the offload may move, which
+        is every unlocked one. And the record's own weights: those it can stream away if it supports partial loading,
+        else it must be whole on the device, so its resident weights are no room and the missing ones still have to
+        be loaded (negative).
+        """
+        cache = self._cache
+        device = cache.execution_device
+        if expandable_segments_enabled() or self._uses_cuda_async_pool():
+            unused = max(0, torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device))
+        else:
+            unused = self._get_reclaimable_allocator_bytes()
+        others = sum(
+            other.cached_model.cur_vram_bytes()
+            for other in cache._cached_models.values()
+            if other is not entry and not other.is_locked
+        )
+        model = entry.cached_model
+        if isinstance(model, CachedModelWithPartialLoad):
+            own = model.cur_vram_bytes()
+        else:
+            own = model.cur_vram_bytes() - model.total_bytes()
+        return unused + others + own
 
     def _get_vram_in_use(self) -> int:
         """Get the amount of VRAM currently in use by the cache."""
@@ -1310,9 +1352,9 @@ class MemoryManager:
             rescued_free = self._cuda_driver_free()
         if believed > 0:
             cache._logger.info(
-                f"Driver-free memory was short of the working-memory reserve ({released_free / MB:.0f}MB of "
+                f"Driver-free memory was short of the working-memory reserve ({max(released_free, 0) / MB:.0f}MB of "
                 f"{reserve / MB:.0f}MB): offloaded {believed / MB:.0f}MB of "
-                f"unlocked weights, {rescued_free / MB:.0f}MB driver-free now."
+                f"unlocked weights, {max(rescued_free, 0) / MB:.0f}MB driver-free now."
             )
 
     def _log_reserve_release(self, driver_free: int, releasable: int, reserve: int) -> int:
@@ -1321,7 +1363,7 @@ class MemoryManager:
         released_free = self._cuda_driver_free()
         cache._logger.debug(
             f"Returned {max(0, released_free - driver_free) / MB:.0f}MB of the allocator's unused blocks to the driver "
-            f"({releasable / MB:.0f}MB were believed releasable): {released_free / MB:.0f}MB driver-free, against "
+            f"({releasable / MB:.0f}MB were believed releasable): {max(released_free, 0) / MB:.0f}MB driver-free, against "
             f"the {reserve / MB:.0f}MB working-memory reserve."
         )
         return released_free

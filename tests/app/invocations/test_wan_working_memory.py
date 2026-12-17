@@ -13,6 +13,7 @@ from invokeai.app.invocations.vae.wan_latents_to_video import WanLatentsToVideoI
 from invokeai.app.invocations.wan.wan_ref_image_encoder import WanRefImageEncoderInvocation
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, estimate_vae_working_memory_wan
+from tests.fixtures.vae_handles import untiled_limit_of
 
 
 def _mock_wan_vae(
@@ -40,6 +41,7 @@ def _mock_wan_vae(
 
 def _mock_vae_info(vae: MagicMock, cpu_only: bool | None = None) -> MagicMock:
     vae_info = MagicMock()
+    vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
     vae_info.model = vae
     vae_info.config = MagicMock()
     vae_info.config.cpu_only = cpu_only

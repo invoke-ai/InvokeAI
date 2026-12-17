@@ -12,6 +12,7 @@ import logging
 import re
 import sys
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -1677,3 +1678,47 @@ def test_a_calibration_on_a_dedicated_card_counts_the_models_its_offload_moves_o
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 2 * GB)
 
     assert _calibrating_cache("cuda", None).calibration_capacity() == 7.5 * GB
+
+
+def test_the_weight_budget_next_to_another_program_is_the_same_before_and_after_the_allocator_blocks_go_back(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """NVML reads 128 MiB free: 384 MiB short of the 512 MiB margin the cache leaves. The 4 GiB of unused allocator
+    blocks first fill that, then 3 GiB of working memory are taken: 640 MiB of weights. After the same blocks went
+    back to the driver NVML reads 4 GiB + 128 MiB free, and the budget must not change. Clamping the short free
+    figure at zero admitted 1024 MiB before the release."""
+    cache = _pool_cache()
+    state = {"nvml_free": 128 * MB, "unused": 4 * GB}
+    allocated = 2 * GB
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="win32", maxsize=sys.maxsize))
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: False)
+    monkeypatch.setattr(memory_manager, "expandable_segments_enabled", lambda: False)
+    monkeypatch.setattr(cache.memory_manager, "_uses_cuda_async_pool", lambda: False)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (10 * GB, 24 * GB))  # torch does not see the program
+    monkeypatch.setattr(nvml, "free_memory", lambda device: state["nvml_free"])
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: allocated)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: allocated + state["unused"])
+    monkeypatch.setattr(torch.cuda, "memory_stats", lambda device=None: {"inactive_split_bytes.all.current": 0})
+
+    before = cache.memory_manager._get_vram_available(3 * GB)
+
+    state["nvml_free"] += state["unused"]
+    state["unused"] = 0
+    after = cache.memory_manager._get_vram_available(3 * GB)
+
+    assert before == after == 640 * MB
+
+
+def test_a_release_next_to_another_program_does_not_log_a_negative_driver_free_figure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """With less free than the margin the cache leaves, the figure the budget uses is negative; the log says 0MB."""
+    cache = _pool_cache(logging.getLogger("negative_free"))
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (-384 * MB, 24 * GB)))
+
+    with caplog.at_level(logging.DEBUG, logger="negative_free"):
+        released = cache.memory_manager._log_reserve_release(0, 4 * GB, 3 * GB)
+
+    assert released == -384 * MB
+    assert _megabytes(caplog, "Returned") == [[0, 4096, 0, 3072]]
