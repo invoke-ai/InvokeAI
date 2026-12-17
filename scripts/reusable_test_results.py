@@ -10,7 +10,8 @@ from trusted runs only:
   [B, H].
 
 Per job, the latest execution decides: reused only if it passed at most MAX_AGE ago. Jobs the workflow can only
-skip together are reused only together. Any lookup error reuses nothing, so every job runs its tests.
+skip together are reused only together. Any lookup error reuses nothing. A job without a reused result goes on to
+change detection, which can still skip its tests, so the report never says that tests ran.
 
 Environment: GITHUB_REPOSITORY, GITHUB_SHA (M), WORKFLOW (file name), JOBS (JSON array of reusable job names; a
 nested array names jobs reused only together), QUEUE_BRANCH (merge group only), GH_TOKEN, GITHUB_OUTPUT,
@@ -255,15 +256,16 @@ def main(get=http_get, now: datetime | None = None) -> int:
         names = {name for group in groups for name in group}
         lookup = Lookup(get, os.environ["GITHUB_REPOSITORY"], os.environ["WORKFLOW"], names, now)
         decisions = decide(groups, lookup.trusted_executions(sha, os.environ.get("QUEUE_BRANCH", "")), now)
-    except Exception as error:  # noqa: BLE001 - any failure must only make the tests run
-        print(f"lookup failed, every job runs its tests: {error!r}")
+    except Exception as error:  # noqa: BLE001 - a failure must only prevent reuse
+        print(f"lookup failed, no results reused: {error!r}")
     lines = [
-        f"{json.dumps(name)}: {reason if url else f'tests run: {reason}'}" for name, (url, reason) in decisions.items()
+        f"{json.dumps(name)}: {reason if url else f'no result reused: {reason}'}"
+        for name, (url, reason) in decisions.items()
     ]
     print("\n".join(lines) or "no job reuses earlier tests")
     reused = {name: url for name, (url, _) in decisions.items() if url}
     append("GITHUB_OUTPUT", f"verified={json.dumps(reused, sort_keys=True)}\n")
-    summary = "".join(f"- {line}\n" for line in lines) or "- the lookup failed; every job runs its tests\n"
+    summary = "".join(f"- {line}\n" for line in lines) or "- lookup failed, no results reused\n"
     append("GITHUB_STEP_SUMMARY", f"### Reusable test results\n\n{summary}")
     return 0
 

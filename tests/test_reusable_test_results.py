@@ -519,7 +519,17 @@ def test_summary_links_reused_jobs_and_names_the_others(monkeypatch, tmp_path):
     lookup(monkeypatch, tmp_path, world, BRANCH)
     summary = (tmp_path / "summary.md").read_text()
     assert f'- "{WINDOWS}": reused, tested in {WINDOWS_URL}' in summary
-    assert f'- "{LINUX}": tests run' in summary
+    assert f'- "{LINUX}": no result reused: no trusted run tested this content' in summary
+
+
+def test_report_of_a_failed_lookup_claims_neither_reuse_nor_a_test_run(monkeypatch, tmp_path, capsys):
+    """Change detection runs after the lookup and can still skip pytest."""
+    world = pr_world()
+    world[EVENTS] = RATE_LIMITED
+    assert lookup(monkeypatch, tmp_path, world, BRANCH) == {}
+    summary = (tmp_path / "summary.md").read_text()
+    assert summary == "### Reusable test results\n\n- lookup failed, no results reused\n"
+    assert "lookup failed, no results reused: " in capsys.readouterr().out
 
 
 GROUPED = json.dumps([[MYSQL, MARIADB]])
@@ -531,13 +541,13 @@ def test_grouped_jobs_are_reused_when_all_of_them_pass(monkeypatch, tmp_path):
     assert lookup(monkeypatch, tmp_path, world, BRANCH, jobs=GROUPED) == {MYSQL: LINUX_URL, MARIADB: WINDOWS_URL}
 
 
-def test_grouped_jobs_all_run_and_none_is_reported_reused_when_one_must_run(monkeypatch, tmp_path):
+def test_no_grouped_job_is_reused_or_reported_reused_when_one_has_no_result(monkeypatch, tmp_path):
     world = pr_world()
     world[jobs_path(1)] = {"jobs": [job(MYSQL, LINUX_URL)]}
     assert lookup(monkeypatch, tmp_path, world, BRANCH, jobs=GROUPED) == {}
     summary = (tmp_path / "summary.md").read_text()
-    assert f'- "{MYSQL}": tests run: it is reused only together with "{MARIADB}"' in summary
-    assert f'- "{MARIADB}": tests run: no trusted run tested this content' in summary
+    assert f'- "{MYSQL}": no result reused: it is reused only together with "{MARIADB}"' in summary
+    assert f'- "{MARIADB}": no result reused: no trusted run tested this content' in summary
 
 
 def expand_job_names(job: dict) -> set[str]:
