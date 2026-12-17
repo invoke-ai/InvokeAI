@@ -29,6 +29,7 @@ from invokeai.backend.util.vae_working_memory import (
     VAE_FLUX_SPEC,
     VAE_SD3_SPEC,
     VAE_SD_SPEC,
+    VAE_STRIPS_SPEC,
     estimate_untiled_vae_decode,
     estimate_vae_working_memory_cogview4,
     estimate_vae_working_memory_flux,
@@ -108,6 +109,13 @@ def on(monkeypatch):
         yield pin
 
 
+def _whole_pass(estimate, *args, **kwargs):
+    """`estimate`, with the FLUX.2 VAE priced as the whole pass it runs where no strips do: on a device of type `cuda`
+    an untiled pass is run in strips and priced on `vae.strips` (the `flux2-strips` cases)."""
+    with patch("invokeai.backend.util.vae_working_memory.runs_in_strips", return_value=False):
+        return estimate(*args, **kwargs)
+
+
 def _line(spec, platform: Platform, operation: str, dtype: str, pixels: float) -> float:
     values = shipped_coefficients(spec, platform).values
     return values[f"k_{operation}_{dtype}"] * pixels + values[f"b_{operation}_{dtype}"]
@@ -151,19 +159,28 @@ LATENTS_1024 = torch.zeros(1, 16, 128, 128)
         ),
         pytest.param(
             VAE_FLUX2_SPEC,
+            lambda device, vae: _whole_pass(
+                estimate_vae_working_memory_flux2, "decode", torch.zeros(1, 32, 128, 128), vae, device=device
+            ),
+            torch.float32,
+            "fp32",
+            id="flux2",
+        ),
+        pytest.param(
+            VAE_STRIPS_SPEC,
             lambda device, vae: estimate_vae_working_memory_flux2(
                 "decode", torch.zeros(1, 32, 128, 128), vae, device=device
             ),
             torch.float32,
             "fp32",
-            id="flux2",
+            id="flux2-strips",
         ),
     ],
 )
 def test_a_decode_reserves_the_line_of_its_run_dtype_on_its_platform(
     on, platform, spec, estimate, vae_dtype, run_dtype
 ) -> None:
-    cls = AutoencoderKLFlux2 if spec is VAE_FLUX2_SPEC else AutoencoderKL
+    cls = AutoencoderKLFlux2 if spec in (VAE_FLUX2_SPEC, VAE_STRIPS_SPEC) else AutoencoderKL
     result = estimate(on(platform), _vae(cls, vae_dtype))
 
     assert result.features["dtype"] == run_dtype
@@ -1129,13 +1146,17 @@ def test_the_tiny_autoencoder_is_priced_whatever_overlap_it_tiles_at(on, operati
     assert result.features["tile"] == 512
 
 
-def test_a_dtype_the_estimator_has_no_line_for_is_refused_by_name(on) -> None:
+@pytest.mark.parametrize("estimator, whole_pass", [("vae.flux2", True), ("vae.strips", False)])
+def test_a_dtype_the_estimator_has_no_line_for_is_refused_by_name(on, estimator, whole_pass) -> None:
     """The FLUX.2 loaders never run fp16; a VAE that does anyway must not fail mid-generation on a bare KeyError."""
     device = on(Platform("cudnn", "native", "linux"))
-    with pytest.raises(ValueError, match=r"'vae\.flux2' has no fp16 decode line on Platform\(conv_backend='cudnn'"):
-        estimate_vae_working_memory_flux2(
-            "decode", torch.zeros(1, 32, 64, 64), _vae(AutoencoderKLFlux2, torch.float16), device=device
-        )
+    vae = _vae(AutoencoderKLFlux2, torch.float16)
+    latents = torch.zeros(1, 32, 64, 64)
+    with pytest.raises(ValueError, match=rf"'{estimator}' has no fp16 decode line on Platform\(conv_backend='cudnn'"):
+        if whole_pass:
+            _whole_pass(estimate_vae_working_memory_flux2, "decode", latents, vae, device=device)
+        else:
+            estimate_vae_working_memory_flux2("decode", latents, vae, device=device)
 
 
 @pytest.mark.parametrize(
@@ -1173,6 +1194,10 @@ def test_every_stand_in_slope_is_at_least_the_pre_dtype_figure() -> None:
     stand_ins = [entry for data in shipped_data().values() for entry in data.coefficients if entry.stand_ins]
     assert stand_ins, "the shipped data declares no stand-ins -- the check is broken"
     for entry in stand_ins:
+        if entry.estimator == VAE_STRIPS_SPEC.id:
+            # The strips hold about a quarter of the whole pass, which the pre-dtype figures are: their slopes are
+            # lower by design.
+            continue
         for name in entry.stand_ins:
             if "_tiled_" in name or "_assembled_" in name:
                 # A tiled line sits on the untiled one and pairs with its assembly line; the floor below is the
@@ -1313,12 +1338,21 @@ def test_expandable_segments_off_windows_are_priced_as_the_native_allocator_ther
         ),
         pytest.param(
             VAE_FLUX2_SPEC,
+            lambda device, vae: _whole_pass(
+                estimate_vae_working_memory_flux2, "decode", torch.zeros(1, 32, 128, 128), vae, device=device
+            ),
+            torch.bfloat16,
+            "bf16",
+            id="flux2",
+        ),
+        pytest.param(
+            VAE_STRIPS_SPEC,
             lambda device, vae: estimate_vae_working_memory_flux2(
                 "decode", torch.zeros(1, 32, 128, 128), vae, device=device
             ),
             torch.bfloat16,
             "bf16",
-            id="flux2",
+            id="flux2-strips",
         ),
     ],
 )
@@ -1330,10 +1364,11 @@ def test_a_planned_untiled_decode_is_priced_as_its_decode_node_prices_it(spec, e
         "invokeai.backend.util.vae_working_memory.sdpa_score_matrix_bytes",
         side_effect=lambda **kwargs: kwargs["num_heads"] * kwargs["seq_len"] ** 2 * 3,
     ):
-        cls = AutoencoderKLFlux2 if spec is VAE_FLUX2_SPEC else AutoencoderKL
+        cls = AutoencoderKLFlux2 if spec in (VAE_FLUX2_SPEC, VAE_STRIPS_SPEC) else AutoencoderKL
         node = estimate(device, _vae(cls, vae_dtype))
         planned = estimate_untiled_vae_decode(spec.id, 1024, 1024, dtype, device)
 
+    assert planned.estimator == node.estimator == spec.id
     assert dict(planned.features) == dict(node.features)
     assert planned.reservation_bytes == node.reservation_bytes
 
@@ -1352,6 +1387,8 @@ def test_a_batch_reserves_its_samples_on_the_shipped_lines_and_a_single_sample_i
     """The convolutions scale with the samples as FLUX.2's do: both phases of a tiled decode per sample, an assembly
     line's base taken once where it is negative (``k * P + max(b, n * b)``), neither below the floor of every sample."""
     platform, side, samples = Platform("cudnn", "native", "linux"), 2048, 2
+    if spec is VAE_FLUX2_SPEC and tile is None:
+        spec = VAE_STRIPS_SPEC  # An untiled FLUX.2 pass on a GPU runs in strips.
     vae = _vae(cls, torch.float16 if spec is VAE_SD_SPEC else torch.bfloat16, numel=1000)
     values = shipped_coefficients(spec, platform).values
     pixels = side * side

@@ -391,6 +391,8 @@ dekodierten Kacheln und zwei Kopien des Bildes gleichzeitig gehalten, etwa 23 By
 Nachbearbeitung kommen hinzu. Eine FLUX.1-Dekodierung mit 24576x24576 bei 512-px-Kacheln wurde auf einer RX 9060 XT mit 13,4 GiB und auf einer RTX 4090 mit 16,5 GiB
 gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren Bildern etwas Geschwindigkeit, und ein gekacheltes Ergebnis ist nicht pixelidentisch mit einem ungekachelten.
 
+Auf NVIDIA- und AMD-GPUs läuft der FLUX.2-VAE bei ausgeschalteten Kacheln in Streifen: Das Ergebnis entspricht einem ungekachelten Durchlauf, und bei 2048x2048 braucht eine Dekodierung etwa 3,6 GiB statt 16,6 GiB. FLUX.3, ERNIE-Image, MOSS-Image und Ideogram 4 mit einem eigenständigen VAE nutzen denselben VAE. Automatisches Kacheln beginnt dann erst bei sehr großen Bildern. Auf der CPU, auf Apple-GPUs und auf Intel-GPUs läuft der VAE weiterhin als Ganzes.
+
 | Modell | Automatisch (`auto_tiled_decode`) | Immer (`force_tiled_decode`) | Pro Node (Feld **Tiled**) | Nach Out-of-Memory gekachelt wiederholt |
 | --- | --- | --- | --- | --- |
 | SD 1.5, SDXL | – | Dekodierung, Kodierung | **Latents to Image**, **Image to Latents** | – |

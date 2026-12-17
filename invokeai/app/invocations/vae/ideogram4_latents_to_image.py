@@ -19,6 +19,7 @@ from invokeai.backend.ideogram4.autoencoder import AutoEncoder
 from invokeai.backend.ideogram4.latent_norm import get_latent_norm
 from invokeai.backend.ideogram4.sampling_utils import unpatchify_and_denormalize
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
+from invokeai.backend.util.vae_strips import decode_latents
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2
 
 
@@ -34,7 +35,7 @@ def _decode(vae: object, z: torch.Tensor) -> torch.Tensor:
     if isinstance(vae, AutoEncoder):
         return vae.decoder(z)
     if isinstance(vae, AutoencoderKLFlux2):
-        return vae.decode(z, return_dict=False)[0]
+        return decode_latents(vae, z)
     raise ValueError(
         f"Expected a 32-channel Ideogram 4 / FLUX.2 VAE, got {type(vae).__name__}. Select the VAE that "
         "ships with the model."
@@ -75,7 +76,8 @@ class Ideogram4LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
         z = unpatchify_and_denormalize(latents.float().to(device), latent_shift.to(device), latent_scale.to(device))
 
         # This is the 32-channel autoencoder FLUX.2 decodes with, at the same resolutions: ~4.3 GB
-        # of activations at 1024px, far above what the cache reserves by default. It matters more
+        # of activations at 1024px, far above what the cache reserves by default (a GPU runs the diffusers VAE in
+        # strips at ~1 GB, `vae_strips`; the vendored decoder is always the whole pass). It matters more
         # here than anywhere else, because both Ideogram transformers may still be resident.
         estimated_working_memory = estimate_vae_working_memory_flux2(
             operation="decode", image_tensor=z, vae=vae_info.model, device=device

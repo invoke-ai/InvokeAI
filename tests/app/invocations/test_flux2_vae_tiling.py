@@ -18,6 +18,7 @@ from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux
 
 from invokeai.app.invocations.vae.flux2_vae_decode import Flux2VaeDecodeInvocation
 from invokeai.app.invocations.vae.flux2_vae_encode import Flux2VaeEncodeInvocation
+from invokeai.backend.util.vae_strips import decode_in_strips, encode_in_strips
 from invokeai.backend.util.vae_tiling_scope import DEFAULT_TILE_SAMPLE_MIN_SIZE, MIN_TILE_SAMPLE_SIZE
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
@@ -285,3 +286,92 @@ class TestDecodeTiling:
             pretile.assert_not_called()
             assert vae.tiled_decode.call_count == 0
             assert _reservations(context) == [untiled_estimate]
+
+
+@pytest.fixture
+def strips_run():
+    """Strips where the node's device would run them: the CPU stands in for the GPU, with the same arithmetic. The
+    dispatch and the estimator it is priced on both read `runs_in_strips`."""
+    with (
+        patch("invokeai.backend.util.vae_strips.runs_in_strips", return_value=True),
+        patch("invokeai.backend.util.vae_working_memory.runs_in_strips", return_value=True),
+    ):
+        yield
+
+
+class TestStripsDispatch:
+    """Where strips run, the nodes' untiled pass is the strips' and is reserved on `vae.strips`; a tiled pass,
+    the OOM retry's included, and a pass where strips do not run are diffusers' own, reserved on `vae.flux2`."""
+
+    def test_an_untiled_decode_runs_in_strips_to_the_whole_passs_image(self, vae, latents, strips_run):
+        context = _context(vae, latents=latents)
+        with patch("invokeai.backend.util.vae_strips.decode_in_strips", wraps=decode_in_strips) as strips:
+            image = _decode(context)
+
+        strips.assert_called_once()
+        assert vae.decode.call_count == 0
+        assert [reservation.estimator for reservation in _reservations(context)] == ["vae.strips"]
+        with patch("invokeai.backend.util.vae_strips.runs_in_strips", return_value=False):
+            whole = _decode(_context(vae, latents=latents))
+        assert np.abs(image.astype(int) - whole.astype(int)).max() <= 1
+
+    def test_an_untiled_encode_runs_in_strips_to_the_whole_passs_latent(self, vae, image, strips_run):
+        context = _context(vae)
+        with patch("invokeai.backend.util.vae_strips.encode_in_strips", wraps=encode_in_strips) as strips:
+            latent = _encode(context, image)
+
+        strips.assert_called_once()
+        assert vae.encode.call_count == 0
+        assert [reservation.estimator for reservation in _reservations(context)] == ["vae.strips"]
+        with patch("invokeai.backend.util.vae_strips.runs_in_strips", return_value=False):
+            whole = _encode(_context(vae), image)
+        torch.testing.assert_close(latent, whole, rtol=1e-4, atol=1e-4)
+
+    def test_a_tiled_decode_and_encode_run_diffusers_tiles_and_reserve_the_whole_pass_lines(
+        self, vae, image, latents, strips_run
+    ):
+        decode_context, encode_context = _context(vae, latents=latents), _context(vae)
+        with patch("invokeai.backend.util.vae_strips.decode_in_strips") as decode_strips:
+            _decode(decode_context, tiled=True, tile_size=128)
+        with patch("invokeai.backend.util.vae_strips.encode_in_strips") as encode_strips:
+            _encode(encode_context, image, tiled=True, tile_size=128)
+
+        decode_strips.assert_not_called()
+        encode_strips.assert_not_called()
+        assert vae.tiled_decode.call_count == 1 and vae._tiled_encode.call_count == 1
+        for context in (decode_context, encode_context):
+            assert [reservation.estimator for reservation in _reservations(context)] == ["vae.flux2"]
+
+    def test_the_oom_retry_of_a_strips_decode_is_a_tiled_decode(self, vae, latents, strips_run):
+        context = _context(vae, latents=latents)
+        with patch(
+            "invokeai.backend.util.vae_strips.decode_in_strips",
+            side_effect=torch.cuda.OutOfMemoryError("out of memory"),
+        ):
+            _decode(context)
+
+        assert vae.tiled_decode.call_count == 1
+        assert [reservation.estimator for reservation in _reservations(context)] == ["vae.strips"]
+
+    def test_the_oom_retry_of_a_strips_encode_is_a_tiled_encode(self, vae, image, strips_run):
+        context = _context(vae)
+        with patch(
+            "invokeai.backend.util.vae_strips.encode_in_strips",
+            side_effect=torch.cuda.OutOfMemoryError("out of memory"),
+        ):
+            _encode(context, image)
+
+        assert vae._tiled_encode.call_count == 1
+        assert [reservation.estimator for reservation in _reservations(context)] == [
+            "vae.strips",
+            "vae.flux2",
+        ]
+
+    def test_a_pass_where_strips_do_not_run_reserves_the_whole_pass_lines(self, vae, image, latents):
+        decode_context, encode_context = _context(vae, latents=latents), _context(vae)
+        _decode(decode_context)
+        _encode(encode_context, image)
+
+        for context in (decode_context, encode_context):
+            assert [reservation.estimator for reservation in _reservations(context)] == ["vae.flux2"]
+        assert vae.decode.call_count == 1 and vae.encode.call_count == 1

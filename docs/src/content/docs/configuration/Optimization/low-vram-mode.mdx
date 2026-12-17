@@ -402,6 +402,11 @@ decoded tiles and two copies of the image are held at once, about 23 bytes per p
 post-processing come on top. A 24576x24576 FLUX.1 decode at a 512 px tile measured 13.4 GiB on an RX 9060 XT and 16.5 GiB
 on an RTX 4090, and Invoke reserves at least that. Tiling costs some speed on smaller images, and a tiled result is not pixel-identical to an untiled one.
 
+On NVIDIA and AMD GPUs, the FLUX.2 VAE runs in strips when tiling is off: the result matches an untiled pass, and at
+2048x2048 a decode needs about 3.6 GiB instead of 16.6 GiB. FLUX.3, ERNIE-Image, MOSS-Image and Ideogram 4 with a
+standalone VAE use the same VAE. Automatic tiling then only starts at very large images. On the CPU, Apple GPUs and
+Intel GPUs the VAE still runs whole.
+
 | Model | Automatic (`auto_tiled_decode`) | Always (`force_tiled_decode`) | Per node (**Tiled** field) | Retried tiled after out of memory |
 | --- | --- | --- | --- | --- |
 | SD 1.5, SDXL | – | decode, encode | **Latents to Image**, **Image to Latents** | – |

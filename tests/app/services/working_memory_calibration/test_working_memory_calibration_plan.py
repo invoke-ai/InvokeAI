@@ -20,10 +20,12 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     DECODE_LINES,
     FLUX_PIPELINE_VAE_DTYPE,
     FORCE_TILED_BASES,
+    MAX_STRIPS_SIDE,
     VAE_WEIGHTS_ALLOWANCE_BYTES,
     VaeDtypes,
     build_plan,
     case_sides,
+    decode_lines_of,
     vae_source,
 )
 from invokeai.backend.model_manager.configs.base import ModelRole
@@ -96,13 +98,14 @@ def _plan(
     vae_dtypes=GPU_VAE_DTYPES,
     reservation=_reservation,
     capacity_bytes=None,
+    platform=CUDNN,
 ):
     return build_plan(
         target,
         [target, *models],
         device_class=device_class if unavailable is None else None,
         unavailable=unavailable,
-        platform=CUDNN if unavailable is None else None,
+        platform=platform if unavailable is None else None,
         precision=precision,
         vae_dtypes=vae_dtypes,
         reservation=reservation,
@@ -147,7 +150,7 @@ def test_an_sdxl_model_runs_three_sizes_per_vae_precision() -> None:
         (BaseModelType.StableDiffusion3, "bfloat16", "vae.sd3", ["decode_bf16"]),
         (BaseModelType.Flux, "auto", "vae.flux", ["decode_bf16"]),
         (BaseModelType.ZImage, "auto", "vae.flux", ["decode_bf16"]),
-        (BaseModelType.Flux2, "auto", "vae.flux2", ["decode_bf16"]),
+        (BaseModelType.Flux2, "auto", "vae.strips", ["decode_bf16"]),
         (BaseModelType.CogView4, "auto", "vae.cogview4", ["decode_bf16"]),
     ],
 )
@@ -162,6 +165,60 @@ def test_each_covered_base_plans_the_lines_its_decode_runs(base, precision, esti
     assert all(bool(case.settings) == (base == BaseModelType.StableDiffusion1) for case in plan.cases)
 
 
+@pytest.mark.parametrize(
+    "platform, estimator",
+    [
+        (Platform("cudnn", "native", "linux"), "vae.strips"),
+        (Platform("cudnn", "cudaMallocAsync", "windows"), "vae.strips"),
+        (Platform("miopen", "expandable", "windows"), "vae.strips"),
+        (Platform("mps", "native", "other"), "vae.flux2"),
+        (Platform("xpu", "native", "windows"), "vae.flux2"),
+    ],
+    ids=str,
+)
+def test_a_flux2_decode_is_planned_and_listed_on_the_estimator_it_prices_with_on_the_platform(
+    platform, estimator
+) -> None:
+    """The FLUX.2 decode node runs the VAE in strips, and prices them on `vae.strips`, on CUDA and ROCm only."""
+    vae = _model("vae", BaseModelType.Flux2, ModelType.VAE)
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+
+    plan = _plan(klein, [vae, QWEN3_4B, QWEN3_8B], platform=platform)
+    listed = decode_lines_of(klein, "auto", GPU_VAE_DTYPES, [klein, vae], platform)
+
+    assert plan.supported and plan.estimators == [estimator]
+    assert {case.estimator for case in plan.cases} == {estimator}
+    assert all(case.id.startswith(f"{estimator}-decode-") for case in plan.cases)
+    assert listed == [(estimator, "decode_bf16")]
+
+
+def test_the_whole_pass_bounds_the_flux2_cases_where_strips_do_not_run() -> None:
+    """On MPS the decode runs whole: the budget of the whole pass's line bounds the cases, not `MAX_STRIPS_SIDE`."""
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+    vae = _model("vae", BaseModelType.Flux2, ModelType.VAE)
+    with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
+        on_mps = _plan(
+            klein,
+            [vae, QWEN3_4B, QWEN3_8B],
+            reservation=_shipped_untiled_decode,
+            platform=Platform("mps", "native", "other"),
+        )
+        on_cuda = _plan(klein, [vae, QWEN3_4B, QWEN3_8B], reservation=_shipped_untiled_decode)
+
+    assert [case.width for case in on_mps.cases] == [896, 1216, 1792]
+    assert [case.width for case in on_cuda.cases] == [1024, 1408, MAX_STRIPS_SIDE]
+
+
+def test_the_models_that_share_a_decode_line_are_those_that_price_on_the_same_estimator() -> None:
+    """Ideogram 4 pipelines decode with the vendored autoencoder, which runs the whole pass: on a GPU its decode shares
+    no line with FLUX.2's."""
+    ideogram = _model("ideogram", BaseModelType.Ideogram4)
+    klein = _model("klein", BaseModelType.Flux2, format="diffusers")
+
+    assert decode_lines_of(ideogram, "auto", GPU_VAE_DTYPES, [ideogram, klein], CUDNN) == [("vae.flux2", "decode_bf16")]
+    assert decode_lines_of(klein, "auto", GPU_VAE_DTYPES, [ideogram, klein], CUDNN) == [("vae.strips", "decode_bf16")]
+
+
 FP32_VAES = VaeDtypes(standalone_flux="fp32", z_image_pipeline="bf16")
 """`precision: float32`: the standalone FLUX VAE loaders keep it; a Z-Image pipeline's own VAE still loads in bf16."""
 
@@ -171,37 +228,38 @@ def _shipped_untiled_decode(estimator: str, height: int, width: int, dtype: str)
 
 
 @pytest.mark.parametrize(
-    "target, models",
+    "target, models, bf16_sides, fp32_sides",
     [
         (
             _model("flux", BaseModelType.Flux),
             [_model("ae", BaseModelType.Flux, ModelType.VAE), *FLUX1_ENCODERS],
+            (896, 1216, 1792),
+            (640, 896, 1344),
         ),
+        # The strips' stand-in lines fit 3776px and 2688px on this card; a strips decode is planned up to
+        # `MAX_STRIPS_SIDE` only.
         (
             _model("flux2-vae", BaseModelType.Flux2, ModelType.VAE),
             [_model("klein", BaseModelType.Flux2, format="diffusers")],
+            (1024, 1408, 2048),
+            (1024, 1408, 2048),
         ),
     ],
     ids=["flux-main", "flux2-vae"],
 )
-def test_a_flux_vae_kept_in_fp32_plans_the_fp32_line_at_the_sizes_fp32_decodes_untiled(target, models) -> None:
+def test_a_flux_vae_kept_in_fp32_plans_the_fp32_line_at_the_sizes_fp32_decodes_untiled(
+    target, models, bf16_sides, fp32_sides
+) -> None:
     """With the shipped cuDNN/native values (no materialized attention scores) on a 24 GiB card, the largest untiled
-    bf16 decode is 1792px and the fp32 one 1344px. A configured float32 loads a standalone FLUX VAE in fp32, so the plan
-    must size for that: planned at bf16, its 1792px case would cross the pre-tiling threshold and measure nothing."""
+    FLUX.1 bf16 decode is 1792px and the fp32 one 1344px; the FLUX.2 VAE runs in strips and fits more than
+    `MAX_STRIPS_SIDE`, where its cases end. A configured float32 loads a standalone FLUX VAE in fp32, so the plan must size for that: planned at bf16, its
+    largest case would cross the pre-tiling threshold and measure nothing."""
     with patch.object(vae_working_memory, "sdpa_score_matrix_bytes", return_value=0):
         at_bf16 = _plan(target, models, reservation=_shipped_untiled_decode)
         at_fp32 = _plan(target, models, vae_dtypes=FP32_VAES, reservation=_shipped_untiled_decode)
 
-    assert [(case.line, case.width) for case in at_bf16.cases] == [
-        ("decode_bf16", 896),
-        ("decode_bf16", 1216),
-        ("decode_bf16", 1792),
-    ]
-    assert [(case.line, case.width) for case in at_fp32.cases] == [
-        ("decode_fp32", 640),
-        ("decode_fp32", 896),
-        ("decode_fp32", 1344),
-    ]
+    assert [(case.line, case.width) for case in at_bf16.cases] == [("decode_bf16", side) for side in bf16_sides]
+    assert [(case.line, case.width) for case in at_fp32.cases] == [("decode_fp32", side) for side in fp32_sides]
 
 
 def test_a_configured_fp32_leaves_a_z_image_pipeline_decoding_in_its_own_vaes_dtype() -> None:

@@ -392,6 +392,8 @@ se mantienen a la vez los mosaicos decodificados y dos copias de la imagen, unos
 el posprocesamiento. Una decodificación de FLUX.1 de 24576x24576 con mosaicos de 512 px midió 13.4 GiB en una RX 9060 XT y 16.5 GiB
 en una RTX 4090, e Invoke reserva al menos esa cantidad. Los mosaicos cuestan algo de velocidad en las imágenes más pequeñas, y un resultado con mosaicos no es idéntico píxel a píxel a uno sin mosaicos.
 
+En las GPU de NVIDIA y AMD, el VAE de FLUX.2 se ejecuta por franjas cuando los mosaicos están desactivados: el resultado coincide con el de un paso sin mosaicos, y a 2048x2048 una decodificación necesita unos 3.6 GiB en lugar de 16.6 GiB. FLUX.3, ERNIE-Image, MOSS-Image e Ideogram 4 con un VAE independiente usan el mismo VAE. Los mosaicos automáticos solo se activan entonces con imágenes muy grandes. En la CPU, en las GPU de Apple y en las GPU de Intel el VAE se sigue ejecutando completo.
+
 | Modelo | Automático (`auto_tiled_decode`) | Siempre (`force_tiled_decode`) | Por nodo (campo **Tiled**) | Se reintenta con mosaicos tras quedarse sin memoria |
 | --- | --- | --- | --- | --- |
 | SD 1.5, SDXL | – | decodificación, codificación | **Latents to Image**, **Image to Latents** | – |

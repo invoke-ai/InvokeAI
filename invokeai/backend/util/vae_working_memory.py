@@ -14,6 +14,7 @@ from invokeai.backend.model_manager.memory_capacity import execution_capacity_by
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.vae_strips import runs_in_strips
 from invokeai.backend.util.vae_tiling_scope import diffusers_tile, scoped_vae_tile
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import SHIPPED_MARGIN, convolution_line
@@ -780,6 +781,13 @@ def _flux2_terms(features: Mapping[str, FeatureValue], values: Mapping[str, floa
     return _peak_of_two_phases(convolutions, cast(int, features["score_matrix_bytes"]))
 
 
+def _strips_terms(features: Mapping[str, FeatureValue], values: Mapping[str, float]) -> tuple[WorkingMemoryTerm, ...]:
+    batch_size = cast(int, features["batch_size"])
+    height, width = cast(int, features["height"]), cast(int, features["width"])
+    convolutions = _convolutions(features, values, height * width, samples=batch_size)
+    return _peak_of_two_phases(convolutions, cast(int, features["score_matrix_bytes"]))
+
+
 # The FLUX.2 loaders avoid fp16 (as FLUX.1's do), and none of them goes through the generic VAE loader.
 VAE_FLUX2_SPEC = register(
     EstimatorSpec(
@@ -788,6 +796,23 @@ VAE_FLUX2_SPEC = register(
         coefficients=_convolution_coefficients("bf16", "fp32", tiled=True),
         platform_keys=_PLATFORM_KEYS,
         terms=_flux2_terms,
+        line=convolution_line,
+        user_calibrated=True,
+    )
+)
+
+# An untiled pass of a diffusers VAE on a CUDA or ROCm GPU runs over row strips (`invokeai.backend.util.vae_strips`) and
+# holds about a quarter of what the whole pass does, so it has lines of its own: the untiled ones, per operation and
+# dtype. Only the untiled pass is priced on them. The mid block's attention runs whole in either, so a score matrix
+# that is materialized still counts (`_strips_terms`). The line is the stock block widths' (128, 256, 512, 512), which
+# a narrower decoder stays below.
+VAE_STRIPS_SPEC = register(
+    EstimatorSpec(
+        id="vae.strips",
+        version=1,
+        coefficients=_convolution_coefficients("bf16", "fp32"),
+        platform_keys=_PLATFORM_KEYS,
+        terms=_strips_terms,
         line=convolution_line,
         user_calibrated=True,
     )
@@ -825,6 +850,11 @@ def estimate_vae_working_memory_flux2(
 ) -> WorkingMemoryEstimate:
     """Estimate the working memory required to encode or decode with the FLUX.2 (32-channel) VAE.
 
+    An untiled pass of an `AutoencoderKLFlux2` on a CUDA or ROCm device runs over row strips
+    (`runs_in_strips`) and is priced on `vae.strips`. Every other pass -- a tiled one, one whose tile covers
+    the image, the vendored `AutoEncoder`, the CPU, MPS and XPU -- runs the whole pass of diffusers and is priced on
+    `vae.flux2`, which the rest of this docstring describes.
+
     Peak memory is a line in pixel area per dtype, as it is for the FLUX.1 VAE, from 512 to 2048px on
     every backend measured. The line itself is not one: MIOpen's bf16 convolution workspaces cost ~1.5x
     cuDNN's for a decode and ~2.4x for an encode, and the allocator and the dtype move it as much, so it
@@ -832,7 +862,7 @@ def estimate_vae_working_memory_flux2(
     `backend/working_memory/data/vae.json` for the fitted values and their points. The points measure
     peak *reserved* memory or more, the conservative quantity that includes allocator overhead.
 
-    For reference, decoding 1024x1024 in bf16 peaks at ~4.3GB on cuDNN and ~6.6GB on MIOpen, and
+    For reference, decoding 1024x1024 in bf16 as a whole pass peaks at ~4.3GB on cuDNN and ~6.6GB on MIOpen, and
     1536x1536 at ~9.6GB -- far above the default ``device_working_mem_gb``, which is why this estimate
     must be passed to the model cache.
 
@@ -851,8 +881,8 @@ def estimate_vae_working_memory_flux2(
     attention does not go through diffusers' attention dispatcher -- ``AttnProcessor2_0`` calls
     ``F.scaled_dot_product_attention`` itself -- so torch's own answer is the whole answer here.)
 
-    `tile_size` is in output pixels; None prices a single pass, and `tile_size <= 0` is the nodes'
-    "use the default" sentinel (see `resolve_tile_size`). The tile priced is the one
+    `tile_size` is in output pixels; None prices a single pass (in strips where they run), and `tile_size <= 0` is the
+    nodes' "use the default" sentinel (see `resolve_tile_size`). The tile priced is the one
     `scoped_vae_tiling` runs for the field (`scoped_vae_tile`), which can be smaller than the field.
     A tiled operation is priced on the largest tile instead of the full image, plus the tiled line
     for what tiling adds on top, a decode at the larger of that and its assembly line, neither below
@@ -860,7 +890,7 @@ def estimate_vae_working_memory_flux2(
     other than `TILE_OVERLAP_FACTOR` is refused), and the score matrix is priced on the tile too,
     if one is materialized at all. That tile is clamped to the image per axis, as the slices
     `AutoencoderKLFlux2` takes are, and a tile covering the image on both axes is priced as the
-    single pass it runs: the VAE tiles only when a side is strictly larger than the tile.
+    single pass it runs, the whole one: the VAE tiles only when a side is strictly larger than the tile.
 
     Both terms are per sample. `vae.decode` takes whatever batch the latents carry, and a
     ``LatentsField`` is not pinned to one, so the batch has to multiply through: measured at 1024px
@@ -904,7 +934,8 @@ def estimate_vae_working_memory_flux2(
             seq_len=mid_block_seq_len,
         ),
     }
-    return _estimate(VAE_FLUX2_SPEC, features, device)
+    strips = tile_size is None and runs_in_strips(vae, device)
+    return _estimate(VAE_STRIPS_SPEC if strips else VAE_FLUX2_SPEC, features, device)
 
 
 def estimate_vae_working_memory_anima(
@@ -1453,6 +1484,8 @@ def estimate_untiled_vae_decode(
         return _estimate(VAE_FLUX_SPEC, features | {"tile": None, "batch_size": 1}, device)
     if estimator == VAE_FLUX2_SPEC.id:
         return _estimate(VAE_FLUX2_SPEC, features | {"tile": None, "batch_size": 1}, device)
+    if estimator == VAE_STRIPS_SPEC.id:
+        return _estimate(VAE_STRIPS_SPEC, features | {"tile": None, "batch_size": 1}, device)
     if estimator == VAE_SD_SPEC.id:
         sd_features = features | {"tile": None, "batch_size": 1, "vae_class": "AutoencoderKL", "upcast_weight_bytes": 0}
         return _estimate(VAE_SD_SPEC, sd_features, device)
