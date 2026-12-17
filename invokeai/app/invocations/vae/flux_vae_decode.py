@@ -79,7 +79,7 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         # Where the untiled decode would claim most of what the device can give it, tile before it runs: on Windows
         # an allocation that does not fit is paged rather than refused, so the retry below never fires.
-        tile_size, estimated_working_memory = plan_vae_decode_tiling(
+        tile_size, estimated_working_memory, retry_in_default_tiles = plan_vae_decode_tiling(
             vae_info,
             estimate,
             tile_size=self.tile_size,
@@ -114,15 +114,15 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 with scoped_vae_tiling(vae, tile_size):
                     img = decode()
             except RuntimeError as e:
-                if tile_size is not None or not is_oom_error(e):
+                if not retry_in_default_tiles or not is_oom_error(e):
                     raise
                 # The working-memory estimate was insufficient on this system. Retry once with
                 # tiling, which caps the peak allocation regardless of resolution.
                 context.util.signal_progress("VAE decode ran out of memory, retrying tiled")
                 context.logger.warning(
-                    "VAE decode ran out of memory; retrying with tiling. The tiled result is not identical to an "
-                    "untiled decode -- the decoder's normalisation and attention are global, so the difference is "
-                    "spread over the image rather than confined to the seams."
+                    "VAE decode ran out of memory; retrying in tiles of the default size. A tiled result is not "
+                    "identical to an untiled decode -- the decoder's normalisation and attention are global, so the "
+                    "difference is spread over the image rather than confined to the seams."
                 )
                 # Drop the failed attempt's traceback before retrying. It pins that
                 # decode's frames, and their locals hold the full-resolution

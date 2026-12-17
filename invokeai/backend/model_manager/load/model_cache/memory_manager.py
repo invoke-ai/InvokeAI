@@ -31,6 +31,7 @@ from invokeai.backend.util.devices import (
     _host_memory_available,
     device_has_dedicated_vram,
     device_is_integrated_cuda,
+    windows_cuda_free_bytes,
 )
 from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.working_memory import probe
@@ -531,43 +532,46 @@ class MemoryManager:
     def untiled_pass_limit_bytes(self, entry: CacheRecord, vram_fraction: float) -> int | None:
         """The largest single pass of the model of `entry`, in bytes, that its compute device takes without paging, or
         None where it has no such limit (a CPU model, an unknown device size). `untiled_decode_limit_bytes` holds the
-        rule; this supplies what it needs from the cache: the room a pass gets once the cache has given back all it can
-        (`_recoverable_for_pass`) and this cache's own `reserve_vram_gb`, which an embedder can set apart from the global
-        configuration. The caller holds the cache lock.
+        rule; this supplies what it needs from the cache: the room the pass gets beside other programs once the cache
+        has given back all it can (`_room_for_pass`), and this cache's own `reserve_vram_gb`, which an embedder can set
+        apart from the global configuration. The caller holds the cache lock.
         """
         device = entry.cached_model.compute_device
-        recoverable = self._recoverable_for_pass(entry) if device.type == "cuda" else 0
+        free = windows_cuda_free_bytes(device)
         return untiled_decode_limit_bytes(
-            device, vram_fraction, recoverable_bytes=recoverable, reserve_bytes=int(self._reserve_vram_gb * GB)
+            device,
+            vram_fraction,
+            room_bytes=None if free is None else self._room_for_pass(entry, free),
+            reserve_bytes=int(self._reserve_vram_gb * GB),
         )
 
-    def _recoverable_for_pass(self, entry: CacheRecord) -> int:
-        """What the cache can give back on its execution device for one pass of the model of `entry`, in bytes.
+    def _room_for_pass(self, entry: CacheRecord, free: int) -> int:
+        """What one pass of the model of `entry` can take on the execution device, in bytes: the `free` ones and what
+        the cache can give back for it.
 
-        The allocator's unused blocks: all of `reserved - allocated` where the offload returns them (expandable
-        segments, cudaMallocAsync: `_offload_unlocked_models` trims after each move), else the blocks outside inactive
-        splits, which cannot serve a large allocation. The weights of every other record the offload may move, which
-        is every unlocked one. And the record's own weights: those it can stream away if it supports partial loading,
-        else it must be whole on the device, so its resident weights are no room and the missing ones still have to
-        be loaded (negative).
+        The allocator's unused blocks. The weights the offload may move: those of every other unlocked record on the
+        device, and the record's own beyond the `required_weight_bytes` that must be in place while it runs. Required
+        weights that are not resident yet still have to be loaded, so they take room. And free space inside partly used
+        segments (inactive splits): it cannot serve a large allocation and comes back only with the weights around it, so
+        it counts by the share the leaving weights have in what is allocated.
+
+        Two cases can make less room than this says. With `max_cache_vram_gb` set, `lock` offloads for the cap and not
+        for this room. And next to a locked model (a text LLM that runs beside the session), the segments an idle one
+        leaves can stay because small weights of the locked one lie in them.
         """
-        cache = self._cache
-        device = cache.execution_device
-        if expandable_segments_enabled() or self._uses_cuda_async_pool():
-            unused = max(0, torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device))
-        else:
-            unused = self._get_reclaimable_allocator_bytes()
+        device = self._cache.execution_device
         others = sum(
             other.cached_model.cur_vram_bytes()
-            for other in cache._cached_models.values()
+            for other in self._cache._cached_models.values()
             if other is not entry and not other.is_locked
         )
-        model = entry.cached_model
-        if isinstance(model, CachedModelWithPartialLoad):
-            own = model.cur_vram_bytes()
-        else:
-            own = model.cur_vram_bytes() - model.total_bytes()
-        return unused + others + own
+        own = entry.cached_model.cur_vram_bytes() - entry.cached_model.required_weight_bytes()
+        leaving = others + max(own, 0)
+        allocated = torch.cuda.memory_allocated(device)
+        splits = self._inactive_cuda_split_bytes()
+        unused = max(0, torch.cuda.memory_reserved(device) - allocated - splits)
+        returned_splits = splits * min(leaving, allocated) // max(allocated, 1)
+        return free + unused + returned_splits + others + own
 
     def _get_vram_in_use(self) -> int:
         """Get the amount of VRAM currently in use by the cache."""

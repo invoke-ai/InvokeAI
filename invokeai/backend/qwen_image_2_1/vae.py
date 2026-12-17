@@ -15,7 +15,11 @@ import torch
 from PIL import Image
 
 from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
-from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, should_pretile_vae_decode
+from invokeai.backend.util.vae_working_memory import (
+    VAE_PRETILE_VRAM_FRACTION,
+    automatic_tile_size,
+    should_pretile_vae_decode,
+)
 from invokeai.backend.working_memory.coefficients import find_entry, shipped_data
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import SHIPPED_MARGIN, Line, convolution_line
@@ -261,22 +265,26 @@ def choose_tile_size(
 
     `tiled` is the node's request (or `force_tiled_decode`); `auto_tile` (`auto_tiled_decode`) also tiles a frame
     whose untiled peak (`untiled_peak_bytes`) would claim too much of the device. `tile_size` is the node field: 0 picks the
-    largest tile for the device, anything else is floored at `MIN_TILE_SIZE`. An automatic tiling ignores a field that
-    covers the frame, which would run the single pass the check refused.
+    largest tile for the device, anything else is floored at `MIN_TILE_SIZE`. An automatic tiling falls back to the
+    tile for the device where the field's tiles would not fit either (`automatic_tile_size`).
     """
-    if not tiled:
-        if not (
-            auto_tile
-            and should_pretile_vae_decode(
-                vae_info, untiled_peak_bytes(operation, height, width, element_size, vae_info.compute_device)
-            )
-        ):
-            return None
-        if tile_size >= max(height, width):
-            return default_tile_size(operation, vae_info, element_size)
-    if tile_size <= 0:
-        return default_tile_size(operation, vae_info, element_size)
-    return max(tile_size, MIN_TILE_SIZE)
+    device = vae_info.compute_device
+    if not tiled and not (
+        auto_tile
+        and should_pretile_vae_decode(vae_info, untiled_peak_bytes(operation, height, width, element_size, device))
+    ):
+        return None
+    default = default_tile_size(operation, vae_info, element_size)
+    field = max(tile_size, MIN_TILE_SIZE) if tile_size > 0 else default
+    if tiled:
+        return field
+
+    def reserved(tile: int | None) -> int:
+        return estimate_working_memory(operation, height, width, tile, element_size, device).reservation_bytes
+
+    return automatic_tile_size(
+        vae_info, reserved(None), {size: reserved(size) for size in dict.fromkeys((field, default))}
+    )
 
 
 # Opaque content decodes with alpha just under 255, and tiling adds seam noise: untiled fp32 decodes of opaque

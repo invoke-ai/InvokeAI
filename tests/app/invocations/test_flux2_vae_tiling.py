@@ -309,26 +309,28 @@ class TestDecodeTiling:
         assert reservation == _expected_reservation("decode", large_latents, vae, DEFAULT_TILE_SAMPLE_MIN_SIZE)
         assert reservation.reservation_bytes < untiled.reservation_bytes
 
-    def test_a_saved_tile_size_smaller_than_the_frame_is_the_users_choice_for_the_up_front_tiling(
-        self, vae, large_latents
-    ):
-        context = _context(vae, latents=large_latents)
-        with patch(PRETILE, return_value=True):
-            _decode(context, tile_size=256)
-
-        assert vae.seen_tiling[0][1] == 256
-        assert _reservations(context) == [_expected_reservation("decode", large_latents, vae, 256)]
-
-    def test_up_front_tiling_that_would_reserve_more_stays_one_pass_whose_oom_is_retried_tiled(self, vae, latents):
-        """At 528x784 tiles reserve 4.3 GiB against 3.8 untiled (the tiled assembly costs more than it saves), so the
-        decode stays one pass, and an out-of-memory error in it is still retried tiled."""
+    @pytest.mark.parametrize("tiled", [False, True], ids=["saved-field", "requested"])
+    def test_an_oom_in_a_pass_whose_tile_covers_the_frame_is_retried_tiled(self, vae, latents, tiled):
+        """1024px tiles on a 528x784 image are one pass. It stays one where the up-front check refused it, as 512px
+        tiles reserve more (4.04 GiB against 3.50); its out-of-memory error is still retried in them."""
         directly_tiled = _decode(_context(vae, latents=latents), tiled=True)
         vae.seen_tiling.clear()
         _fail_first_call_with_oom(vae, "decode")
         context = _context(vae, latents=latents)
         with patch(PRETILE, return_value=True):
-            after_retry = _decode(context, tile_size=1024)
+            after_retry = _decode(context, tiled=tiled, tile_size=1024)
 
         assert _reservations(context) == [_expected_reservation("decode", latents, vae, None)]
         assert [state[0] for state in vae.seen_tiling] == [False, True]
         assert np.array_equal(after_retry, directly_tiled)
+
+    def test_an_oom_in_up_front_tiles_of_a_saved_size_is_retried_in_default_tiles(self, vae, large_latents):
+        """`tiled` is off, so nobody asked for the 768px tiles the up-front check took from the field: an out-of-memory
+        error in them is not final while 512px tiles need less."""
+        _fail_first_call_with_oom(vae, "decode")
+        context = _context(vae, latents=large_latents)
+        with patch(PRETILE, return_value=True):
+            _decode(context, tile_size=768)
+
+        assert _reservations(context) == [_expected_reservation("decode", large_latents, vae, 768)]
+        assert [state[:2] for state in vae.seen_tiling] == [(True, 768), (True, DEFAULT_TILE_SAMPLE_MIN_SIZE)]

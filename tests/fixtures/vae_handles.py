@@ -6,6 +6,7 @@ free bytes, what the allocator holds) by patching the torch and driver queries; 
 card is touched.
 """
 
+import logging
 import sys
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
@@ -23,18 +24,30 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
     CachedModelWithPartialLoad,
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+    apply_custom_layers_to_model,
+)
 from invokeai.backend.model_manager.memory_capacity import untiled_decode_limit_bytes
 from invokeai.backend.util import devices as devices_module
 
 GIB = 2**30
 
 
-class _Weights(torch.nn.Module):
-    """A module of `size` bytes of weights that take no memory (the meta device)."""
+def _weight(size: int) -> torch.nn.Parameter:
+    return torch.nn.Parameter(torch.empty(size, dtype=torch.uint8, device="meta"), requires_grad=False)
 
-    def __init__(self, size: int):
+
+class _Weights(torch.nn.Module):
+    """`size` bytes of weights that take no memory (the meta device): `required` of them in a module the cache cannot
+    stream (a 3D convolution, as in the video VAEs), the rest in one it can."""
+
+    def __init__(self, size: int, required: int):
         super().__init__()
-        self.weight = torch.nn.Parameter(torch.empty(size, dtype=torch.uint8, device="meta"), requires_grad=False)
+        self.streamed = torch.nn.Linear(1, 1, bias=False, device="meta")
+        self.streamed.weight = _weight(size - required)
+        self.required = torch.nn.Conv3d(1, 1, 1, bias=False, device="meta")
+        self.required.weight = _weight(required)
+        apply_custom_layers_to_model(self)
 
 
 def add_record(
@@ -44,17 +57,19 @@ def add_record(
     device: str | None = None,
     size: int = 160 * 2**20,
     resident: int = 0,
+    required: int = 0,
     partial: bool = True,
     locked: bool = False,
 ) -> CacheRecord:
-    """A record of `size` bytes of weights on `device` (default: the cache's), `resident` of them on the device."""
+    """A record of `size` bytes of weights on `device` (default: the cache's), `resident` of them on the device. With
+    `partial` loading the cache streams all but `required` of them."""
     compute = torch.device(device) if device is not None else cache.execution_device
+    weights = _Weights(size, required)
+    model: CachedModelWithPartialLoad | CachedModelOnlyFullLoad
     if partial:
-        model: CachedModelWithPartialLoad | CachedModelOnlyFullLoad = CachedModelWithPartialLoad(
-            _Weights(size), compute
-        )
+        model = CachedModelWithPartialLoad(weights, compute)
     else:
-        model = CachedModelOnlyFullLoad(_Weights(size), compute, size)
+        model = CachedModelOnlyFullLoad(weights, compute, size)
     model.cur_vram_bytes = lambda: resident  # type: ignore[method-assign]
     record = CacheRecord(key=key, cached_model=model)
     if locked:
@@ -77,12 +92,10 @@ def caches() -> Iterator[Callable[..., ModelCache]]:
             reserve_vram_gb=reserve_vram_gb,
             execution_device="cpu",
             storage_device="cpu",
-            logger=MagicMock(),
+            logger=logging.getLogger(__name__),
             shared_cpu_weights=None,
         )
         cache._execution_device = torch.device(execution_device)
-        # No allocator backend is asked about: tests state what the allocator holds.
-        cache.memory_manager._uses_cuda_async_pool = lambda: False  # type: ignore[method-assign]
         made.append(cache)
         return cache
 
@@ -130,6 +143,8 @@ def untiled_limit_of(vae_info: MagicMock) -> Callable[[float], int | None]:
     in the room (no other records, no unused allocator blocks, no reserve), for nodes tested against a mock."""
 
     def limit(vram_fraction: float) -> int | None:
-        return untiled_decode_limit_bytes(vae_info.compute_device, vram_fraction, recoverable_bytes=0, reserve_bytes=0)
+        device = vae_info.compute_device
+        free = devices_module.windows_cuda_free_bytes(device)
+        return untiled_decode_limit_bytes(device, vram_fraction, room_bytes=free, reserve_bytes=0)
 
     return limit

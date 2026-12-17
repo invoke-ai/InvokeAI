@@ -82,7 +82,7 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         # Where the untiled decode would claim most of what the device can give it, tile before it runs: on Windows
         # an allocation that does not fit is paged rather than refused, so the retry below never fires.
-        tile_size, estimated_working_memory = plan_vae_decode_tiling(
+        tile_size, estimated_working_memory, retry_in_default_tiles = plan_vae_decode_tiling(
             vae_info,
             estimate,
             tile_size=self.tile_size,
@@ -105,21 +105,21 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 with scoped_vae_tiling(vae, tile_size):
                     decoded = decode()
             except RuntimeError as e:
-                if tile_size is not None or not is_oom_error(e):
+                if not retry_in_default_tiles or not is_oom_error(e):
                     raise
                 # The working-memory estimate was insufficient on this system. Retry once with
                 # tiling, which caps the peak allocation regardless of resolution.
                 context.util.signal_progress("VAE decode ran out of memory, retrying tiled")
                 context.logger.warning(
-                    "VAE decode ran out of memory; retrying with tiling. The tiled result is not identical to an "
-                    "untiled decode -- the decoder's normalisation and attention are global, so the difference is "
-                    "spread over the image rather than confined to the seams."
+                    "VAE decode ran out of memory; retrying in tiles of the default size. A tiled result is not "
+                    "identical to an untiled decode -- the decoder's normalisation and attention are global, so the "
+                    "difference is spread over the image rather than confined to the seams."
                 )
                 # The traceback pins the failed attempt's activations; see the FLUX.1 decode node.
                 e.__traceback__ = None
                 MemoryManager.reclaim_unused_memory(collect_cycles=False)
-                # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off, or
-                # one that covers the frame.
+                # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off. It may
+                # cover the frame, or be the size that just failed.
                 with scoped_vae_tiling(vae, 0):
                     decoded = decode()
 

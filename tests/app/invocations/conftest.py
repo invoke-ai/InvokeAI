@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import torch
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 
 from invokeai.app.services.shared.invocation_context import ModelsInterface
@@ -54,6 +55,27 @@ def _build_flux_shaped_vae() -> AutoencoderKL:
 def flux_shaped_vae() -> Callable[[], AutoencoderKL]:
     """Factory, not an instance: a test that needs two independent VAEs should not share one."""
     return _build_flux_shaped_vae
+
+
+def _fail_first_decode(vae: AutoencoderKL, error: Exception | None = None) -> None:
+    decode = vae.decode.side_effect
+    calls: list[None] = []
+
+    def fail_then_succeed(*args, **kwargs):
+        calls.append(None)
+        result = decode(*args, **kwargs)
+        if len(calls) == 1:
+            raise error or torch.cuda.OutOfMemoryError("CUDA out of memory")
+        return result
+
+    vae.decode.side_effect = fail_then_succeed
+
+
+@pytest.fixture
+def fail_first_decode() -> Callable[..., None]:
+    """Makes the first call of a VAE's mocked `decode` run out of memory (or raise the given error) after it did what
+    the mock does; later calls return as before."""
+    return _fail_first_decode
 
 
 def _fixed_working_memory(reservation_bytes: int) -> WorkingMemoryEstimate:

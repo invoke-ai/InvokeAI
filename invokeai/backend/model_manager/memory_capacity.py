@@ -14,7 +14,6 @@ from invokeai.backend.util.devices import (
     TorchDevice,
     device_has_dedicated_vram,
     device_is_integrated_cuda,
-    windows_cuda_free_bytes,
 )
 
 
@@ -66,22 +65,22 @@ def _resident_capacity_bytes(device: torch.device, total: int) -> int:
 
 
 def untiled_decode_limit_bytes(
-    device: torch.device, vram_fraction: float, *, recoverable_bytes: int, reserve_bytes: int
+    device: torch.device, vram_fraction: float, *, room_bytes: int | None, reserve_bytes: int
 ) -> int | None:
     """The largest untiled VAE decode, in bytes, that `device` takes without paging; None where there is no such limit
-    (`execution_capacity_bytes` for ``vae_pretile``). The model cache supplies `recoverable_bytes` and `reserve_bytes`
+    (`execution_capacity_bytes` for ``vae_pretile``). The model cache supplies `room_bytes` and `reserve_bytes`
     (`MemoryManager.untiled_pass_limit_bytes`).
 
     The smaller of two figures. One is `vram_fraction` of the capacity: a decode that fits beside what is not ours is
     tiled as before, on every platform (a tiled decode is not pixel-identical). The other is the room the decode has
     beside what is not ours, less `reserve_bytes`, which the model cache keeps free too. The room is the capacity,
-    and on Windows with an NVIDIA card at most NVML's free figure (`windows_cuda_free_bytes`) plus the
-    `recoverable_bytes` the cache can give back for this decode: what this process holds is not all of that, since
-    locked models, the decode's own weights and live tensors stay. The fraction is not applied to the room: it is
-    already net of the desktop and the driver. Nor is `_WINDOWS_UNOBTAINABLE_FREE_BYTES` taken off: most estimates
-    carry a margin of their own, and counting both would tile decodes that fit (a 1536px FLUX.2 decode on a 12 GiB
-    card). The Qwen-Image VAE's estimates are bare measured peaks, so a decode within about 0.5 GiB of the limit can
-    still page.
+    and at most `room_bytes` where other programs' memory is known (Windows with an NVIDIA card), else None: NVML's free
+    figure (`windows_cuda_free_bytes`) and what the cache can give back for this decode. What this process holds is not
+    all of that, since locked models, the decode's own weights and live tensors stay. The fraction is not applied to the
+    room: it is already net of the desktop and the driver. Nor is `_WINDOWS_UNOBTAINABLE_FREE_BYTES` taken off: most
+    estimates carry a margin of their own, and counting both would tile decodes that fit (a 1536px FLUX.2 decode on a
+    12 GiB card). The Qwen-Image VAE's estimates are bare measured peaks, so a decode within about 0.5 GiB of the limit
+    can still page.
 
     While some of our own memory is paged out, the NVML room reads too high by that amount. `wddm.process_paged_bytes`
     cannot correct it: on CUDA it also counts page-locked host memory.
@@ -89,11 +88,7 @@ def untiled_decode_limit_bytes(
     capacity = execution_capacity_bytes(device, purpose="vae_pretile")
     if capacity is None:
         return None
-    room = capacity
-    if device.type == "cuda":
-        free_beside_others = windows_cuda_free_bytes(device)
-        if free_beside_others is not None:
-            room = min(room, free_beside_others + recoverable_bytes)
+    room = capacity if room_bytes is None else min(capacity, room_bytes)
     return min(int(vram_fraction * capacity), max(room - reserve_bytes, 0))
 
 

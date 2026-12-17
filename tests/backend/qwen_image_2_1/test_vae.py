@@ -3,6 +3,7 @@ reference -- and the tile geometry it runs in."""
 
 from types import SimpleNamespace
 
+import accelerate
 import numpy as np
 import pytest
 import torch
@@ -149,8 +150,9 @@ def _measured(
 
 def _pin(monkeypatch: pytest.MonkeyPatch, conv_backend: str, allocator: str = "native", os: str = "linux") -> None:
     """Pin the platform a `GPU` estimate prices: the convolution backend, and the allocator and OS rather than the
-    host's allocator backend and variables."""
+    host's allocator backend and variables. No host's video-memory budget either: a test's card is as large as it says."""
     monkeypatch.setattr(torch.version, "hip", "10.0.0" if conv_backend == "miopen" else None)
+    monkeypatch.setattr(wddm, "local_video_memory", lambda device: None)
     monkeypatch.setattr(
         platform_module, "_allocator_for", lambda device: allocator if device.type == "cuda" else "native"
     )
@@ -308,6 +310,7 @@ def test_on_rocm_the_tiling_decision_follows_the_measured_untiled_curve(
     # reads its own curve, not the decode's (32.6 GiB at 1536px).
     ceiling = (decode_1024 + _reserved("decode", 1024, None, 2, GPU)) // 2
     monkeypatch.setattr(vae_module, "should_pretile_vae_decode", lambda vae_info, needed: needed > ceiling)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(total_memory=48 * GIB))
     assert choose_tile_size("decode", 1024, 1024, 2, vae_on("cuda"), tiled=False, tile_size=768, auto_tile=True) is None
     assert untiled_peak_bytes("encode", 1536, 1536, 2, GPU) == _measured(_W7900, "encode", "bf16", 1536, 1536)
     assert choose_tile_size("encode", 1536, 1536, 2, vae_on("cuda"), tiled=False, tile_size=768, auto_tile=True) is None
@@ -469,7 +472,6 @@ def test_on_nvidia_the_tiling_decision_grows_from_the_measured_point(
     size: int, total_gib: int, tiled: bool, allocator: str, monkeypatch: pytest.MonkeyPatch, vae_on
 ) -> None:
     _pin(monkeypatch, "cudnn", allocator)
-    monkeypatch.setattr(wddm, "local_video_memory", lambda device: None)
     monkeypatch.setattr(
         torch.cuda, "get_device_properties", lambda device: SimpleNamespace(total_memory=total_gib * GIB)
     )
@@ -482,7 +484,6 @@ def test_on_nvidia_a_1024px_decode_tiles_on_its_measured_bytes(
     total_gib: float, expected: int | None, monkeypatch: pytest.MonkeyPatch, vae_on
 ) -> None:
     _pin(monkeypatch, "cudnn")
-    monkeypatch.setattr(wddm, "local_video_memory", lambda device: None)
     total = int(total_gib * GIB)
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: SimpleNamespace(total_memory=total))
     # The tiling ceiling is 90% of the card: 9.18e9 bytes of 9.5 GiB, 8.99e9 of 9.3 GiB, around the 8997956485 measured.
@@ -744,36 +745,60 @@ def test_a_reference_encodes_exactly_as_the_pipeline_preprocesses_it() -> None:
     assert torch.equal(to_vae_input(to_reference(image), keep_alpha=True), expected.float())
 
 
-def test_under_memory_pressure_the_picked_tile_fits_the_room_the_check_allowed(
-    vae_on, windows_nvidia_card, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("height", "width", "field", "expected"),
+    [
+        (1024, 1024, 0, 768),
+        (1024, 1024, 2048, 768),
+        (1024, 1024, 512, 512),
+        (896, 1152, 1024, 768),
+    ],
+    ids=["no-field", "field-covers-the-frame", "field-fits", "fields-tiles-do-not-fit"],
+)
+def test_up_front_tiling_picks_tiles_that_fit_the_room_the_check_allowed(
+    height: int, width: int, field: int, expected: int, vae_on, windows_nvidia_card, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A 24 GiB card with another program next to us: NVML reads 7 GiB free. A 1024px bf16 decode peaks at 8.38 GiB,
-    so the check asks for tiling. Half the card (12 GiB) would pick the 1024px tile, which is the whole frame and
-    reserves the untiled 8.8 GiB; against the room the check used, the tile is 768px."""
+    """A 24 GiB card with another program next to us: NVML reads 7 GiB free, less than these bf16 decodes peak at
+    (8.38 GiB at 1024x1024). Half the card (12 GiB) would allow 1024px tiles, but they cover the square frame, and one
+    of them reserves 8.05 GiB of the wide one's 8.67. A saved field counts only if its tiles fit; asked for with
+    `tiled`, it is taken as it is."""
     _pin(monkeypatch, "cudnn", "native", "windows")
     windows_nvidia_card["free"] = 7 * GIB
     vae = vae_on("cuda")
 
-    tile = choose_tile_size("decode", 1024, 1024, 2, vae, tiled=False, tile_size=0, auto_tile=True)
+    def choose(tiled: bool) -> int | None:
+        return choose_tile_size("decode", height, width, 2, vae, tiled=tiled, tile_size=field, auto_tile=True)
 
-    assert tile == 768
-    assert _reserved("decode", 1024, tile, 2, GPU) <= 7 * GIB
-    assert _reserved("decode", 1024, None, 2, GPU) > 7 * GIB
+    assert choose(tiled=False) == expected
+    assert estimate_working_memory("decode", height, width, expected, 2, GPU).reservation_bytes <= 7 * GIB
+    if field:
+        assert choose(tiled=True) == field
 
 
+@pytest.mark.parametrize(("tile", "in_tiles"), [(768, True), (1024, False), (None, False)])
 @pytest.mark.parametrize("operation", ["decode", "encode"])
-def test_a_tile_field_that_covers_the_frame_does_not_stop_the_up_front_tiling(
-    operation: str, vae_on, windows_nvidia_card, monkeypatch: pytest.MonkeyPatch
+def test_diffusers_tiles_a_frame_exactly_where_it_is_priced_in_tiles(
+    operation: str, tile: int | None, in_tiles: bool
 ) -> None:
-    """`tiled` off and a saved field of 2048 on a 1024px frame: tiles of that size are the whole frame, the single
-    pass the check refused. A field the user asked for with `tiled` is taken as it is."""
-    _pin(monkeypatch, "cudnn", "native", "windows")
-    windows_nvidia_card["free"] = 7 * GIB
-    vae = vae_on("cuda")
-    monkeypatch.setattr(vae_module, "untiled_peak_bytes", lambda *args: 10 * GIB)
+    """A 1024x1024 frame on the real VAE class: which path its own size check takes, without running the model."""
+    with accelerate.init_empty_weights():
+        vae = AutoencoderKLQwenImage21()
+    taken: list[str] = []
 
-    automatic = choose_tile_size(operation, 1024, 1024, 2, vae, tiled=False, tile_size=2048, auto_tile=True)
-    asked = choose_tile_size(operation, 1024, 1024, 2, vae, tiled=True, tile_size=2048, auto_tile=True)
+    def stop(path: str):
+        def forward(*args, **kwargs):
+            taken.append(path)
+            raise RuntimeError("stop before the model runs")
 
-    assert automatic == default_tile_size(operation, vae, 2) < 1024
-    assert asked == 2048
+        return forward
+
+    vae.tiled_decode = vae.tiled_encode = stop("tiles")
+    vae.decoder.forward = vae.encoder.forward = stop("one pass")
+    latents = torch.empty(1, vae.config.z_dim, 1, 64, 64, device="meta")
+    image = torch.empty(1, 4, 1, 1024, 1024, device="meta")
+    with patch_qwen_image_vae_tiling(vae, tile, SPATIAL_SCALE), pytest.raises(RuntimeError, match="stop before"):
+        vae.decode(latents) if operation == "decode" else vae.encode(image)
+
+    assert taken == ["tiles" if in_tiles else "one pass"]
+    priced = estimate_working_memory(operation, 1024, 1024, tile, 2, CPU)
+    assert (priced.features["tile"] is not None) is in_tiles

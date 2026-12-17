@@ -3,7 +3,6 @@ from einops import rearrange
 from PIL import Image
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
-from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
 from invokeai.app.invocations.fields import (
     FieldDescriptions,
     Input,
@@ -24,8 +23,9 @@ from invokeai.backend.util.qwen_image_vae import (
     resolve_qwen_image_vae_tile_size,
 )
 from invokeai.backend.util.vae_working_memory import (
+    automatic_tile_size,
     estimate_vae_working_memory_qwen_image,
-    qwen_image_untiled_decode_peak_bytes,
+    qwen_image_decode_peak_bytes,
     should_pretile_vae_decode,
 )
 
@@ -67,11 +67,24 @@ class QwenImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
         # Resolved against a constant rather than the module's current tile_sample_min_height, which a
         # previous invocation (including the Anima decode node, which shares this VAE instance) may
         # have overwritten.
-        effective_tile_size = resolve_qwen_image_vae_tile_size(self.tile_size) if tiled else None
+        field_tile_size = resolve_qwen_image_vae_tile_size(self.tile_size)
+        effective_tile_size = field_tile_size if tiled else None
+
         # NOTE: vae_info.model may be an AutoencoderKLWan (a native-layout qwen_image_vae single file is
         # classified with the Anima base); it is reinterpreted as AutoencoderKLQwenImage inside the
-        # model_on_device context below. The working-memory estimate only reads tensor shape + element
-        # size, so it is safe to run on either class here.
+        # model_on_device context below. The peak and the working-memory estimate only read tensor shape + element
+        # size, so it is safe to run them on either class here.
+        if not tiled and config.auto_tiled_decode:
+            # Whether to tile, and how, is priced from the measured peaks, not from the reservation below: that one
+            # carries the headroom and cross-card conservatism a reservation needs, and tiling is not pixel-identical.
+            def peak(tile_size: int | None) -> int:
+                return qwen_image_decode_peak_bytes(latents, vae_info.model, vae_info.compute_device, tile_size)
+
+            untiled_peak = peak(None)
+            if should_pretile_vae_decode(vae_info, untiled_peak):
+                # The saved field first, then the default size where the field's tiles would not fit either.
+                sizes = dict.fromkeys((field_tile_size, resolve_qwen_image_vae_tile_size(0)))
+                effective_tile_size = automatic_tile_size(vae_info, untiled_peak, {size: peak(size) for size in sizes})
         estimated_working_memory = estimate_vae_working_memory_qwen_image(
             operation="decode",
             image_tensor=latents,
@@ -79,27 +92,6 @@ class QwenImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard)
             tile_size=effective_tile_size,
             device=vae_info.compute_device,
         )
-        # The tiling decision is priced from the measured peak, not from the reservation above: that one carries the
-        # headroom and cross-card conservatism a reservation needs, and tiling is not pixel-identical.
-        if (
-            not tiled
-            and config.auto_tiled_decode
-            and should_pretile_vae_decode(
-                vae_info,
-                qwen_image_untiled_decode_peak_bytes(latents, vae_info.model, vae_info.compute_device),
-            )
-        ):
-            tiled = True
-            # A saved field that covers the frame would run the single pass the check refused.
-            covers_frame = self.tile_size >= LATENT_SCALE_FACTOR * max(latents.shape[-2:])
-            effective_tile_size = resolve_qwen_image_vae_tile_size(0 if covers_frame else self.tile_size)
-            estimated_working_memory = estimate_vae_working_memory_qwen_image(
-                operation="decode",
-                image_tensor=latents,
-                vae=vae_info.model,
-                tile_size=effective_tile_size,
-                device=vae_info.compute_device,
-            )
         with vae_info.model_on_device(working_mem_bytes=estimated_working_memory) as (_, vae):
             context.util.signal_progress("Running VAE")
             # A native-layout qwen_image_vae single file is classified with the Anima base and loaded

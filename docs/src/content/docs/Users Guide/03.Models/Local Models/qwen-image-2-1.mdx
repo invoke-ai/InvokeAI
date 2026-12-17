@@ -58,10 +58,10 @@ Measured on an RTX 4090 at 1024×1024:
 
 The text encoder runs first and is unloaded from the GPU when the transformer needs the room. At 2048×2048 the bf16 transformer needs 15.5 GB and 3.7 s per step.
 
-Decoding and encoding images needs no settings: Invoke decodes an image in one piece when it fits on the card, and otherwise in tiles, deciding before it starts. For a bf16 decode, the default:
+Decoding and encoding images needs no settings: Invoke decodes an image in one piece when it fits on the card, and otherwise in tiles, deciding before it starts. For a bf16 decode, the default (a little less on NVIDIA cards under Windows, see below):
 
 - **8 GiB cards** decode up to about 704×704 to 800×800 (AMD) or 928×928 (NVIDIA) in one piece, larger images in 512-pixel tiles.
-- **10 to 11 GiB cards** decode 1024×1024 in one piece on NVIDIA (up to 1056×1056 to 1088×1088), and up to 768×768 to 960×960 on AMD, larger images in 512-pixel tiles.
+- **10 to 11 GiB cards** decode 1024×1024 in one piece on NVIDIA (up to 1056×1056 to 1088×1088; a 10 GiB card under Windows up to about 960×960), and up to 768×768 to 960×960 on AMD, larger images in 512-pixel tiles.
 - **12 to 16 GiB cards** decode 1024×1024 in one piece on NVIDIA, and on AMD from 16 GiB; on Windows with the native allocator it takes 20 GiB.
 - **20 to 24 GiB cards** decode up to 1120×1120 to 1664×1664 in one piece, larger images in 768- or 1024-pixel tiles.
 - **32 GiB cards and larger** decode at least 1280×1280 in one piece, larger images in 768- or 1024-pixel tiles.
@@ -80,7 +80,7 @@ Two figures decide this. The **peak** is the most memory a decode uses at once, 
 | 32 GiB | 1920 px, 1024 tiles | 1440 px, 768 tiles | 1600 px, 1024 tiles | 1280 px, 768 tiles |
 | 48 GiB | 2368 px, 1024 tiles | 1760 px, 1024 tiles | 1952 px, 1024 tiles | 1568 px, 1024 tiles |
 
-Each cell is the largest square image, on the 32-pixel grid, decoded in one piece, and the tile size larger images use. Other shapes go by their number of pixels. The Windows columns assume Windows grants Invoke what it granted on the RX 9060 XT with nothing else on the card, about 15 GiB of 16 GiB; with other programs using the card it grants less, and larger images are tiled. On Windows, Invoke runs AMD cards with PyTorch's expandable segments; setting `pytorch_cuda_alloc_conf: "expandable_segments:False"` (see [Settings](/configuration/optimization/low-vram-mode/#settings)) selects the native allocator, which needs more memory for the same decode (14.06 GiB peak at 1024×1024).
+Each cell is the largest square image, on the 32-pixel grid, decoded in one piece, and the tile size larger images use. Other shapes go by their number of pixels. The NVIDIA column is the limit of the card itself. On Windows, Invoke also subtracts what the desktop and other programs hold and the 0.55 GiB of the VAE's weights that have to stay on the card, so smaller cards decode a little less in one piece: with 1.5 to 2 GiB held, 800 to 832 px on 8 GiB, 960 to 992 px on 10 GiB, 1088 to 1120 px on 12 GiB and 1312 px on 16 GiB. From 20 GiB on the column applies as it is. The AMD columns for Windows assume Windows grants Invoke what it granted on the RX 9060 XT with nothing else on the card, about 15 GiB of 16 GiB; with other programs using the card it grants less, and larger images are tiled. On Windows, Invoke runs AMD cards with PyTorch's expandable segments; setting `pytorch_cuda_alloc_conf: "expandable_segments:False"` (see [Settings](/configuration/optimization/low-vram-mode/#settings)) selects the native allocator, which needs more memory for the same decode (14.06 GiB peak at 1024×1024).
 
 With `precision: float32` a 1024×1024 decode reserves 16.2 GiB on NVIDIA to 19.8 GiB on AMD, and tiles are smaller; on an 8 GiB AMD card on Linux a 512-pixel float32 tile reserves 6.84 GiB, which with the VAE's 1.26 GiB of weights is more than the card holds. Encoding an image for image-to-image, inpainting or outpainting is tiled the same way; on AMD it needs much less than a decode (3.8 to 4.9 GiB reserved at 1024×1024 in bf16). Measured at 2048×2048, 1024-pixel tiles came close to an untiled decode (47.7 dB PSNR), while 256-pixel tiles left visible seams (35.6 dB). See also [Tiled VAE decode and encode](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode).
 
