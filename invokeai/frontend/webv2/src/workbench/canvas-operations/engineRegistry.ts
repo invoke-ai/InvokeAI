@@ -44,6 +44,8 @@ export interface EngineRegistry {
   getOrCreateEngine(projectId: string, deps: EngineDeps, createEngine: typeof createCanvasEngine): CanvasEngine;
   getEngine(projectId: string): CanvasEngine | undefined;
   releaseEngine(projectId: string): void;
+  /** Resolves with the project's engine once one exists, or `undefined` after `timeoutMs` without one. */
+  waitForEngine(projectId: string, timeoutMs: number): Promise<CanvasEngine | undefined>;
 }
 
 interface RegistryEntry {
@@ -71,6 +73,7 @@ export const createEngineRegistry = (
   const timers = options.timers ?? defaultTimers;
   const entries = new Map<string, RegistryEntry>();
   const carries = new Map<string, EngineCarry>();
+  const engineWaiters = new Map<string, Set<(engine: CanvasEngine) => void>>();
 
   const keepCarry = (projectId: string, engine: CanvasEngine): void => {
     const { dropped = 0, evicted, future, past } = engine.history.getEntries();
@@ -192,6 +195,11 @@ export const createEngineRegistry = (
         refCount: 1,
         releaseLiveEngine,
       });
+      const waiters = engineWaiters.get(projectId);
+      engineWaiters.delete(projectId);
+      for (const resolve of waiters ?? []) {
+        resolve(engine);
+      }
       return engine;
     },
     releaseEngine: (projectId) => {
@@ -207,6 +215,26 @@ export const createEngineRegistry = (
       const generation = entry.generation;
       entry.cooldown = entry.engine.lifecycle.beginCooldown();
       scheduleDisposal(projectId, entry, generation);
+    },
+    waitForEngine: (projectId, timeoutMs) => {
+      const existing = entries.get(projectId)?.engine;
+      if (existing || timeoutMs <= 0) {
+        return Promise.resolve(existing);
+      }
+      return new Promise((resolve) => {
+        const waiters = engineWaiters.get(projectId) ?? new Set();
+        const settle = (engine: CanvasEngine | undefined): void => {
+          timers.clearTimeout(handle);
+          waiters.delete(settle);
+          if (waiters.size === 0 && engineWaiters.get(projectId) === waiters) {
+            engineWaiters.delete(projectId);
+          }
+          resolve(engine);
+        };
+        const handle = timers.setTimeout(() => settle(undefined), timeoutMs);
+        waiters.add(settle);
+        engineWaiters.set(projectId, waiters);
+      });
     },
   };
 };
@@ -225,3 +253,7 @@ export const releaseEngine = defaultRegistry.releaseEngine;
 /** Queries the default registry without constructing an engine or acquiring a lease. */
 export const getCanvasEngine = (projectId: string): PublicCanvasEngine | undefined =>
   defaultRegistry.getEngine(projectId);
+
+/** The project's engine once its Canvas mounts one, without acquiring a lease; `undefined` after `timeoutMs`. */
+export const waitForCanvasEngine = (projectId: string, timeoutMs: number): Promise<PublicCanvasEngine | undefined> =>
+  defaultRegistry.waitForEngine(projectId, timeoutMs);

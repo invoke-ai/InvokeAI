@@ -1,0 +1,470 @@
+"""Router for pushing layers, a bounding box and a destination board into a user's canvas.
+
+The canvas counterpart of `video_recall.py`. The request is validated and resolved here, then delivered to one
+editor tab of the caller as a `canvas_recall_requested` event; that tab applies it through its own canvas commands
+(so undo and autosave behave as for a user edit) and reports back, which this endpoint waits for.
+"""
+
+import asyncio
+import io
+import traceback
+import uuid
+from typing import Annotated, Literal, Optional
+
+from fastapi import Body, HTTPException, Path, Query, Request, UploadFile
+from fastapi.routing import APIRouter
+from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
+from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.routers._access import assert_board_write_access, assert_image_read_access, assert_project_owned
+from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
+from invokeai.app.api.sockets import CanvasRecallStatus, SocketIO, TooManyPendingCanvasRecallsError
+from invokeai.app.services.events.events_common import (
+    CanvasRecallBbox,
+    CanvasRecallInpaintMask,
+    CanvasRecallMode,
+    CanvasRecallRasterLayer,
+    CanvasRecallRegionalGuidance,
+    CanvasRecallRequestedEvent,
+)
+from invokeai.app.services.image_files.image_files_common import ImageFileNotFoundException
+from invokeai.app.services.image_records.image_records_common import (
+    ImageCategory,
+    ImageRecordNotFoundException,
+    ResourceOrigin,
+)
+
+canvas_recall_router = APIRouter(prefix="/v1/recall/canvas", tags=["recall"])
+
+MAX_LAYERS_PER_KIND = 32
+MAX_CANVAS_DIMENSION = 16384
+MAX_CANVAS_COORDINATE = 100_000
+MAX_LAYER_SCALE = 16.0
+MAX_PROMPT_LENGTH = 10_000
+MAX_RECALL_TIMEOUT_SECONDS = 120.0
+
+# `failed` reasons the editor reports only before it changes the canvas. Any other failure, `error` included, may
+# follow committed layers that reference the recall's converted masks.
+NOTHING_COMMITTED_FAILURE_REASONS = frozenset(
+    {
+        "invalid_payload",
+        "account_changed",
+        "no_active_project",
+        "project_mismatch",
+        "editing_locked",
+        "stale_document",
+    }
+)
+
+MediaName = Annotated[str, StringConstraints(min_length=1, max_length=255)]
+LayerName = Annotated[str, StringConstraints(max_length=255)]
+Prompt = Annotated[str, StringConstraints(max_length=MAX_PROMPT_LENGTH)]
+Coordinate = Annotated[int, Field(ge=-MAX_CANVAS_COORDINATE, le=MAX_CANVAS_COORDINATE)]
+Dimension = Annotated[int, Field(gt=0, le=MAX_CANVAS_DIMENSION)]
+MaskMode = Literal["auto", "luminance", "alpha"]
+
+_MASK_MODE_DESCRIPTION = (
+    "How the mask image marks masked pixels. `alpha`: opaque pixels are masked. `luminance`: white pixels are"
+    " masked, black ones are not. `auto` (default): `alpha` when the image has transparency, else `luminance`."
+)
+
+
+class CanvasRecallBboxParameter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x: Coordinate = Field(description="Left edge of the bounding box, in canvas pixels")
+    y: Coordinate = Field(description="Top edge of the bounding box, in canvas pixels")
+    width: Dimension = Field(description="Width of the bounding box")
+    height: Dimension = Field(description="Height of the bounding box")
+
+
+class CanvasRecallRasterLayerParameter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    image_name: MediaName = Field(description="The name of a gallery image")
+    x: Coordinate = Field(default=0, description="Canvas x of the layer's top-left corner")
+    y: Coordinate = Field(default=0, description="Canvas y of the layer's top-left corner")
+    width: Optional[Dimension] = Field(
+        default=None, description="Display width; alone, it scales the image keeping its aspect ratio"
+    )
+    height: Optional[Dimension] = Field(
+        default=None, description="Display height; alone, it scales the image keeping its aspect ratio"
+    )
+    scale: Optional[float] = Field(
+        default=None, gt=0, le=MAX_LAYER_SCALE, description="Uniform scale factor; excludes width and height"
+    )
+    name: Optional[LayerName] = Field(default=None, description="The layer's name")
+
+    @model_validator(mode="after")
+    def _scale_excludes_size(self) -> "CanvasRecallRasterLayerParameter":
+        if self.scale is not None and (self.width is not None or self.height is not None):
+            raise ValueError("give either scale or width/height, not both")
+        return self
+
+
+class CanvasRecallRegionalGuidanceParameter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mask_image_name: MediaName = Field(description="The name of the mask image, e.g. from the mask upload endpoint")
+    x: Coordinate = Field(default=0, description="Canvas x of the mask's top-left corner")
+    y: Coordinate = Field(default=0, description="Canvas y of the mask's top-left corner")
+    mask_mode: MaskMode = Field(default="auto", description=_MASK_MODE_DESCRIPTION)
+    positive_prompt: Optional[Prompt] = Field(default=None, description="The region's positive prompt")
+    negative_prompt: Optional[Prompt] = Field(default=None, description="The region's negative prompt")
+    name: Optional[LayerName] = Field(default=None, description="The layer's name")
+
+
+class CanvasRecallInpaintMaskParameter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mask_image_name: MediaName = Field(description="The name of the mask image, e.g. from the mask upload endpoint")
+    x: Coordinate = Field(default=0, description="Canvas x of the mask's top-left corner")
+    y: Coordinate = Field(default=0, description="Canvas y of the mask's top-left corner")
+    mask_mode: MaskMode = Field(default="auto", description=_MASK_MODE_DESCRIPTION)
+    name: Optional[LayerName] = Field(default=None, description="The layer's name")
+
+
+class CanvasRecallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: Optional[MediaName] = Field(
+        default=None, description="Apply only if this is the editor's active project; one of the caller's projects"
+    )
+    layout_edit: bool = Field(default=True, description="Switch the editor to the Edit layout")
+    board_id: Optional[MediaName] = Field(
+        default=None,
+        description="Select this gallery board and make it the generation destination; `none` is Uncategorized",
+    )
+    mode: CanvasRecallMode = Field(
+        default="append",
+        description="`append` adds to the canvas; `replace` clears it first, leaving an undo point to restore it",
+    )
+    bbox: Optional[CanvasRecallBboxParameter] = Field(default=None, description="The bounding box to set")
+    fit_viewport: bool = Field(default=False, description="Fit the viewport to the canvas after applying")
+    raster_layers: list[CanvasRecallRasterLayerParameter] = Field(
+        default_factory=list, max_length=MAX_LAYERS_PER_KIND, description="Raster layers to add, bottom to top"
+    )
+    regional_guidance: list[CanvasRecallRegionalGuidanceParameter] = Field(
+        default_factory=list, max_length=MAX_LAYERS_PER_KIND, description="Regional guidance layers to add"
+    )
+    inpaint_masks: list[CanvasRecallInpaintMaskParameter] = Field(
+        default_factory=list, max_length=MAX_LAYERS_PER_KIND, description="Inpaint masks to add"
+    )
+
+
+class CanvasRecallResponse(BaseModel):
+    status: CanvasRecallStatus = Field(
+        description=(
+            "`applied` or `failed`: the editor tab's report. `unconfirmed`: the tab did not report in time, or"
+            " closed. `no_editor`: the caller has no open editor tab, so nothing was sent"
+        )
+    )
+    request_id: str = Field(description="The recall's id, as sent to the editor tab")
+    queue_id: str = Field(description="The queue id the recall was made on")
+    reason: Optional[str] = Field(default=None, description="Why the recall failed or is unconfirmed, a short code")
+    layers_added: Optional[int] = Field(default=None, description="How many layers the tab added, as it reported")
+
+
+class CanvasRecallMaskUploadResponse(BaseModel):
+    image_name: str = Field(description="The stored mask's image name, to reference as `mask_image_name`")
+    width: int = Field(description="The mask's width in pixels")
+    height: int = Field(description="The mask's height in pixels")
+
+
+def _image_dimensions(image_name: str, current_user: CurrentUserOrDefault) -> tuple[int, int]:
+    if not ApiDependencies.invoker.services.image_records.exists(image_name):
+        raise HTTPException(status_code=404, detail=f"Image not found: {image_name}")
+    assert_image_read_access(image_name, current_user)
+    try:
+        record = ApiDependencies.invoker.services.image_records.get(image_name)
+    except ImageRecordNotFoundException:
+        raise HTTPException(status_code=404, detail=f"Image not found: {image_name}")
+    return record.width, record.height
+
+
+def _layer_scale(layer: CanvasRecallRasterLayerParameter, width: int, height: int) -> tuple[float, float]:
+    if layer.scale is not None:
+        return layer.scale, layer.scale
+    if layer.width is not None and layer.height is not None:
+        return layer.width / width, layer.height / height
+    if layer.width is not None:
+        return layer.width / width, layer.width / width
+    if layer.height is not None:
+        return layer.height / height, layer.height / height
+    return 1.0, 1.0
+
+
+def _is_alpha_mask(image: Image.Image) -> bool:
+    """Whether the image marks its mask with transparency: it has an alpha channel that is not fully opaque."""
+    if "A" not in image.getbands() and "transparency" not in image.info:
+        return False
+    min_alpha, _ = image.convert("RGBA").getchannel("A").getextrema()
+    return min_alpha < 255
+
+
+def _luminance_to_alpha(image: Image.Image) -> Image.Image:
+    """White pixels become opaque (masked), black ones transparent. Transparent input pixels count as black."""
+    rgba = image.convert("RGBA")
+    luminance = Image.alpha_composite(Image.new("RGBA", rgba.size, (0, 0, 0, 255)), rgba).convert("L")
+    white = Image.new("L", rgba.size, 255)
+    return Image.merge("RGBA", (white, white, white, luminance))
+
+
+def _normalize_mask(
+    image_name: str, size: tuple[int, int], mask_mode: MaskMode, current_user: CurrentUserOrDefault
+) -> tuple[str, int, int]:
+    """The name and size of an image whose alpha channel is the mask, as the canvas reads masks.
+
+    The image itself when it already is one (or `alpha` is asked for); otherwise a new canvas asset derived from it.
+    """
+    width, height = size
+    if mask_mode == "alpha":
+        return image_name, width, height
+    images = ApiDependencies.invoker.services.images
+    try:
+        image = images.get_pil_image(image_name)
+    except ImageFileNotFoundException:
+        raise HTTPException(status_code=404, detail=f"Image file not found: {image_name}")
+    if mask_mode == "auto" and _is_alpha_mask(image):
+        return image_name, width, height
+    try:
+        mask = images.create(
+            image=_luminance_to_alpha(image),
+            image_origin=ResourceOrigin.INTERNAL,
+            image_category=ImageCategory.OTHER,
+            is_intermediate=False,
+            user_id=current_user.user_id,
+        )
+    except Exception:
+        ApiDependencies.invoker.services.logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Failed to convert mask image: {image_name}")
+    return mask.image_name, mask.width, mask.height
+
+
+def _validate_request(request: CanvasRecallRequest, current_user: CurrentUserOrDefault) -> dict[str, tuple[int, int]]:
+    """Check everything the recall touches before anything is created or sent. Returns each image's size."""
+    assert_image_move_maintenance_inactive()
+    assert_project_owned(request.project_id, current_user)
+    if request.board_id is not None and request.board_id != "none":
+        assert_board_write_access(request.board_id, current_user)
+    names = [layer.image_name for layer in request.raster_layers]
+    names += [mask.mask_image_name for mask in [*request.regional_guidance, *request.inpaint_masks]]
+    return {name: _image_dimensions(name, current_user) for name in dict.fromkeys(names)}
+
+
+def _discard_images(image_names: list[str]) -> None:
+    """Delete masks converted for a recall that did not use them. Best effort: a failure only leaves an asset."""
+    for image_name in image_names:
+        try:
+            ApiDependencies.invoker.services.images.delete(image_name)
+        except Exception:
+            ApiDependencies.invoker.services.logger.error(
+                f"Failed to delete unused canvas recall mask {image_name}:\n{traceback.format_exc()}"
+            )
+
+
+def _build_event(
+    request: CanvasRecallRequest,
+    queue_id: str,
+    request_id: str,
+    sizes: dict[str, tuple[int, int]],
+    current_user: CurrentUserOrDefault,
+    created: list[str],
+) -> CanvasRecallRequestedEvent:
+    """Resolve the recall into its event. Names of the masks it converts are appended to `created` as they are
+    stored, so the caller can discard them even when a later layer fails."""
+    raster_layers = []
+    for layer in request.raster_layers:
+        width, height = sizes[layer.image_name]
+        scale_x, scale_y = _layer_scale(layer, width, height)
+        raster_layers.append(
+            CanvasRecallRasterLayer(
+                image_name=layer.image_name,
+                width=width,
+                height=height,
+                x=layer.x,
+                y=layer.y,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                name=layer.name,
+            )
+        )
+
+    # A request naming the same mask twice in the same mode gets one converted image.
+    normalized: dict[tuple[str, MaskMode], tuple[str, int, int]] = {}
+
+    def normalize(image_name: str, mask_mode: MaskMode) -> tuple[str, int, int]:
+        key = (image_name, mask_mode)
+        if key not in normalized:
+            normalized[key] = _normalize_mask(image_name, sizes[image_name], mask_mode, current_user)
+            if normalized[key][0] != image_name:
+                created.append(normalized[key][0])
+        return normalized[key]
+
+    regional_guidance = []
+    for region in request.regional_guidance:
+        image_name, width, height = normalize(region.mask_image_name, region.mask_mode)
+        regional_guidance.append(
+            CanvasRecallRegionalGuidance(
+                image_name=image_name,
+                width=width,
+                height=height,
+                x=region.x,
+                y=region.y,
+                positive_prompt=region.positive_prompt,
+                negative_prompt=region.negative_prompt,
+                name=region.name,
+            )
+        )
+    inpaint_masks = []
+    for inpaint_mask in request.inpaint_masks:
+        image_name, width, height = normalize(inpaint_mask.mask_image_name, inpaint_mask.mask_mode)
+        inpaint_masks.append(
+            CanvasRecallInpaintMask(
+                image_name=image_name,
+                width=width,
+                height=height,
+                x=inpaint_mask.x,
+                y=inpaint_mask.y,
+                name=inpaint_mask.name,
+            )
+        )
+
+    return CanvasRecallRequestedEvent.build(
+        queue_id=queue_id,
+        user_id=current_user.user_id,
+        request_id=request_id,
+        project_id=request.project_id,
+        layout_edit=request.layout_edit,
+        board_id=request.board_id,
+        mode=request.mode,
+        bbox=CanvasRecallBbox(**request.bbox.model_dump()) if request.bbox is not None else None,
+        fit_viewport=request.fit_viewport,
+        raster_layers=raster_layers,
+        regional_guidance=regional_guidance,
+        inpaint_masks=inpaint_masks,
+    )
+
+
+@canvas_recall_router.post(
+    "/{queue_id}",
+    operation_id="recall_canvas",
+    response_model=CanvasRecallResponse,
+    responses={
+        403: {"description": "The caller may not read an image, or write to the board"},
+        404: {"description": "An image, the board or the project does not exist"},
+        409: {"description": "Image storage maintenance is active"},
+        429: {"description": "The caller already has too many canvas recalls awaiting their editor's report"},
+    },
+)
+async def recall_canvas(
+    current_user: CurrentUserOrDefault,
+    request: Request,
+    queue_id: str = Path(..., description="The queue id to perform this operation on"),
+    recall: CanvasRecallRequest = Body(..., description="What to do to the canvas"),
+    timeout_seconds: float = Query(
+        default=30.0,
+        gt=0,
+        le=MAX_RECALL_TIMEOUT_SECONDS,
+        description="How long to wait for the editor tab's report before answering `unconfirmed`",
+    ),
+) -> CanvasRecallResponse:
+    """Apply layers, a bounding box and a board to the current user's canvas, and wait for the outcome.
+
+    Goes to one editor tab: the most recently focused one, else the most recently opened. That tab applies the
+    recall as ordinary canvas edits, so undo and autosave treat it like the user's own, and reports whether it
+    applied. Masks are converted to alpha masks first when their `mask_mode` asks for it.
+    """
+    socket_io: SocketIO = request.app.state.socket_io
+    sizes = await asyncio.to_thread(_validate_request, recall, current_user)
+    # Checked before converting masks, so a caller without an editor leaves nothing behind.
+    if socket_io.editor_target_sid(current_user.user_id) is None:
+        return CanvasRecallResponse(status="no_editor", request_id=str(uuid.uuid4()), queue_id=queue_id)
+    try:
+        request_id = socket_io.reserve_canvas_recall(current_user.user_id)
+    except TooManyPendingCanvasRecallsError:
+        raise HTTPException(status_code=429, detail="Too many canvas recalls awaiting the editor; try again shortly")
+    converted_masks: list[str] = []
+    try:
+        try:
+            event = await asyncio.to_thread(
+                _build_event, recall, queue_id, request_id, sizes, current_user, converted_masks
+            )
+        except Exception:
+            await asyncio.to_thread(_discard_images, converted_masks)
+            raise
+        outcome = await socket_io.deliver_canvas_recall(event, timeout_seconds)
+    finally:
+        socket_io.release_canvas_recall(request_id)
+    # The masks are kept unless the recall certainly committed nothing that could reference them: a tab may report
+    # `failed` after some layers were committed, so only the reasons it gives before touching the canvas count.
+    nothing_committed = outcome.status == "no_editor" or (
+        outcome.status == "failed" and outcome.reason in NOTHING_COMMITTED_FAILURE_REASONS
+    )
+    if nothing_committed:
+        await asyncio.to_thread(_discard_images, converted_masks)
+    return CanvasRecallResponse(
+        status=outcome.status,
+        request_id=request_id,
+        queue_id=queue_id,
+        reason=outcome.reason,
+        layers_added=outcome.layers_added,
+    )
+
+
+@canvas_recall_router.post(
+    "/{queue_id}/mask/upload",
+    operation_id="upload_canvas_recall_mask",
+    response_model=CanvasRecallMaskUploadResponse,
+    status_code=201,
+    responses={
+        201: {"description": "The mask was uploaded"},
+        409: {"description": "Image storage maintenance is active"},
+        415: {"description": "The file is not a readable image"},
+    },
+)
+async def upload_canvas_recall_mask(
+    current_user: CurrentUserOrDefault,
+    file: UploadFile,
+    queue_id: str = Path(..., description="The queue id to perform this operation on"),
+) -> CanvasRecallMaskUploadResponse:
+    """Upload a mask image for a canvas recall to reference as `mask_image_name`.
+
+    Stored as a canvas asset of the current user, outside the gallery. Any image works: the recall's `mask_mode`
+    says whether its alpha channel or its luminance marks the masked pixels.
+    """
+    await asyncio.to_thread(assert_image_move_maintenance_inactive)
+    if not file.content_type or not file.content_type.startswith("image"):
+        raise HTTPException(status_code=415, detail="Not an image")
+
+    contents = await file.read()
+
+    def _read_image() -> Image.Image:
+        image = Image.open(io.BytesIO(contents))
+        image.load()
+        return image
+
+    try:
+        pil_image = await asyncio.to_thread(_read_image)
+    except Exception:
+        ApiDependencies.invoker.services.logger.error(traceback.format_exc())
+        raise HTTPException(status_code=415, detail="Failed to read image")
+
+    try:
+        image_dto = await asyncio.to_thread(
+            ApiDependencies.invoker.services.images.create,
+            image=pil_image,
+            image_origin=ResourceOrigin.EXTERNAL,
+            image_category=ImageCategory.OTHER,
+            is_intermediate=False,
+            user_id=current_user.user_id,
+        )
+    except Exception:
+        ApiDependencies.invoker.services.logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail="Failed to create image")
+
+    return CanvasRecallMaskUploadResponse(
+        image_name=image_dto.image_name, width=image_dto.width, height=image_dto.height
+    )

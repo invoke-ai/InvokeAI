@@ -4791,6 +4791,53 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/recall/canvas/{queue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recall Canvas
+         * @description Apply layers, a bounding box and a board to the current user's canvas, and wait for the outcome.
+         *
+         *     Goes to one editor tab: the most recently focused one, else the most recently opened. That tab applies the
+         *     recall as ordinary canvas edits, so undo and autosave treat it like the user's own, and reports whether it
+         *     applied. Masks are converted to alpha masks first when their `mask_mode` asks for it.
+         */
+        post: operations["recall_canvas"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recall/canvas/{queue_id}/mask/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Canvas Recall Mask
+         * @description Upload a mask image for a canvas recall to reference as `mask_image_name`.
+         *
+         *     Stored as a canvas asset of the current user, outside the gallery. Any image works: the recall's `mask_mode`
+         *     says whether its alpha channel or its luminance marks the masked pixels.
+         */
+        post: operations["upload_canvas_recall_mask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/custom_nodes/": {
         parameters: {
             query?: never;
@@ -7280,6 +7327,11 @@ export type components = {
              */
             is_public: boolean;
         };
+        /** Body_upload_canvas_recall_mask */
+        Body_upload_canvas_recall_mask: {
+            /** File */
+            file: Blob;
+        };
         /** Body_upload_file */
         Body_upload_file: {
             /** File */
@@ -8895,6 +8947,474 @@ export type components = {
              * @constant
              */
             type: "canvas_paste_back";
+        };
+        /**
+         * CanvasRecallBbox
+         * @description The generation bounding box a canvas recall sets, in canvas pixels.
+         */
+        CanvasRecallBbox: {
+            /**
+             * X
+             * @description Left edge of the bounding box
+             */
+            x: number;
+            /**
+             * Y
+             * @description Top edge of the bounding box
+             */
+            y: number;
+            /**
+             * Width
+             * @description Width of the bounding box
+             */
+            width: number;
+            /**
+             * Height
+             * @description Height of the bounding box
+             */
+            height: number;
+        };
+        /** CanvasRecallBboxParameter */
+        CanvasRecallBboxParameter: {
+            /**
+             * X
+             * @description Left edge of the bounding box, in canvas pixels
+             */
+            x: number;
+            /**
+             * Y
+             * @description Top edge of the bounding box, in canvas pixels
+             */
+            y: number;
+            /**
+             * Width
+             * @description Width of the bounding box
+             */
+            width: number;
+            /**
+             * Height
+             * @description Height of the bounding box
+             */
+            height: number;
+        };
+        /**
+         * CanvasRecallInpaintMask
+         * @description An inpaint mask a canvas recall adds, from an alpha mask image.
+         */
+        CanvasRecallInpaintMask: {
+            /**
+             * Image Name
+             * @description The alpha mask image; opaque pixels are masked
+             */
+            image_name: string;
+            /**
+             * Width
+             * @description The mask's width in pixels
+             */
+            width: number;
+            /**
+             * Height
+             * @description The mask's height in pixels
+             */
+            height: number;
+            /**
+             * X
+             * @description Canvas x of the mask's top-left corner
+             */
+            x: number;
+            /**
+             * Y
+             * @description Canvas y of the mask's top-left corner
+             */
+            y: number;
+            /**
+             * Name
+             * @description The layer's name, or null for the default
+             * @default null
+             */
+            name?: string | null;
+        };
+        /** CanvasRecallInpaintMaskParameter */
+        CanvasRecallInpaintMaskParameter: {
+            /**
+             * Mask Image Name
+             * @description The name of the mask image, e.g. from the mask upload endpoint
+             */
+            mask_image_name: string;
+            /**
+             * X
+             * @description Canvas x of the mask's top-left corner
+             * @default 0
+             */
+            x?: number;
+            /**
+             * Y
+             * @description Canvas y of the mask's top-left corner
+             * @default 0
+             */
+            y?: number;
+            /**
+             * Mask Mode
+             * @description How the mask image marks masked pixels. `alpha`: opaque pixels are masked. `luminance`: white pixels are masked, black ones are not. `auto` (default): `alpha` when the image has transparency, else `luminance`.
+             * @default auto
+             * @enum {string}
+             */
+            mask_mode?: "auto" | "luminance" | "alpha";
+            /**
+             * Name
+             * @description The layer's name
+             */
+            name?: string | null;
+        };
+        /** CanvasRecallMaskUploadResponse */
+        CanvasRecallMaskUploadResponse: {
+            /**
+             * Image Name
+             * @description The stored mask's image name, to reference as `mask_image_name`
+             */
+            image_name: string;
+            /**
+             * Width
+             * @description The mask's width in pixels
+             */
+            width: number;
+            /**
+             * Height
+             * @description The mask's height in pixels
+             */
+            height: number;
+        };
+        /**
+         * CanvasRecallRasterLayer
+         * @description A gallery image a canvas recall adds as a raster layer.
+         */
+        CanvasRecallRasterLayer: {
+            /**
+             * Image Name
+             * @description The name of the gallery image
+             */
+            image_name: string;
+            /**
+             * Width
+             * @description The image's native width in pixels
+             */
+            width: number;
+            /**
+             * Height
+             * @description The image's native height in pixels
+             */
+            height: number;
+            /**
+             * X
+             * @description Canvas x of the layer's top-left corner
+             */
+            x: number;
+            /**
+             * Y
+             * @description Canvas y of the layer's top-left corner
+             */
+            y: number;
+            /**
+             * Scale X
+             * @description Horizontal scale applied to the image
+             */
+            scale_x: number;
+            /**
+             * Scale Y
+             * @description Vertical scale applied to the image
+             */
+            scale_y: number;
+            /**
+             * Name
+             * @description The layer's name, or null for the default
+             * @default null
+             */
+            name?: string | null;
+        };
+        /** CanvasRecallRasterLayerParameter */
+        CanvasRecallRasterLayerParameter: {
+            /**
+             * Image Name
+             * @description The name of a gallery image
+             */
+            image_name: string;
+            /**
+             * X
+             * @description Canvas x of the layer's top-left corner
+             * @default 0
+             */
+            x?: number;
+            /**
+             * Y
+             * @description Canvas y of the layer's top-left corner
+             * @default 0
+             */
+            y?: number;
+            /**
+             * Width
+             * @description Display width; alone, it scales the image keeping its aspect ratio
+             */
+            width?: number | null;
+            /**
+             * Height
+             * @description Display height; alone, it scales the image keeping its aspect ratio
+             */
+            height?: number | null;
+            /**
+             * Scale
+             * @description Uniform scale factor; excludes width and height
+             */
+            scale?: number | null;
+            /**
+             * Name
+             * @description The layer's name
+             */
+            name?: string | null;
+        };
+        /**
+         * CanvasRecallRegionalGuidance
+         * @description A regional guidance layer a canvas recall adds, masked by an alpha mask image.
+         */
+        CanvasRecallRegionalGuidance: {
+            /**
+             * Image Name
+             * @description The alpha mask image; opaque pixels are masked
+             */
+            image_name: string;
+            /**
+             * Width
+             * @description The mask's width in pixels
+             */
+            width: number;
+            /**
+             * Height
+             * @description The mask's height in pixels
+             */
+            height: number;
+            /**
+             * X
+             * @description Canvas x of the mask's top-left corner
+             */
+            x: number;
+            /**
+             * Y
+             * @description Canvas y of the mask's top-left corner
+             */
+            y: number;
+            /**
+             * Positive Prompt
+             * @description The region's positive prompt
+             * @default null
+             */
+            positive_prompt?: string | null;
+            /**
+             * Negative Prompt
+             * @description The region's negative prompt
+             * @default null
+             */
+            negative_prompt?: string | null;
+            /**
+             * Name
+             * @description The layer's name, or null for the default
+             * @default null
+             */
+            name?: string | null;
+        };
+        /** CanvasRecallRegionalGuidanceParameter */
+        CanvasRecallRegionalGuidanceParameter: {
+            /**
+             * Mask Image Name
+             * @description The name of the mask image, e.g. from the mask upload endpoint
+             */
+            mask_image_name: string;
+            /**
+             * X
+             * @description Canvas x of the mask's top-left corner
+             * @default 0
+             */
+            x?: number;
+            /**
+             * Y
+             * @description Canvas y of the mask's top-left corner
+             * @default 0
+             */
+            y?: number;
+            /**
+             * Mask Mode
+             * @description How the mask image marks masked pixels. `alpha`: opaque pixels are masked. `luminance`: white pixels are masked, black ones are not. `auto` (default): `alpha` when the image has transparency, else `luminance`.
+             * @default auto
+             * @enum {string}
+             */
+            mask_mode?: "auto" | "luminance" | "alpha";
+            /**
+             * Positive Prompt
+             * @description The region's positive prompt
+             */
+            positive_prompt?: string | null;
+            /**
+             * Negative Prompt
+             * @description The region's negative prompt
+             */
+            negative_prompt?: string | null;
+            /**
+             * Name
+             * @description The layer's name
+             */
+            name?: string | null;
+        };
+        /** CanvasRecallRequest */
+        CanvasRecallRequest: {
+            /**
+             * Project Id
+             * @description Apply only if this is the editor's active project; one of the caller's projects
+             */
+            project_id?: string | null;
+            /**
+             * Layout Edit
+             * @description Switch the editor to the Edit layout
+             * @default true
+             */
+            layout_edit?: boolean;
+            /**
+             * Board Id
+             * @description Select this gallery board and make it the generation destination; `none` is Uncategorized
+             */
+            board_id?: string | null;
+            /**
+             * Mode
+             * @description `append` adds to the canvas; `replace` clears it first, leaving an undo point to restore it
+             * @default append
+             * @enum {string}
+             */
+            mode?: "append" | "replace";
+            /** @description The bounding box to set */
+            bbox?: components["schemas"]["CanvasRecallBboxParameter"] | null;
+            /**
+             * Fit Viewport
+             * @description Fit the viewport to the canvas after applying
+             * @default false
+             */
+            fit_viewport?: boolean;
+            /**
+             * Raster Layers
+             * @description Raster layers to add, bottom to top
+             */
+            raster_layers?: components["schemas"]["CanvasRecallRasterLayerParameter"][];
+            /**
+             * Regional Guidance
+             * @description Regional guidance layers to add
+             */
+            regional_guidance?: components["schemas"]["CanvasRecallRegionalGuidanceParameter"][];
+            /**
+             * Inpaint Masks
+             * @description Inpaint masks to add
+             */
+            inpaint_masks?: components["schemas"]["CanvasRecallInpaintMaskParameter"][];
+        };
+        /**
+         * CanvasRecallRequestedEvent
+         * @description Event model for canvas_recall_requested.
+         *
+         *     Delivered to a single editor tab of `user_id`, which reports back with `canvas_recall_result`.
+         */
+        CanvasRecallRequestedEvent: {
+            /**
+             * Timestamp
+             * @description The timestamp of the event
+             */
+            timestamp: number;
+            /**
+             * Queue Id
+             * @description The ID of the queue
+             */
+            queue_id: string;
+            /**
+             * User Id
+             * @description The ID of the user whose canvas the recall targets
+             */
+            user_id: string;
+            /**
+             * Request Id
+             * @description Identifies the recall in the tab's `canvas_recall_result` report
+             */
+            request_id: string;
+            /**
+             * Project Id
+             * @description Apply only when this is the tab's active project; null applies to any
+             * @default null
+             */
+            project_id: string | null;
+            /**
+             * Layout Edit
+             * @description Switch the tab to the Edit layout
+             */
+            layout_edit: boolean;
+            /**
+             * Board Id
+             * @description Select this gallery board and make it the generation destination; `none` is Uncategorized
+             * @default null
+             */
+            board_id: string | null;
+            /**
+             * Mode
+             * @description `replace` clears the canvas before adding layers
+             * @enum {string}
+             */
+            mode: "append" | "replace";
+            /**
+             * @description The bounding box to set
+             * @default null
+             */
+            bbox: components["schemas"]["CanvasRecallBbox"] | null;
+            /**
+             * Fit Viewport
+             * @description Fit the viewport to the canvas after applying
+             */
+            fit_viewport: boolean;
+            /**
+             * Raster Layers
+             * @description Raster layers to add, bottom to top
+             */
+            raster_layers: components["schemas"]["CanvasRecallRasterLayer"][];
+            /**
+             * Regional Guidance
+             * @description Regional guidance layers to add
+             */
+            regional_guidance: components["schemas"]["CanvasRecallRegionalGuidance"][];
+            /**
+             * Inpaint Masks
+             * @description Inpaint masks to add
+             */
+            inpaint_masks: components["schemas"]["CanvasRecallInpaintMask"][];
+        };
+        /** CanvasRecallResponse */
+        CanvasRecallResponse: {
+            /**
+             * Status
+             * @description `applied` or `failed`: the editor tab's report. `unconfirmed`: the tab did not report in time, or closed. `no_editor`: the caller has no open editor tab, so nothing was sent
+             * @enum {string}
+             */
+            status: "applied" | "failed" | "unconfirmed" | "no_editor";
+            /**
+             * Request Id
+             * @description The recall's id, as sent to the editor tab
+             */
+            request_id: string;
+            /**
+             * Queue Id
+             * @description The queue id the recall was made on
+             */
+            queue_id: string;
+            /**
+             * Reason
+             * @description Why the recall failed or is unconfirmed, a short code
+             */
+            reason?: string | null;
+            /**
+             * Layers Added
+             * @description How many layers the tab added, as it reported
+             */
+            layers_added?: number | null;
         };
         /**
          * Canvas V2 Mask and Crop
@@ -73201,6 +73721,123 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VideoRecallImageResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recall_canvas: {
+        parameters: {
+            query?: {
+                /** @description How long to wait for the editor tab's report before answering `unconfirmed` */
+                timeout_seconds?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The queue id to perform this operation on */
+                queue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CanvasRecallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasRecallResponse"];
+                };
+            };
+            /** @description The caller may not read an image, or write to the board */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An image, the board or the project does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Image storage maintenance is active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The caller already has too many canvas recalls awaiting their editor's report */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    upload_canvas_recall_mask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The queue id to perform this operation on */
+                queue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_canvas_recall_mask"];
+            };
+        };
+        responses: {
+            /** @description The mask was uploaded */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasRecallMaskUploadResponse"];
+                };
+            };
+            /** @description Image storage maintenance is active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The file is not a readable image */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

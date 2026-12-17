@@ -12,6 +12,7 @@ import type { CanvasImageRef, CanvasLayerContract } from '@workbench/canvas-engi
 import type { CanvasProjectMutation } from '@workbench/canvasProjectMutations';
 import type { CanvasRecallPlan, CanvasRecallTarget } from '@workbench/image-actions/canvasRecall';
 import type { Project } from '@workbench/projectContracts';
+import type { RestorePointEngine } from '@workbench/widgets/canvas/canvasRestorePoints';
 
 import { galleryImageUrls } from '@features/gallery/utility';
 import {
@@ -38,6 +39,7 @@ import {
   nextMaskFillColor,
 } from '@workbench/canvas-engine/api';
 import { hasPendingCanvasResults } from '@workbench/canvasStagingView';
+import { clearCanvasWithRestorePoint, getInFlightCanvasItems } from '@workbench/widgets/canvas/canvasRestorePoints';
 import {
   createEmptyPaintLayer,
   createInpaintMaskFromImage,
@@ -53,7 +55,7 @@ import { getProjectWidgetValues } from '@workbench/widgetState';
 import { nextLayerName } from '@workbench/workbenchState';
 
 import { uploadCanvasImage } from './backend/canvasImages';
-import { getCanvasEngine } from './engineRegistry';
+import { getCanvasEngine, isBlankCanvasDocument } from './engineRegistry';
 
 /** Keep the legacy raster renderer out of Canvas startup and current-record recall. */
 export const prepareLegacyCanvasMetadata = async (
@@ -381,6 +383,275 @@ export const importGalleryImagesToCanvas = async (options: {
     return { failedImageNames, layerIds: layers.map((layer) => layer.id), status: 'imported' };
   } finally {
     activeImports.delete(importKey);
+  }
+};
+
+interface CanvasLayerRecallPlacement {
+  readonly image: CanvasImageRef;
+  readonly x: number;
+  readonly y: number;
+  /** The layer's name; the next default name for its kind when null. */
+  readonly name: string | null;
+}
+
+/** Layers an external request places on the canvas; each list runs bottom to top, its last entry ending topmost. */
+export interface CanvasLayerRecallRequest {
+  readonly mode: 'append' | 'replace';
+  readonly bbox: { x: number; y: number; width: number; height: number } | null;
+  readonly raster: readonly (CanvasLayerRecallPlacement & { readonly scaleX: number; readonly scaleY: number })[];
+  readonly regionalGuidance: readonly (CanvasLayerRecallPlacement & {
+    readonly positivePrompt: string | null;
+    readonly negativePrompt: string | null;
+  })[];
+  readonly inpaintMasks: readonly CanvasLayerRecallPlacement[];
+}
+
+export type CanvasLayerRecallOutcome =
+  /**
+   * `restorePointId` keeps the replaced canvas (null when it was blank or for an append). `bboxRefused`: the layers
+   * landed but the canvas refused the requested frame, which stays as it was.
+   */
+  | { status: 'applied'; layerIds: string[]; restorePointId: string | null; bboxRefused: boolean }
+  /** An operation holds the document, so nothing changed. */
+  | { status: 'editing-locked' }
+  /** The canvas refused the layers or the frame (limits, contention); nothing changed. */
+  | { status: 'refused' }
+  /** The latest strokes could not be saved, so replacing would lose them; nothing changed. */
+  | { status: 'unsaved' }
+  /** The project closed or stopped being active before the canvas changed. */
+  | { status: 'gone' };
+
+export type CanvasLayerRecallCommitted = (committed: { layerIds: string[]; restorePointId: string | null }) => void;
+
+const RECALL_STACKS = ['raster', 'regional_guidance', 'inpaint_mask'] as const;
+
+/** Builds the request's layers against `document`'s names and mask colors, in request order. */
+const buildRecallLayers = (request: CanvasLayerRecallRequest, document: CanvasDocumentContractV3) => {
+  const paletteLayers = getDocumentLeaves(document);
+  const layers: CanvasLayerContract[] = [];
+  const context = (placement: CanvasLayerRecallPlacement, colorOffset: number): BuildLayerContext => ({
+    bbox: { height: placement.image.height, width: placement.image.width, x: placement.x, y: placement.y },
+    colorOffset,
+    existingLayers: [...paletteLayers, ...layers],
+    modelBase: null,
+    paletteLayers,
+  });
+  for (const entry of request.raster) {
+    const layer = buildLayer(entry.image, 'raster', context(entry, 0));
+    layers.push({
+      ...layer,
+      name: entry.name ?? layer.name,
+      transform: { rotation: 0, scaleX: entry.scaleX, scaleY: entry.scaleY, x: entry.x, y: entry.y },
+    });
+  }
+  request.regionalGuidance.forEach((entry, index) => {
+    const layer = buildLayer(entry.image, 'regional-guidance', context(entry, index));
+    layers.push(
+      layer.type === 'regional_guidance'
+        ? {
+            ...layer,
+            name: entry.name ?? layer.name,
+            negativePrompt: entry.negativePrompt,
+            positivePrompt: entry.positivePrompt,
+          }
+        : layer
+    );
+  });
+  request.inpaintMasks.forEach((entry, index) => {
+    const layer = buildLayer(entry.image, 'inpaint-mask', context(entry, index));
+    layers.push({ ...layer, name: entry.name ?? layer.name });
+  });
+  return layers;
+};
+
+/** Stacks list topmost first, so the request's bottom-to-top lists land reversed. */
+const topFirst = (layers: readonly CanvasLayerContract[], stack: (typeof RECALL_STACKS)[number]) =>
+  layers.filter((layer) => layer.type === stack).reverse();
+
+const advanceRecalledMaskColors = (layers: readonly CanvasLayerContract[]): void => {
+  for (const kind of ['inpaint_mask', 'regional_guidance'] as const) {
+    const count = layers.filter((layer) => layer.type === kind).length;
+    if (count > 0) {
+      advanceMaskFillColors(kind, count);
+    }
+  }
+};
+
+/** The fresh canvas a replacing recall leaves: `blank` with the frame and layers; new masks supersede its empty one. */
+const composeRecallDocument = (
+  blank: CanvasDocumentContractV3,
+  request: CanvasLayerRecallRequest,
+  bbox: CanvasDocumentContractV3['bbox']
+): { document: CanvasDocumentContractV3; layers: CanvasLayerContract[] } => {
+  const base: CanvasDocumentContractV3 =
+    request.inpaintMasks.length > 0 ? { ...blank, stacks: { ...blank.stacks, inpaint_mask: [] } } : blank;
+  const layers = buildRecallLayers(request, base);
+  const stacks = { ...base.stacks };
+  for (const stack of RECALL_STACKS) {
+    stacks[stack] = [...topFirst(layers, stack), ...stacks[stack]];
+  }
+  return {
+    document: { ...base, bbox, selectedLayerId: layers.at(-1)?.id ?? base.selectedLayerId, stacks },
+    layers,
+  };
+};
+
+type RecallEngine = NonNullable<ReturnType<typeof getCanvasEngine>>;
+
+/** The document swap without a mounted canvas: ingestion owns the project's document, nothing paints to flush. */
+const storeDocumentEngine = (apply: (mutation: CanvasProjectMutation) => boolean): RestorePointEngine => ({
+  document: {
+    replaceDocument: (document) => apply({ document, type: 'replaceCanvasDocument' }),
+    restoreSnapshot: (snapshotId, keepCurrentAs) =>
+      apply({ snapshotId, type: 'restoreCanvasSnapshot', ...(keepCurrentAs ? { keepCurrentAs } : {}) }),
+  },
+  lifecycle: { flushPendingUploads: () => Promise.resolve() },
+});
+
+const appendRecallLayers = (
+  request: CanvasLayerRecallRequest,
+  project: Project,
+  engine: RecallEngine | null,
+  apply: (mutation: CanvasProjectMutation) => boolean,
+  labels: { layers: string; bbox: string },
+  onCommitted: CanvasLayerRecallCommitted | undefined
+): CanvasLayerRecallOutcome => {
+  const document = project.canvas.document;
+  const layers = buildRecallLayers(request, document);
+  const commit = (label: string, forward: CanvasProjectMutation, inverse: CanvasProjectMutation): boolean =>
+    engine ? engine.layers.commitStructural(label, forward, inverse).status === 'committed' : apply(forward);
+  if (layers.length > 0) {
+    const forward: CanvasProjectMutation = {
+      add: RECALL_STACKS.filter((stack) => layers.some((layer) => layer.type === stack)).map((stack) => ({
+        anchor: engine
+          ? engine.document.captureInsertionAnchor(stack, null)
+          : captureInsertionAnchor(document.stacks, {
+              aboveId: null,
+              editRevision: project.canvas.documentRevision,
+              projectId: project.id,
+              stack,
+            }),
+        nodes: topFirst(layers, stack),
+      })),
+      enabledUpdates: [],
+      selectedLayerId: layers.at(-1)?.id ?? document.selectedLayerId,
+      type: 'applyCanvasLayerStackMutation',
+    };
+    const inverse: CanvasProjectMutation = {
+      enabledUpdates: [],
+      removeIds: layers.map((layer) => layer.id),
+      selectedLayerId: document.selectedLayerId,
+      type: 'applyCanvasLayerStackMutation',
+    };
+    if (!commit(labels.layers, forward, inverse)) {
+      return { status: 'refused' };
+    }
+    onCommitted?.({ layerIds: layers.map((layer) => layer.id), restorePointId: null });
+    advanceRecalledMaskColors(layers);
+  }
+  // A separate undo step: no mutation carries both a stack edit and the frame. It follows the layers so a refused
+  // layer commit (limits) leaves the frame untouched as well.
+  if (
+    request.bbox &&
+    !commit(labels.bbox, { bbox: request.bbox, type: 'setCanvasBbox' }, { bbox: document.bbox, type: 'setCanvasBbox' })
+  ) {
+    // Layers already on the canvas stay applied; only a request that changed nothing is refused.
+    return layers.length > 0
+      ? { bboxRefused: true, layerIds: layers.map((layer) => layer.id), restorePointId: null, status: 'applied' }
+      : { status: 'refused' };
+  }
+  return { bboxRefused: false, layerIds: layers.map((layer) => layer.id), restorePointId: null, status: 'applied' };
+};
+
+const roundBbox = (bbox: NonNullable<CanvasLayerRecallRequest['bbox']>): CanvasDocumentContractV3['bbox'] => ({
+  height: Math.max(1, Math.round(bbox.height)),
+  width: Math.max(1, Math.round(bbox.width)),
+  x: Math.round(bbox.x),
+  y: Math.round(bbox.y),
+});
+
+/**
+ * Places an external request's layers through the canvas's own commits: an append is one undo step (plus one for the
+ * frame), a replace is a Clear canvas into the new layers, behind the same restore point and stopping the same runs.
+ */
+export const commitCanvasLayerRecall = async (options: {
+  request: CanvasLayerRecallRequest;
+  projectId: string;
+  getProject: (projectId: string) => Project | null;
+  isActiveProject: (projectId: string) => boolean;
+  applyCanvasMutation: (projectId: string, mutation: CanvasProjectMutation) => boolean;
+  cancelQueueItem: (projectId: string, queueItemId: string) => void;
+  labels: { layers: string; bbox: string; restorePoint: string };
+  /** Called once the layers are on the canvas, so a caller can tell a later failure from one that changed nothing. */
+  onCommitted?: CanvasLayerRecallCommitted;
+}): Promise<CanvasLayerRecallOutcome> => {
+  const { applyCanvasMutation, getProject, isActiveProject, labels, onCommitted, projectId, request } = options;
+  const liveProject = (): Project | null => (isActiveProject(projectId) ? getProject(projectId) : null);
+  const apply = (mutation: CanvasProjectMutation): boolean => applyCanvasMutation(projectId, mutation);
+  const project = liveProject();
+  if (!project) {
+    return { status: 'gone' };
+  }
+  const engine = getCanvasEngine(projectId) ?? null;
+  if (engine && (engine.interaction.get('documentEditingLocked') || !engine.layers.canCommitStructural())) {
+    return { status: 'editing-locked' };
+  }
+  if (request.mode === 'append') {
+    return appendRecallLayers(request, project, engine, apply, labels, onCommitted);
+  }
+
+  let layers: CanvasLayerContract[] = [];
+  const outcome = await clearCanvasWithRestorePoint({
+    cancelQueueItem: (queueItemId) => options.cancelQueueItem(projectId, queueItemId),
+    compose: (blank) => {
+      const current = liveProject()?.canvas.document.bbox ?? blank.bbox;
+      const composed = composeRecallDocument(blank, request, request.bbox ? roundBbox(request.bbox) : current);
+      layers = composed.layers;
+      return composed.document;
+    },
+    name: labels.restorePoint,
+    ports: {
+      apply,
+      createId: () => createItemId('restore-point'),
+      engine: () => (liveProject() ? (engine ?? storeDocumentEngine(apply)) : null),
+      isBlank: () => {
+        const current = liveProject();
+        return (
+          !!current &&
+          current.canvas.stagingArea.pendingImages.length === 0 &&
+          isBlankCanvasDocument(current.canvas.document)
+        );
+      },
+      lockReason: () => (engine?.interaction.get('documentEditingLocked') ? 'editing' : null),
+      now: () => new Date().toISOString(),
+    },
+    readTarget: () => {
+      const current = liveProject();
+      if (!current || engine?.interaction.get('documentEditingLocked')) {
+        return null;
+      }
+      return {
+        document: current.canvas.document,
+        stop: getInFlightCanvasItems(current.canvas, current.queue.items).map((item) => item.id),
+      };
+    },
+  });
+  switch (outcome.status) {
+    case 'cleared':
+      onCommitted?.({ layerIds: layers.map((layer) => layer.id), restorePointId: outcome.restorePointId });
+      advanceRecalledMaskColors(layers);
+      return {
+        bboxRefused: false,
+        layerIds: layers.map((layer) => layer.id),
+        restorePointId: outcome.restorePointId,
+        status: 'applied',
+      };
+    case 'failed':
+      return { status: 'refused' };
+    case 'unsaved':
+      return { status: 'unsaved' };
+    case 'gone':
+      return engine?.interaction.get('documentEditingLocked') ? { status: 'editing-locked' } : { status: 'gone' };
   }
 };
 

@@ -12,8 +12,11 @@ export type {
 } from './contracts';
 export {
   importGalleryImagesToCanvas,
+  commitCanvasLayerRecall,
   commitCanvasRecall,
   prepareLegacyCanvasMetadata,
+  type CanvasLayerRecallOutcome,
+  type CanvasLayerRecallRequest,
   type GalleryCanvasImportDestination,
   type ImportGalleryImagesResult,
 } from './importGalleryImages';
@@ -57,7 +60,7 @@ export type {
   SamSessionErrorCode,
   SamSessionSnapshot,
 } from './operationTypes';
-export { getCanvasEngine, isBlankCanvasDocument } from './engineRegistry';
+export { getCanvasEngine, isBlankCanvasDocument, waitForCanvasEngine } from './engineRegistry';
 export { getCanvasOperations } from './operationAccess';
 export { IDLE_CONTROL_DETECTION_STATUS } from './controlDetectionStatusStore';
 export {

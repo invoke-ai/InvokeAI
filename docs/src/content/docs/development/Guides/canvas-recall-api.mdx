@@ -1,0 +1,322 @@
+---
+title: Canvas Recall API
+description: REST endpoints that let an external process push gallery images, regional guidance and inpaint masks onto a user's canvas, set its bounding box and select a gallery board, and learn whether the edit was applied.
+---
+
+## Overview
+
+The Canvas Recall API is the canvas counterpart of the
+[Video Recall API](/development/guides/video-recall-api/). It lets an external process — a media
+browser, a script, another application — drive a user's open canvas. One request can:
+
+- switch the editor to the **Edit** layout;
+- select a gallery **board**, which also becomes the destination of new generations;
+- **clear** the canvas first, or **append** to it;
+- add **raster layers** from gallery images, positioned and scaled;
+- add **regional guidance** layers from mask images, each with its own prompts;
+- add **inpaint masks** from mask images;
+- set the generation **bounding box** and **fit the viewport** to the canvas.
+
+The open editor applies the request with its own canvas commands, so the edit
+autosaves and undoes like one the user made. The page is not reloaded.
+
+## How it works
+
+1. **Request** — the client POSTs the recall. Mask images are uploaded first with
+   the mask upload endpoint, or named from the gallery.
+2. **Validation and resolution** — the board, the project and every image are
+   checked for existence and access, image sizes are read, layer scales are
+   computed, and masks are converted to the alpha masks the canvas uses (see
+   [Masks](#masks)).
+3. **Targeting** — the recall goes to **one** editor tab of the calling user: the
+   focused editor tab, otherwise the one the user focused most recently (see
+   [WebSocket events](#websocket-events)). Other tabs, and other
+   users, including administrators, do not receive it. Sending it to every tab would
+   make each apply the same edit to the same project, and their autosaves would
+   conflict.
+4. **Event** — the backend emits one `canvas_recall_requested` socket event to
+   that tab only.
+5. **Acknowledgement** — the tab applies the recall and reports `applied` or
+   `failed`. The endpoint waits for that report, up to `timeout_seconds`, and
+   returns it. See [Responses](#responses).
+
+Editor tabs announce themselves with `register_editor` when they connect or
+reconnect, and again whenever they gain or lose focus, and withdraw with
+`unregister_editor` when they leave the editor without closing. The legacy frontend
+does not register, so it never receives a canvas recall.
+
+## Endpoints
+
+| Endpoint | Body | Action |
+|---|---|---|
+| `POST /api/v1/recall/canvas/{queue_id}` | JSON recall | Apply a recall and wait for the outcome |
+| `POST /api/v1/recall/canvas/{queue_id}/mask/upload` | multipart `file` | Upload a mask image |
+
+`queue_id` is the frontend's queue, normally `default`.
+
+### Recall
+
+`POST /api/v1/recall/canvas/{queue_id}` (operation `recall_canvas`)
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `timeout_seconds` | `30` | How long to wait for the editor tab's report, above 0 and at most 120. On expiry the response is `unconfirmed`. |
+
+Everything is checked before anything is sent: a missing image, an image or board
+the caller may not use, or an unknown field rejects the whole request, and the canvas
+is not touched. When the caller has no open editor tab, the response is `no_editor`.
+When the caller already has 8 recalls in progress, the response is `429`. In both
+cases no mask is converted.
+
+### Mask upload
+
+`POST /api/v1/recall/canvas/{queue_id}/mask/upload` (operation `upload_canvas_recall_mask`)
+
+Takes a `multipart/form-data` body with a `file` part holding any image Pillow can
+read. The image is stored as a canvas asset of the caller, like the images the canvas
+itself saves: it is not shown in the gallery, belongs to no board and is not removed
+as an intermediate. The response gives its `image_name`, to send as a layer's
+`mask_image_name`, and its size. The upload is stored as is; conversion happens when a
+recall uses it, according to that layer's `mask_mode`.
+
+## Frontend behavior
+
+webv2 applies the recall in the tab it was sent to, as ordinary canvas edits:
+
+- **Project** — when `project_id` is set and is not the tab's active project,
+  nothing is applied and the tab reports `failed` with reason `project_mismatch`.
+- **Layout** — with `layout_edit` (the default), the editor switches to the Edit
+  layout.
+- **Board** — `board_id` selects that board in the Gallery and makes it the
+  destination of new generations. `none` selects Uncategorized.
+- **Replace** — `mode: "replace"` clears the canvas before adding the layers. The
+  canvas keeps a restore point, so undo brings the previous content back.
+- **Layers** — each layer is placed with its top-left corner at `(x, y)` in canvas
+  pixels. A raster layer shows its image at the computed scale. Each regional
+  guidance layer carries its own prompts.
+- **Bounding box** — `bbox` sets the generation bounding box.
+- **Fit** — `fit_viewport` fits the viewport to the canvas after the edit.
+
+Each change goes through the same commands as the user's own edits, so it is undoable,
+and the project autosaves as usual.
+
+## Request schema
+
+Every field is optional. Unknown fields are rejected with `422`.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `project_id` | string or `null` | `null` | Apply only when this is the editor's active project. It must be one of the caller's projects. |
+| `layout_edit` | boolean | `true` | Switch to the Edit layout |
+| `board_id` | string or `null` | `null` | Board to select and generate into. `"none"` is Uncategorized. The caller must be allowed to add images to it. |
+| `mode` | `"append"` \| `"replace"` | `"append"` | `replace` clears the canvas first |
+| `bbox` | `{x, y, width, height}` or `null` | `null` | `x`, `y` within ±100000; `width`, `height` 1–16384 |
+| `fit_viewport` | boolean | `false` | |
+| `raster_layers` | up to 32 raster layers | `[]` | Bottom to top |
+| `regional_guidance` | up to 32 regional guidance layers | `[]` | |
+| `inpaint_masks` | up to 32 inpaint masks | `[]` | |
+
+### Raster layer
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `image_name` | string | required | A gallery image the caller can read |
+| `x`, `y` | integer | `0` | Top-left corner, within ±100000 |
+| `width`, `height` | integer 1–16384 | `null` | Displayed size. With only one of them, the image keeps its aspect ratio. With both, each axis is scaled independently. |
+| `scale` | number, above 0, at most 16 | `null` | Uniform scale. Cannot be combined with `width` or `height`. |
+| `name` | string, up to 255 characters | `null` | Layer name |
+
+Without `width`, `height` or `scale`, the image is shown at its native size.
+
+### Regional guidance
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `mask_image_name` | string | required | A mask image the caller can read |
+| `x`, `y` | integer | `0` | Top-left corner, within ±100000 |
+| `mask_mode` | `"auto"` \| `"luminance"` \| `"alpha"` | `"auto"` | See [Masks](#masks) |
+| `positive_prompt`, `negative_prompt` | string, up to 10000 characters | `null` | The region's prompts |
+| `name` | string, up to 255 characters | `null` | Layer name |
+
+### Inpaint mask
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `mask_image_name` | string | required | A mask image the caller can read |
+| `x`, `y` | integer | `0` | Top-left corner, within ±100000 |
+| `mask_mode` | `"auto"` \| `"luminance"` \| `"alpha"` | `"auto"` | See [Masks](#masks) |
+| `name` | string, up to 255 characters | `null` | Layer name |
+
+### Masks
+
+The canvas reads a mask from its alpha channel: opaque pixels are masked. `mask_mode`
+says how the image you send marks them:
+
+| `mask_mode` | Masked pixels | What is sent to the canvas |
+|---|---|---|
+| `alpha` | Opaque pixels. An image without an alpha channel is entirely masked. | The image itself |
+| `luminance` | White pixels; black ones are not masked and grey ones partly. Transparent pixels count as black. | A new image: white, with the luminance as alpha |
+| `auto` | Like `alpha` when the image has transparency (an alpha channel that is not fully opaque), otherwise like `luminance` | The image itself, or a new image |
+
+A converted mask is stored as a canvas asset of the caller, outside the gallery, and
+the event names it instead of the original. A mask used several times in one request
+with the same mode is converted once.
+
+Converted masks are kept unless the recall certainly committed nothing that could
+reference them. They are deleted when the recall ends as `no_editor`, or fails before
+it is sent (for example, a later mask's file is missing). They are also deleted when it
+ends as `failed` with a reason the tab reports only before changing the canvas:
+`invalid_payload`, `account_changed`, `no_active_project`, `project_mismatch`,
+`editing_locked` or `stale_document`. They are kept for `applied`, `unconfirmed`, and
+any other `failed` (including `error`, an unknown reason or none), because the tab may
+have committed layers that reference them. The original images are never deleted.
+
+## Examples
+
+### cURL
+
+```bash
+# Upload a black-and-white mask
+curl -X POST http://localhost:9090/api/v1/recall/canvas/default/mask/upload \
+  -F "file=@region.png"
+# → {"image_name": "5e7a….png", "width": 1024, "height": 1024}
+
+# Clear the canvas, add a background and a region with its own prompt, then frame it
+curl -X POST "http://localhost:9090/api/v1/recall/canvas/default?timeout_seconds=15" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "board_id": "none",
+        "mode": "replace",
+        "bbox": {"x": 0, "y": 0, "width": 1024, "height": 1024},
+        "fit_viewport": true,
+        "raster_layers": [{"image_name": "0b6f….png", "width": 1024, "name": "Background"}],
+        "regional_guidance": [{
+          "mask_image_name": "5e7a….png",
+          "mask_mode": "luminance",
+          "positive_prompt": "a red umbrella"
+        }]
+      }'
+```
+
+Sign-in is on by default, so add `-H "Authorization: Bearer <token>"` to each request. See the [Multi-User API Guide](/configuration/multi-user-mode/api-guide/) for getting a token.
+
+### Python
+
+```python
+import requests
+
+BASE = "http://localhost:9090/api/v1/recall/canvas/default"
+
+with open("hole.png", "rb") as mask:
+    uploaded = requests.post(f"{BASE}/mask/upload", files={"file": ("hole.png", mask, "image/png")}).json()
+
+response = requests.post(
+    BASE,
+    params={"timeout_seconds": 20},
+    json={
+        "raster_layers": [{"image_name": "0b6f….png", "x": 128, "y": 64, "scale": 0.5}],
+        "inpaint_masks": [{"mask_image_name": uploaded["image_name"], "x": 128, "y": 64}],
+    },
+)
+result = response.json()
+if result["status"] != "applied":
+    print(result["status"], result["reason"])
+```
+
+## Responses
+
+Recall, always HTTP `200`:
+
+```json
+{ "status": "applied", "request_id": "6f1c…", "queue_id": "default", "reason": null, "layers_added": 2 }
+```
+
+| `status` | Meaning |
+|---|---|
+| `applied` | The editor tab applied the recall. `layers_added` is the number of layers it added, as it reported. `reason` is `null`, or: `bbox_refused` (layers were added but the canvas refused the new bounding box); `post_commit_error` (layers were added but a later step such as board selection or viewport fit failed). |
+| `failed` | The editor tab declined or could not apply it. `reason` is one of: `invalid_payload`, `account_changed`, `no_active_project`, `project_mismatch` (the tab's active project is not `project_id`), `editing_locked` (another canvas operation holds the canvas), `stale_document` (the project was switched or closed mid-apply), or `error` (nothing was committed, for any other cause). |
+| `unconfirmed` | The recall was sent, but its outcome is unknown. The tab may still have applied it. `reason` is one of: `timeout` (the tab did not report within `timeout_seconds`); `editor_disconnected` (the tab closed or lost its connection first); `editor_closed` (the tab left the editor first). |
+| `no_editor` | The caller has no open editor tab. Nothing was sent. |
+
+Mask upload, HTTP `201`:
+
+```json
+{ "image_name": "5e7a….png", "width": 1024, "height": 1024 }
+```
+
+## Errors
+
+| Status | Cause |
+|---|---|
+| `401` | Multi-user mode without a valid token |
+| `403` | The caller may not read a referenced image, or may not add images to `board_id` |
+| `404` | A referenced image, `board_id` or `project_id` does not exist. For an image, the detail names it. |
+| `409` | Image storage maintenance is running |
+| `415` | The upload is not an image, or could not be read |
+| `422` | Malformed JSON or multipart body, an unknown field, a value out of bounds, or `scale` together with `width` or `height` |
+| `429` | The caller already has 8 recalls in progress |
+| `500` | A mask could not be stored |
+
+## WebSocket events
+
+### `canvas_recall_requested` (server → editor tab)
+
+Delivered once, to the target tab only:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `queue_id` | string | From the request path |
+| `user_id` | string | The caller |
+| `request_id` | string | Identifies the recall in the tab's report |
+| `timestamp` | integer | When the event was built |
+| `project_id` | string \| null | Apply only to this project |
+| `layout_edit` | boolean | Switch to the Edit layout |
+| `board_id` | string \| null | Board to select and generate into; `none` is Uncategorized |
+| `mode` | `"append"` \| `"replace"` | |
+| `bbox` | `{x, y, width, height}` \| null | |
+| `fit_viewport` | boolean | |
+| `raster_layers` | list of `{image_name, width, height, x, y, scale_x, scale_y, name}` | `width`, `height`: the image's native size. The displayed size is native size × scale. |
+| `regional_guidance` | list of `{image_name, width, height, x, y, positive_prompt, negative_prompt, name}` | `image_name`: the alpha mask, converted if needed |
+| `inpaint_masks` | list of `{image_name, width, height, x, y, name}` | `image_name`: the alpha mask, converted if needed |
+
+### `register_editor` (editor tab → server)
+
+`{ "focused": boolean, "last_focused_at": number | null }`. A tab sends it on every
+connect and reconnect, and whenever it gains or loses focus. `last_focused_at` is when
+the tab last gained focus, in milliseconds since the epoch by the tab's clock, or
+`null` if it never has. The tab keeps it across reconnects. A value that is not a
+finite, non-negative number counts as `null`.
+
+The recall goes to the user's registered tab that ranks highest by:
+
+1. focused before unfocused;
+2. then the latest `last_focused_at` (`null` last);
+3. then the latest registration.
+
+So when the user switches to another application to call the API, the editor they
+just left keeps the recall, even if a background tab reconnects meanwhile. A
+registration ends when its socket disconnects or the tab sends `unregister_editor`.
+
+### `unregister_editor` (editor tab → server)
+
+No payload. A tab sends it when it leaves the editor but keeps its socket, for example
+when navigating to another page of the app. It stops being a target. Recalls sent to
+it that are still unsettled end as `unconfirmed` with reason `editor_closed`. A tab
+that declines in-progress recalls sends their `failed` results first. Socket messages
+are ordered, so those results settle the recalls before the unregistration does.
+
+### `canvas_recall_result` (editor tab → server)
+
+`{ "request_id": string, "status": "applied" | "failed", "reason"?: string | null, "layers_added"?: integer | null }`.
+
+Only the tab the recall was sent to can settle it, and the first valid report wins.
+`reason` is cut to 200 characters. Malformed reports, and reports for unknown or
+settled recalls, are ignored.
+
+## Implementation
+
+- Router and mask conversion: `invokeai/app/api/routers/canvas_recall.py`
+- Event: `CanvasRecallRequestedEvent` in `invokeai/app/services/events/events_common.py`
+- Editor targeting, delivery and reports: `editor_target_sid`, `reserve_canvas_recall` and
+  `deliver_canvas_recall` in `invokeai/app/api/sockets.py`
+- Tests: `tests/app/routers/test_canvas_recall.py`, `tests/app/test_canvas_recall_socketio.py`

@@ -73,6 +73,8 @@ export interface ClearCanvasRequest {
     readonly stop: readonly string[];
   } | null;
   readonly cancelQueueItem: (queueItemId: string) => void;
+  /** The document that replaces the canvas, built from the blank one; the blank canvas itself when absent. */
+  readonly compose?: (blank: CanvasDocumentContractV3) => CanvasDocumentContractV3;
 }
 
 export type ClearCanvasOutcome =
@@ -107,9 +109,8 @@ export const clearCanvasWithRestorePoint = async (request: ClearCanvasRequest): 
   for (const queueItemId of target.stop) {
     request.cancelQueueItem(queueItemId);
   }
-  const replaced = engine.document.replaceDocument(
-    createNewCanvasState(target.document.width, target.document.height).document
-  );
+  const blank = createNewCanvasState(target.document.width, target.document.height).document;
+  const replaced = engine.document.replaceDocument(request.compose ? request.compose(blank) : blank);
   if (!replaced) {
     if (restorePointId) {
       request.ports.apply({ snapshotId: restorePointId, type: 'deleteCanvasSnapshot' });

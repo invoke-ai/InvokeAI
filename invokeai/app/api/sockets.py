@@ -1,6 +1,10 @@
 import asyncio
+import itertools
+import math
+import uuid
 from collections.abc import Collection
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal, TypeAlias
 
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -16,6 +20,7 @@ from invokeai.app.services.events.events_common import (
     BulkDownloadErrorEvent,
     BulkDownloadEventBase,
     BulkDownloadStartedEvent,
+    CanvasRecallRequestedEvent,
     DownloadCancelledEvent,
     DownloadCompleteEvent,
     DownloadErrorEvent,
@@ -109,6 +114,42 @@ class BulkDownloadSubscriptionEvent(BaseModel):
     This is a pydantic model to ensure the data is in the correct format."""
 
     bulk_download_id: str
+
+
+CanvasRecallStatus: TypeAlias = Literal["applied", "failed", "unconfirmed", "no_editor"]
+
+CANVAS_RECALL_REASON_MAX_LENGTH = 200
+
+# Recalls one user may have awaiting a report at once. A tab applies them one after another, so
+# this is far above real use; it only bounds what a misbehaving caller can park on the loop.
+MAX_PENDING_CANVAS_RECALLS_PER_USER = 8
+
+
+@dataclass(frozen=True)
+class CanvasRecallOutcome:
+    """How a canvas recall ended: reported by its tab (`applied`, `failed`) or not (`unconfirmed`, `no_editor`)."""
+
+    status: CanvasRecallStatus
+    reason: str | None = None
+    layers_added: int | None = None
+
+
+class TooManyPendingCanvasRecallsError(Exception):
+    """The user already has `MAX_PENDING_CANVAS_RECALLS_PER_USER` canvas recalls awaiting a report."""
+
+
+@dataclass
+class _PendingCanvasRecall:
+    user_id: str
+    outcome: "asyncio.Future[CanvasRecallOutcome]"
+    # The tab it was sent to; `None` while the recall is reserved but not yet sent.
+    sid: str | None = None
+
+
+def _is_epoch_ms(value: Any) -> bool:
+    """Whether a client-sent timestamp is usable: a finite, non-negative number. `True` is not one, though Python's
+    `bool` is an `int`."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
 QUEUE_EVENTS = {
@@ -220,6 +261,10 @@ class SocketIO:
     _sub_bulk_download = "subscribe_bulk_download"
     _unsub_bulk_download = "unsubscribe_bulk_download"
 
+    _register_editor = "register_editor"
+    _unregister_editor = "unregister_editor"
+    _canvas_recall_result = "canvas_recall_result"
+
     def __init__(self, app: FastAPI):
         self._sio = AsyncServer(async_mode="asgi", cors_allowed_origins="*")
         # When deployed behind a reverse proxy under a sub-path, `base_url` is set and the
@@ -244,6 +289,18 @@ class SocketIO:
         # socket goes away, so this cannot grow with reconnect churn.
         self._revalidation_failures: dict[str, int] = {}
 
+        # Editor tabs register with `register_editor`; the registration lives on the socket's
+        # `_socket_users` entry, so it ends with the socket. The counter orders registrations.
+        self._editor_order = itertools.count()
+
+        # Canvas recalls reserved or awaiting their tab's report, by request id. An entry lives only
+        # while its request handler holds it (bounded by the request's timeout) and per-user
+        # entries are capped, so this cannot grow without bound.
+        self._canvas_recalls: dict[str, _PendingCanvasRecall] = {}
+
+        # Routers reach this instance through the app rather than by importing `api_app`.
+        app.state.socket_io = self
+
         # Set up authentication middleware
         self._sio.on("connect", handler=self._handle_connect)
         self._sio.on("disconnect", handler=self._handle_disconnect)
@@ -252,6 +309,9 @@ class SocketIO:
         self._sio.on(self._unsub_queue, handler=self._handle_unsub_queue)
         self._sio.on(self._sub_bulk_download, handler=self._handle_sub_bulk_download)
         self._sio.on(self._unsub_bulk_download, handler=self._handle_unsub_bulk_download)
+        self._sio.on(self._register_editor, handler=self._handle_register_editor)
+        self._sio.on(self._unregister_editor, handler=self._handle_unregister_editor)
+        self._sio.on(self._canvas_recall_result, handler=self._handle_canvas_recall_result)
 
         register_events(QUEUE_EVENTS, self._handle_queue_event)
         register_events(MODEL_EVENTS, self._handle_model_event)
@@ -395,6 +455,7 @@ class SocketIO:
         user_info = self._socket_users.pop(sid, None)
         if user_info is None:
             return
+        self._abandon_canvas_recalls(sid, reason="editor_disconnected")
 
         user_id = user_info.get("user_id")
         # Forget the user's revalidation failures once their last socket is gone. The
@@ -887,6 +948,111 @@ class SocketIO:
 
     async def _handle_unsub_bulk_download(self, sid: str, data: Any) -> None:
         await self._sio.leave_room(sid, _bulk_download_room(BulkDownloadSubscriptionEvent(**data).bulk_download_id))
+
+    def editor_target_sid(self, user_id: str) -> str | None:
+        """The user's editor tab a canvas recall goes to, if any.
+
+        Only an editor tab registers. It registers on every connect and whenever its window gains or loses focus,
+        saying whether it has focus and when it last gained it (by its own clock, kept across reconnects). The
+        focused tab wins; otherwise the tab focused most recently, so the editor the user was just in keeps the
+        recall while another application calls the API, even if a background tab reconnects meanwhile. Ties go to
+        the latest registration.
+        """
+        targets = [
+            (info["editor"], sid)
+            for sid, info in self._socket_users.items()
+            if info.get("user_id") == user_id and "editor" in info
+        ]
+        return max(targets)[1] if targets else None
+
+    def reserve_canvas_recall(self, user_id: str) -> str:
+        """Claim one of the user's canvas recall slots and return the recall's request id.
+
+        Reserved before the request does any work, so concurrent requests cannot all pass the cap. The caller must
+        `release_canvas_recall` the id when done, whether or not it was delivered.
+
+        Raises `TooManyPendingCanvasRecallsError` when the user already holds the maximum number of recalls.
+        """
+        in_flight = sum(1 for pending in self._canvas_recalls.values() if pending.user_id == user_id)
+        if in_flight >= MAX_PENDING_CANVAS_RECALLS_PER_USER:
+            raise TooManyPendingCanvasRecallsError()
+        request_id = str(uuid.uuid4())
+        self._canvas_recalls[request_id] = _PendingCanvasRecall(
+            user_id=user_id, outcome=asyncio.get_running_loop().create_future()
+        )
+        return request_id
+
+    def release_canvas_recall(self, request_id: str) -> None:
+        self._canvas_recalls.pop(request_id, None)
+
+    async def deliver_canvas_recall(self, event: CanvasRecallRequestedEvent, timeout: float) -> CanvasRecallOutcome:
+        """Deliver a reserved canvas recall to one editor tab of its user and wait for that tab's report.
+
+        Sent straight to the target sid rather than through the event service. That service is fire-and-forget
+        fan-out; this needs the target chosen and its report expected before the tab can possibly answer. It also
+        must not reach the user room: every open tab would apply the same edit to the same project, and their
+        autosaves would conflict.
+        """
+        pending = self._canvas_recalls[event.request_id]
+        sid = self.editor_target_sid(event.user_id)
+        if sid is None:
+            return CanvasRecallOutcome(status="no_editor")
+        pending.sid = sid
+        try:
+            await self._sio.emit(event.__event_name__, data=event.model_dump(mode="json"), to=sid)
+            return await asyncio.wait_for(pending.outcome, timeout)
+        except TimeoutError:
+            return CanvasRecallOutcome(status="unconfirmed", reason="timeout")
+
+    async def _handle_register_editor(self, sid: str, data: Any = None) -> None:
+        info = self._socket_users.get(sid)
+        if info is None:
+            return
+        focused = isinstance(data, dict) and data.get("focused") is True
+        last_focused_at = data.get("last_focused_at") if isinstance(data, dict) else None
+        if not _is_epoch_ms(last_focused_at):
+            last_focused_at = -1
+        info["editor"] = (focused, last_focused_at, next(self._editor_order))
+
+    async def _handle_unregister_editor(self, sid: str, data: Any = None) -> None:
+        """The tab left the editor while keeping its socket: it is no longer a target, nor applying anything."""
+        info = self._socket_users.get(sid)
+        if info is None:
+            return
+        info.pop("editor", None)
+        self._abandon_canvas_recalls(sid, reason="editor_closed")
+
+    async def _handle_canvas_recall_result(self, sid: str, data: Any = None) -> None:
+        """A tab's report on a canvas recall. Only the tab the recall was sent to may settle it, and only once."""
+        info = self._socket_users.get(sid)
+        if info is None or not isinstance(data, dict):
+            return
+        request_id = data.get("request_id")
+        pending = self._canvas_recalls.get(request_id) if isinstance(request_id, str) else None
+        if pending is None or pending.sid != sid or pending.user_id != info.get("user_id") or pending.outcome.done():
+            return
+        status = data.get("status")
+        reason = data.get("reason")
+        layers_added = data.get("layers_added")
+        if status not in ("applied", "failed"):
+            return
+        if reason is not None and not isinstance(reason, str):
+            return
+        if layers_added is not None and (type(layers_added) is not int or layers_added < 0):
+            return
+        pending.outcome.set_result(
+            CanvasRecallOutcome(
+                status=status,
+                reason=reason[:CANVAS_RECALL_REASON_MAX_LENGTH] if reason else None,
+                layers_added=layers_added,
+            )
+        )
+
+    def _abandon_canvas_recalls(self, sid: str, reason: str) -> None:
+        """Settle the recalls sent to a tab that went away or left the editor: it can no longer report them."""
+        for pending in self._canvas_recalls.values():
+            if pending.sid == sid and not pending.outcome.done():
+                pending.outcome.set_result(CanvasRecallOutcome(status="unconfirmed", reason=reason))
 
     def _admin_sids(self) -> list[str]:
         """Sids belonging to admin sockets."""

@@ -11,7 +11,7 @@ export interface BackendSocket {
   readonly active: boolean;
   on(event: string, handler: (payload: never) => void): unknown;
   off(event: string, handler: (payload: never) => void): unknown;
-  emit(event: string, payload: unknown): unknown;
+  emit(event: string, payload?: unknown): unknown;
   connect(): unknown;
   disconnect(): unknown;
 }
@@ -26,7 +26,8 @@ export interface SocketHub {
   disconnect(): void;
   /** Attach a raw socket listener; returns an unsubscribe. Survives socket recreation. */
   on(event: string, handler: (payload: never) => void): () => void;
-  emit(event: string, payload: unknown): void;
+  /** Without a payload, the event goes out with no arguments. */
+  emit(event: string, payload?: unknown): void;
   /** Subscribe to connection transitions; fires synchronously with current status on subscribe. */
   onConnectionChange(handler: ConnectionListener): () => void;
 }
@@ -218,8 +219,12 @@ export const createSocketHub = (
     };
   };
 
-  const emit = (event: string, payload: unknown): void => {
-    socket?.emit(event, payload);
+  const emit = (event: string, payload?: unknown): void => {
+    if (payload === undefined) {
+      socket?.emit(event);
+    } else {
+      socket?.emit(event, payload);
+    }
   };
 
   const onConnectionChange = (handler: ConnectionListener): (() => void) => {

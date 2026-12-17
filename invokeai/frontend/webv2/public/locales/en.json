@@ -4663,6 +4663,26 @@
         "stale": "The canvas changed while saving. Try again.",
         "unreadable": "“{{name}}” could not be read (its image may have been deleted or damaged). Disable or delete that layer, then try again."
       },
+      "externalRecall": {
+        "applied": "Canvas updated",
+        "appliedLayers_one": "Added {{count}} layer from an external request.",
+        "appliedLayers_other": "Added {{count}} layers from an external request.",
+        "appliedNoLayers": "Applied an external canvas request.",
+        "bboxRefused": "The canvas couldn’t take the requested frame, so the frame was left as it was.",
+        "bboxRefusedTitle": "Canvas updated without the new frame",
+        "beforeReplace": "Before an external canvas request",
+        "bboxStep": "Set frame",
+        "failed": "Canvas request not applied",
+        "failedEditingLocked": "Finish the current canvas operation, then send the request again.",
+        "failedError": "Something went wrong while applying the request.",
+        "failedInvalid": "The request couldn’t be read.",
+        "failedProjectMismatch": "The request is for another project. Open that project, then send the request again.",
+        "failedRefused": "The canvas couldn’t take these layers. Nothing was changed.",
+        "failedStale": "The project changed while the request was being applied. Nothing was changed.",
+        "failedUnsaved": "Your latest strokes couldn’t be saved, so the canvas wasn’t replaced. Try again in a moment.",
+        "layersStep": "Add recalled layers",
+        "replacedMessage": "History keeps a restore point of the previous canvas."
+      },
       "controls": {
         "clearCanvas": "Clear canvas",
         "fitBboxToLayers": "Fit frame to layers",

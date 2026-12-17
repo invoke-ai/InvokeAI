@@ -197,6 +197,22 @@ describe('createEngineRegistry', () => {
     }
   });
 
+  it('resolves an engine wait when the Canvas mounts one, or with nothing once it times out', async () => {
+    const { flush, pending, timers } = createFakeTimers();
+    const registry = createEngineRegistry({ timers });
+
+    const mounted = registry.waitForEngine('p1', 1000);
+    const abandoned = registry.waitForEngine('p2', 1000);
+    const engine = registry.getOrCreateEngine('p1', createFakeDeps());
+
+    await expect(mounted).resolves.toBe(engine);
+    expect(pending()).toBe(1);
+    flush();
+    await expect(abandoned).resolves.toBeUndefined();
+    await expect(registry.waitForEngine('p1', 1000)).resolves.toBe(engine);
+    registry.disposeAll();
+  });
+
   it('keeps a released engine for its own Workbench but replaces it for a remounted one', () => {
     const { flush, timers } = createFakeTimers();
     const registry = createEngineRegistry({ timers });

@@ -1041,6 +1041,113 @@ class VideoRecallRequestedEvent(QueueEventBase):
         )
 
 
+CanvasRecallMode: TypeAlias = Literal["append", "replace"]
+
+
+class CanvasRecallBbox(BaseModel):
+    """The generation bounding box a canvas recall sets, in canvas pixels."""
+
+    x: int = Field(description="Left edge of the bounding box")
+    y: int = Field(description="Top edge of the bounding box")
+    width: int = Field(description="Width of the bounding box")
+    height: int = Field(description="Height of the bounding box")
+
+
+class CanvasRecallRasterLayer(BaseModel):
+    """A gallery image a canvas recall adds as a raster layer."""
+
+    image_name: str = Field(description="The name of the gallery image")
+    width: int = Field(description="The image's native width in pixels")
+    height: int = Field(description="The image's native height in pixels")
+    x: int = Field(description="Canvas x of the layer's top-left corner")
+    y: int = Field(description="Canvas y of the layer's top-left corner")
+    scale_x: float = Field(description="Horizontal scale applied to the image")
+    scale_y: float = Field(description="Vertical scale applied to the image")
+    name: Optional[str] = Field(default=None, description="The layer's name, or null for the default")
+
+
+class CanvasRecallRegionalGuidance(BaseModel):
+    """A regional guidance layer a canvas recall adds, masked by an alpha mask image."""
+
+    image_name: str = Field(description="The alpha mask image; opaque pixels are masked")
+    width: int = Field(description="The mask's width in pixels")
+    height: int = Field(description="The mask's height in pixels")
+    x: int = Field(description="Canvas x of the mask's top-left corner")
+    y: int = Field(description="Canvas y of the mask's top-left corner")
+    positive_prompt: Optional[str] = Field(default=None, description="The region's positive prompt")
+    negative_prompt: Optional[str] = Field(default=None, description="The region's negative prompt")
+    name: Optional[str] = Field(default=None, description="The layer's name, or null for the default")
+
+
+class CanvasRecallInpaintMask(BaseModel):
+    """An inpaint mask a canvas recall adds, from an alpha mask image."""
+
+    image_name: str = Field(description="The alpha mask image; opaque pixels are masked")
+    width: int = Field(description="The mask's width in pixels")
+    height: int = Field(description="The mask's height in pixels")
+    x: int = Field(description="Canvas x of the mask's top-left corner")
+    y: int = Field(description="Canvas y of the mask's top-left corner")
+    name: Optional[str] = Field(default=None, description="The layer's name, or null for the default")
+
+
+@payload_schema.register
+class CanvasRecallRequestedEvent(QueueEventBase):
+    """Event model for canvas_recall_requested.
+
+    Delivered to a single editor tab of `user_id`, which reports back with `canvas_recall_result`.
+    """
+
+    __event_name__ = "canvas_recall_requested"
+
+    user_id: str = Field(description="The ID of the user whose canvas the recall targets")
+    request_id: str = Field(description="Identifies the recall in the tab's `canvas_recall_result` report")
+    project_id: Optional[str] = Field(
+        default=None, description="Apply only when this is the tab's active project; null applies to any"
+    )
+    layout_edit: bool = Field(description="Switch the tab to the Edit layout")
+    board_id: Optional[str] = Field(
+        default=None,
+        description="Select this gallery board and make it the generation destination; `none` is Uncategorized",
+    )
+    mode: CanvasRecallMode = Field(description="`replace` clears the canvas before adding layers")
+    bbox: Optional[CanvasRecallBbox] = Field(default=None, description="The bounding box to set")
+    fit_viewport: bool = Field(description="Fit the viewport to the canvas after applying")
+    raster_layers: list[CanvasRecallRasterLayer] = Field(description="Raster layers to add, bottom to top")
+    regional_guidance: list[CanvasRecallRegionalGuidance] = Field(description="Regional guidance layers to add")
+    inpaint_masks: list[CanvasRecallInpaintMask] = Field(description="Inpaint masks to add")
+
+    @classmethod
+    def build(
+        cls,
+        queue_id: str,
+        user_id: str,
+        request_id: str,
+        layout_edit: bool,
+        mode: CanvasRecallMode,
+        fit_viewport: bool,
+        project_id: Optional[str] = None,
+        board_id: Optional[str] = None,
+        bbox: Optional[CanvasRecallBbox] = None,
+        raster_layers: Optional[list[CanvasRecallRasterLayer]] = None,
+        regional_guidance: Optional[list[CanvasRecallRegionalGuidance]] = None,
+        inpaint_masks: Optional[list[CanvasRecallInpaintMask]] = None,
+    ) -> "CanvasRecallRequestedEvent":
+        return cls(
+            queue_id=queue_id,
+            user_id=user_id,
+            request_id=request_id,
+            project_id=project_id,
+            layout_edit=layout_edit,
+            board_id=board_id,
+            mode=mode,
+            bbox=bbox,
+            fit_viewport=fit_viewport,
+            raster_layers=raster_layers or [],
+            regional_guidance=regional_guidance or [],
+            inpaint_masks=inpaint_masks or [],
+        )
+
+
 class ImageIndexEventBase(EventBase):
     """Base class for image index events"""
 

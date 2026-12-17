@@ -7,6 +7,7 @@ import { createLogger } from '@platform/logging/logger';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 
+import type { CanvasRecallResult, createCanvasRecallRequestRuntime } from './canvasRecallRequestRuntime';
 import type { PendingRecallEvent, RecallRevealContext, RecallRuntime } from './recallEventRuntime';
 import type { createRecallParametersRuntime } from './recallParametersRuntime';
 import type { ExternalGenerationRevealContext, revealExternalGeneration } from './revealExternalGeneration';
@@ -27,6 +28,7 @@ const attachLazyRecallRuntime = <Module>({
   eventName,
   hub,
   load,
+  onDropped,
   queries,
 }: {
   area: string;
@@ -35,6 +37,8 @@ const attachLazyRecallRuntime = <Module>({
   eventName: string;
   hub: Pick<SocketHub, 'on'>;
   load: () => Promise<Module>;
+  /** Buffered events that will never reach a runtime: the load failed or the bridge was disposed first. */
+  onDropped?: (dropped: PendingRecallEvent[]) => void;
   queries: Pick<WorkbenchQueries, 'getSnapshot'>;
 }): RecallRuntime => {
   let disposed = false;
@@ -57,7 +61,8 @@ const attachLazyRecallRuntime = <Module>({
       })
       .catch((error: unknown) => {
         loading = null;
-        pending.length = 0;
+        const dropped = pending.splice(0);
+        onDropped?.(dropped);
 
         if (!disposed) {
           commands.notifications.reportError({
@@ -76,7 +81,8 @@ const attachLazyRecallRuntime = <Module>({
         return;
       }
       disposed = true;
-      pending.length = 0;
+      const dropped = pending.splice(0);
+      onDropped?.(dropped);
       detachBuffer?.();
       detachBuffer = null;
       runtime?.dispose();
@@ -150,6 +156,114 @@ export const attachVideoRecallRuntime = ({
     load,
     queries,
   });
+
+interface CanvasRecallRequestRuntimeModule {
+  createCanvasRecallRequestRuntime: typeof createCanvasRecallRequestRuntime;
+}
+
+/**
+ * `canvas_recall_requested` → the Canvas, and this tab's registration as an editor those requests can target. The
+ * backend waits on the targeted tab's answer, so a request buffered while the runtime loads still gets one when the
+ * load fails or the editor closes first; closing answers every pending request before unregistering.
+ */
+export const attachCanvasRecallRequestRuntime = ({
+  commands,
+  editor,
+  getSessionUserId,
+  hub,
+  load = () => import('./canvasRecallRequestRuntime'),
+  queries,
+  reveal,
+  t,
+}: {
+  commands: Pick<WorkbenchCommands, 'canvas' | 'gallery' | 'layout' | 'notifications' | 'queue' | 'widgets'>;
+  editor: EditorEnvironment;
+  getSessionUserId?: () => string | null;
+  hub: Pick<SocketHub, 'emit' | 'on' | 'onConnectionChange'>;
+  load?: () => Promise<CanvasRecallRequestRuntimeModule>;
+  queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot' | 'isActiveProject'>;
+  reveal: RecallRevealContext;
+  t: TFunction;
+}): RecallRuntime => {
+  const runtime = attachLazyRecallRuntime({
+    area: 'canvas-recall',
+    commands,
+    create: (module, replay) =>
+      module.createCanvasRecallRequestRuntime({ commands, getSessionUserId, hub, queries, replay, reveal, t }),
+    eventName: 'canvas_recall_requested',
+    hub,
+    load,
+    onDropped: (dropped) => {
+      for (const { payload } of dropped) {
+        const requestId = (payload as { request_id?: unknown } | null)?.request_id;
+        if (typeof requestId === 'string') {
+          hub.emit('canvas_recall_result', {
+            reason: 'error',
+            request_id: requestId,
+            status: 'failed',
+          } satisfies CanvasRecallResult);
+        }
+      }
+    },
+    queries,
+  });
+  const unregister = registerEditor(hub, editor);
+  return {
+    dispose: () => {
+      runtime.dispose();
+      unregister();
+    },
+  };
+};
+
+interface EditorEnvironment {
+  document: Pick<Document, 'addEventListener' | 'hasFocus' | 'removeEventListener' | 'visibilityState'>;
+  now?: () => number;
+  window: Pick<Window, 'addEventListener' | 'removeEventListener'>;
+}
+
+/**
+ * Registers this tab as an editor the backend can target with canvas recall requests: on every (re)connect and
+ * whenever the tab gains or loses focus, so the backend can pick the one the user last worked in. A tab counts as
+ * focused while its document is visible and has focus; `last_focused_at` is when it last became focused during this
+ * registration, kept across reconnects. The backend forgets the tab when its socket disconnects; the socket outlives
+ * the editor, so disposing unregisters explicitly.
+ */
+const registerEditor = (
+  hub: Pick<SocketHub, 'emit' | 'onConnectionChange'>,
+  { document, now = Date.now, window }: EditorEnvironment
+): (() => void) => {
+  let connected = false;
+  let focused = false;
+  let lastFocusedAt: number | null = null;
+  const register = (): void => {
+    const nextFocused = document.visibilityState === 'visible' && document.hasFocus();
+    if (nextFocused && !focused) {
+      lastFocusedAt = now();
+    }
+    focused = nextFocused;
+    if (connected) {
+      hub.emit('register_editor', { focused, last_focused_at: lastFocusedAt });
+    }
+  };
+  const detachConnection = hub.onConnectionChange((status) => {
+    connected = status === 'connected';
+    register();
+  });
+  window.addEventListener('focus', register);
+  window.addEventListener('blur', register);
+  document.addEventListener('visibilitychange', register);
+  return () => {
+    detachConnection();
+    window.removeEventListener('focus', register);
+    window.removeEventListener('blur', register);
+    document.removeEventListener('visibilitychange', register);
+    if (connected) {
+      connected = false;
+      hub.emit('unregister_editor');
+    }
+  };
+};
 
 interface ExternalGenerationRevealModule {
   revealExternalGeneration: typeof revealExternalGeneration;

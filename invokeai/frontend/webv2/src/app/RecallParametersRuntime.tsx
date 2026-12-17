@@ -3,6 +3,7 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { socketHub } from '@platform/transport/socketHub';
 import { isEditableHotkeyTarget } from '@workbench/hotkeys/keys';
 import {
+  attachCanvasRecallRequestRuntime,
   attachRecallParametersRuntime,
   attachVideoRecallRuntime,
 } from '@workbench/image-actions/recallParametersBridge';
@@ -11,8 +12,9 @@ import { useWorkbenchWidgetRegistry } from '@workbench/WorkbenchWidgetRegistryCo
 import { useTranslation } from 'react-i18next';
 
 /**
- * App-owned composition: external `POST /api/v1/recall` updates land in the active project's Generate panel, and `POST
- * /api/v1/recall/video` updates in its Video panel; each brings its panel to the front.
+ * App-owned composition: external `POST /api/v1/recall` updates land in the active project's Generate panel, `POST
+ * /api/v1/recall/video` updates in its Video panel, and canvas recall requests in its Canvas; each brings its panel to
+ * the front. The editor registers itself so canvas requests target the tab the user last worked in.
  */
 export const RecallParametersRuntime = () => {
   const store = useWorkbenchInternalStore();
@@ -41,10 +43,20 @@ export const RecallParametersRuntime = () => {
       reveal,
       t,
     });
+    const canvasRecall = attachCanvasRecallRequestRuntime({
+      commands: store.commands,
+      editor: { document, window },
+      getSessionUserId,
+      hub: socketHub,
+      queries: store.queries,
+      reveal,
+      t,
+    });
 
     return () => {
       recall.dispose();
       videoRecall.dispose();
+      canvasRecall.dispose();
     };
   });
 

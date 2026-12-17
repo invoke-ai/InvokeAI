@@ -31,6 +31,7 @@ from invokeai.app.api.routers import (
     auth,
     board_images,
     boards,
+    canvas_recall,
     client_state,
     custom_nodes,
     files,
@@ -907,6 +908,7 @@ app.include_router(client_state.client_state_router, prefix="/api")
 app.include_router(projects.projects_router, prefix="/api")
 app.include_router(recall_parameters.recall_parameters_router, prefix="/api")
 app.include_router(video_recall.video_recall_router, prefix="/api")
+app.include_router(canvas_recall.canvas_recall_router, prefix="/api")
 app.include_router(custom_nodes.custom_nodes_router, prefix="/api")
 
 app.openapi = get_openapi_func(app)
