@@ -7,9 +7,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import torch
 
 from invokeai.app.services.shared.invocation_context import ModelsInterface
+from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
+from invokeai.backend.util.devices import TorchDevice
 
 
 def test_make_room_in_vram_delegates_to_the_threads_ram_cache():
@@ -23,7 +26,7 @@ def test_make_room_in_vram_delegates_to_the_threads_ram_cache():
 
 def test_make_room_retains_weights_during_concurrent_construction(offload_race, monkeypatch):
     def offload(cache):
-        monkeypatch.setattr(cache, "_get_physical_vram_available", lambda *_: 0)
+        monkeypatch.setattr(cache.memory_manager, "_get_physical_vram_available", lambda *_: 0)
         services = SimpleNamespace(model_manager=SimpleNamespace(load=SimpleNamespace(ram_cache=cache)))
         return ModelsInterface(services=services, data=None, util=None).make_room_in_vram(16)
 
@@ -50,8 +53,30 @@ def cpu_cache():
 
 
 def _models_over(cache: ModelCache) -> ModelsInterface:
-    services = SimpleNamespace(model_manager=SimpleNamespace(load=SimpleNamespace(ram_cache=cache)))
+    services = SimpleNamespace(model_manager=SimpleNamespace(load=SimpleNamespace(ram_cache=cache)), logger=MagicMock())
     return ModelsInterface(services=services, data=None, util=None)
+
+
+def test_uncached_construction_rechecks_the_workers_shared_memory_before_allocation(cpu_cache: ModelCache, monkeypatch):
+    device = torch.device("cuda:1")
+    monkeypatch.setattr(cpu_cache, "_execution_device", device)
+    # An unknown worker device falls back to the default cache. Admission and placement must agree.
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:2"))
+    monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda selected: selected == device)
+    available = 1024
+    monkeypatch.setattr(cpu_cache.memory_manager, "_get_physical_vram_available", lambda *_: available)
+    monkeypatch.setattr(cpu_cache.memory_manager, "_offload_unlocked_models", lambda *args, **kwargs: 0)
+    construction = _models_over(cpu_cache).uncached_construction(estimated_bytes=1024, description="test encoder")
+
+    assert construction.device == device
+    construction.check_before_read()
+    assert construction.available_bytes == 1024
+    available -= 1
+    with pytest.raises(torch.OutOfMemoryError, match="cuda:1.*test encoder.*refusing construction"):
+        with construction.construct():
+            pytest.fail("the checkpoint read consumed the last byte of headroom")
+    assert construction.available_bytes == 1023
+    assert not MODEL_LOAD_LOCK.write_lock_held_by_current_thread()
 
 
 def test_with_write_lock_raises_when_the_caller_holds_no_write_lock(cpu_cache: ModelCache):

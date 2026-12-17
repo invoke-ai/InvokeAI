@@ -9,6 +9,7 @@ import type {
 import type {
   GalleryItemsPage,
   GalleryNavigationEntry,
+  GalleryNavigationPlace,
   GallerySemanticReference,
   getGallerySelectedImageQuery,
 } from '@features/gallery/contracts';
@@ -20,7 +21,10 @@ import {
   gallerySemanticReferenceKey,
   getGalleryItemView,
   getGalleryNavigationStep,
+  getGallerySelectionIntent,
   getGallerySessionNavigationKey,
+  resolveGalleryNavigationPlace,
+  subscribeGallerySelectionIntents,
   toGalleryItemKey,
   toGalleryItemRef,
 } from '@features/gallery/contracts';
@@ -38,7 +42,7 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { parseDateTokens } from '@platform/search/dateTokens';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 /** Query merging, cursor, boundary fetches and prefetch over shared absolute pages. */
 
@@ -142,6 +146,32 @@ export const mergePreviewBoardItems = (
 
 const toItemEntries = (items: readonly GalleryItem[]): GalleryNavigationEntry[] =>
   items.map((item) => ({ item, kind: 'item' }));
+
+type NavigationSections = readonly (readonly GalleryNavigationEntry[])[];
+
+const findItemSection = (sections: NavigationSections, key: GalleryItemKey): number =>
+  sections.findIndex((section) =>
+    section.some((entry) => entry.kind === 'item' && toGalleryItemKey(entry.item) === key)
+  );
+
+const getEntryKey = (entry: GalleryNavigationEntry): string =>
+  entry.kind === 'item' ? toGalleryItemKey(entry.item) : `${entry.kind}:${entry.id}`;
+
+const isSameOrder = (a: NavigationSections, b: NavigationSections): boolean =>
+  a === b ||
+  (a.length === b.length &&
+    a.every((section, index) => {
+      const other = b[index]!;
+
+      return (
+        section.length === other.length && section.every((entry, at) => getEntryKey(entry) === getEntryKey(other[at]!))
+      );
+    }));
+
+interface PreviewNavigationPlace extends GalleryNavigationPlace {
+  listingKey: string;
+  selectionIntent: number;
+}
 
 /** A step's destination: a saved item, a running session, a page not loaded yet (`more`), or nothing (null). */
 export type PreviewNeighbor =
@@ -434,8 +464,13 @@ export const usePreviewNavigation = ({
     },
     [boardPageResults, selectedPage]
   );
+  const [selectionPlace, setSelectionPlace] = useState<PreviewNavigationPlace | null>(null);
+  // An explicit pick, even of the shown item, is a new selection: it no longer holds a place it left.
   const selectPreviewItem = useCallback(
-    (item: GalleryItem) => stampSelection(item, boardPageResults),
+    (item: GalleryItem) => {
+      setSelectionPlace(null);
+      stampSelection(item, boardPageResults);
+    },
     [boardPageResults, stampSelection]
   );
 
@@ -574,28 +609,89 @@ export const usePreviewNavigation = ({
     () => [followedSessionId === null ? null : getGallerySessionNavigationKey(followedSessionId), selectedItemKey],
     [followedSessionId, selectedItemKey]
   );
+  // Starring or unstarring the shown item moves it between the strip and the listing. Until the selection changes, the
+  // arrows step from the place it left, as the grid's do. The order is kept current while the item stays in its section,
+  // so pages loaded after the selection count.
+  const placeListingKey = `${navigationQueryKey}:${hasStrip}`;
+  const selectionIntent = useSyncExternalStore(subscribeGallerySelectionIntents, getGallerySelectionIntent);
+  const isPlaceStale = (place: PreviewNavigationPlace, key: GalleryItemKey): boolean => {
+    // By content: inputs that leave the order unchanged still rebuild the sections.
+    if (isSameOrder(place.order, navigationSections)) {
+      return false;
+    }
+
+    const recordedSection = findItemSection(place.order, key);
+
+    return recordedSection === -1 || recordedSection === findItemSection(navigationSections, key);
+  };
+
+  // Selecting the item again, after clearing or from Gallery, is a new selection: it starts from where the item is now.
+  if (selectedItemKey === null && selectionPlace !== null) {
+    setSelectionPlace(null);
+  } else if (
+    selectedItemKey !== null &&
+    (selectionPlace?.key !== selectedItemKey ||
+      selectionPlace.listingKey !== placeListingKey ||
+      selectionPlace.selectionIntent !== selectionIntent ||
+      isPlaceStale(selectionPlace, selectedItemKey))
+  ) {
+    setSelectionPlace({
+      key: selectedItemKey,
+      listingKey: placeListingKey,
+      order: navigationSections,
+      selectionIntent,
+    });
+  }
+
+  const vacatedCursor = useMemo(() => {
+    if (
+      followedSessionId !== null ||
+      selectionPlace === null ||
+      selectionPlace.key !== selectedItemKey ||
+      selectionPlace.listingKey !== placeListingKey
+    ) {
+      return null;
+    }
+
+    const cursor = resolveGalleryNavigationPlace(navigationSections, selectionPlace);
+
+    return cursor?.vacated ? cursor : null;
+  }, [followedSessionId, navigationSections, placeListingKey, selectedItemKey, selectionPlace]);
+  // Without the shown item, which now stands elsewhere in the order, so a step never lands back on it.
+  const getStep = useCallback(
+    (sections: NavigationSections, direction: 'left' | 'right') =>
+      vacatedCursor === null
+        ? getGalleryNavigationStep(sections, cursorKeys, direction)
+        : getGalleryNavigationStep(
+            sections.map((section) =>
+              section.filter((entry) => entry.kind !== 'item' || toGalleryItemKey(entry.item) !== selectedItemKey)
+            ),
+            [vacatedCursor.key],
+            direction,
+            1,
+            { vacated: vacatedCursor.vacated }
+          ),
+    [cursorKeys, selectedItemKey, vacatedCursor]
+  );
+  const cursorItemKey = vacatedCursor?.key ?? selectedItemKey;
   const navigationCursor =
     followedSessionId !== null || selectedItemKey === null
       ? -1
       : boardItems.findIndex((item) => toGalleryItemKey(item) === selectedItemKey);
-  const selectedItemPageOffset = useMemo(() => {
-    if (selectedItemKey === null) {
-      return selectedPageOffset;
-    }
-
-    return (
-      boardPageResults.find(({ data }) => data.items.some((item) => toGalleryItemKey(item) === selectedItemKey))
-        ?.offset ?? selectedPageOffset
-    );
-  }, [boardPageResults, selectedItemKey, selectedPageOffset]);
-  const selectedListingPage = boardPageResults.find(({ data }) =>
-    data.items.some((item) => toGalleryItemKey(item) === selectedItemKey)
+  const cursorListingPage = boardPageResults.find(({ data }) =>
+    data.items.some((item) => toGalleryItemKey(item) === cursorItemKey)
   );
-  const selectedListingPageItems = selectedListingPage?.data.items ?? EMPTY_PREVIEW_ITEMS;
-  const isSelectedListingItem = (item: GalleryItem | undefined): boolean =>
-    item !== undefined && toGalleryItemKey(item) === selectedItemKey;
-  const selectedItemStartsPage = isSelectedListingItem(selectedListingPageItems[0]);
-  const selectedItemEndsPage = isSelectedListingItem(selectedListingPageItems.at(-1));
+  const cursorPageOffset = cursorListingPage?.offset ?? selectedPageOffset;
+  const cursorListingPageItems =
+    vacatedCursor === null
+      ? (cursorListingPage?.data.items ?? EMPTY_PREVIEW_ITEMS)
+      : (cursorListingPage?.data.items ?? EMPTY_PREVIEW_ITEMS).filter(
+          (item) => toGalleryItemKey(item) !== selectedItemKey
+        );
+  const isCursorListingItem = (item: GalleryItem | undefined): boolean =>
+    item !== undefined && toGalleryItemKey(item) === cursorItemKey;
+  const cursorStartsPage = isCursorListingItem(cursorListingPageItems[0]);
+  const cursorEndsPage = isCursorListingItem(cursorListingPageItems.at(-1));
   // A recent local item or another section can sit just past a page edge; while the neighboring page is missing,
   // loading, or failed, a loaded step would skip that page's items.
   const isListingPageUnresolved = (pageOffset: number): boolean => {
@@ -614,10 +710,15 @@ export const usePreviewNavigation = ({
       pageQuery?.isError === true
     );
   };
+  // A vacated cursor's step toward its own entry lands on that entry.
   const hasUnresolvedPreviousListingPage =
-    selectedItemStartsPage && isListingPageUnresolved(selectedItemPageOffset - GALLERY_PAGE_SIZE);
+    vacatedCursor?.vacated !== 'after' &&
+    cursorStartsPage &&
+    isListingPageUnresolved(cursorPageOffset - GALLERY_PAGE_SIZE);
   const hasUnresolvedNextListingPage =
-    selectedItemEndsPage && isListingPageUnresolved(selectedItemPageOffset + GALLERY_PAGE_SIZE);
+    vacatedCursor?.vacated !== 'before' &&
+    cursorEndsPage &&
+    isListingPageUnresolved(cursorPageOffset + GALLERY_PAGE_SIZE);
   const selectedItemIsMissingFromStampedPage =
     selectedItem !== null &&
     selectedItemKey !== null &&
@@ -631,6 +732,8 @@ export const usePreviewNavigation = ({
       .find(({ offset }) => offset === selectedPageOffset)
       ?.data.items.some((item) => toGalleryItemKey(item) === selectedItemKey);
   const selectedItemNeedsLocation = selectedItemIsMissingFromStampedPage;
+  // A vacated cursor stands on a loaded item; where the shown item went does not matter to the step.
+  const cursorNeedsLocation = selectedItemNeedsLocation && vacatedCursor === null;
   // `boardItems` holds only the pages around the selection; the listing part of the cursor is offset by where that
   // window starts, and the total adds the listing items outside it. A selection not yet located in its listing sits in
   // the window only as an anchor, so it has no position until a step locates it.
@@ -661,10 +764,13 @@ export const usePreviewNavigation = ({
   // the board's top, or the page's in paginated mode. A window anchored lower would otherwise land mid-board. Returns
   // the pages to step within, 'unloaded' while the start page is not loaded, or null for an ordinary step.
   const listingStartOffset = isPaginatedWindow ? selectedPageOffset : 0;
-  const firstListingItem = listingItems[0];
+  // In the view `getStep` steps through, which leaves out the shown item while it holds a vacated place.
+  const firstListingItem =
+    vacatedCursor === null ? listingItems[0] : listingItems.find((item) => toGalleryItemKey(item) !== selectedItemKey);
   const getListingStartPages = useCallback(
     (entry: GalleryNavigationEntry | null): typeof boardPageResults | 'unloaded' | null => {
-      if (entry?.kind !== 'item' || entry.item !== firstListingItem) {
+      // A cursor standing before the entry that took its place steps onto that entry, not into the listing.
+      if (vacatedCursor?.vacated === 'before' || entry?.kind !== 'item' || entry.item !== firstListingItem) {
         return null;
       }
 
@@ -681,7 +787,7 @@ export const usePreviewNavigation = ({
 
       return startPages[0]?.offset === listingStartOffset ? startPages : 'unloaded';
     },
-    [boardPageResults, firstListingItem, listingStartOffset]
+    [boardPageResults, firstListingItem, listingStartOffset, vacatedCursor]
   );
 
   // Share navigation between keyboard, footer, and swipe; comparison does not step saved images.
@@ -706,22 +812,20 @@ export const usePreviewNavigation = ({
         return true;
       };
 
-      const loadedEntry = getGalleryNavigationStep(navigationSections, cursorKeys, direction);
+      const loadedEntry = getStep(navigationSections, direction);
       const listingStartPages = offset === 1 ? getListingStartPages(loadedEntry) : null;
 
       if (Array.isArray(listingStartPages)) {
         pageFetchRequestRef.current?.controller.abort();
         pageFetchRequestRef.current = null;
         pendingNavigationContextRef.current = null;
-        return Promise.resolve(
-          stepTo(getGalleryNavigationStep(getSectionsFor(listingStartPages), cursorKeys, direction), listingStartPages)
-        );
+        return Promise.resolve(stepTo(getStep(getSectionsFor(listingStartPages), direction), listingStartPages));
       }
 
       if (
         listingStartPages === null &&
         loadedEntry !== null &&
-        !selectedItemNeedsLocation &&
+        !cursorNeedsLocation &&
         !(offset === 1 ? hasUnresolvedNextListingPage : hasUnresolvedPreviousListingPage)
       ) {
         pageFetchRequestRef.current?.controller.abort();
@@ -740,7 +844,7 @@ export const usePreviewNavigation = ({
       pageFetchRequestRef.current = { contextKey: navigationContextKey, controller };
 
       const pages = [...boardPageResults];
-      let pageOffset = selectedItemPageOffset;
+      let pageOffset = cursorPageOffset;
       let total = listingTotal ?? pages[0]?.data.total;
       const updatePage = (offset: number, data: GalleryItemsPage) => {
         const index = pages.findIndex((page) => page.offset === offset);
@@ -768,10 +872,10 @@ export const usePreviewNavigation = ({
 
             const startPages = [{ offset: listingStartOffset, data: startPage }];
 
-            return stepTo(getGalleryNavigationStep(getSectionsFor(startPages), cursorKeys, direction), startPages);
+            return stepTo(getStep(getSectionsFor(startPages), direction), startPages);
           }
 
-          if (selectedItemNeedsLocation && selectedItem) {
+          if (cursorNeedsLocation && selectedItem) {
             const located = await fetchVerifiedGalleryItemPage(
               queryClient,
               listingFilterWithStarred,
@@ -829,7 +933,7 @@ export const usePreviewNavigation = ({
                   ).filter((item) => !stripKeys.has(toGalleryItemKey(item)))
                 ),
               ];
-              const entry = getGalleryNavigationStep(sections, cursorKeys, direction);
+              const entry = getStep(sections, direction);
 
               if (entry !== null) {
                 return stepTo(entry, pages);
@@ -865,7 +969,7 @@ export const usePreviewNavigation = ({
                 ).filter((item) => !stripKeys.has(toGalleryItemKey(item)))
               ),
             ];
-            const currentEntry = getGalleryNavigationStep(currentSections, cursorKeys, direction);
+            const currentEntry = getStep(currentSections, direction);
 
             if (currentEntry !== null) {
               return stepTo(currentEntry, pages);
@@ -901,7 +1005,7 @@ export const usePreviewNavigation = ({
                   }).filter((item) => !stripKeys.has(toGalleryItemKey(item)))
                 ),
               ];
-              const entry = getGalleryNavigationStep(sections, cursorKeys, direction);
+              const entry = getStep(sections, direction);
 
               if (entry !== null) {
                 return stepTo(entry, pages);
@@ -924,10 +1028,12 @@ export const usePreviewNavigation = ({
     },
     [
       boardPageResults,
-      cursorKeys,
+      cursorNeedsLocation,
+      cursorPageOffset,
       followSession,
       getListingStartPages,
       getSectionsFor,
+      getStep,
       isComparing,
       listingStartOffset,
       accountScope,
@@ -938,7 +1044,6 @@ export const usePreviewNavigation = ({
       navigationOrderDir,
       selectedPageOffset,
       selectedItem,
-      selectedItemNeedsLocation,
       hasUnresolvedNextListingPage,
       hasUnresolvedPreviousListingPage,
       navigationSemanticQuery,
@@ -946,7 +1051,6 @@ export const usePreviewNavigation = ({
       pageFetchRequestRef,
       previewMergeItems,
       queryClient,
-      selectedItemPageOffset,
       sessionEntries,
       stripKeys,
       stampSelection,
@@ -961,20 +1065,17 @@ export const usePreviewNavigation = ({
     }
 
     const resolve = (offset: -1 | 1): PreviewNeighbor => {
-      const neighbor = getGalleryNavigationStep(navigationSections, cursorKeys, offset === 1 ? 'right' : 'left');
+      const neighbor = getStep(navigationSections, offset === 1 ? 'right' : 'left');
       const listingStartPages = offset === 1 ? getListingStartPages(neighbor) : null;
 
       if (listingStartPages !== null) {
         return listingStartPages === 'unloaded'
           ? { kind: 'more' }
-          : toNeighbor(getGalleryNavigationStep(getSectionsFor(listingStartPages), cursorKeys, 'right'));
+          : toNeighbor(getStep(getSectionsFor(listingStartPages), 'right'));
       }
 
       // A selection that must be relocated first steps from wherever it is found, not from the loaded guess.
-      if (
-        selectedItemNeedsLocation ||
-        (offset === 1 ? hasUnresolvedNextListingPage : hasUnresolvedPreviousListingPage)
-      ) {
+      if (cursorNeedsLocation || (offset === 1 ? hasUnresolvedNextListingPage : hasUnresolvedPreviousListingPage)) {
         return { kind: 'more' };
       }
 
@@ -982,23 +1083,23 @@ export const usePreviewNavigation = ({
         return toNeighbor(neighbor);
       }
 
-      const targetOffset = selectedItemPageOffset + offset * GALLERY_PAGE_SIZE;
+      const targetOffset = cursorPageOffset + offset * GALLERY_PAGE_SIZE;
 
       return targetOffset >= 0 && (listingTotal === undefined || targetOffset < listingTotal) ? { kind: 'more' } : null;
     };
 
     return { next: resolve(1), previous: resolve(-1) };
   }, [
-    cursorKeys,
+    cursorNeedsLocation,
+    cursorPageOffset,
     getListingStartPages,
     getSectionsFor,
+    getStep,
     hasUnresolvedNextListingPage,
     hasUnresolvedPreviousListingPage,
     isComparing,
     listingTotal,
     navigationSections,
-    selectedItemNeedsLocation,
-    selectedItemPageOffset,
   ]);
 
   // Prefetch the images a step would land on to avoid decode flashes during navigation.

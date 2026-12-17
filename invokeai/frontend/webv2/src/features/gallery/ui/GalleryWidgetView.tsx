@@ -96,7 +96,6 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
     boardSharing = false,
     gallery: galleryCommands,
     galleryValues,
-    generateValues,
     projectId,
     projectName,
     projects,
@@ -253,12 +252,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   }
 
   return (
-    <ItemActionsProvider
-      boards={data.boards}
-      generateValues={generateValues}
-      getItemActionContext={getItemActionContext}
-      projectId={projectId}
-    >
+    <ItemActionsProvider boards={data.boards} getItemActionContext={getItemActionContext} projectId={projectId}>
       <GalleryWidgetContent
         actions={actions}
         boardSharing={boardSharing}

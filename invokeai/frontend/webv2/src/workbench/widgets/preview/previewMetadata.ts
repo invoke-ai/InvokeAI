@@ -244,6 +244,7 @@ export const parsePreviewMetadata = (
     'qwen3_5_encoder',
     'mistral_encoder',
     'qwen_image_component_source',
+    'minimax_h3_image_component_source',
     'qwen_image_vae',
     'qwen_image_qwen_vl_encoder',
     'wan_component_source',

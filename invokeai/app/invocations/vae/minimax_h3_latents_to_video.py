@@ -35,9 +35,9 @@ from invokeai.backend.minimax_h3.packing import (
     MINIMAX_H3_PIXEL_MEAN,
     MINIMAX_H3_PIXEL_STD,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.util.cancel_hooks import cancel_before_forward
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_minimax_h3
 
 
@@ -95,7 +95,7 @@ def decode_video_latents(
         vae_dtype = next(iter(vae.parameters())).dtype
         latents = latents.to(device=device, dtype=vae_dtype)
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         # The H3 VAE tiles spatially by default (256px tiles / 64px overlap) and the released
         # frames are the blended-tile ones — never toggle tiling on the shared cached instance:
@@ -126,7 +126,7 @@ def decode_video_latents(
         # Move the clip off-device before the full-clip pixel math to keep VRAM at ~one copy.
         decoded = decoded[0].float().cpu()  # [C, T, H, W]
 
-    TorchDevice.empty_cache()
+    MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
     # The H3 video VAE emits ImageNet-normalized RGB over a [0, 1] base range; revert it.
     pixel_mean = torch.tensor(MINIMAX_H3_PIXEL_MEAN).view(-1, 1, 1, 1)
@@ -197,7 +197,7 @@ class MiniMaxH3LatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard)
             finally:
                 writer.close()
             del decoded
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
             video_dto = context.videos.save(
                 source_path=tmp_path,
                 width=int(width),

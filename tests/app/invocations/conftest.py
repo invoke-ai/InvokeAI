@@ -1,10 +1,14 @@
-"""Shared fixtures for the VAE invocation tests."""
+"""Shared fixtures for invocation tests."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 
+from invokeai.app.services.shared.invocation_context import ModelsInterface
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate, WorkingMemoryTerm
 
 
@@ -65,3 +69,29 @@ def _fixed_working_memory(reservation_bytes: int) -> WorkingMemoryEstimate:
 def fixed_working_memory() -> Callable[[int], WorkingMemoryEstimate]:
     """An estimate that reserves exactly the given bytes, for a node whose estimator a test patches out."""
     return _fixed_working_memory
+
+
+@pytest.fixture
+def uncached_model_context() -> Iterator[MagicMock]:
+    """Exercise uncached construction through the real worker cache, with model records and files supplied by tests."""
+    cache = ModelCache(
+        execution_device_working_mem_gb=0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+    )
+    context = MagicMock()
+    context.cache = cache
+    services = SimpleNamespace(
+        model_manager=SimpleNamespace(load=SimpleNamespace(ram_cache=cache)), logger=context.logger
+    )
+    models = ModelsInterface(services=services, data=None, util=context.util)
+    context.models = models
+    context.models.get_absolute_path = MagicMock()
+    context.models.get_config = MagicMock()
+    context.models.load = MagicMock()
+    try:
+        yield context
+    finally:
+        cache.shutdown()
