@@ -108,7 +108,6 @@ import { PREVIEW_NAV_STAGE_CSS, PreviewNavButtons } from './PreviewNavButtons';
 import {
   getPreviewComparisonMode,
   getPreviewFilmstripVisible,
-  getPreviewMetadataOpen,
   getPreviewVideoLoop,
   type PreviewComparisonMode,
 } from './previewSettings';
@@ -685,11 +684,6 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
 
     if (commandId === 'viewer.toggleFilmstrip') {
       widgets.patchValues('preview', { filmstripVisible: !getPreviewFilmstripVisible(previewValues) });
-      return;
-    }
-
-    if (commandId === 'viewer.toggleMetadata') {
-      widgets.patchValues('preview', { metadataOpen: !getPreviewMetadataOpen(previewValues) });
     }
   });
 
@@ -697,7 +691,6 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
     const hotkeys = [
       ['viewer.deleteImage', t('widgets.preview.commands.deletePreviewImage'), ['delete', 'backspace']],
       ['viewer.toggleFilmstrip', t('widgets.preview.commands.toggleFilmstrip'), ['t']],
-      ['viewer.toggleMetadata', t('widgets.preview.commands.toggleMetadata'), ['i']],
       // Widget-scoped, so the arrows step wherever Preview holds the keys: focus inside it, or on the region it was
       // just opened in. Comparison does not step saved images, so it leaves the arrows unclaimed.
       ...(isComparing
