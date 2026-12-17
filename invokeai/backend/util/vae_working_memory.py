@@ -817,7 +817,7 @@ VAE_FLUX2_SPEC = register(
 
 # An untiled pass of the SD1/SDXL, SD3, FLUX.1 or FLUX.2 VAE on a CUDA or ROCm GPU runs over row strips
 # (`invokeai.backend.util.vae_strips`) and holds about a quarter of what the whole pass does (in fp16 on MIOpen, whose
-# whole pass needs little as it is, up to about 60% at 1024 px and less for larger images). So it has lines of its own,
+# whole pass needs little as it is, up to 65% at 1024 px and less for larger images). So it has lines of its own,
 # one per operation and dtype for all of these VAEs, and only the untiled pass is priced on them. The mid block's
 # attention runs whole in either, so a score matrix that is materialized still counts (`_strips_terms`). The line is the
 # stock block widths' (128, 256, 512, 512), which a narrower decoder stays below.
