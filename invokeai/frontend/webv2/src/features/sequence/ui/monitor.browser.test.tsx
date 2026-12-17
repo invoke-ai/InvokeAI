@@ -535,6 +535,8 @@ describe('sequence monitor', () => {
       await userEvent.click(named('Accept'));
       await vi.waitFor(() => expect(notice()).toBeNull());
       expect(button('Play')).not.toBeNull();
+      // Where the preview stopped depends on the machine's speed; back on the cover clip, the sequence shows.
+      await act(() => store.setPlayhead(START));
       await vi.waitFor(() => expect(shown()?.src).toMatch(/#one\.mp4$/), { timeout: 3000 });
 
       await userEvent.click(named('Play take'));
