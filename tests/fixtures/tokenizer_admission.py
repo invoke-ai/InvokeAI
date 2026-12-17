@@ -6,20 +6,26 @@ from unittest.mock import MagicMock
 
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 
-class AdmissionCache:
+
+class AdmissionCache(ModelCache):
     """Exercise the loader's cold miss, admission, insertion, and subsequent cache hit."""
 
     def __init__(self, *, integrated: bool, headroom: int):
-        self.execution_device = torch.device("cuda")
-        self.shared_cpu_weights = None
+        super().__init__(
+            execution_device="cuda",
+            execution_device_working_mem_gb=0,
+            enable_partial_loading=False,
+            keep_ram_copy_of_weights=True,
+            max_ram_cache_size_gb=1,
+            shared_cpu_weights=None,
+        )
+        self.memory_manager.host_admission_applies = lambda: integrated
         self.integrated = integrated
         self.headroom = headroom
         self.requests = []
         self.model = None
-
-    def host_admission_applies(self):
-        return self.integrated
 
     def get_with_first_use_claim(self, **_):
         if self.model is None:

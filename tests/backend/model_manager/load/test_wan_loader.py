@@ -17,6 +17,7 @@ from invokeai.backend.model_manager.load.model_loaders.wan import (
 )
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, SubModelType, WanVariantType
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.safetensors_files import needs_mapping_that_shows_file_writes, overwrite_payloads
 
 
@@ -436,7 +437,7 @@ class TestDiffusersFolderLoad:
                 return model
 
         loader = object.__new__(WanDiffusersModel)
-        loader._ram_cache = SimpleNamespace(host_admission_applies=lambda: False)
+        loader._ram_cache = admission_cache()
         loader._torch_device = torch.device("cpu")
         loader.get_hf_load_class = lambda *_args, **_kwargs: Recorded
         loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
