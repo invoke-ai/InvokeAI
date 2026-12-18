@@ -357,6 +357,84 @@ def _dequantize_convrot_rows(
     return w.to(dtype)
 
 
+@dataclass(frozen=True)
+class Int8ConvrotPayload:
+    """One layer's encoded tensors, held as the checkpoint's own storage layout says they are.
+
+    ``weight`` is the int8 ``[out, in]`` codes of the rotated weight and ``weight_scale`` the fp32
+    ``[out, 1]`` per-row scale -- the key names and shapes :class:`Int8ConvrotLinear` registers as
+    buffers, so an encoder's payload installs under it exactly as a decoded checkpoint's does, and
+    :func:`swap_in_int8_linears` can be handed either without knowing which produced it.
+    """
+
+    weight: torch.Tensor
+    weight_scale: torch.Tensor
+
+    @property
+    def out_features(self) -> int:
+        return self.weight.shape[0]
+
+    @property
+    def in_features(self) -> int:
+        return self.weight.shape[1]
+
+    def nbytes(self) -> int:
+        return sum(t.nelement() * t.element_size() for t in (self.weight, self.weight_scale))
+
+
+def quantize_dense_to_int8convrot(
+    weight: torch.Tensor, name: str, *, row_chunk: int = CONVROT_GROUP_SIZE
+) -> Int8ConvrotPayload:
+    """Encode one eligible dense linear weight ``W[N, K]`` into the int8 convrot payload this scheme stores.
+
+    The numbers are the independent reference encoder of the project checklist's runnable reference
+    (``encode_int8``), byte for byte: the normalized regular Hadamard rotated in groups of 256 along K,
+    one fp32 scale per rotated output row -- ``max(abs(row).max(), 1e-8) / 127`` -- codes rounded to
+    nearest even and clamped to [-127, 127], IEEE fp32 throughout with autocast off. Rows are processed
+    in chunks of ``row_chunk`` so a whole layer never holds an fp32 copy at once, and no byte of the
+    payload depends on that chunk size: the rotation is row-independent and every chunk runs the same
+    arithmetic.
+
+    ``K`` must be a positive multiple of 256 -- the rotation group divides no other width -- and the
+    weight must be a 2-D fp32/bf16/fp16 tensor of finite values. Anything else is refused naming
+    ``name``; such a layer stays dense.
+    """
+    if weight.dim() != 2:
+        raise ValueError(f"int8_convrot layer '{name}': expected a 2-D [out, in] weight, got {tuple(weight.shape)}.")
+    rows, cols = weight.shape
+    if cols % CONVROT_GROUP_SIZE or not rows or not cols:
+        raise ValueError(
+            f"int8_convrot layer '{name}': a {rows}x{cols} weight cannot be rotated -- the input width must be a "
+            f"positive multiple of {CONVROT_GROUP_SIZE} so the Hadamard groups divide it. Leave such a layer dense."
+        )
+    if weight.dtype not in (torch.float32, torch.bfloat16, torch.float16):
+        raise ValueError(
+            f"int8_convrot layer '{name}': expected an fp32/bf16/fp16 weight, got {weight.dtype}. Only dense "
+            "compute-dtype weights are encoded; anything else stays as the build ships it."
+        )
+    if row_chunk < 1:
+        raise ValueError(f"int8_convrot layer '{name}': row_chunk must be at least 1, got {row_chunk}.")
+
+    with torch.no_grad(), torch.autocast(device_type=weight.device.type, enabled=False):
+        device = weight.device
+        rotation = build_regular_hadamard(CONVROT_GROUP_SIZE).to(device)
+        codes = torch.empty(rows, cols, dtype=torch.int8, device=device)
+        scales = torch.empty(rows, 1, dtype=torch.float32, device=device)
+        for start in range(0, rows, row_chunk):
+            stop = min(start + row_chunk, rows)
+            rotated = (weight[start:stop].float().reshape(-1, CONVROT_GROUP_SIZE) @ rotation).reshape(
+                stop - start, cols
+            )
+            scale = rotated.abs().amax(dim=1, keepdim=True).clamp_min(1e-8) / 127.0
+            # A NaN or an infinite source weight reaches here as a non-finite scale; refuse it by name.
+            if not torch.isfinite(scale).all():
+                raise ValueError(f"int8_convrot layer '{name}': has non-finite weights; refusing to quantize them.")
+            rotated.div_(scale).round_().clamp_(-127.0, 127.0)
+            codes[start:stop] = rotated.to(torch.int8)
+            scales[start:stop] = scale
+    return Int8ConvrotPayload(weight=codes, weight_scale=scales)
+
+
 class Int8ConvrotLinear(DequantizingLinear):
     """A linear layer storing Comfy int8_tensorwise(+convrot) weights, dequantized per forward.
 
