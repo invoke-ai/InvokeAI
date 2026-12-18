@@ -1,0 +1,249 @@
+---
+title: Guide du panneau Layers
+description: Un guide détaillé du panneau Layers du Canvas — le sélecteur de couleur, la gestion des calques, l'historique, le menu des calques et les réglages de chaque type de calque dans le volet Properties.
+lastUpdated: 2026-11-02
+---
+
+import { Image } from 'astro:assets';
+import layersPanel from '../assets/layers-panel.webp';
+import layersContext from '../assets/layers-context-menu.webp';
+import history from '../assets/layers-history.webp';
+
+Le panneau **Layers** se trouve à droite du Canvas dans la disposition **Edit**. Il comporte trois parties, de haut en bas :
+
+1. **Color** — le sélecteur de couleur et les nuanciers utilisés par les outils de peinture.
+2. **Layers** et **History** — les calques du canevas, ou son historique d'annulation.
+3. **Properties**, **Transform** et **Overview** — les réglages de l'outil actif et du calque sélectionné.
+
+Glissez les séparateurs entre les parties pour les redimensionner, et utilisez le chevron à droite des onglets Color et Properties pour les replier. Les tailles sont enregistrées avec le projet.
+
+<Image src={layersPanel} alt="Le panneau Layers : la roue des couleurs en haut ; la liste des calques avec Inpaint Masks, Regional Guidance, Control Layers et Raster Layers, les lignes de masque, de guidage régional et de contrôle se terminant par un point, un œil et un cadenas, et les lignes raster par un œil et un cadenas, les yeux et les cadenas formant chacun une colonne ; un réglage Exposure en ligne enfant sous le calque raster City, relié à lui par un trait de liaison, son œil dans la même colonne ; et le volet Properties montrant les réglages du calque de contrôle de profondeur sélectionné." width={420} />
+
+Pour une introduction aux types de calques, consultez [Créer des images avec le Canvas](/users-guide/canvas/introduction/#canvas-concepts).
+
+## Color
+
+L'onglet **Color** modifie les deux couleurs de peinture : la **Foreground color**, que le pinceau et le texte utilisent, et la **Background color**. Cliquez sur une pastille pour choisir celle que vous modifiez.
+
+* La roue des couleurs, ou un sélecteur en boîte via **Switch to box picker**, et la valeur hexadécimale, toujours affichée. Le bouton de format à côté fait défiler hexadécimal seul, RVB, TSV et TSL, en ajoutant un champ par canal.
+* **Swap foreground and background colors** (**X**) et **Reset colors to black and white** (**D**).
+* **Pick a color from the canvas** — la pipette. Vous pouvez aussi maintenir **Alt** sur le canevas avec le pinceau, la gomme, le dégradé, le texte ou **Pan**. Une loupe affiche la couleur de l'image sous le pointeur et ses valeurs RVB, en ignorant les surcouches Inpaint Mask et Regional Guidance. Utilisez **Fill color** dans les Properties du masque pour accéder à sa propre couleur. Voir le [guide du Canvas](/users-guide/canvas/canvas-guide/#tools).
+* Quand un masque d'inpainting ou un calque de guidage régional est sélectionné, une troisième pastille, **Mask tint**, modifie la couleur de sa surcouche.
+
+Prélever avec **Alt** sur le canevas écrit dans ce que vous modifiez : la teinte du masque tant que **Mask tint** est choisi, le remplissage du calque de forme sélectionné (pastille de premier plan) ou son contour (pastille d'arrière-plan), la couleur du calque de texte sélectionné, et sinon la couleur active de premier plan ou d'arrière-plan. Un prélèvement n'active jamais un remplissage ou un contour que la forme n'a pas : sur une telle forme, il définit à la place la couleur active de premier plan ou d'arrière-plan. Un prélèvement qui modifie un calque forme une seule étape annulable. Le bouton pipette définit la teinte du masque tant que **Mask tint** est choisi, et sinon la couleur active de premier plan ou d'arrière-plan.
+
+Les touches d'outils du canevas, comme **B** pour le pinceau, ainsi que **[**, **]**, **X** et **D**, fonctionnent aussi quand le panneau Layers ou l'onglet Color a le focus, sauf pendant que vous saisissez dans un champ.
+
+L'onglet **Swatches** contient des **Swatches** intégrés, vos **Recent colors** et la **Project palette** : cliquez sur **+** (**Add current color to palette**) pour enregistrer une couleur avec le projet, et faites un clic droit sur un nuancier pour le retirer.
+
+## Layers
+
+### La liste des calques
+
+Les calques sont regroupés en quatre piles : **Inpaint Masks**, **Regional Guidance**, **Control Layers** et **Raster Layers**. Dans une pile, les calques supérieurs sont dessinés par-dessus les inférieurs. Cliquez sur l'en-tête d'une pile pour la replier. Les boutons à droite d'un en-tête se terminent par **New layer**, qui ajoute un calque de ce type. Les en-têtes Inpaint Masks, Regional Guidance et Control Layers ont juste avant **Hide all on canvas** (ou **Show all on canvas**), qui retire seulement les calques de la pile de la vue : ils influencent toujours la génération. L'en-tête Raster Layers a à la place **Merge visible** et **Export to PSD**. Les piles et les groupes repliés restent comme vous les avez laissés quand vous passez à un autre projet ouvert et revenez.
+
+Chaque ligne affiche, de gauche à droite :
+
+* Une bande colorée, si vous avez donné une couleur d'étiquette au calque.
+* Une vignette, le type du calque et son nom.
+* Sur les masques d'inpainting, le guidage régional et les calques de contrôle, deux boutons, pour qu'un calque puisse être hors de vue tout en façonnant l'image :
+  * Un point (**Use in generation**). Plein, le calque participe à la génération ; cliquez dessus pour exclure le calque, qui n'est alors ni dessiné sur le canevas ni utilisé. Un anneau en pointillés signifie que le calque est actif mais qu'un groupe au-dessus de lui est exclu.
+  * Un œil (**Show on canvas**), qui retire seulement le calque du canevas : il influence toujours la génération. Tant que le point est désactivé, l'œil est atténué mais garde son réglage pour le moment où le calque sera de nouveau utilisé.
+* Sur les calques raster, un seul bouton en forme d'œil (**Show or hide layer**). Un calque raster masqué est hors du canevas et ne participe pas à la génération.
+* Un bouton de verrouillage (**Toggle lock**), qui empêche la modification. Peindre, déplacer ou transformer un calque verrouillé est refusé, avec un avis qui le précise.
+
+Les lignes peuvent avoir des lignes enfants, signalées par un chevron : les réglages et les régions de régénération sur les calques raster, les limites de bruit et de débruitage sur les masques d'inpainting, et les images de référence sur les calques de guidage régional. Une ligne enfant affiche son icône (ou l'image de référence), son nom, sa valeur quand elle en a une, et son propre bouton en forme d'œil (**Enable/disable**), qui la désactive sans la supprimer. Tant que son calque ne participe pas à la génération, l'œil d'une ligne enfant est atténué et l'enfant n'a aucun effet. Sélectionnez une ligne enfant pour la modifier dans Properties. De fines lignes relient chaque calque ou groupe déplié à ses lignes enfants et aux calques qu'il contient, pour que vous voyiez ce qui appartient à quoi.
+
+Les boutons en forme d'œil des calques et des lignes enfants s'alignent dans une colonne au bord droit de la liste, les boutons de verrouillage dans une colonne à côté, et les points des lignes de masque, de guidage régional et de contrôle dans une colonne avant elles, quelle que soit la profondeur d'imbrication d'un calque dans les groupes.
+
+Glissez un réglage pour le réordonner, ou déposez-le sur un autre calque raster ou groupe, ou parmi les réglages de ce calque, pour l'y déplacer en une seule étape annulable. Les images de référence se déplacent de la même façon entre les calques de guidage régional. Le menu du clic droit d'une ligne enfant a aussi un sous-menu **Move to layer** qui liste les calques pouvant la recevoir.
+
+### Travailler avec les calques
+
+* **Ajoutez** un calque avec le bouton **+** à côté des onglets Layers et History, ou en faisant un clic droit sur l'espace vide de la liste. Le nouveau calque est placé au-dessus du calque sélectionné et sélectionné.
+* **Sélectionnez** un calque en cliquant dessus. **Ctrl**+clic ajoute des calques à la sélection ou en retire, et **Shift**+clic sélectionne une plage.
+* **Renommez** un calque en double-cliquant sur son nom ou en appuyant sur **F2**. **Enter** enregistre et **Escape** annule.
+* **Réordonnez** les calques en les glissant, ou avec **Alt+↑** et **Alt+↓**. Les calques ne peuvent se déplacer qu'à l'intérieur de leur propre pile.
+* **Blend mode** et **Opacity**, dans la rangée au-dessus de la liste, s'appliquent au calque sélectionné. Il existe 16 modes de fusion, de Normal et Multiply à Color et Luminosity.
+* **Groupez** des calques dans des dossiers avec **Group selected layers**, ou **Ctrl+G** sur le canevas. **Alt+→** déplace un calque dans le groupe au-dessus de lui et **Alt+←** l'en sort. Les boutons d'un groupe s'appliquent à tout son contenu : l'œil et le cadenas d'un groupe raster, et le point, l'œil et le cadenas d'un groupe de masques, de guidage régional ou de contrôle.
+* **Filter layers**, au bas de la liste, n'affiche que les calques dont le nom correspond.
+* Les boutons à côté du filtre : **Duplicate selected layers**, **Group selected layers** et **Delete selected layers**.
+
+## History
+
+L'onglet **History** liste les modifications du canevas, de la plus ancienne à la plus récente, avec l'étape courante en surbrillance et les étapes annulées en italique. La première ligne, **Start**, est le canevas avant l'étape conservée la plus ancienne. Cliquez sur une étape pour y revenir ou y avancer, ou utilisez les boutons **Undo** et **Redo** (**Ctrl+Z**, et **Ctrl+Shift+Z** ou **Ctrl+Y**). Pendant qu'une opération Filter ou Select Object s'exécute, les étapes attendent sa fin. **Clear history** supprime les étapes d'annulation après confirmation ; le canevas lui-même ne change pas.
+
+<Image src={history} alt="L'onglet History listant les modifications récentes du canevas, comme Brush stroke, Regional guidance et Positive prompt." width={420} />
+
+L'historique conserve les 64 dernières étapes ; quand les plus anciennes sont abandonnées, la ligne Start indique combien. Il ne dure que tant que le projet est ouvert dans votre navigateur : recharger la page ou effacer le canevas le vide, tout comme laisser fermé le canevas d'un projet pendant un certain temps, ce que la ligne Start signale alors.
+
+Sous les étapes, les **Restore points** listent les canevas qu'un **Clear canvas** a remplacés et les résultats qu'un **Discard all** a rejetés, du plus récent au plus ancien, avec ce que chacun ramène. **Restore** remet en place un canevas effacé (ses résultats en transit aussi) et conserve le canevas qu'il remplace comme point de restauration, avec **Undo** ; un point de restauration de résultats rejetés remet ses résultats en place pour examen. Un projet conserve ses cinq points de restauration les plus récents de chaque sorte, enregistrés avec lui. Restaurer un canevas enregistre d'abord les traits encore en cours d'envoi, et attend tant que des résultats sont en transit ou qu'une génération du canevas s'exécute, puisque la restauration jetterait ces résultats ; l'avis le précise. Les résultats rejetés peuvent être ramenés à tout moment.
+
+## Le menu des calques
+
+Faites un clic droit sur un calque, ou sélectionnez-le et appuyez sur **Shift+F10**, pour ouvrir son menu. Un clic droit sur le canevas ouvre le même menu pour le calque sélectionné.
+
+<Image src={layersContext} alt="Le menu d'un calque raster, avec Transform, Rename layer, Fit to frame, Add adjustment, Add regenerate region, Filter, Select object, Merge down, Copy to, Convert to, Crop layer to frame, Save layer to board, Disable layer, Lock layer, Bookmark for quick switch, Color label et Delete layer." width={500} />
+
+Les icônes en haut permettent d'**Arrange** le calque (le mettre au premier plan, vers l'avant, vers l'arrière ou à l'arrière-plan), de le dupliquer avec **Duplicate layer** et de le grouper avec **Group layers**. En dessous :
+
+* **Pour tous les calques :**
+  * **Layer properties** ouvre l'onglet **Properties** et le fait défiler jusqu'à la section **Layer** du calque.
+  * **Rename layer** et **Fit to frame** (redimensionne le calque pour qu'il tienne dans le cadre de génération).
+  * **Merge down** — combine le calque avec celui du dessous. Les réglages de chaque calque sont intégrés aux pixels fusionnés ; l'annulation restaure les deux calques avec leurs réglages.
+  * **Copy to** — y compris **Copy layer to clipboard**, et les copies vers d'autres types de calques.
+  * **Crop layer to frame** — ne garde que la partie du calque située à l'intérieur du cadre de génération. Il refuse, en disant pourquoi, un calque verrouillé ou situé dans un groupe verrouillé, un calque entièrement hors du cadre (le rogner le laisserait vide), et un calque dont l'image n'a pas pu être lue, par exemple parce qu'elle a été supprimée de la Gallery. Un calque de contrôle rogné garde son **Type**, mais sa carte rognée devient son image : l'original à partir duquel elle a été détectée n'est plus conservé, et **Detection** passe à **None**.
+  * **Save layer to board** — enregistre le calque dans la Gallery comme un import, dans Uncategorized ou dans un board que vous choisissez dans son sous-menu.
+  * **Hide layer** (sur les masques d'inpainting, le guidage régional et les calques de contrôle, **Exclude from generation**, comme le point de la ligne ; quand les deux sortes sont sélectionnées, **Turn off selected**), **Lock layer**, **Bookmark for quick switch** et **Color label**. Un calque mis en signet est celui vers lequel **Q** bascule sur le canevas ; appuyez de nouveau sur **Q** pour revenir. Le signet n'est pas enregistré dans le projet : il dure tant que le projet est ouvert dans votre navigateur et se réinitialise au rechargement.
+  * **Remove from group** — pour un calque à l'intérieur d'un groupe : le sort du groupe, directement au-dessus de celui-ci. Quand plusieurs calques sont sélectionnés, l'entrée apparaît s'ils sont tous dans le même groupe, et les déplace ensemble dans leur ordre actuel. Le groupe vidé reste.
+  * **Delete layer**.
+* **Calques raster :**
+  * **Transform** (**Shift+T**) — affiche aussitôt les poignées de transformation. Il agit sur tout calque activé qui a du contenu : calques raster et de contrôle, masques d'inpainting et guidage régional.
+  * **Flip** — **Flip horizontal** ou **Flip vertical** retourne le calque sur place par rapport à son centre, en une seule étape annulable. Il agit sur les calques raster, de contrôle et vectoriels, les masques d'inpainting et le guidage régional.
+  * **Add adjustment** — Brightness/Contrast, Exposure, Levels, Curves, Saturation, Hue, Invert, Texture, Clarity, Dehaze ou Noise. Les réglages sont non destructifs et apparaissent comme des lignes enfants. Texture, Clarity et Dehaze modifient le détail et le contraste ; Noise ajoute du grain de pellicule.
+  * **Add regenerate region** — régénère là où le calque a du contenu, sous forme de masque d'inpainting dynamique : tout ce qui se trouve sur le calque marque la zone à régénérer, et elle suit le calque pendant que vous continuez à le modifier. Le menu le résume sous l'entrée par « Inpaint where this layer has content. »
+  * **Filter**, **Select object** et **Run workflow** — traitent le calque ; voir le [guide du Canvas](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
+  * **Use as control layer** — copie les pixels du calque vers un nouveau calque de contrôle, dont les Properties demandent ensuite le **Type**.
+  * **Boolean operations** — combinent le calque avec celui du dessous : intersection, découpe, retrait ou exclusion.
+  * **Convert to** — en fait un calque de contrôle, un masque d'inpainting ou un calque de guidage régional. Les calques de texte, de forme et de dégradé peuvent aussi être rastérisés en pixels ordinaires. Les calques de contrôle n'ont pas de réglages : convertir un calque qui en a en calque de contrôle, ou l'utiliser comme tel, les intègre donc à ses pixels, avec la mise à l'échelle et la rotation du calque ; l'annulation restaure le calque raster avec ses réglages.
+* **Calques de contrôle :** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer**, et **Hide on canvas**, comme l'œil de la ligne. La carte d'un calque de contrôle provient de sa ligne **Detection** dans Properties ; il n'a donc pas de **Filter**.
+* **Masques d'inpainting :** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (copie la partie masquée de l'image vers un nouveau calque) et **Hide on canvas**.
+* **Guidage régional :** **Transform**, **Enable auto-negative**, **Add reference image** et **Hide on canvas**.
+
+Quand plusieurs calques sont sélectionnés, le menu propose aussi **Merge selected layers**. Quand seuls des masques d'inpainting sont sélectionnés, il propose à la place **Merge masks** : les masques sont combinés en un seul nouveau masque d'inpainting, nommé d'après le plus haut avec « merged » ajouté. Il couvre tout ce que couvrait l'un des masques, à pleine force quelle que soit l'opacité de chaque masque, et prend la couleur et le style de remplissage du masque le plus haut. Le nouveau masque est placé là où se trouvait le plus haut, même si les masques sont dans des groupes différents, et les remplace. Merge masks exige au moins deux masques d'inpainting activés, déverrouillés et avec du contenu, dont les réglages de bruit et de limite de débruitage concordent, puisque le nouveau masque applique un seul réglage à toute sa zone. Quand l'entrée est indisponible, la survoler montre pourquoi. Une seule annulation ramène les masques d'origine.
+
+## Properties
+
+Un titre en haut de l'onglet **Properties** nomme ce qu'il modifie : **Layer:** ou **Group:** suivi du nom du calque ou du groupe sélectionné, **Operation:** suivi du nom de l'opération pendant qu'une opération Filter ou Select Object s'exécute, ou *No layer selected*. Il reste visible pendant que vous faites défiler, pour que vous sachiez toujours à quel calque appartiennent les réglages en dessous.
+
+Sous le titre, l'onglet affiche jusqu'à trois sections, dans cet ordre :
+
+1. Les réglages de l'opération en cours — pendant qu'une opération **Filter** ou **Select Object** s'exécute. Lancer l'une ou l'autre depuis le menu d'un calque ouvre le panneau Layers sur cet onglet. L'en-tête de la section montre ce que fait l'opération pendant qu'elle travaille, et survoler le nom de l'opération montre le calque sur lequel elle s'exécute. Ses boutons suivent ses réglages, et une erreur apparaît en dessous.
+2. **Tool** — les options de l'outil de canevas actif ; voir le [guide du Canvas](/users-guide/canvas/canvas-guide/#tool-options).
+3. **Layer** — les réglages du calque sélectionné.
+
+:::tip[Faites défiler pour voir les réglages du calque]
+La section **Layer** vient après les options de l'outil ; sur la plupart des écrans, elle commence donc sous la partie visible du volet. Faites un clic droit sur le calque et choisissez **Layer properties** pour y aller, faites défiler le volet Properties vers le bas, ou glissez le séparateur au-dessus du volet vers le haut pour l'agrandir.
+:::
+
+La section Layer est atténuée pendant qu'une opération Filter ou Select Object s'exécute.
+
+### Raster layer
+
+* **Lock transparency** — ne peint que là où le calque a déjà des pixels, en laissant les zones transparentes transparentes, comme « Lock transparent pixels » de Photoshop. Utilisez-le pour recolorer une forme sans déborder autour d'elle, ou pour affiner un sujet peint sur un calque transparent sans en agrandir le contour. Les pinceaux, les formes et le stylet respectent tous le verrou, et la gomme et une découpe de **Shape** ne peuvent pas retirer de pixels tant qu'il est activé.
+* **Shape appearance** — avec un calque de forme sélectionné, ses **Fill**, **Stroke** et **Width** de contour apparaissent sous **Appearance**, quel que soit l'outil de canevas actif. Chaque geste forme une seule étape annulable et ne modifie que la forme sélectionnée. Le groupe **Appearance** de l'outil **Shape** définit séparément les valeurs par défaut de création.
+* **Filter** — lance l'opération Filter.
+
+Le pinceau et la gomme peignent directement sur un calque d'image sélectionné, comme un résultat accepté ou une image ajoutée, au lieu d'ajouter un nouveau calque. Le premier trait le transforme en calque de peinture, avec sa position, son échelle et ses réglages appliqués à ses pixels ; une seule annulation restaure le calque d'image d'origine.
+
+Les lignes enfants de réglages ont chacune leurs propres réglages, comme **Brightness** et **Contrast**, **Exposure**, **Levels** et **Curves** avec un sélecteur de canal, **Saturation** et **Hue**. Une région de régénération a une **Fill color** et un **Fill style**.
+
+**Noise** ajoute du grain de pellicule avec ces réglages :
+
+* **Distribution** — **Gaussian** pour un grain naturel, proche de la pellicule, ou **Uniform** pour une répartition uniforme. Les deux ont la même force pour la même quantité ; les grains plus gros paraissent gaussiens dans les deux cas.
+* **Grain** — **Mono** ne change que la luminosité ; **Color** fait varier chaque canal de couleur séparément ; **Chroma** ne fait varier que la teinte et l'intensité des couleurs et laisse la luminosité intacte, comme le grain de couleur d'un capteur numérique.
+* **Tonal response** — **Midtones** (valeur par défaut) donne un grain complet dans les tons moyens et le fait disparaître dans le noir et le blanc purs, comme le fait la pellicule ; **Even** donne le même grain à tous les tons.
+* **Size** — la taille de chaque grain, de 1 px (chaque pixel varie seul, valeur par défaut) à 8 px. Un grain plus gros est plus doux et plus aggloméré, mais garde la même force.
+* **Amount** — la force du grain. De 2 à 5 % donne un grain subtil, environ 10 % (valeur par défaut) un grain nettement visible, et les valeurs élevées un bruit très lourd.
+* **New pattern** (bouton en forme de dé) — choisit un autre motif de grain aléatoire.
+
+À savoir sur Noise :
+
+* **Le motif reste en place.** Chaque réglage Noise garde son motif de grain jusqu'à ce que vous en choisissiez un nouveau, et recharger le projet le conserve. Dupliquer un réglage Noise donne un nouveau motif à la copie.
+* **Le grain que vous voyez est le grain que vous obtenez.** La génération, l'export, la fusion et l'enregistrement en PSD utilisent tous le même motif et la même force. Une exception : le PSD n'a pas de réglages de groupe ; le Noise d'un groupe est donc intégré séparément à chacun de ses calques, et là où des calques semi-transparents du groupe se chevauchent, le PSD peut paraître légèrement différent.
+* **Le grain suit son calque.** Il se déplace, change d'échelle et pivote avec le calque ; sur un groupe, il reste en revanche fixe par rapport au canevas. Pendant que vous glissez une sélection, les pixels glissés gardent leur grain ; une fois déposés, ils prennent le grain du calque à leur nouvelle position.
+* **Intégration.** Rastériser un calque de texte, de forme ou de dégradé dont le réglage Noise est activé intègre toute sa pile de réglages aux pixels et la supprime, de sorte que le grain reste où il était. **Merge down** intègre les réglages de chaque calque de la même façon.
+* **Anciennes versions d'Invoke.** Dès qu'un projet a eu un réglage Noise, il exige une version d'Invoke qui gère les réglages Noise, même après la suppression du réglage ; les anciennes versions refusent de l'ouvrir.
+
+**Texture**, **Clarity** et **Dehaze** agissent sur le détail et le contraste dans une zone plutôt que pixel par pixel. Ils correspondent aux [nœuds de workflow Clarity, Texture et Contrast Dehaze](/users-guide/workflows/image-adjustments/) :
+
+* **Texture** — le détail fin, comme la peau, le tissu ou le feuillage. Les valeurs positives le font ressortir ; les valeurs négatives le lissent.
+* **Clarity** — le contraste des tons moyens dans les formes plus grandes. Les valeurs positives donnent du punch ; les valeurs négatives adoucissent l'image.
+* **Dehaze** — le contraste général et l'intensité des couleurs. Les valeurs positives augmentent les deux, ce qui peut relever une image plate et délavée ; les valeurs négatives réduisent les deux. C'est une approximation esthétique, pas un vrai retrait de la brume : il n'estime pas la brume réelle ni ne récupère le détail perdu, et des réglages forts peuvent écrêter les tons ou les couleurs.
+
+Leurs réglages :
+
+* **Amount** — de −200 à 200. La valeur par défaut, 0, ne change rien. Double-cliquez sur le champ ou appuyez sur **Backspace** dedans pour le réinitialiser.
+* **Size** (Texture et Clarity uniquement) — la taille du détail que le réglage affecte : de 1 à 100 px pour Texture (8 par défaut) et de 4 à 1000 px pour Clarity (40 par défaut). Elle se mesure en pixels propres au calque, avant sa mise à l'échelle ; redimensionner un calque ne change donc pas le détail affecté. Sur un groupe, elle se mesure en pixels du canevas.
+
+À savoir sur Texture, Clarity et Dehaze :
+
+* **Ils sont calculés en arrière-plan.** Chacun examine tout le calque ; le canevas le calcule donc en arrière-plan et reste réactif. Pendant ce temps, le canevas affiche le résultat précédent, ou le calque sans eux après que vous avez peint dessus. Un petit indicateur de chargement apparaît sur la ligne du calque quand le travail dépasse un instant.
+* **Limite de taille.** Ils ne peuvent pas s'exécuter sur un contenu plus grand que 4096 × 4096 px (16,8 mégapixels, mesurés sur la zone que couvre le contenu visible du calque, en pixels propres au calque avant toute mise à l'échelle ; pour un groupe, à la résolution du document). Une icône d'avertissement apparaît alors sur la ligne du calque ou du groupe, le canevas les laisse de côté, et tout ce qui utilise les pixels du calque avec eux — générer, exporter, fusionner, rastériser, filtrer, convertir en calque de contrôle ou l'utiliser comme tel, rogner au cadre (un calque, ou tous les calques quand celui-ci dépasse du cadre), enregistrer en PSD, peindre sur un calque d'image — est refusé avec un message qui nomme le calque ou le groupe. Désactivez-les ou supprimez-les, ou rognez le contenu. Le même avertissement apparaît quand la mémoire du canevas est insuffisante ou que le calcul échoue ; survolez-le pour savoir quoi faire, ou sélectionnez le réglage pour le lire dans Properties.
+* **Ce que vous voyez est ce que vous obtenez.** La génération, l'export, la fusion, la rastérisation et l'enregistrement en PSD utilisent le même résultat que le canevas, en le calculant d'abord si le canevas y travaille encore. Une exception : le PSD n'a pas de réglages de groupe ; les Texture, Clarity et Dehaze d'un groupe sont donc appliqués séparément à chacun de ses calques, et le PSD peut différer du canevas.
+* **Pendant que vous glissez une sélection**, les pixels glissés s'affichent sans eux ; une fois déposés, le calque est recalculé avec eux.
+* **Les vignettes** des calques que le canevas n'a pas encore affichés peuvent les omettre.
+* **Intégration.** Rastériser un calque de texte, de forme ou de dégradé avec l'un d'eux activé intègre toute sa pile de réglages aux pixels et la supprime. **Merge down** intègre les réglages de chaque calque de la même façon.
+* **Anciennes versions d'Invoke.** Comme Noise, dès qu'un projet a eu l'un de ces réglages, les anciennes versions d'Invoke refusent de l'ouvrir, même après la suppression du réglage.
+
+### Control layer
+
+La section Layer d'un calque de contrôle a toujours les mêmes lignes, dans cet ordre : **Image**, **Type**, **Detection** et **Model**, puis **Weight**, **Steps** et **Priority**. Les lignes restent en place ; seules leurs valeurs changent.
+
+* **Image** — l'image dont provient le guide. Sur un calque vide, la ligne a trois boutons : **Upload** une image depuis votre ordinateur, utiliser le **Frame** (ce qui est visible dans le cadre de génération), ou **Draw** vous-même l'image de contrôle sur le calque. Vous pouvez aussi glisser un fichier image de votre ordinateur sur le canevas et le déposer sur **Add as control layer** : il est importé dans la Gallery et remplit le calque sélectionné tant que ce calque est encore vide. Une fois que le calque a une image, la ligne affiche sa vignette et une étiquette, comme le nom du fichier, et **Replace** propose les trois mêmes choix. Le calque garde cette image d'origine à côté de la carte détectée, pour que la détection puisse être relancée dessus.
+* **Type** — ce que contrôle le calque : **Pose**, **Depth**, **Edges**, **Soft edges**, **Line art**, **Sketch**, **Color** ou **Tile**. Dans le menu, chaque type indique combien de modèles installés lui sont destinés, *via Union* quand seul un modèle Union le couvre, ou *Not installed*. Changer le type remet **Model** en automatique, et sur un calque qui a une image, lance le détecteur par défaut du nouveau type, sauf si le détecteur actuel appartient aussi au nouveau type.
+* **Detection** — le détecteur qui transforme l'image en carte du type, par exemple Depth Anything ou une normal map pour Depth, Canny ou MLSD pour Edges, et DW Openpose ou Mediapipe Face pour Pose. L'option **None**, comme *None: image is already a depth map*, utilise l'image telle quelle. Tant que le calque n'a pas d'image, la ligne indique *Chosen when an image is added* et ses détecteurs ne peuvent pas être choisis ; la première image reçoit le détecteur par défaut du type. **Sketch**, et une image que vous dessinez vous-même, utilisent **None** ; une image dessinée compte dès qu'elle a un trait. **Tile** n'a pas de détecteur et utilise directement l'image.
+  * Le bouton **Detector settings** à côté ouvre les options du détecteur. Changer le détecteur ou ses réglages relance la détection en arrière-plan. Un indicateur de chargement s'affiche pendant l'attente, avec *Waiting to run* et le nom du détecteur, et pendant l'exécution, avec *Running* et le nom du détecteur.
+  * Si la détection échoue, un bouton **Run again** apparaît ; survolez-le pour connaître la raison. Si la carte est périmée, un bouton **Detect again** apparaît.
+* **Model** — choisi pour vous, dans cet ordre : le modèle que vous avez choisi pour ce calque ; le modèle que vous avez choisi en dernier pour ce type sur la même famille de modèles principaux ; le seul modèle installé destiné au type ; un modèle Union qui couvre le type. Quand plusieurs modèles conviennent aussi bien, la ligne vous demande d'en choisir un. La ligne sous la ligne indique quel cas s'applique, par exemple *ControlNet · your only depth model*. Le menu regroupe les modèles sous **Made for** le type, **Union** et **Purpose not set** ; un calque sans type liste tous les modèles de contrôle installés pour la famille de modèles sous **Installed models**. Choisir un modèle destiné au type, ou un modèle Union qui le couvre, le mémorise pour tous les calques de ce type et de cette famille de modèles, dans tous les projets ; un modèle **Purpose not set**, ou destiné à un autre type, n'est utilisé que pour ce calque. **Reset** abandonne le choix propre à ce calque, de sorte que le modèle mémorisé, s'il y en a un, ou le choix automatique reprend la main ; quand le modèle mémorisé est celui qui est utilisé, Reset l'oublie et le calque revient en automatique. Si aucun modèle ne convient, la ligne le dit. Pour Anima, la liste contient les adaptateurs de contrôle ControlNet-LLLite mais pas l'adaptateur Inpainting, qui se choisit comme **Inpaint Adapter** dans la section Components du panneau Generate, et chaque modèle LLLite ne peut piloter qu'un seul calque de contrôle par génération.
+* **Weight** — la force avec laquelle le guide est suivi. Le curseur va de 0 à 2 ; pour ControlNet, T2I Adapter et Control LoRA, le champ numérique accepte aussi des valeurs jusqu'à −1. La valeur par défaut est 0,75 pour ControlNet.
+* **Steps** — la partie de la génération, du début à la fin, pendant laquelle le guide s'applique.
+* **Priority** — **Prompt**, **Balanced** ou **Control** : la génération penche-t-elle vers le prompt ou vers le guide. Elle ne s'applique qu'aux modèles ControlNet SD 1.5 et SDXL. Un calque enregistré avec l'ancien mode **Unbalanced** l'affiche comme une quatrième option sélectionnée jusqu'à ce que vous en choisissiez une autre ; les nouveaux calques ne la proposent pas.
+
+La ligne du calque dans la liste indique *Type · Detector · weight*, par exemple *Depth · Depth Anything · 0.75*, ou *No image* ou *Choose a type* tant que le calque est incomplet. Un indicateur de chargement s'affiche sur la ligne pendant que son détecteur attend ou s'exécute, et une icône d'avertissement quand le calque demande de l'attention ; survolez l'icône pour connaître la raison.
+
+Une fois qu'une carte a été détectée, une bascule au-dessus du canevas affiche le calque comme son image **Original**, la **Map** détectée, ou un **Overlay** des deux. Elle ne change que l'affichage. **Enable transparent preview**, dans le menu du calque, affiche le calque en semi-transparence par-dessus l'image.
+
+Un calque de contrôle sans image, ou sans type ni modèle, n'affiche qu'un avertissement : Invoke reste disponible et le calque ne contribue à rien. Un calque avec une image bloque Invoke quand aucun modèle ne peut être choisi pour lui ou quand sa carte est périmée. **Invoke** affiche alors le nombre de problèmes ; cliquez dessus pour les lister, et choisissez **Show layer** pour sélectionner le calque qui demande de l'attention.
+
+Un calque de contrôle créé dans une version antérieure d'Invoke garde son modèle et fonctionne sans type ; sa ligne indique son adaptateur et son poids. Lui choisir un **Type** remet son modèle en automatique et peut lancer le détecteur par défaut du type sur ses pixels.
+
+### Inpaint mask
+
+Un nouveau Canvas démarre avec un masque d'inpainting corail (`#e07575`). Le premier masque que vous ajoutez dans la session démarre en vert (`#83d683`). Les masques ajoutés parcourent dix couleurs. Le cycle saute les couleurs déjà utilisées par ce type de masque sur le Canvas courant tant qu'il reste des couleurs inutilisées. Regional Guidance utilise la même palette dans un cycle séparé, qui démarre aussi en vert. Vous pouvez changer la couleur de remplissage de n'importe quel calque dans Properties.
+
+* **Fill color** et **Fill style** (Solid, Grid, Crosshatch, Diagonal Left, Diagonal Right, Horizontal ou Vertical) — la façon dont le masque est dessiné à l'écran. Les lignes gardent leur espacement quand vous zoomez le canevas.
+* **Invert mask** — échange les zones masquées et non masquées.
+
+Ses lignes enfants, ajoutées depuis le menu du calque, règlent **Noise** (bruit ajouté à l'intérieur du masque avant la génération, 25 % par défaut) et **Denoise limit** (le maximum dont la zone masquée peut changer, 80 % par défaut).
+
+### Regional guidance
+
+* **Positive prompt** et **Negative prompt** — les prompts de cette région. Chacun est enregistré quand vous cliquez en dehors du champ. Une région démarre sans prompt négatif : cliquez sur **+ Negative prompt…** pour en ajouter un, et sur **Remove negative prompt** (le **X** à côté de son libellé) pour le retirer de la région, texte compris. Quand le modèle sélectionné n'utilise pas de négatifs régionaux, le prompt négatif et son bouton sont masqués, et le texte qu'il contient est conservé pour d'autres modèles.
+* **Auto-Negative** — utilise aussi le prompt positif de la région comme prompt négatif en dehors de la région.
+* **Fill color**, **Fill style** et **Invert mask**, comme pour les masques d'inpainting.
+
+Si le modèle sélectionné ne gère pas le guidage régional, un message indique que le calque est ignoré pendant la génération.
+
+### Regional reference image
+
+L'image de référence d'un calque de guidage régional est une ligne enfant. Sélectionnez-la pour définir :
+
+* L'image : **Choose image** depuis la Gallery, déposez-y une image de la galerie, ou **Upload** un fichier.
+* **Model** — un modèle IP-Adapter (SD 1.5, SDXL) ou FLUX Redux (FLUX.1).
+* Pour IP-Adapter, **Method** (Full, Style, Composition, Style (strong) ou Style (precise)) et **Weight**. Pour FLUX Redux, **Image influence**.
+
+## Transform et Overview
+
+L'onglet **Transform** règle la **Position**, la **Size** et la **Rotation** du calque sélectionné par des nombres, comme le font les options de l'outil **Transform** : le point de référence à côté de **Position** détermine quel point du calque les nombres placent et maintiennent fixe, et le verrou d'aspect à côté de **Size** conserve ses proportions. **W** et **H** acceptent aussi `50%`, `*2` ou `/4` de la taille courante. Les boutons de retournement à côté de **Rotation** retournent le calque sur place par rapport à son centre. Chaque modification est une étape annulable distincte.
+
+L'onglet **Overview** affiche une vignette de tout le canevas avec la zone visible encadrée. Cliquez dessus pour déplacer la vue.
+
+## Raccourcis clavier
+
+Dans la liste des calques :
+
+| Raccourci | Action |
+|---|---|
+| **↑** / **↓**, **Home** / **End** | Passer d'un calque à l'autre |
+| **→** / **←** | Déplier / replier, ou aller au groupe parent |
+| **Enter** ou **Space** | Sélectionner |
+| **F2** | Renommer |
+| **Delete** / **Backspace** | Supprimer le calque |
+| **Ctrl+C** | Copier le calque dans le presse-papiers |
+| **Alt+↑** / **Alt+↓** | Monter / descendre le calque |
+| **Alt+→** / **Alt+←** | Déplacer dans le groupe au-dessus / hors de son groupe |
+| **Shift+F10** | Ouvrir le menu du calque |
+| **Ctrl+Z** / **Ctrl+Shift+Z** | Annuler / rétablir |
+
+Sur macOS, utilisez **Cmd** à la place de **Ctrl**. D'autres raccourcis de calques, comme dupliquer, fusionner et réorganiser, fonctionnent quand le canevas a le focus ; voir le [guide du Canvas](/users-guide/canvas/canvas-guide/#keyboard-shortcuts).

@@ -1,0 +1,30 @@
+---
+title: Bogues connus
+description: Les cas où la version actuelle ne se comporte pas encore comme le décrit la documentation, avec des contournements.
+lastUpdated: 2026-10-26
+---
+
+Cette page recense les cas connus où InvokeAI ne se comporte pas encore comme le décrit cette documentation, ou ne se comporte plus comme la v6. Chaque entrée explique ce qui se passe à la place et comment le contourner. Les entrées sont retirées dès que la correction est publiée.
+
+## v7.0.0-alpha
+
+### Accès en HTTP simple : un autre onglet peut reprendre les modifications non enregistrées d'un onglet encore ouvert
+
+**Comportement documenté :** si une modification ne peut pas encore être enregistrée, votre navigateur la conserve et l'onglet qui l'a faite réessaie jusqu'à ce que l'enregistrement aboutisse. Consultez [Enregistrement et synchronisation](/users-guide/projects/introduction/#saving-and-syncing).
+
+**Comportement actuel :** lorsque Invoke est ouvert en HTTP simple depuis une adresse réseau (par exemple `http://192.168.1.20:9090`, depuis un autre ordinateur ou depuis celui qui exécute Invoke), le navigateur désactive une fonctionnalité qu'Invoke utilise pour distinguer les onglets ouverts (Web Locks). Invoke ne peut donc pas savoir si un autre onglet est encore ouvert. Ouvrir Invoke dans un autre onglet, ou recharger un autre onglet, reprend alors les modifications non enregistrées que détient un onglet encore ouvert : une modification dont l'enregistrement n'était pas terminé quand l'onglet a été masqué, ou une modification conservée pendant que le serveur était injoignable. Le deuxième onglet les enregistre, et annuler la modification dans le premier onglet ne la retire plus.
+
+**Contournement :** ouvrez Invoke en HTTPS, ou à l'adresse `localhost` sur l'ordinateur qui l'exécute, là où les navigateurs fournissent Web Locks.
+
+### Accès en HTTP simple : la copie est désactivée et certaines actions de projet ne fonctionnent que dans un seul onglet
+
+**Comportement documenté :** les boutons de copie placent du texte et des images dans votre presse-papiers. La suppression d'un projet, la résolution d'un conflit d'enregistrement et l'abandon des données de récupération de la file d'attente attendent chacune qu'aucun autre onglet ouvert n'exécute encore la file d'attente de ce projet.
+
+**Comportement actuel :** en HTTP simple depuis une adresse réseau, le navigateur désactive l'accès au presse-papiers en plus de Web Locks. Le Launchpad affiche un avis qui l'indique, et vous pouvez le fermer pour cette adresse. Ensuite :
+
+- Les boutons de copie et les éléments de menu de copie restent visibles mais désactivés, et indiquent que la copie nécessite HTTPS ou localhost.
+- Sur le canevas, les raccourcis de copie, de coupe et de collage affichent un message indiquant qu'ils nécessitent HTTPS ou localhost.
+- La suppression d'un projet, ainsi que **Discard** ou **Save as new** dans un conflit d'enregistrement, ne fonctionnent que dans l'onglet courant. Invoke refuse toujours tant qu'il connaît des exécutions de la file d'attente pour le projet, mais il ne peut pas voir les exécutions d'un autre onglet ouvert qu'il n'a pas encore enregistrées. Gardez Invoke ouvert dans un seul onglet pendant ces opérations.
+- L'abandon des données de récupération de la file d'attente est refusé, car Invoke ne peut pas confirmer qu'aucun autre onglet n'exécute encore ces exécutions. Vous pouvez toujours les exporter.
+
+**Contournement :** ouvrez Invoke en HTTPS, ou à l'adresse `localhost` sur l'ordinateur qui l'exécute, là où les navigateurs fournissent les deux.

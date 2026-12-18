@@ -1,0 +1,547 @@
+---
+title: Guide de l'administrateur multi-utilisateur
+description: Créez le premier administrateur, gérez les comptes et protégez un serveur InvokeAI partagé.
+lastUpdated: 2026-12-14
+sidebar:
+  order: 4
+---
+
+import { Steps, Tabs, TabItem, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Le mode multi-utilisateur place une page de connexion devant InvokeAI et donne à chaque personne son propre compte, ses projets, ses boards et ses workflows sur un serveur partagé. Ce guide s'adresse à l'administrateur qui le met en place et l'exploite. Pour ce que voient les autres utilisateurs, lisez le [guide multi-utilisateur](/configuration/multi-user-mode/user-guide/).
+
+## Rôles
+
+Il existe deux rôles. Un nombre quelconque de comptes peuvent être administrateurs.
+
+| | Administrateur | Utilisateur |
+| --- | --- | --- |
+| Générer avec tous les modèles installés | Oui | Oui |
+| Ouvrir les pages **Models** et **Nodes** du Launchpad pour installer et modifier les modèles et les nœuds personnalisés | Oui | Non : ces pages sont masquées pour les utilisateurs |
+| Gérer les comptes (page **Users** du Launchpad) | Oui | Non |
+| Paramètres du serveur et maintenance (**Settings → Server**, maintenance de la base de données et de la galerie) | Oui | Non |
+| File d'attente | Voit chaque élément en entier, annule ceux de tout le monde, met la file en pause et la relance | Voit ses propres éléments en entier et ceux des autres sans le détail ; n'annule que les siens |
+| Boards | Ouvre et gère les boards de chaque utilisateur | Les siens, et ceux que les autres partagent avec lui |
+| Workflows de la bibliothèque | Voit les workflows de chaque utilisateur | Les siens et les workflows publics |
+
+Les rôles sont lus dans la base de données à chaque requête : promouvoir ou rétrograder quelqu'un prend donc effet à sa prochaine action. Voir [Quand les changements prennent effet](#when-changes-take-effect).
+
+## Activer le mode multi-utilisateur
+
+Le mode multi-utilisateur est activé par défaut. Voir [Passer du mode mono-utilisateur au mode multi-utilisateur](#upgrading-from-single-user-mode) si votre installation date d'avant ce changement.
+
+<Steps>
+
+1. **Gardez la configuration privée.** Arrêtez InvokeAI. Sur une installation existante, [sauvegardez l'installation](#backups). Désactivez tout proxy inverse, tunnel ou redirection de port qui donne accès à InvokeAI à d'autres personnes. Configurez un [accès local uniquement](#verify-local-only-access) pour votre installation. Toute personne qui peut atteindre la page de configuration peut créer le premier administrateur, et ce compte reçoit aussi le [travail réalisé en mode mono-utilisateur](#earlier-work-from-single-user-mode).
+
+2. **Démarrez en mode multi-utilisateur.** Réglez `multiuser: true` dans `invokeai.yaml` ou gardez la valeur par défaut. Supprimez toute surcharge d'environnement `INVOKEAI_MULTIUSER=false`. Pour exiger des mots de passe robustes, réglez `strict_password_checking: true`. Démarrez InvokeAI, vérifiez l'écoute comme décrit plus bas, puis ouvrez `http://localhost:9090` sur le serveur. Sur un serveur distant, utilisez un tunnel SSH privé vers son adresse de bouclage.
+
+3. **Créez le premier administrateur.** Sur **Set up Invoke**, saisissez :
+   - **Username** : le nom de connexion, affiché aux autres utilisateurs. Il compte de 1 à 64 caractères, ne peut pas contenir `@` et est unique sans tenir compte de la casse.
+   - **Email** (facultatif) : une seconde façon de vous connecter. Rien n'y est jamais envoyé. Il doit ressembler à une adresse e-mail, mais `admin@localhost` fonctionne aussi. Un compte a besoin d'un nom d'utilisateur, d'un e-mail, ou des deux.
+   - **Password** et **Confirm password**.
+
+   Sélectionnez **Create administrator account**, puis connectez-vous. Si un administrateur existe déjà, connectez-vous avec ce compte. Si l'installation contient du travail issu du mode mono-utilisateur, un avis **Your earlier work comes with you** au-dessus du bouton indique que le compte que vous créez le reçoit. Voir [Travail antérieur du mode mono-utilisateur](#earlier-work-from-single-user-mode).
+
+4. **Ajoutez les autres utilisateurs** depuis la page **Users** du Launchpad ou avec `invoke-useradd`. Voir [Gérer les utilisateurs](#manage-users).
+
+5. **Activez l'accès réseau si nécessaire.** Après avoir confirmé la connexion de l'administrateur, configurez le [HTTPS](#https-and-internet-access) et activez la route réseau prévue. Avec un proxy inverse sur la même machine, laissez InvokeAI sur l'interface de bouclage. Pour une connexion directe sur le réseau local, liez-le à l'adresse du serveur sur le réseau local et redémarrez. Si vous modifiez le mappage de port de Docker, réutilisez le volume de données qui contient le compte administrateur.
+
+</Steps>
+
+:::caution[HTTP simple sur le réseau]
+Les navigateurs désactivent le presse-papiers et les Web Locks pour les pages en HTTP simple à une adresse réseau comme `http://192.168.1.20:9090` : les boutons de copie cessent alors de fonctionner et les onglets ouverts ne se distinguent plus les uns des autres. Voir [Known Bugs](/troubleshooting/known-bugs/#plain-http-access-another-tab-can-take-a-still-open-tabs-unsaved-changes). Servez InvokeAI en [HTTPS](#https-and-internet-access) ou ouvrez-le à l'adresse `localhost` sur le serveur lui-même.
+:::
+
+:::caution[Conservez le mot de passe de l'administrateur]
+InvokeAI ne peut pas récupérer un mot de passe. Si vous perdez le mot de passe du dernier administrateur, réinitialisez-le avec **Reset password** dans le lanceur d'Invoke pendant qu'Invoke est arrêté, mais seulement si la racine du serveur est le dossier même de l'installation du lanceur, si le serveur utilise le `invokeai.yaml` de cette racine et si aucune base de données n'est définie uniquement dans son environnement. Sinon, exécutez [`invoke-usermod`](#troubleshooting) en mode interactif, avec les options `--root` et `--config` du serveur.
+:::
+
+### Vérifier l'accès local uniquement
+
+- **Installation native.** Réglez `host: 127.0.0.1` dans `invokeai.yaml`. La variable d'environnement `INVOKEAI_HOST` du processus serveur est prioritaire : supprimez-la ou réglez-la sur `127.0.0.1` dans votre lanceur ou l'environnement de votre service. Après le démarrage, inspectez le socket en écoute pour votre port. Par exemple, sous Linux, exécutez `ss -ltn 'sport = :9090'`, sous macOS `lsof -nP -iTCP:9090 -sTCP:LISTEN`, ou sous Windows `Get-NetTCPConnection -LocalPort 9090 -State Listen`. L'adresse locale doit être uniquement l'adresse de bouclage (`127.0.0.1` ou `::1`). Une adresse générique ou une adresse du réseau local accepte les connexions réseau.
+- **Docker.** Laissez l'écoute à l'intérieur du conteneur sur `0.0.0.0`. Avec le fichier Compose fourni, réglez `HOST_INVOKEAI_IP=127.0.0.1` dans `.env`. Pour les anciens fichiers Compose, réglez le mappage de port lui-même sur `127.0.0.1:9090:9090`. Avec `docker run`, utilisez `--publish 127.0.0.1:9090:9090`. Gardez les conteneurs non fiables hors du même réseau Docker. Après le démarrage, exécutez `docker port <container> 9090/tcp` sur l'hôte et confirmez que l'adresse publiée est `127.0.0.1:9090`. Remplacez le port par celui que vous avez configuré dans ces vérifications.
+
+### Mode mono-utilisateur
+
+Avant de désactiver la connexion, coupez les routes externes et [vérifiez l'accès local uniquement](#verify-local-only-access) alors que la connexion est encore activée. En mode mono-utilisateur, chaque visiteur dispose du contrôle complet d'administrateur. Le mode mono-utilisateur ne liste que le travail du compte interne `system` ; commencez donc par rendre le travail de chaque compte que vous voulez y retrouver avec `invoke-usermod --user <your username or email> --return-to-single-user` (voir [Rendre le travail au mode mono-utilisateur](#return-work-to-single-user-mode)). Réglez ensuite `multiuser: false` dans `invokeai.yaml` ou `INVOKEAI_MULTIUSER=false` dans l'environnement du conteneur. Redémarrez avec la même configuration réseau. Les navigateurs qui avaient InvokeAI ouvert peuvent demander un rechargement forcé.
+
+:::caution[Le mode mono-utilisateur est obsolète]
+Le mode mono-utilisateur sera supprimé dans une prochaine version.
+:::
+
+### Passer du mode mono-utilisateur au mode multi-utilisateur
+
+Les versions antérieures s'exécutaient par défaut en mode mono-utilisateur. Une mise à jour sans réglage `multiuser` active désormais la connexion, même sur localhost. L'administrateur que vous créez sur **Set up Invoke** reçoit le [travail réalisé en mode mono-utilisateur](#earlier-work-from-single-user-mode). Pour revenir plus tard au mode mono-utilisateur, [rendez-lui d'abord ce travail](#return-work-to-single-user-mode). Si vous voulez continuer à travailler sans comptes, vérifiez que le réglage effectif est explicitement `multiuser: false` et gardez le serveur [en local uniquement](#single-user-mode). Les versions antérieures supprimaient `multiuser: false` de `invokeai.yaml` lorsqu'elles réécrivaient le fichier ; vérifiez-le donc même si vous aviez déjà défini ce réglage. La version actuelle conserve la ligne.
+
+1. **Avant de basculer, terminez le travail en file d'attente.** Cessez de soumettre des tâches et laissez les tâches en attente et en cours se terminer en mode mono-utilisateur. Après la bascule, la file d'attente continue d'exécuter les tâches en cours, même avant qu'un administrateur existe, et elles s'exécutent sous `system`. **Prompts from File** vérifie le compte qui soumet la tâche au moment où le nœud s'exécute ; or `system` n'a pas le rôle d'administrateur en mode multi-utilisateur, ce nœud échoue donc dans une telle tâche. Les tâches qui n'ont pas démarré au moment où l'administrateur est créé passent à l'administrateur et s'exécutent sous ce compte. Si une tâche est encore en cours quand vous créez l'administrateur, rien ne bouge : le compte est créé, le travail reste à `system`, et la page **Users** le propose une fois la tâche terminée.
+2. **Configurez les comptes en privé.** Suivez [Activer le mode multi-utilisateur](#set-up-multi-user-mode) pour sauvegarder, redémarrer et créer l'administrateur avant d'autoriser l'accès réseau. Rechargez de force tous les onglets de navigateur laissés ouverts pendant la bascule. Mettez à jour les clients d'API pour qu'ils [se connectent et envoient un jeton](/configuration/multi-user-mode/api-guide/).
+3. **Donnez des copies aux autres utilisateurs si nécessaire.** Les projets, les wildcards et les modèles de prompt privés appartiennent à un seul compte. Pour donner une copie à un autre utilisateur, connectez-vous en tant qu'administrateur, [exportez le projet](/users-guide/projects/introduction/#exporting-and-importing), [les wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) ou [les modèles](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates), puis importez-les en étant connecté sous le compte de cet utilisateur.
+
+### Si vous avez déjà mis à jour
+
+Sur une installation qui compte déjà un administrateur, le travail réalisé en mode mono-utilisateur reste attaché au compte interne `system`. C'est le cas lorsque l'administrateur a été créé avant cette version, avec `invoke-useradd --admin`, ou pendant qu'une tâche de `system` s'exécutait : vos projets, wildcards, modèles de prompt privés et polices privées sont absents, et des boards apparaissent sous un autre utilisateur. Rien n'a été supprimé. Connectez-vous en tant qu'administrateur et ouvrez **Launchpad → Users**. Au-dessus de la liste des comptes, une bannière indique que du travail antérieur est en attente. Sélectionnez **Transfer to me**, vérifiez la liste de ce qui va être déplacé, puis confirmez. Le travail passe à l'administrateur qui confirme : connectez-vous donc avec le compte qui doit en être propriétaire. Une fois qu'un administrateur est connecté, une notification renvoie aussi à la bannière tant qu'il reste du travail à transférer, une fois par compte dans chaque navigateur. Sans l'interface web, exécutez `invoke-usermod --user <administrator's username or email> --transfer-single-user-work`, qui déplace le même travail selon les mêmes règles et affiche ce qui a été déplacé.
+
+Laissez d'abord les tâches en cours se terminer : tant qu'une tâche de `system` s'exécute, **Transfer to me** ne déplace rien et vous invite à réessayer à la fin de la tâche. Une tâche en cours lit et enregistre sous `system`, et échouerait une fois ses images déplacées.
+
+### Travail antérieur du mode mono-utilisateur
+
+Le travail créé en mode mono-utilisateur appartient au compte interne `system`, qui ne peut pas se connecter. Quand le premier administrateur est créé sur **Set up Invoke**, ce travail passe au nouveau compte dans la même étape : si le déplacement échoue, aucun administrateur n'est créé et vous pouvez retenter la configuration. Si une tâche de `system` s'exécute à ce moment-là, l'administrateur est créé et rien ne bouge. Un administrateur créé avec `invoke-useradd --admin` ne le reçoit qu'avec `--transfer-single-user-work`. Dans chaque cas, la page **Users** et `invoke-usermod --transfer-single-user-work` proposent ensuite ce travail. Sur une installation qui compte déjà un administrateur, celui-ci le déplace vers son propre compte avec **Transfer to me** sur la page **Users**, comme le décrit [Si vous avez déjà mis à jour](#if-you-have-already-upgraded). Le journal du serveur indique combien d'éléments de chaque type ont été déplacés.
+
+**Ce qui est déplacé :** les projets et l'espace de travail de chaque projet, les boards, les images et les vidéos, vos propres workflows, les modèles de prompt et les prompts système que vous avez créés, les wildcards, les polices privées importées, et les éléments de la file d'attente : tâches non démarrées et tâches terminées. Les paramètres d'interface enregistrés passent lors de la configuration initiale au nouvel administrateur, qui n'en a pas en propre, même lorsqu'une tâche en cours retient le reste. Ils passent aussi avec `--transfer-single-user-work`, en conservant tout paramètre que l'administrateur possède déjà, et retournent à `system` avec `--return-to-single-user`. **Transfer to me** les laisse à `system` : un onglet ouvert les réécrit.
+
+**Ce qui reste à `system` :**
+
+- Le contenu fourni avec InvokeAI et que chaque compte voit : les modèles de prompt par défaut, les workflows par défaut, les prompts système par défaut et les polices du répertoire des polices. Les polices partagées importées n'ont pas de propriétaire.
+- Les paramètres d'interface enregistrés, lorsqu'un administrateur existant sélectionne **Transfer to me**. L'administrateur conserve les siens.
+- Les fichiers importés par l'API de fichiers gérés. Chaque fichier enregistre son propriétaire sur le disque : un workflow ou une tâche déplacé qui en utilise un ne peut donc pas le lire. Aucun nœud intégré ne les utilise.
+- Un wildcard dont le nom est déjà utilisé par l'administrateur, et une police privée dont le fichier appartient déjà à l'administrateur. Aucune des deux copies n'est modifiée. Après un transfert, la confirmation indique combien de chaque sont restés en arrière. Pour reprendre un wildcard, renommez le vôtre et sélectionnez de nouveau **Transfer to me**. Une police au fichier identique est déjà la vôtre.
+
+Vous pouvez répéter **Transfer to me** : il ne déplace que ce que `system` a reçu depuis.
+
+### Rendre le travail au mode mono-utilisateur
+
+Le mode mono-utilisateur s'exécute sous le compte interne `system` et ne liste que son travail. Avant de revenir en arrière avec `multiuser: false`, rendez le travail de chaque compte que vous voulez continuer à utiliser :
+
+1. Laissez les tâches en file d'attente et en cours de ce compte se terminer, ou annulez-les, et fermez ses onglets de navigateur. Sinon, une tâche en attente s'exécuterait sous `system`, qui ne peut peut-être pas lire un board qu'un autre compte a partagé avec celui-ci.
+2. Exécutez `invoke-usermod --user <your username or email> --return-to-single-user`. La commande demande confirmation, sauf si vous passez `--force`, puis affiche ce qui a été déplacé.
+3. Réglez `multiuser: false` et redémarrez, comme le décrit [Mode mono-utilisateur](#single-user-mode).
+
+Les mêmes règles qu'un transfert s'appliquent, dans l'autre sens : les projets du compte, ses boards, images et vidéos, ses propres workflows, modèles de prompt, prompts système, wildcards, polices privées, paramètres d'interface enregistrés et éléments de file d'attente sont déplacés ; rien ne bouge tant que le compte a des tâches en attente ou en cours ; et un nom de wildcard, un fichier de police privée ou une clé de paramètre d'interface que `system` possède déjà reste avec le compte et est signalé. Le compte lui-même est conservé, et le travail des autres comptes ne bouge pas. Le travail de n'importe quel compte peut être rendu. Pour le donner de nouveau à un administrateur, utilisez **Transfer to me**.
+
+### Ce qu'il advient des données existantes
+
+Le changement de mode préserve la propriété, sauf que le premier administrateur [reçoit le travail du mode mono-utilisateur](#earlier-work-from-single-user-mode), et que `--return-to-single-user` [rend le travail d'un compte](#return-work-to-single-user-mode) pour revenir en arrière.
+
+| Données | Mono-utilisateur → multi-utilisateur | Multi-utilisateur → mono-utilisateur |
+| --- | --- | --- |
+| Boards, images, vidéos | Passent au premier administrateur. Les autres comptes peuvent voir les médias des boards qu'ils peuvent lire | Tous visibles par l'administrateur mono-utilisateur |
+| Projets | Passent au premier administrateur. Pour en donner une copie à d'autres, exportez-la et importez-la | Seuls les projets que possède `system` sont listés : rendez d'abord les projets d'un compte |
+| Wildcards | Passent au premier administrateur. Chaque compte a sa propre collection | Seule la collection que possède `system` est listée : rendez d'abord les wildcards d'un compte |
+| Modèles de prompt privés | Passent au premier administrateur | Les modèles que possède `system` apparaissent sous **Your templates** : rendez d'abord les modèles d'un compte |
+| Polices privées importées | Passent au premier administrateur | Seules les polices privées importées que possède `system` apparaissent sous **My fonts** : rendez d'abord les polices d'un compte |
+| Workflows de la bibliothèque | Passent au premier administrateur et gardent leur partage. Les utilisateurs peuvent ouvrir, dupliquer ou télécharger les workflows publics depuis **Shared with me** | Tous visibles |
+| Comptes | Les comptes existants conservent leur travail | Conservés pour le prochain retour au mode multi-utilisateur |
+
+### Passer de la v6
+
+Le premier démarrage de la v7 convertit sur place le partage des boards et les projets, et consigne un avertissement pour tout ce qu'elle a dû modifier au-delà :
+
+- **Un identifiant de projet détenu par plusieurs comptes.** Les identifiants de projet sont désormais uniques entre les comptes. Le projet le plus ancien garde son identifiant ; chacun des autres en reçoit un nouveau, et le journal nomme l'identifiant du compte et le nouvel identifiant du projet. Le document du projet, ses boards, ses médias, ses éléments de file d'attente et les projets ouverts du compte le suivent. Un onglet de navigateur encore ouvert sur ce projet le connaît sous son ancien identifiant : ses modifications non synchronisées reviennent donc sous la forme d'un conflit de projet supprimé. Exportez-les d'abord si vous les voulez, puis rouvrez le projet depuis le Launchpad.
+- **Les boards d'un projet qui n'existe plus**, par exemple ceux d'un compte supprimé avant la mise à jour. Ils sortent du projet, et le journal indique combien.
+
+La visibilité des boards devient un accès général : les boards privés deviennent **Restricted**, les boards partagés **Everyone can view** et les boards publics **Everyone can contribute**, de sorte que chaque utilisateur peut y ajouter des médias et ne retirer que ceux qu'il a ajoutés. Les partages par personne stockés dans l'ancienne table `shared_boards` deviennent des rôles **Viewer** pour ces personnes, et les boards apparaissent sous leur **Shared with me**. L'interface ne peut ni lister ni supprimer ces rôles par personne ; modifier l'accès général du board ne les supprime pas non plus. Les administrateurs trouvent les boards que d'autres utilisateurs ne leur ont pas ouverts sous **Other users' boards** dans la galerie, et peuvent les gérer depuis leurs menus comme avant, sauf que seul le propriétaire d'un board peut le déplacer entre la bibliothèque et ses projets.
+
+## Gérer les utilisateurs
+
+<Tabs>
+  <TabItem label="Interface web">
+
+Ouvrez la page **Users** du Launchpad, ou choisissez **Manage users** dans le menu de votre compte (votre nom en bas de la barre latérale du Launchpad). Depuis un projet, choisissez **Manage › Users** dans le menu de l'application.
+
+| Pour | Procédez ainsi |
+| --- | --- |
+| Ajouter un utilisateur | **Add user** : un nom d'utilisateur, un e-mail ou les deux, un mot de passe et la bascule **Administrator**. **Generate** remplit un mot de passe aléatoire de 16 caractères ; affichez-le avec l'icône en forme d'œil et transmettez-le de façon sécurisée. |
+| Renommer, changer l'e-mail, réinitialiser un mot de passe, changer le rôle | Le bouton en forme de crayon. Vous pouvez effacer le nom d'utilisateur ou l'e-mail tant que l'autre reste. Laissez le mot de passe vide pour le conserver. |
+| Bloquer la connexion sans rien supprimer | Désactivez la bascule **Active** de l'utilisateur. Réactivez-la pour rétablir l'accès. |
+| Supprimer un utilisateur | Le bouton en forme de corbeille. Lisez d'abord [Supprimer un utilisateur](#deleting-a-user). |
+| Nettoyer les fichiers intermédiaires d'un utilisateur | Le bouton en forme de pinceau, qui ouvre les paramètres des fichiers intermédiaires pour cet utilisateur. |
+
+Vous ne pouvez pas modifier votre propre rôle, vous désactiver ni vous supprimer. Demandez à un autre administrateur.
+
+  </TabItem>
+  <TabItem label="Ligne de commande">
+
+Quatre commandes gèrent les comptes depuis un terminal. Exécutez-les dans l'environnement d'InvokeAI : depuis le lanceur, ouvrez sa ligne de commande avec le bouton `>` ; depuis un terminal, activez d'abord l'environnement virtuel de votre installation. Elles fonctionnent que le serveur tourne ou non.
+
+| Commande | Fonction | Exemple |
+| --- | --- | --- |
+| `invoke-useradd` | Ajoute un utilisateur. `--admin` en fait un administrateur ; avec `--transfer-single-user-work` en plus, le nouvel administrateur reçoit aussi le [travail du mode mono-utilisateur](#earlier-work-from-single-user-mode) | `invoke-useradd --username Ana --email ana@example.com --password "Sunrise2026"` |
+| `invoke-usermod` | Modifie le nom d'utilisateur (`--username`), le mot de passe ou le rôle (`--admin`, `--no-admin`). Seul, `--transfer-single-user-work` donne à un administrateur le travail du mode mono-utilisateur, et `--return-to-single-user` [rend le travail d'un compte](#return-work-to-single-user-mode) à ce mode | `invoke-usermod` |
+| `invoke-userdel` | Supprime un utilisateur. Demande confirmation, sauf si vous passez `--force` | `invoke-userdel --user Ana` |
+| `invoke-userlist` | Liste jusqu'à 100 comptes avec leur nom d'utilisateur et leur e-mail. `--json` affiche du JSON avec les clés `username` et `email` (l'ancienne clé `name` n'existe plus). `--installation` affiche à la place la racine, le fichier de configuration et la base de données sur lesquels les commandes agissent (`--json` les affiche comme un seul objet, avec `database_set_by`, qui nomme la variable `INVOKEAI_DB_URL` ou `INVOKEAI_DB_DIR` qui définit la base de données, ou `null`, et `database_id`, un identifiant de la base de données qu'accepte `--expect-database-id`) ; elle n'ouvre jamais la base de données et n'affiche jamais d'URL de base de données | `invoke-userlist` |
+
+- **Questions interactives.** `invoke-useradd` pose toutes les questions, sauf si vous passez `--username`, `--email` ou `--password` ; il faut alors un mot de passe et un nom d'utilisateur ou un e-mail. `invoke-useradd --admin` seul pose les autres questions et crée un administrateur. `invoke-usermod` et `invoke-userdel` posent toutes les questions, sauf si vous passez `--user` ou `--email` ; sans l'une de ces options, les autres options comme `--username` sont ignorées. `--root` et `--config` ne désactivent pas les questions. `invoke-userlist` ne pose jamais de question.
+- **Noms.** `--username` est le nouveau nom de `--name` ; l'ancien nom fonctionne toujours, et un `--username` vide est refusé. `invoke-usermod` et `invoke-userdel` choisissent le compte avec `--user` (un nom d'utilisateur ou un e-mail : une valeur avec un `@` est un e-mail) ou avec `--email` (un e-mail uniquement : une valeur sans `@` est refusée). Les deux ensemble sont refusés.
+- Les mots de passe définis ici doivent toujours comporter au moins 8 caractères, avec une majuscule, une minuscule et un chiffre, quelle que soit la valeur de `strict_password_checking`.
+- Les commandes ne peuvent ni modifier un e-mail ni désactiver un compte. Utilisez l'interface web pour cela.
+- Si `invoke-useradd --transfer-single-user-work` ne peut pas transférer le travail, par exemple pendant qu'une tâche du mode mono-utilisateur s'exécute, la commande crée quand même le compte, le signale et se termine par une erreur. Transférez le travail plus tard avec `invoke-usermod --transfer-single-user-work` ou depuis la page **Users**.
+- En mode interactif, `invoke-useradd` demande si un nouvel administrateur doit recevoir le travail du mode mono-utilisateur.
+- Chaque commande accepte `--root <path>` et `--config <file>`, comme `invokeai-web`. Sans `--root`, la racine est `$INVOKEAI_ROOT`, puis le dossier parent de l'environnement virtuel actif, puis `~/invokeai`. Sans `--config`, le `invokeai.yaml` de la racine est utilisé.
+- `--expect-database-id <id>` fait agir une commande uniquement sur la base de données qui porte cet identifiant, tel que `invoke-userlist --installation --json` l'a affiché dans `database_id`. Si la configuration sélectionne maintenant une autre base de données, la commande s'arrête avec le code de sortie 3 avant d'ouvrir une base de données : un compte listé depuis une base de données n'est donc pas modifié dans une autre. L'identifiant compare le chemin du fichier SQLite (liens de répertoire résolus), ou le moteur, l'hôte, le port, le nom de la base de données et les options d'URL du serveur ; pas l'utilisateur ni les identifiants (options dont le nom contient `pass`). Un chemin `unix_socket` est résolu depuis le répertoire de travail à travers tous les liens, le socket lui-même compris, et la commande se connecte par ce chemin résolu. Une base de données remplacée au même endroit garde son identifiant. Un fichier de base de données SQLite qui est lui-même un lien, et une URL avec `read_default_file` ou `read_default_group`, sont refusés avec le code de sortie 1 : l'identifiant d'un lien est le chemin du lien lui-même, il ne peut donc pas indiquer que le lien pointe maintenant vers une autre base de données, et un fichier d'options peut changer la cible sans changer l'identifiant. Dans un terminal, exécutez les commandes sans cette option.
+- Une commande ne modifie que la base de données qu'elle ouvre. Sélectionnez celle que votre serveur utilise : les mêmes `--root` et `--config`, et la même variable d'environnement `INVOKEAI_DB_URL` ou `INVOKEAI_DB_DIR` si vous en avez définie une pour le serveur. Avec un `unix_socket` relatif, exécutez les commandes depuis le répertoire de travail du serveur, ou utilisez un chemin absolu. En mode multi-utilisateur, le serveur affiche au démarrage le nom d'utilisateur ou l'e-mail du compte administrateur, sa racine et sa base de données, ainsi que son fichier de configuration quand ce n'est pas le `invokeai.yaml` de la racine. Chaque commande consigne la base de données qu'elle ouvre (`Initializing database at …` ou `Connecting to database …`, sans identifiants) : vous pouvez ainsi les comparer. **Reset password** du lanceur n'atteint que le dossier même de l'installation du lanceur, et seulement quand le serveur utilise le `invokeai.yaml` de cette racine sans base de données définie uniquement dans son environnement ; pour toute autre installation, utilisez ces commandes avec les mêmes options.
+- **Docker.** Exécutez les commandes dans le conteneur, par exemple `docker exec -it <container> invoke-usermod --root <root>`, où `<container>` est le nom que montre `docker ps` et `<root>` la racine qu'affiche le serveur. Avec le fichier Compose fourni, `docker compose exec invokeai-cuda invoke-usermod` fait la même chose (le service est `invokeai-cuda`, `invokeai-cpu` ou `invokeai-rocm`).
+- `invoke-usermod --password-stdin` lit le nouveau mot de passe sur l'entrée standard, une ligne, en UTF-8. Il exige `--user` ou `--email`, exclut `--password`, et garde le mot de passe hors de la liste des processus et de l'historique de votre shell. Saisi dans un terminal, il n'est pas affiché. Windows PowerShell 5.1 envoie de l'ASCII aux programmes, sauf si `$OutputEncoding` est réglé sur UTF-8 : utilisez donc `invoke-usermod` en mode interactif sous PowerShell.
+
+<details>
+<summary>Sortie de `--help`</summary>
+
+```text
+usage: invoke-useradd [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
+                      [--username USERNAME] [--email EMAIL] [--password PASSWORD] [--admin]
+                      [--transfer-single-user-work]
+
+Add a user to the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
+                        path is relative to the root). Use the one the server runs with, so the database
+                        matches. If omitted, the root's invokeai.yaml is used.
+  --expect-database-id EXPECT_DATABASE_ID
+                        Act only on the database with this id, as `invoke-userlist --installation --json`
+                        printed it as database_id; if the configuration now selects another, stop with exit
+                        status 3 before opening any database. A SQLite database file that is a link, and a URL
+                        with read_default_file or read_default_group, are refused: the id cannot cover where
+                        they lead.
+  --username USERNAME, --name USERNAME, -n USERNAME
+                        Username (--name is its old name)
+  --email EMAIL, -e EMAIL
+                        User email address (optional if there is a username)
+  --password PASSWORD, -p PASSWORD
+                        User password (visible in the process list and shell history; prefer interactive mode)
+  --admin, -a           Make user an administrator
+  --transfer-single-user-work
+                        With --admin: also give the new administrator the work made in single-user mode
+
+Without --username, --email or --password, the script runs in interactive mode.
+```
+
+```text
+usage: invoke-usermod [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
+                      [--user USER] [--email EMAIL] [--username USERNAME]
+                      [--password PASSWORD | --password-stdin] [--admin | --no-admin]
+                      [--transfer-single-user-work | --return-to-single-user] [--force]
+
+Modify a user in the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
+                        path is relative to the root). Use the one the server runs with, so the database
+                        matches. If omitted, the root's invokeai.yaml is used.
+  --expect-database-id EXPECT_DATABASE_ID
+                        Act only on the database with this id, as `invoke-userlist --installation --json`
+                        printed it as database_id; if the configuration now selects another, stop with exit
+                        status 3 before opening any database. A SQLite database file that is a link, and a URL
+                        with read_default_file or read_default_group, are refused: the id cannot cover where
+                        they lead.
+  --user USER, -u USER  Username or email address of the account
+  --email EMAIL, -e EMAIL
+                        Email address of the account (for older scripts; --user takes a username or an email)
+  --username USERNAME, --name USERNAME, -n USERNAME
+                        New username (--name is its old name)
+  --password PASSWORD, -p PASSWORD
+                        New password (visible in the process list and shell history; prefer --password-stdin
+                        or interactive mode)
+  --password-stdin      Read the new password from standard input (keeps it out of the process list and shell
+                        history)
+  --admin, -a           Grant administrator privileges
+  --no-admin            Remove administrator privileges
+  --transfer-single-user-work
+                        Give this administrator the work made in single-user mode (as Transfer to me on the
+                        Users page)
+  --return-to-single-user
+                        Move this account's work to single-user mode; run it before setting multiuser: false
+  --force, -f           With --return-to-single-user: do not ask first
+
+Without --user or --email, the script runs in interactive mode.
+```
+
+```text
+usage: invoke-userdel [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
+                      [--user USER] [--email EMAIL] [--force]
+
+Delete a user from the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
+                        path is relative to the root). Use the one the server runs with, so the database
+                        matches. If omitted, the root's invokeai.yaml is used.
+  --expect-database-id EXPECT_DATABASE_ID
+                        Act only on the database with this id, as `invoke-userlist --installation --json`
+                        printed it as database_id; if the configuration now selects another, stop with exit
+                        status 3 before opening any database. A SQLite database file that is a link, and a URL
+                        with read_default_file or read_default_group, are refused: the id cannot cover where
+                        they lead.
+  --user USER, -u USER  Username or email address of the account
+  --email EMAIL, -e EMAIL
+                        Email address of the account (for older scripts; --user takes a username or an email)
+  --force, -f           Delete without confirmation prompt
+
+Without --user or --email, the script runs in interactive mode.
+```
+
+```text
+usage: invoke-userlist [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
+                       [--json] [--installation]
+
+List users from the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --config CONFIG_FILE  Path to the invokeai.yaml configuration file, as for invokeai-web --config (a relative
+                        path is relative to the root). Use the one the server runs with, so the database
+                        matches. If omitted, the root's invokeai.yaml is used.
+  --expect-database-id EXPECT_DATABASE_ID
+                        Act only on the database with this id, as `invoke-userlist --installation --json`
+                        printed it as database_id; if the configuration now selects another, stop with exit
+                        status 3 before opening any database. A SQLite database file that is a link, and a URL
+                        with read_default_file or read_default_group, are refused: the id cannot cover where
+                        they lead.
+  --json                Output users in JSON format instead of table
+  --installation        Show the installation the user commands act on (root, config file, database) instead
+                        of the users; never opens the database
+
+Examples:
+  invoke-userlist
+  invoke-userlist --json
+  invoke-userlist --installation --json
+```
+
+</details>
+
+  </TabItem>
+</Tabs>
+
+Deux comptes sont protégés partout : vous ne pouvez pas supprimer, désactiver ni rétrograder le **dernier administrateur actif** (promouvez d'abord quelqu'un d'autre), et vous ne pouvez pas supprimer, désactiver, promouvoir ni doter d'un mot de passe le compte interne `system`, qui possède ce qui a été créé en mode mono-utilisateur jusqu'à ce qu'un administrateur [le reçoive](#earlier-work-from-single-user-mode), et qui conserve les modèles, workflows et prompts système fournis.
+
+### Noms d'utilisateur
+
+Un nom d'utilisateur est le nom avec lequel un compte se connecte et sous lequel il est affiché. Il :
+
+- est unique sans tenir compte de la casse ni de la largeur des caractères : `Ana` et `ＡＮＡ` sont donc le même nom ;
+- ne contient pas de `@`, car un identifiant avec un `@` est un e-mail ;
+- ne contient aucun caractère invisible ou de contrôle, et au moins un caractère visible ;
+- compte jusqu'à 64 caractères, et les espaces répétés se réduisent à un seul.
+
+Certains emoji contiennent un caractère invisible et sont refusés : `❤️` se termine par un sélecteur de variante, et `👩‍💻` joint deux emoji par un joint de largeur nulle. `❤` sans le sélecteur est accepté.
+
+Le nom d'utilisateur « System », quelle que soit la casse, appartient au compte interne d'Invoke et ne peut pas être utilisé.
+
+### Supprimer un utilisateur
+
+:::danger[La suppression d'un utilisateur est définitive]
+**Supprimés :** le compte, ses projets, ses partages de boards, ses wildcards, ses polices privées et ses paramètres d'interface enregistrés.
+
+**Conservés, sans propriétaire :** les boards de l'utilisateur (sortis de ses projets), ses images, ses vidéos, ses workflows de la bibliothèque, ses éléments de file d'attente et ses presets de style. Les boards gardent leur accès général : un board ouvert à tous le reste ; le reste des médias n'est visible que des administrateurs. Les fichiers restent dans `outputs/`.
+
+Pour conserver le travail de quelqu'un, déplacez-le ou partagez-le avant de supprimer son compte. Pour le supprimer, effacez-le d'abord de la galerie. Pour seulement bloquer l'accès, désactivez plutôt le compte.
+:::
+
+Quand quelqu'un part, désactivez d'abord son compte, transmettez tout ce dont les autres ont besoin, et supprimez-le plus tard, voire jamais : un compte désactivé conserve tout et ne peut pas se connecter.
+
+Les images laissées derrière peuvent être examinées et supprimées depuis la galerie. Pour nettoyer les fichiers et les enregistrements d'images qui ne correspondent plus, voir [Maintenance de la galerie](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
+
+## La file d'attente partagée
+
+Les tâches de tous les utilisateurs vont dans une seule file d'attente. Avec la valeur par défaut `generation_devices: auto`, InvokeAI exécute une tâche par GPU en même temps ; une machine à un seul GPU exécute une tâche à la fois. Voir [Génération multi-GPU](/configuration/invokeai-yaml/#multi-gpu-generation).
+
+`session_queue_mode` décide quelle tâche en attente démarre ensuite :
+
+| Mode | Ordre |
+| --- | --- |
+| `round_robin` (par défaut) | Les utilisateurs passent à tour de rôle : la tâche suivante vient de l'utilisateur servi il y a le plus longtemps. La priorité ordonne les tâches de chaque utilisateur, mais ne double jamais le tour d'un autre : un gros lot ne peut donc pas retenir tout le monde. |
+| `FIFO` | La priorité la plus haute d'abord, puis la plus ancienne. Un gros lot s'exécute jusqu'au bout avant que les tâches de l'utilisateur suivant démarrent. |
+
+```yaml
+session_queue_mode: FIFO # or round_robin
+```
+
+Les tours entre utilisateurs ne s'appliquent qu'en mode multi-utilisateur. En mode mono-utilisateur, les tâches s'exécutent dans l'ordre de soumission ; sur une machine multi-GPU, `round_robin` laisse un GPU libre choisir une tâche dont il a déjà chargé les modèles, et `FIFO` désactive ce comportement.
+
+En tant qu'administrateur, la file d'attente affiche les tâches de tout le monde en entier, et les détails de chaque élément nomment l'utilisateur qui l'a mis en file. Vous pouvez annuler ou vider les tâches de n'importe qui, et mettre la file en pause ou la relancer. Il n'y a pas de filtre par utilisateur.
+
+Sous **Settings → Server**, les administrateurs peuvent aussi choisir **Generation devices** et la limite **Queue history** (éléments terminés conservés au démarrage ; vide conserve tout, `0` ne conserve rien). Les deux prennent effet après un redémarrage.
+
+## Sécurité
+
+| Sujet | En bref |
+| --- | --- |
+| [Mots de passe](#passwords) | Activez `strict_password_checking` pour exiger des mots de passe robustes. |
+| [Sessions](#sessions) | Une connexion dure 24 heures après le dernier changement, ou une semaine. Changer un mot de passe met fin aux autres sessions du compte. |
+| [Clé de signature](#signing-key) | Quiconque possède une copie de la base de données peut se connecter sous n'importe quel utilisateur. Protégez les sauvegardes. |
+| [Téléchargements de modèles](#model-downloads) | Le serveur refuse de télécharger depuis des adresses de réseau privé. |
+| [Accès des nœuds au système de fichiers](#node-filesystem-access) | Les nœuds qui lisent ou écrivent des fichiers restent dans les répertoires que vous désignez. **Prompts from File** est réservé aux administrateurs. |
+| [HTTPS et accès depuis Internet](#https-and-internet-access) | Utilisez le HTTPS au-delà de `localhost`. Préférez un VPN à l'exposition d'InvokeAI sur Internet. |
+
+### Mots de passe
+
+Réglez `strict_password_checking: true` pour exiger au moins 8 caractères, avec une majuscule, une minuscule et un chiffre. Ce réglage est désactivé par défaut : tout mot de passe non vide est alors accepté, et les formulaires de configuration, d'utilisateur et de compte en affichent la robustesse : faible, moyenne ou forte. Les outils en ligne de commande exigent toujours la forme robuste. Les mots de passe sont stockés sous forme de hachages bcrypt. Les utilisateurs changent leur propre mot de passe sous **Account settings**, qui demande le mot de passe actuel.
+
+### Sessions
+
+Une connexion dure 24 heures à partir de la dernière modification faite par un utilisateur, ou 7 jours avec **Keep me signed in for a week**. La session est un jeton signé (JWT) conservé dans le navigateur. Chaque action qui modifie quelque chose le renouvelle ; la simple navigation, non.
+
+La déconnexion supprime le jeton de ce navigateur, mais le serveur ne le révoque pas : pour mettre fin à toutes les sessions d'un compte, changez son mot de passe. Chaque requête vérifie le compte dans la base de données ; les changements ci-dessous s'appliquent donc sans attendre l'expiration du jeton.
+
+#### Quand les changements prennent effet
+
+| Événement | Effet | Quand |
+| --- | --- | --- |
+| Promouvoir ou rétrograder | Gagne ou perd l'accès d'administrateur. L'utilisateur reste connecté | Prochaine requête |
+| Désactiver ou supprimer | Les requêtes sont refusées et les connexions ouvertes fermées. Les tâches en cours sont annulées : elles s'arrêtent à l'étape ou au nœud suivant, et celles en attente sont abandonnées quand elles arrivent en tête de file. Le travail terminé reste | Immédiatement |
+| Changer ou réinitialiser un mot de passe | Toutes les autres sessions de ce compte sont déconnectées, y compris un jeton volé. La session qui a fait le changement reste connectée | Immédiatement |
+| Se déconnecter | Supprime le jeton de ce navigateur uniquement | Immédiatement |
+| Renouveler la clé de signature | Tout le monde est déconnecté | Au redémarrage |
+
+Les changements faits avec `invoke-usermod` ou `invoke-userdel` s'appliquent aussitôt aux nouvelles requêtes, mais les connexions déjà ouvertes et les tâches déjà en cours sont revérifiées environ toutes les 30 secondes : les arrêter peut donc prendre jusqu'à une minute environ.
+
+<details>
+<summary>Limites de la révocation</summary>
+
+- La révocation est appliquée par ce serveur. Un jeton révoqué reste valide sur le plan cryptographique jusqu'à son expiration : tout ce qui accepte les jetons d'InvokeAI sans interroger ce serveur continuerait donc de l'honorer.
+- Arrêter une tâche ne l'annule pas rétroactivement : les médias déjà livrés et les sorties déjà écrites restent.
+- Si la vérification périodique ne peut pas lire la base de données trois vérifications de suite, les connexions ouvertes perdent les privilèges d'administrateur et les événements des autres utilisateurs jusqu'à ce qu'elle puisse de nouveau lire. Un administrateur dont les mises à jour réservées aux administrateurs se taisent pendant un problème de base de données observe ce phénomène, et non un changement de son compte. La connexion d'un compte désactivé ou supprimé attend quand même une lecture réussie avant de se fermer, alors que chacune de ses requêtes est déjà refusée.
+
+</details>
+
+### Clé de signature
+
+Les jetons sont signés avec une clé aléatoire stockée dans la base de données, dans la ligne `jwt_secret` de la table `app_settings` : quiconque possède une copie de la base de données peut donc se connecter sous n'importe quel utilisateur. Protégez les sauvegardes de la base de données comme des mots de passe.
+
+Pour renouveler la clé, ce qui déconnecte tout le monde :
+
+<Steps>
+
+1. Arrêtez InvokeAI.
+
+2. Générez une clé : `python -c "import secrets; print(secrets.token_hex(32))"` ou `openssl rand -hex 32`.
+
+3. Enregistrez-la avec ce code SQL, la clé renseignée. Les accents graves autour de `key` sont nécessaires dans MySQL et MariaDB, où `KEY` est un mot réservé ; SQLite les accepte aussi.
+
+   ```sql
+   UPDATE app_settings SET value = '<new-key>' WHERE `key` = 'jwt_secret';
+   ```
+
+   Pour SQLite, exécutez-le dans `sqlite3 <root>/databases/invokeai.db`. Pour une [base de données MySQL ou MariaDB](/configuration/external-database/), exécutez-le dans le client du serveur.
+
+4. Démarrez InvokeAI. Tout le monde se reconnecte.
+
+</Steps>
+
+### Téléchargements de modèles
+
+Le serveur refuse de télécharger depuis des adresses de bouclage, de lien local et de réseau privé : une URL de modèle ne peut donc pas atteindre des services que seul le serveur voit. Cela couvre tous les téléchargements que le serveur effectue pour vous, principalement les installations de modèles depuis une URL. Les redirections sont vérifiées à chaque saut : une URL publique ne peut donc pas renvoyer le serveur vers une adresse privée.
+
+- **Miroir local :** réglez `allow_private_download_urls: true` pour autoriser les adresses privées.
+- **Proxy :** les téléchargements ignorent `HTTP_PROXY`, `HTTPS_PROXY` et `ALL_PROXY`. Réglez `download_proxy` sur un proxy qui bloque lui-même les adresses privées, car InvokeAI ne peut pas vérifier les adresses que le proxy résout. N'activez pas `allow_private_download_urls` uniquement pour faire fonctionner un proxy ; les deux réglages sont indépendants.
+- `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` et `.netrc` sont toujours pris en compte.
+
+### Accès des nœuds au système de fichiers
+
+Les nœuds de workflow qui lisent ou écrivent des fichiers sont confinés aux répertoires que vous désignez, en mode mono-utilisateur comme en mode
+multi-utilisateur.
+
+Le nœud **Prompts from File** lit des listes de prompts dans le répertoire des fichiers de prompts : `prompt_files_dir`, par défaut
+`<root>/prompt_files`. Son entrée `file_path` est relative à ce répertoire, et les chemins absolus, la remontée `..` et
+les liens symboliques qui sortent du répertoire sont refusés. Placez une liste de prompts dans `<root>/prompt_files/lists/fantasy.txt` et
+le nœud l'adresse sous la forme `lists/fantasy.txt`.
+
+En mode multi-utilisateur, le nœud est aussi **réservé aux administrateurs**, car tous les comptes partagent le répertoire des fichiers de prompts :
+un non-administrateur qui y lirait lirait des listes de prompts appartenant à d'autres utilisateurs. Les utilisateurs sans privilèges
+doivent utiliser les wildcards, qui sont stockés par compte et peuvent être importés depuis le panneau de prompt.
+
+Pour désactiver entièrement le nœud, refusez-le dans `invokeai.yaml` :
+
+```yaml
+deny_nodes:
+  - prompt_from_file
+```
+
+Le nœud **Save Image (Gallery + File Export)** est confiné au répertoire des sorties dans les mêmes conditions. Son préfixe
+et son suffixe de nom de fichier ne peuvent pas contenir de séparateurs de chemin ni `..` : ils ne peuvent donc pas diriger le fichier exporté hors du
+répertoire choisi.
+
+### HTTPS et accès depuis Internet
+
+La connexion transmet des mots de passe et des jetons : servez donc InvokeAI en HTTPS dès que des personnes l'atteignent à une adresse réseau. Les navigateurs désactivent aussi le presse-papiers et les Web Locks pour les pages en HTTP simple à une adresse réseau ; voir [Known Bugs](/troubleshooting/known-bugs/). Deux méthodes :
+
+- **Intégrée :** réglez `ssl_certfile` et `ssl_keyfile` dans `invokeai.yaml`.
+- **Proxy inverse** comme nginx, Caddy ou Traefik. Pour servir sous un chemin comme `/invoke`, voir `base_url` et `forwarded_allow_ips` dans la [référence de configuration](/configuration/invokeai-yaml/).
+
+Un site nginx minimal. Le proxy doit transmettre les mises à niveau WebSocket, qui acheminent les mises à jour en direct de la file d'attente :
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name invoke.example.com;
+    ssl_certificate     /path/to/cert.pem;
+    ssl_certificate_key /path/to/key.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:9090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+Avec le proxy sur la même machine, gardez la valeur par défaut d'InvokeAI `host: 127.0.0.1` pour qu'il ne soit joignable que par le proxy.
+
+:::danger[Exposer InvokeAI sur Internet]
+InvokeAI n'a fait l'objet d'aucun audit de sécurité et n'a ni limitation du nombre de tentatives de connexion ni verrouillage de compte. Préférez un VPN. Si vous devez l'exposer, vous le faites à vos propres risques : servez-le en HTTPS, limitez l'accès aux réseaux et aux adresses de confiance, et limitez le débit de `POST /api/v1/auth/login` au niveau du proxy. La configuration du routeur et du pare-feu dépasse le cadre de ce guide.
+:::
+
+## Sauvegardes
+
+Arrêtez InvokeAI et laissez-le arrêté jusqu'à ce que la base de données et les fichiers soient tous deux sauvegardés. Cela garde les enregistrements des comptes et des projets synchronisés avec les fichiers qu'ils référencent.
+
+1. Copiez la racine complète d'InvokeAI et tout fichier de stockage ou de configuration situé en dehors. Incluez les fichiers d'images et de vidéos (`outputs_dir`), les polices importées, y compris les polices privées (`fonts_storage_dir`), les images d'aperçu des modèles de prompt (`style_presets_dir`) et les miniatures de workflows (`workflow_thumbnails_dir`). Conservez les modèles d'origine que vous ne pouvez pas télécharger de nouveau.
+2. Sauvegardez la **base de données active**, qui contient les comptes, la clé de signature, les projets et les autres enregistrements.
+   - **SQLite.** Copiez tout le `db_dir` (par défaut `databases/` sous la racine) alors que tous les processus d'écriture sont arrêtés. Gardez tout fichier `invokeai.db-wal` et `invokeai.db-shm` à côté de `invokeai.db`. Les validations récentes peuvent encore se trouver dans le journal d'écriture anticipée. Une copie complète de la racine couvre déjà l'emplacement par défaut.
+   - **MySQL ou MariaDB.** Faites un dump cohérent de la base nommée par `db_url`, par exemple avec `mysqldump --single-transaction` ou `mariadb-dump --single-transaction` pour ses tables InnoDB. Suspendez les changements de schéma jusqu'à la fin du dump. Vous avez besoin de ce dump en plus de la copie de la racine. InvokeAI ne fait aucune sauvegarde automatique d'une base de données serveur.
+
+Avant une mise à jour d'une base SQLite, InvokeAI enregistre `invokeai_backup_<YYYYMMDD>-<HHMMSS>.db` dans `db_dir`. Pour annuler une mise à jour, suivez [Restaurer une sauvegarde](/start-here/upgrading/#restore-a-backup) afin de sélectionner et de restaurer l'instantané antérieur à la mise à jour. La maintenance de la galerie enregistre ses instantanés SQLite dans `db_dir/backup/`. Ces instantanés ne contiennent que les enregistrements de la base de données.
+
+Pour restaurer une **sauvegarde manuelle**, arrêtez InvokeAI et gardez tous les processus d'écriture arrêtés pendant toute la restauration. Pour SQLite, déplacez d'abord ensemble le `invokeai.db` de la destination et tout `invokeai.db-wal` et `invokeai.db-shm` vers un répertoire séparé. Restaurez la racine et les fichiers externes à partir de la même sauvegarde, en plaçant son `invokeai.db` et ses éventuels fichiers `-wal` et `-shm` ensemble dans le `db_dir` configuré. Pour MySQL ou MariaDB, restaurez la racine et les fichiers externes, puis chargez le dump correspondant avec les outils du serveur de base de données. [Redémarrez en privé et vérifiez la base de données active et l'administrateur](/start-here/upgrading/#first-start-after-switching-databases) avant de rétablir l'accès réseau.
+
+## Dépannage
+
+| Symptôme | Solution |
+| --- | --- |
+| « Incorrect username, email or password » | Le serveur affiche au démarrage le nom d'utilisateur ou l'e-mail du compte administrateur. Vérifiez les autres comptes avec `invoke-userlist`, puis réinitialisez le mot de passe depuis **Users**, ou exécutez `invoke-usermod` (avec les `--root` et `--config` du serveur) et répondez à ses questions. |
+| « User account is disabled » | Réactivez la bascule **Active** de l'utilisateur dans **Users**. |
+| Mot de passe du seul administrateur perdu | En mode multi-utilisateur, le serveur affiche au démarrage le nom d'utilisateur ou l'e-mail du compte administrateur, la racine et la base de données. Utilisez **Reset password** dans le lanceur d'Invoke pendant qu'Invoke est arrêté, mais seulement si la racine du serveur est le dossier même de l'installation du lanceur, si le serveur utilise le `invokeai.yaml` de cette racine et si aucune base de données n'est définie uniquement dans son environnement ; sinon, exécutez `invoke-usermod` dans l'environnement d'Invoke, en passant la racine affichée comme `--root` (et le fichier de configuration, s'il est affiché, comme `--config`), avec la même variable `INVOKEAI_DB_URL` ou `INVOKEAI_DB_DIR` si le serveur en a une, et répondez à ses questions. La commande fonctionne que le serveur soit arrêté ou en marche. |
+| « Cannot remove the last administrator » | Promouvez d'abord un autre compte. |
+| « The system user cannot be deleted, deactivated, promoted to administrator, or given a password » | `system` possède le contenu fourni et tout ce qui vient du mode mono-utilisateur et n'a pas encore été transféré. Laissez-le tel quel. Pour déplacer son travail vers votre compte, voir [Travail antérieur du mode mono-utilisateur](#earlier-work-from-single-user-mode). |
+| **Set up Invoke** réapparaît | Le serveur n'a trouvé aucun administrateur actif dans sa base de données. Vérifiez qu'il utilise la même racine et la même base de données qu'avant (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
+| Les autres ordinateurs ne peuvent pas se connecter | Confirmez la connexion de l'administrateur en local, puis vérifiez l'écoute, le mappage de port ou le proxy pour la route réseau prévue. Voir [Activer le mode multi-utilisateur](#set-up-multi-user-mode). Après la mise à jour d'une configuration Docker Compose, voir [Run the Container](/configuration/docker/#run-the-container). |
+| « Database is locked » | InvokeAI utilise déjà la journalisation à écriture anticipée et attend 5 secondes un verrou. Un autre programme retient la base de données : un shell `sqlite3` ouvert, un outil de sauvegarde ou de synchronisation. Trouvez-le avec `fuser databases/invokeai.db` sous Linux. Gardez la base de données sur un disque local : la journalisation à écriture anticipée peut ne pas s'activer sur les systèmes de fichiers réseau. |
+| La mise à jour de la base de données échoue au démarrage | Réglez `log_level: debug` dans `invokeai.yaml` et redémarrez pour voir l'erreur. Avec SQLite, la base de données a d'abord été sauvegardée et chaque migration est annulée en cas d'échec ; voir [Upgrading](/start-here/upgrading/) pour restaurer la sauvegarde. Avec MySQL ou MariaDB, il n'y a pas de sauvegarde automatique, et les changements d'une migration échouée ne sont pas annulés : elle repart du début au démarrage suivant. Restaurez votre propre sauvegarde si l'échec persiste. |
+| Lenteur avec une grande bibliothèque | Un administrateur peut exécuter **Compact database** sous **Settings → Data & workspace**. L'opération peut être longue et suspend l'activité de la base de données pendant son exécution. |
+
+## Non pris en charge
+
+| Fonctionnalité | État |
+| --- | --- |
+| Authentification unique (OAuth, OpenID Connect, LDAP) | InvokeAI n'a que ses propres comptes. |
+| Accès aux modèles par utilisateur | Chaque utilisateur peut utiliser tous les modèles installés. |
+| Journal d'audit | Aucun. La file d'attente enregistre qui a mis chaque tâche en file, et **Users** affiche la dernière connexion de chaque compte. |
+| Limitation des tentatives de connexion, verrouillage, expiration des mots de passe | Aucun. Ajoutez une limitation de débit sur un proxy inverse. |
+
+## Pour aller plus loin
+
+<CardGrid>
+  <LinkCard title="Guide multi-utilisateur" href="/configuration/multi-user-mode/user-guide/" description="Connexion, partage de boards et de workflows, et file d'attente, pour chaque utilisateur." />
+  <LinkCard title="Guide de l'API multi-utilisateur" href="/configuration/multi-user-mode/api-guide/" description="Authentifier des scripts et des intégrations auprès d'un serveur multi-utilisateur." />
+</CardGrid>
+
+Posez vos questions sur [Discord](https://discord.gg/ZmtBAhwWhy) ou signalez les problèmes sur [GitHub](https://github.com/invoke-ai/InvokeAI/issues).

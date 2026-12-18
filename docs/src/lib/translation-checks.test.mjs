@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { translatedLocales } from '../config/locales.mjs';
 import { checkTranslations, translatedPages } from './translation-checks.mjs';
 
 const docsRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -150,7 +151,7 @@ const germanMessages = {
   'nav.siteNavLabel': 'Haupt',
 };
 
-// Spanish has a third plural form, `_many`.
+// Spanish and French have a third plural form, `_many`; their fixtures use these strings.
 const spanishMessages = {
   'page.updated': 'Actualizado <time>{{date}}</time>',
   'search.resultCount_one': '{{count}} resultado',
@@ -176,9 +177,13 @@ describe('checkTranslations', () => {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(path.join(root, file), typeof content === 'string' ? content : JSON.stringify(content));
   };
+  // Every translated locale but German, whose fixtures are real translations; the others hold English copies, except
+  // that the locales with a `_many` plural form get Spanish's strings.
+  const hasManyForm = (locale) => new Intl.PluralRules(locale).resolvedOptions().pluralCategories.includes('many');
+  const copyLocales = translatedLocales.filter((locale) => locale !== 'de');
   const writeGermanMessages = (messages) => write('src/content/i18n/de.json', { ...germanMessages, ...messages });
 
-  // Every locale has every page and string: German translations, and English copies for Spanish and Hindi, which the
+  // Every locale has every page and string: German translations, and English copies for every other locale, which the
   // checks pass since they do not judge language. Pages that stay English have no translations.
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'translation-checks-'));
@@ -188,15 +193,15 @@ describe('checkTranslations', () => {
     write('src/content/i18n/en.json', englishMessages);
     for (const [page, text] of Object.entries(englishPages)) {
       write(`src/content/docs/${page}`, text);
-      write(`src/content/docs/es/${page}`, text);
-      write(`src/content/docs/hi/${page}`, text);
+      for (const locale of copyLocales) write(`src/content/docs/${locale}/${page}`, text);
     }
     write('src/content/docs/de/index.mdx', homePage);
     write(pageFile, germanPage);
     write(markdownFile, germanMarkdown);
     writeGermanMessages({});
-    write('src/content/i18n/es.json', spanishMessages);
-    write('src/content/i18n/hi.json', englishMessages);
+    for (const locale of copyLocales) {
+      write(`src/content/i18n/${locale}.json`, hasManyForm(locale) ? spanishMessages : englishMessages);
+    }
   });
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -227,7 +232,7 @@ describe('checkTranslations', () => {
     assert.ok(pages.length > 50);
     for (const page of pages) {
       const source = path.join(docsRoot, 'src/content/docs', page);
-      for (const directory of ['', 'de/', 'es/', 'hi/']) {
+      for (const directory of ['', ...translatedLocales.map((locale) => `${locale}/`)]) {
         cpSync(source, path.join(root, 'src/content/docs', directory, page));
       }
     }
@@ -262,14 +267,14 @@ describe('checkTranslations', () => {
   });
 
   it('flags locales that locales.mjs does not configure', () => {
-    write('src/content/docs/fr/start-here/manual.mdx', '---\ntitle: Manuel\n---\n');
-    write('src/content/i18n/fr.json', {});
+    write('src/content/docs/it/start-here/manual.mdx', '---\ntitle: Manuel\n---\n');
+    write('src/content/i18n/it.json', {});
     write('src/content/i18n/notes.txt', '');
     const problems = checkTranslations(root);
     assert.equal(problems.length, 3);
-    assert.match(problems[0], /^src\/content\/docs\/fr\/: neither a configured locale/);
-    assert.match(problems[1], /^src\/content\/i18n\/(fr\.json|notes\.txt): not en\.json/);
-    assert.match(problems[2], /^src\/content\/i18n\/(fr\.json|notes\.txt): not en\.json/);
+    assert.match(problems[0], /^src\/content\/docs\/it\/: neither a configured locale/);
+    assert.match(problems[1], /^src\/content\/i18n\/(it\.json|notes\.txt): not en\.json/);
+    assert.match(problems[2], /^src\/content\/i18n\/(it\.json|notes\.txt): not en\.json/);
   });
 
   it('flags translated pages without an English page, pages that stay English, and files that are not pages', () => {

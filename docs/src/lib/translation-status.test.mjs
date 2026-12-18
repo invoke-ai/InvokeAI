@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { translatedLocales } from '../config/locales.mjs';
 import { blobId, markTranslations, statusProblems, translationStatus } from './translation-status.mjs';
 
 const docsRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -30,7 +31,7 @@ describe('translation status', () => {
     write(page, '---\ntitle: Gallery\n---\n\n## Boards\n');
     write('src/content/docs/development/setup.mdx', '---\ntitle: Setup\n---\n');
     write(messages, '{ "nav.siteNavLabel": "Main" }');
-    for (const locale of ['de', 'es', 'hi']) {
+    for (const locale of translatedLocales) {
       write(`src/content/docs/${locale}/index.mdx`, read(home));
       write(`src/content/docs/${locale}/Users Guide/gallery.mdx`, read(page));
       write(`src/content/i18n/${locale}.json`, read(messages));
@@ -53,7 +54,7 @@ describe('translation status', () => {
   it('reports every translation without a record as stale, and nothing as missing', () => {
     const { missing, stale, orphaned } = translationStatus(root);
     assert.deepEqual({ missing, orphaned }, { missing: [], orphaned: [] });
-    assert.equal(stale.length, 9);
+    assert.equal(stale.length, translatedLocales.length * 3);
     assert.deepEqual(stale[0], {
       locale: 'de',
       source: page,
@@ -89,7 +90,7 @@ describe('translation status', () => {
     const { stale } = translationStatus(root);
     assert.deepEqual(
       stale.map(({ file, recorded, current }) => ({ file, recorded, current })),
-      ['de', 'es', 'hi'].map((locale) => ({
+      translatedLocales.map((locale) => ({
         file: `src/content/docs/${locale}/Users Guide/gallery.mdx`,
         recorded: before,
         current: blobId(read(page)),
@@ -98,10 +99,10 @@ describe('translation status', () => {
 
     // A translation's path marks that translation; an English file's path marks it in every target locale.
     markTranslations(root, 'de', ['src/content/docs/de/Users Guide/gallery.mdx']);
-    assert.deepEqual(staleFiles(), [
-      'src/content/docs/es/Users Guide/gallery.mdx',
-      'src/content/docs/hi/Users Guide/gallery.mdx',
-    ]);
+    assert.deepEqual(
+      staleFiles(),
+      translatedLocales.filter((locale) => locale !== 'de').map((locale) => `src/content/docs/${locale}/Users Guide/gallery.mdx`)
+    );
     markTranslations(root, 'all', [page]);
     assert.deepEqual(staleFiles(), []);
   });
@@ -115,7 +116,7 @@ describe('translation status', () => {
   it('refuses to mark what is not an existing translation of the locale, and writes nothing', () => {
     rmSync(path.join(root, 'src/content/docs/hi/index.mdx'));
     const attempts = [
-      ['fr', [], /"fr" is not a translated locale or "all"/],
+      ['it', [], /"it" is not a translated locale or "all"/],
       ['de', ['src/content/docs/es/index.mdx'], /src\/content\/docs\/es\/index\.mdx is not a de translation/],
       ['de', ['src/content/docs/development/setup.mdx'], /is not a translation, or English file, that the locales/],
       ['all', [home], /src\/content\/docs\/hi\/index\.mdx does not exist yet/],
@@ -131,24 +132,27 @@ describe('translation status', () => {
     rmSync(path.join(root, page));
     rmSync(path.join(root, 'src/content/docs/es/index.mdx'));
     assert.deepEqual(statusProblems(root), [
-      `translation-status.json: "de" records ${page}, but ${page} no longer exists. Remove the entry; marking any ` +
-        'translation (`pnpm check-translations --mark`) drops it too.',
-      `translation-status.json: "es" records ${page}, but ${page} no longer exists. Remove the entry; marking any ` +
-        'translation (`pnpm check-translations --mark`) drops it too.',
-      `translation-status.json: "es" records ${home}, but src/content/docs/es/index.mdx no longer exists. Remove the ` +
-        'entry; marking any translation (`pnpm check-translations --mark`) drops it too.',
-      `translation-status.json: "hi" records ${page}, but ${page} no longer exists. Remove the entry; marking any ` +
-        'translation (`pnpm check-translations --mark`) drops it too.',
+      ...[...translatedLocales].sort().flatMap((locale) => [
+        `translation-status.json: "${locale}" records ${page}, but ${page} no longer exists. Remove the entry; marking any ` +
+          'translation (`pnpm check-translations --mark`) drops it too.',
+        ...(locale === 'es'
+          ? [
+              `translation-status.json: "es" records ${home}, but src/content/docs/es/index.mdx no longer exists. Remove the ` +
+                'entry; marking any translation (`pnpm check-translations --mark`) drops it too.',
+            ]
+          : []),
+      ]),
     ]);
-    assert.equal(translationStatus(root).orphaned.length, 4);
+    // One record of the removed English page per locale, plus Spanish's home page.
+    assert.equal(translationStatus(root).orphaned.length, translatedLocales.length + 1);
 
-    assert.equal(markTranslations(root, 'de', [home]).dropped, 4);
+    assert.equal(markTranslations(root, 'de', [home]).dropped, translatedLocales.length + 1);
     assert.deepEqual(statusProblems(root), []);
   });
 
   it('fails a malformed record', () => {
-    write('translation-status.json', '{ "fr": {} }');
-    assert.deepEqual(statusProblems(root), ['translation-status.json: "fr" is not a translated locale.']);
+    write('translation-status.json', '{ "it": {} }');
+    assert.deepEqual(statusProblems(root), ['translation-status.json: "it" is not a translated locale.']);
     write('translation-status.json', `{ "de": { "${home}": "abc" } }`);
     assert.deepEqual(statusProblems(root), [`translation-status.json: "de" › "${home}" is not a Git blob id.`]);
   });

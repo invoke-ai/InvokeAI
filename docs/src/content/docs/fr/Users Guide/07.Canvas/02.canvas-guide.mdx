@@ -1,0 +1,273 @@
+---
+title: Guide du canevas
+description: Un guide détaillé du Canvas — ses outils et leurs options, la navigation, les boutons de l'en-tête, le cadre de génération, les sélections, la transformation, les filtres, la zone de transit, les menus, les réglages et les raccourcis clavier.
+lastUpdated: 2026-11-15
+---
+
+import { Image } from 'astro:assets';
+import toolbar from '../assets/canvas-toolbar.webp';
+import frameProps from '../assets/canvas-frame-properties.webp';
+import contextMenu from '../assets/canvas-context-menu.webp';
+import canvasSettings from '../assets/canvas-settings.webp';
+
+Cette page décrit le **Canvas** lui-même : ses outils, ses contrôles et ses menus. Pour une introduction au travail sur le canevas, consultez [Créer des images avec le Canvas](/users-guide/canvas/introduction/). Le panneau **Layers**, où l'on gère les calques et leurs réglages, a son propre [guide](/users-guide/canvas/layers-panel/).
+
+Chaque projet possède un canevas. Il s'ouvre au centre de la disposition **Edit** (**Alt+2**) ; vous pouvez aussi appuyer sur **2** pour le mettre au premier plan.
+
+<Image src={toolbar} alt="Le Canvas avec sa barre d'outils à gauche et les boutons de l'en-tête en haut : le menu de zoom, le menu Frame, annuler et rétablir, enregistrer, effacer le canevas, les réglages et plus encore." width={560} />
+
+## Outils
+
+La barre d'outils sur le bord gauche du canevas contient les outils de dessin et de retouche ; survolez un outil pour voir sa touche. Les options d'un outil apparaissent dans la section **Tool** de l'onglet **Properties** du panneau Layers, et non sur le canevas. Un nouveau canevas s'ouvre sur le pinceau (**Brush**) ; un ancien projet dont le masque d'inpainting vide est sélectionné s'ouvre sur **Pan**, afin qu'un premier trait ne peigne jamais le masque par surprise. Ensuite, chaque projet se souvient de l'outil que vous utilisiez.
+
+Un outil qui ne peut pas modifier le calque sélectionné vous le dit au lieu de ne rien faire : le pointeur affiche un sens interdit au-dessus du canevas, et un appui explique que le calque est masqué, exclu de la génération, verrouillé ou encore en cours de chargement. Le pinceau, la gomme, **Shape** et les actions **Fill** et **Erase** de la sélection refusent aussi un calque masqué avec **Hide on canvas**, de sorte que rien n'est peint hors de vue. La gomme agit sur les calques de peinture, les images, les calques de contrôle et les masques : si un calque de groupe, de texte, de forme ou de dégradé est sélectionné, ou si rien ne l'est, elle l'indique au lieu d'ajouter un calque vide. L'outil de dégradé n'ajoute pas de dégradé tant qu'un masque d'inpainting ou un calque de guidage régional est sélectionné. Quand un calque d'image verrouillé ou masqué est sélectionné, le pinceau propose **Paint on a new layer** au lieu d'en ajouter un sans qu'on le lui demande. Le nouveau calque se place au-dessus de ce calque, ou au-dessus du groupe qui le verrouille ou le masque, et il est sélectionné ; un nouvel appui remplace la proposition au lieu d'ajouter un autre calque.
+
+| Outil | Touche | Ce qu'il fait |
+|---|---|---|
+| **Pan** | **H** | Déplace la vue en glissant. Maintenez **Space** pour déplacer la vue depuis n'importe quel outil. |
+| **Move** | **V** | Déplace les calques sélectionnés. **Shift** verrouille la direction. Glisser à l'intérieur d'une sélection soulève les pixels sélectionnés pour que vous puissiez les déplacer ; **Enter** les dépose. |
+| **Transform** | **Shift+T** | Redimensionne et fait pivoter le calque sélectionné à l'aide de poignées. Voir [Transformer des calques](#transforming-layers). |
+| **Generation frame** | **C** | Déplace et redimensionne le cadre de génération. Appuyez brièvement sur **C** pour y passer, ou maintenez **C** pour l'utiliser un instant. |
+| **Brush** | **B** | Peint sur le calque raster sélectionné, ou peint un masque ou une région sur le masque d'inpainting ou le calque de guidage régional sélectionné. **Shift**+clic trace une ligne droite depuis la fin du dernier trait sur ce calque. |
+| **Eraser** | **E** | Efface la peinture ou le masque. **Shift**+clic efface une ligne droite, comme avec le pinceau. |
+| **Shape** | **U** | Dessine un rectangle, une ellipse, un triangle, une étoile, un polygone ou une forme libre sur un calque raster, ou ajoute une zone en forme au masque d'inpainting ou au calque de guidage régional sélectionné. Sur un calque vectoriel, dessine des tracés modifiables au lieu de pixels. Appuyez de nouveau sur **U** pour passer d'une forme à l'autre. |
+| **Spline Edit** | **S** | Modifie les points, les courbes et les tracés individuels du calque vectoriel sélectionné. Voir [Calques vectoriels et splines](#vector-layers-and-splines). |
+| **Gradient** | **G** | Crée un dégradé linéaire ou radial. |
+| **Text** | **T** | Ajoute du texte modifiable. |
+| **Marquee select** / **Lasso select** | **M** / **L** | Sélectionne une zone de pixels. Appuyez de nouveau sur **M** pour alterner entre rectangle et ellipse, ou sur **L** pour alterner entre main levée et polygone. |
+| **Color picker** | **I** | Prélève une couleur sur le canevas (voir ci-dessous). |
+
+Les boutons **Shape** et de sélection regroupent plusieurs outils. Cliquez pour utiliser l'outil courant, ou maintenez le bouton appuyé (ou faites un clic droit, ou appuyez sur **→** dessus) pour en choisir un autre dans un menu qui liste chaque outil avec son raccourci. Pour prélever une couleur sur le canevas, maintenez **Alt** avec le pinceau, la gomme, le dégradé, le texte ou **Pan** et cliquez, ou appuyez sur **I** pour l'outil **Color picker**. **Move**, **Transform**, **Generation frame**, **Shape** et les outils de sélection utilisent eux-mêmes **Alt** : le maintenir y modifie donc votre glissement. Pendant le prélèvement, une **loupe** ronde suit le pointeur : elle agrandit les pixels alentour, encadre au centre le pixel qui sera prélevé et affiche ses valeurs RVB. La loupe et le sélecteur lisent l'image sous les surcouches Inpaint Mask et Regional Guidance. Pour réutiliser la couleur de remplissage d'un masque, sélectionnez le masque et ouvrez son contrôle Fill color dans Properties. Le pointeur lui-même est masqué : visez donc avec le pixel encadré. Vous pouvez glisser pour échantillonner au fil du mouvement ; la couleur est définie au relâchement, et **Escape** annule le prélèvement et restaure la couleur précédente. La couleur prélevée va à ce que vous modifiez :
+
+* la teinte du masque sélectionné, tant que **Mask tint** est choisi dans l'onglet [Color](/users-guide/canvas/layers-panel/#color) ;
+* le remplissage du calque de forme sélectionné quand la pastille de premier plan est active, ou son contour quand la pastille d'arrière-plan est active. Un prélèvement n'active jamais un remplissage ou un contour que la forme n'a pas ; il définit alors la couleur active ;
+* la couleur du calque de texte sélectionné ;
+* sinon, la couleur active de premier plan ou d'arrière-plan.
+
+Un prélèvement qui modifie un calque forme une seule étape annulable. Les arrêts d'un dégradé ne reçoivent pas de prélèvement ; avec l'outil de dégradé, le prélèvement définit la couleur de premier plan ou d'arrière-plan.
+
+### Options des outils
+
+* **Brush** — **Size**, **Opacity** et **Hardness** ; la couleur **Foreground** ; et, sous **Dynamics**, si la pression du stylet agit sur la largeur ou sur l'opacité. **[** et **]** réduisent ou agrandissent le pinceau, tout comme **Ctrl**+molette et, sur macOS, **Cmd**+molette (ailleurs, **Windows** ou **Super**+molette), avec une molette de souris ou un pavé tactile : un cran de taille par cran de molette, ou par courte distance de défilement fluide. Pincer un pavé tactile zoome. Peindre sur un calque d'image, comme un résultat accepté ou une image ajoutée, peint sur ce calque même au lieu d'en ajouter un nouveau ; une seule annulation restaure l'image d'origine. **Shift**+clic relie le clic à la fin du dernier trait de pinceau ou de gomme sur le même calque par une ligne droite. La ligne respecte la sélection et le découpage au cadre comme n'importe quel trait, et une seule annulation la supprime. Annuler, rétablir ou supprimer le calque efface le point mémorisé : le **Shift**+clic suivant peint alors un point.
+* **Eraser** — **Size**, **Opacity** et **Hardness** ; et, sous **Dynamics**, si la pression du stylet agit sur la largeur. La pression ne change jamais la force avec laquelle la gomme efface.
+
+Les options du pinceau, de la gomme, de **Shape** et de **Text** sont mémorisées pour votre compte : elles sont donc identiques dans tous les projets et après un rechargement. Les couleurs, elles, appartiennent au projet.
+* **Shape** — les réglages de la prochaine forme : son **Kind**, une rangée de boutons montrant chaque forme (pointez-en un pour voir son nom), et **Place on**, qui dessine sur le **Selected layer** ou sur un **New layer** à part. Sur un calque vectoriel sélectionné, **Shape** dessine des tracés modifiables ; voir [Calques vectoriels et splines](#vector-layers-and-splines). Seuls un calque de peinture, un masque d'inpainting ou un calque de guidage régional reçoivent des pixels de forme. Avec tout autre calque non vectoriel sélectionné, ou sans sélection, **Selected layer** est indisponible et **New layer** indique où ira la forme ; une note en dessous explique pourquoi. Votre préférence de placement revient dès que vous sélectionnez un calque de peinture ou un masque. Dans le groupe **Appearance** de l'outil, **Fill**, **Stroke** et la **Width** du contour définissent les valeurs par défaut de la prochaine forme. Pour modifier l'apparence d'une forme existante, utilisez la section **Layer** sous les options de l'outil ; ces contrôles restent disponibles quel que soit l'outil actif, et chaque geste forme une seule étape annulable. **Shift** contraint les proportions, **Alt** dessine à partir du centre, et **Shift+Alt** fait les deux. **Ctrl** (**Cmd** sur macOS) découpe la forme dans le calque de peinture ou le masque sélectionné au lieu de la dessiner, quelle que soit la valeur de **Place on** : elle efface comme la gomme et n'ajoute jamais de calque. Sans calque de peinture ni masque sélectionné, un avis le signale et rien n'est dessiné. Pour les polygones, cliquez pour placer des points, puis double-cliquez, appuyez sur **Enter** ou cliquez sur le premier point pour fermer la forme ; **Escape** abandonne les points sans rien dessiner. Quand un masque d'inpainting ou un calque de guidage régional est sélectionné, la forme est ajoutée au masque ou à la région, ce qui permet de marquer rapidement des zones rectangulaires ou géométriques ; les couleurs sont ignorées.
+* **Gradient** — **Kind** (Linear ou Radial), **Angle**, et les **Stops** de couleur, que l'on peut ajouter, supprimer ou faire suivre les couleurs de premier plan et d'arrière-plan. Glisser crée un calque de dégradé de la taille du cadre de génération, ou repositionne le calque de dégradé sélectionné.
+* **Text** — la police **Family**, **Style** ou **Weight**, **Size**, **Line height**, **Align** et la couleur **Fill**. Cliquez sur le canevas pour commencer à saisir ; **Ctrl+Enter** ou un clic ailleurs termine le texte, et **Escape** l'annule. Le texte reste modifiable sous la forme d'un calque de texte.
+* **Marquee select** et **Lasso select** — la **Shape** et le **Mode** de sélection (Replace, Add, Subtract ou Intersect). **Shift** ajoute à la sélection et **Alt** en retranche. Un lasso polygonal se ferme comme une forme polygonale, et **Escape** abandonne ses points en conservant la sélection courante. Les **Actions** remplissent ou effacent la sélection sur le calque de peinture, l'image, le calque de contrôle ou le masque sélectionné (un masque reçoit une couverture complète), la soulèvent vers un **New layer**, l'inversent avec **Invert**, sélectionnent tout, ou désélectionnent avec **Deselect**.
+
+### Calques vectoriels et splines
+
+Créez un **Vector layer** depuis le menu **+** du panneau Layers, sélectionnez-le, puis utilisez **Shape** pour dessiner des tracés. Les tracés vectoriels sont des guides, pas des pixels d'image. Vous pouvez, si vous le souhaitez, changer leur **Guide color** dans les Properties du calque.
+
+Choisissez **Spline Edit** (**S**) dans la barre d'outils du Canvas, puis cliquez sur un tracé ou sur l'un de ses points de contrôle pour le modifier. Glissez un point de contrôle pour le déplacer, ou glissez ses poignées pour remodeler la courbe de chaque côté. **Shift**+clic sur une courbe ajoute un point de contrôle. **Ctrl**+clic (**Cmd** sur macOS) ou le glissement d'un cadre de sélection permet de sélectionner plusieurs points de contrôle.
+
+Dans les Properties de l'outil, **Corner**, **Smooth** et **Symmetric** s'appliquent aux points de contrôle sélectionnés :
+
+* **Corner** laisse chaque poignée bouger indépendamment, ce qui permet un angle vif.
+* **Smooth** garde les deux poignées alignées, avec des longueurs indépendantes, pour une courbe douce à travers le point.
+* **Symmetric** garde les poignées alignées et de même longueur : régler l'une reflète l'autre.
+
+**Split** coupe un tracé au point de contrôle sélectionné ; **Join** relie les extrémités compatibles sélectionnées. Sous **Path**, les contrôles de lissage permettent de lisser tout le tracé actif ou seulement ses points de contrôle sélectionnés. Les autres actions copient le tracé actif, en extraient une copie vers un nouveau calque vectoriel, ou suppriment le tracé.
+
+Faites un clic droit sur un tracé individuel du calque vectoriel sélectionné, ou sélectionnez un tracé et appuyez sur **Shift+F10** avec le canevas actif, pour accéder à **Transform Path**, **Trace Path** et **Fill Path** (tracés fermés uniquement). Ces opérations n'affectent que le tracé sélectionné, pas tout le calque vectoriel.
+
+Pour rendre tout le calque vectoriel, choisissez **Trace/Fill** dans les Properties du calque vectoriel. **Fill** et **Stroke** déterminent si le rendu produit des zones remplies, des lignes tracées, ou les deux. **Trace Path** trace toujours le tracé individuel ; **Fill Path** remplit le tracé fermé individuel.
+
+Les opérations sur un tracé individuel comme le rendu de tout le calque utilisent la couleur de remplissage, la couleur de contour, la **Stroke width** et les réglages facultatifs d'effilement des Properties du calque vectoriel. Ces réglages, avec les bascules **Fill** et **Stroke**, sont stockés séparément pour chaque calque vectoriel. Les modifier ne change ni l'outil pinceau ni les autres calques vectoriels.
+
+Le rendu crée un calque raster pour la génération et l'export, tout en gardant les tracés vectoriels d'origine modifiables.
+
+### Polices
+
+L'outil **Text** propose des familles de polices intégrées, plus toutes celles que vous ajoutez. Pour ajouter des polices, ouvrez **Fonts** dans le Launchpad et utilisez **Add Fonts** pour importer des fichiers `.ttf`, `.otf`, `.woff` ou `.woff2`. Les polices importées sont privées à votre compte (**My fonts**) ; les administrateurs peuvent aussi importer des polices partagées pour tous les utilisateurs du serveur. Sélectionnez une police dans la bibliothèque pour l'afficher en aperçu et voir ses axes de variation et ses instances nommées. Les polices variables exposent ces axes dans les options de l'outil **Text**.
+
+Les polices placées dans le dossier de polices du serveur sont aussi disponibles pour tous. Il s'agit par défaut de `fonts` dans le dossier racine d'InvokeAI, et il se change avec `fonts_dir` dans `invokeai.yaml`. Il peut contenir des sous-dossiers. Actualisez l'application après avoir ajouté ou retiré des fichiers à cet endroit.
+
+Si un projet utilise une police qui n'est pas installée, une boîte de dialogue vous permet de réessayer, d'importer la police ou de choisir un remplacement. Vous pouvez continuer à modifier avec une police de secours signalée, mais la génération ou l'enregistrement du texte concerné exige la police. Quand vous exportez un projet, **Include font files** regroupe les polices qu'il utilise, si vous avez le droit de les redistribuer.
+
+Les sélections restreignent la peinture : tant qu'une zone est sélectionnée, les traits de pinceau restent à l'intérieur. **Ctrl+A** sélectionne tout, **Ctrl+D** désélectionne et **Ctrl+Shift+I** inverse la sélection.
+
+:::note[Changement depuis la v6]
+Dans InvokeAI 6, le lasso dessinait directement dans un masque d'inpainting et en créait un au besoin. Dans la v7, le lasso et le cadre de sélection (**Marquee**) font des sélections de pixels sur n'importe quel calque. Pour masquer une zone irrégulière, sélectionnez-la avec le lasso, sélectionnez le masque d'inpainting ou le calque de guidage régional, puis choisissez **Fill** dans les actions de la sélection (ou peignez sur la zone : les traits de pinceau restent à l'intérieur de la sélection).
+:::
+
+## Naviguer dans le canevas
+
+* **Zoomez** avec la molette de la souris, qui zoome autour du pointeur, ou choisissez un niveau dans le menu de zoom de l'en-tête (de 25 % à 500 %). **Ctrl+1**, **Ctrl+2**, **Ctrl+3** et **Ctrl+4** zooment à 100 %, 200 %, 400 % et 800 % autour du centre de la vue. De nombreux navigateurs utilisent ces touches pour changer d'onglet et ne les transmettent pas à la page ; dans ce cas, choisissez **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** ou **Zoom to 800%** dans la palette de commandes (**Ctrl+K**), ou attribuez d'autres touches dans **Settings → Hotkeys**. Sur un pavé tactile, le défilement à deux doigts déplace la vue et le pincement zoome autour du pointeur. Le canevas reconnaît un pavé tactile la première fois que vous pincez ou faites défiler en diagonale dessus, et s'en souvient dans ce navigateur ; une molette de souris continue de zoomer. S'il se trompe sur votre appareil, réglez **Scroll input** dans les réglages du canevas.
+* **Déplacez la vue** avec l'outil **Pan**, en maintenant **Space**, ou en glissant avec le bouton central de la souris.
+* **Fit to view**, en haut du menu de zoom de l'en-tête, ajuste le cadre de génération et tous les calques à la fenêtre.
+
+## L'en-tête
+
+Les boutons en haut du canevas, de gauche à droite :
+
+* **Zoom** — affiche le niveau de zoom courant. Son menu propose **Fit to view**, puis les niveaux de zoom de 25 % à 500 %.
+* **Frame** — un menu pour le cadre de génération :
+  * **Edit frame** sélectionne l'outil **Frame**, ce qui vous permet de glisser ses poignées ou de saisir une taille dans les options de l'outil.
+  * **Fit frame to layers** (**Shift+N**) redimensionne le cadre de génération à la zone que couvrent tous les calques. Avec **Snap to grid** activé, le cadre se resserre ensuite vers l'intérieur sur la grille du modèle ; il peut donc rogner jusqu'à un pas de grille moins un pixel sur chaque bord des calques.
+  * **Fit frame to masks** (**Shift+B**) redimensionne le cadre de génération pour englober les masques d'inpainting, avec une marge égale au **Mask blur** (dans la section **Compositing** du panneau Generate) plus 8 pixels, de sorte que le bord flou du masque reste dans le cadre. Avec le flou par défaut de 16, la marge est de 24 pixels. Avec **Snap to grid** activé, le cadre s'agrandit ensuite vers l'extérieur sur la grille du modèle ; la marge peut donc être plus large, mais jamais plus étroite.
+  * **Use frame as** prend un instantané de ce que contient le cadre sous forme de **New global reference image**, **New regional reference image**, **New control layer** ou **New raster layer**, comme **Create from frame** dans le menu du clic droit. Les modifications ultérieures du canevas ne changent pas l'instantané.
+* **Undo** (**Ctrl+Z**) et **Redo** (**Ctrl+Shift+Z** ou **Ctrl+Y**). Leurs infobulles nomment l'étape qu'ils annuleraient ou rétabliraient.
+* **Save to Gallery** — un menu avec **Save Frame to Gallery**, qui n'enregistre que le contenu du cadre de génération, et **Save Canvas to Gallery**, qui enregistre la zone couverte par les calques raster visibles. Chaque entrée affiche la taille qu'elle enregistrerait et le board de destination : le board où vont les nouveaux résultats, nommé sous **Saving to** dans l'en-tête de la Gallery (voir [Choisir où vont les nouveaux médias](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). Un message nomme le board où l'image est allée ; son bouton **Show in Gallery** sélectionne l'image dans la Gallery et garde le Canvas au centre.
+* **Clear canvas** (**Ctrl+Alt+N**, **Cmd+Option+N** sur macOS) — efface tous les calques et les résultats en zone de transit, et démarre un canevas neuf avec un masque d'inpainting vide. La confirmation indique combien de calques et de résultats en zone de transit disparaissent ; quand des générations tournent encore pour ce canevas, elle propose de les arrêter (sinon leurs résultats sont jetés à leur fin). Les traits en cours d'enregistrement sont d'abord enregistrés ; s'ils ne peuvent pas l'être, rien n'est effacé. Un point de restauration de l'onglet [History](/users-guide/canvas/layers-panel/#history) conserve le canevas effacé, et l'avis qui suit propose **Undo** (un canevas vierge ne laisse aucun point de restauration). L'historique d'annulation du canevas est vidé.
+* **Canvas settings** — voir [ci-dessous](#canvas-settings).
+
+## Le cadre de génération
+
+Le cadre de génération est la zone qui est générée. Avec l'outil **Generation frame** sélectionné, glissez à l'intérieur du cadre pour le déplacer et glissez ses poignées pour le redimensionner. **Shift** conserve les proportions, **Ctrl** redimensionne à partir du centre, et **Alt**, maintenu avant ou pendant le glissement, désactive l'alignement sur la grille du modèle.
+
+<Image src={frameProps} alt="Les options de l'outil Generation frame : Position X et Y, et la Size et l'Aspect du cadre avec un bouton de verrouillage." width={420} />
+
+Les options de l'outil affichent la **Position** et la **Size** du cadre, ainsi qu'un sélecteur **Aspect** avec les rapports d'aspect courants et vos rapports enregistrés, avec un verrou. Choisir un rapport conserve le nombre de pixels du cadre et le redimensionne autour de son centre, comme dans le panneau Generate ; le verrou seul conserve la taille du cadre. Tant que le Canvas est l'endroit où vous générez, le cadre et la section **Size** du panneau Generate ne font qu'une seule taille : la section indique *Linked to the canvas frame*, le verrou d'aspect est partagé, et une largeur ou une hauteur saisie à l'un ou l'autre endroit redimensionne le cadre autour de son centre. Un redimensionnement du cadre fait depuis le panneau Generate est une étape du canevas : **Ctrl+Z** sur le canevas remet donc ensemble le cadre et la taille. La taille s'aligne sur les tailles que prend en charge le modèle sélectionné.
+
+### Ce que voit le modèle
+
+Quand vous appuyez sur **Invoke**, le contenu raster activé à l'intérieur du cadre est combiné en l'image dont part le modèle. Le contenu hors du cadre n'est pas inclus, même s'il reste visible sur le canevas. Les calques de contrôle et le guidage régional ne sont eux aussi lus qu'à l'intérieur du cadre.
+
+Le placement compte donc. Si le modèle doit prolonger une forme, raccorder une texture ou conserver une partie d'un sujet, incluez-en assez dans le cadre pour lui donner du contexte. Déplacer le cadre change la partie de l'image que la prochaine génération peut utiliser.
+
+Le cadre n'est pas un masque : tout ce qu'il contient peut changer en image vers image. Pour ne régénérer qu'une partie de la zone, ajoutez un [masque d'inpainting](/users-guide/canvas/introduction/#inpainting).
+
+### Taille du cadre et taille de traitement
+
+Le cadre est l'empreinte finale de la génération sur le canevas. Quand **Render at** (au bas de la section **Size** du panneau Generate ; les anciennes versions l'appelaient *Scale before processing*) est réglé sur **Optimal for model** ou **Custom**, InvokeAI génère à une autre résolution, par exemple la taille optimale du modèle, puis redimensionne le résultat pour l'ajuster au cadre. Quand les deux diffèrent, le badge de la section Size affiche les deux, le cadre d'abord, et son aperçu délimite la taille de rendu par une ligne en pointillés. Le coin supérieur droit du canevas les affiche aussi : **Frame** est la taille du cadre, et **Render**, affiché seulement quand elle diffère, est la taille à laquelle le modèle génère. Elle suit le cadre pendant que vous le glissez, et disparaît quand le canevas est trop petit pour l'afficher. **Optimal for model** n'agrandit qu'un cadre plus petit que la taille optimale du modèle ; il ne réduit jamais un cadre plus grand. Choisissez un cadre assez grand pour inclure le contexte dont le modèle a besoin, tout en le gardant dans une taille que le modèle et la mémoire de votre GPU gèrent bien.
+
+**Optimal for model** est la valeur par défaut, y compris pour les anciens projets qui n'ont jamais enregistré de choix. Ces projets généraient auparavant à la taille du cadre. Traiter à une autre résolution peut changer le résultat pour une même graine, le temps de génération et l'usage de la mémoire du GPU. Pour générer à la taille exacte du cadre, choisissez **Frame size** ; les choix enregistrés sont préservés.
+
+## Transformer des calques
+
+Choisissez **Transform** dans le menu d'un calque, ou appuyez sur **Shift+T**, pour redimensionner et faire pivoter le calque sélectionné. Les poignées apparaissent aussitôt, même si l'outil **Transform** est déjà actif ; si un trait de pinceau est encore en cours d'enregistrement, l'outil bascule immédiatement et les poignées apparaissent une fois le trait enregistré. **Transform** agit sur tout calque activé qui a du contenu, y compris les masques d'inpainting et le guidage régional. Les pixels peints (un calque de peinture, ou un calque de contrôle sur lequel vous avez peint) sont redessinés à leur nouvelle taille ; tous les autres calques, masques d'inpainting et guidage régional compris, gardent leurs pixels et seul leur placement change. Le motif de remplissage d'un masque transformé et les nouveaux traits de pinceau suivent son échelle et sa rotation, et **Invert mask** sur un masque pivoté inverse le cadre englobant du cadre de génération tel que le masque le voit ; la génération lit le masque à travers sa transformation : les résultats ne sont donc pas affectés.
+
+* Glissez une poignée de coin ou de bord pour redimensionner. Tant que le verrou d'aspect à côté de **Size** est activé (c'est le cas par défaut), chaque poignée conserve les proportions du calque ; **Shift** redimensionne librement pour ce glissement, ou proportionnellement quand le verrou est désactivé. **Alt**, maintenu avant ou pendant le glissement, redimensionne à partir du centre.
+* Glissez juste à l'extérieur d'un coin pour faire pivoter. **Shift** fait pivoter par pas de 15°.
+* Glissez à l'intérieur pour déplacer.
+
+Appuyez sur **Enter** ou cliquez sur **Apply** pour terminer, ou sur **Escape** ou **Cancel** pour annuler la transformation. Les options de l'outil et l'onglet **Transform** du panneau Layers règlent la position, la taille et la rotation par des nombres. **Size** est la largeur et la hauteur propres du calque en pixels du canevas ; avec le verrou d'aspect activé, changer l'une change l'autre du même facteur. Outre un nombre de pixels, **W** et **H** acceptent une variation de la valeur courante : saisissez `50%` pour la moitié, `*2` pour doubler ou `/4` pour le quart (ou saisissez d'abord l'opérateur, puis le nombre), puis appuyez sur **Enter**. **Escape** abandonne la modification. Le bouton du point de référence à côté de **Position** choisit quel point du calque (un coin, le milieu d'un bord ou le centre, le centre par défaut) **X** et **Y** affichent et placent, et quel point reste fixe quand vous saisissez une taille ou une rotation. Les boutons **Flip horizontal** et **Flip vertical** à côté de **Rotation** retournent le calque sur place par rapport à son centre, quel que soit le point de référence ; ils se trouvent aussi dans le menu du calque sous **Flip** et dans la palette de commandes, pour le calque sélectionné. Pendant que vous déplacez des pixels sélectionnés, retourner leur calque retourne ces pixels à la place, jusqu'à ce que vous appliquiez ou annuliez le déplacement.
+
+Pour rogner un calque au cadre de génération, choisissez **Crop layer to frame** dans son menu ; un calque entièrement hors du cadre est laissé tel quel. **Fit to frame** redimensionne un calque pour qu'il tienne dans le cadre. Pour rogner tous les calques d'un coup, utilisez **Crop all layers to frame** dans le [menu du canevas](#the-canvas-menu).
+
+## Filtres et sélection d'objet
+
+**Filter**, dans le menu d'un calque raster ou dans ses Properties, traite le calque. Un calque de contrôle n'a pas de Filter : sa carte provient de la ligne **Detection** de ses [Properties](/users-guide/canvas/layers-panel/#control-layer). Lancer Filter ouvre l'onglet **Properties** du panneau Layers, intitulé *Operation: Filter*, où vous choisissez le filtre et en voyez l'aperçu. Les filtres sont regroupés par usage :
+
+* **Edge detection** — Canny, HED, Lineart, Lineart Anime, MLSD, PiDiNet et Scribble.
+* **Depth & normal** — Depth Anything et Normal map.
+* **Pose & face** — DW Openpose et Mediapipe Face.
+* **Color & tone** — Color map, Adjust image et Grayscale.
+* **Blur & noise** — Content shuffle, Blur et Noise.
+* **Upscale** — un modèle d'agrandissement.
+
+Choisissez un filtre et ses réglages dans Properties, cliquez sur **Process** (ou activez **Auto-update preview**) pour voir le résultat en aperçu, puis **Apply** pour l'appliquer. Quand un aperçu échoue, **Process** apparaît avec l'erreur même si la mise à jour automatique est activée, ce qui vous permet de relancer les mêmes réglages. La flèche à côté d'Apply propose **Apply as** un nouveau calque raster ou de contrôle à la place. Les filtres de contours, de profondeur et de pose produisent les images guides dont ont besoin les calques de contrôle.
+
+**Select object**, dans le menu d'un calque, trouve automatiquement un objet à l'aide d'un modèle de segmentation. Ses réglages s'ouvrent dans l'onglet **Properties**, intitulé *Operation: Select Object*. Sous **Select by**, choisissez **Points & box** et cliquez sur l'objet pour ajouter des points (**Shift**+clic marque les zones à exclure) ou glissez un cadre autour, ou choisissez **Prompt** et décrivez-le par du texte ; passer de l'un à l'autre conserve ce que vous avez saisi dans chacun. Avec **Auto-update preview** activé (c'est le cas par défaut, sous **Settings**), l'aperçu suit chaque modification ; s'il est désactivé, cliquez sur **Find object**. Quand une exécution échoue, **Find object** apparaît avec l'erreur dans les deux cas, ce qui vous permet de réessayer les mêmes points, le même cadre ou le même prompt. Appuyer sur Enter dans le prompt trouve aussitôt l'objet. Appliquez ensuite le résultat avec **Apply**, ou utilisez la flèche à côté d'Apply pour l'enregistrer comme sélection ou comme nouveau calque. **Reset** efface les points, le cadre et le prompt, et remet **Invert**, **Model**, **Refine edges** et **Show only the object** à leurs valeurs par défaut ; **Auto-update preview** reste tel que vous l'avez réglé.
+
+## Exécuter un workflow sur un calque
+
+**Run workflow**, dans le menu d'un calque raster ou de contrôle, traite le calque avec le workflow actif du projet, celui qui est ouvert dans l'éditeur de workflows. Dans la boîte de dialogue **Run workflow from layer**, choisissez :
+
+* **Workflow image input** — le champ d'image du workflow qui reçoit le calque.
+* **Workflow image output** — le nœud dont l'image est le résultat.
+* **Destination** — **Canvas staging**, **Replace layer**, **Copy as raster layer** ou **Gallery**.
+
+Cliquez ensuite sur **Run**. Si le workflow n'a ni entrée ni sortie d'image à laquelle se connecter, la boîte de dialogue le dit. Le calque doit être activé, déverrouillé et non vide.
+
+## La zone de transit
+
+Quand le Canvas est la destination, les résultats apparaissent dans la zone de transit (*staging area*) au bas du canevas, et non directement dessus. La barre de transit vous permet de :
+
+* Parcourir les résultats avec les flèches de la barre, avec **Alt+[** et **Alt+]** sur le canevas, ou avec **←** et **→** sur le canevas ou dans la barre de transit (les touches fléchées passent d'une vignette à l'autre et la sélectionnent, tandis que <kbd>Tab</kbd> traverse les vignettes en une seule étape, sur celle qui est sélectionnée ; avec l'outil **Move** ou **Transform** actif, **←** et **→** sur le canevas décalent plutôt le calque sélectionné), et afficher ou masquer les vignettes des résultats.
+* **Accept to layer** — ajouter le résultat courant comme nouveau calque raster au sommet des calques raster et fermer la zone de transit.
+  * Un masque d'inpainting, un calque de guidage régional ou un calque de contrôle sélectionné que vous pouvez encore modifier reste sélectionné, pour que vous puissiez continuer à le peindre. Sinon, le nouveau calque est sélectionné.
+  * Les autres résultats en transit sont mis de côté ; l'avis dit combien, et son bouton **Review the other** les ramène pour examen. Annuler le calque accepté sur le canevas supprime le calque, mais ne remet pas le résultat en transit.
+  * Tant que le reste du lot du résultat est encore en file d'attente ou en cours de génération, accepter annule aussi ces images restantes. Le lot apparaît alors comme annulé dans la file d'attente, et annuler le calque accepté ne le relance pas.
+  * La flèche à côté propose **Keep as hidden layer**, qui ajoute le résultat comme calque masqué (exclu de la génération) et garde la zone de transit ouverte et le lot en cours.
+* **Save to gallery** le résultat courant, le **Discard** (rejeter ; **Delete** quand la barre de transit a le focus), ou **Discard all**. Chaque rejet propose **Undo**. **Discard all** arrête aussi ce qui est encore en cours de génération pour ce canevas (Undo rétablit les résultats, pas la génération arrêtée), et garde un point de restauration dans l'onglet History.
+* Masquer l'aperçu du résultat courant pour le comparer au canevas en dessous.
+* **Auto-switch** — afficher chaque nouveau résultat dès son arrivée (**Newest**), suivre celui en cours (**In progress**), ou rester sur le résultat courant (**Off**). Il fonctionne comme celui de la Preview. **In progress** garde chaque résultat terminé sélectionné jusqu'à ce que l'image suivante affiche son premier aperçu : le canevas ne devient donc jamais blanc entre deux images. Choisir vous-même un résultat — en cliquant sur sa vignette ou en faisant un clic droit dessus, ou en y allant avec les flèches de la barre ou les touches fléchées — pilote Auto-switch ; déplacer le focus avec <kbd>Tab</kbd> ne le fait pas. Choisir un résultat terminé met Auto-switch en pause et en garde le mode : ce résultat reste sélectionné pendant que le reste du lot arrive, jusqu'à votre prochain **Invoke** vers ce canevas ou jusqu'à ce que vous choisissiez un mode quelconque dans le menu, et le bouton affiche une icône de pause et indique qu'il est en pause ; choisir une image encore en cours de génération le met sur **In progress** et garde cette image sélectionnée pendant sa génération, même si une autre démarre à côté. Choisir **In progress** dans le menu affiche aussitôt une image déjà en cours de génération.
+* **Stop generating** — arrêter toutes les générations encore en cours pour ce canevas, tant qu'une image reste à venir. Les résultats déjà en transit restent pour examen.
+
+Faites un clic droit sur la vignette d'un résultat pour rappeler ses réglages dans le panneau Generate. La barre indique aussi combien de résultats sont en attente, en comptant ceux encore en cours de génération.
+
+Le canevas reste modifiable tant que des résultats sont en transit ou qu'une génération du canevas s'exécute : tous les outils, actions sur les calques et raccourcis fonctionnent comme d'habitude, sauf pour peindre là où un résultat affiché recouvre le canevas (voir ci-dessous). Chaque résultat garde sa place. Il se dépose là où se trouvait le cadre de génération quand vous avez appuyé sur **Invoke**, et le canevas entoure cet endroit d'un cadre ambre en pointillés pour chaque résultat en attente (plus épais pour le résultat sélectionné). Déplacer ou redimensionner ensuite le cadre de génération n'affecte que le prochain **Invoke** ; les résultats, et l'image de progression en direct, restent où ils étaient. **Accept to layer** ajoute le résultat au-dessus de tous les calques raster tels qu'ils sont à cet instant, quoi que vous ayez peint, ajouté ou supprimé entre-temps, et commence par déposer les pixels que vous déplacez encore et appliquer une transformation que vous n'avez pas encore appliquée.
+
+Un résultat terminé en attente de relecture recouvre les calques raster qui se trouvent dessous tant qu'il est affiché : le canevas ne vous laisse donc pas peindre à l'aveugle à cet endroit. Appuyer dessus avec le Brush, l'Eraser ou une forme (Shape) destinée à un calque raster ne fait rien, et un message indique *A result is waiting here* : acceptez ou rejetez le résultat, ou masquez son aperçu avec le bouton en forme d'œil, pour modifier à cet endroit. Un trait ou une forme qui commence hors du résultat peut tout de même le traverser. Le Gradient, qui remplit le cadre de génération ou le calque de dégradé que vous modifiez, est refusé quand cette zone rencontre le résultat, où que vous fassiez glisser ; il en va de même pour l'outil Text sur un calque de texte qui s'étend dessous. **Fill** et **Erase** de la sélection, **Delete** et **Cut** sur un calque raster, ainsi que **Paste**, sont refusés de la même façon quand ils atterriraient sous le résultat. Ailleurs, et tant que son aperçu est masqué, vous peignez comme d'habitude. L'image de progression d'un résultat encore en cours de génération ne refuse rien : vous pouvez donc peindre dessous et préparer la passe suivante. Elle recouvre aussi les calques raster, et la barre de transit ne peut ni l'accepter, ni la rejeter, ni la masquer ; pour voir ce que vous peignez à cet endroit, désactivez **Show progress on canvas** dans les [réglages du canevas](#canvas-settings). Ajouter une image au canevas comme nouveau calque, appliquer un **Filter**, déposer des pixels que vous avez déplacés et extraire une sélection vers un **New layer** ne sont pas non plus refusés sous un résultat affiché ; ce qu'ils modifient dessous apparaît une fois que vous acceptez, rejetez ou masquez le résultat. Le déplacement et la transformation des calques, la sélection et le déplacement du cadre de génération ne sont jamais refusés, pas plus que les modifications des calques de contrôle, des masques d'inpainting et du guidage régional, qui s'affichent par-dessus le résultat pendant que vous les modifiez (ci-dessous).
+
+Tant qu'une image de progression ou un résultat en transit est affiché, seuls les calques raster sont dessinés : les calques de contrôle, les masques d'inpainting, le guidage régional et les régions de régénération sont masqués à l'affichage pour ne pas recouvrir le résultat. Ils participent toujours à la génération. Ils restent masqués pendant que vous cachez l'aperçu avec le bouton en forme d'œil pour comparer le résultat au canevas dessous, et réapparaissent quand vous acceptez ou rejetez les résultats. Pendant que vous modifiez un calque de contrôle (le peindre, l'effacer, le déplacer ou le transformateur, ou déplacer une sélection de ses pixels), ou que vous peignez, effacez, déplacez, transformez ou tracez une forme sur un masque d'inpainting ou un calque de guidage régional, les calques masqués s'affichent par-dessus le résultat, ainsi que les régions de régénération autour, pour que vous voyiez ce que vous changez. Ils se masquent de nouveau quand vous relâchez, ou quand vous appliquez ou annulez la transformation ou les pixels déplacés. Le déplacement de la vue, le zoom, le prélèvement de couleurs et le décalage d'un calque avec les touches fléchées les laissent masqués. Il en va de même pour **Fill** et **Erase** de la sélection, **Delete** sur une sélection et **Cut** (**Ctrl+X**, **Cmd+X** sur macOS) : sur un calque de contrôle, un masque d'inpainting ou un calque de guidage régional, ils font leur modification hors de vue, et vous la voyez une fois les résultats acceptés ou rejetés. Tant qu'un résultat masque un calque de contrôle, le canevas ne propose pas ses vues Original, Map et Overlay.
+
+## Le menu du canevas
+
+Faites un clic droit sur le canevas pour ouvrir le menu du calque sélectionné, le même que dans le panneau Layers (voir le [guide du panneau Layers](/users-guide/canvas/layers-panel/#the-layer-menu)), avec une section **Canvas** supplémentaire :
+
+<Image src={contextMenu} alt="Le menu du clic droit du canevas pour un calque raster, avec les actions du calque suivies d'une section Canvas contenant Save to Gallery et Create From Frame." width={420} />
+
+* **Save to Gallery** — **Save Canvas to Gallery** ou **Save Frame to Gallery**.
+* **Create from frame** — copie le contenu du cadre de génération dans une **New global reference image**, une **New regional reference image**, un **New control layer** ou un **New raster layer**.
+* **Crop all layers to frame** — rogne au cadre de génération chaque calque raster, calque de contrôle, masque d'inpainting et calque de guidage régional, y compris les calques masqués et désactivés et les calques à l'intérieur de groupes, en une seule étape annulable. Les groupes, l'ordre des calques et la visibilité ne changent pas. Un calque entièrement hors du cadre est vidé plutôt que supprimé. Les calques verrouillés, et ceux d'un groupe verrouillé, sont ignorés, tout comme les calques dont l'image n'a pas pu être lue, par exemple parce qu'elle a été supprimée de la Gallery ; les autres calques sont tout de même rognés. Si une image ne peut pas être récupérée pour le moment, par exemple pendant le redémarrage du serveur, rien n'est rogné et l'avis vous demande de réessayer. Un trait de pinceau encore en cours d'enregistrement est d'abord enregistré. Un avis indique combien de calques ont été rognés, en ne comptant que ceux qui ont changé, et combien de calques verrouillés ont été ignorés ; il nomme un calque qui n'a pas pu être lu et compte les autres. Quand tous les calques sont verrouillés, ou qu'il n'y a aucun calque, l'entrée est indisponible ; la survoler montre pourquoi.
+
+Sans calque sélectionné, le menu n'a que la section Canvas.
+
+## Réglages du canevas
+
+Le bouton en forme d'engrenage dans l'en-tête ouvre les réglages du canevas. Ils sont enregistrés avec le projet.
+
+<Image src={canvasSettings} alt="La fenêtre contextuelle des réglages du Canvas avec les options Behavior, Display et Grid." width={420} />
+
+* **Behavior**
+  * **Scroll input** — **Auto-detect** (valeur par défaut) zoome avec une molette de souris, et déplace la vue et zoome par pincement avec un pavé tactile. Si votre appareil est mal reconnu, choisissez-le vous-même : une souris à défilement fluide peut passer pour un pavé tactile une fois qu'un pavé a été reconnu. Avec **Mouse wheel**, le défilement zoome. Avec **Trackpad**, le défilement déplace la vue. Le pincement zoome, et **[** et **]**, **Ctrl**+molette et, sur macOS, **Cmd**+molette (ailleurs, **Windows** ou **Super**+molette) redimensionnent le pinceau, dans tous les modes.
+  * **Invert scroll for brush size** — inverse le réglage de la taille du pinceau avec **Ctrl**+molette ou **Cmd**+molette.
+  * **Clip strokes to frame** — garde la peinture à l'intérieur du cadre de génération.
+  * **Output only generated regions** — activé, le résultat d'un inpainting ou d'un outpainting ne contient que la zone régénérée, le reste étant transparent ; désactivé, il inclut tout le cadre.
+* **Display**
+  * **Show progress on canvas** — affiche l'image en train de se former pendant la génération.
+  * **Dim outside frame** — assombrit tout ce qui est hors du cadre de génération.
+  * **Show generation frame** — affiche le contour en pointillés du cadre.
+  * **Checkerboard background** — affiche les zones transparentes sous forme de damier.
+* **Grid**
+  * **Show grid** — affiche la grille de tailles du modèle.
+  * **Snap to grid** — aligne sur la grille le cadre de génération, les déplacements et les transformations. Maintenez **Alt** pour la contourner.
+  * **Rule of thirds** — affiche des repères de composition à l'intérieur du cadre.
+
+## Enregistrer et partager un canevas
+
+Le canevas appartient à son projet et est enregistré automatiquement avec lui. Pour conserver une image terminée, utilisez **Save Canvas to Gallery** ou **Save Frame to Gallery**, ou acceptez des résultats et enregistrez des calques individuels dans un board avec **Save layer to board**. Pour partager un canevas entier, avec ses calques, ses masques et ses réglages, exportez le projet sous forme de fichier `.invk` ; voir [Projects](/users-guide/projects/introduction/#exporting-and-importing).
+
+## Copier et coller
+
+* **Ctrl+C** copie les pixels sélectionnés, et **Ctrl+X** les coupe : il les copie, puis les retire du calque de peinture, de l'image, du calque de contrôle ou du masque sélectionné. Quand le calque ne peut pas les céder (un groupe, un calque de texte ou de forme, un calque verrouillé), Cut ne copie rien et en explique la raison.
+* **Ctrl+V** colle une image du presse-papiers comme nouveau calque raster, centré sur le cadre de génération. Une image exactement de la taille de la zone que couvrent les calques raster visibles est placée sur cette zone à la place : une image enregistrée avec **Save Canvas to Gallery** puis modifiée ailleurs à la même taille se recolle donc à sa place.
+* **Ctrl+J** duplique le calque sélectionné, ou copie les pixels sélectionnés vers un nouveau calque.
+
+## Raccourcis clavier
+
+Ces raccourcis fonctionnent quand le canevas a le focus ; ils prennent alors la touche à un raccourci du workbench qui la partage, comme **T** et **G** pour les panneaux latéraux, ainsi que le note **Settings → Hotkeys**. Sur macOS, utilisez **Cmd** à la place de **Ctrl**. Les indications de raccourcis du canevas montrent les gestes de l'outil actif.
+
+Les touches d'outils, **Shift+T**, **[** et **]**, ainsi que **X** et **D** fonctionnent aussi après un clic dans le panneau Layers ou son volet Color : vous pouvez ainsi choisir un calque ou une couleur et changer d'outil sans recliquer sur le canevas. **Escape** et le maintien ou l'appui bref sur **C** fonctionnent aussi depuis le panneau Layers, mais **Enter** n'applique une transformation, un texte ou un filtre que lorsque le canevas a le focus. Aucune de ces touches n'agit pendant que vous saisissez dans un champ de texte.
+
+Pour créer un calque raster au clavier, attribuez un raccourci à **New raster layer** sous **Settings → Keyboard shortcuts → Canvas**. Il n'a aucune liaison par défaut, ce qui laisse intacts les raccourcis réservés au navigateur. Avec le canevas actif, il ajoute et sélectionne un calque raster vide, avec les mêmes règles d'insertion et d'annulation que le panneau Layers.
+
+| Raccourci | Action |
+|---|---|
+| **H**, **V**, **Shift+T**, **C**, **B**, **E**, **U**, **S**, **G**, **T**, **M**, **L**, **I** | Sélectionne un outil (voir [Outils](#tools)) |
+| **Shift+F10** | Ouvre le menu du tracé de spline actif quand le canevas a le focus |
+| Maintenir **Space** | Déplace la vue temporairement |
+| Maintenir **Alt** | Prélève une couleur (avec les outils qui n'utilisent pas **Alt** eux-mêmes) |
+| Maintenir / appuyer sur **C** | Utilise l'outil de cadre de génération jusqu'au relâchement / y passe |
+| **[** / **]** | Pinceau ou gomme plus petit / plus grand |
+| **X** / **D** | Échange les couleurs / remet les couleurs en noir et blanc |
+| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Annuler / rétablir |
+| **Ctrl+A** / **Ctrl+D** / **Ctrl+Shift+I** | Tout sélectionner / désélectionner / inverser la sélection |
+| **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Copier / couper / coller |
+| **Delete** | Efface la sélection, ou supprime le calque sélectionné |
+| **Shift+C** | Efface le masque sélectionné |
+| Touches fléchées (**Shift** : 10 px) | Décale le calque sélectionné |
+| **Ctrl+J** / **Ctrl+E** | Dupliquer le calque / fusionner le calque vers le bas |
+| **Ctrl+G** / **Ctrl+Shift+G** | Grouper / dissocier des calques. Quand des calques d'un même groupe sont sélectionnés, **Ctrl+Shift+G** les sort du groupe |
+| **Ctrl+]** / **Ctrl+[** (ajoutez **Shift** pour l'avant / l'arrière) | Avancer / reculer le calque |
+| **Alt+[** / **Alt+]** | Calque précédent / suivant (en boucle, dans l'ordre du panneau Layers), ou résultat précédent / suivant quand plusieurs résultats sont en transit ou en cours de génération |
+| **Q** | Passe au calque mis en signet avec **Bookmark for quick switch** dans son menu, ou revient au calque sélectionné précédemment |
+| **Shift+H** | Masque les calques de contrôle, de guidage et de masque |
+| **Shift+N** / **Shift+B** | Ajuste le cadre de génération aux calques / aux masques |
+| **Ctrl+1** / **Ctrl+2** / **Ctrl+3** / **Ctrl+4** | Zoome à 100 % / 200 % / 400 % / 800 %, là où le navigateur transmet ces touches à la page |
+| **Enter** / **Escape** | Applique / annule une transformation, un texte, un filtre ou un polygone |

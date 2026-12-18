@@ -1,0 +1,131 @@
+---
+title: Stable Diffusion 3.5
+description: Générez des images avec les modèles Stable Diffusion 3.5 Medium et Large de Stability AI, sous forme de pipelines Diffusers, de safetensors natifs ou de transformateurs GGUF, y compris les LoRA, les options d'encodeur de texte et le décodage super-résolution PiD.
+lastUpdated: 2026-10-21
+sidebar:
+  order: 12
+---
+
+Stable Diffusion 3.5 est la famille texte vers image à transformateur de diffusion de Stability AI. Elle encode les prompts avec trois encodeurs de texte à la fois : **CLIP-L**, **CLIP-G** et **T5**. Elle utilise un VAE à 16 canaux. InvokeAI prend en charge ces checkpoints :
+
+- **SD3.5 Medium** : le plus petit modèle, celui pour lequel les réglages par défaut d'InvokeAI sont calibrés.
+- **SD3.5 Large** : le plus grand modèle.
+- **SD3.5 Large Turbo** : Large distillé pour une génération en quelques étapes.
+
+Tous apparaissent dans InvokeAI sous la base **SD 3.x**.
+
+## Licence
+
+SD 3.5 Medium et Large sont publiés sous la **Stability AI Community License** : gratuits pour les particuliers et les organisations dont le chiffre d'affaires annuel est inférieur à $1M, au-delà duquel une licence Enterprise est nécessaire. Les téléchargements sont protégés : acceptez la licence sur la page HuggingFace du modèle et ajoutez votre jeton HuggingFace sous **API Keys** dans le Model Manager. La même licence s'applique aux builds GGUF communautaires. Ces téléchargements ne sont pas protégés, mais le seul téléchargement de VAE SD3 l'est, si bien qu'une installation GGUF exige tout de même l'acceptation de la licence, sauf si vous avez déjà un modèle SD3.5 Diffusers installé (voir [transformateurs GGUF](#gguf-transformers)).
+
+Ceci est un résumé et ne constitue pas un avis juridique. Lisez la licence complète sur la page HuggingFace du modèle avant toute utilisation commerciale.
+
+## Matériel
+
+Les téléchargements Diffusers font environ **16 GB** pour Medium et **28 GB** pour Large, encodeurs de texte et VAE compris. Les transformateurs GGUF sont plus petits, par exemple **2,9 GB** pour Medium en Q8_0 et **4,8 GB** pour Large en Q4_0, plus les encodeurs de texte et le VAE installés séparément. Medium est le meilleur choix sur les cartes les plus modestes. Consultez [Configuration requise](/start-here/system-requirements/) pour des conseils généraux, et le [guide Low VRAM](/configuration/optimization/low-vram-mode/) si vous manquez de mémoire.
+
+## Installation
+
+Les deux modèles Diffusers sont des **starter models** dans le Model Manager. Recherchez **SD3.5 Medium** ou **SD3.5 Large**. Cette famille ne propose pas de bundle de démarrage.
+
+| Modèle de démarrage | Source                                   | Taille |
+| ------------------- | ---------------------------------------- | ------ |
+| SD3.5 Medium        | `stabilityai/stable-diffusion-3.5-medium` | ~16 GB |
+| SD3.5 Large         | `stabilityai/stable-diffusion-3.5-large`  | ~28 GB |
+
+Chaque dossier Diffusers contient tout ce dont le modèle a besoin : le transformateur, les deux encodeurs CLIP, l'encodeur T5 et le VAE. Les modèles principaux SD3 s'installent aussi en [transformateurs GGUF](#gguf-transformers), qui ne contiennent que le transformateur. Vous pouvez aussi installer des [checkpoints safetensors natifs](#native-safetensors-checkpoints).
+
+:::note[Téléchargements protégés]
+Si le téléchargement échoue avec une erreur de permission, ouvrez la page HuggingFace du modèle, acceptez ses conditions de licence et ajoutez votre jeton HuggingFace dans la section API Keys du Model Manager. Voir [Model Manager](/users-guide/models/introduction/#external-models) pour plus de détails.
+:::
+
+### Remplacer des composants (facultatif)
+
+Pour un modèle Diffusers, chaque composant provient par défaut du modèle principal. Dans la section **Components** située à côté du modèle, vous pouvez remplacer n'importe lequel d'entre eux par un modèle que vous avez installé séparément :
+
+- **T5 Encoder**
+- **CLIP L**
+- **CLIP G**
+- **VAE** : seuls les VAE SD3 sont proposés
+
+L'encodeur T5 peut aussi être l'un des fichiers uniques utilisés par ComfyUI : `t5xxl_fp16`, ou `t5xxl_fp8_e4m3fn_scaled` pour environ la moitié de la VRAM. Un encodeur T5 autonome (fichier unique, dossier Diffusers ou GGUF) exécuté sur le CPU est conservé en float32 (environ 19 GB de RAM pour T5-XXL, sauf en GGUF, qui reste quantifié) ; voir [Prise en charge des formats de modèle](/users-guide/models/model-format-support/#text-encoders).
+
+Les encodeurs CLIP peuvent aussi être les fichiers uniques utilisés par ComfyUI, `clip_l` et `clip_g` ; avec un modèle Diffusers, SD 3 tokenise alors toujours avec les tokenizers du modèle principal.
+
+### Checkpoints safetensors natifs
+
+Installez le fichier `.safetensors` MMDiT d'origine par URL ou par chemin local dans le Model Manager. Cela comprend les
+SD3.5 Medium, Large et Large Turbo de Stability AI, et SD3 Medium. Le transformateur peut être stocké en FP16, BF16 ou FP32.
+InvokeAI lit les poids du transformateur et ignore tout VAE ou encodeur de texte intégré. Installez et sélectionnez les
+[quatre composants séparés](#separate-components-for-single-files) pour générer.
+
+### Transformers GGUF
+
+Les builds GGUF quantifiés de SD3.5 Medium, Large et Large Turbo s'installent comme n'importe quel autre fichier de modèle : collez leur URL ou leur chemin dans le Model Manager. Deux types se chargent :
+
+- **les builds de city96** (`city96/stable-diffusion-3.5-medium-gguf`, `city96/stable-diffusion-3.5-large-gguf`
+  et `city96/stable-diffusion-3.5-large-turbo-gguf`), qui ne contiennent que le transformateur.
+- **les conversions stable-diffusion.cpp**, comme `second-state/stable-diffusion-3.5-medium-GGUF`, qui
+  embarquent le VAE à côté du transformateur. InvokeAI ne lit que le transformateur.
+
+### Composants séparés pour les fichiers uniques
+
+Pour un transformateur safetensors natif comme pour un transformateur GGUF, installez T5, CLIP-L, CLIP-G et le VAE séparément.
+Sélectionnez les quatre dans la section **Components** pour activer **Generate**. Collez ces sources dans le Model Manager :
+
+| Composant  | Source                                                                                                                                                         | Protégé |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| T5 Encoder | Un modèle de démarrage T5 : **t5_base_encoder** (bf16), **t5_bnb_int8_quantized_encoder**, ou les builds GGUF **t5_gguf_q6_k_encoder** et **t5_gguf_q3_k_s_encoder** | non     |
+| CLIP L     | Le modèle de démarrage **clip-vit-large-patch14**, ou `second-state/stable-diffusion-3.5-medium-GGUF::clip_l.safetensors`                                      | non     |
+| CLIP G     | `second-state/stable-diffusion-3.5-medium-GGUF::clip_g.safetensors`, qui inclut le `text_projection` dont SD 3 a besoin                                        | non     |
+| VAE        | `stabilityai/stable-diffusion-3.5-medium::vae`                                                                                                                 | oui     |
+
+Si vous avez déjà un modèle SD3.5 Diffusers installé, vous pouvez réutiliser ses éléments à la place : installez ses sous-dossiers `text_encoder` (CLIP L), `text_encoder_2` (CLIP G) et `vae` par chemin. Son sous-dossier T5, `text_encoder_3`, n'est pas reconnu comme encodeur T5 à lui seul : prenez T5 parmi les modèles de démarrage ou utilisez l'un des fichiers uniques de ComfyUI, `t5xxl_fp16` ou `t5xxl_fp8_e4m3fn_scaled`.
+
+Les GGUF `t5xxl_*` que certains dépôts fournissent à côté de `clip_g` ne sont pas reconnus comme encodeurs T5 : ils conservent les noms de tenseurs de transformateurs, et InvokeAI ne lit un GGUF T5 que selon la nomenclature de llama.cpp, celle qu'utilisent les modèles de démarrage GGUF T5. Un VAE SD3 en fichier unique venant d'ailleurs fonctionne aussi, si son nom ou son dossier indique SD3 (par exemple `sd3_vae.safetensors`) ; sinon, changez sa **Base** en SD 3.x après l'avoir installé.
+
+Avec un transformateur en fichier unique, chaque encodeur CLIP apporte aussi son propre tokenizer. CLIP-G complète le prompt de la même manière que le tokenizer CLIP-G de SD3, de sorte que son conditionnement corresponde à celui du pipeline Diffusers.
+
+## Réglages de génération
+
+Quand vous sélectionnez un modèle SD3, InvokeAI applique ces valeurs par défaut. Un modèle dont le nom, ou le nom de fichier ou de dossier, contient « turbo » reçoit la colonne Large Turbo dans les trois formats :
+
+| Réglage        | Valeur par défaut | Large Turbo |
+| -------------- | ----------------- | ----------- |
+| Étapes         | 40                | 4           |
+| Échelle CFG    | 4.5               | 1 (désactivé) |
+| Résolution     | 1024 × 1024       | 1024 × 1024 |
+
+Les étapes et le CFG par défaut suivent l'exemple de la fiche du modèle SD3.5 Medium ; ceux de Large Turbo suivent le nombre d'étapes et le guidage de Stability pour SD3.5 Large Turbo.
+
+SD3 échantillonne selon le calendrier de bruit de Stability, décalé de 3.0 vers le bruit élevé. Un modèle Diffusers utilise le décalage de son propre dossier `scheduler`. Un transformateur en fichier unique utilise 3.0, la valeur de toutes les versions SD3 et SD3.5. L'image vers image et l'inpainting démarrent à un niveau de bruit fixé par la force de débruitage et exécutent en dessous les étapes décalées, si bien qu'une force faible exécute moins d'étapes que le nombre d'étapes. Un planificateur qui définit `use_dynamic_shifting` tire son décalage de la taille de l'image comme dans Diffusers, plafonné à la plus grande taille d'image de la configuration. Une liste de CFG par étape contient une valeur par étape (Étapes). L'image vers image et les chaînes scindées utilisent la partie de la liste correspondant aux étapes qu'elles exécutent ; une liste comptant exactement autant de valeurs que d'étapes exécutées est utilisée telle quelle. Une liste dimensionnée pour le calendrier linéaire que SD3 utilisait avant le décalage (l'image vers image exécutait alors plus d'étapes) est mise en correspondance par niveau de bruit : chaque étape prend la valeur de l'étape antérieure qui couvre le niveau de bruit auquel elle commence. Cela s'applique aussi quand cette longueur égale le nombre d'étapes exécutées. Les autres longueurs sont rejetées.
+
+- **CFG Scale** applique un véritable guidage sans classifieur. L'exemple de la fiche du modèle SD3.5 Large est d'environ **28 étapes à CFG 3.5**. Large reçoit les valeurs par défaut de Medium : utilisez-les comme point de départ quand vous passez à Large.
+- **Width and height** doivent être des multiples de **16**.
+- Les **Negative prompts** sont pris en charge et toujours utilisés.
+- **Pas de choix de planificateur.** SD3 utilise toujours son propre échantillonneur à correspondance de flux, le contrôle Scheduler est donc masqué.
+- La **pondération des prompts** (syntaxe Compel) ne s'applique pas à SD3. Voir [Syntaxe des prompts](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting).
+
+## Canvas
+
+Sur le Canvas, SD3 prend en charge le texte vers image, l'image vers image, l'inpainting et l'outpainting. ControlNet, les images de référence et le guidage régional ne sont **pas** disponibles pour SD3.
+
+## LoRA
+
+Les LoRA SD 3 et SD 3.5 sont pris en charge dans les dispositions sous lesquelles les entraîneurs les publient : le script DreamBooth de diffusers (un [dossier LoRA Diffusers](/users-guide/models/model-format-support/#loras-and-adapters) ou le fichier de poids lui-même), ai-toolkit, les adaptateurs PEFT, les fichiers LyCORIS de SimpleTuner (LoKR) et kohya sd-scripts (`lora_unet_joint_blocks_…`, ou `lora_unet_transformer_blocks_…` pour les entraîneurs qui conservent les noms de modules de diffusers). Un LoRA qui entraîne aussi les encodeurs de texte CLIP-L et CLIP-G s'y applique également ; les couches T5 d'un LoRA sont ignorées avec un avertissement, car l'encodeur T5 n'accepte pas de LoRA. Les fichiers DoRA, et les fichiers dont certaines couches ne correspondent à aucun module SD 3, sont refusés à l'installation, tout comme les fichiers qui mélangent les largeurs SD 3 Medium et Large, nomment des blocs au-delà de la profondeur du modèle, ou ne nomment que des modules SD 3 sans une seule couche complète permettant d'en déduire la taille.
+
+- **Medium et Large.** Un LoRA est entraîné pour une taille : SD 3 Medium et SD 3.5 Medium en partagent une, SD 3.5 Large (et Large Turbo) l'autre. Invoke enregistre la taille des LoRA et des modèles SD 3 au moment de leur installation, et le sélecteur de concepts ne propose que les LoRA adaptés au modèle sélectionné. Les modèles SD 3 installés avec une version antérieure ne portent aucune taille ; le sélecteur propose alors tous les LoRA SD 3. Pour l'ajouter, sélectionnez le modèle dans le Model Manager et utilisez **Re-identify** (ce qui réinitialise aussi les réglages par défaut du modèle). Un LoRA qui ne convient pas est refusé au démarrage de la génération, avant que le transformateur ne soit déplacé sur le GPU. Le travail des encodeurs de texte, y compris les LoRA CLIP, peut déjà avoir eu lieu à ce moment-là.
+- **LoRA SD 3.5 Medium sur SD 3 Medium.** SD 3.5 Medium ajoute une seconde attention à ses 13 premiers blocs. Un LoRA qui l'entraîne ne convient pas à SD 3 Medium et y est refusé.
+- **FP8 Storage et GGUF.** Avec FP8 Storage, et toujours sur un [transformateur GGUF](#gguf-transformers), dont les poids empaquetés ne peuvent pas être fusionnés, le LoRA est appliqué à côté des poids ; il reste alors en VRAM pendant toute la génération, et InvokeAI lui réserve de la place.
+
+Des versions antérieures identifiaient certains LoRA SD 3 comme des LoRA Qwen-Image, et d'autres pas du tout. Sélectionnez un tel LoRA dans le Model Manager et utilisez **Re-identify** pour corriger cela. Si le fichier fait partie de ceux qu'Invoke refuse désormais (par exemple un LoRA dont des couches ne correspondent à aucun module SD 3, ou une couche incomplète), Re-identify en indique la raison et le modèle reste tel quel ; supprimez-le ou installez un fichier corrigé.
+
+## Décodage super-résolution PiD
+
+SD3 fonctionne avec le décodage **PiD**. PiD remplace le décodage VAE par une passe de diffusion en pixels à super-résolution 4×. Deux décodeurs sont disponibles comme modèles de démarrage : **PiD Decoder SD3 (2K)** et **PiD Decoder SD3 (2K to 4K)**. Chacun fait environ 5 GB et installe l'encodeur de légendes Gemma-2 partagé comme dépendance. Voir [Décodage super-résolution PiD](/users-guide/image-generation/advanced-topics/pid-decode/).
+
+## Éditeur de workflow
+
+Les nœuds SD3 sont **Main Model - SD3**, **Prompt - SD3**, **Denoise - SD3**, **Image to Latents - SD3** et **Latents to Image - SD3**. **Latents to Image - SD3 + PiD (4x SR)** décode avec PiD au lieu du VAE. Avec un modèle principal en fichier unique, **Main Model - SD3** a besoin de ses quatre entrées de composants, T5, CLIP L, CLIP G et VAE, et échoue avec un message nommant celles qui manquent.
+
+L'entrée **T5Encoder** de **Prompt - SD3** est facultative. SD3 a été entraîné avec un dropout d'encodeur de texte : laisser T5 non connecté produit donc quand même des images et économise le temps et la mémoire du chargement de T5. Quand T5 est connecté, il lit au maximum **256 tokens** du prompt.
