@@ -44,7 +44,7 @@ interface ScopeDTO {
 }
 
 interface RowDTO extends ScopeTargetDTO {
-  user_display_name: string | null;
+  user_username: string | null;
   user_email: string | null;
   project_name: string | null;
   cover_image_name: string | null;
@@ -90,7 +90,7 @@ interface ImpactDTO {
 interface AffectedDocumentDTO {
   kind: IntermediatesAffectedDocumentKind;
   user_id: string;
-  user_display_name: string | null;
+  user_username: string | null;
   user_email: string | null;
   owner_id: string;
   name: string | null;
@@ -163,7 +163,7 @@ const mapRow = (dto: RowDTO): IntermediatesRow => ({
   reclaimableBytes: dto.reclaimable_bytes,
   referencedBytes: dto.referenced_bytes,
   unknownSizeCount: dto.unknown_size_count,
-  userDisplayName: dto.user_display_name,
+  userUsername: dto.user_username,
   userEmail: dto.user_email,
   userId: dto.user_id,
   videos: mapCounts(dto.videos),
@@ -235,7 +235,7 @@ const mapAffectedDocument = (dto: AffectedDocumentDTO): IntermediatesAffectedDoc
   name: dto.name,
   ownerId: dto.owner_id,
   references: dto.references,
-  userDisplayName: dto.user_display_name,
+  userUsername: dto.user_username,
   userEmail: dto.user_email,
   userId: dto.user_id,
 });

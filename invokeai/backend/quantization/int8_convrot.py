@@ -157,6 +157,12 @@ def build_regular_hadamard(size: int, dtype: torch.dtype = torch.float32) -> tor
     return (h / (size**0.5)).to(dtype)
 
 
+def _hadamard_build_peak_bytes(size: int) -> int:
+    """Peak bytes :func:`build_regular_hadamard` holds while building a float32 matrix: the float64 seed, the
+    float64 product and its normalized copy, and the float32 result."""
+    return (len(_HADAMARD_SEED) ** 2 + 2 * size**2) * torch.float64.itemsize + size**2 * torch.float32.itemsize
+
+
 # One derotation matrix per (size, device, dtype), shared by every layer that needs it.
 #
 # The matrix is a constant of the scheme, so a per-module copy was pure duplication: Krea-2's
@@ -262,15 +268,18 @@ def as_column_scale(weight: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
     model loads and generates subtly wrong images -- and for every other shape it raises with a size
     mismatch that names neither the layer nor the cause.
 
-    A scalar, `[1]` or `[1, 1]` is per-tensor and broadcasts correctly as it is.
+    A scalar, `[1]` or `[1, 1]` is per-tensor and broadcasts correctly as it is, except `[1, 1]` on a 1-D
+    weight, which would add a dimension to it (`[N] * [1, 1]` is `[1, N]`).
 
-    Only for a 2-D weight. On a 1-D one -- the quantized norms a "quantize everything" repack ships
+    The column is only for a 2-D weight. On a 1-D one -- the quantized norms a "quantize everything" repack ships
     -- a `[N]` scale is already elementwise, and making it `[N, 1]` broadcasts `[N] * [N, 1]` into an
     `[N, N]` matrix: a weight the model cannot load and, before it gets there, an allocation the
     load never reserved for (a 3072-wide norm becomes 9.4M elements).
     """
     if weight.dim() == 2 and scale.dim() == 1 and scale.shape[0] == weight.shape[0]:
         return scale.unsqueeze(1)
+    if weight.dim() == 1 and scale.numel() == 1:
+        return scale.reshape(1)
     return scale
 
 
@@ -963,6 +972,10 @@ def split_int8_convrot_layers(
         if path in surviving:
             continue
         weight, scale = sd[f"{path}.weight"], sd[f"{path}.weight_scale"]
+        if weight.dtype != torch.int8:
+            # As the int8 linears refuse it: a repack that stored the weight dense but left its marker would be
+            # multiplied by a scale it no longer needs.
+            raise ValueError(f"'{path}' is marked {marker.get('format')} but its weight is {weight.dtype}, not int8.")
         check_int8_scale_layout(path, weight, scale)
         layout = marker_layout(marker)
         if (layout.convrot or layout.packed_int4) and weight.dim() != 2:
@@ -1331,6 +1344,7 @@ def install_int8_convrot_layers(
         host_peak = max(int8_target_bytes, dequant_peak, cast_peak)
         host_peak = max(host_peak, read_peak)
         host_bytes_needed = max(0, host_peak - source_bytes, int8_target_bytes - source_bytes + extra_host_bytes)
+    host_bytes_needed += _decode_hadamard_bytes(sd, quantized, surviving)
     reserve_host_room(reserve, reserved_bytes, host_bytes_needed)
     if read is not None:
         # The reservation is each tensor at its width after the cast, so a dense tensor is cast as it arrives: reading
@@ -1346,6 +1360,25 @@ def install_int8_convrot_layers(
     cast_unquantized(sd, dtype, surviving)
     swap_in_int8_linears(model, sd, surviving)
     return surviving
+
+
+def _decode_hadamard_bytes(
+    sd: Mapping[str, Any], quantized: Mapping[str, dict[str, Any]], surviving: Mapping[str, Any]
+) -> int:
+    """Host bytes for the derotation matrices the split builds, one per group size it decodes.
+
+    Charged whether or not :func:`shared_regular_hadamard` already holds them, so an admission does not depend on
+    what loaded before it. Refuses a rotation that cannot be undone, so it is not reported as a lack of memory.
+    """
+    sizes: set[int] = set()
+    for path, marker in quantized.items():
+        weight = sd.get(f"{path}.weight")
+        layout = marker_layout(marker)
+        if path in surviving or weight is None or not layout.convrot or weight.dim() != 2:
+            continue
+        check_int8_rotation_width(path, layout, weight)
+        sizes.add(layout.group_size)
+    return sum(_hadamard_build_peak_bytes(size) for size in sizes)
 
 
 def _predict_int8_dequant_peak(

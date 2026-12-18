@@ -2057,6 +2057,15 @@ class Main_Diffusers_MiniMaxH3_Config(Diffusers_Config_Base, Main_Config_Base, C
         raise NotAMatchError("no transformer folder (`transformer/` or `transformer_ref/`)")
 
 
+def _unprefixed_gguf_keys(state_dict: dict[str | int, Any]) -> dict[str | int, Any]:
+    """A GGUF's keys without a ComfyUI `model.diffusion_model.` prefix, for the MiniMax H3 fingerprints.
+
+    Every H3 GGUF is refused, so prefixed builds must be recognized too or they install as unknown models. Safetensors
+    keep their exact keys: the loader reads only the unprefixed layout.
+    """
+    return {_strip_comfyui_key_prefix(k) if isinstance(k, str) else k: v for k, v in state_dict.items()}
+
+
 def _has_minimax_h3_keys(state_dict: dict[str | int, Any]) -> bool:
     """Fingerprint for MiniMax H3 single-file transformer checkpoints (remote-code key layout,
     as shipped by MiniMax's release and the Comfy-Org repacks, bf16 or int8 alike).
@@ -2098,11 +2107,14 @@ class Main_Checkpoint_MiniMaxH3_Config(Checkpoint_Config_Base, Main_Config_Base,
         raise_for_override_fields(cls, override_fields)
 
         state_dict = mod.load_state_dict()
-        if not _has_minimax_h3_keys(state_dict):
+        is_gguf = _has_ggml_tensors(state_dict)
+        if not _has_minimax_h3_keys(_unprefixed_gguf_keys(state_dict) if is_gguf else state_dict):
             raise NotAMatchError("state dict does not look like a MiniMax H3 transformer")
 
-        if _has_ggml_tensors(state_dict):
-            raise NotAMatchError("GGUF-quantized MiniMax H3 checkpoints are not supported yet")
+        if is_gguf:
+            raise InvalidMatchError(
+                "MiniMax H3 transformers are not supported in GGUF format. Install a .safetensors checkpoint instead."
+            )
 
         variant = MiniMaxH3VariantType(override_fields.pop("variant", None) or cls._get_variant(mod))
         pruned = "adaln_t_table" in state_dict
@@ -2308,11 +2320,14 @@ class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_
         raise_for_override_fields(cls, override_fields)
 
         state_dict = mod.load_state_dict()
-        if not _has_minimax_h3_image_keys(state_dict):
+        is_gguf = _has_ggml_tensors(state_dict)
+        if not _has_minimax_h3_image_keys(_unprefixed_gguf_keys(state_dict) if is_gguf else state_dict):
             raise NotAMatchError("state dict does not look like a MiniMax-H3-Image transformer")
 
-        if _has_ggml_tensors(state_dict):
-            raise NotAMatchError("GGUF-quantized MiniMax-H3-Image checkpoints are not supported yet")
+        if is_gguf:
+            raise InvalidMatchError(
+                f"MiniMax-H3-Image transformers are not supported in GGUF format. {_MINIMAX_H3_IMAGE_SUPPORTED}"
+            )
 
         # From here the file *is* this model, so a refusal is an `InvalidMatchError` the installer shows rather than a
         # fall-through to an unknown model.
@@ -3000,9 +3015,9 @@ _EDIT_TOKEN_RE = re.compile(r"(?:^|[^a-z0-9])edit(?:[^a-z0-9]|$)")
 def _infer_qwen_image_variant(sd: dict[str | int, Any], path: Path) -> QwenImageVariantType:
     """Infer Qwen Image variant from state dict marker or filename heuristic.
 
-    Edit-variant models include an `__index_timestep_zero__` tensor used by the
-    `zero_cond_t` dual-modulation path. Falls back to a filename "edit" token check
-    for converters that don't emit the marker.
+    The `__index_timestep_zero__` tensor marks Qwen-Image-Edit-2511, the one Edit build with the `zero_cond_t`
+    dual-modulation path, so it implies the Edit variant. The older Edit builds (2508, 2509) carry no marker and
+    are recognized by an "edit" token in the filename.
     """
     marker = "__index_timestep_zero__"
     if marker in sd or any(isinstance(k, str) and _strip_comfyui_key_prefix(k) == marker for k in sd):
@@ -4128,7 +4143,7 @@ class Main_SDNQ_FLUX_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Bas
 
         cls._validate_looks_like_sdnq_quantized(mod)
 
-        variant = override_fields.get("variant") or cls._get_variant_or_raise(mod)
+        variant = override_fields.pop("variant", None) or cls._get_variant_or_raise(mod)
 
         return cls(**override_fields, variant=variant)
 
@@ -4457,8 +4472,8 @@ class Main_SDNQ_Diffusers_Flux2_Config(Main_Config_Base, Config_Base):
 
         cls._validate_has_sdnq_transformer(mod)
 
-        variant = override_fields.get("variant") or cls._get_variant_or_raise(mod)
-        repo_variant = override_fields.get("repo_variant") or cls._get_repo_variant(mod)
+        variant = override_fields.pop("variant", None) or cls._get_variant_or_raise(mod)
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant(mod)
         # Submodels are always rediscovered from disk, never replayed from a serialized config. A
         # persisted map records what existed at install time, so a component deleted since would
         # still be reported present and the pipeline still "self-contained" — and the failure would
@@ -4625,9 +4640,9 @@ class Main_SDNQ_Diffusers_ZImage_Config(Main_Config_Base, Config_Base):
 
         cls._validate_has_sdnq_transformer(mod)
 
-        variant = override_fields.get("variant") or cls._get_variant_or_default(mod)
+        variant = override_fields.pop("variant", None) or cls._get_variant_or_default(mod)
 
-        repo_variant = override_fields.get("repo_variant") or cls._get_repo_variant(mod)
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant(mod)
 
         # Submodels are always rediscovered from disk, never replayed from a serialized config. A
         # persisted map records what existed at install time, so a component deleted since would
@@ -4784,9 +4799,9 @@ class Main_SDNQ_Diffusers_FLUX_Config(Main_Config_Base, Config_Base):
 
         cls._validate_has_sdnq_transformer(mod)
 
-        variant = override_fields.get("variant") or cls._get_variant_or_raise(mod)
+        variant = override_fields.pop("variant", None) or cls._get_variant_or_raise(mod)
 
-        repo_variant = override_fields.get("repo_variant") or cls._get_repo_variant(mod)
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant(mod)
 
         # Submodels are always rediscovered from disk, never replayed from a serialized config. A
         # persisted map records what existed at install time, so a component deleted since would
@@ -4924,7 +4939,7 @@ class Main_Diffusers_ErnieImage_Config(Diffusers_Config_Base, Main_Config_Base, 
             {"ErnieImagePipeline"},
         )
 
-        repo_variant = override_fields.get("repo_variant") or cls._get_repo_variant_or_raise(mod)
+        repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant_or_raise(mod)
 
         return cls(
             **override_fields,

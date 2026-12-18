@@ -52,7 +52,6 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.model_manager.util.qwen3_vl import normalize_qwen3vl_rope_config
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.ram import state_dict_cast_bytes
 
 _H3_SUPPORTED_NOTE = "Only unquantized and Comfy 'int8_tensorwise' (int8/int8-convrot) single files are supported."
 
@@ -67,22 +66,6 @@ def _reject_formats_declared_in_the_header(model_path: Path, what: str, logger: 
 def _reject_float8_weights(sd: dict[str, Any], what: str, model_path: Path) -> None:
     """H3's undeclared-fp8 refusal (see the shared guard for why it exists)."""
     reject_float8_weights(sd, what, model_path, _H3_SUPPORTED_NOTE)
-
-
-def _is_pruned_fp32_cast_key(key: str) -> bool:
-    return key == "adaln_t_table" or ".adaln_proj.linear." in key or key.startswith("norm_out.linear.")
-
-
-def _pruned_cast_host_bytes(sd: dict[str, torch.Tensor], pruned: bool, *, source_tensors_mapped: bool = False) -> int:
-    """Estimate pruned AdaLN cast demand without retaining a shallow source mapping."""
-    if not pruned:
-        return 0
-    cast_sd = {key: tensor for key, tensor in sd.items() if _is_pruned_fp32_cast_key(key)}
-    _, additional_bytes = state_dict_cast_bytes(
-        cast_sd, torch.float32, in_place=True, source_tensors_mapped=source_tensors_mapped
-    )
-    del cast_sd
-    return additional_bytes
 
 
 def raise_if_no_weight_shards(submodel_path: Path, submodel_label: str, remedy: str) -> None:
@@ -231,10 +214,11 @@ class MiniMaxH3CheckpointModel(ModelLoader):
     """Loader for MiniMax H3 single-file transformer checkpoints (bf16 or Comfy int8-convrot,
     full or AdaLN-pruned).
 
-    The file holds ONLY the transformer. Quantized linears keep their int8 weights + per-channel
-    scales resident (`Int8ConvrotLinear` dequantizes and derotates per forward call); everything
-    else loads at the dtype stored in the file (the fp32 patch projections / output heads and the
-    bf16 block stack mirror the diffusers folder's mixed-precision islands).
+    The file holds ONLY the transformer. The modules in the model class's `_keep_in_fp32_modules`
+    load float32 whatever the file stores, decoded if it quantizes them, as on the diffusers-folder
+    path. Every other quantized linear keeps its int8 weight + per-channel scale resident
+    (`Int8ConvrotLinear` dequantizes and derotates per forward call), and everything else, the block
+    stack included, loads at the dtype stored in the file.
     """
 
     def _load_model(
@@ -269,6 +253,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         )
         from invokeai.backend.quantization.int8_convrot import (
             INT8_TENSORWISE_FORMAT,
+            install_int8_convrot_layers,
             swap_in_int8_linears,
         )
 
@@ -283,19 +268,6 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         _reject_float8_weights(sd, "MiniMax H3 checkpoint", model_path)
         rope_freq_dim = sd["rope.inv_freq"].shape[0] if "rope.inv_freq" in sd else 16
         sd, quant_markers = convert_minimax_h3_checkpoint_to_diffusers(sd)
-
-        reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-        additional_bytes = _pruned_cast_host_bytes(sd, config.pruned, source_tensors_mapped=True)
-        self._ram_cache.memory_manager.admit_construction(reserved_bytes, host_bytes_needed=additional_bytes)
-
-        # The AdaLN-curve projections are stored f16 but run float32 (see the pruned class). So does
-        # the curve table they read: the class declares it float32 and `_curve_temb` lerps it with a
-        # float32 weight, but `assign=True` below would keep the file's dtype, and community repacks
-        # store it bf16 -- which `torch.lerp` refuses on the first denoise step.
-        if config.pruned:
-            for key in list(sd.keys()):
-                if _is_pruned_fp32_cast_key(key):
-                    sd[key] = sd[key].to(torch.float32)
 
         # Architecture from tensor shapes; patch_size is not recoverable from shapes and is
         # constant across every released H3 checkpoint.
@@ -341,6 +313,31 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         for module_name, marker in quant_markers.items():
             if marker.get("format") != INT8_TENSORWISE_FORMAT:
                 raise ValueError(f"Unsupported comfy_quant format {marker!r} on {module_name}")
+
+        # `assign=True` below keeps the file's dtype, so the float32 islands are widened here. Stored bf16,
+        # the curve table makes `torch.lerp` refuse the first denoise step and the heads lose precision
+        # silently. Stored int8, an island's forward would cast its input to the weight's dtype, int8, so
+        # those are decoded instead of kept packed. Reserves for the whole model before it allocates.
+        fp32_modules = model._keep_in_fp32_modules
+        islands = {key: sd.pop(key) for key in list(sd) if any(m in key.split(".") for m in fp32_modules)}
+        island_markers = {
+            path: quant_markers.pop(path)
+            for path in list(quant_markers)
+            if any(m in path.split(".") for m in fp32_modules)
+        }
+        install_int8_convrot_layers(
+            model,
+            islands,
+            island_markers,
+            torch.float32,
+            architecture="MiniMax H3",
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            skip_patterns=fp32_modules,
+            extra_reserved_bytes=sum(t.nelement() * t.element_size() for t in sd.values()),
+            source_tensors_mapped=True,
+        )
+        sd.update(islands)
+
         swap_in_int8_linears(model, sd, quant_markers)
 
         model.load_state_dict(sd, strict=True, assign=True)
