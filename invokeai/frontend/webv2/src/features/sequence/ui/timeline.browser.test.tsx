@@ -1192,32 +1192,41 @@ describe('generation regions', () => {
     expect(regionElement()).not.toBeNull();
   });
 
-  it("adds a region at the playhead on the selected item's video track from the toolbar", async () => {
+  it("adds a region at the playhead on a track picked from the toolbar's Add element menu", async () => {
     withFox();
+    store.edit((current) => addTrack(current, 'video'));
     await render();
-    const button = () =>
-      [...host!.querySelectorAll<HTMLButtonElement>('button')].find((candidate) =>
-        candidate.textContent?.startsWith('Generation region')
-      )!;
-    const [videoTrack, audioTrack] = doc().tracks;
-    const clipOn = (trackId: string) => doc().clips.find((clip) => clip.trackId === trackId)!.id;
-
-    expect(button().getAttribute('aria-disabled')).toBe('true');
-    await act(() => store.select(clipOn(audioTrack!.id)));
-    expect(button().getAttribute('aria-disabled')).toBe('true');
-    // The driver refuses to click a disabled control; a DOM click shows it does nothing.
-    await act(() => button().click());
-    expect(doc().regions).toHaveLength(0);
-
-    await act(() => store.select(clipOn(videoTrack!.id)));
+    const [first, , second] = doc().tracks;
+    expect(second?.kind).toBe('video');
     await act(() => store.setPlayhead(5 * SECOND));
-    await vi.waitFor(() => expect(button().getAttribute('aria-disabled')).not.toBe('true'));
-    await userEvent.click(button());
+
+    await userEvent.click(await buttonNamed('Add element'));
+    await userEvent.click(await menuItem('Generation region'));
+    await userEvent.click(await menuItem(second!.name));
 
     await vi.waitFor(() => expect(doc().regions).toHaveLength(1));
     const [region] = doc().regions;
-    expect(region).toMatchObject({ start: 5 * SECOND, trackId: videoTrack!.id });
+    expect(region).toMatchObject({ start: 5 * SECOND, trackId: second!.id });
     expect(store.getSnapshot().selectedId).toBe(region!.id);
+    expect(first!.id).not.toBe(second!.id);
+  });
+
+  it("opens the Gallery picker from the toolbar's Import video item", async () => {
+    await render();
+
+    await userEvent.click(await buttonNamed('Add element'));
+    await userEvent.click(await menuItem('Import video'));
+
+    // It keeps focus once the menu has closed and handed focus back, so it stays open to pick from.
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[role="dialog"][aria-label="Import video"]')?.contains(document.activeElement)
+      ).toBe(true)
+    );
+    await new Promise((resolve) => {
+      setTimeout(resolve, 300);
+    });
+    expect(document.querySelector('[role="dialog"][aria-label="Import video"]')).not.toBeNull();
   });
 
   it('shows the length a region covers while its end is dragged', async () => {
@@ -2520,6 +2529,17 @@ describe('extending a clip', () => {
     const extend = await anyMenuItem('Continue this clip');
     expect(extend.getAttribute('aria-disabled')).toBe('true');
     expect(extend.textContent).toContain('cannot extend');
+  });
+
+  it('continues a clip with a model that extends by reference (H3 Ref2VA)', async () => {
+    const REF2VA = { ...WAN, base: 'minimax-h3', format: 'checkpoint', key: 'h3-ref2va', variant: 'ref2va' };
+    generation = stubGenerationPort({ videoValues: createDefaultVideoWidgetValues([REF2VA as ModelConfig]) });
+    withFox();
+    await render();
+
+    await rightClick(videoClip());
+    await userEvent.click(await anyMenuItem('Continue this clip'));
+    await vi.waitFor(() => expect(doc().regions).toMatchObject([{ kind: 'extend' }]));
   });
 });
 

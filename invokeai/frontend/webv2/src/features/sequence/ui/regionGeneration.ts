@@ -18,6 +18,7 @@ import {
   createDefaultVideoWidgetValues,
   createVideoConditioningClip,
   createVideoSourceClip,
+  deriveReferenceExtendClip,
   getEffectiveVideoModel,
   getVideoDimensions,
   getVideoModelPolicy,
@@ -26,6 +27,7 @@ import {
   isVideoModeSupported,
   MINIMAX_H3_FPS,
   normalizeVideoWidgetValues,
+  REFERENCE_EXTEND_ANCHOR_CONDITIONING,
   snapVideoNumFrames,
   syncVideoWidgetValuesWithModels,
 } from '@features/video';
@@ -134,7 +136,14 @@ export const extendSource = (clip: Clip, media: VideoSourceClip, minFrames: numb
 };
 
 type VideoValues = VideoWidgetValues & { model: VideoModel };
-type GalleryVideo = { durationSeconds: number; fps?: number; height: number; name: string; width: number };
+type GalleryVideo = {
+  durationSeconds: number;
+  fps?: number;
+  hasAudio?: boolean | null;
+  height: number;
+  name: string;
+  width: number;
+};
 
 /** What an extend region's run needs: its source, the frame rule its length fits, and the clip's out point it continues. */
 export const extensionOf = (values: VideoValues, clip: Clip, media: GalleryVideo) => {
@@ -146,10 +155,17 @@ export const extensionOf = (values: VideoValues, clip: Clip, media: GalleryVideo
     grid: extendGrid(base, modelGrid(values), source, contextFrames),
     run: (duration: number, sequenceFps: FrameRate) =>
       extendRun(base, modelGrid(values), source, contextFrames, duration, sequenceFps),
+    // Known silent: a tail reference asking for its sound would fail in the backend.
+    silent: media.hasAudio === false,
     source,
     sourceOut: clip.source.out,
   };
 };
+
+/** Whether the model continues a clip from a reference to its end (H3 Ref2VA), not from its frames. */
+export const extendsByReference = (values: VideoValues) =>
+  getVideoModelPolicy(values.model, values).references?.extend === true &&
+  !isVideoModeSupported(getEffectiveVideoModel(values.model, values), 'extend');
 
 /** The sequence's size and rate standing in for a clip's media until the gallery is read. */
 export const stubMedia = (doc: SequenceDocument, clip: Clip): GalleryVideo => ({
@@ -316,16 +332,19 @@ export const withRegionSettings =
 
 /**
  * The region's Video panel values for each segment: its frames at the segment's ends, its length, and the references
- * its model takes, the same for every segment; its other conditioning is dropped.
+ * its model takes, the same for every segment, with an extension's tail reference when its model extends by reference;
+ * its other conditioning is dropped.
  */
-const segmentValues = (
+export const segmentValues = (
   values: VideoValues,
   region: Region,
   imageOf: (imageName: string) => FrameImage,
-  extension: { source: VideoSourceClip; numFrames: number } | null
+  extension: { source: VideoSourceClip; numFrames: number; silent?: boolean } | null
 ): VideoWidgetValues[] => {
   const grid = modelGrid(values);
   const bounds = segmentBounds(region);
+  const references = regionReferences(values);
+  const anchored = extension && extendsByReference(values) ? withExtendAnchor(values, references, extension) : null;
   const frameAt = (at: number) => {
     const keyframe = region.keyframes.find((candidate) => candidate.at === at);
     return keyframe ? imageOf(keyframe.image.imageName) : null;
@@ -340,10 +359,54 @@ const segmentValues = (
     fps: grid.fps,
     lastFrameImage: frameAt(bounds[index + 1]!),
     numFrames: extension?.numFrames ?? numFrames,
-    references: regionReferences(values),
+    references: anchored ?? references,
     sourceVideo: extension?.source ?? null,
   }));
 };
+
+/**
+ * `references` and a fresh tail reference to the clip's end, null when no video slot is left for it. Derived per run,
+ * never saved; unlike the panel's (`applyReferenceExtendSourceVideo`) it never adopts a user's reference to the same
+ * video, and it reaches back only over the frames the clip shows.
+ */
+const withExtendAnchor = (
+  values: VideoValues,
+  references: VideoWidgetValues['references'],
+  extension: { source: VideoSourceClip; numFrames: number; silent?: boolean }
+): VideoWidgetValues['references'] | null => {
+  const maxVideos = getVideoModelPolicy(values.model, values).references!.maxVideos;
+  if (references.filter((reference) => reference.kind === 'video').length >= maxVideos) {
+    return null;
+  }
+  const shown = extension.source;
+  // Derived as if the media began at the clip's in point, so its budget stays on the grid, then moved back.
+  const tail = deriveReferenceExtendClip(
+    { ...shown, endFrame: shown.endFrame - shown.startFrame, startFrame: 0 },
+    extension.numFrames
+  );
+  return [
+    ...references,
+    {
+      clip: { ...shown, startFrame: shown.startFrame + tail.startFrame },
+      conditioning: extension.silent ? 'video' : REFERENCE_EXTEND_ANCHOR_CONDITIONING,
+      fromSourceVideo: true,
+      kind: 'video',
+    },
+  ];
+};
+
+/** Why segments cannot run: an extension by reference with no slot left for the clip's end, else the panel's checks. */
+const segmentsRefusal = (
+  t: TFunction,
+  port: SequenceGenerationPort,
+  values: VideoValues,
+  segments: VideoWidgetValues[]
+): string | undefined =>
+  segments.some(
+    (segment) => segment.sourceVideo && extendsByReference(values) && !segment.references.some(isExtendAnchor)
+  )
+    ? t('widgets.timeline.region.referenceExtendFull', { model: values.model.name })
+    : segments.flatMap((segment) => port.validate(segment))[0];
 
 /**
  * The media in `values` a run from the timeline leaves out (`segmentValues`, `soundtrackValues`), less what it `keeps`:
@@ -420,7 +483,12 @@ const lostText = (t: TFunction, lost: VideoRegionView['lost']) =>
     labels: lost.map(({ count, key }) => t(`widgets.video.switchModelLosses.${key}`, { count })).join(', '),
   });
 
-const blocker = (t: TFunction, port: SequenceGenerationPort, doc: SequenceDocument, region: Region): string | null => {
+export const blocker = (
+  t: TFunction,
+  port: SequenceGenerationPort,
+  doc: SequenceDocument,
+  region: Region
+): string | null => {
   const { lost, values: shown } = regionView(port, doc, region);
   if (lost.length > 0) {
     return lostText(t, lost);
@@ -429,9 +497,13 @@ const blocker = (t: TFunction, port: SequenceGenerationPort, doc: SequenceDocume
   if (!values) {
     return 'needsModel';
   }
-  const references = regionReferences(values).length > 0;
+  const byReference = region.kind === 'extend' && extendsByReference(values);
+  const references = byReference || regionReferences(values).length > 0;
+  if (byReference && region.keyframes.length > 0) {
+    return t('widgets.timeline.region.referenceExtendKeyframes', { model: values.model.name });
+  }
   // References take the place of frames and of a video to extend (`resolveVideoMode`): a run would drop them.
-  if (references && (region.keyframes.length > 0 || region.kind !== 'free')) {
+  if (!byReference && references && (region.keyframes.length > 0 || region.kind !== 'free')) {
     return 'referencesWithKeyframes';
   }
   if (
@@ -445,15 +517,15 @@ const blocker = (t: TFunction, port: SequenceGenerationPort, doc: SequenceDocume
   }
   const size = doc.format ?? { height: 0, width: 0 };
   const extension = clip && doc.format && extensionOf(values, clip, stubMedia(doc, clip));
-  const reasons = segmentValues(
+  const segments = segmentValues(
     values,
     region,
     (image_name) => ({ height: size.height, image_name, width: size.width }),
     extension
       ? { numFrames: extension.run(region.duration, doc.format!.fps).numFrames, source: extension.source }
       : null
-  ).flatMap((segment) => port.validate(segment));
-  return reasons[0] ?? null;
+  );
+  return segmentsRefusal(t, port, values, segments) ?? null;
 };
 
 /**
@@ -761,9 +833,11 @@ const useRegionRun = () => {
             const image = byName.get(name)!;
             return { height: image.height, image_name: name, width: image.width };
           },
-          extension && extended ? { numFrames: extended.numFrames, source: extension.source } : null
+          extension && extended
+            ? { numFrames: extended.numFrames, silent: extension.silent, source: extension.source }
+            : null
         );
-        const refusal = segments.flatMap((segment) => port.validate(segment))[0];
+        const refusal = segmentsRefusal(t, port, values, segments);
         if (refusal) {
           toaster.create({ description: refusal, title: t('widgets.timeline.region.cannotGenerate'), type: 'warning' });
           return;

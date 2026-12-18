@@ -1,21 +1,24 @@
 import type { GalleryItem } from '@features/gallery';
 import type { MouseEvent } from 'react';
 
-import { HStack, Icon, Separator, Text } from '@chakra-ui/react';
+import { Box, HStack, Icon, Menu, Portal, Separator, Text } from '@chakra-ui/react';
 import { GalleryPickerPopover } from '@features/gallery/picker';
 import {
   CLIP_FRAMES_MODES,
   type ClipFramesMode,
   clipEnd,
   type SequenceDocument,
+  type Track,
 } from '@features/sequence/core/document';
 import { addTrack } from '@features/sequence/core/edits';
 import { formatFps } from '@features/sequence/core/render';
 import { fitPps, ppsToSlider, sliderToPps } from '@features/sequence/core/timelineScale';
 import { Button, IconButton, ToggleIconButton } from '@platform/ui/Button';
-import { IconRadioMenu } from '@platform/ui/Menu';
+import { IconRadioMenu, MenuActionItem, MenuContent } from '@platform/ui/Menu';
 import { Slider } from '@platform/ui/Slider';
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
   FilmIcon,
   FilePlus2Icon,
   GalleryHorizontalIcon,
@@ -31,6 +34,7 @@ import {
   Redo2Icon,
   RepeatIcon,
   ClapperboardIcon,
+  SparklesIcon,
   ScissorsIcon,
   TextCursorInputIcon,
   Undo2Icon,
@@ -61,6 +65,59 @@ const CLIP_FRAMES_ICONS = {
 const selectedTrackId = (doc: SequenceDocument, selectedId: string | null) => {
   const itemId = doc.transitions.find((transition) => transition.id === selectedId)?.fromClipId ?? selectedId;
   return [...doc.clips, ...doc.regions].find((item) => item.id === itemId)?.trackId;
+};
+
+const SUBMENU_POSITIONING = { placement: 'right-start' } as const;
+const noop = () => undefined;
+
+const RegionTrackItem = ({ track }: { track: Track }) => {
+  const { t } = useTranslation();
+  const store = useTimelineStore();
+  const newRegion = useNewRegion();
+  const add = useCallback(() => newRegion(track.id, store.getSnapshot().playhead), [newRegion, store, track.id]);
+  return (
+    <MenuActionItem
+      label={track.name}
+      unavailableReason={track.locked ? t('widgets.timeline.notices.locked', { track: track.name }) : undefined}
+      value={track.id}
+      onSelect={add}
+    />
+  );
+};
+
+/** "Generation region ▸": the video tracks, the selected item's first; a region goes at the playhead on the one chosen. */
+const RegionTrackMenu = () => {
+  const { t } = useTranslation();
+  const tracks = useTimeline((state) => state.document.tracks);
+  const selectedTrack = useTimeline((state) => selectedTrackId(state.document, state.selectedId));
+  const videoTracks = tracks
+    .filter((track) => track.kind === 'video')
+    .sort((left, right) => Number(right.id === selectedTrack) - Number(left.id === selectedTrack));
+
+  return (
+    <Menu.Root positioning={SUBMENU_POSITIONING}>
+      <Menu.TriggerItem>
+        <HStack gap="2" minW="0" w="full">
+          <Icon as={SparklesIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />
+          <Text flex="1" fontSize="md">
+            {t('widgets.timeline.addRegion')}
+          </Text>
+          <Icon as={ChevronRightIcon} boxSize="3" color="fg.subtle" flexShrink={0} />
+        </HStack>
+      </Menu.TriggerItem>
+      <Portal>
+        <Menu.Positioner>
+          <MenuContent minW="10rem">
+            {videoTracks.length === 0 ? (
+              <MenuActionItem disabled label={t('widgets.timeline.addRegionNoTrack')} value="noTrack" onSelect={noop} />
+            ) : (
+              videoTracks.map((track) => <RegionTrackItem key={track.id} track={track} />)
+            )}
+          </MenuContent>
+        </Menu.Positioner>
+      </Portal>
+    </Menu.Root>
+  );
 };
 
 export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem) => void }) => {
@@ -107,16 +164,8 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
       }),
     [edit, store]
   );
-  const regionTrackId = useTimeline((state) => {
-    const trackId = selectedTrackId(state.document, state.selectedId);
-    return state.document.tracks.some((track) => track.id === trackId && track.kind === 'video') ? trackId : null;
-  });
-  const newRegion = useNewRegion();
-  const addRegion = useCallback(() => {
-    if (regionTrackId) {
-      newRegion(regionTrackId, store.getSnapshot().playhead);
-    }
-  }, [newRegion, regionTrackId, store]);
+  const [isPickerOpen, setPickerOpen] = useState(false);
+  const openPicker = useCallback(() => setPickerOpen(true), []);
   const addAudioTrack = useCallback(() => edit((doc) => addTrack(doc, 'audio')), [edit]);
   const selectTool = useCallback(() => store.setTool('select'), [store]);
   const splitTool = useCallback(() => store.setTool('split'), [store]);
@@ -178,29 +227,50 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
         onCheckedChange={rangeTool}
       />
       <Separator h="5" orientation="vertical" />
-      <GalleryPickerPopover accept={ACCEPT_VIDEO} label={t('widgets.timeline.addVideo')} onPick={onAddVideo}>
-        <Button size="xs" variant="ghost">
-          <Icon as={FilePlus2Icon} boxSize="3" />
-          {t('widgets.timeline.addVideo')}
-        </Button>
-      </GalleryPickerPopover>
-      <Button size="xs" variant="ghost" onClick={addVideoTrack}>
-        <Icon as={PlusIcon} boxSize="3" />
-        {t('widgets.timeline.addVideoTrack')}
-      </Button>
-      <Button size="xs" variant="ghost" onClick={addAudioTrack}>
-        <Icon as={PlusIcon} boxSize="3" />
-        {t('widgets.timeline.addAudioTrack')}
-      </Button>
-      <Button
-        size="xs"
-        unavailableReason={regionTrackId ? undefined : t('widgets.timeline.addRegionNeedsTrack')}
-        variant="ghost"
-        onClick={addRegion}
+      <Menu.Root lazyMount unmountOnExit>
+        <Menu.Trigger asChild>
+          <Button size="xs" variant="ghost">
+            <Icon as={PlusIcon} boxSize="3" />
+            {t('widgets.timeline.addElement')}
+            <Icon as={ChevronDownIcon} boxSize="3" />
+          </Button>
+        </Menu.Trigger>
+        <Portal>
+          <Menu.Positioner>
+            <MenuContent minW="12rem">
+              <MenuActionItem
+                icon={FilePlus2Icon}
+                label={t('widgets.timeline.importVideo')}
+                value="importVideo"
+                onSelect={openPicker}
+              />
+              <MenuActionItem
+                icon={PlusIcon}
+                label={t('widgets.timeline.addVideoTrack')}
+                value="videoTrack"
+                onSelect={addVideoTrack}
+              />
+              <MenuActionItem
+                icon={PlusIcon}
+                label={t('widgets.timeline.addAudioTrack')}
+                value="audioTrack"
+                onSelect={addAudioTrack}
+              />
+              <RegionTrackMenu />
+            </MenuContent>
+          </Menu.Positioner>
+        </Portal>
+      </Menu.Root>
+      {/* Opened from the menu: anchored beside it, with no trigger of its own to click. */}
+      <GalleryPickerPopover
+        accept={ACCEPT_VIDEO}
+        label={t('widgets.timeline.importVideo')}
+        open={isPickerOpen}
+        onOpenChange={setPickerOpen}
+        onPick={onAddVideo}
       >
-        <Icon as={PlusIcon} boxSize="3" />
-        {t('widgets.timeline.addRegion')}
-      </Button>
+        <Box aria-hidden h="7" ml="-1" tabIndex={-1} w="0" />
+      </GalleryPickerPopover>
       <ToggleIconButton
         checked={snap}
         icon={MagnetIcon}

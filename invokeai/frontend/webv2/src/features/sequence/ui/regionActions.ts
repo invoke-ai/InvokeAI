@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next';
 
 import { grabVideoFrame } from './grabVideoFrame';
 import {
+  extendsByReference,
   extensionOf,
   modelFormat,
   modelGrid,
@@ -183,7 +184,10 @@ export const useExtendClip = () => {
       if (!values?.model) {
         return { reason: t('widgets.timeline.region.needsModel') };
       }
-      if (!isVideoModeSupported(getEffectiveVideoModel(values.model, values), 'extend')) {
+      if (
+        !isVideoModeSupported(getEffectiveVideoModel(values.model, values), 'extend') &&
+        !extendsByReference({ ...values, model: values.model })
+      ) {
         return { reason: t('widgets.timeline.clipMenu.extendNoModel') };
       }
       const grid = modelGrid({ ...values, model: values.model });

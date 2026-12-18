@@ -2,7 +2,7 @@ import type { ModelConfig } from '@features/models';
 import type { SequenceDocument } from '@features/sequence/core/document';
 import type { EditResult } from '@features/sequence/core/edits';
 import type { ModelFrameGrid } from '@features/sequence/core/regions';
-import type { VideoReferenceItem } from '@features/video';
+import type { VideoReferenceItem, VideoWidgetValues } from '@features/video';
 
 import { withCandidates } from '@features/sequence/core/document';
 import { addRegion, createFreeRegion } from '@features/sequence/core/edits';
@@ -15,17 +15,21 @@ import {
   makeRegion,
   SECOND,
 } from '@features/sequence/core/sequence.testing';
-import { createDefaultVideoWidgetValues, resolveVideoMode } from '@features/video';
+import { createDefaultVideoWidgetValues, getVideoValidationReasons, resolveVideoMode } from '@features/video';
 import { describe, expect, it } from 'vitest';
 
+import { stubGenerationPort } from './generation.testing';
 import {
+  blocker,
   extendRun,
   extendSource,
+  extensionOf,
   mediaLeftOut,
   regionPanelValues,
   regionReferences,
   runOnce,
   sameRegionTakes,
+  segmentValues,
   setRegionPanelValues,
   soundtrackValues,
   toRegionSettings,
@@ -411,5 +415,133 @@ describe('region settings', () => {
       prompt: '',
       settings: null,
     });
+  });
+});
+
+describe('an extension on a model that extends by reference (H3 Ref2VA)', () => {
+  const FL2VA = { ...REF2VA, key: 'h3-fl2va', name: 'MiniMax H3 FL2VA', variant: 'fl2va' } as ModelConfig;
+  const image = { detail: 'match', image: { height: 1, image_name: 'ref.png', width: 1 }, kind: 'image' } as const;
+  const clip = makeClip('fox', { source: { in: 0, out: 3 * SECOND, stream: 'video', videoName: 'fox.mp4' } });
+  const media: {
+    durationSeconds: number;
+    fps: number;
+    hasAudio?: boolean | null;
+    height: number;
+    name: string;
+    width: number;
+  } = { durationSeconds: 5, fps: 24, height: 720, name: 'fox.mp4', width: 1280 };
+  const t = ((key: string) => key) as never;
+  const extendDoc = (overrides: Parameters<typeof makeRegion>[1] = {}) =>
+    makeDocument({
+      clips: [clip],
+      format: FORMAT_24,
+      regions: [
+        makeRegion('r', {
+          attach: { clipId: clip.id, edge: 'end' },
+          kind: 'extend',
+          start: 3 * SECOND,
+          ...overrides,
+        }),
+      ],
+    });
+  const video = (name: string) =>
+    ({
+      clip: { endFrame: 23, fps: 24, height: 720, numFrames: 120, startFrame: 0, video_name: name, width: 1280 },
+      conditioning: 'video',
+      kind: 'video',
+    }) as unknown as VideoReferenceItem;
+  const runValues = (values: VideoWidgetValues, doc = extendDoc(), shown = clip, gallery: typeof media = media) => {
+    const model = { ...values, model: values.model! };
+    const extension = extensionOf(model, shown, gallery);
+    const { numFrames } = extension.run(doc.regions[0]!.duration, FORMAT_24.fps);
+    return segmentValues(model, doc.regions[0]!, () => null, {
+      numFrames,
+      silent: extension.silent,
+      source: extension.source,
+    });
+  };
+  const blockerOf = (values: VideoWidgetValues, doc = extendDoc()) =>
+    blocker(
+      t,
+      stubGenerationPort({
+        validate: (candidate) => getVideoValidationReasons(candidate.model!, candidate),
+        videoValues: values,
+      }),
+      doc,
+      doc.regions[0]!
+    );
+
+  it('runs as a reference generation continuing the clip, from a tail reference beside the user’s own', () => {
+    // A single-file transformer runs with its components picked.
+    const component = (key: string, type: string) => ({ base: 'minimax-h3', hash: key, key, name: key, type });
+    const values = {
+      ...createDefaultVideoWidgetValues([REF2VA]),
+      componentSourceModel: { ...component('h3-diffusers', 'main'), format: 'diffusers' },
+      h3TextEncoderModel: component('h3-te', 'qwen3_vl_encoder'),
+      references: [image],
+    } as VideoWidgetValues;
+
+    const [run] = runValues(values);
+    expect(resolveVideoMode(run!)).toBe('reference');
+    expect(run!.sourceVideo).toMatchObject({ endFrame: 71, startFrame: 0, video_name: 'fox.mp4' });
+    expect(run!.references).toEqual([
+      image,
+      expect.objectContaining({ clip: expect.objectContaining({ video_name: 'fox.mp4' }), fromSourceVideo: true }),
+    ]);
+    expect(getVideoValidationReasons(run!.model!, run!)).toEqual([]);
+    expect(blockerOf(values)).toBeNull();
+    expect(blockerOf({ ...values, references: [] })).toBeNull();
+  });
+
+  it('refuses its keyframes, and a reference list with no video slot left for the clip’s end', () => {
+    const values = createDefaultVideoWidgetValues([REF2VA]);
+    expect(blockerOf(values, extendDoc({ keyframes: [makeKeyframe('end', 2 * SECOND)] }))).toBe(
+      'widgets.timeline.region.referenceExtendKeyframes'
+    );
+
+    // The user's own reference to the clip's video counts against the slots: the clip's end is never taken from it.
+    const full = { ...values, references: [video('a.mp4'), video('b.mp4'), video('fox.mp4')] };
+    expect(blockerOf(full)).toBe('widgets.timeline.region.referenceExtendFull');
+  });
+
+  it('keeps the user’s own reference to the clip’s video beside the tail reference', () => {
+    const own = video('fox.mp4');
+    const [run] = runValues({ ...createDefaultVideoWidgetValues([REF2VA]), references: [own] });
+
+    expect(run!.references).toEqual([own, expect.objectContaining({ fromSourceVideo: true })]);
+  });
+
+  it('asks for the tail reference’s sound unless the clip’s video is known to be silent', () => {
+    const values = createDefaultVideoWidgetValues([REF2VA]);
+    const tailOf = (hasAudio: boolean | null) =>
+      runValues(values, extendDoc(), clip, { ...media, hasAudio })[0]!.references.at(-1) as Extract<
+        VideoReferenceItem,
+        { kind: 'video' }
+      >;
+
+    expect(tailOf(true).conditioning).toBe('video_audio');
+    expect(tailOf(null).conditioning).toBe('video_audio');
+    // The backend refuses sound from a video without any.
+    expect(tailOf(false).conditioning).toBe('video');
+  });
+
+  it('reaches back for the tail reference only over the frames the clip shows, on the reference grid', () => {
+    // fox.mp4 from 1 s to 3 s: frames 24-71, of which the 17n + 5 grid takes the last 39.
+    const late = makeClip('fox', { source: { in: SECOND, out: 3 * SECOND, stream: 'video', videoName: 'fox.mp4' } });
+    const [run] = runValues(createDefaultVideoWidgetValues([REF2VA]), extendDoc(), late);
+
+    expect(run!.sourceVideo).toMatchObject({ endFrame: 71, startFrame: 24 });
+    expect((run!.references[0] as Extract<VideoReferenceItem, { kind: 'video' }>).clip).toMatchObject({
+      endFrame: 71,
+      startFrame: 33,
+    });
+  });
+
+  it('leaves frame-extending models extending by frames, without references', () => {
+    for (const model of [FL2VA, LTX2]) {
+      const [run] = runValues(createDefaultVideoWidgetValues([model]));
+      expect(resolveVideoMode(run!)).toBe('extend');
+      expect(run!.references).toEqual([]);
+    }
   });
 });
