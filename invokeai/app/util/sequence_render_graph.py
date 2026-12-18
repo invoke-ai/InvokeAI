@@ -11,8 +11,8 @@ timeline shows them: the first video track is the top layer and covers the ones 
 
 import json
 import os
-from dataclasses import dataclass
-from typing import Any, Literal, Optional
+from dataclasses import dataclass, replace
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -106,6 +106,30 @@ class Transition(_Model):
     duration: int = Field(ge=0, le=MAX_TICKS)
 
 
+class Keyframe(_Model):
+    at: int = Field(ge=0, le=MAX_TICKS)
+
+
+class Candidate(_Model):
+    id: str
+    videoName: Optional[str] = Field(default=None, min_length=1)
+
+
+class Segment(_Model):
+    id: str
+    acceptedCandidateId: Optional[str] = None
+    candidates: list[Candidate]
+
+
+class Region(_Model):
+    id: str
+    trackId: str
+    start: int = Field(ge=0, le=MAX_TICKS)
+    duration: int = Field(gt=0, le=MAX_TICKS)
+    keyframes: list[Keyframe]
+    segments: list[Segment]
+
+
 class SequenceDocument(_Model):
     schemaVersion: Literal[1]
     id: str
@@ -113,8 +137,28 @@ class SequenceDocument(_Model):
     tracks: list[Track]
     clips: list[Clip] = Field(max_length=MAX_CLIPS)
     transitions: list[Transition]
-    # shortcut: generation regions render as gaps (black and silent) until milestone 4 renders them.
-    regions: list[Any]
+    # Only accepted segments render, as video-only clips (see _region_clips); the rest of a region is a gap.
+    regions: list[Region]
+
+
+def _region_clips(doc: SequenceDocument) -> list[Clip]:
+    """Each accepted segment as a clip on its region's track that plays its video from 0 for the segment's length.
+
+    Segment ``i`` covers region ticks between keyframes ``i`` and ``i + 1`` when the region has two or more,
+    else the whole region. A segment whose accepted candidate is missing or has no video is a gap.
+    The clip takes the segment's id; :func:`place_regions` shortens it to its video once that is probed.
+    """
+    clips: list[Clip] = []
+    for region in doc.regions:
+        ats = [k.at for k in region.keyframes] if len(region.keyframes) >= 2 else [0, region.duration]
+        if len(region.segments) != len(ats) - 1:
+            raise ValueError(f"Region {region.id} needs {len(ats) - 1} segments")
+        for a, b, segment in zip(ats, ats[1:], region.segments, strict=False):
+            name = next((c.videoName for c in segment.candidates if c.id == segment.acceptedCandidateId), None)
+            if name is not None:
+                source = Source.model_validate({"videoName": name, "stream": "video", "in": 0, "out": b - a})
+                clips.append(Clip(id=segment.id, trackId=region.trackId, start=region.start + a, source=source))
+    return clips
 
 
 @dataclass(frozen=True)
@@ -130,6 +174,10 @@ class Join:
 @dataclass(frozen=True)
 class ParsedSequence:
     doc: SequenceDocument
+    """The document to render: its clips include one per accepted region segment."""
+    saved: SequenceDocument
+    """The document as the client sent it."""
+    region_clip_ids: frozenset[str]
     joins: list[Join]
     """Video joins, then the joins between their linked audio partners."""
     end: int
@@ -144,7 +192,11 @@ def parse_sequence(text: str) -> ParsedSequence:
     version = raw.get("schemaVersion")
     if version != 1:
         raise ValueError(f"Sequence schema version {version!r} is not supported; this InvokeAI renders version 1")
-    doc = SequenceDocument.model_validate(raw)
+    saved = SequenceDocument.model_validate(raw)
+    region_clips = _region_clips(saved)
+    if len(saved.clips) + len(region_clips) > MAX_CLIPS:
+        raise ValueError(f"The sequence has more than {MAX_CLIPS} clips and accepted region segments")
+    doc = saved.model_copy(update={"clips": [*saved.clips, *region_clips]})
 
     fmt = doc.format
     if fmt is None:
@@ -215,7 +267,28 @@ def parse_sequence(text: str) -> ParsedSequence:
             if prev:
                 earlier_end = max(earlier_end, prev.end)
 
-    return ParsedSequence(doc, joins, max(clip.end for clip in doc.clips))
+    region_ids = frozenset(clip.id for clip in region_clips)
+    return ParsedSequence(doc, saved, region_ids, joins, max(clip.end for clip in doc.clips))
+
+
+def place_regions(parsed: ParsedSequence, picture_ends: dict[str, int]) -> ParsedSequence:
+    """Shorten each region clip to its video's picture, floored to the frame grid; the rest of its segment is a gap.
+
+    ``picture_ends`` is in ticks by video name; a video missing from it keeps its whole segment.
+    """
+    assert parsed.doc.format is not None
+    frame = frame_ticks(parsed.doc.format)
+    clips: list[Clip] = []
+    for clip in parsed.doc.clips:
+        picture_end = picture_ends.get(clip.source.videoName)
+        if clip.id in parsed.region_clip_ids and picture_end is not None:
+            out = min(clip.source.out, picture_end // frame * frame)
+            if out <= 0:
+                continue
+            clip = clip.model_copy(update={"source": clip.source.model_copy(update={"out": out})})
+        clips.append(clip)
+    doc = parsed.doc.model_copy(update={"clips": clips})
+    return replace(parsed, doc=doc, end=max((clip.end for clip in clips), default=0))
 
 
 def clips_on_track(doc: SequenceDocument, track_id: str, joins: list[Join]) -> list[Clip]:
@@ -255,11 +328,14 @@ def render_tracks(doc: SequenceDocument) -> tuple[list[Track], list[Track]]:
 
 
 def render_span(parsed: ParsedSequence, render_range: Optional[tuple[int, int]]) -> tuple[int, int]:
-    """The ticks ``[start, end)`` to render. Raises ValueError for an empty, outside or overlong span."""
+    """The ticks ``[start, end)`` to render, a range end past the sequence end cut to it. Raises ValueError for an
+    empty, outside or overlong span."""
     r0, r1 = render_range or (0, parsed.end)
     assert parsed.doc.format is not None
     if r0 % frame_ticks(parsed.doc.format) or r1 % frame_ticks(parsed.doc.format):
         raise ValueError("The render range is off the sequence frame grid")
+    # The client measures a take by its container, which can outlast the picture this end is measured by.
+    r1 = min(r1, parsed.end) if r0 < parsed.end else r1
     if not 0 <= r0 < r1 <= parsed.end:
         raise ValueError(f"Render range {r0}-{r1} is outside the sequence (0-{parsed.end}) or empty")
     if r1 - r0 > MAX_RENDER_TICKS:

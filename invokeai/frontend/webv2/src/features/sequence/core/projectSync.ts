@@ -1,7 +1,9 @@
 import type { SequenceDocument } from './document';
 import type { TimelineStore } from './timelineStore';
 
-import { parseSequenceDocument } from './document';
+import { candidateArrivals } from './candidates';
+import { parseSequenceDocument, withCandidates } from './document';
+import { acceptedSegments } from './regions';
 import { createEmptySequence } from './timelineStore';
 
 /** One project's stored sequence. Bound to that project: a write lands there even after another becomes active. */
@@ -31,9 +33,10 @@ export const createTimelineProjectSync = (store: TimelineStore, port: SequencePr
   let held: unknown;
   let saveable: boolean;
   // The store document that matches `held`; a different one is an edit to write.
-  let synced: SequenceDocument;
+  let synced: SequenceDocument | undefined;
 
   const accept = (value: unknown) => {
+    const shown = store.getSnapshot().refusal ? undefined : synced;
     held = value;
     saveable = port.canSave();
     if (!saveable) {
@@ -47,6 +50,15 @@ export const createTimelineProjectSync = (store: TimelineStore, port: SequencePr
       return;
     }
     const parsed = parseSequenceDocument(value);
+    const arrivals = parsed.ok && shown ? candidateArrivals(shown, parsed.document) : null;
+    if (arrivals && shown) {
+      // Run results only: the open timeline keeps its document, selection and undo history.
+      const pendingEdit = store.getSnapshot().document !== shown;
+      store.absorbCandidates(arrivals);
+      // With an edit made while stopped, `synced` is the stored value as it now is, so `push` still writes the edit.
+      synced = pendingEdit ? withCandidates(shown, arrivals) : store.getSnapshot().document;
+      return;
+    }
     if (!parsed.ok) {
       store.refuse('unreadable');
       synced = store.getSnapshot().document;
@@ -55,7 +67,10 @@ export const createTimelineProjectSync = (store: TimelineStore, port: SequencePr
     synced = parsed.document;
     store.load(synced);
     const known = store.getSnapshot().mediaTicks;
-    const names = new Set(parsed.document.clips.map((clip) => clip.source.videoName));
+    const names = new Set([
+      ...parsed.document.clips.map((clip) => clip.source.videoName),
+      ...parsed.document.regions.flatMap(acceptedSegments).map((segment) => segment.videoName),
+    ]);
     for (const name of names) {
       if (!Object.hasOwn(known, name)) {
         void measure(name).then((ticks) => {

@@ -50,6 +50,26 @@ export const formatTimecode = (ticks: number, fps: FrameRate | null): string => 
   return `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}.${pad(fraction)}`;
 };
 
+/** The tick `formatTimecode` shows as `text` (`MM:SS.FF`), or null when no frame shows that way. */
+export const parseTimecode = (text: string, fps: FrameRate): number | null => {
+  const match = /^(\d+):(\d{1,2})\.(\d{1,3})$/.exec(text.trim());
+  if (!match) {
+    return null;
+  }
+  const [minutes, seconds, fraction] = match.slice(1).map(Number) as [number, number, number];
+  const frame = (TICKS_PER_SECOND * fps.den) / fps.num;
+  // The first frame starting at or after the earliest tick that shows this fraction.
+  const earliest =
+    (minutes * 60 + seconds) * TICKS_PER_SECOND + Math.ceil((fraction * TICKS_PER_SECOND * fps.den) / fps.num);
+  const ticks = Math.ceil(earliest / frame) * frame;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  // Past 2^53 ticks (the render's own bound) times stop being exact.
+  return Number.isSafeInteger(ticks) &&
+    formatTimecode(ticks, fps) === `${pad(minutes)}:${pad(seconds)}.${pad(fraction)}`
+    ? ticks
+    : null;
+};
+
 /**
  * Adjusts a drag `delta` so the nearest moving edge lands on a target within `threshold` ticks; unchanged when none is
  * that close.

@@ -58,6 +58,7 @@ const RenderForm = ({ onClose }: { onClose: () => void }) => {
   const port = useSequenceRender();
   const store = useTimelineStore();
   const document = useTimeline((state) => state.document, Object.is);
+  const mediaTicks = useTimeline((state) => state.mediaTicks, Object.is);
   const [useInOut, setUseInOut] = useState(false);
   const [mode, setMode] = useState<RenderMode>('preview');
   // A guess read as the dialog opens; the port resolves the board again when it queues the render.
@@ -69,7 +70,7 @@ const RenderForm = ({ onClose }: { onClose: () => void }) => {
     () => (useInOut && inOut ? { end: inOut.end, start: inOut.start } : null),
     [inOut, useInOut]
   );
-  const summary = renderSummary(document, range, mode);
+  const summary = renderSummary(document, range, mode, mediaTicks);
 
   const rangeOptions = useMemo(
     () => [
@@ -89,8 +90,8 @@ const RenderForm = ({ onClose }: { onClose: () => void }) => {
   const selectMode = useCallback((value: string) => setMode(value as RenderMode), []);
 
   const render = useCallback(() => {
-    const frozen = store.getSnapshot().document;
-    const output = renderSummary(frozen, range, mode);
+    const { document: frozen, mediaTicks: known } = store.getSnapshot();
+    const output = renderSummary(frozen, range, mode, known);
     if (!output || submitted.current) {
       return;
     }

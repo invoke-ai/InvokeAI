@@ -23,6 +23,7 @@ import { seedArchitectureCapabilities } from '@features/models/core/architecture
 import { getQueueItemSnapshotLabel } from '@features/queue/contracts';
 import { createQueueItemBackendSubmission } from '@features/queue/runtime';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
+import { createDefaultVideoWidgetValues } from '@features/video';
 import { getWorkflowGeneratorKey } from '@features/workflow/utility';
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
@@ -809,6 +810,116 @@ describe('prebuilt graph submissions', () => {
         sourceQueueItemId: item.id,
       },
     });
+  });
+});
+
+describe('timeline region runs', () => {
+  const wan: ModelConfig = {
+    base: 'wan',
+    file_size: 1,
+    format: 'diffusers',
+    hash: 'wan-t2v-hash',
+    key: 'wan-t2v_a14b-diffusers',
+    name: 'Wan 2.2 t2v_a14b',
+    path: 'wan-t2v_a14b-diffusers',
+    source: 'wan-t2v_a14b-diffusers',
+    source_type: 'path',
+    type: 'main',
+    variant: 't2v_a14b',
+  };
+  const target = { regionId: 'r', segmentId: 'seg', sequenceId: 'seq' };
+  const sequence = {
+    clips: [],
+    format: { fps: { den: 1, num: 16 }, height: 480, setById: 'r', width: 832 },
+    id: 'seq',
+    inOut: null,
+    regions: [
+      {
+        attach: null,
+        duration: 5 * 720_000,
+        id: 'r',
+        keyframes: [],
+        kind: 'free',
+        prompt: '',
+        segments: [{ acceptedCandidateId: null, candidates: [], id: 'seg', outOfDate: false }],
+        settings: null,
+        start: 0,
+        trackId: 'v1',
+      },
+    ],
+    schemaVersion: 1,
+    tracks: [{ id: 'v1', kind: 'video', locked: false, name: 'V1', off: false, solo: false }],
+    transitions: [],
+  };
+
+  it('queue a Video run per segment that survives a reload, and hand its videos to that segment', () => {
+    let state = createInitialWorkbenchState();
+    const projectId = state.activeProjectId;
+    const invocation = getActiveProject(state).invocation;
+    state = workbenchReducer(state, { projectId, sequence, type: 'setProjectSequence' });
+    const values = {
+      ...createDefaultVideoWidgetValues([wan]),
+      batchCount: 2,
+      positivePrompt: 'a fox runs',
+      seed: 7,
+      seedMode: 'increment' as const,
+    };
+    state = workbenchReducer(state, {
+      backendSupportsCancellation: true,
+      projectId,
+      runtime: { boardDestinationIds: [] },
+      segments: [{ target, values }],
+      type: 'submitSequenceSegments',
+    });
+    const item = getActiveProject(state).queue.items[0]!;
+
+    expect(getActiveProject(state).queue.items).toHaveLength(1);
+    expect(getActiveProject(state).invocation).toEqual({ ...invocation, lastSubmittedRunId: item.id });
+    expect(item.snapshot).toMatchObject({
+      backendSubmission: { batchCount: 2, positivePrompt: 'a fox runs', seed: 7, seedStep: 1 },
+      destination: 'gallery',
+      sequenceTarget: target,
+      sourceId: 'video',
+    });
+    const { localRecoveryState: _local, ...journaled } = item;
+    expect(normalizeRestoredQueueItem(JSON.parse(JSON.stringify(journaled)))).toEqual(journaled);
+
+    state = workbenchReducer(state, {
+      backendItemIds: [41, 42],
+      projectId,
+      queueItemId: item.id,
+      type: 'markQueueItemBackendSubmitted',
+    });
+    // The second batch item finishes first; its seed follows from its place in the batch, not its arrival.
+    state = workbenchReducer(state, {
+      backendItemId: 42,
+      images: [],
+      projectId,
+      queueItemId: item.id,
+      type: 'routeQueueItemPartialResults',
+      videos: [createVideo('b.mp4', item.id)],
+    });
+    state = workbenchReducer(state, {
+      backendItemId: 41,
+      images: [],
+      projectId,
+      queueItemId: item.id,
+      type: 'routeQueueItemPartialResults',
+      videos: [createVideo('a.mp4', item.id)],
+    });
+    state = workbenchReducer(state, {
+      images: [],
+      projectId,
+      queueItemId: item.id,
+      type: 'routeQueueItemResults',
+      videos: [createVideo('a.mp4', item.id), createVideo('b.mp4', item.id)],
+    });
+    const stored = getActiveProject(state).sequence as typeof sequence;
+
+    expect(stored.regions[0]!.segments[0]!.candidates).toEqual([
+      { id: 'candidate-b.mp4', queueItemId: item.id, seed: 8, videoName: 'b.mp4' },
+      { id: 'candidate-a.mp4', queueItemId: item.id, seed: 7, videoName: 'a.mp4' },
+    ]);
   });
 });
 

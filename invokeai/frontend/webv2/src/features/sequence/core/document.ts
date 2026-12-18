@@ -61,6 +61,9 @@ const zSegment = z.object({
   candidates: z.array(
     z.object({ id: zId, queueItemId: z.string(), seed: z.number().int(), videoName: z.string().min(1).nullable() })
   ),
+  // Every video ever offered here, discarded ones too, so a run's end delivering them again brings none back. Not
+  // under `videoName`: that key pins media in the server's reference index. Absent, nothing has been offered yet.
+  delivered: z.array(z.string()).optional(),
   id: zId,
   outOfDate: z.boolean(),
 });
@@ -68,8 +71,13 @@ const zSegment = z.object({
 const zRegion = z.object({
   attach: z.object({ clipId: zId, edge: z.literal('end') }).nullable(),
   duration: z.number().int().positive(),
+  // Draws without its title, like a clip's; absent, the title shows.
+  hideName: z.literal(true).optional(),
   id: zId,
   keyframes: z.array(zKeyframe),
+  // A region cut into a clip's picture whose sound stays on the timeline; its takes bring no sound of their own.
+  // Absent, accepting a take places its sound, if any.
+  keepsSound: z.literal(true).optional(),
   kind: z.enum(['free', 'extend', 'bridge']),
   prompt: z.string(),
   segments: z.array(zSegment),
@@ -296,4 +304,85 @@ export const parseSequenceDocument = (value: unknown): ParseResult => {
   }
   const issues = validateSequence(parsed.data);
   return issues.length === 0 ? { document: parsed.data, ok: true } : { issues, ok: false };
+};
+
+// Here, not in a module of its own: the queue routes results at boot, and this module is already loaded then.
+type Candidate = Region['segments'][number]['candidates'][number];
+
+/** The segment a queued region run generates for. */
+export interface SegmentTarget {
+  regionId: string;
+  segmentId: string;
+  sequenceId: string;
+}
+
+/**
+ * The stored sequence with a run's videos added to its target segment as candidates; the value itself when the
+ * segment is gone, every video was offered there before (discarded ones included), or the value does not parse.
+ * Candidates only add, so no revision fence: a run finishing after its region was edited still offers its videos.
+ * `index` is a video's place in the run's batch, null when unknown; `seedAt` gives the seed at a place.
+ */
+export const addSegmentCandidates = (
+  stored: unknown,
+  target: SegmentTarget,
+  queueItemId: string,
+  videos: readonly { videoName: string; index: number | null }[],
+  seedAt: (index: number) => number
+): unknown => {
+  const parsed = parseSequenceDocument(stored);
+  if (!parsed.ok || parsed.document.id !== target.sequenceId) {
+    return stored;
+  }
+  const document = parsed.document;
+  const segment = document.regions
+    .find((region) => region.id === target.regionId)
+    ?.segments.find((candidate) => candidate.id === target.segmentId);
+  if (!segment) {
+    return stored;
+  }
+  const known = new Set([...(segment.delivered ?? []), ...segment.candidates.map((candidate) => candidate.videoName)]);
+  const fresh = videos.filter(
+    (video, index) =>
+      !known.has(video.videoName) && videos.findIndex((other) => other.videoName === video.videoName) === index
+  );
+  if (fresh.length === 0) {
+    return stored;
+  }
+  const earlier = segment.candidates.filter((candidate) => candidate.queueItemId === queueItemId).length;
+  const added: Candidate[] = fresh.map((video, position) => ({
+    id: `candidate-${video.videoName}`,
+    queueItemId,
+    // shortcut: without its batch place a video is assumed to follow the ones still offered (seed + n × step), which
+    // drifts after a discard; read the video's metadata if that matters.
+    seed: seedAt(video.index ?? earlier + position),
+    videoName: video.videoName,
+  }));
+  return withCandidates(document, new Map([[target.segmentId, added]]));
+};
+
+/** `doc` with candidates appended to the segments it still has, and remembered as delivered; `doc` when none is new. */
+export const withCandidates = (doc: SequenceDocument, arrivals: ReadonlyMap<string, Candidate[]>): SequenceDocument => {
+  let changed = false;
+  const regions = doc.regions.map((region) =>
+    region.segments.some((segment) => arrivals.has(segment.id))
+      ? {
+          ...region,
+          segments: region.segments.map((segment) => {
+            const known = new Set(segment.candidates.map((candidate) => candidate.id));
+            const added = (arrivals.get(segment.id) ?? []).filter((candidate) => !known.has(candidate.id));
+            if (added.length === 0) {
+              return segment;
+            }
+            changed = true;
+            const names = added.flatMap((candidate) => (candidate.videoName ? [candidate.videoName] : []));
+            return {
+              ...segment,
+              candidates: [...segment.candidates, ...added],
+              delivered: [...new Set([...(segment.delivered ?? []), ...names])],
+            };
+          }),
+        }
+      : region
+  );
+  return changed ? { ...doc, regions } : doc;
 };

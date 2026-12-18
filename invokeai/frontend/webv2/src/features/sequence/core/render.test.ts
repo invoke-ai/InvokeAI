@@ -88,10 +88,22 @@ describe('renderSummary', () => {
     expect(renderSummary(doc, { end: 5 * SECOND, start: 3 * SECOND }, 'preview')?.gapRegions).toBe(0);
   });
 
-  it('counts every region in the range as a gap, an accepted take included', () => {
-    const region = makeRegion('r1', { start: SECOND });
-    const accepted = { ...region, segments: region.segments.map((s) => ({ ...s, acceptedCandidateId: 'take' })) };
-    expect(renderSummary({ ...doc, regions: [accepted] }, null, 'preview')?.gapRegions).toBe(1);
+  it('renders accepted segments like clips: a gap only without one, and the end follows them', () => {
+    // The clips end at 4 s; a 2 s region at 3 s runs past them.
+    const region = makeRegion('r1', { start: 3 * SECOND });
+    const take = { id: 'take', queueItemId: 'q', seed: 1, videoName: 'take.mp4' };
+    const offered = { ...region, segments: region.segments.map((s) => ({ ...s, candidates: [take] })) };
+    const accepted = { ...offered, segments: offered.segments.map((s) => ({ ...s, acceptedCandidateId: 'take' })) };
+
+    expect(renderSummary({ ...doc, regions: [offered] }, null, 'preview')).toMatchObject({ gapRegions: 1 });
+    expect(renderSummary({ ...doc, regions: [accepted] }, null, 'preview')).toMatchObject({
+      durationTicks: 5 * SECOND,
+      gapRegions: 0,
+    });
+    // A video shorter than its segment ends the render where its picture does, floored to whole frames.
+    expect(
+      renderSummary({ ...doc, regions: [accepted] }, null, 'preview', { 'take.mp4': 1.5 * SECOND + 100 })?.durationTicks
+    ).toBe(4.5 * SECOND);
   });
 
   it('refuses more rendered video clips playing at once than the backend takes', () => {
