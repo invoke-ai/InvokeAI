@@ -11,7 +11,6 @@ the header route is only exercised by an actual file.
 """
 
 import logging
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -26,9 +25,9 @@ from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import (
     MiniMaxH3CheckpointModel,
-    _pruned_cast_host_bytes,
 )
 from invokeai.backend.model_manager.taxonomy import MiniMaxH3VariantType
+from invokeai.backend.quantization import int8_convrot
 from invokeai.backend.quantization.int8_convrot import (
     Int8ConvrotLinear,
     read_comfy_quant_markers,
@@ -118,9 +117,9 @@ def _write_checkpoint(
     return path, original
 
 
-def _load(path: Path, *, ram_cache: ModelCache | None = None) -> torch.nn.Module:
+def _load(path: Path, *, ram_cache: ModelCache | None = None, pruned: bool = True) -> torch.nn.Module:
     config = Main_Checkpoint_MiniMaxH3_Config.model_construct(
-        path=str(path), variant=MiniMaxH3VariantType.FL2VA, pruned=True, name="h3"
+        path=str(path), variant=MiniMaxH3VariantType.FL2VA, pruned=pruned, name="h3"
     )
     loader = object.__new__(MiniMaxH3CheckpointModel)
     loader._ram_cache = ram_cache if ram_cache is not None else admission_cache()
@@ -128,31 +127,7 @@ def _load(path: Path, *, ram_cache: ModelCache | None = None) -> torch.nn.Module
     return loader._load_transformer_from_singlefile(config)
 
 
-def test_pruned_cast_estimator_does_not_retain_source_tensors() -> None:
-    tensor = torch.zeros(64, dtype=torch.float16)
-    sd = {"final_layer.adaln_proj.linear.weight": tensor}
-    before = sys.getrefcount(tensor)
-
-    assert _pruned_cast_host_bytes(sd, True) == 64 * torch.float32.itemsize
-    assert sys.getrefcount(tensor) == before
-
-
-def test_pruned_cast_estimator_includes_adaln_table() -> None:
-    tensor = torch.zeros(64, dtype=torch.float16)
-
-    assert _pruned_cast_host_bytes({"adaln_t_table": tensor}, True) == tensor.numel() * torch.float32.itemsize
-
-
-@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
-def test_pruned_single_file_admits_curve_table_cast_before_allocation(tmp_path, monkeypatch, fits: bool) -> None:
-    from invokeai.backend.model_manager.load.model_loaders import minimax_h3_state_dict_utils as state_dict_utils
-
-    sd = _tiny_remote_code_state_dict()
-    table = sd["adaln_t_table"] = sd["adaln_t_table"].to(torch.float16)
-    path = tmp_path / "minimax_h3_pruned.safetensors"
-    save_file(sd, str(path))
-    # Only the table needs widening. Its mmap-backed source cannot pay for the new fp32 tensor.
-    host_bytes_needed = table.numel() * torch.float32.itemsize
+def _cache_with_host_memory(monkeypatch: pytest.MonkeyPatch, available: int) -> ModelCache:
     cache = ModelCache(
         execution_device_working_mem_gb=0.0,
         enable_partial_loading=False,
@@ -163,27 +138,66 @@ def test_pruned_single_file_admits_curve_table_cast_before_allocation(tmp_path, 
         shared_cpu_weights=None,
     )
     monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
-    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: host_bytes_needed - int(not fits))
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: available)
+    return cache
 
-    # Keep the actual converter and retain its returned mapping to observe the loader's in-place cast.
-    converted: list[dict[str, torch.Tensor]] = []
-    real_convert = state_dict_utils.convert_minimax_h3_checkpoint_to_diffusers
 
-    def observe_conversion(source):
-        result, markers = real_convert(source)
-        converted.append(result)
-        return result, markers
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_a_rotated_head_is_admitted_with_its_rotation_matrix(tmp_path, monkeypatch, fits: bool) -> None:
+    """Decoding the first rotated layer also builds the Hadamard matrix, which outweighs a small head."""
+    torch.manual_seed(0)
+    sd = _tiny_remote_code_state_dict()
+    codes, scale, decoded = quantize_convrot(sd["final_layer.audio_out.weight"], group_size=GROUP_SIZE)
+    sd["final_layer.audio_out.weight"], sd["final_layer.audio_out.weight_scale"] = codes, scale
+    sd["final_layer.audio_out.comfy_quant"] = comfy_quant_marker(
+        {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": GROUP_SIZE}
+    )
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+    monkeypatch.setattr(int8_convrot, "_HADAMARD_CACHE", {})
+    # The head's float32 codes and product, then the matrix: 4x4 float64 seed, two float64 copies, float32 result.
+    host_bytes_needed = 2 * codes.numel() * 4 + (4 * 4 * 8 + 2 * GROUP_SIZE**2 * 8 + GROUP_SIZE**2 * 4)
+    cache = _cache_with_host_memory(monkeypatch, host_bytes_needed - int(not fits))
+    try:
+        if fits:
+            model = _load(path, ram_cache=cache)
+            torch.testing.assert_close(model.audio_proj_out.weight.data, decoded)
+        else:
+            with pytest.raises(MemoryError, match="Insufficient host memory"):
+                _load(path, ram_cache=cache)
+        assert bool(int8_convrot._HADAMARD_CACHE) is fits
+    finally:
+        cache.shutdown()
 
-    monkeypatch.setattr(state_dict_utils, "convert_minimax_h3_checkpoint_to_diffusers", observe_conversion)
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_pruned_single_file_admits_fp32_casts_before_allocation(tmp_path, monkeypatch, fits: bool) -> None:
+    sd = _tiny_remote_code_state_dict()
+    table = sd["adaln_t_table"] = sd["adaln_t_table"].to(torch.float16)
+    head = sd["final_layer.video_out.weight"] = sd["final_layer.video_out.weight"].to(torch.bfloat16)
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+    # Only these two need widening. Their mmap-backed sources cannot pay for the new fp32 tensors.
+    host_bytes_needed = (table.numel() + head.numel()) * torch.float32.itemsize
+    cache = _cache_with_host_memory(monkeypatch, host_bytes_needed - int(not fits))
+
+    make_room = MagicMock(wraps=cache.make_room)
+    monkeypatch.setattr(cache, "make_room", make_room)
+    casts = MagicMock(wraps=int8_convrot.cast_unquantized)
+    monkeypatch.setattr(int8_convrot, "cast_unquantized", casts)
     try:
         if fits:
             model = _load(path, ram_cache=cache)
             assert model.adaln_t_table.dtype == torch.float32
             torch.testing.assert_close(model.adaln_t_table, table.float(), rtol=0, atol=0)
+            assert model.proj_out.weight.dtype == torch.float32
+            # The cache makes room for the whole widened model, not only the tensors that were cast.
+            model_bytes = sum(t.nelement() * t.element_size() for t in model.state_dict().values())
+            assert make_room.call_args.args[0] == model_bytes
         else:
             with pytest.raises(MemoryError, match="Insufficient host memory"):
                 _load(path, ram_cache=cache)
-            assert converted[0]["adaln_t_table"].dtype == torch.float16  # The protected cast never ran.
+            casts.assert_not_called()
     finally:
         cache.shutdown()
 

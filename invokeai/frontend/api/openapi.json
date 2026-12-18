@@ -30,7 +30,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Login",
-        "description": "Authenticate user and return access token.\n\nArgs:\n    request: Login credentials (email and password)\n\nReturns:\n    LoginResponse containing JWT token and user information\n\nRaises:\n    HTTPException: 401 if credentials are invalid or user is inactive\n    HTTPException: 403 if multiuser mode is disabled",
+        "description": "Authenticate user and return access token.\n\nArgs:\n    request: Login credentials (username or email, and password)\n\nReturns:\n    LoginResponse containing JWT token and user information\n\nRaises:\n    HTTPException: 401 if credentials are invalid or user is inactive\n    HTTPException: 403 if multiuser mode is disabled",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -144,7 +144,7 @@
       "patch": {
         "tags": ["authentication"],
         "summary": "Update Current User",
-        "description": "Update the current user's own profile.\n\nTo change the password, both ``current_password`` and ``new_password`` must\nbe provided. The current password is verified before the change is applied.\n\nA password change signs out the account's *other* sessions: it bumps the\nrevocation epoch, invalidating every previously issued token. This response\ncarries a replacement token in ``X-Refreshed-Token`` so the caller stays\nsigned in.\n\nArgs:\n    request: Profile fields to update\n    current_user: The authenticated user\n    http_request: The HTTP request, used to scope the replacement media cookie\n    response: The HTTP response, used to return the replacement token\n\nReturns:\n    The updated user\n\nRaises:\n    HTTPException: 400 if current password is incorrect or new password is weak\n    HTTPException: 404 if user not found",
+        "description": "Update the current user's own profile.\n\nTo change the password, both ``current_password`` and ``new_password`` must\nbe provided. Changing the username or email (setting a different value, or\nclearing one) also needs ``current_password``; resending the stored value does\nnot. The current password is verified before the change is applied.\n\nA password change signs out the account's *other* sessions: it bumps the\nrevocation epoch, invalidating every previously issued token. This response\ncarries a replacement token in ``X-Refreshed-Token`` so the caller stays\nsigned in.\n\nArgs:\n    request: Profile fields to update\n    current_user: The authenticated user\n    http_request: The HTTP request, used to scope the replacement media cookie\n    response: The HTTP response, used to return the replacement token\n\nReturns:\n    The updated user\n\nRaises:\n    HTTPException: 400 if current password is incorrect or new password is weak\n    HTTPException: 404 if user not found",
         "operationId": "update_current_user_api_v1_auth_me_patch",
         "requestBody": {
           "content": {
@@ -190,7 +190,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Setup Admin",
-        "description": "Set up initial administrator account.\n\nThis endpoint can only be called once, when no admin user exists. It creates\nthe first admin user for the system, who receives the work made in single-user mode.\n\nArgs:\n    request: Admin account details (email, display_name, password)\n\nReturns:\n    SetupResponse containing the created admin user\n\nRaises:\n    HTTPException: 400 if admin already exists or password is weak\n    HTTPException: 403 if multiuser mode is disabled",
+        "description": "Set up initial administrator account.\n\nThis endpoint can only be called once, when no admin user exists. It creates\nthe first admin user for the system, who receives the work made in single-user mode.\n\nArgs:\n    request: Admin account details (username and/or email, password)\n\nReturns:\n    SetupResponse containing the created admin user\n\nRaises:\n    HTTPException: 400 if admin already exists or password is weak\n    HTTPException: 403 if multiuser mode is disabled",
         "operationId": "setup_admin_api_v1_auth_setup_post",
         "requestBody": {
           "content": {
@@ -256,7 +256,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Transfer Single User Work",
-        "description": "Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,\nand what stayed with `system` because the administrator already uses its key (a wildcard name, say).\n\nNothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state\nstays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>\n--return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received\nsince. Requires admin privileges.",
+        "description": "Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,\nand what stayed with `system` because the administrator already uses its key (a wildcard name, say).\n\nNothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state\nstays with `system`. Before switching back to single-user mode, `invoke-usermod --user <username or email>\n--return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received\nsince. Requires admin privileges.",
         "operationId": "transfer_single_user_work_api_v1_auth_single_user_work_transfer_post",
         "responses": {
           "200": {
@@ -333,7 +333,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Create User",
-        "description": "Create a new user. Requires admin privileges.\n\nArgs:\n    request: New user details\n\nReturns:\n    The created user\n\nRaises:\n    HTTPException: 400 if email already exists or password is weak",
+        "description": "Create a new user. Requires admin privileges.\n\nArgs:\n    request: New user details\n\nReturns:\n    The created user\n\nRaises:\n    HTTPException: 400 if it has neither username nor email, either already exists, or password is weak",
         "operationId": "create_user_api_v1_auth_users_post",
         "requestBody": {
           "content": {
@@ -19571,11 +19571,6 @@
       "AdminUserCreateRequest": {
         "properties": {
           "email": {
-            "type": "string",
-            "title": "Email",
-            "description": "User email address"
-          },
-          "display_name": {
             "anyOf": [
               {
                 "type": "string"
@@ -19584,8 +19579,20 @@
                 "type": "null"
               }
             ],
-            "title": "Display Name",
-            "description": "Display name"
+            "title": "Email",
+            "description": "User email address"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username",
+            "description": "Username"
           },
           "password": {
             "type": "string",
@@ -19599,14 +19606,15 @@
             "default": false
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "required": ["email", "password"],
+        "required": ["password"],
         "title": "AdminUserCreateRequest",
-        "description": "Request body for admin to create a new user."
+        "description": "Request body for admin to create a new user. The account needs a username or an email."
       },
       "AdminUserUpdateRequest": {
         "properties": {
-          "display_name": {
+          "email": {
             "anyOf": [
               {
                 "type": "string"
@@ -19615,8 +19623,20 @@
                 "type": "null"
               }
             ],
-            "title": "Display Name",
-            "description": "Display name"
+            "title": "Email",
+            "description": "New email address; null clears it"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username",
+            "description": "New username; null clears it"
           },
           "password": {
             "anyOf": [
@@ -19655,9 +19675,10 @@
             "description": "Whether user account should be active"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "title": "AdminUserUpdateRequest",
-        "description": "Request body for admin to update any user."
+        "description": "Request body for admin to update any user. A field left out stays as it is; `username` and `email` sent as\nnull (or blank) are cleared, if the account keeps the other."
       },
       "AlibabaCloudImageGenerationInvocation": {
         "category": "image",
@@ -23980,7 +24001,7 @@
               }
             ],
             "title": "Owner Username",
-            "description": "The board owner's display name. Admins get the email of an owner without one; other callers get 'Unknown user'. Null when the owner's account no longer exists."
+            "description": "The board owner's username. An owner without one shows their email to admins and to themselves; other callers get 'Unknown user'. Null when the owner's account no longer exists."
           },
           "board_visibility": {
             "$ref": "#/components/schemas/BoardVisibility",
@@ -58154,7 +58175,7 @@
         "tags": ["image", "inpaint"],
         "title": "PatchMatch Infill",
         "type": "object",
-        "version": "1.2.2",
+        "version": "1.2.3",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -58987,7 +59008,7 @@
             "type": "string",
             "title": "User Id"
           },
-          "user_display_name": {
+          "user_username": {
             "anyOf": [
               {
                 "type": "string"
@@ -58996,8 +59017,8 @@
                 "type": "null"
               }
             ],
-            "title": "User Display Name",
-            "description": "The owner's display name, if known"
+            "title": "User Username",
+            "description": "The owner's username, if known"
           },
           "user_email": {
             "anyOf": [
@@ -59455,7 +59476,7 @@
             "title": "Project Id",
             "description": "The originating project; null selects the owner's unassigned intermediates"
           },
-          "user_display_name": {
+          "user_username": {
             "anyOf": [
               {
                 "type": "string"
@@ -59464,8 +59485,8 @@
                 "type": "null"
               }
             ],
-            "title": "User Display Name",
-            "description": "The owner's display name, if known"
+            "title": "User Username",
+            "description": "The owner's username, if known"
           },
           "user_email": {
             "anyOf": [
@@ -80708,10 +80729,10 @@
       },
       "LoginRequest": {
         "properties": {
-          "email": {
+          "identifier": {
             "type": "string",
-            "title": "Email",
-            "description": "User email address"
+            "title": "Identifier",
+            "description": "Username or email address. An identifier with an @ is an email, any other a username."
           },
           "password": {
             "type": "string",
@@ -80726,7 +80747,7 @@
           }
         },
         "type": "object",
-        "required": ["email", "password"],
+        "required": ["identifier", "password"],
         "title": "LoginRequest",
         "description": "Request body for user login."
       },
@@ -120410,7 +120431,7 @@
             "title": "Project Id",
             "description": "The project this queue item was enqueued for, if any; its outputs inherit it"
           },
-          "user_display_name": {
+          "user_username": {
             "anyOf": [
               {
                 "type": "string"
@@ -120419,8 +120440,8 @@
                 "type": "null"
               }
             ],
-            "title": "User Display Name",
-            "description": "The display name of the user who created this queue item, if available"
+            "title": "User Username",
+            "description": "The username of the user who created this queue item, if available"
           },
           "user_email": {
             "anyOf": [
@@ -120669,7 +120690,7 @@
             "title": "User Id",
             "description": "The ID of the user who created this queue item"
           },
-          "user_display_name": {
+          "user_username": {
             "anyOf": [
               {
                 "type": "string"
@@ -120678,8 +120699,8 @@
                 "type": "null"
               }
             ],
-            "title": "User Display Name",
-            "description": "The display name of the user who created this queue item"
+            "title": "User Username",
+            "description": "The username of the user who created this queue item"
           },
           "user_email": {
             "anyOf": [
@@ -120732,7 +120753,7 @@
           "destination",
           "batch_id",
           "user_id",
-          "user_display_name",
+          "user_username",
           "user_email",
           "field_values",
           "parent_item_id"
@@ -120862,11 +120883,6 @@
       "SetupRequest": {
         "properties": {
           "email": {
-            "type": "string",
-            "title": "Email",
-            "description": "Admin email address"
-          },
-          "display_name": {
             "anyOf": [
               {
                 "type": "string"
@@ -120875,8 +120891,20 @@
                 "type": "null"
               }
             ],
-            "title": "Display Name",
-            "description": "Admin display name"
+            "title": "Email",
+            "description": "Admin email address"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username",
+            "description": "Admin username"
           },
           "password": {
             "type": "string",
@@ -120884,10 +120912,11 @@
             "description": "Admin password"
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "required": ["email", "password"],
+        "required": ["password"],
         "title": "SetupRequest",
-        "description": "Request body for initial admin setup."
+        "description": "Request body for initial admin setup. The account needs a username or an email."
       },
       "SetupResponse": {
         "properties": {
@@ -120933,7 +120962,7 @@
               }
             ],
             "title": "Admin Email",
-            "description": "Email of the first active admin user, if any"
+            "description": "Email of the first active admin user, if it has one"
           },
           "has_single_user_work": {
             "type": "boolean",
@@ -129174,11 +129203,6 @@
             "description": "Unique user identifier"
           },
           "email": {
-            "type": "string",
-            "title": "Email",
-            "description": "User email address"
-          },
-          "display_name": {
             "anyOf": [
               {
                 "type": "string"
@@ -129187,8 +129211,20 @@
                 "type": "null"
               }
             ],
-            "title": "Display Name",
-            "description": "Display name"
+            "title": "Email",
+            "description": "User email address, if the account has one"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username",
+            "description": "Username: the name the account signs in with and is shown under; unique ignoring case"
           },
           "is_admin": {
             "type": "boolean",
@@ -129235,7 +129271,7 @@
           }
         },
         "type": "object",
-        "required": ["user_id", "email", "created_at", "updated_at"],
+        "required": ["user_id", "created_at", "updated_at"],
         "title": "UserDTO",
         "description": "User data transfer object."
       },
@@ -129312,7 +129348,7 @@
       },
       "UserProfileUpdateRequest": {
         "properties": {
-          "display_name": {
+          "username": {
             "anyOf": [
               {
                 "type": "string"
@@ -129321,8 +129357,20 @@
                 "type": "null"
               }
             ],
-            "title": "Display Name",
-            "description": "New display name"
+            "title": "Username",
+            "description": "New username; null clears it"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email",
+            "description": "New email address; null clears it"
           },
           "current_password": {
             "anyOf": [
@@ -129334,7 +129382,7 @@
               }
             ],
             "title": "Current Password",
-            "description": "Current password (required when changing password)"
+            "description": "Current password (required to change the password, username or email)"
           },
           "new_password": {
             "anyOf": [
@@ -129349,6 +129397,7 @@
             "description": "New password"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "title": "UserProfileUpdateRequest",
         "description": "Request body for a user to update their own profile."
