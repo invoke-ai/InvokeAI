@@ -11,6 +11,7 @@ import traceback
 import uuid
 from typing import Annotated, Literal, Optional
 
+import numpy as np
 from fastapi import Body, HTTPException, Path, Query, Request, UploadFile
 from fastapi.routing import APIRouter
 from PIL import Image
@@ -51,6 +52,8 @@ MAX_LAYER_SCALE = 16.0
 MAX_PROMPT_LENGTH = 10_000
 MAX_RECALL_TIMEOUT_SECONDS = 120.0
 
+_SIXTEEN_BIT_GRAYSCALE_MODES = frozenset({"I", "I;16", "I;16B", "I;16L", "I;16N"})
+
 # `failed` reasons the editor reports only before it changes the canvas. Any other failure, `error` included, may
 # follow committed layers that reference the recall's converted masks.
 NOTHING_COMMITTED_FAILURE_REASONS = frozenset(
@@ -62,6 +65,8 @@ NOTHING_COMMITTED_FAILURE_REASONS = frozenset(
         "editing_locked",
         "stale_document",
         "layers_locked",
+        "editor_busy",
+        "canvas_unavailable",
     }
 )
 
@@ -213,6 +218,11 @@ def _image_dimensions(image_name: str, current_user: CurrentUserOrDefault) -> tu
         record = ApiDependencies.invoker.services.image_records.get(image_name)
     except ImageRecordNotFoundException:
         raise HTTPException(status_code=404, detail=f"Image not found: {image_name}")
+    # The record alone is not enough: the tab would only find the pixels missing after applying the recall, and a
+    # `replace` has cleared the canvas by then. A thumbnail does not count.
+    image_files = ApiDependencies.invoker.services.image_files
+    if not image_files.validate_path(image_files.get_path(image_name, image_subfolder=record.image_subfolder)):
+        raise HTTPException(status_code=404, detail=f"Image file not found: {image_name}")
     return record.width, record.height
 
 
@@ -236,8 +246,26 @@ def _is_alpha_mask(image: Image.Image) -> bool:
     return min_alpha < 255
 
 
+def _sixteen_bit_to_eight_bit(image: Image.Image) -> Image.Image:
+    """An `L` image of 16-bit greyscale samples scaled to 0-255. Pillow's own conversions clip them instead."""
+    samples = np.clip(np.asarray(image, dtype=np.int64), 0, 65535)
+    return Image.fromarray(((samples + 128) // 257).astype(np.uint8))
+
+
+def _materialize_transparency(image: Image.Image) -> Image.Image:
+    """Turn transparency Pillow keeps in `info` (a palette entry or a transparent colour) into an alpha channel."""
+    transparency = image.info["transparency"]
+    if image.mode in _SIXTEEN_BIT_GRAYSCALE_MODES and isinstance(transparency, int):
+        # Pillow matches a 16-bit transparent value against clipped samples: compare the raw ones.
+        alpha = np.where(np.asarray(image) == transparency, 0, 255).astype(np.uint8)
+        return Image.merge("LA", (_sixteen_bit_to_eight_bit(image), Image.fromarray(alpha)))
+    return image.convert("RGBA")
+
+
 def _luminance_to_alpha(image: Image.Image) -> Image.Image:
     """White pixels become opaque (masked), black ones transparent. Transparent input pixels count as black."""
+    if image.mode in _SIXTEEN_BIT_GRAYSCALE_MODES:
+        image = _sixteen_bit_to_eight_bit(image)
     rgba = image.convert("RGBA")
     luminance = Image.alpha_composite(Image.new("RGBA", rgba.size, (0, 0, 0, 255)), rgba).convert("L")
     white = Image.new("L", rgba.size, 255)
@@ -295,6 +323,24 @@ def _discard_images(image_names: list[str]) -> None:
             ApiDependencies.invoker.services.logger.error(
                 f"Failed to delete unused canvas recall mask {image_name}:\n{traceback.format_exc()}"
             )
+
+
+# Cleanups of conversions whose handler was cancelled. The event loop holds tasks only weakly.
+_abandoned_conversions: set[asyncio.Task[None]] = set()
+
+
+async def _discard_abandoned_conversion(
+    socket_io: SocketIO, request_id: str, conversion: "asyncio.Future[CanvasRecallRequestedEvent]", created: list[str]
+) -> None:
+    """Once a conversion whose recall was cancelled before delivery settles, delete every mask it stored and only
+    then release its reservation, so the per-user cap bounds conversions that are still running."""
+    try:
+        await asyncio.wait({conversion})
+        if not conversion.cancelled():
+            conversion.exception()  # Retrieved here: nobody else awaits it.
+        await asyncio.to_thread(_discard_images, created)
+    finally:
+        socket_io.release_canvas_recall(request_id)
 
 
 def _build_event(
@@ -421,14 +467,25 @@ async def recall_canvas(
     except TooManyPendingCanvasRecallsError:
         raise HTTPException(status_code=429, detail="Too many canvas recalls awaiting the editor; try again shortly")
     converted_masks: list[str] = []
+    # Shielded: if this handler is cancelled, the conversion goes on (its worker thread cannot be stopped and may still
+    # store masks), and `_discard_abandoned_conversion` takes it over.
+    conversion = asyncio.ensure_future(
+        asyncio.to_thread(_build_event, recall, queue_id, request_id, sizes, current_user, converted_masks)
+    )
     try:
+        event = await asyncio.shield(conversion)
+    except asyncio.CancelledError:
+        cleanup = asyncio.create_task(_discard_abandoned_conversion(socket_io, request_id, conversion, converted_masks))
+        _abandoned_conversions.add(cleanup)
+        cleanup.add_done_callback(_abandoned_conversions.discard)
+        raise
+    except Exception:
         try:
-            event = await asyncio.to_thread(
-                _build_event, recall, queue_id, request_id, sizes, current_user, converted_masks
-            )
-        except Exception:
             await asyncio.to_thread(_discard_images, converted_masks)
-            raise
+        finally:
+            socket_io.release_canvas_recall(request_id)
+        raise
+    try:
         outcome = await socket_io.deliver_canvas_recall(event, timeout_seconds)
     finally:
         socket_io.release_canvas_recall(request_id)
@@ -480,6 +537,10 @@ async def upload_canvas_recall_mask(
     def _read_image() -> Image.Image:
         image = Image.open(io.BytesIO(contents))
         image.load()
+        # Pillow keeps palette and single-colour transparency in `info`, which storage replaces with Invoke's own
+        # metadata. Make it an alpha channel, which is what `alpha` and `auto` masks read.
+        if "transparency" in image.info:
+            image = _materialize_transparency(image)
         return image
 
     try:

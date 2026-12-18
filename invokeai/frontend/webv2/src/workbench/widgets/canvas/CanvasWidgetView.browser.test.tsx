@@ -82,8 +82,10 @@ vi.mock('@workbench/canvas-operations/api', async (importOriginal) => ({
   getCanvasEngine: (projectId: string) =>
     harness.isEngineLive && harness.engine?.projectId === projectId ? harness.engine : undefined,
 }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<typeof WorkbenchContextModule>()),
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
   useActiveProjectId: () => activeProject().id,
   useActiveProjectSelector: (selector: (project: Project) => unknown) => {
     const project = useSyncExternalStore(harness.store!.subscribe, activeProject, activeProject);

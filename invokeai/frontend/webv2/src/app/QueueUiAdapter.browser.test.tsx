@@ -27,7 +27,9 @@ vi.mock('@features/queue/publicApi', async (importOriginal) => ({
 }));
 vi.mock('@workbench/useNotify', () => ({ useNotify: () => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }) }));
 vi.mock('@workbench/useOpenWorkbenchWidget', () => ({ useOpenWorkbenchWidget: () => vi.fn() }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', () => ({
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
   useActiveProjectSelector: (selector: (project: Project) => unknown, isEqual = shallowEqual) =>
     useExternalStoreSelector(
       store.subscribe,

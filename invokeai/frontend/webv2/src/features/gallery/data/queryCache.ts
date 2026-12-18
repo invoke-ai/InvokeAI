@@ -594,6 +594,25 @@ export const ensureGalleryBoardDestinations = (client: QueryClient = queryClient
   return null;
 };
 
+/**
+ * Whether `boardId` is a destination, settled for a board that may be newer than the cached listings (created
+ * elsewhere a moment ago): when they leave it out, they are all read again, any read in flight being as old.
+ */
+export const ensureGalleryBoardDestination = async (
+  boardId: string,
+  client: QueryClient = queryClient,
+  owner: AccountScope = captureAccountScope()
+): Promise<boolean> => {
+  await ensureGalleryBoardDestinations(client);
+  if (isAccountScopeCurrent(owner) && !canAddToCachedGalleryBoard(boardId, client)) {
+    await client.refetchQueries(
+      { queryKey: galleryKeys.boardsForAccount(owner), type: 'all' },
+      { cancelRefetch: true }
+    );
+  }
+  return isAccountScopeCurrent(owner) && canAddToCachedGalleryBoard(boardId, client);
+};
+
 /** Refetches the all-boards listing at once: nothing observes it, and `ensureGalleryBoardDestinations` reads cache. */
 export const invalidateGalleryBoardDestinations = async (
   client: QueryClient,

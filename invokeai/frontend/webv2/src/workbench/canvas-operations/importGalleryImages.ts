@@ -12,6 +12,7 @@ import type { CanvasImageRef, CanvasLayerContract } from '@workbench/canvas-engi
 import type { CanvasProjectMutation } from '@workbench/canvasProjectMutations';
 import type { CanvasRecallPlan, CanvasRecallTarget } from '@workbench/image-actions/canvasRecall';
 import type { Project } from '@workbench/projectContracts';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { RestorePointEngine } from '@workbench/widgets/canvas/canvasRestorePoints';
 
 import { galleryImageUrls } from '@features/gallery/utility';
@@ -434,7 +435,9 @@ export type CanvasLayerRecallOutcome =
   /** The latest strokes could not be saved, so replacing would lose them; nothing changed. */
   | { status: 'unsaved' }
   /** The project closed or stopped being active before the canvas changed. */
-  | { status: 'gone' };
+  | { status: 'gone' }
+  /** An append needs this Workbench's canvas engine, whose history holds its Undo; none was available. */
+  | { status: 'canvas-unavailable' };
 
 export type CanvasLayerRecallCommitted = (committed: {
   layerIds: string[];
@@ -517,16 +520,6 @@ const composeRecallDocument = (
 
 type RecallEngine = NonNullable<ReturnType<typeof getCanvasEngine>>;
 
-/** The document swap without a mounted canvas: ingestion owns the project's document, nothing paints to flush. */
-const storeDocumentEngine = (apply: (mutation: CanvasProjectMutation) => boolean): RestorePointEngine => ({
-  document: {
-    replaceDocument: (document) => apply({ document, type: 'replaceCanvasDocument' }),
-    restoreSnapshot: (snapshotId, keepCurrentAs) =>
-      apply({ snapshotId, type: 'restoreCanvasSnapshot', ...(keepCurrentAs ? { keepCurrentAs } : {}) }),
-  },
-  lifecycle: { flushPendingUploads: () => Promise.resolve() },
-});
-
 type RecallRemoval =
   | { status: 'none' }
   | { status: 'locked' }
@@ -543,12 +536,12 @@ type RecallRemoval =
 const prepareRecallRemoval = (
   request: CanvasLayerRecallRequest,
   project: Project,
-  engine: RecallEngine | null
+  engine: RecallEngine
 ): RecallRemoval => {
   const model =
-    engine?.document.model() ??
+    engine.document.model() ??
     createDocumentModel(project.canvas.document, {
-      editRevision: engine ? engine.document.getEditRevision() : project.canvas.documentRevision,
+      editRevision: engine.document.getEditRevision(),
       projectId: project.id,
     });
   const ids = [...new Set(request.removeLayerIds)].filter((id) => model.getEntry(id) !== null);
@@ -578,8 +571,7 @@ const prepareRecallRemoval = (
 const appendRecallLayers = (
   request: CanvasLayerRecallRequest,
   project: Project,
-  engine: RecallEngine | null,
-  apply: (mutation: CanvasProjectMutation) => boolean,
+  engine: RecallEngine,
   labels: { layers: string; bbox: string },
   onCommitted: CanvasLayerRecallCommitted | undefined
 ): CanvasLayerRecallOutcome => {
@@ -596,20 +588,13 @@ const appendRecallLayers = (
   const layers = buildRecallLayers(request, document);
   const layerIds = layers.map((layer) => layer.id);
   const commit = (label: string, forward: CanvasProjectMutation, inverse: CanvasProjectMutation): boolean =>
-    engine ? engine.layers.commitStructural(label, forward, inverse).status === 'committed' : apply(forward);
+    engine.layers.commitStructural(label, forward, inverse).status === 'committed';
   if (layers.length > 0 || removed) {
     // One undo step: the new layers land at their stacks' tops and the removed ones leave in the same mutation; undo
     // restores the removed layers at their original places, then drops the new ones.
     const forward: CanvasProjectMutation = {
       add: RECALL_STACKS.filter((stack) => layers.some((layer) => layer.type === stack)).map((stack) => ({
-        anchor: engine
-          ? engine.document.captureInsertionAnchor(stack, null)
-          : captureInsertionAnchor(document.stacks, {
-              aboveId: null,
-              editRevision: project.canvas.documentRevision,
-              projectId: project.id,
-              stack,
-            }),
+        anchor: engine.document.captureInsertionAnchor(stack, null),
         nodes: topFirst(layers, stack),
       })),
       enabledUpdates: [],
@@ -651,13 +636,32 @@ const roundBbox = (bbox: NonNullable<CanvasLayerRecallRequest['bbox']>): CanvasD
   y: Math.round(bbox.y),
 });
 
+/** Replacing the document now would discard work the engine holds unfinished (see `holdsUnfinishedEdit`). */
+const holdsDocument = (engine: RecallEngine | null | undefined): boolean =>
+  !!engine && engine.document.holdsUnfinishedEdit();
+
+/** The document swap without a mounted canvas: the project owns its document, and nothing paints to flush. */
+export const createProjectDocumentEngine = (
+  apply: (mutation: CanvasProjectMutation) => boolean
+): RestorePointEngine => ({
+  document: {
+    replaceDocument: (document) => apply({ document, type: 'replaceCanvasDocument' }),
+    restoreSnapshot: (snapshotId, keepCurrentAs) =>
+      apply({ snapshotId, type: 'restoreCanvasSnapshot', ...(keepCurrentAs ? { keepCurrentAs } : {}) }),
+  },
+  lifecycle: { flushPendingUploads: () => Promise.resolve() },
+});
+
 /**
  * Places an external request's layers through the canvas's own commits: an append is one undo step (plus one for the
  * frame), a replace is a Clear canvas into the new layers, behind the same restore point and stopping the same runs.
+ * Only `owner`'s engine is used: another Workbench's released engine for the same project writes to that Workbench.
+ * An append needs that engine, whose history keeps its Undo; a replace, undone from its restore point, does not.
  */
 export const commitCanvasLayerRecall = async (options: {
   request: CanvasLayerRecallRequest;
   projectId: string;
+  owner: LiveCanvasEngines;
   getProject: (projectId: string) => Project | null;
   isActiveProject: (projectId: string) => boolean;
   applyCanvasMutation: (projectId: string, mutation: CanvasProjectMutation) => boolean;
@@ -666,20 +670,28 @@ export const commitCanvasLayerRecall = async (options: {
   /** Called once the layers are on the canvas, so a caller can tell a later failure from one that changed nothing. */
   onCommitted?: CanvasLayerRecallCommitted;
 }): Promise<CanvasLayerRecallOutcome> => {
-  const { applyCanvasMutation, getProject, isActiveProject, labels, onCommitted, projectId, request } = options;
+  const { applyCanvasMutation, getProject, isActiveProject, labels, onCommitted, owner, projectId, request } = options;
   const liveProject = (): Project | null => (isActiveProject(projectId) ? getProject(projectId) : null);
   const apply = (mutation: CanvasProjectMutation): boolean => applyCanvasMutation(projectId, mutation);
   const project = liveProject();
   if (!project) {
     return { status: 'gone' };
   }
-  const engine = getCanvasEngine(projectId) ?? null;
+  const engine = getCanvasEngine(projectId, owner) ?? null;
   if (engine && (engine.interaction.get('documentEditingLocked') || !engine.layers.canCommitStructural())) {
     return { status: 'editing-locked' };
   }
   if (request.mode === 'append') {
-    return appendRecallLayers(request, project, engine, apply, labels, onCommitted);
+    // Only the engine's history can undo an append; a replace keeps its restore point instead.
+    return engine
+      ? appendRecallLayers(request, project, engine, labels, onCommitted)
+      : { status: 'canvas-unavailable' };
   }
+  if (holdsDocument(engine)) {
+    return { status: 'editing-locked' };
+  }
+  // The engine that owns the document is the one the swap goes through; a canvas mounted or closed meanwhile is not.
+  const sameEngine = (): boolean => (getCanvasEngine(projectId, owner) ?? null) === engine;
 
   let layers: CanvasLayerContract[] = [];
   const outcome = await clearCanvasWithRestorePoint({
@@ -694,7 +706,7 @@ export const commitCanvasLayerRecall = async (options: {
     ports: {
       apply,
       createId: () => createItemId('restore-point'),
-      engine: () => (liveProject() ? (engine ?? storeDocumentEngine(apply)) : null),
+      engine: () => (liveProject() ? (engine ?? createProjectDocumentEngine(apply)) : null),
       isBlank: () => {
         const current = liveProject();
         return (
@@ -703,12 +715,13 @@ export const commitCanvasLayerRecall = async (options: {
           isBlankCanvasDocument(current.canvas.document)
         );
       },
-      lockReason: () => (engine?.interaction.get('documentEditingLocked') ? 'editing' : null),
+      lockReason: () => (holdsDocument(engine) ? 'editing' : null),
       now: () => new Date().toISOString(),
     },
+    // Read after the paint barrier, before the restore point and the stopped runs: a draft opened meanwhile refuses.
     readTarget: () => {
       const current = liveProject();
-      if (!current || engine?.interaction.get('documentEditingLocked')) {
+      if (!current || !sameEngine() || holdsDocument(engine)) {
         return null;
       }
       return {
@@ -737,7 +750,7 @@ export const commitCanvasLayerRecall = async (options: {
     case 'unsaved':
       return { status: 'unsaved' };
     case 'gone':
-      return engine?.interaction.get('documentEditingLocked') ? { status: 'editing-locked' } : { status: 'gone' };
+      return holdsDocument(engine) ? { status: 'editing-locked' } : { status: 'gone' };
   }
 };
 
@@ -760,7 +773,7 @@ export const commitCanvasRecall = ({
     plan.problems.push('canvas-changed');
     return false;
   }
-  const engine = getCanvasEngine(target.projectId);
+  const engine = getCanvasEngine(target.projectId, target.liveEngines);
   if (engine?.interaction.get('documentEditingLocked')) {
     plan.problems.push('canvas-busy');
     return false;
@@ -836,6 +849,9 @@ export const commitCanvasRecall = ({
       if (hasAdditions && !applied) {
         plan.problems.push('canvas-limit');
       }
+    } else if (holdsDocument(engine)) {
+      // Replacing the document would discard the open draft, transform or floating selection.
+      plan.problems.push('canvas-busy');
     } else {
       const snapshotId = createItemId('canvas-recall');
       target.commands.canvas.apply(target.projectId, {

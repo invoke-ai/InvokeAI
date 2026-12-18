@@ -1,4 +1,5 @@
 import type { SocketHub } from '@platform/transport/socketHub';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { WorkbenchCommands, WorkbenchQueries } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
@@ -23,6 +24,7 @@ import type { createVideoRecallRuntime } from './videoRecallRuntime';
  */
 const attachLazyRecallRuntime = <Module>({
   area,
+  bound,
   commands,
   create,
   eventName,
@@ -32,6 +34,8 @@ const attachLazyRecallRuntime = <Module>({
   queries,
 }: {
   area: string;
+  /** At most `max` events wait for the load; each one past that goes to `reject` instead, never to the runtime. */
+  bound?: { max: number; reject: (event: PendingRecallEvent) => void };
   commands: Pick<WorkbenchCommands, 'notifications'>;
   create: (module: Module, replay: PendingRecallEvent[]) => RecallRuntime;
   eventName: string;
@@ -47,7 +51,12 @@ const attachLazyRecallRuntime = <Module>({
   const pending: PendingRecallEvent[] = [];
 
   let detachBuffer: (() => void) | null = hub.on(eventName, (payload: unknown) => {
-    pending.push({ payload, projectId: queries.getSnapshot().activeProject.id });
+    const event = { payload, projectId: queries.getSnapshot().activeProject.id };
+    if (bound && pending.length >= bound.max) {
+      bound.reject(event);
+      return;
+    }
+    pending.push(event);
     loading ??= load()
       .then((module) => {
         if (disposed) {
@@ -100,6 +109,7 @@ export const attachRecallParametersRuntime = ({
   commands,
   getSessionUserId,
   hub,
+  liveEngines,
   load = () => import('./recallParametersRuntime'),
   queries,
   reveal,
@@ -108,6 +118,8 @@ export const attachRecallParametersRuntime = ({
   commands: Pick<WorkbenchCommands, 'generation' | 'notifications' | 'widgets' | 'canvas'>;
   getSessionUserId?: () => string | null;
   hub: Pick<SocketHub, 'on'>;
+  /** The Workbench whose canvas engine a canvas recall goes through. */
+  liveEngines: LiveCanvasEngines;
   load?: () => Promise<RecallParametersRuntimeModule>;
   queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot'>;
   reveal: RecallRevealContext;
@@ -117,7 +129,16 @@ export const attachRecallParametersRuntime = ({
     area: 'recall-parameters',
     commands,
     create: (module, replay) =>
-      module.createRecallParametersRuntime({ commands, getSessionUserId, hub, queries, replay, reveal, t }),
+      module.createRecallParametersRuntime({
+        commands,
+        getSessionUserId,
+        hub,
+        liveEngines,
+        queries,
+        replay,
+        reveal,
+        t,
+      }),
     eventName: 'recall_parameters_updated',
     hub,
     load,
@@ -162,6 +183,30 @@ interface CanvasRecallRequestRuntimeModule {
 }
 
 /**
+ * Canvas recalls one editor holds unanswered, buffered or applying. Matches the backend's per-user reservation cap:
+ * a server timeout frees a reservation while the work stays queued here, so this bounds what the editor retains.
+ */
+const MAX_OUTSTANDING_CANVAS_RECALLS = 8;
+
+/** Answers requests the runtime never received; none of them reached the canvas. */
+const answerUnapplied = (
+  hub: Pick<SocketHub, 'emit'>,
+  events: readonly PendingRecallEvent[],
+  reason: 'editor_busy' | 'error'
+): void => {
+  for (const { payload } of events) {
+    const requestId = (payload as { request_id?: unknown } | null)?.request_id;
+    if (typeof requestId === 'string') {
+      hub.emit('canvas_recall_result', {
+        reason,
+        request_id: requestId,
+        status: 'failed',
+      } satisfies CanvasRecallResult);
+    }
+  }
+};
+
+/**
  * `canvas_recall_requested` → the Canvas, and this tab's registration as an editor those requests can target. The
  * backend waits on the targeted tab's answer, so a request buffered while the runtime loads still gets one when the
  * load fails or the editor closes first; closing answers every pending request before unregistering.
@@ -171,6 +216,7 @@ export const attachCanvasRecallRequestRuntime = ({
   editor,
   getSessionUserId,
   hub,
+  liveEngines,
   load = () => import('./canvasRecallRequestRuntime'),
   queries,
   reveal,
@@ -180,6 +226,7 @@ export const attachCanvasRecallRequestRuntime = ({
   editor: EditorEnvironment;
   getSessionUserId?: () => string | null;
   hub: Pick<SocketHub, 'emit' | 'on' | 'onConnectionChange'>;
+  liveEngines: LiveCanvasEngines;
   load?: () => Promise<CanvasRecallRequestRuntimeModule>;
   queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot' | 'isActiveProject'>;
   reveal: RecallRevealContext;
@@ -187,24 +234,34 @@ export const attachCanvasRecallRequestRuntime = ({
 }): RecallRuntime => {
   const runtime = attachLazyRecallRuntime({
     area: 'canvas-recall',
+    bound: {
+      max: MAX_OUTSTANDING_CANVAS_RECALLS,
+      reject: (event) => {
+        answerUnapplied(hub, [event], 'editor_busy');
+        commands.notifications.add({
+          kind: 'error',
+          message: t('widgets.canvas.externalRecall.failedBusy'),
+          title: t('widgets.canvas.externalRecall.failed'),
+        });
+      },
+    },
     commands,
     create: (module, replay) =>
-      module.createCanvasRecallRequestRuntime({ commands, getSessionUserId, hub, queries, replay, reveal, t }),
+      module.createCanvasRecallRequestRuntime({
+        commands,
+        getSessionUserId,
+        hub,
+        liveEngines,
+        maxOutstanding: MAX_OUTSTANDING_CANVAS_RECALLS,
+        queries,
+        replay,
+        reveal,
+        t,
+      }),
     eventName: 'canvas_recall_requested',
     hub,
     load,
-    onDropped: (dropped) => {
-      for (const { payload } of dropped) {
-        const requestId = (payload as { request_id?: unknown } | null)?.request_id;
-        if (typeof requestId === 'string') {
-          hub.emit('canvas_recall_result', {
-            reason: 'error',
-            request_id: requestId,
-            status: 'failed',
-          } satisfies CanvasRecallResult);
-        }
-      }
-    },
+    onDropped: (dropped) => answerUnapplied(hub, dropped, 'error'),
     queries,
   });
   const unregister = registerEditor(hub, editor);

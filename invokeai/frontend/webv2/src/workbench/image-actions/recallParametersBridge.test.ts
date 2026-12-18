@@ -2,6 +2,7 @@ import type { SocketHub } from '@platform/transport/socketHub';
 import type { WorkbenchCommands, WorkbenchQueries } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -55,11 +56,12 @@ const createDeps = () => {
     commands: {
       canvas: {} as WorkbenchCommands['canvas'],
       generation: {} as WorkbenchCommands['generation'],
-      notifications: { reportError } as unknown as WorkbenchCommands['notifications'],
+      notifications: { add: vi.fn(), reportError } as unknown as WorkbenchCommands['notifications'],
       widgets: {} as WorkbenchCommands['widgets'],
     },
     createRecallParametersRuntime,
     dispose,
+    liveEngines: createLiveCanvasEngines(),
     queries: {
       getProject: () => null,
       getSnapshot: () => ({ activeProject: active }),
@@ -226,6 +228,7 @@ describe('attachCanvasRecallRequestRuntime', () => {
         commands: deps.commands as unknown as Parameters<typeof attachCanvasRecallRequestRuntime>[0]['commands'],
         editor: { document: tab as unknown as Document, now: () => clock.now, window: page as unknown as Window },
         hub,
+        liveEngines: createLiveCanvasEngines(),
         load,
         queries: deps.queries as unknown as Parameters<typeof attachCanvasRecallRequestRuntime>[0]['queries'],
       });
@@ -269,6 +272,42 @@ describe('attachCanvasRecallRequestRuntime', () => {
     });
     // Never connected, so never registered: nothing to unregister.
     expect(emit).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects requests beyond its bound at once, buffered while loading, and hands the rest over in order', async () => {
+    const { attach, emit, socket } = createEditor();
+    let release: (module: { createCanvasRecallRequestRuntime: never }) => void = () => undefined;
+    const createCanvasRecallRequestRuntime = vi.fn(() => ({ dispose: () => undefined }));
+    const bridge = attach(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+
+    for (let index = 1; index <= 10; index += 1) {
+      socket.emit('canvas_recall_requested', { request_id: `request-${index}`, user_id: 'owner' });
+    }
+
+    expect(emit.mock.calls).toEqual(
+      [9, 10].map((index) => [
+        'canvas_recall_result',
+        { reason: 'editor_busy', request_id: `request-${index}`, status: 'failed' },
+      ])
+    );
+    release({ createCanvasRecallRequestRuntime: createCanvasRecallRequestRuntime as never });
+    await flush();
+    expect(createCanvasRecallRequestRuntime).toHaveBeenCalledWith(
+      expect.objectContaining({
+        maxOutstanding: 8,
+        replay: Array.from({ length: 8 }, (_, index) => ({
+          payload: { request_id: `request-${index + 1}`, user_id: 'owner' },
+          projectId: 'project-1',
+        })),
+      })
+    );
+    expect(emit).toHaveBeenCalledTimes(2);
+    bridge.dispose();
   });
 
   it('answers pending requests before unregistering the editor on close', () => {

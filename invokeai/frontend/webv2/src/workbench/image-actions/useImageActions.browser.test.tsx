@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   getItemStarred: vi.fn((..._args: unknown[]) => new Map<string, boolean>()),
   getProject: vi.fn(),
   getSnapshot: vi.fn(),
+  liveEngines: { owner: 'workbench' },
   getInvocationTemplatesSnapshot: vi.fn<() => InvocationTemplatesSnapshot>(),
   refreshInvocationTemplates: vi.fn<() => Promise<void>>(),
   gallerySelectItem: vi.fn(),
@@ -253,6 +254,7 @@ vi.mock('@workbench/WorkbenchContext', () => {
 
   return {
     useWorkbenchCommands: () => commands,
+    useWorkbenchLiveCanvasEngines: () => mocks.liveEngines,
     useWorkbenchQueries: () => ({
       getProject: (...args: unknown[]) => mocks.getProject(...args),
       getSnapshot: (...args: unknown[]) => ({ scopedDefaults: {}, ...(mocks.getSnapshot(...args) as object) }),
@@ -556,7 +558,7 @@ describe('canvas destinations', () => {
 
     await act(() => actionsRef.current!.sendToCanvas([galleryImage('a.png')], 'control-resized'));
 
-    expect(mocks.getCanvasEngine).toHaveBeenCalledWith('project-1');
+    expect(mocks.getCanvasEngine).toHaveBeenCalledWith('project-1', mocks.liveEngines);
     expect(mocks.importGalleryImagesToCanvas).toHaveBeenCalledWith(
       expect.objectContaining({ project: expect.objectContaining({ id: 'project-1' }) })
     );

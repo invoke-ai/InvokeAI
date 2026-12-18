@@ -8,6 +8,7 @@ import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const templatesMock = vi.hoisted(() => ({
@@ -214,6 +215,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       project,
       route,
@@ -259,6 +261,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
         scopedDefaults: {},
         models: undefined,
         owner: captureAccountScope(),
+        liveEngines: createLiveCanvasEngines(),
         prepareCanvasInvocation: vi.fn(),
         project,
         route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
@@ -328,6 +331,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       project,
       route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
@@ -349,6 +353,7 @@ describe('submitResolvedInvocation with a workflow generator', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       project,
       route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', workflowRoute),
@@ -452,6 +457,7 @@ describe('submitResolvedInvocation with a random dynamic prompt', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation,
       ...(prepend === undefined ? {} : { prepend }),
       project,
@@ -513,6 +519,7 @@ describe('submitResolvedInvocation without dynamic prompts', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       ...(prepend === undefined ? {} : { prepend }),
       project,
@@ -565,6 +572,7 @@ describe('submitResolvedInvocation without dynamic prompts', () => {
       scopedDefaults: {},
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       prepend: true,
       project,
@@ -618,6 +626,7 @@ describe('submitResolvedInvocation for Video', () => {
       scopedDefaults: {},
       models: [wanModel],
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       project,
       route: resolveInvocationRoute(
@@ -713,6 +722,7 @@ describe('submitResolvedInvocation when the prompt changes while it expands', ()
         scopedDefaults: {},
         models,
         owner: captureAccountScope(),
+        liveEngines: createLiveCanvasEngines(),
         prepareCanvasInvocation: vi.fn(),
         project,
         route: resolveInvocationRoute(
@@ -791,6 +801,7 @@ describe("submitResolvedInvocation reads the user's defaults", () => {
       },
       models: undefined,
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation,
       project,
       route,
@@ -852,6 +863,7 @@ describe('submitResolvedInvocation for Upscale', () => {
       scopedDefaults: {},
       models: [upscaler],
       owner: captureAccountScope(),
+      liveEngines: createLiveCanvasEngines(),
       prepareCanvasInvocation: vi.fn(),
       project,
       route: resolveInvocationRoute(project, { hasAutoBoard: false }, 'global', upscaleRoute, [upscaler]),

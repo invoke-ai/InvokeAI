@@ -15,7 +15,9 @@ import { describe, expect, it, vi } from 'vitest';
 const harness = vi.hoisted(() => ({ engine: null as CanvasEngine | null, project: null as Project | null }));
 
 vi.mock('@dnd-kit/core', () => ({ useDndMonitor: () => undefined }));
+const liveCanvasEngines = vi.hoisted(() => ({ commitFrame: () => false }));
 vi.mock('@workbench/WorkbenchContext', () => ({
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
   useActiveProjectId: () => harness.project!.id,
   useActiveProjectSelector: (selector: (project: Project) => unknown) => selector(harness.project!),
   useWidgetValuesSelector: (widgetId: string, selector: (values: Record<string, unknown>) => unknown) =>

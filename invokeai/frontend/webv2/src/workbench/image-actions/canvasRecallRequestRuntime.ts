@@ -1,13 +1,23 @@
 import type { AccountScope } from '@platform/state/accountLifecycle';
 import type { SocketHub } from '@platform/transport/socketHub';
 import type { CanvasLayerRecallOutcome, CanvasLayerRecallRequest } from '@workbench/canvas-operations/api';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { WorkbenchCommands, WorkbenchQueries } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
+import { getGalleryAutoAddBoardId } from '@features/gallery/contracts';
+import { canAddToCachedGalleryBoard, ensureGalleryBoardDestination } from '@features/gallery/queries';
 import { createLogger } from '@platform/logging/logger';
+import { queryClient } from '@platform/query/client';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { commitCanvasLayerRecall, getCanvasEngine, waitForCanvasEngine } from '@workbench/canvas-operations/api';
-import { getProjectWidgetValues } from '@workbench/widgetState';
+import { createNotify } from '@workbench/useNotify';
+import {
+  createRestorePointPorts,
+  offerRestorePointUndo,
+  readEditedSince,
+} from '@workbench/widgets/canvas/canvasRestoreUndo';
+import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 
 import type { PendingRecallEvent, RecallRevealContext, RecallRuntime } from './recallEventRuntime';
 
@@ -66,6 +76,8 @@ export type CanvasRecallFailureReason =
   | 'invalid_payload'
   | 'stale_document'
   | 'layers_locked'
+  | 'editor_busy'
+  | 'canvas_unavailable'
   | 'error';
 
 /**
@@ -170,7 +182,9 @@ const toLayerRequest = (event: CanvasRecallRequestedEvent): CanvasLayerRecallReq
 };
 
 const FAILURE_MESSAGES: Partial<Record<CanvasRecallFailureReason, string>> = {
+  canvas_unavailable: 'widgets.canvas.externalRecall.failedCanvasUnavailable',
   editing_locked: 'widgets.canvas.externalRecall.failedEditingLocked',
+  editor_busy: 'widgets.canvas.externalRecall.failedBusy',
   error: 'widgets.canvas.externalRecall.failedError',
   invalid_payload: 'widgets.canvas.externalRecall.failedInvalid',
   layers_locked: 'widgets.canvas.externalRecall.failedLayersLocked',
@@ -178,7 +192,7 @@ const FAILURE_MESSAGES: Partial<Record<CanvasRecallFailureReason, string>> = {
   stale_document: 'widgets.canvas.externalRecall.failedStale',
 };
 
-/** How long a request that opens the Edit layout waits for its Canvas to mount before committing without it. */
+/** How long a request that opens the Edit layout waits for its Canvas to mount; an append refuses without it. */
 const DEFAULT_ENGINE_WAIT_MS = 2000;
 
 type Failure = { failed: CanvasRecallFailureReason; message?: string };
@@ -186,7 +200,8 @@ type Applied = {
   layerIds: string[];
   removed: number;
   reason: CanvasRecallAppliedReason | null;
-  replaced: boolean;
+  /** A replace's restore point and the canvas as the replace left it; null when nothing was replaced. */
+  restoreUndo: { isEditedSince: () => boolean; pointId: string } | null;
 };
 
 /**
@@ -199,6 +214,8 @@ export const createCanvasRecallRequestRuntime = ({
   engineWaitMs = DEFAULT_ENGINE_WAIT_MS,
   getSessionUserId = () => null,
   hub,
+  liveEngines,
+  maxOutstanding,
   queries,
   replay = [],
   reveal,
@@ -209,6 +226,10 @@ export const createCanvasRecallRequestRuntime = ({
   /** The signed-in user in multi-user mode, or `null` to accept every event. */
   getSessionUserId?: () => string | null;
   hub: Pick<SocketHub, 'emit' | 'on'>;
+  /** This Workbench: only its own engine for the project takes the request, with its undo history. */
+  liveEngines: LiveCanvasEngines;
+  /** Accepted requests not answered yet, replay included; any more fail at once with `editor_busy`. */
+  maxOutstanding: number;
   queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot' | 'isActiveProject'>;
   replay?: readonly PendingRecallEvent[];
   reveal: RecallRevealContext;
@@ -230,19 +251,25 @@ export const createCanvasRecallRequestRuntime = ({
     }
   };
 
-  const fromOutcome = (outcome: CanvasLayerRecallOutcome): Applied | Failure => {
+  /** Fences the canvas right after a replace, so its Undo refuses once anything edited it since. */
+  const fenceRestorePoint = (projectId: string, pointId: string | null): Applied['restoreUndo'] =>
+    pointId === null ? null : { isEditedSince: readEditedSince(queries.getProject, projectId), pointId };
+
+  const fromOutcome = (projectId: string, outcome: CanvasLayerRecallOutcome): Applied | Failure => {
     switch (outcome.status) {
       case 'applied':
         return {
           layerIds: outcome.layerIds,
           reason: outcome.bboxRefused ? 'bbox_refused' : null,
           removed: outcome.layersRemoved,
-          replaced: outcome.restorePointId !== null,
+          restoreUndo: fenceRestorePoint(projectId, outcome.restorePointId),
         };
       case 'editing-locked':
         return { failed: 'editing_locked' };
       case 'layers-locked':
         return { failed: 'layers_locked' };
+      case 'canvas-unavailable':
+        return { failed: 'canvas_unavailable' };
       case 'gone':
         return { failed: 'stale_document' };
       case 'refused':
@@ -252,19 +279,39 @@ export const createCanvasRecallRequestRuntime = ({
     }
   };
 
-  const selectBoard = (projectId: string, boardId: string): void => {
+  const selectBoard = async (projectId: string, boardId: string, owner: AccountScope): Promise<void> => {
     const project = queries.getProject(projectId);
     commands.gallery.selectBoard(boardId, projectId);
     // While following, the selected board already is where new results go.
     if (project && getProjectWidgetValues(project, 'gallery').followSelectedBoard !== true) {
       commands.gallery.updateSettings({ autoAddBoardId: boardId }, projectId);
     }
+    if (boardId === 'none') {
+      return;
+    }
+    // The server knows the board, but runs take their board from listings that may predate it: unlisted means inbox.
+    const isDestination = await ensureGalleryBoardDestination(boardId, queryClient, owner);
+    const current = queries.getProject(projectId);
+    const destination =
+      current &&
+      getGalleryAutoAddBoardId(
+        getResolvedProjectWidgetValues(current, 'gallery', queries.getSnapshot().scopedDefaults),
+        (id) => canAddToCachedGalleryBoard(id, queryClient)
+      );
+    if (!isDestination || destination !== boardId) {
+      throw new Error('New results would not go to the recalled board.');
+    }
   };
 
   /** A step after the canvas commit; its failure is logged, and the request still counts as applied. */
-  const runPostCommitStep = (projectId: string, owner: AccountScope, step: string, run: () => void): boolean => {
+  const runPostCommitStep = async (
+    projectId: string,
+    owner: AccountScope,
+    step: string,
+    run: () => void | Promise<void>
+  ): Promise<boolean> => {
     try {
-      run();
+      await run();
       return true;
     } catch (error) {
       createLogger({ area: 'canvas-recall', namespace: 'canvas', projectId }, { owner }).warn({
@@ -303,16 +350,22 @@ export const createCanvasRecallRequestRuntime = ({
     }
 
     if (event.layout_edit) {
+      // A dropped activation (another preset chosen, or the project switched meanwhile) must not authorize the edit.
+      const layoutDropped = (): Failure => ({
+        failed: 'stale_document',
+        message: t('widgets.canvas.externalRecall.failedLayoutChanged'),
+      });
       // Choosing the preset already in use reapplies its saved arrangement; an external request must not revert it.
       if (queries.getProject(projectId)?.layout.presetId !== 'edit') {
-        await commands.layout.activatePreset('edit');
+        const activated = await commands.layout.activatePreset('edit');
+        const afterLayout = isCurrent() ?? (activated === 'edit' ? null : layoutDropped());
+        if (afterLayout) {
+          return afterLayout;
+        }
       }
-      const afterLayout = isCurrent();
-      if (afterLayout) {
-        return afterLayout;
-      }
-      await waitForCanvasEngine(projectId, engineWaitMs);
-      const afterMount = isCurrent();
+      await waitForCanvasEngine(projectId, engineWaitMs, liveEngines);
+      const afterMount =
+        isCurrent() ?? (queries.getProject(projectId)?.layout.presetId === 'edit' ? null : layoutDropped());
       if (afterMount) {
         return afterMount;
       }
@@ -329,6 +382,7 @@ export const createCanvasRecallRequestRuntime = ({
         0;
     const result: Applied | Failure = changesCanvas
       ? fromOutcome(
+          projectId,
           await commitCanvasLayerRecall({
             applyCanvasMutation: (id, mutation) => commands.canvas.apply(id, mutation),
             cancelQueueItem: (id, queueItemId) => commands.queue.cancel(id, queueItemId, null),
@@ -341,12 +395,18 @@ export const createCanvasRecallRequestRuntime = ({
               restorePoint: t('widgets.canvas.externalRecall.beforeReplace'),
             },
             onCommitted: ({ layerIds, layersRemoved, restorePointId }) =>
-              onCommitted({ layerIds, reason: null, removed: layersRemoved, replaced: restorePointId !== null }),
+              onCommitted({
+                layerIds,
+                reason: null,
+                removed: layersRemoved,
+                restoreUndo: fenceRestorePoint(projectId, restorePointId),
+              }),
+            owner: liveEngines,
             projectId,
             request,
           })
         )
-      : { layerIds: [], reason: null, removed: 0, replaced: false };
+      : { layerIds: [], reason: null, removed: 0, restoreUndo: null };
     if ('failed' in result) {
       return result;
     }
@@ -354,20 +414,21 @@ export const createCanvasRecallRequestRuntime = ({
 
     const boardId = event.board_id;
     const steps = [
-      boardId === null || runPostCommitStep(projectId, owner, 'board', () => selectBoard(projectId, boardId)),
+      boardId === null ||
+        (await runPostCommitStep(projectId, owner, 'board', () => selectBoard(projectId, boardId, owner))),
       !event.fit_viewport ||
-        runPostCommitStep(projectId, owner, 'fit-viewport', () => {
-          const engine = getCanvasEngine(projectId);
+        (await runPostCommitStep(projectId, owner, 'fit-viewport', () => {
+          const engine = getCanvasEngine(projectId, liveEngines);
           const viewportSize = engine?.viewport.getViewport().getViewportSize();
           // A canvas not laid out yet fits itself when first shown; fitting it at zero size would spend that fit.
           if (engine && viewportSize && viewportSize.width > 0 && viewportSize.height > 0) {
             engine.viewport.fitToView();
           }
-        }),
+        })),
       !changesCanvas ||
-        runPostCommitStep(projectId, owner, 'reveal', () =>
+        (await runPostCommitStep(projectId, owner, 'reveal', () =>
           bringRecallWidgetToFront({ commands, owner, projectId, queries, reveal, typeId: 'canvas' })
-        ),
+        )),
     ];
     return steps.includes(false) && result.reason === null ? { ...result, reason: 'post_commit_error' } : result;
   };
@@ -410,6 +471,13 @@ export const createCanvasRecallRequestRuntime = ({
       answer({ failed: 'account_changed' });
       return;
     }
+    // A server timeout frees the backend's reservation but not the work queued here, so the editor bounds its own.
+    if (unanswered.size >= maxOutstanding) {
+      const failure: Failure = { failed: 'editor_busy' };
+      answer(failure);
+      notifyFailure(failure);
+      return;
+    }
 
     const owner = captureAccountScope();
     // Once the canvas took the request it stays applied, whatever happens after.
@@ -447,25 +515,42 @@ export const createCanvasRecallRequestRuntime = ({
           added > 0 ? t('widgets.canvas.externalRecall.appliedLayers', { count: added }) : null,
           outcome.removed > 0 ? t('widgets.canvas.externalRecall.removedLayers', { count: outcome.removed }) : null,
         ].filter((part): part is string => part !== null);
-        if (outcome.reason === 'bbox_refused') {
-          // Notifications have no warning kind; the title tells it apart from a full success.
-          commands.notifications.add({
-            kind: 'info',
-            message: [...changes, t('widgets.canvas.externalRecall.bboxRefused')].join(' '),
-            title: t('widgets.canvas.externalRecall.bboxRefusedTitle'),
+        const bboxRefused = outcome.reason === 'bbox_refused';
+        const message = [
+          ...(changes.length > 0 || outcome.restoreUndo || bboxRefused
+            ? changes
+            : [t('widgets.canvas.externalRecall.appliedNoLayers')]),
+          outcome.restoreUndo ? t('widgets.canvas.externalRecall.replacedMessage') : null,
+          bboxRefused ? t('widgets.canvas.externalRecall.bboxRefused') : null,
+        ]
+          .filter(Boolean)
+          .join(' ');
+        // Notifications have no warning kind; the title tells a refused bbox apart from a full success.
+        const title = bboxRefused
+          ? t('widgets.canvas.externalRecall.bboxRefusedTitle')
+          : t('widgets.canvas.externalRecall.applied');
+        if (outcome.restoreUndo) {
+          // Like Clear: the replaced canvas comes back from its restore point while nothing edited it since.
+          offerRestorePointUndo({
+            isEditedSince: outcome.restoreUndo.isEditedSince,
+            message,
+            notify: createNotify(commands),
+            pointId: outcome.restoreUndo.pointId,
+            pointName: t('widgets.canvas.externalRecall.beforeReplace'),
+            ports: createRestorePointPorts({
+              applyCanvasMutation: (id, mutation) => commands.canvas.apply(id, mutation),
+              getProject: queries.getProject,
+              owner: liveEngines,
+              projectId,
+              withoutCanvas: true,
+            }),
+            projectId,
+            t,
+            title,
           });
           return;
         }
-        commands.notifications.add({
-          kind: 'success',
-          message:
-            changes.length > 0
-              ? [...changes, outcome.replaced ? t('widgets.canvas.externalRecall.replacedMessage') : null]
-                  .filter(Boolean)
-                  .join(' ')
-              : t('widgets.canvas.externalRecall.appliedNoLayers'),
-          title: t('widgets.canvas.externalRecall.applied'),
-        });
+        commands.notifications.add({ kind: bboxRefused ? 'info' : 'success', message, title });
       })
       // A failed notification must not break the chain: later requests still need their answer.
       .catch(() => undefined);

@@ -1,13 +1,19 @@
 import type { SocketHub } from '@platform/transport/socketHub';
+import type { WorkbenchState } from '@workbench/projectContracts';
+import type { WorkbenchQueueItem } from '@workbench/queueHistoryContracts';
 import type { WorkbenchCommands } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
 
+import { ensureGalleryBoardDestinations } from '@features/gallery/queries';
+import { queryClient } from '@platform/query/client';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { getDocumentLeaves } from '@workbench/canvas-engine/api';
 import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
 import { createCanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
-import { getOrCreateEngine } from '@workbench/canvas-operations/engineRegistry';
+import { getOrCreateEngine, releaseEngine } from '@workbench/canvas-operations/engineRegistry';
 import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
+import { runNotificationUndo } from '@workbench/shell/notifications/undoRegistry';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
@@ -18,6 +24,27 @@ import {
   CANVAS_RECALL_RESULT_EVENT,
   createCanvasRecallRequestRuntime,
 } from './canvasRecallRequestRuntime';
+
+const listedBoards = vi.hoisted(() => ({ ids: ['board-7'] }));
+
+vi.mock('@platform/transport/http', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The board listing, from what the server holds at the time; other reads (Uncategorized totals) find nothing.
+  apiFetchJson: (path: string) =>
+    Promise.resolve(
+      path.startsWith('/api/v1/boards/')
+        ? listedBoards.ids.map((id) => ({
+            archived: false,
+            asset_count: 0,
+            board_id: id,
+            board_name: id,
+            cover_image_name: null,
+            image_count: 0,
+            video_count: 0,
+          }))
+        : { total: 0 }
+    ),
+}));
 
 type SocketHandler = (payload: never) => void;
 
@@ -49,20 +76,51 @@ const placement = (imageName: string, x: number, y: number, name: string | null 
   y,
 });
 
+const rasterLayer = (name: string) => ({ ...placement(`${name}.png`, 0, 0, name), scale_x: 1, scale_y: 1 });
+
+/** A run still going for the canvas as it is in `state`; a replacement would stop it. */
+const withCanvasRun = (state: WorkbenchState): WorkbenchState => {
+  const project = state.projects[0]!;
+  // Only the fields the canvas-run cancellation reads; the compiled graph plays no part.
+  const run = {
+    backendBatchId: 'run-backend',
+    backendItemIds: [1],
+    cancellable: true,
+    id: 'canvas-run',
+    snapshot: {
+      canvas: { document: project.canvas.document, documentRevision: project.canvas.documentRevision },
+      destination: 'canvas',
+      presentation: { batchCount: 1, height: 64, width: 64 },
+      sourceId: 'canvas',
+      submittedAt: '2026-07-16T00:00:00.000Z',
+    },
+    status: 'running',
+  } as unknown as WorkbenchQueueItem;
+  return {
+    ...state,
+    projects: [{ ...project, queue: { ...project.queue, items: [run] } }, ...state.projects.slice(1)],
+  };
+};
+
 const setup = ({
   engineWaitMs = 0,
+  loadLayoutPresetWidgets = () => Promise.resolve(),
+  state = createInitialWorkbenchState(),
   withCommands = (commands) => commands,
   withEngine = false,
 }: {
   engineWaitMs?: number;
+  loadLayoutPresetWidgets?: () => Promise<unknown>;
+  /** Two Workbenches built from one state hold the same project id. */
+  state?: WorkbenchState;
   /** Wraps the store's commands, e.g. to make one of them fail. */
   withCommands?: (commands: WorkbenchCommands) => WorkbenchCommands;
   withEngine?: boolean;
 } = {}) => {
-  const store = createWorkbenchStore(createInitialWorkbenchState(), {
-    loadLayoutPresetWidgets: () => Promise.resolve(),
-  });
+  const store = createWorkbenchStore(state, { loadLayoutPresetWidgets });
+  const commands = withCommands(store.commands);
   const projectId = store.queries.getSnapshot().activeProject.id;
+  const liveEngines = createLiveCanvasEngines();
   const handlers = new Set<SocketHandler>();
   const results: unknown[] = [];
   const hub: Pick<SocketHub, 'emit' | 'on'> = {
@@ -79,24 +137,28 @@ const setup = ({
       return () => handlers.delete(handler);
     },
   };
-  const engine = withEngine
-    ? getOrCreateEngine(
-        projectId,
-        {
-          backend: createTestStubRasterBackend(),
-          ensureProjectOnServer: () => Promise.resolve(),
-          imageResolver: () => Promise.resolve(new Blob()),
-          mutationPort: createCanvasProjectMutationPort(store, projectId),
-          reportError: () => undefined,
-        },
-        createCanvasEngine
-      )
-    : null;
+  /** Mounts this Workbench's Canvas: an engine leased by it and writing to its store. */
+  const mountEngine = () =>
+    getOrCreateEngine(
+      projectId,
+      {
+        backend: createTestStubRasterBackend(),
+        ensureProjectOnServer: () => Promise.resolve(),
+        imageResolver: () => Promise.resolve(new Blob()),
+        liveEngines,
+        mutationPort: createCanvasProjectMutationPort({ ...store, commands }, projectId),
+        reportError: () => undefined,
+      },
+      createCanvasEngine
+    );
+  const engine = withEngine ? mountEngine() : null;
   const runtime = createCanvasRecallRequestRuntime({
-    commands: withCommands(store.commands),
+    commands,
     engineWaitMs,
     getSessionUserId: () => 'owner',
     hub,
+    liveEngines,
+    maxOutstanding: 8,
     queries: store.queries,
     reveal: { getWidgetsForRegion: () => [], isEditingText: () => false },
     t,
@@ -114,7 +176,103 @@ const setup = ({
   const layerNames = (stack: 'raster' | 'regional_guidance' | 'inpaint_mask') =>
     project().canvas.document.stacks[stack].map((node) => node.name);
 
-  return { deliver, engine, layerNames, project, projectId, results, runtime, send, store };
+  return { deliver, engine, layerNames, mountEngine, project, projectId, results, runtime, send, store };
+};
+
+/** A Workbench state whose canvas holds `names` (bottom to top), recalled by another Workbench whose Canvas closed. */
+const canvasWith = async (names: string[]) => {
+  const seeded = setup({ withEngine: true });
+  await seeded.send(request({ raster_layers: names.map(rasterLayer), request_id: 'seed' }));
+  seeded.runtime.dispose();
+  releaseEngine(seeded.projectId);
+  return { ids: (seeded.results[0] as { layer_ids: string[] }).layer_ids, seeded, state: seeded.store.getState() };
+};
+
+/** An overlay that takes synthetic pointer events, so a test can drag on the canvas like a user. */
+const createPointerSurface = (width = 100, height = 100) => {
+  const listeners = new Map<string, Set<(event: Event) => void>>();
+  const surface = createTestStubRasterBackend().createSurface(width, height);
+  const element = {
+    addEventListener: (type: string, handler: (event: Event) => void) => {
+      listeners.set(type, (listeners.get(type) ?? new Set()).add(handler));
+    },
+    getBoundingClientRect: () => ({ bottom: height, height, left: 0, right: width, top: 0, width, x: 0, y: 0 }),
+    getContext: () => surface.ctx,
+    height,
+    releasePointerCapture: () => undefined,
+    removeEventListener: (type: string, handler: (event: Event) => void) => listeners.get(type)?.delete(handler),
+    setPointerCapture: () => undefined,
+    width,
+  } as unknown as HTMLCanvasElement;
+  const drag = (from: [number, number], to: [number, number]): void => {
+    const fire = (type: string, [x, y]: [number, number], buttons: number) => {
+      const event = { button: 0, buttons, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', pressure: 0.5 };
+      for (const handler of listeners.get(type) ?? []) {
+        handler({
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+          preventDefault: () => undefined,
+          shiftKey: false,
+          timeStamp: 0,
+          ...event,
+        } as unknown as Event);
+      }
+    };
+    fire('pointerdown', from, 1);
+    fire('pointermove', to, 1);
+    fire('pointerup', to, 0);
+  };
+  return { drag, element };
+};
+
+type Engine = NonNullable<ReturnType<typeof setup>['engine']>;
+type Draft = 'text draft' | 'transform' | 'floating selection';
+
+/** Paints a stroke on the selected layer through a mounted surface, returning the pointer overlay. */
+const paintStroke = (engine: Engine) => {
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  vi.stubGlobal('cancelAnimationFrame', () => undefined);
+  vi.stubGlobal(
+    'Path2D',
+    class {
+      closePath() {}
+      lineTo() {}
+      moveTo() {}
+      quadraticCurveTo() {}
+    }
+  );
+  const overlay = createPointerSurface();
+  engine.surface.attach(createPointerSurface().element, overlay.element);
+  engine.tools.setTool('brush');
+  overlay.drag([20, 20], [40, 40]);
+  return overlay;
+};
+
+/** Prepares the canvas for a draft and returns what opens it, as a user would mid-edit. */
+const draftOpeners: Record<Draft, (engine: Engine) => () => void> = {
+  'floating selection': (engine) => {
+    const overlay = paintStroke(engine);
+    return () => {
+      engine.selection.selectAll();
+      engine.tools.setTool('move');
+      overlay.drag([30, 30], [45, 35]);
+    };
+  },
+  'text draft': (engine) => {
+    engine.tools.setTool('text');
+    return () => engine.layers.openTextCreate({ x: 10, y: 20 });
+  },
+  transform: (engine) => {
+    const layerId = getDocumentLeaves(engine.document.getDocument()!).find((layer) => layer.name === 'Old')!.id;
+    return () => expect(engine.layers.beginTransform(layerId)).toBe('started');
+  },
+};
+
+const draftOpen: Record<Draft, (engine: Engine) => boolean> = {
+  'floating selection': (engine) => engine.interaction.get('hasFloatingSelection'),
+  'text draft': (engine) => engine.interaction.get('textEditSession')?.mode === 'create',
+  transform: (engine) => engine.interaction.get('transformSession') !== null,
 };
 
 describe('createCanvasRecallRequestRuntime', () => {
@@ -125,6 +283,9 @@ describe('createCanvasRecallRequestRuntime', () => {
   afterEach(() => {
     // Disposes the engines the default registry holds.
     accountLifecycle.invalidate();
+    queryClient.clear();
+    listedBoards.ids = ['board-7'];
+    vi.unstubAllGlobals();
   });
 
   it('appends raster, regional and mask layers as one undo step, then the frame as another', async () => {
@@ -282,22 +443,10 @@ describe('createCanvasRecallRequestRuntime', () => {
     runtime.dispose();
   });
 
-  it('removes layers without a mounted canvas, and refuses to remove a locked one', async () => {
-    const { layerNames, project, projectId, results, runtime, send, store } = setup();
-    const raster = (name: string) => ({ ...placement(`${name}.png`, 0, 0, name), scale_x: 1, scale_y: 1 });
-    await send(request({ raster_layers: [raster('Gone'), raster('Locked')] }));
-    const [gone, locked] = (results[0] as { layer_ids: string[] }).layer_ids;
-
-    await send(request({ remove_layer_ids: [gone], request_id: 'remove' }));
-    expect(results.at(-1)).toEqual({
-      layer_ids: [],
-      layers_added: 0,
-      layers_removed: 1,
-      reason: null,
-      request_id: 'remove',
-      status: 'applied',
-    });
-    expect(layerNames('raster')).not.toContain('Gone');
+  it('refuses to remove a locked layer, changing nothing', async () => {
+    const { project, projectId, results, runtime, send, store } = setup({ withEngine: true });
+    await send(request({ raster_layers: [rasterLayer('Locked')] }));
+    const [locked] = (results[0] as { layer_ids: string[] }).layer_ids;
 
     store.commands.canvas.apply(projectId, {
       enabledUpdates: [],
@@ -305,7 +454,7 @@ describe('createCanvasRecallRequestRuntime', () => {
       type: 'applyCanvasLayerStackMutation',
     });
     const before = project().canvas.document;
-    await send(request({ raster_layers: [raster('New')], remove_layer_ids: [locked], request_id: 'locked' }));
+    await send(request({ raster_layers: [rasterLayer('New')], remove_layer_ids: [locked], request_id: 'locked' }));
 
     expect(results.at(-1)).toEqual({ reason: 'layers_locked', request_id: 'locked', status: 'failed' });
     expect(project().canvas.document).toBe(before);
@@ -344,22 +493,149 @@ describe('createCanvasRecallRequestRuntime', () => {
     runtime.dispose();
   });
 
-  it('commits through the project without a mounted canvas', async () => {
-    const { layerNames, results, runtime, send } = setup();
-
-    await send(request({ raster_layers: [{ ...placement('a.png', 0, 0, 'Recalled'), scale_x: 1, scale_y: 1 }] }));
-
-    expect(results).toEqual([
-      {
-        layer_ids: [expect.any(String)],
-        layers_added: 1,
-        layers_removed: 0,
-        reason: null,
-        request_id: 'request-1',
-        status: 'applied',
+  it('offers Clear’s Undo for a replace, even one adding no layers, restoring the canvas only while unedited', async () => {
+    const state = createInitialWorkbenchState();
+    const project0 = state.projects[0]!;
+    const staged = {
+      height: 64,
+      imageName: 'staged.png',
+      imageUrl: '',
+      placement: { height: 64, opacity: 1, width: 64, x: 0, y: 0 },
+      queuedAt: '2026-07-16T00:00:00.000Z',
+      sourceQueueItemId: 'earlier-run',
+      thumbnailUrl: '',
+      width: 64,
+    };
+    const { layerNames, project, results, runtime, send, store } = setup({
+      state: {
+        ...state,
+        projects: [
+          {
+            ...project0,
+            canvas: { ...project0.canvas, stagingArea: { ...project0.canvas.stagingArea, pendingImages: [staged] } },
+          },
+        ],
       },
+      withEngine: true,
+    });
+    const undoOfLatest = () => {
+      const action = store.queries.getSnapshot().notifications[0]?.actions?.find(({ kind }) => kind === 'undo');
+      return action && 'undoId' in action ? action.undoId : undefined;
+    };
+    await send(request({ raster_layers: [rasterLayer('Old')], request_id: 'seed' }));
+
+    await send(request({ mode: 'replace', request_id: 'replace' }));
+    expect(results.at(-1)).toMatchObject({ layers_added: 0, request_id: 'replace', status: 'applied' });
+    expect(layerNames('raster')).toEqual([]);
+    expect(project().canvas.stagingArea.pendingImages).toEqual([]);
+    runNotificationUndo(undoOfLatest()!);
+    await vi.waitFor(() => expect(layerNames('raster')).toEqual(['Old']));
+    expect(project().canvas.stagingArea.pendingImages).toEqual([staged]);
+
+    await send(request({ mode: 'replace', raster_layers: [rasterLayer('New')], request_id: 'again' }));
+    const undo = undoOfLatest()!;
+    await send(request({ raster_layers: [rasterLayer('Later')], request_id: 'later' }));
+    runNotificationUndo(undo);
+    await vi.waitFor(() =>
+      expect(store.queries.getSnapshot().notifications[0]).toMatchObject({
+        message: 'widgets.canvas.restorePoints.changedSinceMessage',
+        title: 'widgets.canvas.restorePoints.notRestored',
+      })
+    );
+    expect(layerNames('raster')).toEqual(['Later', 'New']);
+    runtime.dispose();
+  });
+
+  it('offers no Undo for a replace of a blank canvas', async () => {
+    const { project, runtime, send, store } = setup({ withEngine: true });
+
+    await send(request({ mode: 'replace', raster_layers: [rasterLayer('New')] }));
+
+    expect(project().canvas.snapshots).toEqual([]);
+    expect(store.queries.getSnapshot().notifications[0]).toMatchObject({ kind: 'success' });
+    expect(store.queries.getSnapshot().notifications[0]?.actions ?? []).toEqual([]);
+    runtime.dispose();
+  });
+
+  it.each([
+    ['adds layers', (ids: string[]) => ({ raster_layers: [rasterLayer('New')], remove_layer_ids: ids.slice(0, 1) })],
+    ['only removes layers', (ids: string[]) => ({ remove_layer_ids: ids.slice(0, 1) })],
+    ['only sets the frame', () => ({ bbox: { height: 256, width: 256, x: 8, y: 8 } })],
+  ])('refuses an append that %s while its Canvas is not mounted, changing nothing', async (_, edit) => {
+    const { ids, state } = await canvasWith(['Old']);
+    const { project, results, runtime, send, store } = setup({ engineWaitMs: 20, state: withCanvasRun(state) });
+    const before = project().canvas;
+
+    await send(request({ ...edit(ids), board_id: 'board-7' }));
+
+    expect(results).toEqual([{ reason: 'canvas_unavailable', request_id: 'request-1', status: 'failed' }]);
+    expect(project().canvas).toBe(before);
+    expect(project().queue.items.map((item) => [item.id, item.status])).toEqual([['canvas-run', 'running']]);
+    // Refused before anything changed: the board stays as it was too.
+    expect(getProjectWidgetValues(project(), 'gallery').selectedBoardId).not.toBe('board-7');
+    expect(store.queries.getSnapshot().notifications[0]).toMatchObject({
+      message: 'widgets.canvas.externalRecall.failedCanvasUnavailable',
+    });
+    runtime.dispose();
+  });
+
+  it('applies through the Canvas the Edit layout mounts, so Undo takes back the frame, then the layer changes', async () => {
+    const { ids, seeded } = await canvasWith(['Old 1', 'Old 2']);
+    const [old1, old2] = ids;
+    seeded.store.commands.canvas.apply(seeded.projectId, {
+      enabledUpdates: [],
+      selectedLayerId: old1!,
+      type: 'applyCanvasLayerStackMutation',
+    });
+    const { deliver, layerNames, mountEngine, project, results, runtime } = setup({
+      engineWaitMs: 5000,
+      state: seeded.store.getState(),
+    });
+    const before = project().canvas.document;
+    expect(before.selectedLayerId).toBe(old1);
+
+    deliver(
+      request({
+        bbox: { height: 256, width: 256, x: 8, y: 8 },
+        layout_edit: true,
+        raster_layers: [rasterLayer('New')],
+        remove_layer_ids: [old2],
+      })
+    );
+    await vi.waitFor(() => expect(project().layout.presetId).toBe('edit'));
+    const engine = mountEngine();
+    await vi.waitFor(() => expect(results).toHaveLength(1));
+
+    expect(results[0]).toMatchObject({ layers_added: 1, layers_removed: 1, status: 'applied' });
+    expect(layerNames('raster')).toEqual(['New', 'Old 1']);
+    expect(engine.history.getEntries().past).toEqual([
+      'widgets.canvas.externalRecall.layersStep',
+      'widgets.canvas.externalRecall.bboxStep',
     ]);
-    expect(layerNames('raster')).toContain('Recalled');
+    await engine.history.undo();
+    expect(project().canvas.document.bbox).toEqual(before.bbox);
+    expect(layerNames('raster')).toEqual(['New', 'Old 1']);
+    await engine.history.undo();
+    expect(project().canvas.document.stacks).toEqual(before.stacks);
+    expect(project().canvas.document.selectedLayerId).toBe(old1);
+    runtime.dispose();
+  });
+
+  it('replaces the canvas without a mounted Canvas, keeping the replaced one in a restore point Undo brings back', async () => {
+    const { state } = await canvasWith(['Old']);
+    const { layerNames, project, results, runtime, send, store } = setup({ state });
+    const before = project().canvas.document;
+
+    await send(
+      request({ bbox: { height: 256, width: 256, x: 8, y: 8 }, mode: 'replace', raster_layers: [rasterLayer('New')] })
+    );
+
+    expect(results[0]).toMatchObject({ layers_added: 1, status: 'applied' });
+    expect(layerNames('raster')).toEqual(['New']);
+    const undo = store.queries.getSnapshot().notifications[0]?.actions?.find(({ kind }) => kind === 'undo');
+    runNotificationUndo(undo && 'undoId' in undo ? undo.undoId : '');
+    await vi.waitFor(() => expect(layerNames('raster')).toEqual(['Old']));
+    expect(project().canvas.document.bbox).toEqual(before.bbox);
     runtime.dispose();
   });
 
@@ -373,6 +649,7 @@ describe('createCanvasRecallRequestRuntime', () => {
             mutation.type !== 'setCanvasBbox' && commands.canvas.apply(projectId, mutation, origin),
         },
       }),
+      withEngine: true,
     });
     const before = project().canvas.document.bbox;
 
@@ -405,19 +682,9 @@ describe('createCanvasRecallRequestRuntime', () => {
   });
 
   it('keeps a request applied when a step after its canvas commit throws, and answers the next one', async () => {
-    let failing: 'bbox' | 'board' = 'bbox';
-    const { layerNames, results, runtime, send } = setup({
+    const { engine, layerNames, results, runtime, send } = setup({
       withCommands: (commands) => ({
         ...commands,
-        canvas: {
-          ...commands.canvas,
-          apply: (projectId, mutation, origin) => {
-            if (failing === 'bbox' && mutation.type === 'setCanvasBbox') {
-              throw new Error('frame commit crashed');
-            }
-            return commands.canvas.apply(projectId, mutation, origin);
-          },
-        },
         gallery: {
           ...commands.gallery,
           selectBoard: () => {
@@ -425,11 +692,18 @@ describe('createCanvasRecallRequestRuntime', () => {
           },
         },
       }),
+      withEngine: true,
+    });
+    const commitStructural = engine!.layers.commitStructural;
+    vi.spyOn(engine!.layers, 'commitStructural').mockImplementation((label, forward, inverse) => {
+      if (forward.type === 'setCanvasBbox') {
+        throw new Error('frame commit crashed');
+      }
+      return commitStructural(label, forward, inverse);
     });
     const raster = (name: string) => [{ ...placement(`${name}.png`, 0, 0, name), scale_x: 1, scale_y: 1 }];
 
     await send(request({ bbox: { height: 512, width: 512, x: 0, y: 0 }, raster_layers: raster('First') }));
-    failing = 'board';
     await send(request({ board_id: 'board-7', raster_layers: raster('Second'), request_id: 'request-2' }));
 
     expect(results).toEqual([
@@ -470,6 +744,149 @@ describe('createCanvasRecallRequestRuntime', () => {
     runtime.dispose();
   });
 
+  it.each([false, true])(
+    'routes the next run to a board created after its listing was read (following the selected board: %s)',
+    async (followSelectedBoard) => {
+      const { project, projectId, results, runtime, send, store } = setup();
+      store.commands.gallery.updateSettings({ followSelectedBoard }, projectId);
+      await ensureGalleryBoardDestinations(queryClient);
+      listedBoards.ids = ['board-new', 'board-7'];
+
+      await send(request({ board_id: 'board-new' }));
+      store.commands.generation.submitModelOnlyUpscale({
+        backendSupportsCancellation: true,
+        image: { height: 64, image_name: 'input.png', width: 64 },
+        projectId,
+        scale: 'native',
+        sourceMetadata: {},
+        upscaleModel: {
+          base: 'any',
+          file_size: 1,
+          format: 'checkpoint',
+          hash: 'upscaler-hash',
+          key: 'upscaler',
+          name: 'upscaler',
+          path: 'upscaler',
+          scale: 4,
+          source: 'upscaler',
+          source_type: 'path',
+          type: 'spandrel_image_to_image',
+        },
+      });
+
+      expect(results).toEqual([
+        { layer_ids: [], layers_added: 0, layers_removed: 0, reason: null, request_id: 'request-1', status: 'applied' },
+      ]);
+      expect(project().queue.items[0]?.snapshot).toMatchObject({ galleryBoardId: 'board-new' });
+      runtime.dispose();
+    }
+  );
+
+  it('does not count a recall applied in full when new results still would not reach its board', async () => {
+    const { results, runtime, send } = setup();
+
+    await send(request({ board_id: 'board-unlisted' }));
+
+    expect(results).toEqual([
+      expect.objectContaining({ reason: 'post_commit_error', request_id: 'request-1', status: 'applied' }),
+    ]);
+    runtime.dispose();
+  });
+
+  it.each([
+    [
+      'the user stays on the current preset',
+      (store: ReturnType<typeof setup>['store']) => {
+        store.commands.layout.cancelPresetActivation();
+      },
+    ],
+    [
+      'the user picks another preset',
+      (store: ReturnType<typeof setup>['store']) => {
+        void store.commands.layout.activatePreset('automate');
+      },
+    ],
+    [
+      'the project switches away and back',
+      (store: ReturnType<typeof setup>['store'], projectId: string) => {
+        store.commands.projects.create();
+        store.commands.projects.switchTo(projectId);
+      },
+    ],
+  ])('refuses a replace whose Edit layout was dropped because %s', async (_, interrupt) => {
+    const loads: (() => void)[] = [];
+    const { deliver, layerNames, project, projectId, results, runtime, send, store } = setup({
+      loadLayoutPresetWidgets: () =>
+        new Promise<void>((resolve) => {
+          loads.push(resolve);
+        }),
+      state: withCanvasRun(createInitialWorkbenchState()),
+      withEngine: true,
+    });
+    await send(request({ raster_layers: [rasterLayer('Old')], request_id: 'seed' }));
+    const before = project().canvas.document;
+
+    deliver(request({ layout_edit: true, mode: 'replace', raster_layers: [rasterLayer('New')] }));
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+    interrupt(store, projectId);
+    for (const load of loads) {
+      load();
+    }
+    await vi.waitFor(() => expect(results).toHaveLength(2));
+
+    expect(results[1]).toEqual({ reason: 'stale_document', request_id: 'request-1', status: 'failed' });
+    expect(project().layout.presetId).not.toBe('edit');
+    expect(layerNames('raster')).toEqual(['Old']);
+    expect(project().canvas.document).toBe(before);
+    expect(project().canvas.snapshots).toEqual([]);
+    expect(project().queue.items.map((item) => [item.id, item.status])).toEqual([['canvas-run', 'running']]);
+    runtime.dispose();
+  });
+
+  it('rejects requests beyond its bound at once while one holds the canvas, then applies the accepted ones in order', async () => {
+    const { deliver, engine, layerNames, results, runtime, send } = setup({ withEngine: true });
+    let releaseBarrier: () => void = () => undefined;
+    vi.spyOn(engine!.lifecycle, 'flushPendingUploads').mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseBarrier = resolve;
+        })
+    );
+    const raster = (index: number) => request({ raster_layers: [rasterLayer(`R${index}`)], request_id: `r${index}` });
+
+    deliver(request({ mode: 'replace', raster_layers: [rasterLayer('New')], request_id: 'r1' }));
+    for (let index = 2; index <= 10; index += 1) {
+      deliver(raster(index));
+    }
+    // The backend gives up on accepted requests after its timeout; the editor must not take more in their place.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    await send(raster(11));
+
+    const busy = (index: number) => ({ reason: 'editor_busy', request_id: `r${index}`, status: 'failed' });
+    expect(results).toEqual([busy(9), busy(10), busy(11)]);
+
+    releaseBarrier();
+    await vi.waitFor(() => expect(results).toHaveLength(11));
+    expect(results.slice(3).map((result) => (result as { request_id: string; status: string }).request_id)).toEqual([
+      'r1',
+      'r2',
+      'r3',
+      'r4',
+      'r5',
+      'r6',
+      'r7',
+      'r8',
+    ]);
+    expect(results.slice(3)).toEqual(Array(8).fill(expect.objectContaining({ status: 'applied' })));
+    expect(layerNames('raster')).toEqual(['R8', 'R7', 'R6', 'R5', 'R4', 'R3', 'R2', 'New']);
+
+    await send(raster(12));
+    expect(results.at(-1)).toMatchObject({ request_id: 'r12', status: 'applied' });
+    runtime.dispose();
+  });
+
   it('answers each refused request once without changing the canvas', async () => {
     const { project, results, runtime, send } = setup();
     const before = project().canvas;
@@ -499,6 +916,79 @@ describe('createCanvasRecallRequestRuntime', () => {
 
     expect(results).toEqual([{ reason: 'editing_locked', request_id: 'request-1', status: 'failed' }]);
     expect(project().canvas.document).toBe(before);
+    runtime.dispose();
+  });
+
+  it('writes only to its own Workbench when another released an engine for the same project', async () => {
+    const state = createInitialWorkbenchState();
+    const previous = setup({ state, withEngine: true });
+    previous.runtime.dispose();
+    releaseEngine(previous.projectId);
+    const before = previous.project().canvas.document;
+    const { deliver, mountEngine, project, projectId, results, runtime, send } = setup({ engineWaitMs: 5000, state });
+    expect(projectId).toBe(previous.projectId);
+
+    await send(request({ raster_layers: [rasterLayer('Headless')] }));
+    // Opening Edit mounts this Workbench's Canvas; the request waits for that engine, not the released one.
+    deliver(request({ layout_edit: true, raster_layers: [rasterLayer('Mounted')], request_id: 'edit' }));
+    await vi.waitFor(() => expect(project().layout.presetId).toBe('edit'));
+    const engine = mountEngine();
+    await vi.waitFor(() => expect(results).toHaveLength(2));
+
+    expect(results).toEqual([
+      // The released engine is not this Workbench's: without its own Canvas the append is refused.
+      { reason: 'canvas_unavailable', request_id: 'request-1', status: 'failed' },
+      expect.objectContaining({ layers_added: 1, request_id: 'edit', status: 'applied' }),
+    ]);
+    expect(previous.project().canvas.document).toBe(before);
+    const leaves = getDocumentLeaves(project().canvas.document);
+    const nameOf = (id: string) => leaves.find((layer) => layer.id === id)?.name;
+    expect((results[1] as { layer_ids: string[] }).layer_ids.map(nameOf)).toEqual(['Mounted']);
+    expect(engine.history.getEntries().past).toEqual(['widgets.canvas.externalRecall.layersStep']);
+    runtime.dispose();
+  });
+
+  it.each(
+    (['text draft', 'transform', 'floating selection'] as const).flatMap((draft) =>
+      (['on arrival', 'while the canvas saves'] as const).map((when) => [draft, when] as const)
+    )
+  )('refuses to replace the canvas over a %s opened %s, keeping it, the canvas and runs', async (draft, when) => {
+    const { state: seeded } = await canvasWith(['Old']);
+    // With nothing selected, a brush stroke paints a new layer of its own rather than the recalled image.
+    const [project0, ...others] = seeded.projects;
+    const state = withCanvasRun({
+      ...seeded,
+      projects: [
+        {
+          ...project0!,
+          canvas: { ...project0!.canvas, document: { ...project0!.canvas.document, selectedLayerId: null } },
+        },
+        ...others,
+      ],
+    });
+    const { engine, project, results, runtime, send } = setup({ state, withEngine: true });
+    const openDraft = draftOpeners[draft](engine!);
+    // The document as the user left it once the draft is open; opening a transform selects its layer.
+    let before = project().canvas.document;
+    if (when === 'on arrival') {
+      openDraft();
+      before = project().canvas.document;
+    } else {
+      vi.spyOn(engine!.lifecycle, 'flushPendingUploads').mockImplementation(() => {
+        openDraft();
+        before = project().canvas.document;
+        return Promise.resolve();
+      });
+    }
+    expect(engine!.document.holdsUnfinishedEdit()).toBe(when === 'on arrival');
+
+    await send(request({ mode: 'replace', raster_layers: [rasterLayer('New')] }));
+
+    expect(results).toEqual([{ reason: 'editing_locked', request_id: 'request-1', status: 'failed' }]);
+    expect(draftOpen[draft](engine!)).toBe(true);
+    expect(project().canvas.document).toBe(before);
+    expect(project().canvas.snapshots).toEqual([]);
+    expect(project().queue.items.map((item) => [item.id, item.status])).toEqual([['canvas-run', 'running']]);
     runtime.dispose();
   });
 

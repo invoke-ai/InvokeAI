@@ -13,6 +13,7 @@ import { createEngineRegistry } from '@workbench/canvas-operations/engineRegistr
 import { createEmptyCanvasState } from '@workbench/canvasMigration';
 import { FocusRegionProvider, useFocusRegionProps } from '@workbench/focusRegions';
 import { createTestFocusController } from '@workbench/focusRegions.testing';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { WorkbenchFocusProvider } from '@workbench/WorkbenchRuntime';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
 import { act, StrictMode, useRef, useState } from 'react';
@@ -97,6 +98,9 @@ const createTrackedRoot = (host: HTMLDivElement) => {
   return { root, unmount };
 };
 
+/** The Workbench every engine in this suite belongs to. */
+const liveEngines = createLiveCanvasEngines();
+
 const createEngineDeps = (state: CanvasStateContractV3): EngineDeps => {
   const listeners = new Set<() => void>();
   const mutationPort: CanvasProjectMutationPort = {
@@ -112,6 +116,7 @@ const createEngineDeps = (state: CanvasStateContractV3): EngineDeps => {
     getMainModelBase: () => null,
     ensureProjectOnServer: () => Promise.resolve(),
     imageResolver: () => Promise.resolve(new Blob()),
+    liveEngines,
     mutationPort,
     reportError: () => undefined,
   };
@@ -172,7 +177,7 @@ describe('CanvasSurface browser lifecycle', () => {
     const originalDeadline = releasedAt + gracePeriodMs;
     await delay(Math.max(0, originalDeadline - performance.now()) + 20);
     expect(performance.now()).toBeGreaterThan(originalDeadline);
-    expect(registry.getEngine('project-a')).toBe(projectA);
+    expect(registry.getEngine('project-a', liveEngines)).toBe(projectA);
     expect(disposeA).not.toHaveBeenCalled();
     expect(projectA.lifecycle.getLifecycleState()).toBe('active');
 
@@ -232,8 +237,8 @@ describe('CanvasSurface browser lifecycle', () => {
     expect(detachB).toHaveBeenCalled();
 
     await delay(gracePeriodMs + 20);
-    expect(registry.getEngine('project-a')).toBeUndefined();
-    expect(registry.getEngine('project-b')).toBeUndefined();
+    expect(registry.getEngine('project-a', liveEngines)).toBeUndefined();
+    expect(registry.getEngine('project-b', liveEngines)).toBeUndefined();
   });
 });
 

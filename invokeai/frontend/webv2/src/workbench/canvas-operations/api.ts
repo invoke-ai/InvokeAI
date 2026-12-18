@@ -14,6 +14,7 @@ export {
   importGalleryImagesToCanvas,
   commitCanvasLayerRecall,
   commitCanvasRecall,
+  createProjectDocumentEngine,
   prepareLegacyCanvasMetadata,
   type CanvasLayerRecallOutcome,
   type CanvasLayerRecallRequest,

@@ -4,6 +4,7 @@ import type { SocketHub } from '@platform/transport/socketHub';
 import type { TFunction } from 'i18next';
 
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,6 +87,7 @@ const createRuntime = (
   createRecallParametersRuntime({
     commands: store.commands,
     hub,
+    liveEngines: createLiveCanvasEngines(),
     queries: store.queries,
     reveal: { getWidgetsForRegion: () => [], isEditingText: () => false },
     t,

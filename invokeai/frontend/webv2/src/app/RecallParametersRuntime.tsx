@@ -7,7 +7,7 @@ import {
   attachRecallParametersRuntime,
   attachVideoRecallRuntime,
 } from '@workbench/image-actions/recallParametersBridge';
-import { useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
+import { useWorkbenchInternalStore, useWorkbenchLiveCanvasEngines } from '@workbench/WorkbenchContext';
 import { useWorkbenchWidgetRegistry } from '@workbench/WorkbenchWidgetRegistryContext';
 import { useTranslation } from 'react-i18next';
 
@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
  */
 export const RecallParametersRuntime = () => {
   const store = useWorkbenchInternalStore();
+  const liveEngines = useWorkbenchLiveCanvasEngines();
   const { getWidgetsForRegion } = useWorkbenchWidgetRegistry();
   // Captured once at mount; i18next resolves it against the current language at each call.
   const { t } = useTranslation();
@@ -31,6 +32,7 @@ export const RecallParametersRuntime = () => {
       commands: store.commands,
       getSessionUserId,
       hub: socketHub,
+      liveEngines,
       queries: store.queries,
       reveal,
       t,
@@ -48,6 +50,7 @@ export const RecallParametersRuntime = () => {
       editor: { document, window },
       getSessionUserId,
       hub: socketHub,
+      liveEngines,
       queries: store.queries,
       reveal,
       t,

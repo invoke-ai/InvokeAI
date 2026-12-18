@@ -2,6 +2,7 @@ import type { ModelConfig } from '@features/models';
 import type { QueueGenerationMeta } from '@features/queue/contracts';
 import type { ImageRecallKind } from '@workbench/image-actions';
 import type * as CanvasRecallModule from '@workbench/image-actions/canvasRecall';
+import type { LiveCanvasEngines } from '@workbench/projects/projectAssets';
 import type { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
 import type { WorkbenchCommands, WorkbenchQueries } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
@@ -24,6 +25,8 @@ import {
 /** What a queue item recall writes through, and how it reports: the Workbench's commands, read side and notices. */
 export interface QueueItemRecallContext {
   commands: WorkbenchCommands;
+  /** The Workbench whose canvas engine a canvas recall goes through. */
+  liveEngines: LiveCanvasEngines;
   notify: { info(title: string, description?: string): void; success(title: string, description?: string): void };
   openWidget: ReturnType<typeof useOpenWorkbenchWidget>;
   queries: WorkbenchQueries;
@@ -52,7 +55,7 @@ export const executeQueueItemRecall = async ({
   /** Null when this browser kept no snapshot for the item. */
   snapshot: LocalRecallSnapshot | null;
 }): Promise<void> => {
-  const { commands, notify, openWidget, queries, t } = context;
+  const { commands, liveEngines, notify, openWidget, queries, t } = context;
   const { generation, widgets } = commands;
   const owner = captureAccountScope();
   const originalProject = queries.getSnapshot().activeProject;
@@ -129,6 +132,7 @@ export const executeQueueItemRecall = async ({
           canvasPlan,
           {
             commands,
+            liveEngines,
             projectId: originalProject.id,
             getProject: () => queries.getProject(originalProject.id) ?? null,
           },
@@ -163,6 +167,7 @@ export const executeQueueItemRecall = async ({
             expectedDocument: originalProject.canvas.document,
             target: {
               commands,
+              liveEngines,
               projectId: originalProject.id,
               getProject: () =>
                 queries.isActiveProject(originalProject.id) ? (queries.getProject(originalProject.id) ?? null) : null,
@@ -194,6 +199,7 @@ export const executeQueueItemRecall = async ({
       canvasPlan,
       {
         commands,
+        liveEngines,
         projectId: originalProject.id,
         getProject: () => queries.getProject(originalProject.id) ?? null,
       },

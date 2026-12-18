@@ -5,19 +5,25 @@ Image records and files are real (SQLite and disk). The editor tab is a socket r
 handler the tab's `canvas_recall_result` message reaches.
 """
 
+import asyncio
 import io
+import threading
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Optional
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.routers import canvas_recall
 from invokeai.app.api.sockets import MAX_PENDING_CANVAS_RECALLS_PER_USER, SocketIO
 from invokeai.app.api_app import app
+from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.board_records.board_records_common import BoardChanges, BoardVisibility
 from invokeai.app.services.image_files.image_files_disk import DiskImageFileStorage
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
@@ -28,6 +34,11 @@ from tests.app.routers.conftest import _PATCHED_API_DEPENDENCIES_MODULES
 from tests.fixtures.sqlite_database import sqlite_cursor
 
 RECALL = "/api/v1/recall/canvas/default"
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
 
 
 class MockApiDependencies(ApiDependencies):
@@ -100,6 +111,17 @@ def _store_image(invoker: Invoker, image: Image.Image, user_id: str = "system") 
     ).image_name
 
 
+def _stored_pixels(invoker: Invoker, image_name: str) -> list[Any]:
+    """The image's pixels as stored on disk, bypassing the storage's in-memory cache."""
+    with Image.open(invoker.services.images.get_path(image_name)) as image:
+        rgba = image.convert("RGBA")
+        return [rgba.getpixel((x, y)) for y in range(rgba.height) for x in range(rgba.width)]
+
+
+def _stored_files(images: DiskImageFileStorage) -> set[Path]:
+    return {*images.iter_image_paths(), *images.iter_thumbnail_paths()}
+
+
 def _image_count(db: Database) -> int:
     with sqlite_cursor(db) as cursor:
         cursor.execute("SELECT COUNT(*) FROM images;")
@@ -149,13 +171,13 @@ class TestOutcomes:
     def test_an_append_removes_layers_and_answers_with_the_ids_it_added(
         self, invoker: Invoker, client: TestClient, editor: Editor
     ) -> None:
-        _save_record(invoker, "a.png")
+        image = _store_image(invoker, Image.new("RGB", (8, 8)))
         editor.register("tab")
         editor.replies(status="applied", layers_added=1, layer_ids=["new-layer"], layers_removed=1)
 
         response = client.post(
             RECALL,
-            json={"raster_layers": [{"image_name": "a.png"}], "remove_layer_ids": ["old-1", "old-2", "old-1"]},
+            json={"raster_layers": [{"image_name": image}], "remove_layer_ids": ["old-1", "old-2", "old-1"]},
         )
 
         assert _sent_payload(editor)["remove_layer_ids"] == ["old-1", "old-2"]
@@ -205,7 +227,7 @@ class TestPayload:
     def test_raster_layers_carry_native_size_and_resolved_scale(
         self, invoker: Invoker, client: TestClient, editor: Editor
     ) -> None:
-        _save_record(invoker, "wide.png", width=200, height=100)
+        wide = _store_image(invoker, Image.new("RGB", (200, 100)))
         editor.register("tab")
         editor.replies(status="applied", layers_added=4)
 
@@ -217,11 +239,11 @@ class TestPayload:
                 "fit_viewport": True,
                 "bbox": {"x": -8, "y": 16, "width": 1024, "height": 768},
                 "raster_layers": [
-                    {"image_name": "wide.png"},
-                    {"image_name": "wide.png", "x": 10, "y": -20, "width": 400},
-                    {"image_name": "wide.png", "height": 50, "name": "Half"},
-                    {"image_name": "wide.png", "width": 100, "height": 300},
-                    {"image_name": "wide.png", "scale": 1.5},
+                    {"image_name": wide},
+                    {"image_name": wide, "x": 10, "y": -20, "width": 400},
+                    {"image_name": wide, "height": 50, "name": "Half"},
+                    {"image_name": wide, "width": 100, "height": 300},
+                    {"image_name": wide, "scale": 1.5},
                 ],
             },
         )
@@ -321,6 +343,21 @@ class TestMaskNormalization:
         converted = invoker.services.images.get_pil_image(_sent_payload(editor)["inpaint_masks"][0]["image_name"])
         assert [converted.getpixel((x, 0))[3] for x in range(2)] == [0, 255]
 
+    @pytest.mark.parametrize("mask_mode", ["auto", "luminance"])
+    def test_a_16_bit_grayscale_mask_keeps_its_gradient(
+        self, invoker: Invoker, client: TestClient, editor: Editor, mask_mode: str
+    ) -> None:
+        source = Image.fromarray(np.array([[0, 256, 32768, 65535]], dtype=np.uint16))
+        upload = client.post(f"{RECALL}/mask/upload", files={"file": ("mask.png", _png(source), "image/png")})
+        mask = upload.json()["image_name"]
+        editor.register("tab")
+        editor.replies(status="applied")
+
+        client.post(RECALL, json={"inpaint_masks": [{"mask_image_name": mask, "mask_mode": mask_mode}]})
+
+        converted = _sent_payload(editor)["inpaint_masks"][0]["image_name"]
+        assert [alpha for *_, alpha in _stored_pixels(invoker, converted)] == [0, 1, 128, 255]
+
     @pytest.mark.parametrize(
         ("image", "converted"),
         [
@@ -395,6 +432,8 @@ class TestMaskCleanup:
             ({"status": "failed"}, True),
             ({"status": "failed", "reason": "project_mismatch"}, False),
             ({"status": "failed", "reason": "layers_locked"}, False),
+            ({"status": "failed", "reason": "editor_busy"}, False),
+            ({"status": "failed", "reason": "canvas_unavailable"}, False),
         ],
         ids=[
             "applied-keeps",
@@ -403,6 +442,8 @@ class TestMaskCleanup:
             "failed-no-reason-keeps",
             "failed-early-deletes",
             "failed-locked-deletes",
+            "failed-busy-deletes",
+            "failed-canvas-unavailable-deletes",
         ],
     )
     def test_a_converted_mask_is_kept_only_if_the_tab_may_have_used_it(
@@ -432,25 +473,83 @@ class TestMaskCleanup:
         assert _image_count(mock_sqlite_database) == before + int(kept)
 
     def test_a_recall_that_fails_to_build_deletes_the_masks_it_converted(
-        self, invoker: Invoker, client: TestClient, editor: Editor, mock_sqlite_database: Database
+        self, invoker: Invoker, editor: Editor, real_images: DiskImageFileStorage, mock_sqlite_database: Database
     ) -> None:
         mask = _store_image(invoker, Image.new("L", (4, 4), 255))
-        _save_record(invoker, "record-without-file.png")
+        unreadable = _store_image(invoker, Image.new("L", (4, 4), 255))
+        unreadable_path = Path(invoker.services.images.get_path(unreadable))
+        unreadable_path.write_bytes(b"not an image")
+        real_images.evict_cache_paths([unreadable_path])
         before = _image_count(mock_sqlite_database)
         editor.register("tab")
 
-        response = client.post(
+        response = TestClient(app, raise_server_exceptions=False).post(
             RECALL,
             json={
                 "regional_guidance": [{"mask_image_name": mask, "mask_mode": "luminance"}],
-                "inpaint_masks": [{"mask_image_name": "record-without-file.png", "mask_mode": "luminance"}],
+                "inpaint_masks": [{"mask_image_name": unreadable, "mask_mode": "luminance"}],
             },
         )
 
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         assert editor.sent == []
         assert _image_count(mock_sqlite_database) == before
         assert editor.socket_io._canvas_recalls == {}
+
+    @pytest.mark.anyio
+    async def test_a_recall_cancelled_during_conversion_deletes_the_masks_converted_after(
+        self,
+        invoker: Invoker,
+        editor: Editor,
+        real_images: DiskImageFileStorage,
+        mock_sqlite_database: Database,
+        monkeypatch: Any,
+    ) -> None:
+        mask = _store_image(invoker, Image.new("L", (4, 4), 255))
+        records_before = _image_count(mock_sqlite_database)
+        files_before = _stored_files(real_images)
+        editor.register("tab")
+        converting = threading.Event()
+        resume = threading.Event()
+        convert = canvas_recall._luminance_to_alpha
+
+        def suspended_convert(image: Image.Image) -> Image.Image:
+            converting.set()
+            resume.wait(timeout=30)
+            return convert(image)
+
+        monkeypatch.setattr(canvas_recall, "_luminance_to_alpha", suspended_convert)
+        try:
+            recall = asyncio.create_task(
+                canvas_recall.recall_canvas(
+                    current_user=TokenData(user_id="system", email="system@system.invokeai", is_admin=True),
+                    request=SimpleNamespace(app=app),  # type: ignore[arg-type]
+                    queue_id="default",
+                    recall=canvas_recall.CanvasRecallRequest(
+                        inpaint_masks=[{"mask_image_name": mask, "mask_mode": "luminance"}]  # type: ignore[list-item]
+                    ),
+                    timeout_seconds=5,
+                )
+            )
+            assert await asyncio.to_thread(converting.wait, 30)
+
+            recall.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await recall
+            # The worker still runs: it keeps its reservation, so the cap still bounds it.
+            assert len(editor.socket_io._canvas_recalls) == 1
+        finally:
+            resume.set()
+        for _ in range(3000):
+            if not editor.socket_io._canvas_recalls:
+                break
+            await asyncio.sleep(0.01)
+
+        assert editor.socket_io._canvas_recalls == {}
+        assert editor.sent == []
+        assert _image_count(mock_sqlite_database) == records_before
+        assert _stored_files(real_images) == files_before
+        assert invoker.services.image_records.exists(mask)
 
     def test_over_the_in_flight_cap_nothing_is_converted_or_sent(
         self, invoker: Invoker, client: TestClient, editor: Editor, mock_sqlite_database: Database
@@ -526,6 +625,44 @@ class TestValidation:
         assert "missing.png" in response.json()["detail"]
         assert editor.sent == []
 
+    @pytest.mark.parametrize(
+        "layer",
+        [
+            lambda name: {"raster_layers": [{"image_name": name}]},
+            lambda name: {"inpaint_masks": [{"mask_image_name": name, "mask_mode": "alpha"}]},
+        ],
+        ids=["raster-layer", "alpha-mask"],
+    )
+    def test_an_image_whose_original_file_is_missing_is_a_404_before_anything_is_converted_or_sent(
+        self,
+        invoker: Invoker,
+        client: TestClient,
+        editor: Editor,
+        mock_sqlite_database: Database,
+        layer: Callable[[str], dict[str, Any]],
+    ) -> None:
+        convertible = _store_image(invoker, Image.new("L", (4, 4), 255))
+        missing = _store_image(invoker, Image.new("RGB", (4, 4)))
+        Path(invoker.services.images.get_path(missing)).unlink()
+        assert Path(invoker.services.images.get_path(missing, thumbnail=True)).exists()
+        before = _image_count(mock_sqlite_database)
+        editor.register("tab")
+
+        response = client.post(
+            RECALL,
+            json={
+                "mode": "replace",
+                "regional_guidance": [{"mask_image_name": convertible, "mask_mode": "luminance"}],
+                **layer(missing),
+            },
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert missing in response.json()["detail"]
+        assert editor.sent == []
+        assert _image_count(mock_sqlite_database) == before
+        assert editor.socket_io._canvas_recalls == {}
+
     def test_an_unknown_board_is_a_404(self, invoker: Invoker, client: TestClient, editor: Editor) -> None:
         editor.register("tab")
 
@@ -576,6 +713,75 @@ class TestMaskUpload:
         assert dto.board_id is None
         assert invoker.services.image_records.get_user_id(body["image_name"]) == "system"
         assert [event for event in invoker.services.events.events if event.__event_name__ == "image_uploaded"] == []
+
+    @pytest.mark.parametrize("mask_mode", ["auto", "alpha"])
+    def test_palette_transparency_survives_upload_as_the_mask(
+        self,
+        invoker: Invoker,
+        client: TestClient,
+        editor: Editor,
+        real_images: DiskImageFileStorage,
+        mask_mode: str,
+    ) -> None:
+        # A transparent white pixel, then an opaque black one: only the second is masked.
+        source = Image.new("P", (2, 1))
+        source.putpalette([255, 255, 255, 0, 0, 0])
+        source.putdata([0, 1])
+        buffer = io.BytesIO()
+        source.save(buffer, format="PNG", transparency=0)
+        upload = client.post(f"{RECALL}/mask/upload", files={"file": ("mask.png", buffer.getvalue(), "image/png")})
+        mask = upload.json()["image_name"]
+        real_images.evict_cache_paths([Path(invoker.services.images.get_path(mask))])
+        editor.register("tab")
+        editor.replies(status="applied")
+
+        client.post(RECALL, json={"inpaint_masks": [{"mask_image_name": mask, "mask_mode": mask_mode}]})
+
+        sent = _sent_payload(editor)["inpaint_masks"][0]["image_name"]
+        assert [alpha for *_, alpha in _stored_pixels(invoker, sent)] == [0, 255]
+
+    @pytest.mark.parametrize(
+        ("transparent", "mask_mode", "expected"),
+        [
+            (32768, "alpha", [255, 255, 0, 255]),
+            (32768, "auto", [255, 255, 0, 255]),
+            (32768, "luminance", [0, 1, 0, 255]),
+            (1234, "alpha", [255, 255, 255, 255]),
+            (1234, "auto", [0, 1, 128, 255]),
+            (1234, "luminance", [0, 1, 128, 255]),
+        ],
+        ids=[
+            "matching-alpha",
+            "matching-auto",
+            "matching-luminance",
+            "unmatched-alpha",
+            "unmatched-auto",
+            "unmatched-luminance",
+        ],
+    )
+    def test_a_16_bit_grayscale_transparent_value_survives_upload_as_the_mask(
+        self,
+        invoker: Invoker,
+        client: TestClient,
+        editor: Editor,
+        real_images: DiskImageFileStorage,
+        transparent: int,
+        mask_mode: str,
+        expected: list[int],
+    ) -> None:
+        source = Image.fromarray(np.array([[0, 256, 32768, 65535]], dtype=np.uint16))
+        buffer = io.BytesIO()
+        source.save(buffer, format="PNG", transparency=transparent)
+        upload = client.post(f"{RECALL}/mask/upload", files={"file": ("mask.png", buffer.getvalue(), "image/png")})
+        mask = upload.json()["image_name"]
+        real_images.evict_cache_paths([Path(invoker.services.images.get_path(mask))])
+        editor.register("tab")
+        editor.replies(status="applied")
+
+        client.post(RECALL, json={"inpaint_masks": [{"mask_image_name": mask, "mask_mode": mask_mode}]})
+
+        sent = _sent_payload(editor)["inpaint_masks"][0]["image_name"]
+        assert [alpha for *_, alpha in _stored_pixels(invoker, sent)] == expected
 
     @pytest.mark.parametrize(
         ("content", "content_type"), [(b"hello", "text/plain"), (b"not a png", "image/png")], ids=["text", "garbage"]
