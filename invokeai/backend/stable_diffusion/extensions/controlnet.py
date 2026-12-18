@@ -71,10 +71,10 @@ class ControlNetExt(ExtensionBase):
     @callback(ExtensionCallbackType.PRE_UNET)
     def pre_unet_step(self, ctx: DenoiseContext):
         # skip if model not active in current step
-        total_steps = len(ctx.inputs.timesteps)
+        total_steps = ctx.sampler_step_count
         first_step = math.floor(self._begin_step_percent * total_steps)
         last_step = math.ceil(self._end_step_percent * total_steps)
-        if ctx.step_index < first_step or ctx.step_index > last_step:
+        if ctx.sampler_step_index < first_step or ctx.sampler_step_index > last_step:
             return
 
         # convert mode to internal flags
@@ -134,7 +134,7 @@ class ControlNetExt(ExtensionBase):
         # get static weight, or weight corresponding to current step
         weight = self._weight
         if isinstance(weight, list):
-            weight = weight[ctx.step_index]
+            weight = weight[ctx.sampler_step_index]
 
         tmp_kwargs = vars(cn_unet_kwargs)
 

@@ -1,5 +1,6 @@
 from typing import Any, Literal, Type
 
+import torch
 from diffusers import (
     DDIMScheduler,
     DDPMScheduler,
@@ -101,3 +102,21 @@ SCHEDULER_MAP: dict[SCHEDULER_NAME_VALUES, tuple[Type[SchedulerMixin], dict[str,
     "lcm": (LCMScheduler, {}),
     "tcd": (TCDScheduler, {}),
 }
+
+
+def get_sampler_step_indices(scheduler: SchedulerMixin, timesteps: torch.Tensor) -> list[int]:
+    """Map every entry of a timestep schedule to the sampler step it belongs to.
+
+    diffusers lists one timestep per UNet evaluation, and some schedulers evaluate the UNet more than once per step.
+    Values that the user gives per step (CFG scale lists, adapter weight lists, begin/end step percentages) must be
+    looked up by sampler step, not by the position in `timesteps`.
+
+    `timesteps` is the part of `scheduler.timesteps` selected by `init_scheduler`, which starts on a step boundary.
+    """
+    num_evaluations = len(timesteps)
+    if scheduler.order > 1:
+        return [i // scheduler.order for i in range(num_evaluations)]
+    if isinstance(scheduler, PNDMScheduler) and num_evaluations > 2 and timesteps[1] == timesteps[2]:
+        # PLMS has no history to start from, so its first step takes two evaluations.
+        return [max(i - 1, 0) for i in range(num_evaluations)]
+    return list(range(num_evaluations))

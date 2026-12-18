@@ -197,7 +197,7 @@ class IPAdapterExt(ExtensionBase):
     def set_attn_kwargs(self, ctx: DenoiseContext):
         ctx.extra["IPAdapterExt_IPData"].update_scale(
             self._data_id,
-            self.scale_for_step(ctx.step_index, len(ctx.inputs.timesteps)),
+            self.scale_for_step(ctx.sampler_step_index, ctx.sampler_step_count),
         )
 
         if ctx.unet_kwargs.cross_attention_kwargs is None:
