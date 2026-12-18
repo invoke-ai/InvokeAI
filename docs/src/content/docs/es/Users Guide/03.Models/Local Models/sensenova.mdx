@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Genera y edita imágenes con el modelo nativo SenseNova-U1.6-8B-MoT.
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-18
 sidebar:
   order: 9.5
 ---
@@ -51,6 +51,37 @@ no garantiza que una resolución sea viable en tu hardware.
 
 SenseNova genera el ruido inicial en el dispositivo de ejecución. La misma semilla no garantiza imágenes idénticas en distintos dispositivos o backends de aceleración.
 
+## LoRAs de aceleración
+
+InvokeAI admite LoRAs Safetensors nativas del experto de generación de
+SenseNova. Instala una de las dos LoRAs de aceleración oficiales desde
+Starter Models en Model Manager o descárgala del
+[repositorio de LoRAs de SenseNova](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-LoRAs).
+
+Añade la LoRA en **Concepts** y establece los valores recomendados
+en Render:
+
+| LoRA | Pasos | CFG | Intensidad de LoRA |
+|---|---:|---:|---:|
+| SenseNova U1.6 LoRA (4-step) | 4 | 1.0 | 1.0 |
+| SenseNova U1.6 LoRA (8-step) | 8 | 1.0 | 1.0 |
+
+Utiliza inicialmente el valor predeterminado de Shift, 3.0. Añadir una
+LoRA no cambia automáticamente los ajustes de generación. Cada adaptador
+oficial requiere aproximadamente 777 MiB de espacio en disco.
+
+El adaptador de 4 pasos prioriza la velocidad. Prueba el adaptador de
+8 pasos si necesitas más detalle en la imagen.
+
+Las LoRAs son compatibles con la generación de texto a imagen, la
+edición con imágenes de referencia y la generación en Canvas.
+También funcionan con la autocorrección nativa durante las fases de
+generación de imágenes, incluidas las revisiones. No aceleran la
+evaluación textual del modelo.
+
+Las LoRAs seleccionadas y sus intensidades se guardan en los metadatos
+de la imagen para **Recall All**.
+
 ## Autocorrección
 
 Activa **Self-Correction** en Render para que SenseNova evalúe la imagen generada y, si procede, genere una versión revisada. Esto resulta útil para imágenes con mucho texto, como carteles e infografías. La autocorrección está desactivada de forma predeterminada.
@@ -91,7 +122,7 @@ Solo se admite el modelo BF16 original dividido en varios archivos.
 No se admiten conversiones de archivo único, checkpoints cuantizados
 (incluidos FP8, INT8-ConvRot y GGUF) ni FP8 Storage.
 
-No se admiten prompts negativos, inpainting con máscara, outpainting, Regional Guidance, LoRAs ni ControlNets.
+No se admiten prompts negativos, inpainting con máscara, outpainting, Regional Guidance ni ControlNets.
 
 ## Licencia
 

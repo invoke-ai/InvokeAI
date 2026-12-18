@@ -2216,6 +2216,7 @@ const LORA_SUPPORTED_BASES: ReadonlySet<string> = new Set<SupportedGenerateBase>
   'sd-2',
   'sd-3',
   'sdxl',
+  'sensenova',
   'wan',
   'z-image',
 ]);

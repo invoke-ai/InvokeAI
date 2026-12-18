@@ -1,7 +1,7 @@
 ---
 title: Model Format Support
 description: Which file formats and quantizations InvokeAI loads for every model family, text encoder, VAE and adapter.
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-18
 sidebar:
   order: 3
 ---
@@ -273,7 +273,7 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G too; DoRA is refused; on Diffusers and GGUF mains) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya and diffusers files and Diffusers folders, LoKR too; DoRA is refused, LoHA is not recognized) | ✗ | |
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit and kohya files and Diffusers folders; LyCORIS LoKr and LoHa and DoRA too, as noted on the family page) | ✗ | |
-| SenseNova | ✗ | ✗ | |
+| SenseNova | ✓ (native generation-expert Safetensors LoRA) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
 For supported Diffusers LoRA folders, InvokeAI uses `pytorch_lora_weights.safetensors` for both identification

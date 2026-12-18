@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Bilder mit dem nativen Modell SenseNova-U1.6-8B-MoT generieren und bearbeiten.
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-18
 sidebar:
   order: 9.5
 ---
@@ -52,6 +52,37 @@ Hardware generiert werden kann.
 
 SenseNova erzeugt das initiale Rauschen auf dem Ausführungsgerät. Derselbe Seed garantiert keine identischen Bilder auf unterschiedlichen Geräten oder Beschleuniger-Backends.
 
+## Beschleunigungs-LoRAs
+
+InvokeAI unterstützt native Safetensors-LoRAs für den Generierungsexperten
+von SenseNova. Installieren Sie eine der beiden offiziellen
+Beschleunigungs-LoRAs über Starter Models im Model Manager oder laden Sie
+sie aus dem [SenseNova-LoRA-Repository](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-LoRAs) herunter.
+
+Fügen Sie die LoRA unter **Concepts** hinzu und stellen Sie unter Render
+die empfohlenen Werte ein:
+
+| LoRA | Schritte | CFG | LoRA-Stärke |
+|---|---:|---:|---:|
+| SenseNova U1.6 LoRA (4-step) | 4 | 1.0 | 1.0 |
+| SenseNova U1.6 LoRA (8-step) | 8 | 1.0 | 1.0 |
+
+Verwenden Sie zunächst den Standardwert 3.0 für Shift. Das Hinzufügen
+einer LoRA ändert die Generierungseinstellungen nicht automatisch.
+Jeder offizielle Adapter benötigt etwa 777 MiB Speicherplatz.
+
+Der 4-Schritte-Adapter priorisiert die Geschwindigkeit. Verwenden Sie
+den 8-Schritte-Adapter, wenn mehr Bilddetails benötigt werden.
+
+LoRAs werden bei der Text-zu-Bild-Generierung, der Bearbeitung mit
+Referenzbildern und der Canvas-Generierung unterstützt. Sie funktionieren
+auch bei der nativen Selbstkorrektur während der Bildgenerierungsphasen,
+einschließlich der Überarbeitungen. Die textbasierte Bildbewertung des
+Modells wird dadurch nicht beschleunigt.
+
+Die ausgewählten LoRAs und ihre Stärken werden für **Recall All** in
+den Bildmetadaten gespeichert.
+
 ## Selbstkorrektur
 
 Aktivieren Sie **Self-Correction** unter Render, damit SenseNova das erzeugte Bild bewerten und bei Bedarf eine überarbeitete Version generieren kann. Dies ist bei textreichen Bildern wie Postern und Infografiken hilfreich. Die Selbstkorrektur ist standardmäßig deaktiviert.
@@ -93,7 +124,7 @@ wird unterstützt. Einzeldatei-Konvertierungen, quantisierte
 Checkpoints (einschließlich FP8, INT8-ConvRot und GGUF) und
 FP8 Storage werden nicht unterstützt.
 
-Negative Prompts, maskiertes Inpainting, Outpainting, Regional Guidance, LoRAs und ControlNets werden nicht unterstützt.
+Negative Prompts, maskiertes Inpainting, Outpainting, Regional Guidance und ControlNets werden nicht unterstützt.
 
 ## Lizenz
 

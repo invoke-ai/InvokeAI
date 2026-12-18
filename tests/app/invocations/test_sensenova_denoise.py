@@ -1,5 +1,6 @@
 """SenseNova denoising reserves memory for the active conditioning branches."""
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, sentinel
 
@@ -8,7 +9,7 @@ import torch
 from pydantic import ValidationError
 
 from invokeai.app.invocations.fields import MetadataField
-from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.model import LoRAField, ModelIdentifierField
 from invokeai.app.invocations.sensenova import sensenova
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, SubModelType
@@ -381,3 +382,167 @@ def test_self_correction_does_not_save_after_failure(denoise_context, monkeypatc
 
     context.tensors.save.assert_not_called()
     assert all(call.args[0].step < call.args[0].total_steps for call in context.util.sd_step_callback.call_args_list)
+
+
+def _native_lora(invocation, weight=1.0):
+    return LoRAField(
+        lora=invocation.model.model_copy(
+            update={
+                "key": "sensenova-lora",
+                "name": "SenseNova acceleration LoRA",
+                "type": ModelType.LoRA,
+            }
+        ),
+        weight=weight,
+    )
+
+
+def test_denoise_without_loras_clears_stale_metadata(denoise_context, monkeypatch):
+    invocation, context, _, _, _, _, _ = denoise_context
+    original = {"loras": [{"model": "stale", "weight": 1.0}]}
+    invocation.metadata = MetadataField.model_validate(original)
+
+    monkeypatch.setattr(sensenova, "supports_calibrated_working_memory", MagicMock(return_value=False))
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", MagicMock(return_value=123456))
+
+    patcher = MagicMock()
+    monkeypatch.setattr(sensenova, "apply_sensenova_loras", patcher)
+
+    result = invocation.invoke(context)
+
+    patcher.assert_not_called()
+    assert result.metadata.root["loras"] == []
+    assert invocation.metadata.root == original
+
+
+@pytest.mark.parametrize("editing", [False, True])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_denoise_lora_scope_covers_sampling(denoise_context, monkeypatch, interrupted, editing):
+    invocation, context, model, handle, conditioning, sampler, pixels = denoise_context
+
+    if editing:
+        conditioning.image_input_ids = torch.ones((1, 270), dtype=torch.long)
+        conditioning.reference_embeds = torch.zeros((256, 64), dtype=torch.bfloat16)
+        conditioning.reference_grid_hw = torch.tensor([[32, 32]])
+        conditioning.image_context_token_id = 13
+        conditioning.image_start_token_id = 11
+        invocation.img_cfg_scale = 2.0
+    lora = _native_lora(invocation)
+    invocation.loras = [lora]
+    adapter_handle = MagicMock()
+
+    context.models.get_config.side_effect = lambda identifier: identifier
+    context.models.load.side_effect = lambda identifier: adapter_handle if identifier.type == ModelType.LoRA else handle
+
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", MagicMock(return_value=123456))
+
+    events = []
+
+    @contextmanager
+    def patch_scope(model_arg, adapters, **kwargs):
+        assert model_arg is model
+        assert list(adapters) == [(adapter_handle, 1.0)]
+        assert kwargs["device"] == torch.device("cpu")
+
+        handle.model_on_device.return_value.__enter__.assert_called_once()
+        handle.model_on_device.return_value.__exit__.assert_not_called()
+
+        events.append("patched")
+        try:
+            yield
+        finally:
+            events.append("restored")
+            handle.model_on_device.return_value.__exit__.assert_not_called()
+
+    monkeypatch.setattr(sensenova, "apply_sensenova_loras", patch_scope)
+
+    def sample(*args, **kwargs):
+        assert events == ["patched"]
+        if interrupted:
+            context.util.is_canceled.return_value = True
+            kwargs["check_cancel"]()
+        return pixels
+
+    sampler.side_effect = sample
+
+    if interrupted:
+        with pytest.raises(CanceledException):
+            invocation.invoke(context)
+        context.tensors.save.assert_not_called()
+    else:
+        result = invocation.invoke(context)
+        assert result.metadata.root["loras"] == sensenova.serialize_lora_metadata([lora])
+        assert result.metadata.root["generation_mode"] == ("sensenova_img2img" if editing else "sensenova_txt2img")
+        assert result.metadata.root["sensenova_img_cfg_scale"] == invocation.img_cfg_scale
+
+    assert events == ["patched", "restored"]
+    handle.model_on_device.return_value.__exit__.assert_called_once()
+
+
+def test_denoise_rejects_incompatible_lora(denoise_context):
+    invocation, context, _, _, _, sampler, _ = denoise_context
+
+    lora = _native_lora(invocation)
+    lora.lora = lora.lora.model_copy(update={"base": BaseModelType.Flux})
+    invocation.loras = [lora]
+
+    context.models.get_config.side_effect = lambda identifier: identifier
+
+    with pytest.raises(ValueError, match="native SenseNova LoRA"):
+        invocation.invoke(context)
+
+    context.models.load.assert_not_called()
+    sampler.assert_not_called()
+
+
+def test_denoise_rejects_duplicate_lora(denoise_context):
+    invocation, context, _, _, _, sampler, _ = denoise_context
+
+    lora = _native_lora(invocation)
+    invocation.loras = [lora, lora]
+
+    context.models.get_config.side_effect = lambda identifier: identifier
+
+    with pytest.raises(ValueError, match="Duplicate SenseNova LoRA"):
+        invocation.invoke(context)
+
+    context.models.load.assert_not_called()
+    sampler.assert_not_called()
+
+
+@pytest.mark.parametrize("weight", [float("nan"), float("inf")])
+def test_denoise_rejects_nonfinite_lora_strength(denoise_context, weight):
+    invocation, context, _, _, _, sampler, _ = denoise_context
+
+    invocation.loras = [_native_lora(invocation, weight)]
+
+    with pytest.raises(ValueError, match="strength must be finite"):
+        invocation.invoke(context)
+
+    context.models.load.assert_not_called()
+    sampler.assert_not_called()
+
+
+def test_denoise_passes_native_loras_to_self_correction(denoise_context, monkeypatch):
+    invocation, context, _, _, _, sampler, pixels = denoise_context
+
+    lora = _native_lora(invocation)
+    invocation.loras = [lora]
+    invocation.self_correction = True
+
+    context.models.get_config.side_effect = lambda identifier: identifier
+
+    runner = MagicMock(return_value=pixels)
+    monkeypatch.setattr(sensenova, "run_self_correction", runner)
+
+    result = invocation.invoke(context)
+
+    runner.assert_called_once()
+    assert runner.call_args.kwargs["loras"] == [lora]
+    assert result.metadata.root["loras"] == sensenova.serialize_lora_metadata([lora])
+    assert result.metadata.root["sensenova_self_correction"] is True
+    assert result.metadata.root["generation_mode"] == "sensenova_txt2img"
+
+    context.models.load.assert_not_called()
+    sampler.assert_not_called()
+    context.tensors.save.assert_called_once()

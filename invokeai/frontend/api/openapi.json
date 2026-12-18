@@ -1775,6 +1775,9 @@
                       "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
                     },
                     {
@@ -2395,6 +2398,9 @@
                       "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
                     },
                     {
@@ -3013,6 +3019,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
@@ -3677,6 +3686,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
@@ -4368,6 +4380,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
@@ -5934,6 +5949,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
                     },
                     {
                       "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
@@ -22235,6 +22253,9 @@
           },
           {
             "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
+          },
+          {
+            "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
           },
           {
             "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
@@ -79966,6 +79987,177 @@
         ],
         "title": "LoRA_LyCORIS_SDXL_Config"
       },
+      "LoRA_LyCORIS_SenseNova_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "type": {
+            "type": "string",
+            "const": "lora",
+            "title": "Type",
+            "default": "lora"
+          },
+          "trigger_phrases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Phrases",
+            "description": "Set of trigger phrases for this model"
+          },
+          "default_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoraModelDefaultSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default settings for this model"
+          },
+          "format": {
+            "type": "string",
+            "const": "lycoris",
+            "title": "Format",
+            "default": "lycoris"
+          },
+          "base": {
+            "type": "string",
+            "const": "sensenova",
+            "title": "Base",
+            "default": "sensenova"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "type",
+          "trigger_phrases",
+          "default_settings",
+          "format",
+          "base"
+        ],
+        "title": "LoRA_LyCORIS_SenseNova_Config",
+        "description": "Native SenseNova U1.6 generation-expert LoRA."
+      },
       "LoRA_LyCORIS_Wan_Config": {
         "properties": {
           "key": {
@@ -101255,6 +101447,9 @@
                 "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
               },
               {
+                "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
+              },
+              {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
               },
               {
@@ -102121,6 +102316,9 @@
                     "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
                   },
                   {
@@ -102917,6 +103115,9 @@
                 "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
               },
               {
+                "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
+              },
+              {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
               },
               {
@@ -103522,6 +103723,9 @@
               },
               {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
+              },
+              {
+                "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
               },
               {
                 "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
@@ -104725,6 +104929,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/LoRA_LyCORIS_ErnieImage_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/LoRA_LyCORIS_SenseNova_Config"
                 },
                 {
                   "$ref": "#/components/schemas/LoRA_LyCORIS_Ideogram4_Config"
@@ -119915,6 +120122,28 @@
             "title": "Timestep Shift",
             "type": "number"
           },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Native SenseNova generation-expert LoRAs.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "LoRAs",
+            "ui_model_base": ["sensenova"],
+            "ui_model_type": ["lora"]
+          },
           "self_correction": {
             "default": false,
             "description": "Enable native self-correction for text-only image generation.",
@@ -119961,7 +120190,7 @@
         "tags": ["image", "denoise", "sensenova"],
         "title": "Denoise - SenseNova",
         "type": "object",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }

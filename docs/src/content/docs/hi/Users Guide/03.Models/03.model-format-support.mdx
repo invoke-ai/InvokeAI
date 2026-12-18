@@ -1,7 +1,7 @@
 ---
 title: Model फ़ॉर्मैट सपोर्ट
 description: InvokeAI हर model family, text encoder, VAE और adapter के लिए कौन-से फ़ाइल फ़ॉर्मैट और quantization लोड करता है।
-lastUpdated: 2026-12-13
+lastUpdated: 2026-12-18
 sidebar:
   order: 3
 ---
@@ -21,7 +21,7 @@ InvokeAI किसी model का फ़ॉर्मैट फ़ाइल स�
 
 कोई असमर्थित फ़ाइल कैसे विफल होती है, यह फ़ाइल पर निर्भर करता है। कुछ फ़ाइलें बिल्कुल पहचानी नहीं जातीं और unknown model के रूप में इंस्टॉल होती हैं,
 और कारण सिर्फ़ server log में होता है: LTX-2 का Diffusers layout, Diffusers नामों वाली FLUX.3 single files जो
-torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mistral Small 3 के आकार वाले llama.cpp GGUFs जो scaled RoPE
+torchao exports नहीं हैं, और Mistral Small 3 के आकार वाले llama.cpp GGUFs जो scaled RoPE
 या attention temperature घोषित करते हैं, जैसे Devstral Small 2।
 बाकी फ़ाइलें अपने layer नामों से पहचानी जाती हैं और सिर्फ़ लोड होते समय विफल होती हैं या गलत व्यवहार करती हैं।
 
@@ -51,8 +51,8 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | [SenseNova](/users-guide/models/local-models/sensenova/) | ✓ (मूल BF16 फ़ोल्डर) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (सिर्फ़ 2.5) | official layout ✓, Diffusers layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
-| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
-| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
+| [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
+| [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
 
 SenseNova केवल मूल, कई फ़ाइलों में विभाजित BF16 चेकपॉइंट का समर्थन करता है। FP8, INT8-ConvRot और GGUF संस्करण समर्थित नहीं हैं।
 
@@ -113,6 +113,12 @@ fp8 builds उन्हें संभाल सकने वाले GPU प�
 नहीं है, वहाँ धीमे emulate होता है। Single-file या Diffusers T5-XXL के लिए इसमें लगभग 19 GB RAM लगती है, इसलिए
 अगर RAM cache (`max_cache_ram_gb`) उससे छोटा है, तो उसे बढ़ाएँ या GGUF T5 इस्तेमाल करें। GGUF T5 अपने quantized
 weights packed रखता है; सिर्फ़ उसके dequantized embeddings और per-layer dequantization transients float32 होते हैं।
+
+Standalone Wan UMT5-XXL base फ़ोल्डर CPU पर float32 में चलते हैं, जब उनमें quantization, fusion
+या PEFT adapter नहीं होता। Encoder को float32 में लगभग 22.7 GB (21.1 GiB) और bfloat16 में
+11.4 GB (10.6 GiB) मेमोरी चाहिए। अगर encoder का आकार `max_cache_ram_gb` से अधिक है, जिसका मान
+GiB में होता है, तो यह दूसरे cached models को हटा सकता है और हर prompt पर दोबारा लोड हो सकता है।
+अगर सिस्टम में पर्याप्त RAM है, तो सीमा बढ़ाएँ। Wan UMT5 GGUF अलग loader का उपयोग करता है।
 
 ComfyUI के scaled fp8 layout में single-file Qwen3 और Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) encoders भी fp8 संभाल सकने वाले GPU पर
 अपनी Linear layers fp8 में, फ़ाइल के अपने scales के साथ, रखते हैं: Qwen3 4B के लिए लगभग 8.0 GB की जगह लगभग 4.4 GB,
@@ -265,7 +271,7 @@ starter models करते हैं, उसे किसी नाम की �
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers और GGUF mains पर) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya और diffusers फ़ाइलें और Diffusers फ़ोल्डर, LoKR भी; DoRA अस्वीकार किया जाता है, LoHA पहचाना नहीं जाता) | ✗ | |
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | |
-| SenseNova | ✗ | ✗ | |
+| SenseNova | ✓ (जनरेशन एक्सपर्ट की मूल Safetensors LoRA) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
 FLUX.1 और FLUX.2 ऐसे ComfyUI/OneTrainer PEFT LoRAs भी स्वीकार करते हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं।

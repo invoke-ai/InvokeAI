@@ -707,9 +707,11 @@ export const moveReferenceImage = (
 export const getDefaultLoraWeight = (model: LoraModelConfig): number => {
   const weight = model.default_settings?.weight;
 
-  return Number.isFinite(weight) && weight !== null && weight !== undefined
-    ? weight
-    : DEFAULT_LORA_WEIGHT_CONFIG.initial;
+  if (Number.isFinite(weight) && weight !== null && weight !== undefined) {
+    return weight;
+  }
+
+  return model.base === 'sensenova' ? 1 : DEFAULT_LORA_WEIGHT_CONFIG.initial;
 };
 
 /** The weight slider's track; an unset bound falls back like the backend's effective-range validator. */

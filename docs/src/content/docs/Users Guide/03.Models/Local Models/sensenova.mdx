@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Generate and edit images with the native SenseNova-U1.6-8B-MoT model.
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-18
 sidebar:
   order: 9.5
 ---
@@ -50,6 +50,34 @@ resolution will fit on your hardware.
 
 SenseNova generates its initial noise on the execution device. The same seed is not guaranteed to reproduce identical images across different devices or accelerator backends.
 
+## Acceleration LoRAs
+
+InvokeAI supports native SenseNova generation-expert Safetensors LoRAs.
+Install either official acceleration LoRA from Starter Models in Model
+Manager, or download it from the [SenseNova LoRA repository](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-LoRAs).
+
+Add the LoRA in **Concepts** and set the recommended values in Render:
+
+| LoRA | Steps | CFG | LoRA strength |
+|---|---:|---:|---:|
+| SenseNova U1.6 LoRA (4-step) | 4 | 1.0 | 1.0 |
+| SenseNova U1.6 LoRA (8-step) | 8 | 1.0 | 1.0 |
+
+Keep Shift at its default of 3.0 as a starting point. Adding a LoRA does
+not automatically change the generation settings. Each official adapter
+requires approximately 777 MiB of disk space.
+
+The 4-step adapter prioritizes speed. Try the 8-step adapter if more
+image detail is needed.
+
+LoRAs are supported for text-to-image generation, reference image editing
+and Canvas generation. They also work with native self-correction during
+the image generation phases, including revisions. They do not accelerate
+the model's text-based critique.
+
+The selected LoRAs and their strengths are recorded in image metadata
+for **Recall All**.
+
 ## Self-correction
 
 Enable **Self-Correction** in Render to let SenseNova evaluate its generated image and optionally generate a revised image. This is useful for text-rich images such as posters and infographics. Self-correction is off by default.
@@ -90,7 +118,7 @@ Only the original sharded BF16 model is supported. Single-file
 conversions, quantized checkpoints (including FP8, INT8-ConvRot
 and GGUF), and FP8 Storage are not supported.
 
-Negative prompts, masked inpainting, outpainting, Regional Guidance, LoRAs and ControlNets are not supported.
+Negative prompts, masked inpainting, outpainting, Regional Guidance and ControlNets are not supported.
 
 ## License
 

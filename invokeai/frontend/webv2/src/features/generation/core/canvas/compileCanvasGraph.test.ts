@@ -1625,6 +1625,30 @@ describe('SenseNova Canvas editing', () => {
     isEnabled,
   });
 
+  it.each(['txt2img', 'img2img'] as const)('preserves native LoRAs in Canvas %s graphs', (mode) => {
+    const lora = {
+      base: 'sensenova',
+      key: 'sensenova-lora',
+      name: 'SenseNova acceleration',
+      type: 'lora',
+    } as const;
+
+    const { backendGraph } = compile(senseNovaModel, mode, {
+      settings: {
+        loras: [{ isEnabled: true, model: lora, weight: 1 }],
+        sensenovaSelfCorrection: false,
+      },
+    });
+
+    expect(backendGraph.nodes.denoise_latents.loras).toEqual([{ lora, weight: 1 }]);
+    expect(getNodeByType(backendGraph, 'core_metadata')?.loras).toEqual([{ model: lora, weight: 1 }]);
+
+    if (mode === 'img2img') {
+      expect(backendGraph.nodes.pos_cond.reference_images).toEqual([{ image_name: 'canvas-composite.png' }]);
+      expect(backendGraph.nodes.denoise_latents.self_correction).toBe(false);
+    }
+  });
+
   it('conditions on the canvas source first without encoding latents or recalling the source as a reference', () => {
     const references = [reference('first.png'), reference('off.png', false), reference('last.png')];
     const { backendGraph } = compile(senseNovaModel, 'img2img', {

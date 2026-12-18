@@ -3007,6 +3007,7 @@
         "is_intermediate": [
           true
         ],
+        "loras": [],
         "max_revisions": [
           1
         ],

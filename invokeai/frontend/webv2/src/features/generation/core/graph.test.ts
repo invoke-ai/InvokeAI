@@ -1603,6 +1603,29 @@ describe('SenseNova graphs', () => {
     type: 'main',
   };
 
+  it('passes active compatible SenseNova LoRAs to denoise and metadata', () => {
+    const lora: LoraModelConfig = {
+      base: 'sensenova',
+      key: 'sensenova-lora',
+      name: 'SenseNova acceleration',
+      type: 'lora',
+    };
+
+    const graph = compile(model, {
+      loras: [
+        { isEnabled: true, model: lora, weight: 1 },
+        { isEnabled: false, model: { ...lora, key: 'disabled' }, weight: 1 },
+        { isEnabled: true, model: { ...lora, key: 'zero' }, weight: 0 },
+        { isEnabled: true, model: fluxLora, weight: 1 },
+      ],
+    });
+
+    expect(getNodeByType(graph, 'sensenova_denoise')?.loras).toEqual([{ lora, weight: 1 }]);
+    expect(getNodeByType(graph, 'core_metadata')?.loras).toEqual([{ model: lora, weight: 1 }]);
+    expect(getNodeByType(graph, 'sensenova_prompt')).not.toHaveProperty('loras');
+    expect(getNodeByType(compile(model), 'sensenova_denoise')).not.toHaveProperty('loras');
+  });
+
   it('passes enabled references in list order using crops and records their original assets', () => {
     const cropped = {
       crop: {

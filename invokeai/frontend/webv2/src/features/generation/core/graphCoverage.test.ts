@@ -174,7 +174,17 @@ const senseNovaCanvasCase = () => {
     model,
     projectSettings: { useCpuNoise: true, useNsfwChecker: false, useWatermark: false },
     scaling: { height: 1024, method: 'manual', width: 1024 },
-    settings,
+    settings: {
+      ...settings,
+      loras: [
+        {
+          isEnabled: true,
+          model: { base: 'sensenova', key: 'concept', name: 'concept', type: 'lora' },
+          weight: 0.75,
+        },
+      ],
+      sensenovaSelfCorrection: false,
+    },
     strength: 1,
   });
 
@@ -373,6 +383,14 @@ describe('generate graph coverage', () => {
     const loaded = nodes
       .filter((node) => node.type === 'lora_selector')
       .map((node) => [(node.lora as { key: string }).key, node.weight]);
+
+    for (const node of nodes) {
+      if (node.type === 'sensenova_denoise' && Array.isArray(node.loras)) {
+        for (const entry of node.loras as { lora: { key: string }; weight: number }[]) {
+          loaded.push([entry.lora.key, entry.weight]);
+        }
+      }
+    }
     const recorded = (nodes.find((node) => node.type === 'core_metadata')?.loras ?? []) as {
       model: { key: string };
       weight: number;

@@ -21,6 +21,8 @@ from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
         "prefill",
         "decode",
         "denoise",
+        "denoise-cancel",
+        "revision-cancel",
         "vision",
         "feedback",
         "head-admission",
@@ -32,9 +34,17 @@ from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
     ],
 )
 @pytest.mark.parametrize("cpu_vision", [False, True])
-def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
+@pytest.mark.parametrize("use_lora", [False, True])
+def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision, use_lora):
     events = []
     active = set()
+    patch_events = []
+    patch_active = False
+
+    adapter_identifier = object()
+    adapter_handle = object()
+    generation_cached_weights = {}
+    loras = [SimpleNamespace(lora=adapter_identifier, weight=1.0)] if use_lora else None
 
     device = torch.device("cuda:1")
     vision_device = torch.device("cpu") if cpu_vision else device
@@ -56,6 +66,7 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
 
         @contextmanager
         def scope(self, reservation):
+            assert not patch_active
             assert self.name not in active
             active.add(self.name)
             events.append(("lock", self.name, reservation))
@@ -63,6 +74,7 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
             try:
                 yield self.model
             finally:
+                assert not patch_active
                 active.remove(self.name)
                 events.append(("unlock", self.name))
 
@@ -80,7 +92,7 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
                 if fail_phase == "expert-admission" and self.name == "understanding":
                     assert active == {"tokenizer", "head", "understanding"}
                     raise RuntimeError("Inference failed")
-                yield None, model
+                yield generation_cached_weights if self.name == "generation" else None, model
 
     handles = {
         SubModelType.SenseNovaUnderstanding: Handle("understanding", main, device),
@@ -91,7 +103,41 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
     }
 
     def load(identifier, submodel_type=None):
+        if identifier is adapter_identifier:
+            assert use_lora
+            assert submodel_type is None
+            assert active == {"tokenizer", "generation"}
+            return adapter_handle
         return handles[submodel_type]
+
+    @contextmanager
+    def patch_scope(expert, adapters, *, device, cached_weights, check_cancel):
+        nonlocal patch_active
+
+        assert use_lora
+        assert expert is generation
+        assert active == {"tokenizer", "generation"}
+        assert device == handles[SubModelType.SenseNovaGeneration].compute_device
+        assert cached_weights is generation_cached_weights
+        assert list(adapters) == [(adapter_handle, 1.0)]
+        assert not patch_active
+
+        check_cancel()
+        patch_active = True
+        patch_events.append("apply")
+
+        try:
+            yield
+        finally:
+            assert active == {"tokenizer", "generation"}
+            patch_active = False
+            patch_events.append("restore")
+
+    monkeypatch.setattr(
+        self_correction,
+        "apply_sensenova_loras",
+        patch_scope,
+    )
 
     context = SimpleNamespace(
         models=SimpleNamespace(
@@ -179,10 +225,15 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
         with expert_context("denoise", 2000, 513, 33, 0) as expert:
             assert expert is generation
             assert active == {"generation", "tokenizer"}
+            assert patch_active is use_lora
             with pytest.raises(RuntimeError, match="requires an understanding phase"):
                 with language_context(2000):
                     pytest.fail("Head must not be available during denoising")
             maybe_fail("denoise")
+            if fail_phase == "denoise-cancel":
+                raise CanceledException
+
+        assert not patch_active
 
         with vision_context(3000, 513, 33) as (loaded_tower, actual_device):
             assert loaded_tower is tower
@@ -197,6 +248,19 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
                 assert loaded_head is head
                 maybe_fail("feedback")
 
+        assert active == {"tokenizer"}
+        assert not patch_active
+
+        # A revision must acquire a fresh generation scope and reapply its LoRA.
+        with expert_context("denoise", 2000, 513, 33, 0) as expert:
+            assert expert is generation
+            assert active == {"generation", "tokenizer"}
+            assert patch_active is use_lora
+
+            if fail_phase == "revision-cancel":
+                raise CanceledException
+
+        assert not patch_active
         assert active == {"tokenizer"}
         return torch.zeros((1, 3, 64, 64))
 
@@ -222,10 +286,11 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
             steps=2,
             cfg_scale=4.0,
             seed=42,
+            loras=loras,
             check_cancel=check_cancel,
         )
 
-    if fail_phase in ("head-cancel", "expert-cancel"):
+    if fail_phase in ("head-cancel", "expert-cancel", "denoise-cancel", "revision-cancel"):
         with pytest.raises(CanceledException):
             run()
     elif fail_phase in ("prefill-oom", "feedback-oom"):
@@ -240,6 +305,13 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
         assert result.device.type == "cpu"
 
     assert not active
+    assert not patch_active
+
+    if use_lora:
+        generation_admissions = sum(event[:2] == ("lock", "generation") for event in events)
+        assert patch_events == ["apply", "restore"] * generation_admissions
+    else:
+        assert patch_events == []
 
     if fail_phase is None:
         assert events == [
@@ -262,5 +334,7 @@ def test_cache_backed_self_correction(monkeypatch, fail_phase, cpu_vision):
             ("lock", "understanding", 3500),
             ("unlock", "understanding"),
             ("unlock", "head"),
+            ("lock", "generation", 4000),
+            ("unlock", "generation"),
             ("unlock", "tokenizer"),
         ]

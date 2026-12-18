@@ -1,5 +1,8 @@
 """Native SenseNova image generation and editing workflow invocations."""
 
+import math
+from contextlib import ExitStack
+
 import torch
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -24,8 +27,9 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.metadata import (
     LatentsMetaOutput,
     build_denoise_metadata,
+    serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.model import LoRAField, ModelIdentifierField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.invocations.sensenova.self_correction import run_self_correction
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
@@ -34,6 +38,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, Su
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
 from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
 from invokeai.backend.sensenova.editing_conditioning import encode_reference_patches, tokenize_edit_prompt
+from invokeai.backend.sensenova.lora import apply_sensenova_loras
 from invokeai.backend.sensenova.reference_images import MAX_REFERENCE_IMAGES, preprocess_reference_image
 from invokeai.backend.sensenova.sampling import (
     MAX_TIMESTEP_SHIFT,
@@ -212,7 +217,7 @@ class SenseNovaPromptInvocation(BaseInvocation):
     title="Denoise - SenseNova",
     tags=["image", "denoise", "sensenova"],
     category="image",
-    version="1.3.0",
+    version="1.4.0",
     classification=Classification.Prototype,
 )
 class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -277,6 +282,14 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
         description="Shift applied to the native Euler time schedule.",
     )
 
+    loras: list[LoRAField] | None = InputField(
+        default=None,
+        description="Native SenseNova generation-expert LoRAs.",
+        title="LoRAs",
+        ui_model_base=BaseModelType.SenseNova,
+        ui_model_type=ModelType.LoRA,
+    )
+
     self_correction: bool = InputField(
         default=False,
         description="Enable native self-correction for text-only image generation.",
@@ -339,6 +352,34 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
 
         check_cancel()
 
+        active_loras: list[LoRAField] = []
+        seen_loras: set[str] = set()
+
+        for lora in self.loras or []:
+            check_cancel()
+
+            if not math.isfinite(lora.weight):
+                raise ValueError("SenseNova LoRA strength must be finite.")
+
+            if lora.weight == 0:
+                continue
+
+            lora_config = context.models.get_config(lora.lora)
+
+            if lora_config.base != BaseModelType.SenseNova or lora_config.type != ModelType.LoRA:
+                raise ValueError("Select a native SenseNova LoRA.")
+
+            if lora_config.key in seen_loras:
+                raise ValueError("Duplicate SenseNova LoRA.")
+
+            seen_loras.add(lora_config.key)
+            active_loras.append(
+                LoRAField(
+                    lora=ModelIdentifierField.from_config(lora_config),
+                    weight=lora.weight,
+                )
+            )
+
         if self.self_correction:
             # One additional progress step is reserved until the runner has completed.
             max_images = 1 + self.max_revisions
@@ -373,6 +414,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 timestep_shift=self.timestep_shift,
                 max_images=max_images,
                 max_new_tokens=self.critique_token_limit,
+                loras=active_loras,
                 step_callback=on_correction_step,
                 check_cancel=check_cancel,
             )
@@ -411,7 +453,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
             working_memory = None
             working_mem_bytes = None
 
-            if supports_calibrated_working_memory(
+            if not active_loras and supports_calibrated_working_memory(
                 model,
                 width=self.width,
                 height=self.height,
@@ -440,10 +482,25 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                     reference_tokens=reference_tokens,
                 )
 
-            with handle.model_on_device(
-                working_mem_bytes=working_mem_bytes,
-                working_memory=working_memory,
-            ) as (_, model):
+            with ExitStack() as stack:
+                cached_weights, model = stack.enter_context(
+                    handle.model_on_device(
+                        working_mem_bytes=working_mem_bytes,
+                        working_memory=working_memory,
+                    )
+                )
+
+                if active_loras:
+                    stack.enter_context(
+                        apply_sensenova_loras(
+                            model,
+                            ((context.models.load(lora.lora), lora.weight) for lora in active_loras),
+                            device=device,
+                            cached_weights=cached_weights,
+                            check_cancel=check_cancel,
+                        )
+                    )
+
                 pixels = denoise(
                     model,
                     conditioning,
@@ -469,6 +526,7 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 "generation_mode": "sensenova_img2img" if image_input_ids is not None else "sensenova_txt2img",
                 "model": identifier,
                 "positive_prompt": self.conditioning.prompt,
+                "loras": serialize_lora_metadata(active_loras),
                 "width": self.width,
                 "height": self.height,
                 "steps": self.steps,

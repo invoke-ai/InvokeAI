@@ -6,7 +6,7 @@ from contextlib import ExitStack, contextmanager
 import torch
 from torch import nn
 
-from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.invocations.model import LoRAField, ModelIdentifierField
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
@@ -16,6 +16,7 @@ from invokeai.backend.sensenova.interleaved_sampling import (
     generate_self_corrected_image,
     tokenize_interleaved_prefixes,
 )
+from invokeai.backend.sensenova.lora import apply_sensenova_loras
 from invokeai.backend.sensenova.sampling import (
     validate_image_size,
     validate_vision_image_size,
@@ -39,6 +40,7 @@ def run_self_correction(
     timestep_shift: float = 3.0,
     max_images: int = 2,
     max_new_tokens: int = 2048,
+    loras: list[LoRAField] | None = None,
     step_callback: Callable[[int, int, torch.Tensor], None] | None = None,
     check_cancel: Callable[[], None] | None = None,
 ) -> torch.Tensor:
@@ -140,9 +142,21 @@ def run_self_correction(
                 if handle.compute_device != device:
                     raise ValueError("SenseNova experts must use the same compute device.")
 
-                _, expert = stack.enter_context(handle.model_on_device(working_mem_bytes=reservation))
+                cached_weights, expert = stack.enter_context(handle.model_on_device(working_mem_bytes=reservation))
                 if not isinstance(expert, NEOChatModel):
                     raise ValueError("Expected a SenseNova NEO-unify expert.")
+
+                if is_generation and loras:
+                    stack.enter_context(
+                        apply_sensenova_loras(
+                            expert,
+                            ((context.models.load(lora.lora), lora.weight) for lora in loras),
+                            device=device,
+                            cached_weights=cached_weights,
+                            check_cancel=cancel,
+                        )
+                    )
+
                 active_phase = phase
                 active_head = head
                 try:

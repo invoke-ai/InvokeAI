@@ -2560,6 +2560,7 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
   const positivePrompt = addNode(graph, { id: 'positive_prompt', type: 'string' });
   const seed = addNode(graph, { id: 'seed', type: 'integer' });
   const size = getDenoiseSize(settings, model);
+  const activeLoras = getActiveCompatibleLoras(settings, model).filter((lora) => lora.weight !== 0);
 
   const modelLoader = addNode(graph, {
     id: 'model_loader',
@@ -2578,6 +2579,9 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     cfg_scale: settings.cfgScale,
     height: size.height,
     id: 'denoise_latents',
+    ...(activeLoras.length > 0
+      ? { loras: activeLoras.map((lora) => ({ lora: toModelIdentifier(lora.model), weight: lora.weight })) }
+      : {}),
     steps: settings.steps,
     img_cfg_scale: settings.sensenovaImageCfgScale,
     self_correction: settings.sensenovaSelfCorrection && referenceImages.length === 0,
@@ -2606,6 +2610,10 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     {
       clip_skip: undefined,
       cfg_rescale_multiplier: undefined,
+      loras: activeLoras.map((lora) => ({
+        model: toModelIdentifier(lora.model),
+        weight: lora.weight,
+      })),
       rand_device: undefined,
       scheduler: undefined,
       seamless_x: undefined,
