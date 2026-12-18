@@ -17,7 +17,8 @@ weights:
   clearly and lays out scenes more cleanly.
 
 Both run at **50 steps** with **CFG 3** and support negative prompts. MOSS-Image works in the Generate tab,
-on the Canvas (image-to-image, inpainting, outpainting and [regional guidance](#layout-with-canvas-regions))
+on the Canvas (image-to-image, inpainting, outpainting, [regional guidance](#layout-with-canvas-regions) and
+[edit LoRA control layers](#edit-loras-on-the-canvas))
 and in the workflow editor, and it can decode with [PiD](/users-guide/image-generation/advanced-topics/pid-decode/).
 
 ## License
@@ -326,7 +327,8 @@ weights instead of being merged into them.
   MOSS-Image edit LoRAs whose keys end in `lora_A`/`lora_B` without `.weight`, such as Comfy-Org's official
   MOSS-Image edit LoRA.
 - Edit LoRAs trained with ai-toolkit's MOSS-Image edit mode, such as thedeoxen's depth and pose LoRAs, install as
-  ordinary MOSS-Image LoRAs and run in workflows (see [Workflow nodes](#workflow-nodes)). Other edit,
+  ordinary MOSS-Image LoRAs and run on [Canvas control layers](#edit-loras-on-the-canvas) and in workflows (see
+  [Workflow nodes](#workflow-nodes)). Other edit,
   character-reference and "ControlNet" LoRAs install and run, but InvokeAI does not give them the reference images
   they were trained with.
 - For turbo and distillation LoRAs, use the steps and CFG Scale on their model card. DMD repositories that also ship
@@ -334,6 +336,24 @@ weights instead of being merged into them.
   not load, so the LoRA alone is only a partial speed-up.
 - An older version of InvokeAI registered MOSS-Image LoRAs as Z-Image LoRAs or as unknown models. Select one in the
   Model Manager and use **Re-identify model**.
+
+## Edit LoRAs on the Canvas
+
+With a MOSS-Image model selected, add a [control layer](/users-guide/canvas/introduction/#control-layers) with your
+image and choose the type the edit LoRA was trained for, such as **Depth** or **Pose** for thedeoxen's LoRAs. Its
+default detection makes the map, **Depth Anything** for Depth; choose the **None** option if your image already is
+one. The adapter type is **MOSS-Image Edit LoRA**, and the **Model** row lists the installed MOSS-Image LoRAs.
+InvokeAI cannot tell an edit LoRA from a style LoRA, so it picks one whose name gives the type, such as
+`moss_image_sft_depth_control_lora` for Depth, and otherwise lets you choose. Set the **Weight** (1 for a new layer;
+0 turns the edit off) and **Steps**, then press Invoke.
+
+- The Canvas stretches the map to the size the image is denoised at and gives it to the edit LoRA and to both
+  prompts, with **Reference KV Cache** on, as described for [workflows](#workflow-nodes). The prompts need the
+  encoder's vision tower there too.
+- MOSS-Image runs one edit LoRA per generation. A second control layer with an image and a nonzero weight blocks
+  Invoke with *Only one MOSS-Image edit LoRA can be used at a time.*
+- Do not also enable the edit LoRA under **Concepts**: the layer shows a warning and Invoke stays blocked until you
+  disable it there, since it applies only with the layer's image.
 
 ## Upscaling
 
@@ -343,8 +363,8 @@ MOSS-Image tab lists the components and defaults the detail pass uses.
 ## Limitations
 
 - ComfyUI scaled and unscaled fp8, other torchao layouts, torchao fp8 mixed with ComfyUI-quantized layers, nvfp4, w4a8 and ComfyUI-GGUF `Q8_CR`/`Q4_CR` transformers are refused at install (see [Installing](#installing)).
-- ControlNet and seamless tiling are not available. Reference images are available only to ai-toolkit edit LoRAs, in
-  workflows.
+- ControlNet and seamless tiling are not available. Control layers run ai-toolkit edit LoRAs only, and reference
+  images are available only to those LoRAs, on control layers and in workflows.
 - Regional guidance places boxes in a layout; it has no regional negative prompts or regional reference images.
 
 ## Workflow nodes
@@ -379,4 +399,8 @@ example a depth map or a pose skeleton. In a workflow:
 - **Reference KV Cache**, on by default, keeps the references from attending to the prompt and the image, as
   thedeoxen's LoRAs were trained, and computes them once per denoise, twice with **Uncond Skip Layers**. Turn it off only for a LoRA trained without
   ai-toolkit's `kv_cache` option.
-- The edit LoRA is not saved in the image metadata.
+- Set **Width** and **Height** to the denoise size: every reference is then stretched to it. A reference smaller
+  than the image leaves a band at its edges uncontrolled. Left empty, as by default, each reference is scaled down
+  to at most one megapixel, aspect kept, on the 16 px grid, as ai-toolkit trains; then give references of the output
+  size. Set both or neither.
+- In a workflow, the edit LoRA is not saved in the image metadata.

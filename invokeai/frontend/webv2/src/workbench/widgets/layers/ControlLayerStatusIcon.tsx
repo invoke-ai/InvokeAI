@@ -21,6 +21,7 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useEnabledLoraKeys } from './useEnabledLoraKeys';
 import { useSelectedMainModel } from './useSelectedMainModel';
 
 const selectCapabilitiesStatus = (snapshot: ArchitectureCapabilitiesSnapshot) => snapshot.status;
@@ -41,6 +42,7 @@ export const ControlLayerStatusIcon = ({
   const models = useModelsSelector((snapshot) => snapshot.models);
   const mainModel = useSelectedMainModel();
   const remembered = useWorkbenchPreferenceSelector(selectControlModelMemory);
+  const enabledLoraKeys = useEnabledLoraKeys();
   const capabilitiesStatus = useExternalStoreSelector(
     subscribeArchitectureCapabilities,
     getArchitectureCapabilitiesSnapshot,
@@ -55,12 +57,12 @@ export const ControlLayerStatusIcon = ({
       () =>
         contributing
           ? describeControlLayer(layer, {
-              ...createControlLayerCheckContext(mainModel?.base ?? null, remembered),
+              ...createControlLayerCheckContext(mainModel?.base ?? null, remembered, enabledLoraKeys),
               mainModel,
               models,
             }).reason
           : null,
-      [contributing, layer, mainModel, models, remembered]
+      [contributing, enabledLoraKeys, layer, mainModel, models, remembered]
     )
   );
 

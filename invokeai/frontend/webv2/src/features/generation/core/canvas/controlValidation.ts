@@ -9,6 +9,7 @@ export const CONTROL_ADAPTER_KINDS = [
   'anima_lllite',
   'qwen_image_control',
   'flux2_control',
+  'moss_image_edit_lora',
 ] as const;
 export type ControlAdapterKind = (typeof CONTROL_ADAPTER_KINDS)[number];
 
@@ -32,6 +33,7 @@ export const CONTROL_VALIDATION_REASONS = [
   'z_image_control_limit',
   'qwen_image_control_limit',
   'flux2_control_limit',
+  'moss_image_edit_lora_limit',
   'duplicate_lllite_model',
   'flux_fill_control_lora',
   'qwen_image_edit_control',
@@ -51,9 +53,16 @@ export interface ControlAdapterModelFacts {
 const isFunControlKind = (kind: ControlAdapterKind): boolean =>
   kind === 'z_image_control' || kind === 'qwen_image_control' || kind === 'flux2_control';
 
-/** Z-Image, Qwen-Image and FLUX.2 control and Anima ControlNet-LLLite models install with the `controlnet` type. */
-const getControlAdapterModelType = (kind: ControlAdapterKind): string =>
-  isFunControlKind(kind) || kind === 'anima_lllite' ? 'controlnet' : kind;
+/**
+ * Z-Image, Qwen-Image and FLUX.2 control and Anima ControlNet-LLLite models install with the `controlnet` type, and a
+ * MOSS-Image edit LoRA as an ordinary `lora`.
+ */
+const getControlAdapterModelType = (kind: ControlAdapterKind): string => {
+  if (kind === 'moss_image_edit_lora') {
+    return 'lora';
+  }
+  return isFunControlKind(kind) || kind === 'anima_lllite' ? 'controlnet' : kind;
+};
 
 /**
  * The lowest weight a kind accepts: the Z-Image, Qwen-Image and FLUX.2 control nodes take a 0..2 context scale, the
@@ -118,6 +127,7 @@ export const getControlValidationReason = (params: {
   zImageControlIndex?: number;
   qwenImageControlIndex?: number;
   flux2ControlIndex?: number;
+  mossImageEditLoraIndex?: number;
   /** An earlier contributing Anima LLLite layer already applies this model; the denoiser applies each once. */
   lliteModelInUse?: boolean;
   /** Why model resolution found no model, reported in place of `missing_model`. */
@@ -132,6 +142,7 @@ export const getControlValidationReason = (params: {
     lliteModelInUse = false,
     mainBase,
     mainVariant,
+    mossImageEditLoraIndex = 0,
     qwenImageControlIndex = 0,
     unresolvedModel,
     weight,
@@ -177,6 +188,9 @@ export const getControlValidationReason = (params: {
   if (kind === 'flux2_control' && flux2ControlIndex > 0) {
     return 'flux2_control_limit';
   }
+  if (kind === 'moss_image_edit_lora' && mossImageEditLoraIndex > 0) {
+    return 'moss_image_edit_lora_limit';
+  }
   if (kind === 'anima_lllite' && lliteModelInUse) {
     return 'duplicate_lllite_model';
   }
@@ -193,14 +207,16 @@ export const getControlValidationReason = (params: {
 
 /**
  * Validates control layers in generation order. Per-generation limits (one Control LoRA, one Z-Image control, one
- * Qwen-Image control, one FLUX.2 control, each LLLite model once) count only layers that passed, so an invalid layer
- * never consumes a later layer's slot.
+ * Qwen-Image control, one FLUX.2 control, one MOSS-Image edit LoRA, each LLLite model once) count only layers that
+ * passed, so an invalid layer never consumes a later layer's slot. A weight-0 edit LoRA is left out of the graph, so it
+ * takes no slot either.
  */
 export const createControlValidationSequence = (main: { base: string; variant?: string | null }) => {
   let controlLoraCount = 0;
   let zImageControlCount = 0;
   let qwenImageControlCount = 0;
   let flux2ControlCount = 0;
+  let mossImageEditLoraCount = 0;
   const lliteModelKeys = new Set<string>();
 
   return (layer: {
@@ -220,6 +236,8 @@ export const createControlValidationSequence = (main: { base: string; variant?: 
       lliteModelInUse: kind === 'anima_lllite' && adapterModel !== null && lliteModelKeys.has(adapterModel.key),
       mainBase: main.base,
       mainVariant: main.variant ?? undefined,
+      // A weight-0 edit layer is off: the graph leaves it out, so it neither takes nor competes for the slot.
+      mossImageEditLoraIndex: kind === 'moss_image_edit_lora' && layer.weight !== 0 ? mossImageEditLoraCount : 0,
       qwenImageControlIndex: kind === 'qwen_image_control' ? qwenImageControlCount : 0,
       unresolvedModel: layer.unresolvedModel,
       weight: layer.weight,
@@ -236,6 +254,8 @@ export const createControlValidationSequence = (main: { base: string; variant?: 
       qwenImageControlCount += 1;
     } else if (kind === 'flux2_control') {
       flux2ControlCount += 1;
+    } else if (kind === 'moss_image_edit_lora' && layer.weight !== 0) {
+      mossImageEditLoraCount += 1;
     } else if (kind === 'anima_lllite' && adapterModel) {
       lliteModelKeys.add(adapterModel.key);
     }

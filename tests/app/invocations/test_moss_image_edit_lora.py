@@ -52,10 +52,8 @@ def _invocation(**overrides) -> MossImageEditLoRAInvocation:
     return MossImageEditLoRAInvocation(**fields)
 
 
-def test_each_reference_is_encoded_in_order_as_minus_one_to_one_pixels(monkeypatch: pytest.MonkeyPatch) -> None:
-    from PIL import Image
-
-    images = {"depth": Image.new("RGB", (48, 32), (255, 255, 255)), "pose": Image.new("RGB", (32, 64), (0, 0, 0))}
+def _encode(monkeypatch: pytest.MonkeyPatch, invocation: MossImageEditLoRAInvocation, images: dict):
+    """Run the node on `images`, returning its edit and the pixels it VAE-encoded."""
     encoded: list[torch.Tensor] = []
 
     def vae_encode(*, image_tensor: torch.Tensor, **_kwargs) -> torch.Tensor:
@@ -75,14 +73,38 @@ def test_each_reference_is_encoded_in_order_as_minus_one_to_one_pixels(monkeypat
         util=SimpleNamespace(signal_progress=lambda _message: None),
         config=SimpleNamespace(get=lambda: SimpleNamespace(force_tiled_decode=False)),
     )
+    return invocation.invoke(context).edit_lora, encoded  # type: ignore[arg-type]
 
-    edit = _invocation().invoke(context).edit_lora  # type: ignore[arg-type]
+
+def test_each_reference_is_encoded_in_order_as_minus_one_to_one_pixels(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PIL import Image
+
+    images = {"depth": Image.new("RGB", (48, 32), (255, 255, 255)), "pose": Image.new("RGB", (32, 64), (0, 0, 0))}
+
+    edit, encoded = _encode(monkeypatch, _invocation(), images)
 
     assert [tuple(t.shape) for t in encoded] == [(1, 3, 32, 48), (1, 3, 64, 32)]
     assert encoded[0].min() == encoded[0].max() == 1.0 and encoded[1].max() == -1.0
     assert [field.latents_name for field in edit.reference_latents] == ["latents-1", "latents-2"]
     assert (edit.weight, edit.begin_step_percent, edit.end_step_percent) == (0.7, 0.1, 0.6)
     assert edit.reference_kv_cache is False
+
+
+def test_a_set_size_stretches_every_reference_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fitting alone would encode the 2000x500 reference at 2000x496 and keep the other's aspect."""
+    from PIL import Image
+
+    images = {"depth": Image.new("RGB", (2000, 500)), "pose": Image.new("RGB", (32, 64))}
+
+    _, encoded = _encode(monkeypatch, _invocation(width=1536, height=640), images)
+
+    assert [tuple(t.shape) for t in encoded] == [(1, 3, 640, 1536), (1, 3, 640, 1536)]
+
+
+@pytest.mark.parametrize("size", [{"width": 512}, {"height": 512}])
+def test_a_size_with_only_one_side_is_refused(size: dict[str, int]) -> None:
+    with pytest.raises(ValueError, match="Set both width and height"):
+        _invocation(**size).invoke(SimpleNamespace())  # type: ignore[arg-type]
 
 
 def test_an_empty_interval_is_refused() -> None:

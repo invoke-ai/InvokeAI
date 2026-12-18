@@ -1,4 +1,4 @@
-import type { GenerateModelConfig, MainModelConfig } from '@features/generation/contracts';
+import type { GenerateLora, GenerateModelConfig, MainModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 import type {
   CanvasControlLayerContract,
@@ -91,8 +91,9 @@ const region = (
 const judgeParams = (
   mainModel: GenerateModelConfig,
   models: readonly ModelConfig[] | undefined,
-  controlModelMemory: Record<string, string> = {}
-): CanvasInputJudgeParams => ({ cfgScale: 7, controlModelMemory, model: mainModel, models });
+  controlModelMemory: Record<string, string> = {},
+  loras: readonly GenerateLora[] = []
+): CanvasInputJudgeParams => ({ cfgScale: 7, controlModelMemory, loras, model: mainModel, models });
 
 const readinessIssues = (
   layers: CanvasLayerContract[],
@@ -179,6 +180,28 @@ describe('readiness and the invocation judge layers alike', () => {
       'blocked',
     ]);
     expect(invocationVerdicts(layers, params)[2]).toEqual({ issue: blocked, status: 'blocked' });
+  });
+
+  it('block a MOSS-Image edit LoRA Concepts also enables, until it is disabled there or the layer is off', () => {
+    const editLora = model('depth-edit', 'moss-image', 'lora');
+    const layers = [controlLayer('depth', { kind: 'moss_image_edit_lora', model: 'depth-edit' })];
+    const listed = (isEnabled: boolean): GenerateLora[] => [
+      { isEnabled, model: editLora as GenerateLora['model'], weight: 1 },
+    ];
+    const blocked = {
+      code: 'moss_image_edit_lora_in_loras',
+      kind: 'control_layer',
+      layerId: 'depth',
+      layerName: 'depth',
+    };
+
+    expect(readinessIssues(layers, judgeParams(main('moss-image'), [editLora], {}, listed(true)))).toEqual([blocked]);
+    expect(invocationVerdicts(layers, judgeParams(main('moss-image'), [editLora], {}, listed(false)))).toMatchObject([
+      { input: { kind: 'moss_image_edit_lora', model: { key: 'depth-edit' } }, status: 'contributes' },
+    ]);
+    // Weight 0 leaves the edit LoRA out of the graph, so the denoise has nothing to refuse.
+    const off = [controlLayer('depth', { kind: 'moss_image_edit_lora', model: 'depth-edit', weight: 0 })];
+    expect(readinessIssues(off, judgeParams(main('moss-image'), [editLora], {}, listed(true)))).toEqual([]);
   });
 
   it('leave out a region a layout base cannot place, without blocking', () => {

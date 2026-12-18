@@ -64,6 +64,10 @@ const usableKind = (model: ModelConfig, base: string | null, supportsKind: Suppo
   if (base !== null && model.base !== base) {
     return null;
   }
+  // Without a main model every kind counts as supported, and every MOSS-Image style LoRA would pass as an edit LoRA.
+  if (base === null && model.type === 'lora') {
+    return null;
+  }
   const kind = deriveControlKind(model);
   return kind && supportsKind(kind) && getControlModelUnusableReason(model, kind) === null ? kind : null;
 };

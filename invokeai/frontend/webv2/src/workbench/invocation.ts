@@ -424,6 +424,7 @@ export const resolveInvocationRouteInput = (
           cfgScale: values.cfgScale,
           controlModelMemory: getWorkbenchPreferences().controlModelMemory,
           layers: input.canvasLayers,
+          loras: values.loras,
           model: values.model,
           models,
           prompt: getEffectivePrompts(values).positivePrompt,

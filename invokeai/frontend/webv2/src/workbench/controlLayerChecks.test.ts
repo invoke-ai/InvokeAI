@@ -79,6 +79,24 @@ describe('describeControlLayer after earlier layers', () => {
     expect(judge([controlLayer('invalid', { kind: 'control_lora', model: 'sdxl-lora' })])).toBeNull();
     expect(judge([controlLayer('valid', { kind: 'control_lora', model: 'flux-lora' })])).toBe('control_lora_limit');
   });
+
+  it('reports a MOSS-Image edit LoRA Concepts also enables, and lets a weight-0 one take no slot', () => {
+    const editModels = [model('moss-depth', 'moss-image', 'lora')];
+    const edit = (id: string, weight = 1) =>
+      controlLayer(id, { kind: 'moss_image_edit_lora', model: 'moss-depth', weight });
+    const judge = (layer: CanvasControlLayerContract, earlier: CanvasControlLayerContract[], enabled: string[] = []) =>
+      describeControlLayer(layer, {
+        ...createControlLayerCheckContext('moss-image', {}, new Set(enabled)),
+        earlier,
+        mainModel: { base: 'moss-image' },
+        models: editModels,
+      }).reason;
+
+    expect(judge(edit('target'), [edit('off', 0)])).toBeNull();
+    expect(judge(edit('target'), [edit('on')])).toBe('moss_image_edit_lora_limit');
+    expect(judge(edit('target'), [], ['moss-depth'])).toBe('moss_image_edit_lora_in_loras');
+    expect(judge(edit('target', 0), [], ['moss-depth'])).toBeNull();
+  });
 });
 
 describe('describeControlLayer', () => {

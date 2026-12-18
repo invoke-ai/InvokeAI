@@ -1179,6 +1179,7 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
       latents: family.latents,
       layers: input.controlLayers,
       modelVariant: model.variant ?? undefined,
+      referenceEncoders: family.referenceEncoders,
     });
   }
 

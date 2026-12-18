@@ -92,6 +92,9 @@ describe('isControlKindSupportedForBase', () => {
     { base: 'sd-1', kind: 'control_lora', outcome: 'unsupported' },
     { base: 'sdxl', kind: 'control_lora', outcome: 'unsupported' },
     { base: 'sd-2', kind: 'control_lora', outcome: 'unsupported' },
+    { base: 'moss-image', kind: 'moss_image_edit_lora', outcome: 'supported' },
+    { base: 'moss-image', kind: 'controlnet', outcome: 'unsupported' },
+    { base: 'flux2', kind: 'moss_image_edit_lora', outcome: 'unsupported' },
   ] as const)('$kind is $outcome on $base', ({ base, kind, outcome }) => {
     expect(isControlKindSupportedForBase(base, kind)).toBe(outcome === 'supported');
   });
@@ -348,6 +351,90 @@ describe('addControlLayers — control_lora on krea-2', () => {
 
     expect(Object.keys(graph.nodes)).toEqual(['denoise_latents', 'model_loader']);
     expect(graph.edges).toEqual([]);
+  });
+});
+
+describe('addControlLayers — MOSS-Image edit LoRA', () => {
+  const mossGraph = (withNegative: boolean): TestGraph => {
+    const graph = baseGraph();
+    graph.nodes.model_loader = { id: 'model_loader', type: 'moss_image_model_loader' };
+    graph.nodes.pos_cond = { id: 'pos_cond', type: 'moss_image_text_encoder' };
+    if (withNegative) {
+      graph.nodes.neg_cond = { id: 'neg_cond', type: 'moss_image_text_encoder' };
+    }
+    return graph;
+  };
+  const addMoss = (graph: TestGraph, layers: ControlLayerGraphInput[]) =>
+    addTo(graph, {
+      base: 'moss-image',
+      denoiseSize: { height: 640, width: 1536 },
+      latents: { encodeType: 'flux2_vae_encode', vae: { field: 'vae', node: graph.nodes.model_loader } },
+      layers,
+      referenceEncoders: [graph.nodes.pos_cond, ...(graph.nodes.neg_cond ? [graph.nodes.neg_cond] : [])],
+    });
+  const editLayer = layer({
+    beginEndStepPct: [0, 0.6],
+    controlMode: null,
+    id: 'M1',
+    imageName: 'depth.png',
+    kind: 'moss_image_edit_lora',
+    model: model('moss-image', 'lora'),
+    weight: 0.9,
+  });
+
+  it.each([true, false])(
+    'feeds the reference at the denoise size to the edit LoRA and every prompt encoder (negative: %s)',
+    (withNegative) => {
+      const graph = mossGraph(withNegative);
+      addMoss(graph, [editLayer]);
+
+      expect(graph.nodes['moss_image_edit_lora_M1']).toMatchObject({
+        begin_step_percent: 0,
+        end_step_percent: 0.6,
+        height: 640,
+        lora: editLayer.model,
+        reference_images: [{ image_name: 'depth.png' }],
+        type: 'moss_image_edit_lora',
+        weight: 0.9,
+        width: 1536,
+      });
+      expect(edgesTo(graph, 'moss_image_edit_lora_M1', 'vae').map((e) => e.source)).toEqual([
+        { field: 'vae', node_id: 'model_loader' },
+      ]);
+      expect(edgesTo(graph, 'denoise_latents', 'edit_lora').map((e) => e.source)).toEqual([
+        { field: 'edit_lora', node_id: 'moss_image_edit_lora_M1' },
+      ]);
+      const encoders = Object.values(graph.nodes).filter((n) => n.type === 'moss_image_text_encoder');
+      expect(encoders).toHaveLength(withNegative ? 2 : 1);
+      for (const encoder of encoders) {
+        expect(encoder.reference_images).toEqual([{ image_name: 'depth.png' }]);
+      }
+    }
+  );
+
+  it('leaves a weight-0 edit LoRA and its reference out of the graph', () => {
+    const graph = mossGraph(true);
+    addMoss(graph, [{ ...editLayer, weight: 0 }]);
+
+    expect(Object.keys(graph.nodes)).toEqual(['denoise_latents', 'model_loader', 'pos_cond', 'neg_cond']);
+    expect(graph.nodes.pos_cond).not.toHaveProperty('reference_images');
+    expect(graph.edges).toEqual([]);
+  });
+
+  it('grafts an edit LoRA below a weight-0 one, which takes no slot', () => {
+    const graph = mossGraph(false);
+    addMoss(graph, [{ ...editLayer, id: 'M0', weight: 0 }, editLayer]);
+
+    expect(edgesTo(graph, 'denoise_latents', 'edit_lora').map((e) => e.source)).toEqual([
+      { field: 'edit_lora', node_id: 'moss_image_edit_lora_M1' },
+    ]);
+    expect(graph.nodes).not.toHaveProperty('moss_image_edit_lora_M0');
+  });
+
+  it('rejects a second edit LoRA, as the denoise takes one', () => {
+    expect(() => addMoss(mossGraph(false), [editLayer, { ...editLayer, id: 'M2' }])).toThrow(
+      'moss_image_edit_lora_limit'
+    );
   });
 });
 

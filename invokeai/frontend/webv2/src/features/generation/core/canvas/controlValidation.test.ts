@@ -381,4 +381,33 @@ describe('createControlValidationSequence', () => {
     expect(klein(flux2)).toBe('flux2_klein_control');
     expect(klein(flux2)).toBe('flux2_klein_control');
   });
+
+  it('lets one MOSS-Image edit LoRA through per generation, only a MOSS-Image LoRA, and only on MOSS-Image', () => {
+    const edit = {
+      adapterModel: { base: 'moss-image', key: 'depth', type: 'lora' },
+      beginEndStepPct: [0, 1] as [number, number],
+      kind: 'moss_image_edit_lora' as const,
+      weight: 1,
+    };
+    const generate = createControlValidationSequence({ base: 'moss-image' });
+    expect(generate({ ...edit, adapterModel: { ...edit.adapterModel, type: 'controlnet' } })).toBe(
+      'incompatible_adapter'
+    );
+    // Weight 0 leaves the edit LoRA out of the graph, so it takes no slot.
+    expect(generate({ ...edit, weight: 0 })).toBeNull();
+    expect(generate(edit)).toBeNull();
+    expect(generate(edit)).toBe('moss_image_edit_lora_limit');
+    // Nor is a weight-0 layer after the active one refused.
+    expect(generate({ ...edit, weight: 0 })).toBeNull();
+
+    expect(createControlValidationSequence({ base: 'flux2', variant: 'dev' })(edit)).toBe('switch_adapter_kind');
+    expect(
+      createControlValidationSequence({ base: 'moss-image' })({
+        ...edit,
+        adapterModel: null,
+        kind: 'controlnet',
+      })
+    ).toBe('switch_adapter_kind');
+    expect(getSuggestedControlKind('moss-image')).toBe('moss_image_edit_lora');
+  });
 });

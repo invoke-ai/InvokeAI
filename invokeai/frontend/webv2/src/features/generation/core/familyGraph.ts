@@ -25,6 +25,11 @@ export interface FamilyGraph {
   conditioning: FamilyConditioning | null;
   /** The node a layout base places regions on: MOSS-Image's and FLUX.3's layout prompt, Ideogram 4's caption builder. */
   layoutPrompt: BackendInvocationContract | null;
+  /**
+   * MOSS-Image's prompt encoders, positive and negative, which must read the same reference images as an edit LoRA
+   * (the denoise refuses a mismatch). Absent for families without edit LoRAs.
+   */
+  referenceEncoders?: readonly BackendInvocationContract[];
 }
 
 export interface FamilyLatentSpace {

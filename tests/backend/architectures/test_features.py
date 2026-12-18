@@ -75,6 +75,7 @@ def test_the_sd_family_grid_is_the_vae_compression() -> None:
         ("anima_lllite", {"anima"}),
         ("qwen_image_control", {"qwen-image"}),
         ("flux2_control", {"flux2"}),
+        ("moss_image_edit_lora", {"moss-image"}),
     ],
 )
 def test_control_kinds_match_the_frontend_policy(kind: ControlKind, expected: set[str]) -> None:

@@ -22808,7 +22808,8 @@
                 "z_image_control",
                 "anima_lllite",
                 "qwen_image_control",
-                "flux2_control"
+                "flux2_control",
+                "moss_image_edit_lora"
               ]
             },
             "type": "array",
@@ -105027,7 +105028,7 @@
         "category": "conditioning",
         "class": "invocation",
         "classification": "prototype",
-        "description": "Condition a MOSS-Image generation on reference images through an ai-toolkit edit LoRA (e.g. depth or pose).\n\nThe references go to the transformer as clean latents beside the image. The LoRA and the references apply\ntogether, only between the begin and end percentages; the rest of the denoise runs without either. Give the\npositive and negative prompt encoders the same reference images, in the same order.",
+        "description": "Condition a MOSS-Image generation on reference images through an ai-toolkit edit LoRA (e.g. depth or pose).\n\nThe references go to the transformer as clean latents beside the image. The LoRA and the references apply\ntogether, only between the begin and end percentages; the rest of the denoise runs without either. Give the\npositive and negative prompt encoders the same reference images, in the same order.\n\nWith width and height set, every reference is stretched to that size; set them to the denoise size, as a\nreference smaller than the image leaves its edges uncontrolled. Unset, each reference is scaled down to at most\none megapixel, aspect kept, as ai-toolkit trains.",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -105153,6 +105154,44 @@
             "title": "Reference KV Cache",
             "type": "boolean"
           },
+          "width": {
+            "anyOf": [
+              {
+                "minimum": 16,
+                "multipleOf": 16,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Width every reference is resized to, aspect not kept; set with height, to the denoise width. Unset: each reference is scaled down to at most one megapixel, aspect kept.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "minimum": 16,
+                "multipleOf": 16,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Height every reference is resized to, aspect not kept; set with width, to the denoise height. Unset: each reference is scaled down to at most one megapixel, aspect kept.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Height"
+          },
           "type": {
             "const": "moss_image_edit_lora",
             "default": "moss_image_edit_lora",
@@ -105165,7 +105204,7 @@
         "tags": ["lora", "edit", "control", "reference", "moss_image", "moss-image"],
         "title": "Edit LoRA - MOSS-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MossImageEditLoRAOutput"
         }

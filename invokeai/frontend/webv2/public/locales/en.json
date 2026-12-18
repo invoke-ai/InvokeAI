@@ -5500,6 +5500,7 @@
           "control_lora": "Control LoRA",
           "controlnet": "ControlNet",
           "flux2_control": "FLUX.2 [dev] ControlNet",
+          "moss_image_edit_lora": "MOSS-Image Edit LoRA",
           "qwen_image_control": "Qwen Image ControlNet",
           "t2i_adapter": "T2I Adapter",
           "z_image_control": "Z-Image ControlNet"
@@ -5525,6 +5526,8 @@
           "missing_model": "Select a control model before generating.",
           "missing_type": "Choose what this layer should control.",
           "models_unavailable": "Waiting for the model list to load.",
+          "moss_image_edit_lora_in_loras": "This edit LoRA is also enabled in Concepts. Disable it there: it applies only with this layer's image.",
+          "moss_image_edit_lora_limit": "Only one MOSS-Image edit LoRA can be used at a time.",
           "no_control_models": "No control models are installed for the selected main model.",
           "no_model_for_type": "No installed control model handles this type for the selected main model.",
           "qwen_image_control_limit": "Only one Qwen Image ControlNet can be used at a time.",

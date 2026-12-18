@@ -52,6 +52,7 @@ import { ControlSourceRow } from './ControlSourceRow';
 import { ControlTypeRow } from './ControlTypeRow';
 import { isAutoControlLayerName, nextControlTypeLayerName } from './layerOps';
 import { useControlIntentReporter, useControlSourceActions } from './useControlSourceActions';
+import { useEnabledLoraKeys } from './useEnabledLoraKeys';
 import { useSelectedMainModel } from './useSelectedMainModel';
 
 const selectCapabilitiesStatus = (snapshot: ArchitectureCapabilitiesSnapshot) => snapshot.status;
@@ -64,8 +65,12 @@ const selectStarterModels = (snapshot: {
 }) => (snapshot.status === 'loaded' ? (snapshot.response?.starter_models ?? null) : null);
 
 /** `revision` is an argument: the React Compiler prunes a `void revision` dependency and would go stale. */
-const getCheckContext = (base: string | null, remembered: Record<string, string>, _capabilitiesRevision: number) =>
-  createControlLayerCheckContext(base, remembered);
+const getCheckContext = (
+  base: string | null,
+  remembered: Record<string, string>,
+  enabledLoraKeys: ReadonlySet<string>,
+  _capabilitiesRevision: number
+) => createControlLayerCheckContext(base, remembered, enabledLoraKeys);
 
 /** Read from the engine in place of a reason when the layer does not contribute: its ambient warning applies. */
 const AMBIENT = 'ambient';
@@ -93,6 +98,7 @@ export const ControlLayerSettings = ({ engine, layer }: ControlLayerSettingsProp
   const mainModel = useSelectedMainModel();
   const baseId = mainModel?.base ?? null;
   const remembered = useWorkbenchPreferenceSelector(selectControlModelMemory);
+  const enabledLoraKeys = useEnabledLoraKeys();
   const starterModels = useStartersSelector(selectStarterModels);
   const starterSources = useMemo(
     () => (starterModels ? new Set(starterModels.map((model) => model.source)) : null),
@@ -112,8 +118,8 @@ export const ControlLayerSettings = ({ engine, layer }: ControlLayerSettingsProp
     selectCapabilitiesRevision
   );
   const checkContext = useMemo(
-    () => getCheckContext(baseId, remembered, capabilitiesRevision),
-    [baseId, capabilitiesRevision, remembered]
+    () => getCheckContext(baseId, remembered, enabledLoraKeys, capabilitiesRevision),
+    [baseId, capabilitiesRevision, enabledLoraKeys, remembered]
   );
   const described = useMemo(
     () => describeControlLayer(layer, { ...checkContext, mainModel, models }),

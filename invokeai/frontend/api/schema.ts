@@ -6305,7 +6305,7 @@ export type components = {
              * Control Kinds
              * @description Sorted.
              */
-            control_kinds?: ("controlnet" | "t2i_adapter" | "control_lora" | "z_image_control" | "anima_lllite" | "qwen_image_control" | "flux2_control")[];
+            control_kinds?: ("controlnet" | "t2i_adapter" | "control_lora" | "z_image_control" | "anima_lllite" | "qwen_image_control" | "flux2_control" | "moss_image_edit_lora")[];
             /**
              * Max Reference Images
              * @default 0
@@ -44535,6 +44535,10 @@ export type components = {
          *     The references go to the transformer as clean latents beside the image. The LoRA and the references apply
          *     together, only between the begin and end percentages; the rest of the denoise runs without either. Give the
          *     positive and negative prompt encoders the same reference images, in the same order.
+         *
+         *     With width and height set, every reference is stretched to that size; set them to the denoise size, as a
+         *     reference smaller than the image leaves its edges uncontrolled. Unset, each reference is scaled down to at most
+         *     one megapixel, aspect kept, as ai-toolkit trains.
          */
         MossImageEditLoRAInvocation: {
             /**
@@ -44596,6 +44600,18 @@ export type components = {
              * @default true
              */
             reference_kv_cache?: boolean;
+            /**
+             * Width
+             * @description Width every reference is resized to, aspect not kept; set with height, to the denoise width. Unset: each reference is scaled down to at most one megapixel, aspect kept.
+             * @default null
+             */
+            width?: number | null;
+            /**
+             * Height
+             * @description Height every reference is resized to, aspect not kept; set with width, to the denoise height. Unset: each reference is scaled down to at most one megapixel, aspect kept.
+             * @default null
+             */
+            height?: number | null;
             /**
              * type
              * @default moss_image_edit_lora

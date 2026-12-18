@@ -90,6 +90,7 @@ describe('default control adapters', () => {
     expect(getDefaultControlAdapterKind('qwen-image')).toBe('qwen_image_control');
     expect(getDefaultControlAdapterKind('flux2')).toBe('flux2_control');
     expect(getDefaultControlAdapterKind('krea-2')).toBe('control_lora');
+    expect(getDefaultControlAdapterKind('moss-image')).toBe('moss_image_edit_lora');
     expect(getDefaultControlAdapterKind('sdxl')).toBe('controlnet');
     expect(getDefaultControlAdapterKind(null)).toBe('controlnet');
   });
@@ -141,6 +142,9 @@ describe('deriveControlKind', () => {
     [{ base: 'qwen-image', type: 'controlnet' }, 'qwen_image_control'],
     [{ base: 'flux2', type: 'controlnet' }, 'flux2_control'],
     [{ base: 'anima', type: 'controlnet' }, 'anima_lllite'],
+    [{ base: 'moss-image', type: 'lora' }, 'moss_image_edit_lora'],
+    [{ base: 'moss-image', type: 'controlnet' }, 'controlnet'],
+    [{ base: 'flux', type: 'lora' }, null],
     [{ base: 'sdxl', type: 'main' }, null],
     [{ base: 'sdxl', type: 'ip_adapter' }, null],
   ] as const)('runs %j as %s', (model, kind) => {

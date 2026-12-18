@@ -162,6 +162,7 @@ const zControlAdapter = z
       'anima_lllite',
       'qwen_image_control',
       'flux2_control',
+      'moss_image_edit_lora',
     ]),
     model: z.string().nullable(),
     weight: zFiniteNumber,

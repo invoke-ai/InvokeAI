@@ -91,7 +91,7 @@ def fit_reference(image: torch.Tensor) -> torch.Tensor:
     title="Edit LoRA - MOSS-Image",
     tags=["lora", "edit", "control", "reference", "moss_image", "moss-image"],
     category="conditioning",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class MossImageEditLoRAInvocation(BaseInvocation):
@@ -100,6 +100,10 @@ class MossImageEditLoRAInvocation(BaseInvocation):
     The references go to the transformer as clean latents beside the image. The LoRA and the references apply
     together, only between the begin and end percentages; the rest of the denoise runs without either. Give the
     positive and negative prompt encoders the same reference images, in the same order.
+
+    With width and height set, every reference is stretched to that size; set them to the denoise size, as a
+    reference smaller than the image leaves its edges uncontrolled. Unset, each reference is scaled down to at most
+    one megapixel, aspect kept, as ai-toolkit trains.
     """
 
     lora: ModelIdentifierField = InputField(
@@ -122,11 +126,27 @@ class MossImageEditLoRAInvocation(BaseInvocation):
     begin_step_percent: float = InputField(default=0.0, ge=0, le=1, description=_BEGIN_DESCRIPTION)
     end_step_percent: float = InputField(default=1.0, ge=0, le=1, description=_END_DESCRIPTION)
     reference_kv_cache: bool = InputField(default=True, description=_KV_CACHE_DESCRIPTION, title="Reference KV Cache")
+    width: int | None = InputField(
+        default=None,
+        ge=MOSS_REFERENCE_GRID,
+        multiple_of=MOSS_REFERENCE_GRID,
+        description="Width every reference is resized to, aspect not kept; set with height, to the denoise width. "
+        "Unset: each reference is scaled down to at most one megapixel, aspect kept.",
+    )
+    height: int | None = InputField(
+        default=None,
+        ge=MOSS_REFERENCE_GRID,
+        multiple_of=MOSS_REFERENCE_GRID,
+        description="Height every reference is resized to, aspect not kept; set with width, to the denoise height. "
+        "Unset: each reference is scaled down to at most one megapixel, aspect kept.",
+    )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> MossImageEditLoRAOutput:
         if self.begin_step_percent >= self.end_step_percent:
             raise ValueError("begin_step_percent must be less than end_step_percent.")
+        if (self.width is None) != (self.height is None):
+            raise ValueError("Set both width and height of the references, or neither.")
         require_moss_image_lora(context, self.lora)
 
         vae_info = context.models.load(self.vae.vae)
@@ -134,11 +154,15 @@ class MossImageEditLoRAInvocation(BaseInvocation):
         for index, field in enumerate(self.reference_images, start=1):
             image = context.images.get_pil(field.image_name).convert("RGB")
             pixels = einops.rearrange(pil_to_tensor(image), "c h w -> 1 c h w").float() / 255.0
+            if self.width is None or self.height is None:
+                pixels = fit_reference(pixels)
+            else:
+                pixels = F.interpolate(pixels, size=(self.height, self.width), mode="bilinear")
             context.util.signal_progress(f"Encoding edit reference {index}")
             latents = Flux2VaeEncodeInvocation.vae_encode(
                 context=context,
                 vae_info=vae_info,
-                image_tensor=fit_reference(pixels) * 2 - 1,
+                image_tensor=pixels * 2 - 1,
                 tiled=context.config.get().force_tiled_decode,
             )
             reference_latents.append(LatentsField(latents_name=context.tensors.save(tensor=latents.to("cpu"))))
