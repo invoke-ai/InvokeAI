@@ -240,6 +240,149 @@ def test_usermod_moves_nothing_while_a_job_runs(monkeypatch: pytest.MonkeyPatch,
     assert _projects(db, SYSTEM_USER_ID) == 1
 
 
+def test_useradd_makes_an_account_with_a_username_an_email_or_both(
+    monkeypatch: pytest.MonkeyPatch, work_fixture
+) -> None:
+    _, users = work_fixture
+
+    assert _run(monkeypatch, user_management.useradd, "--username", "Solo", "--password", "SoloPass123") == 0
+    assert _run(monkeypatch, user_management.useradd, "--email", "mail@test.com", "--password", "MailPass123") == 0
+    assert _run(monkeypatch, user_management.useradd, "-e", "both@test.com", "--name", "Both", "-p", "BothPass123") == 0
+
+    solo, mail, both = (
+        users.get_by_username("solo"),
+        users.get_by_email("mail@test.com"),
+        users.get_by_email("both@test.com"),
+    )
+    assert solo is not None and solo.username == "Solo" and solo.email is None
+    assert mail is not None and mail.username is None
+    assert both is not None and both.username == "Both"
+    # Neither a username nor an email, or no password: nothing is made.
+    assert _run(monkeypatch, user_management.useradd, "--password", "SoloPass123") == 1
+    assert _run(monkeypatch, user_management.useradd, "--username", "NoPassword") == 1
+    assert users.get_by_username("NoPassword") is None
+
+
+def test_useradd_refuses_a_username_that_is_taken_ignoring_case(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, users = work_fixture
+    users.create(UserCreateRequest(username="Taken", password="TakenPass123"))
+
+    assert _run(monkeypatch, user_management.useradd, "--username", "TAKEN", "--password", "OtherPass123") == 1
+    assert "already exists" in capsys.readouterr().out
+
+
+def test_usermod_and_userdel_take_a_username_or_an_email_after_user_or_the_old_email_option(
+    monkeypatch: pytest.MonkeyPatch, work_fixture
+) -> None:
+    _, users = work_fixture
+    named = users.create(UserCreateRequest(username="Named", email="named@test.com", password="NamedPass123"))
+    mail_only = users.create(UserCreateRequest(email="mail-only@test.com", password="MailPass123"))
+
+    assert _run(monkeypatch, user_management.usermod, "--user", "named", "--username", "Renamed") == 0
+    assert users.get(named.user_id).username == "Renamed"  # type: ignore[union-attr]
+    assert _run(monkeypatch, user_management.usermod, "--user", "named@test.com", "-n", "Again") == 0
+    assert users.get(named.user_id).username == "Again"  # type: ignore[union-attr]
+    # An account without a username is named by its email, and `--email` still says it.
+    assert _run(monkeypatch, user_management.usermod, "--email", "mail-only@test.com", "--username", "Gained") == 0
+    assert users.get(mail_only.user_id).username == "Gained"  # type: ignore[union-attr]
+    assert _run(monkeypatch, user_management.usermod, "--user", "nobody", "--username", "X") == 1
+
+    assert _run(monkeypatch, user_management.userdel, "--user", "GAINED", "--force") == 0
+    assert users.get(mail_only.user_id) is None
+    assert _run(monkeypatch, user_management.userdel, "--email", "named@test.com", "-f") == 0
+    assert users.get(named.user_id) is None
+
+
+def test_userlist_shows_the_username_and_an_empty_email(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, users = work_fixture
+    users.create(UserCreateRequest(username="Listed", password="ListedPass123"))
+
+    assert _run(monkeypatch, user_management.userlist, "--json") == 0
+    listed = {entry["username"]: entry for entry in json.loads(capsys.readouterr().out)}
+    assert listed["Listed"]["email"] is None
+    assert "name" not in listed["Listed"]
+    assert _run(monkeypatch, user_management.userlist) == 0
+    table = capsys.readouterr().out
+    assert "Username" in table
+    assert any(line.split()[1:2] == ["Listed"] for line in table.splitlines())
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("--user", "pat", "--email", "pat@test.com", "--username", "X"),
+        ("--email", "not-an-email", "--username", "X"),
+        ("--user", "pat", "--username", "   "),
+    ],
+)
+def test_usermod_refuses_an_unclear_account_or_a_blank_username(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, argv: tuple[str, ...]
+) -> None:
+    _, users = work_fixture
+    pat = users.create(UserCreateRequest(username="Pat", email="pat@test.com", password="PatPass123"))
+
+    assert _run(monkeypatch, user_management.usermod, *argv) == 2
+    assert users.get(pat.user_id) == pat
+
+
+def test_the_hint_to_transfer_later_names_the_account_in_quotes(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db, _ = work_fixture
+    _running_system_job(db)
+
+    user_management._add_user_cli(None, "AdminPass123", "Busy Admin", is_admin=True, transfer_work=True)
+
+    assert 'invoke-usermod --user "Busy Admin" --transfer-single-user-work' in capsys.readouterr().out
+
+
+def test_usermod_cannot_rename_the_system_account(monkeypatch: pytest.MonkeyPatch, work_fixture) -> None:
+    _, users = work_fixture
+
+    assert _run(monkeypatch, user_management.usermod, "--user", "System", "--username", "Other") == 1
+    assert users.get(SYSTEM_USER_ID).username == "System"  # type: ignore[union-attr]
+
+
+def test_a_command_finds_an_account_by_an_email_as_the_database_holds_it_or_by_its_normalized_username(
+    monkeypatch: pytest.MonkeyPatch, work_fixture
+) -> None:
+    _, users = work_fixture
+    pat = users.create(UserCreateRequest(username="Pat Lee", email="pat@example.com", password="PatPass123"))
+
+    # The email as a person types it: another case in the domain, spaces around.
+    assert user_management._find_user(users, "  pat@EXAMPLE.com ") == pat
+    assert user_management._find_user(users, "nobody@example.com") is None
+    # The username as it is normalized when stored.
+    assert user_management._find_user(users, "ｐａｔ\u00a0 LEE") == pat
+    assert _run(monkeypatch, user_management.usermod, "--user", " pat@EXAMPLE.com", "--username", "Patricia") == 0
+    assert users.get(pat.user_id).username == "Patricia"  # type: ignore[union-attr]
+
+
+def test_the_interactive_useradd_makes_an_account_with_a_username_and_no_email(
+    monkeypatch: pytest.MonkeyPatch, work_fixture
+) -> None:
+    _, users = work_fixture
+    answers = iter(["Solo Lee", "", "n"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: "SoloPass123")
+
+    assert user_management._add_user_interactive() is True
+
+    solo = users.get_by_username("solo lee")
+    assert solo is not None and solo.email is None and solo.is_admin is False
+
+
+def test_the_interactive_useradd_wants_a_username_or_an_email(monkeypatch: pytest.MonkeyPatch, work_fixture) -> None:
+    answers = iter(["", ""])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert user_management._add_user_interactive() is False
+
+
 def test_userlist_json_reports_a_failure_as_valid_json(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -260,7 +403,7 @@ def test_useradd_admin_without_credentials_asks_no_admin_question(
 ) -> None:
     _, users = work_fixture
     questions: list[str] = []
-    answers = iter(["setup-admin@test.com", "Setup Admin", ""])
+    answers = iter(["Setup Admin", "setup-admin@test.com", ""])
 
     def ask(prompt: str = "") -> str:
         questions.append(prompt)
@@ -282,7 +425,7 @@ def _write_install(root: Path, db_dir: str, email: str, password: str) -> UserSe
     config._root = root
     db = init_database(config, logging.getLogger("user-management-install-tests"), Mock(spec=ImageFileStorageBase))
     users = UserService(db)
-    users.create(UserCreateRequest(email=email, display_name="Admin", password=password, is_admin=True))
+    users.create(UserCreateRequest(email=email, username="Admin", password=password, is_admin=True))
     return users
 
 
@@ -321,7 +464,7 @@ def test_a_config_file_that_does_not_exist_changes_nothing(
 @pytest.fixture
 def password_install(work_fixture):
     _, users = work_fixture
-    users.create(UserCreateRequest(email="member@test.com", display_name="Member", password="OldPassword123"))
+    users.create(UserCreateRequest(email="member@test.com", username="Member", password="OldPassword123"))
     return users
 
 
@@ -407,10 +550,18 @@ def test_password_stdin_excludes_password(monkeypatch: pytest.MonkeyPatch, passw
     assert password_install.authenticate("member@test.com", "OldPassword123") is not None
 
 
-def test_password_stdin_needs_an_email(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
+def test_password_stdin_needs_an_account(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
     monkeypatch.setattr(sys, "stdin", _stdin("NewPassword123\n"))
 
     assert _run(monkeypatch, user_management.usermod, "--password-stdin") == 2
+
+
+def test_password_stdin_takes_the_account_by_its_username(monkeypatch: pytest.MonkeyPatch, password_install) -> None:
+    monkeypatch.setattr(sys, "stdin", _stdin("NewPassword123\n"))
+
+    assert _run(monkeypatch, user_management.usermod, "--user", "member", "--password-stdin") == 0
+
+    assert password_install.authenticate("Member", "NewPassword123") is not None
 
 
 def test_password_stdin_validates_the_strength(
@@ -431,7 +582,7 @@ def default_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> UserServ
     monkeypatch.setenv("INVOKEAI_ROOT", str(tmp_path))
     (tmp_path / "invokeai.yaml").write_text('schema_version: "4.0.3"\n')
     users = _write_install(tmp_path, "databases", "admin@test.com", "OldPassword123")
-    users.create(UserCreateRequest(email="member@test.com", display_name="Member", password="MemberPass123"))
+    users.create(UserCreateRequest(email="member@test.com", username="Member", password="MemberPass123"))
     return users
 
 
@@ -884,8 +1035,8 @@ def test_the_configuration_that_was_checked_is_the_one_the_command_uses(
 
     assert _run(monkeypatch, user_management.usermod, "--expect-database-id", listed) == 0
 
-    assert first.get_by_email("admin@test.com").display_name == "Renamed"
-    assert second.get_by_email("admin@test.com").display_name == "Admin"
+    assert first.get_by_email("admin@test.com").username == "Renamed"
+    assert second.get_by_email("admin@test.com").username == "Admin"
 
 
 def test_a_changed_database_is_refused_before_anything_is_created(
@@ -952,8 +1103,8 @@ def test_the_database_that_passed_the_check_is_the_one_opened_after_a_prompt(
 
     assert _run(monkeypatch, user_management.usermod, "--expect-database-id", listed) == 0
 
-    assert first.get_by_email("admin@test.com").display_name == "Renamed"
-    assert second.get_by_email("admin@test.com").display_name == "Admin"
+    assert first.get_by_email("admin@test.com").username == "Renamed"
+    assert second.get_by_email("admin@test.com").username == "Admin"
 
 
 def test_a_link_pointed_at_another_database_before_the_run_is_refused(

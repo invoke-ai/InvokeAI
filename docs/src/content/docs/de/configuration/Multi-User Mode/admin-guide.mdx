@@ -1,7 +1,7 @@
 ---
 title: Administratorhandbuch für den Mehrbenutzermodus
 description: Den ersten Administrator einrichten, Konten verwalten und einen gemeinsam genutzten InvokeAI-Server sicher betreiben.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-14
 sidebar:
   order: 4
 ---
@@ -37,8 +37,8 @@ Der Mehrbenutzermodus ist standardmäßig eingeschaltet. Siehe [Upgrade aus dem 
 2. **Starten Sie im Mehrbenutzermodus.** Setzen Sie `multiuser: true` in `invokeai.yaml` oder verwenden Sie den Standard. Entfernen Sie jede Überschreibung durch die Umgebungsvariable `INVOKEAI_MULTIUSER=false`. Um starke Passwörter zu verlangen, setzen Sie `strict_password_checking: true`. Starten Sie InvokeAI, prüfen Sie den Listener wie unten beschrieben und öffnen Sie dann `http://localhost:9090` auf dem Server. Auf einem entfernten Server verwenden Sie einen privaten SSH-Tunnel zu dessen Loopback-Adresse.
 
 3. **Legen Sie den ersten Administrator an.** Geben Sie unter **Set up Invoke** Folgendes ein:
-   - **Email**: der Anmeldename. Er kann später nicht geändert werden. Er muss wie eine E-Mail-Adresse aussehen, wobei auch `admin@localhost` funktioniert; an diese Adresse wird nie etwas gesendet.
-   - **Display name** (optional): wird anderen Benutzern statt der E-Mail-Adresse angezeigt.
+   - **Username**: der Anmeldename, der anderen Benutzern angezeigt wird. Er hat 1 bis 64 Zeichen, darf kein `@` enthalten und ist ohne Beachtung der Groß- und Kleinschreibung eindeutig.
+   - **Email** (optional): eine zweite Möglichkeit, sich anzumelden. An diese Adresse wird nie etwas gesendet. Sie muss wie eine E-Mail-Adresse aussehen, wobei auch `admin@localhost` funktioniert. Ein Konto braucht einen Benutzernamen, eine E-Mail-Adresse oder beides.
    - **Password** und **Confirm password**.
 
    Wählen Sie **Create administrator account** und melden Sie sich dann an. Existiert bereits ein Administrator, melden Sie sich mit diesem Konto an. Enthält die Installation Arbeit aus dem Einzelbenutzermodus, meldet ein Hinweis **Your earlier work comes with you** über der Schaltfläche, dass das Konto, das Sie anlegen, sie erhält. Siehe [Frühere Arbeit aus dem Einzelbenutzermodus](#earlier-work-from-single-user-mode).
@@ -64,7 +64,7 @@ InvokeAI kann kein Passwort wiederherstellen. Wenn Sie das Passwort des letzten 
 
 ### Einzelbenutzermodus
 
-Bevor Sie die Anmeldung deaktivieren, trennen Sie externe Zugangswege und [prüfen Sie den rein lokalen Zugriff](#verify-local-only-access), während die Anmeldung noch aktiviert ist. Im Einzelbenutzermodus hat jeder Besucher volle Administratorkontrolle. Der Einzelbenutzermodus führt nur die Arbeit des internen Kontos `system` auf, geben Sie daher zuerst die Arbeit jedes Kontos, die Sie dort haben möchten, mit `invoke-usermod --email <your email> --return-to-single-user` zurück (siehe [Arbeit an den Einzelbenutzermodus zurückgeben](#return-work-to-single-user-mode)). Setzen Sie dann `multiuser: false` in `invokeai.yaml` oder setzen Sie `INVOKEAI_MULTIUSER=false` in der Container-Umgebung. Starten Sie mit derselben Netzwerkkonfiguration neu. Browser, in denen InvokeAI geöffnet war, benötigen möglicherweise ein hartes Neuladen.
+Bevor Sie die Anmeldung deaktivieren, trennen Sie externe Zugangswege und [prüfen Sie den rein lokalen Zugriff](#verify-local-only-access), während die Anmeldung noch aktiviert ist. Im Einzelbenutzermodus hat jeder Besucher volle Administratorkontrolle. Der Einzelbenutzermodus führt nur die Arbeit des internen Kontos `system` auf, geben Sie daher zuerst die Arbeit jedes Kontos, die Sie dort haben möchten, mit `invoke-usermod --user <your username or email> --return-to-single-user` zurück (siehe [Arbeit an den Einzelbenutzermodus zurückgeben](#return-work-to-single-user-mode)). Setzen Sie dann `multiuser: false` in `invokeai.yaml` oder setzen Sie `INVOKEAI_MULTIUSER=false` in der Container-Umgebung. Starten Sie mit derselben Netzwerkkonfiguration neu. Browser, in denen InvokeAI geöffnet war, benötigen möglicherweise ein hartes Neuladen.
 
 :::caution[Der Einzelbenutzermodus ist veraltet]
 Der Einzelbenutzermodus wird in einer zukünftigen Version entfernt.
@@ -80,7 +80,7 @@ Frühere Versionen liefen standardmäßig im Einzelbenutzermodus. Ein Upgrade oh
 
 ### Wenn Sie bereits ein Upgrade durchgeführt haben
 
-Auf einer Installation, die bereits einen Administrator hat, bleibt die im Einzelbenutzermodus erstellte Arbeit beim internen Konto `system`. Das geschieht, wenn der Administrator vor dieser Version, mit `invoke-useradd --admin` oder während eines laufenden Jobs von `system` angelegt wurde: Ihre Projekte, Wildcards, privaten Prompt-Vorlagen und privaten Schriftarten fehlen, und Boards erscheinen unter einem anderen Benutzer. Nichts wurde gelöscht. Melden Sie sich als Administrator an und öffnen Sie **Launchpad → Users**. Über der Kontenliste meldet ein Banner, dass frühere Arbeit wartet. Wählen Sie **Transfer to me**, prüfen Sie die Liste dessen, was verschoben wird, und bestätigen Sie. Die Arbeit geht an den Administrator über, der bestätigt, melden Sie sich daher mit dem Konto an, dem sie gehören soll. Nachdem sich ein Administrator angemeldet hat, weist zusätzlich eine Benachrichtigung auf das Banner hin, solange Arbeit zu übertragen ist, einmal pro Konto in jedem Browser. Ohne die Weboberfläche führen Sie `invoke-usermod --email <administrator's email> --transfer-single-user-work` aus; der Befehl verschiebt dieselbe Arbeit nach denselben Regeln und gibt aus, was verschoben wurde. Die Legacy-Oberfläche (`--web-legacy`) hat kein Banner, verwenden Sie dort daher diesen Befehl oder [die Endpunkte für Einzelbenutzer-Arbeit](/configuration/multi-user-mode/api-guide/#single-user-work).
+Auf einer Installation, die bereits einen Administrator hat, bleibt die im Einzelbenutzermodus erstellte Arbeit beim internen Konto `system`. Das geschieht, wenn der Administrator vor dieser Version, mit `invoke-useradd --admin` oder während eines laufenden Jobs von `system` angelegt wurde: Ihre Projekte, Wildcards, privaten Prompt-Vorlagen und privaten Schriftarten fehlen, und Boards erscheinen unter einem anderen Benutzer. Nichts wurde gelöscht. Melden Sie sich als Administrator an und öffnen Sie **Launchpad → Users**. Über der Kontenliste meldet ein Banner, dass frühere Arbeit wartet. Wählen Sie **Transfer to me**, prüfen Sie die Liste dessen, was verschoben wird, und bestätigen Sie. Die Arbeit geht an den Administrator über, der bestätigt, melden Sie sich daher mit dem Konto an, dem sie gehören soll. Nachdem sich ein Administrator angemeldet hat, weist zusätzlich eine Benachrichtigung auf das Banner hin, solange Arbeit zu übertragen ist, einmal pro Konto in jedem Browser. Ohne die Weboberfläche führen Sie `invoke-usermod --user <administrator's username or email> --transfer-single-user-work` aus; der Befehl verschiebt dieselbe Arbeit nach denselben Regeln und gibt aus, was verschoben wurde. Die Legacy-Oberfläche (`--web-legacy`) hat kein Banner, verwenden Sie dort daher diesen Befehl oder [die Endpunkte für Einzelbenutzer-Arbeit](/configuration/multi-user-mode/api-guide/#single-user-work).
 
 Lassen Sie laufende Jobs zuerst fertig werden: Während ein Job von `system` läuft, verschiebt **Transfer to me** nichts und meldet, dass Sie es erneut versuchen sollen, wenn er fertig ist. Ein laufender Job liest und speichert als `system` und würde fehlschlagen, sobald seine Bilder verschoben wären.
 
@@ -104,7 +104,7 @@ Sie können **Transfer to me** wiederholen: Es verschiebt nur, was `system` seit
 Der Einzelbenutzermodus läuft als internes Konto `system` und führt nur dessen Arbeit auf. Bevor Sie mit `multiuser: false` zurückwechseln, geben Sie die Arbeit jedes Kontos zurück, das Sie weiter verwenden möchten:
 
 1. Lassen Sie die eingereihten und laufenden Jobs dieses Kontos fertig werden oder brechen Sie sie ab, und schließen Sie seine Browser-Tabs. Ein eingereihter Job würde sonst als `system` laufen, das ein Board, das ein anderes Konto mit diesem geteilt hat, möglicherweise nicht lesen kann.
-2. Führen Sie `invoke-usermod --email <your email> --return-to-single-user` aus. Der Befehl fragt nach einer Bestätigung, sofern Sie nicht `--force` übergeben, und gibt dann aus, was verschoben wurde.
+2. Führen Sie `invoke-usermod --user <your username or email> --return-to-single-user` aus. Der Befehl fragt nach einer Bestätigung, sofern Sie nicht `--force` übergeben, und gibt dann aus, was verschoben wurde.
 3. Setzen Sie `multiuser: false` und starten Sie neu, wie unter [Einzelbenutzermodus](#single-user-mode) beschrieben.
 
 Es gelten dieselben Regeln wie für eine Übertragung, in umgekehrter Richtung: Die Projekte, Boards, Bilder und Videos des Kontos, eigene Workflows, Prompt-Vorlagen, System-Prompts, Wildcards, private Schriftarten, gespeicherte Oberflächeneinstellungen und Warteschlangeneinträge werden verschoben; nichts wird verschoben, solange es eingereihte oder laufende Jobs hat; und ein Wildcard-Name, eine private Schriftartdatei oder ein Schlüssel einer Oberflächeneinstellung, den `system` bereits besitzt, bleibt beim Konto und wird gemeldet. Das Konto selbst bleibt erhalten, und die Arbeit anderer Konten wird nicht verschoben. Die Arbeit jedes Kontos kann zurückgegeben werden. Um sie erneut einem Administrator zu geben, verwenden Sie **Transfer to me**.
@@ -141,8 +141,8 @@ Die Sichtbarkeit von Boards wird zum allgemeinen Zugriff: Private Boards werden 
 
 | Ziel | Vorgehen |
 | --- | --- |
-| Einen Benutzer hinzufügen | **Add user**: E-Mail, optionaler Anzeigename, Passwort und der Schalter **Administrator**. **Generate** füllt ein zufälliges Passwort mit 16 Zeichen ein; machen Sie es mit dem Augensymbol sichtbar und geben Sie es sicher weiter. |
-| Umbenennen, Passwort zurücksetzen, Rolle ändern | Die Stift-Schaltfläche. Die E-Mail-Adresse kann nicht geändert werden. Lassen Sie das Passwort leer, um es beizubehalten. |
+| Einen Benutzer hinzufügen | **Add user**: ein Benutzername, eine E-Mail-Adresse oder beides, ein Passwort und der Schalter **Administrator**. **Generate** füllt ein zufälliges Passwort mit 16 Zeichen ein; machen Sie es mit dem Augensymbol sichtbar und geben Sie es sicher weiter. |
+| Umbenennen, E-Mail-Adresse ändern, Passwort zurücksetzen, Rolle ändern | Die Stift-Schaltfläche. Benutzername oder E-Mail-Adresse lassen sich löschen, solange die jeweils andere bleibt. Lassen Sie das Passwort leer, um es beizubehalten. |
 | Anmeldung sperren, ohne etwas zu löschen | Schalten Sie den Schalter **Active** des Benutzers aus. Schalten Sie ihn wieder ein, um den Zugriff wiederherzustellen. |
 | Einen Benutzer löschen | Die Papierkorb-Schaltfläche. Lesen Sie zuerst [Einen Benutzer löschen](#deleting-a-user). |
 | Die Zwischendateien eines Benutzers aufräumen | Die Pinsel-Schaltfläche, die die Intermediates-Einstellungen für diesen Benutzer öffnet. |
@@ -156,28 +156,29 @@ Vier Befehle verwalten Konten über ein Terminal. Führen Sie sie in der InvokeA
 
 | Befehl | Funktion | Beispiel |
 | --- | --- | --- |
-| `invoke-useradd` | Fügt einen Benutzer hinzu. `--admin` macht ihn zum Administrator; zusammen mit `--transfer-single-user-work` erhält der neue Administrator auch die [Arbeit des Einzelbenutzermodus](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
-| `invoke-usermod` | Ändert Anzeigenamen, Passwort oder Rolle (`--admin`, `--no-admin`). Für sich allein gibt `--transfer-single-user-work` einem Administrator die Arbeit des Einzelbenutzermodus, und `--return-to-single-user` [gibt die Arbeit eines Kontos](#return-work-to-single-user-mode) an ihn zurück | `invoke-usermod` |
-| `invoke-userdel` | Löscht einen Benutzer. Fragt nach einer Bestätigung, sofern Sie nicht `--force` übergeben | `invoke-userdel --email ana@example.com` |
-| `invoke-userlist` | Listet bis zu 100 Konten auf. `--json` gibt JSON aus. `--installation` zeigt stattdessen Root, Konfigurationsdatei und Datenbank, auf die die Befehle wirken (`--json` gibt sie als ein Objekt aus, `database_set_by` nennt die Variable `INVOKEAI_DB_URL` oder `INVOKEAI_DB_DIR`, die die Datenbank festlegt, sonst `null`, und `database_id`, eine ID der Datenbank, die `--expect-database-id` akzeptiert); sie öffnet die Datenbank nie und gibt keine Datenbank-URL aus | `invoke-userlist` |
+| `invoke-useradd` | Fügt einen Benutzer hinzu. `--admin` macht ihn zum Administrator; zusammen mit `--transfer-single-user-work` erhält der neue Administrator auch die [Arbeit des Einzelbenutzermodus](#earlier-work-from-single-user-mode) | `invoke-useradd --username Ana --email ana@example.com --password "Sunrise2026"` |
+| `invoke-usermod` | Ändert Benutzernamen (`--username`), Passwort oder Rolle (`--admin`, `--no-admin`). Für sich allein gibt `--transfer-single-user-work` einem Administrator die Arbeit des Einzelbenutzermodus, und `--return-to-single-user` [gibt die Arbeit eines Kontos](#return-work-to-single-user-mode) an ihn zurück | `invoke-usermod` |
+| `invoke-userdel` | Löscht einen Benutzer. Fragt nach einer Bestätigung, sofern Sie nicht `--force` übergeben | `invoke-userdel --user Ana` |
+| `invoke-userlist` | Listet bis zu 100 Konten mit Benutzername und E-Mail-Adresse auf. `--json` gibt JSON mit den Schlüsseln `username` und `email` aus (der alte Schlüssel `name` entfällt). `--installation` zeigt stattdessen Root, Konfigurationsdatei und Datenbank, auf die die Befehle wirken (`--json` gibt sie als ein Objekt aus, `database_set_by` nennt die Variable `INVOKEAI_DB_URL` oder `INVOKEAI_DB_DIR`, die die Datenbank festlegt, sonst `null`, und `database_id`, eine ID der Datenbank, die `--expect-database-id` akzeptiert); sie öffnet die Datenbank nie und gibt keine Datenbank-URL aus | `invoke-userlist` |
 
-- **Abfragen.** `invoke-useradd` fragt alles ab, sofern Sie nicht `--email` oder `--password` übergeben, und benötigt dann beides. `invoke-useradd --admin` allein fragt den Rest ab und legt einen Administrator an. `invoke-usermod` und `invoke-userdel` fragen alles ab, sofern Sie nicht `--email` übergeben; ohne diese Option werden andere Optionen wie `--name` ignoriert. `--root` und `--config` schalten die Abfragen nicht ab. `invoke-userlist` fragt nie etwas ab.
+- **Abfragen.** `invoke-useradd` fragt alles ab, sofern Sie nicht `--username`, `--email` oder `--password` übergeben, und benötigt dann ein Passwort und einen Benutzernamen oder eine E-Mail-Adresse. `invoke-useradd --admin` allein fragt den Rest ab und legt einen Administrator an. `invoke-usermod` und `invoke-userdel` fragen alles ab, sofern Sie nicht `--user` oder `--email` übergeben; ohne eine von beiden werden andere Optionen wie `--username` ignoriert. `--root` und `--config` schalten die Abfragen nicht ab. `invoke-userlist` fragt nie etwas ab.
+- **Namen.** `--username` ist der neue Name von `--name`; der alte Name funktioniert weiterhin, und ein leeres `--username` wird abgelehnt. `invoke-usermod` und `invoke-userdel` wählen das Konto mit `--user` (ein Benutzername oder eine E-Mail-Adresse: Ein Wert mit `@` ist eine E-Mail-Adresse) oder mit `--email` (nur eine E-Mail-Adresse: Ein Wert ohne `@` wird abgelehnt). Beide zusammen werden abgelehnt.
 - Hier gesetzte Passwörter müssen immer mindestens 8 Zeichen mit einem Großbuchstaben, einem Kleinbuchstaben und einer Ziffer haben, unabhängig davon, was `strict_password_checking` angibt.
-- Die Befehle können keine E-Mail-Adresse ändern und kein Konto deaktivieren. Verwenden Sie zum Deaktivieren die Weboberfläche.
+- Die Befehle können keine E-Mail-Adresse ändern und kein Konto deaktivieren. Verwenden Sie dafür die Weboberfläche.
 - Kann `invoke-useradd --transfer-single-user-work` die Arbeit nicht übertragen, zum Beispiel während ein Job des Einzelbenutzermodus läuft, legt der Befehl das Konto trotzdem an, meldet dies und beendet sich mit einem Fehler. Übertragen Sie die Arbeit später mit `invoke-usermod --transfer-single-user-work` oder über die Seite **Users**.
 - Das interaktive `invoke-useradd` fragt, ob ein neuer Administrator die Arbeit des Einzelbenutzermodus erhalten soll.
 - Jeder Befehl akzeptiert `--root <path>` und `--config <file>`, wie `invokeai-web`. Ohne `--root` ist das Stammverzeichnis `$INVOKEAI_ROOT`, dann der übergeordnete Ordner der aktiven virtuellen Umgebung, dann `~/invokeai`. Ohne `--config` wird die `invokeai.yaml` des Stammverzeichnisses verwendet.
 - `--expect-database-id <id>` lässt einen Befehl nur auf die Datenbank mit dieser ID wirken, wie `invoke-userlist --installation --json` sie in `database_id` ausgegeben hat. Wählt die Konfiguration inzwischen eine andere Datenbank, bricht der Befehl mit Exit-Status 3 ab, bevor er eine Datenbank öffnet; ein Konto, das aus einer Datenbank aufgelistet wurde, wird so nicht in einer anderen geändert. Die ID vergleicht den Pfad der SQLite-Datei (Verzeichnislinks aufgelöst) oder Backend, Host, Port, Datenbankname und URL-Optionen des Servers; nicht den Benutzer oder Zugangsdaten (Optionen, deren Name `pass` enthält). Ein `unix_socket`-Pfad wird vom Arbeitsverzeichnis aus über jeden Link aufgelöst, den Socket selbst eingeschlossen, und der Befehl verbindet sich über diesen aufgelösten Pfad. Eine am selben Ort ersetzte Datenbank behält ihre ID. Eine SQLite-Datenbankdatei, die selbst ein Link ist, und eine URL mit `read_default_file` oder `read_default_group` werden mit Exit-Status 1 abgelehnt: die ID eines Links ist der Pfad des Links selbst und kann nicht erkennen, dass der Link jetzt auf eine andere Datenbank zeigt, und eine Optionsdatei könnte das Ziel ändern, ohne die ID zu ändern. Führen Sie die Befehle in einem Terminal ohne die Option aus.
-- Ein Befehl ändert nur die Datenbank, die er öffnet. Wählen Sie die Datenbank Ihres Servers: dasselbe `--root` und `--config` sowie dieselbe Umgebungsvariable `INVOKEAI_DB_URL` oder `INVOKEAI_DB_DIR`, falls Sie für den Server eine gesetzt haben. Bei einem relativen `unix_socket` führen Sie die Befehle im Arbeitsverzeichnis des Servers aus oder verwenden einen absoluten Pfad. Im Mehrbenutzermodus gibt der Server beim Start die E-Mail-Adresse des Administratorkontos, sein Stammverzeichnis und seine Datenbank aus, und seine Konfigurationsdatei, wenn sie nicht die `invokeai.yaml` des Stammverzeichnisses ist. Jeder Befehl protokolliert die Datenbank, die er öffnet (`Initializing database at …` oder `Connecting to database …`, ohne Zugangsdaten), sodass Sie beide vergleichen können. **Reset password** im Launcher erreicht nur den eigenen Ordner der Launcher-Installation, und nur wenn der Server dessen eigene `invokeai.yaml` ohne eine nur in seiner Umgebung gesetzte Datenbank nutzt; für jede andere verwenden Sie diese Befehle mit denselben Optionen.
+- Ein Befehl ändert nur die Datenbank, die er öffnet. Wählen Sie die Datenbank Ihres Servers: dasselbe `--root` und `--config` sowie dieselbe Umgebungsvariable `INVOKEAI_DB_URL` oder `INVOKEAI_DB_DIR`, falls Sie für den Server eine gesetzt haben. Bei einem relativen `unix_socket` führen Sie die Befehle im Arbeitsverzeichnis des Servers aus oder verwenden einen absoluten Pfad. Im Mehrbenutzermodus gibt der Server beim Start Benutzername oder E-Mail-Adresse des Administratorkontos, sein Stammverzeichnis und seine Datenbank aus, und seine Konfigurationsdatei, wenn sie nicht die `invokeai.yaml` des Stammverzeichnisses ist. Jeder Befehl protokolliert die Datenbank, die er öffnet (`Initializing database at …` oder `Connecting to database …`, ohne Zugangsdaten), sodass Sie beide vergleichen können. **Reset password** im Launcher erreicht nur den eigenen Ordner der Launcher-Installation, und nur wenn der Server dessen eigene `invokeai.yaml` ohne eine nur in seiner Umgebung gesetzte Datenbank nutzt; für jede andere verwenden Sie diese Befehle mit denselben Optionen.
 - **Docker.** Führen Sie die Befehle im Container aus, zum Beispiel `docker exec -it <container> invoke-usermod --root <root>`; `<container>` ist der Name aus `docker ps`, `<root>` das vom Server ausgegebene Stammverzeichnis. Mit der mitgelieferten Compose-Datei tut `docker compose exec invokeai-cuda invoke-usermod` dasselbe (der Dienst heißt `invokeai-cuda`, `invokeai-cpu` oder `invokeai-rocm`).
-- `invoke-usermod --password-stdin` liest das neue Passwort als UTF-8 aus der Standardeingabe, eine Zeile. Es benötigt `--email`, schließt `--password` aus und hält das Passwort aus der Prozessliste und dem Shell-Verlauf heraus. In einem Terminal eingegeben, wird es nicht angezeigt. Windows PowerShell 5.1 leitet ASCII an Programme weiter, solange `$OutputEncoding` nicht auf UTF-8 gesetzt ist; nutzen Sie dort das interaktive `invoke-usermod`.
+- `invoke-usermod --password-stdin` liest das neue Passwort als UTF-8 aus der Standardeingabe, eine Zeile. Es benötigt `--user` oder `--email`, schließt `--password` aus und hält das Passwort aus der Prozessliste und dem Shell-Verlauf heraus. In einem Terminal eingegeben, wird es nicht angezeigt. Windows PowerShell 5.1 leitet ASCII an Programme weiter, solange `$OutputEncoding` nicht auf UTF-8 gesetzt ist; nutzen Sie dort das interaktive `invoke-usermod`.
 
 <details>
 <summary>Ausgabe von `--help`</summary>
 
 ```text
 usage: invoke-useradd [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
-                      [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+                      [--username USERNAME] [--email EMAIL] [--password PASSWORD] [--admin]
                       [--transfer-single-user-work]
 
 Add a user to the InvokeAI database
@@ -196,22 +197,24 @@ options:
                         status 3 before opening any database. A SQLite database file that is a link, and a URL
                         with read_default_file or read_default_group, are refused: the id cannot cover where
                         they lead.
+  --username USERNAME, --name USERNAME, -n USERNAME
+                        Username (--name is its old name)
   --email EMAIL, -e EMAIL
-                        User email address
+                        User email address (optional if there is a username)
   --password PASSWORD, -p PASSWORD
                         User password (visible in the process list and shell history; prefer interactive mode)
-  --name NAME, -n NAME  User display name (optional)
   --admin, -a           Make user an administrator
   --transfer-single-user-work
                         With --admin: also give the new administrator the work made in single-user mode
 
-Without --email, the script runs in interactive mode.
+Without --username, --email or --password, the script runs in interactive mode.
 ```
 
 ```text
 usage: invoke-usermod [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
-                      [--email EMAIL] [--name NAME] [--password PASSWORD | --password-stdin]
-                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user] [--force]
+                      [--user USER] [--email EMAIL] [--username USERNAME]
+                      [--password PASSWORD | --password-stdin] [--admin | --no-admin]
+                      [--transfer-single-user-work | --return-to-single-user] [--force]
 
 Modify a user in the InvokeAI database
 
@@ -229,9 +232,11 @@ options:
                         status 3 before opening any database. A SQLite database file that is a link, and a URL
                         with read_default_file or read_default_group, are refused: the id cannot cover where
                         they lead.
+  --user USER, -u USER  Username or email address of the account
   --email EMAIL, -e EMAIL
-                        User email address
-  --name NAME, -n NAME  New display name
+                        Email address of the account (for older scripts; --user takes a username or an email)
+  --username USERNAME, --name USERNAME, -n USERNAME
+                        New username (--name is its old name)
   --password PASSWORD, -p PASSWORD
                         New password (visible in the process list and shell history; prefer --password-stdin
                         or interactive mode)
@@ -246,12 +251,12 @@ options:
                         Move this account's work to single-user mode; run it before setting multiuser: false
   --force, -f           With --return-to-single-user: do not ask first
 
-Without --email, the script runs in interactive mode.
+Without --user or --email, the script runs in interactive mode.
 ```
 
 ```text
 usage: invoke-userdel [-h] [--root ROOT] [--config CONFIG_FILE] [--expect-database-id EXPECT_DATABASE_ID]
-                      [--email EMAIL] [--force]
+                      [--user USER] [--email EMAIL] [--force]
 
 Delete a user from the InvokeAI database
 
@@ -269,11 +274,12 @@ options:
                         status 3 before opening any database. A SQLite database file that is a link, and a URL
                         with read_default_file or read_default_group, are refused: the id cannot cover where
                         they lead.
+  --user USER, -u USER  Username or email address of the account
   --email EMAIL, -e EMAIL
-                        User email address
+                        Email address of the account (for older scripts; --user takes a username or an email)
   --force, -f           Delete without confirmation prompt
 
-Without --email, the script runs in interactive mode.
+Without --user or --email, the script runs in interactive mode.
 ```
 
 ```text
@@ -312,6 +318,19 @@ Examples:
 </Tabs>
 
 Zwei Konten sind überall geschützt: Sie können den **letzten aktiven Administrator** nicht löschen, deaktivieren oder herabstufen (befördern Sie zuerst jemand anderen), und Sie können das interne Konto `system` nicht löschen, deaktivieren, befördern oder mit einem Passwort versehen; ihm gehört, was im Einzelbenutzermodus erstellt wurde, bis ein Administrator [es erhält](#earlier-work-from-single-user-mode), und es behält die mitgelieferten Vorlagen, Workflows und System-Prompts.
+
+### Benutzernamen
+
+Ein Benutzername ist der Name, mit dem sich ein Konto anmeldet und unter dem es angezeigt wird. Er:
+
+- ist ohne Beachtung der Groß- und Kleinschreibung und der Zeichenbreite eindeutig, `Ana` und `ＡＮＡ` sind also derselbe Name;
+- enthält kein `@`, da ein Identifier mit `@` eine E-Mail-Adresse ist;
+- enthält keine unsichtbaren oder Steuerzeichen und mindestens ein sichtbares Zeichen;
+- hat bis zu 64 Zeichen, und mehrfache Leerzeichen werden zu einem zusammengefasst.
+
+Manche Emoji enthalten ein unsichtbares Zeichen und werden abgelehnt: `❤️` endet mit einem Variantenselektor, und `👩‍💻` verbindet zwei Emoji mit einem Zero-Width-Joiner. `❤` ohne den Selektor wird akzeptiert.
+
+Der Benutzername „System“, in beliebiger Schreibweise, gehört dem internen Konto von Invoke und kann nicht verwendet werden.
 
 ### Einen Benutzer löschen
 
@@ -498,9 +517,9 @@ Um eine **manuelle Sicherung** wiederherzustellen, beenden Sie InvokeAI und lass
 
 | Symptom | Lösung |
 | --- | --- |
-| „Incorrect email or password“ | Der Server gibt beim Start die E-Mail-Adresse des Administratorkontos aus. Prüfen Sie andere Adressen mit `invoke-userlist` und setzen Sie dann das Passwort unter **Users** zurück oder führen Sie `invoke-usermod` aus (mit `--root` und `--config` des Servers) und beantworten Sie die Abfragen. |
+| „Incorrect username, email or password“ | Der Server gibt beim Start Benutzername oder E-Mail-Adresse des Administratorkontos aus. Prüfen Sie andere Konten mit `invoke-userlist` und setzen Sie dann das Passwort unter **Users** zurück oder führen Sie `invoke-usermod` aus (mit `--root` und `--config` des Servers) und beantworten Sie die Abfragen. |
 | „User account is disabled“ | Schalten Sie den Schalter **Active** des Benutzers unter **Users** wieder ein. |
-| Das einzige Administratorpasswort verloren | Im Mehrbenutzermodus gibt der Server beim Start E-Mail-Adresse des Administratorkontos, Stammverzeichnis und Datenbank aus. Nutzen Sie **Reset password** im Invoke-Launcher, solange Invoke beendet ist, aber nur wenn das Stammverzeichnis des Servers der eigene Ordner der Launcher-Installation ist, er dessen eigene `invokeai.yaml` nutzt und keine Datenbank nur in seiner Umgebung gesetzt ist; andernfalls führen Sie `invoke-usermod` in der Invoke-Umgebung aus: das ausgegebene Stammverzeichnis als `--root` (und die Konfigurationsdatei, falls ausgegeben, als `--config`), mit derselben Variablen `INVOKEAI_DB_URL` oder `INVOKEAI_DB_DIR`, falls der Server eine hat, und beantworten Sie die Abfragen. Der Befehl funktioniert bei beendetem oder laufendem Server. |
+| Das einzige Administratorpasswort verloren | Im Mehrbenutzermodus gibt der Server beim Start Benutzername oder E-Mail-Adresse des Administratorkontos, Stammverzeichnis und Datenbank aus. Nutzen Sie **Reset password** im Invoke-Launcher, solange Invoke beendet ist, aber nur wenn das Stammverzeichnis des Servers der eigene Ordner der Launcher-Installation ist, er dessen eigene `invokeai.yaml` nutzt und keine Datenbank nur in seiner Umgebung gesetzt ist; andernfalls führen Sie `invoke-usermod` in der Invoke-Umgebung aus: das ausgegebene Stammverzeichnis als `--root` (und die Konfigurationsdatei, falls ausgegeben, als `--config`), mit derselben Variablen `INVOKEAI_DB_URL` oder `INVOKEAI_DB_DIR`, falls der Server eine hat, und beantworten Sie die Abfragen. Der Befehl funktioniert bei beendetem oder laufendem Server. |
 | „Cannot remove the last administrator“ | Befördern Sie zuerst ein anderes Konto. |
 | „The system user cannot be deleted, deactivated, promoted to administrator, or given a password“ | `system` gehören die mitgelieferten Inhalte und alles aus dem Einzelbenutzermodus, was noch nicht übertragen wurde. Lassen Sie es unverändert. Um seine Arbeit in Ihr Konto zu verschieben, siehe [Frühere Arbeit aus dem Einzelbenutzermodus](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** erscheint erneut | Der Server hat in seiner Datenbank keinen aktiven Administrator gefunden. Prüfen Sie, ob er dasselbe Stammverzeichnis und dieselbe Datenbank wie zuvor verwendet (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
