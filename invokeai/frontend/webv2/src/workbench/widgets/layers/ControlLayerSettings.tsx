@@ -52,8 +52,7 @@ import { ControlSourceRow } from './ControlSourceRow';
 import { ControlTypeRow } from './ControlTypeRow';
 import { isAutoControlLayerName, nextControlTypeLayerName } from './layerOps';
 import { useControlIntentReporter, useControlSourceActions } from './useControlSourceActions';
-import { useEnabledLoraKeys } from './useEnabledLoraKeys';
-import { useSelectedMainModel } from './useSelectedMainModel';
+import { useEnabledLoraKeys, useSelectedMainModel } from './useSelectedMainModel';
 
 const selectCapabilitiesStatus = (snapshot: ArchitectureCapabilitiesSnapshot) => snapshot.status;
 const selectCapabilitiesRevision = (snapshot: ArchitectureCapabilitiesSnapshot) => snapshot.revision;

@@ -51,7 +51,10 @@ vi.mock('@features/models', async (importOriginal) => ({
   useModelsSelector: (selector: (snapshot: { models: typeof harness.models }) => unknown) =>
     selector({ models: harness.models }),
 }));
-vi.mock('./useSelectedMainModel', () => ({ useSelectedMainModel: () => harness.mainModel }));
+vi.mock('./useSelectedMainModel', () => ({
+  useEnabledLoraKeys: () => new Set(),
+  useSelectedMainModel: () => harness.mainModel,
+}));
 vi.mock('@features/identity', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useCapabilities: () => ({ canManageModels: harness.canManageModels, canManageNodes: true, canManageUsers: true }),

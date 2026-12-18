@@ -21,8 +21,7 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useEnabledLoraKeys } from './useEnabledLoraKeys';
-import { useSelectedMainModel } from './useSelectedMainModel';
+import { useEnabledLoraKeys, useSelectedMainModel } from './useSelectedMainModel';
 
 const selectCapabilitiesStatus = (snapshot: ArchitectureCapabilitiesSnapshot) => snapshot.status;
 const selectControlModelMemory = (preferences: WorkbenchPreferences) => preferences.controlModelMemory;
