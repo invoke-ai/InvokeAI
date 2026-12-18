@@ -1,0 +1,258 @@
+---
+title: Workflows vidéo
+description: Un guide en langage simple des workflows vidéo prêts à l'emploi Wan 2.2, MiniMax H3 et LTX-2 fournis avec InvokeAI — lequel choisir, et comment l'exécuter.
+lastUpdated: 2026-11-02
+---
+
+import { Card, CardGrid, Steps, LinkButton } from '@astrojs/starlight/components';
+
+InvokeAI fournit **vingt-six workflows vidéo prêts à l'emploi** — dix pour **Wan 2.2**, six pour **MiniMax H3** et dix pour **LTX-2** — afin que vous puissiez commencer à générer des vidéos sans câbler vous-même les nœuds. Chacun est une recette complète : ouvrez-le depuis la bibliothèque **Workflows**, choisissez vos modèles, saisissez un prompt (et/ou déposez une image), puis appuyez sur **Invoke**.
+
+Cette page vous aide à choisir le bon workflow et à l'exécuter. Pour le fonctionnement interne des modèles, les détails sur la VRAM et le dépannage, consultez le [guide de génération de vidéo](/users-guide/video-generation/introduction/).
+
+:::tip[Il existe un moyen plus simple]
+La plupart de ce que font ces workflows est aussi disponible sans aucun graphe : le **panneau Video** du rail gauche de l'éditeur déduit le bon pipeline de ce que vous renseignez — prompt, première/dernière image, vidéo initiale — et gère automatiquement les contraintes du modèle. Commencez par le [guide de génération de vidéo](/users-guide/video-generation/introduction/) si vous voulez simplement faire une vidéo ; revenez ici lorsque vous voulez un contrôle au niveau du graphe.
+:::
+
+:::caution[Expérimental]
+La génération de vidéo est une fonctionnalité à l'état de prototype. Ces workflows et les modèles qui les sous-tendent sont récents : attendez-vous à des aspérités, et consultez le [guide de génération de vidéo](/users-guide/video-generation/introduction/) si quelque chose se comporte mal.
+:::
+
+---
+
+## Avant de commencer
+
+**1. Installez les modèles vidéo.** Ouvrez le **Model Manager** et installez un bundle de démarrage : **Wan 2.2**, **MiniMax H3** et/ou **LTX 2.5**. [Le guide de génération de vidéo explique les bundles et ce qui convient à votre GPU](/users-guide/video-generation/introduction/#the-models).
+
+**2. Vous sélectionnerez les modèles à l'ouverture d'un workflow.** Les workflows fournis laissent leurs emplacements de modèle **vides volontairement** : chaque installation d'InvokeAI range ses modèles un peu différemment, un workflow ne peut donc pas pointer automatiquement vers les vôtres. Lorsque vous en ouvrez un, regardez son panneau **Notes** (l'icône de note dans l'éditeur de workflows) : il liste précisément quel modèle choisir dans chaque emplacement. Renseignez-les une fois et c'est réglé.
+
+:::tip
+Chaque fois qu'un workflow ne s'exécute pas parce qu'un champ de modèle est vide, ouvrez ses **Notes** : la liste des modèles à sélectionner s'y trouve.
+:::
+
+---
+
+## Quel workflow utiliser ?
+
+Les workflows Wan se répartissent en trois familles — **Text to Video**, **Image to Video** et **Extend Video** — chacune avec une option de haute qualité, une variante « LoRA de concept » et une option plus légère pour peu de VRAM — plus un workflow **Interpolate** qui relie deux images et une variante **Extend Video to Image** qui oriente une suite vers une image cible. Les six workflows **MiniMax H3** couvrent les mêmes modes de conditionnement — plus la génération conditionnée par des références — et ajoutent le son. Les dix workflows **LTX-2** couvrent chacun de ces modes avec le son, ajoutent **l'audio vers vidéo** et **la vidéo vers audio**, et comprennent un texte vers vidéo haute résolution en deux étapes et une variante avec collection de LoRA.
+
+| Je veux… | Utiliser | Notes |
+|---|---|---|
+| Faire un clip à partir d'une description textuelle | **Text to Video - Wan 2.2 Lightning** | Meilleure qualité, rapide. Commencez ici. |
+| Faire un clip **avec une bande-son** | **Text to Video - LTX-2** ou **Text to Video - MiniMax H3** | Les deux génèrent un audio stéréo synchronisé avec chaque vidéo. |
+| Faire un clip en **haute résolution** | **Text to Video - LTX-2 Two-Stage** | Génère à moitié taille, agrandit, puis raffine en 1024p ou 1536p. Lent. |
+| Animer une image existante | **Image to Video - Wan 2.2 Lightning**, **First Frame to Video - MiniMax H3** ou **First Frame to Video - LTX-2** | Votre image devient la première image. |
+| Faire une vidéo qui **se termine sur** une image | **Last Frame to Video - MiniMax H3** ou **Last Frame to Video - LTX-2** | La vidéo se construit vers votre image. |
+| Faire une vidéo entre deux images | **Interpolate 2 Images to Video - Wan 2.2 Lightning**, **First and Last Frame to Video - MiniMax H3** ou **First and Last Frame to Video - LTX-2** | Fournissez une image de début et une de fin ; le modèle interpole entre elles. |
+| Faire une vidéo plus longue qu'une génération | **Extend Video - Wan 2.2 Lightning**, **Extend Video - MiniMax H3** ou **Extend Video - LTX-2** | Prolonge une vidéo existante et raccorde les morceaux. H3 et LTX-2 prolongent aussi la bande-son. |
+| Faire un clip **dans le style ou à la ressemblance de médias de référence** | **Reference to Video - MiniMax H3** | Se conditionne sur jusqu'à 3 vidéos et 9 images de référence (transformateur Ref2VA requis) ; l'ordre des références change le résultat. |
+| Prolonger une vidéo vers une image de fin précise | **Extend Video to Image - Wan 2.2 Lightning** ou **Extend Video to Image - LTX-2** | Prolonge une vidéo et interpole la nouvelle partie vers une image cible. |
+| Faire une image **pour une bande-son** — une chanson, un enregistrement de voix | **Audio to Video - LTX-2** | L'audio est conservé tel quel ; la vidéo est générée pour lui correspondre, jusqu'au mouvement des lèvres. |
+| Ajouter une **bande-son à un clip muet ou existant** | **Video to Audio - LTX-2** | Votre séquence est conservée telle quelle ; une nouvelle bande-son stéréo est générée pour elle. |
+| Ajouter mes propres LoRA de style ou de sujet | la variante **w/ Concept LoRAs** d'un workflow Wan, ou **Text to Video - LTX-2 w/ LoRA Collection** | Comme le workflow de base, plus vos LoRA. |
+| Fonctionner sur un GPU plus petit (≈12–16 Go) | un workflow **TI2V-5B (Low Quality)** | Modèle plus petit, moins de mémoire, qualité plus faible. |
+
+Si vous hésitez, commencez par **Text to Video - Wan 2.2 Lightning** pour prendre vos marques, puis passez à Image to Video et à Extend — ou directement à **Text to Video - MiniMax H3** si vous voulez de l'audio et que votre matériel le permet.
+
+---
+
+## Workflows Wan 2.2 fournis
+
+### Text to Video
+
+<CardGrid>
+  <Card title="Text to Video - Wan 2.2 Lightning" icon="pencil">
+    Saisissez un prompt, obtenez un clip d'environ 5 secondes. Utilise le modèle A14B de haute qualité avec l'accélération Lightning (seulement 4 étapes). **Le point de départ recommandé.**
+  </Card>
+  <Card title="Text to Video - …w/ Concept LoRAs" icon="pencil">
+    Le même workflow, avec des emplacements supplémentaires pour vos propres LoRA de concept (un style ou un personnage que vous avez entraîné ou téléchargé). Chaque emplacement de LoRA doit être rempli — si vous n'avez pas de LoRA de concept à ajouter, utilisez plutôt la version simple.
+  </Card>
+  <Card title="Text to Video - Wan 2.2 TI2V-5B (Low Quality)" icon="pencil">
+    Utilise le plus petit modèle TI2V-5B. Qualité plus faible et plus lent par résultat, mais tient confortablement sur des GPU de 12 à 16 Go. Pratique pour des ébauches rapides ou des cartes plus petites.
+  </Card>
+</CardGrid>
+
+### Image to Video
+
+<CardGrid>
+  <Card title="Image to Video - Wan 2.2 Lightning" icon="star">
+    Déposez une image de départ et un prompt ; le modèle anime à partir de votre image, utilisée comme première image. Utilise le modèle A14B + Lightning. **Le point de départ recommandé pour l'image vers vidéo.**
+  </Card>
+  <Card title="Image to Video - …w/ Concept LoRAs" icon="star">
+    Comme ci-dessus, avec des emplacements pour vos propres LoRA de concept.
+  </Card>
+  <Card title="Image to Video - Wan 2.2 TI2V-5B (Low Quality)" icon="star">
+    Image vers vidéo sur le plus petit modèle TI2V-5B. Qualité plus faible, VRAM plus basse — l'option économe en mémoire pour animer une image.
+  </Card>
+</CardGrid>
+
+### Interpoler entre deux images
+
+<CardGrid>
+  <Card title="Interpolate 2 Images to Video - Wan 2.2 Lightning" icon="random">
+    Fournissez une **image de début** et une **image de fin** ; le modèle génère un clip qui commence sur la première et s'anime en douceur jusqu'à la seconde (interpolation entre première et dernière image). Idéal pour fondre deux images fixes l'une dans l'autre ou relier deux plans. Utilise I2V-A14B + Lightning (4 étapes).
+  </Card>
+</CardGrid>
+
+:::caution[Les variantes « Concept LoRAs » exigent un LoRA dans chaque emplacement]
+Un **LoRA de concept** est un complément qui apprend au modèle un style, un personnage ou un sujet précis. Les workflows *w/ Concept LoRAs* sont identiques à leurs équivalents simples, mais ajoutent des emplacements de LoRA supplémentaires. **Chaque emplacement de LoRA est obligatoire** — si un emplacement, y compris les emplacements de concept supplémentaires, reste vide, le workflow ne s'exécute pas. N'utilisez ces variantes que lorsque vous avez réellement des LoRA de concept à appliquer ; sinon, utilisez la version simple.
+:::
+
+:::note[À propos des variantes « TI2V-5B (Low Quality) »]
+« Low quality » signifie ici *plus faible que les workflows A14B Lightning*, en échange d'une exécution avec bien moins de mémoire vidéo. Sur un GPU de 12 à 16 Go, ils peuvent être votre meilleure option (voire la seule), et ils sont pratiques partout pour des ébauches rapides.
+:::
+
+### Extend Video
+
+Les modèles Wan sont entraînés sur de courts clips (~5 secondes) ; pour obtenir plus long, il faut donc **prolonger** une vidéo et raccorder les morceaux. Ces workflows le font pour vous.
+
+<CardGrid>
+  <Card title="Extend Video - Wan 2.2 Lightning" icon="clock">
+    Fournissez une vidéo existante et utilisez les curseurs pour choisir à partir d'où continuer. Le workflow génère un nouveau clip à partir de ce point et l'attache à l'original par une transition douce. Relancez-le plusieurs fois pour continuer à allonger la vidéo.
+  </Card>
+  <Card title="Extend Video - …w/ Concept LoRAs" icon="clock">
+    Comme ci-dessus, avec des emplacements pour vos propres LoRA de concept afin que la suite garde votre style ou votre sujet.
+  </Card>
+  <Card title="Extend Video to Image - Wan 2.2 Lightning" icon="clock">
+    Prolongez une vidéo **vers une image cible**. Fournissez une vidéo de départ et une image de destination ; le nouveau segment interpole de la dernière image de la vidéo jusqu'à votre image (FLF2V), puis se raccorde à l'original par une transition douce. Il combine les idées d'Extend et d'Interpolate — utile pour orienter l'endroit où aboutit une suite.
+  </Card>
+</CardGrid>
+
+:::tip[Utiliser « Extend Video to Image »]
+Cette variante prend **deux entrées** — la vidéo source et une image de destination :
+
+1. Déposez votre **vidéo** dans l'entrée vidéo et utilisez les **curseurs d'image de début/de fin** pour choisir la tranche à partir de laquelle continuer.
+2. Déposez une **image de destination** dans l'entrée d'image. La suite générée interpole de la dernière image sélectionnée de la vidéo jusqu'à cette image ; le clip prolongé *se termine donc sur votre image*.
+3. **Invoke.** Le nouveau segment est concaténé à la source par un fondu enchaîné — réglez le raccord (type de transition et nombre d'images) sur le nœud **Concatenate Videos**.
+
+Comme le point d'arrivée est ancré sur votre image, c'est idéal pour relier un clip à un plan suivant connu ou aboutir sur une image finale précise.
+:::
+
+Le nœud **Concatenate Videos** fait un rendu intelligent des clips MP4 H.264 compatibles en préservant la vidéo compressée en dehors des zones de transition. Les clips doivent partager les mêmes dimensions et la même fréquence d'images, et utiliser des réglages d'encodage compatibles. Pour d'autres entrées, ou si la validation du rendu intelligent échoue, le chemin d'encodage complet ordinaire est utilisé automatiquement. Réglez l'entrée **Smart Render** du nœud sur `false` pour toujours utiliser l'encodage complet.
+
+---
+
+## Workflows MiniMax H3 fournis
+
+Une famille de modèles, six workflows, tous les modes de conditionnement — et chaque sortie est un MP4 avec une **bande-son stéréo générée conjointement**. Tous utilisent par défaut un LoRA de distillation par étapes **Turbo** (6 étapes pour FL2VA avec le LoRA Turbo d'origine, 8 avec l'une ou l'autre version LightX2V) ; H3 n'a ni CFG ni prompt négatif à régler, et rend toujours à 24 i/s. **Reference to Video** exige que le transformateur Ref2VA soit sélectionné dans le chargeur de modèle ; les cinq autres utilisent FL2VA.
+
+<CardGrid>
+  <Card title="Text to Video - MiniMax H3" icon="pencil">
+    Saisissez un prompt, obtenez un clip **avec du son**. L'encodeur de texte vision-langage de H3 suit bien les descriptions de scène détaillées — décrivez aussi l'audio attendu.
+  </Card>
+  <Card title="First Frame to Video - MiniMax H3" icon="star">
+    Déposez une image de départ ; la vidéo s'anime à partir d'elle, bande-son comprise.
+  </Card>
+  <Card title="Last Frame to Video - MiniMax H3" icon="star">
+    L'inverse — fournissez une image de **fin** et la vidéo se construit vers elle. Propre à H3 ; aucun workflow Wan ne peut le faire.
+  </Card>
+  <Card title="First and Last Frame to Video - MiniMax H3" icon="random">
+    Fournissez les deux ; le modèle interpole un clip (avec audio) qui commence sur la première image et aboutit sur la seconde.
+  </Card>
+  <Card title="Extend Video - MiniMax H3" icon="clock">
+    Prolongez une vidéo existante avec un nouveau segment H3, raccordé par une transition douce. La suite se rend au 24 i/s fixe de H3.
+  </Card>
+</CardGrid>
+
+:::note[Sélectionner les modèles H3]
+Les workflows H3 utilisent le **MiniMax H3 Model Loader**, qui prend trois sélections dans le bundle de démarrage **MiniMax H3** : l'installation **MiniMax H3 Components** comme modèle principal, ainsi que le **FL2VA Transformer (int8, pruned)** et le **Text Encoder (int8)** en fichier unique dans ses champs de remplacement. Le panneau **Notes** de chaque workflow les liste. H3 est l'option vidéo locale la plus lourde — voir [les notes sur le matériel](/users-guide/video-generation/minimax-h3/#installing-minimax-h3).
+:::
+
+:::caution[Restrictions de licence]
+MiniMax H3 est distribué sous une licence communautaire restrictive qui exclut certains territoires (actuellement les États-Unis, l'UE, le Royaume-Uni et la Corée du Sud) et s'étend aux sorties. Consultez [la note de licence du guide de génération de vidéo](/users-guide/video-generation/minimax-h3/#installing-minimax-h3) avant d'installer.
+:::
+
+---
+
+## Workflows LTX-2 fournis
+
+Chaque workflow LTX-2 produit un MP4 avec une **bande-son stéréo générée conjointement** (ou, pour l'audio vers vidéo, la vôtre). Chacun fonctionne avec l'un ou l'autre transformateur : la version **Dev** exécute la recette guidée en 30 étapes, et la version **Distilled** 8 étapes fixes qui ignorent les champs Steps et CFG. Le canevas vient de votre image, de votre vidéo source ou de votre clip lorsqu'il y en a un — sauf dans Audio to Video, qui génère l'image — et sinon les champs **Width** et **Height** ne fixent que le rapport d'aspect. **Target Resolution** fixe la taille.
+
+<CardGrid>
+  <Card title="Text to Video - LTX-2" icon="pencil">
+    Saisissez un prompt, obtenez un clip d'environ 5 secondes avec du son. Décrivez l'audio attendu, pas seulement l'image.
+  </Card>
+  <Card title="Text to Video - LTX-2 Two-Stage" icon="pencil">
+    La version haute résolution : génère à la moitié du canevas, le double avec l'agrandisseur latent de LTX-2, puis le raffine à pleine taille. 1024p par défaut (1792×1024 en 16:9) ; 1536p fonctionne aussi, mais 512p à 768p échouent ici — utilisez le workflow Text to Video simple pour ceux-là. Bien plus lent — des minutes sur Distilled, bien plus long sur Dev.
+  </Card>
+  <Card title="Text to Video - LTX-2 w/ LoRA Collection" icon="pencil">
+    Texte vers vidéo plus une liste de vos propres LoRA LTX-2, chacun avec son propre poids. Laissez la liste vide pour exécuter le modèle de base.
+  </Card>
+  <Card title="First Frame to Video - LTX-2" icon="star">
+    Votre image devient l'image d'ouverture ; la vidéo et sa bande-son continuent à partir d'elle.
+  </Card>
+  <Card title="Last Frame to Video - LTX-2" icon="star">
+    Fournissez une image de **fin** et la vidéo se construit vers elle.
+  </Card>
+  <Card title="First and Last Frame to Video - LTX-2" icon="random">
+    Fournissez les deux ; le clip commence sur la première image et aboutit sur la seconde. Donnez aux deux images le même rapport d'aspect.
+  </Card>
+  <Card title="Extend Video - LTX-2" icon="clock">
+    Prolongez un clip existant. La suite part des dernières images de la source **et de son dernier son**, et s'y raccorde par un fondu enchaîné sur la même durée, de sorte que l'image et la bande-son passent toutes deux le raccord. **Context Frames** règle la quantité de source reportée.
+  </Card>
+  <Card title="Extend Video to Image - LTX-2" icon="clock">
+    Pareil, avec une image **Last Frame** : la suite se termine sur votre image. Donnez-lui le rapport d'aspect du clip source.
+  </Card>
+  <Card title="Audio to Video - LTX-2" icon="seti:audio">
+    Déposez un clip — ou un fichier audio importé dans la galerie — et LTX-2 génère une image pour sa bande-son, jusqu'au mouvement des lèvres. La bande-son décide de la longueur, et la sortie contient l'enregistrement d'origine. Indiquez dans le prompt qui ou quoi produit le son.
+  </Card>
+  <Card title="Video to Audio - LTX-2" icon="seti:video">
+    Déposez un clip et LTX-2 génère une bande-son pour lui. Le clip décide de la longueur et de la fréquence d'images, et la sortie est votre séquence d'origine avec le nouvel audio.
+  </Card>
+</CardGrid>
+
+:::tip[Régler les workflows LTX-2]
+* **Utilisez une résolution en une passe** (512p, 704p ou 768p) partout sauf dans le workflow Two-Stage. Les autres workflows n'ont pas de passe de raffinement ; 1024p et 1536p se rendent donc *plus petit* que 768p. L'audio vers vidéo et la vidéo vers audio ne peuvent pas du tout fonctionner en deux étapes.
+* **Number of Frames** doit être sur la grille 8·n + 1 de LTX-2 (9, 17, … 121, … 241) ; contrairement au panneau Video, les workflows n'alignent pas les autres valeurs, et l'exécution échoue au nœud Denoise. La fréquence d'images règle la quantité d'audio générée, ainsi que la durée du clip.
+* **Prolonger :** **Context Frames** vaut 17 par défaut (environ 0,7 s à 24 i/s) — assez pour le mouvement, mais seulement environ une syllabe de son. Pour du chant ou une autre matière rythmique, augmentez-le sur la même grille (25, 33, 41, 49 …). **Number of Frames** *inclut* le contexte ; la prolongation ajoute donc Number of Frames − Context Frames nouvelles images ; augmentez les deux ensemble.
+* **Le LoRA Distilled** (le chemin rapide en 8 étapes du transformateur Dev) va dans la liste du workflow LoRA Collection. Réglez aussi **Schedule** sur `distilled`, **Steps** sur 8 et **CFG** sur 1 dans le formulaire — la planification `auto` suit le checkpoint, pas le LoRA.
+
+Le panneau **Notes** de chacun liste les modèles à sélectionner dans la section **Model** du formulaire : un transformateur LTX-2.5 pour **Model**, l'installation LTX-2.5 Components pour **Components**, et l'encodeur de texte Gemma-4 pour **Text Encoder**.
+:::
+
+---
+
+## Exécuter un workflow
+
+<Steps>
+
+1. **Ouvrez l'onglet Workflows** et chargez l'un des workflows depuis la bibliothèque.
+
+2. **Lisez les Notes** (icône de note) et sélectionnez les modèles qu'elles listent — le modèle principal, le VAE et l'encodeur de texte, plus la paire de LoRA Lightning sur les workflows A14B, les trois sélections du chargeur H3 plus le LoRA Turbo sur les workflows MiniMax, ou les trois sélections du chargeur LTX-2 sur les workflows LTX-2.
+
+3. **Réglez vos entrées :**
+   - *Text to Video* — saisissez un **prompt positif** qui décrit la scène et le mouvement.
+   - *Image to Video / First (or Last) Frame to Video* — déposez une **image** de départ (ou de fin) dans le champ d'image, et ajoutez éventuellement un prompt.
+   - *Extend Video* — fournissez une **vidéo de départ** et rognez-la avec les curseurs **Start Frame** et **End Frame** (ils apparaissent une fois la vidéo chargée) ; la suite reprend à la fin de la plage rognée.
+
+4. **(Facultatif) ajustez la résolution.** Les valeurs par défaut sont choisies pour équilibrer vitesse et mémoire. Si vous rencontrez une erreur de mémoire insuffisante, baissez le préréglage de résolution — voir les [conseils sur la VRAM](#which-one-fits-my-gpu) ci-dessous.
+
+5. **Appuyez sur Invoke.** Le MP4 terminé apparaît dans la galerie et se lit directement dans la visionneuse — avec sa piste audio, sur H3.
+
+</Steps>
+
+:::tip
+Laissez d'abord le **nombre d'images** et les **étapes** à leurs valeurs par défaut. Elles sont déjà réglées pour chaque workflow (par exemple, les workflows Lightning n'utilisent que 4 étapes et les workflows H3 6, ce qui les rend rapides).
+:::
+
+---
+
+## Quel workflow convient à mon GPU ?
+
+Un guide approximatif — les chiffres exacts dépendent de la résolution et de votre système. Voir [Génération de vidéo → Erreurs de mémoire (OOM)](/users-guide/video-generation/introduction/#oom-errors) pour le tableau complet.
+
+| Votre GPU | Meilleur choix |
+|---|---|
+| 24 Go et plus | N'importe quel workflow Wan en 720p ; les workflows MiniMax H3 (avec `enable_partial_loading` et beaucoup de RAM système). |
+| 16–24 Go | Les workflows A14B Lightning en 480p ; TI2V-5B jusqu'en 720p. |
+| 12–16 Go | Les workflows **TI2V-5B (Low Quality)**. |
+
+Si vous obtenez une erreur de **mémoire insuffisante**, baissez d'abord la résolution (cela aide bien plus que de réduire le nombre d'images), et passez à un workflow TI2V-5B si vous dépassez encore le budget. Sur H3, passez la résolution sur **768 lowres** pour les ébauches.
+
+---
+
+## Aller plus loin
+
+Ces workflows sont des points de départ. Une fois à l'aise, le [guide de génération de vidéo](/users-guide/video-generation/introduction/) couvre le **panneau Video** (la méthode sans graphe pour tout exécuter), les variantes de modèles, le fonctionnement du conditionnement par image, la prolongation de clips en vidéos plus longues, les paramètres recommandés et le dépannage.
+
+<LinkButton href="../introduction/" variant="secondary">Lire le guide de génération de vidéo</LinkButton>

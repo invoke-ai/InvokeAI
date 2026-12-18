@@ -1,0 +1,30 @@
+---
+title: Nœuds de détail et de contraste d'image
+description: Utilisez Clarity, Texture et Contrast Dehaze dans les workflows, avec leurs contrôles et les limites de formats d'image.
+sidebar:
+  order: 6
+---
+
+Clarity, Texture et Contrast Dehaze sont des nœuds d'image qui règlent le détail local ou le contraste général dans un workflow. Ajoutez-en un depuis le sélecteur de nœuds et connectez une image ; chaque nœud produit une image traitée.
+
+## Choisir un nœud
+
+| Node | What it adjusts | Controls |
+| --- | --- | --- |
+| **Clarity** | Le détail des tons moyens, à une échelle plus large. Des valeurs positives accentuent le détail local ; des valeurs négatives l'adoucissent. | **Amount :** de −200 à 200, 0 par défaut. **Size :** de 4 à 1000, 40 par défaut. |
+| **Texture** | Le détail à échelle fine. Des valeurs positives accentuent la texture ; des valeurs négatives la réduisent. | **Amount :** de −200 à 200, 0 par défaut. **Size :** de 1 à 100, 8 par défaut. |
+| **Contrast Dehaze (approximation)** | La séparation générale des luminances et l'intensité des couleurs. Des valeurs positives augmentent les deux ; des valeurs négatives les réduisent. | **Amount :** de −200 à 200, 0 par défaut. |
+
+Pour Clarity et Texture, **Size** est une échelle en pixels de l'image d'entrée. Elle règle la taille des structures de détail concernées, pas les dimensions de sortie. Des valeurs plus grandes agissent sur des structures plus larges ; des valeurs plus petites ciblent un détail plus fin. L'amount est un contrôle de force signé, pas un pourcentage qui garantit un changement visuel précis. Le résultat dépend de l'image.
+
+## Formats d'image et alpha
+
+Ces nœuds acceptent les images 8 bits RGB, RGBA, en niveaux de gris (`L`) et en niveaux de gris avec alpha (`LA`). Ils conservent les dimensions et le mode de l'entrée. Lorsqu'une image a un canal alpha, celui-ci est conservé. Les pixels entièrement transparents gardent leurs valeurs de couleur cachées d'origine ; pendant le traitement, les couleurs visibles voisines sont utilisées afin que les couleurs cachées n'introduisent pas de bords de filtrage.
+
+Un **Amount** de `0` renvoie une copie inchangée de l'entrée. C'est utile pour câbler un nœud dans un workflow avant de le régler.
+
+## Limites de Contrast Dehaze
+
+Contrast Dehaze est un réglage esthétique du contraste et de la chroma. Il n'estime pas la brume atmosphérique, ne retrouve ni la profondeur de la scène ni le détail perdu, et ne modélise pas les causes physiques de la brume. Ce n'est pas un Dark Channel Prior (DCP) et il ne prétend pas égaler les outils de débrumage propriétaires. Des réglages forts peuvent écrêter le détail des tons ou des couleurs : comparez donc la sortie avec l'entrée et utilisez une valeur plus basse si nécessaire.
+
+L'implémentation est interne : elle repose sur des équations de traitement d'image documentées et sur des opérations standard. Aucune recherche de brevets ni aucune validation par un spécialiste des brevets n'a été effectuée ; consultez le [registre de provenance et de licence de l'implémentation](/development/guides/image-manipulation-provenance/) pour les détails.

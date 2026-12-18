@@ -1,0 +1,129 @@
+---
+title: Référence de l'éditeur de workflows
+description: Détails de l'éditeur de workflows — ajouter et relier des nœuds, connecteurs, quels résultats arrivent dans la galerie, gérer les workflows et la bibliothèque, schémas de nœuds courants, nœuds de la communauté et raccourcis clavier.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 2
+---
+
+import { Image } from 'astro:assets';
+import nodePicker from './assets/workflow-node-picker.webp';
+
+Cette page décrit en détail le travail dans l'éditeur de workflows. Pour une introduction aux workflows, une visite de l'éditeur et un pas à pas, consultez [Automatiser avec les workflows](/users-guide/workflows/introduction/).
+
+## Travailler dans l'éditeur
+
+### Ajouter et relier des nœuds
+
+Pour ajouter un nœud, appuyez sur **Shift+A** ou **Space** dans l'éditeur, ou cliquez sur **+** (**Add node**) dans l'en-tête de l'éditeur. Tapez pour chercher : chaque mot saisi doit apparaître dans le nom, le type, les tags ou la catégorie du nœud. Les nœuds sont regroupés par catégorie, chacun avec une courte description et le pack de nœuds dont il provient ; les nœuds encore en développement sont marqués d'une icône de marteau (*Beta*). Cliquez sur un nœud pour l'ajouter près du centre de la vue.
+
+<Image src={nodePicker} alt="Le sélecteur de nœuds cherchant &quot;compositor&quot;, avec le nœud Image Compositor dans la catégorie Image." width={420} />
+
+Il existe une façon plus rapide d'ajouter un nœud déjà connecté : glissez depuis un point de connexion et relâchez au-dessus d'un espace vide. Le sélecteur s'ouvre en n'affichant que les nœuds qui peuvent se connecter à ce point, et le nouveau nœud est câblé pour vous.
+
+Pour relier deux nœuds, glissez depuis une sortie, à droite d'un nœud, vers une entrée, à gauche d'un autre. Seuls les points de connexion compatibles acceptent la connexion. Une entrée accepte une seule connexion, mais une sortie peut alimenter autant d'entrées que vous le souhaitez. Pour reconnecter, glissez l'extrémité d'une connexion vers un autre point ; pour déconnecter, éloignez-la en glissant et relâchez-la au-dessus d'un espace vide, ou sélectionnez la connexion et appuyez sur **Delete**.
+
+Faites un clic droit sur un nœud pour le **Copy**, le **Paste**, le **Duplicate**, le **Collapse** ou le **Delete**, et double-cliquez sur son titre pour le renommer. Le chevron de la barre de titre d'un nœud le replie pour garder un grand graphe ordonné : un nœud replié montre un seul port de chaque côté, et ses connexions partent de ces ports. Les connexions entre deux nœuds repliés se dessinent comme une seule ligne avec un compteur ; la sélectionner ou la supprimer agit sur toutes les connexions qu'elle regroupe. Pour créer une nouvelle connexion vers ou depuis un nœud replié, dépliez-le d'abord. Les nœuds collés se placent sous le pointeur lorsque l'éditeur a le focus et que le pointeur est au-dessus, au point de clic lorsque vous faites un clic droit sur un espace vide et choisissez **Paste**, et sinon au centre de la vue visible.
+
+Faites un clic droit sur un nœud non sélectionné et choisissez **Fit selection** pour cadrer ce nœud. Pour cadrer plusieurs nœuds, sélectionnez-les, puis faites un clic droit sur un nœud sélectionné ou sur le contour de la sélection et choisissez **Fit selection**. Utilisez **Fit view** dans la barre d'outils de l'éditeur pour cadrer tout le workflow.
+
+Le groupe **Utility** du sélecteur contient trois nœuds spéciaux :
+
+* **Notes** — un pense-bête pour expliquer un workflow à d'autres personnes, ou à vous-même plus tard.
+* **Current Image** — affiche l'image en cours de génération et le dernier résultat, pour garder un œil sur les workflows longs.
+* **Connector** — un petit point pour réacheminer des connexions (voir ci-dessous).
+
+#### Connecteurs
+
+Les connecteurs rangent le câblage d'un grand graphe. Ils transmettent une valeur telle quelle et sont retirés avant l'exécution du workflow ; ils ne peuvent donc pas changer ce qu'il fait. Pour en ajouter un, faites un clic droit sur un espace vide de l'éditeur et choisissez **Add connector**, puis reliez-le en entrée et en sortie. Vous pouvez câbler d'abord la sortie d'un connecteur et son entrée plus tard ; il n'accepte qu'une source dont le type correspond à ce qu'il alimente. Supprimer un connecteur relie directement sa connexion entrante à tout ce qu'il alimentait.
+
+Un nœud montre son état dans sa barre de titre. Un contour et une barre de titre rouges signifient que le nœud ne peut pas s'exécuter en l'état, parce qu'une valeur manque ou n'est pas valide, ou parce que sa dernière exécution a échoué ; le champ fautif a un nom rouge et une bordure rouge sur son contrôle. Un contour et une barre de titre ambre signifient que la version du nœud ne correspond pas à celle de cette installation : une version plus récente du nœud est disponible, le nœud est plus récent que ce que cette installation prend en charge, ou sa version ne peut pas être mise à jour sur place (le bouton d'état indique laquelle, et quoi faire). À côté du titre, le bouton d'état affiche un anneau de progression pendant l'exécution du nœud (et le nœud brille), une coche une fois terminé, ou un signe d'avertissement ; pointez-le ou placez-y le focus clavier pour voir ce qu'il signifie, par exemple *Model is required. Pick a model.* ou l'erreur d'une exécution échouée. Le bouton d'information à côté affiche le type du nœud, son pack de nœuds, sa version, sa description et ses notes. Les nœuds qui ne sont pas encore stables portent une icône avant le titre (beta, prototype, internal ou special) qui s'explique d'elle-même au survol.
+
+Chaque ligne de champ affiche ses actions lorsque vous la pointez ou y placez le focus clavier : modifier la description du champ, le réinitialiser à sa valeur par défaut, et l'ajouter au formulaire ou l'en retirer. Un champ du formulaire a un nom bleu avec un symbole de lien, et un astérisque marque un champ obligatoire. Chaque point de connexion attrape un peu au-delà de son point visible, ce qui facilite le début d'une connexion.
+
+Sélectionner un nœud met en évidence ses propres connexions et atténue les autres ; sans sélection, toutes les connexions ont le même aspect. Avec la minimap activée, les nœuds qui ne peuvent pas s'exécuter ou qui ont échoué y apparaissent en rouge, et le nœud en cours d'exécution apparaît dans la couleur d'accent.
+
+Après une exécution, **Latest output** sur un nœud d'image montre son résultat. Un nœud dont cette installation n'a pas le type, généralement parce qu'un pack de nœuds n'est pas installé, le signale ; sélectionnez-le pour obtenir **Open Nodes Manager**, où vous pouvez installer le pack (réservé aux administrateurs sur une installation multi-utilisateur ; les autres sont invités à en contacter un).
+
+Lorsque le workflow ne peut pas s'exécuter, survoler ou cliquer sur **Invoke** en indique les raisons. Les problèmes d'un nœud, comme une entrée obligatoire manquante, nomment le nœud et l'entrée, et en choisir un sélectionne ce nœud et y zoome dans l'éditeur.
+
+### Où vont les résultats
+
+Seuls les nœuds dont la case **Save to Gallery**, en bas des nœuds qui produisent des images, est cochée envoient leurs images dans la galerie. Les images des autres nœuds sont des résultats intermédiaires, utilisés puis jetés. Les nouveaux nœuds démarrent avec **Save to Gallery** désactivée ; cochez-la donc sur le nœud qui produit votre image finale.
+
+Le champ **Board** d'un nœud d'image choisit où vont ses images enregistrées. **Auto**, la valeur par défaut, utilise la destination de la galerie, le board nommé sous **Saving to** (voir [Choisir où vont les nouveaux médias](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). **None** enregistre dans Uncategorized, et vous pouvez aussi choisir un board précis. Un nœud qui exige un board ne peut pas enregistrer dans Uncategorized : choisissez un board, ou utilisez **Auto** tant que **Saving to** en nomme un. Les images des nœuds qui n'ont pas de champ Board vont dans Uncategorized.
+
+À côté, **Use cache** permet à InvokeAI de réutiliser le résultat précédent d'un nœud lorsque ses entrées n'ont pas changé, ce qui accélère les exécutions répétées. Sur une installation multi-utilisateur, seuls les administrateurs voient cette option.
+
+### Vos workflows
+
+Chaque projet garde ses propres workflows, et l'un d'eux est **actif** : celui qui s'affiche dans l'éditeur et qu'Invoke exécute. Les modifications sont enregistrées automatiquement avec le projet. Cliquez sur le nom du workflow pour en changer : son menu liste les workflows du projet dans l'ordre du projet, l'actif étant coché, et en choisir un autre le rend actif. Sous la liste, **New workflow** ajoute un workflow vierge et le rend actif, et **Workflow library…** ouvre la bibliothèque **Workflows** sur **In this project**. Son rail de gauche liste les endroits où chercher :
+
+* **In this project** — les workflows du projet. Ouvrez-en un pour le rendre actif, ou démarrez un **New workflow** depuis la barre d'outils.
+* **Recent** — vos workflows enregistrés que vous avez ouverts, le plus récemment ouvert en premier. L'ouverture d'un modèle fourni n'est pas enregistrée. Sur les serveurs multi-utilisateurs, les modèles précédemment ouverts par un administrateur peuvent encore apparaître pour tout le monde ; les modèles ouverts par un non-administrateur n'entrent pas dans Recent.
+* **My library** — les workflows que vous avez enregistrés avec **Save to library…**, pour les utiliser dans d'autres projets.
+* **Templates** — les workflows livrés avec InvokeAI, comme *Text to Image - SDXL*, *Flux Text to Image* et les workflows vidéo. En ouvrir un ajoute une copie à votre projet.
+* **Shared with me** — les workflows publics sur un serveur multi-utilisateur, y compris les vôtres.
+
+Sous ces endroits, **Tags** liste les tags utilisés dans l'endroit courant, chacun avec le nombre de workflows qui le portent. Cochez-en plusieurs pour voir les workflows qui portent l'un d'eux ; **Clear** les décoche tous.
+
+La barre d'outils au-dessus des cartes est la même partout. La recherche porte sur les noms, les descriptions et les tags dans tous les endroits. Le menu **Sort** nomme l'ordre courant et fixe à la fois la clé et son sens, comme **Newest first** ou **A to Z** : **My library** et **Shared with me** se trient par **Last opened**, **Last updated**, **Last run**, **Date created** ou **Name** ; **In this project** se trie par **Project order**, **Name**, **Last updated** ou **Last run** ; **Templates** se liste toujours par nom ; **Recent** se liste toujours en commençant par le plus récemment ouvert. Triés par **Last run** ou **Last opened**, les workflows jamais exécutés ou jamais ouverts passent en dernier, quel que soit le sens. **Last run** pour un modèle de la bibliothèque suit les exécutions de ses copies liées dans vos projets. Le menu d'affichage à côté, dont le pictogramme indique la disposition courante, montre les workflows sous forme de **Grid** de cartes ou de **List** ; pour la grille, il bascule aussi entre petites et grandes cartes et choisit si les vignettes **Fill** leurs cartes, rognées sur les bords, ou **Fit** en entier. Une ligne de liste montre la vignette, le nom, le modèle de base, l'état de préparation et la date de l'ordre courant (date de dernière ouverture, exécution, création ou mise à jour), ainsi qu'un menu **…** à son extrémité. **Open** et **Preview** apparaissent à côté lorsque vous pointez la ligne ; le menu **…** propose toujours **Open**, et le rail de détails **Preview**. Faites un clic droit sur une carte ou une ligne, ou utilisez son menu **…**, pour accéder aux actions de ce workflow sans changer celui que montre le rail de détails. Sur **In this project**, **New workflow** se trouve à l'extrémité de la barre d'outils. La ligne sous la barre d'outils compte les workflows correspondants et nomme les tags cochés.
+
+Un point à côté des informations de chaque carte ou ligne indique si le workflow peut s'exécuter ici : vert lorsqu'il est prêt, ambre lorsqu'il a besoin de modèles que vous n'avez pas installés, et rouge lorsqu'il utilise des types de nœuds que cette installation n'a pas. Le rail de détails, à droite, liste les prérequis, propose les installations et nomme les packs de nœuds manquants.
+
+Le rail de détails décrit le workflow sélectionné avant que vous l'ouvriez : son origine (un modèle, votre bibliothèque, un workflow partagé ou ce projet), son auteur et sa version, son nombre de nœuds et d'entrées, **You set** (les entrées que son formulaire expose, regroupées sous les titres du formulaire) et les notes de l'auteur, coupées à trois lignes jusqu'à **Read all notes**.
+
+Appuyer sur <kbd>Space</kbd> ou <kbd>Enter</kbd> sur une carte ou une ligne la sélectionne. **Preview**, l'action **Preview** d'une carte ou d'une ligne, ou un clic sur la vignette du rail affiche le workflow à la place des endroits et des cartes ; le rail de détails, avec **Open**, les installations et son menu **…**, reste à côté. Trois onglets au début de la barre au-dessus changent ce qu'elle affiche. **Nodes** dessine le workflow tel qu'il a été enregistré, chaque nœud portant le nom qu'il a dans l'éditeur, même s'il ne pouvait pas s'exécuter ici. Il s'ouvre en version simplifiée : les petits nœuds de valeur, comme un prompt ou les étapes, se replient en étiquettes sur le nœud qu'ils alimentent, et les nœuds de collecte et de métadonnées sont masqués ; **Show all** dessine chaque nœud là où son auteur l'a placé. Des repères montrent les nœuds dont vous réglez les valeurs, ceux qui ont besoin d'un modèle que vous n'avez pas installé, et le résultat. Sélectionnez un nœud, ou appuyez sur <kbd>Enter</kbd> dessus, pour obtenir une carte avec sa note, ses valeurs et les nœuds auxquels il est relié ; **Find a node**, à l'extrémité de la barre lorsque **Nodes** est affiché, met en évidence des nœuds par leur nom, et <kbd>Enter</kbd> passe d'une correspondance à l'autre. Un workflow trop grand pour être lu en taille réelle s'ouvre à une taille lisible depuis son début, avec une minimap. **Inputs** montre le formulaire du workflow tel que son auteur l'a organisé, avec les valeurs enregistrées et les modèles restant à installer ; chaque entrée renvoie au nœud qu'elle règle. **Graph** montre le graphe auquel le workflow se compile, le JSON envoyé au serveur lors de l'exécution, ou explique pourquoi il ne se compilerait pas. Le menu **…** à l'extrémité de la barre copie ou télécharge le JSON propre du workflow, le fichier que l'éditeur importe. Pendant l'aperçu, le haut du rail de détails indique la place du workflow dans les résultats courants, avec des flèches vers le précédent et le suivant (<kbd>↑</kbd> et <kbd>↓</kbd> sur ces flèches font aussi avancer). Le bouton de retour ou <kbd>Esc</kbd> vous ramène aux cartes telles que vous les avez laissées ; le <kbd>Esc</kbd> suivant ferme la bibliothèque.
+
+Lorsqu'un workflow du projet provient d'un modèle de la bibliothèque, son rail de détails montre le modèle lié et sa révision, et indique quand le modèle est plus récent que la copie. **Update from template** remplace la copie par la version actuelle du modèle (Undo restaure vos modifications), et **Update library template** écrit la copie par-dessus le modèle.
+
+Dans une fenêtre étroite, les endroits deviennent un menu au début de la barre d'outils, avec à côté un bouton **Tags** qui compte les tags cochés, et les détails du workflow sélectionné s'ouvrent depuis une barre sous les cartes. Un aperçu remplit la fenêtre au-dessus de cette barre, sans **Find a node**, et les flèches se placent à côté du nom du workflow dans la barre.
+
+La bibliothèque retient l'endroit et l'ordre de **In this project** jusqu'à ce que vous quittiez l'application, et **Nodes**, **Inputs** ou **Graph** jusqu'à ce que vous la fermiez, ainsi que, pour votre compte, l'ordre des autres endroits, la disposition, la taille des cartes et le choix des vignettes. La fermer efface la recherche et les tags cochés.
+
+Ouvrir un workflow de la bibliothèque ajoute une copie indépendante au projet ; la version de la bibliothèque reste intacte. Si le projet a déjà une copie, ouvrir le modèle demande quoi faire : **Open copy** passe à la copie existante, **Add new copy** en crée une autre, et **Replace copy** remplace le graphe de la copie par la version de la bibliothèque en gardant son nom. Un remplacement s'annule en une seule étape.
+
+Les modifications des workflows d'un projet ne changent jamais la bibliothèque d'elles-mêmes. **Save to library…**, dans l'en-tête de l'éditeur, enregistre le workflow comme nouveau modèle de la bibliothèque sous le nom que vous donnez, avec son formulaire et ses réglages actuels comme valeurs par défaut. Les propriétaires peuvent mettre à jour leurs propres modèles de workflows enregistrés et liés, et les administrateurs multi-utilisateurs peuvent mettre à jour le modèle enregistré non fourni de n'importe quel utilisateur ; les modèles fournis restent en lecture seule. Si le modèle a changé depuis que vous l'avez ouvert, vous pouvez l'enregistrer comme nouveau modèle, ou examiner le modèle actuel et le remplacer délibérément. Remplacer un modèle affecte aussi les workflows qui l'utilisent via le nœud **Call Saved Workflow**.
+
+Ajoutez des tags séparés par des virgules, comme `portrait, SDXL, upscaling`, dans les **Details** du workflow ; ils apparaissent sous **Tags** dans la bibliothèque. Chaque workflow garde aussi son propre historique d'annulation tant que le projet est ouvert.
+
+:::note[Changé depuis la v6]
+Dans InvokeAI 6, modifier un workflow ouvert depuis la bibliothèque enregistrait chaque changement directement dans la bibliothèque. Les workflows appartiennent désormais à leur projet et s'y enregistrent automatiquement ; la bibliothèque ne change que lorsque vous choisissez **Save to library…** ou **Update library template**.
+:::
+
+Pour partager un workflow, utilisez **Export** → **Export JSON** dans le menu **⋯**, ou **Copy JSON** à côté ; d'autres personnes peuvent le charger avec **Import from JSON…**. Si des parties d'un fichier ne peuvent pas être chargées, comme des nœuds d'un type inconnu, un seul avis liste tout ce qui a été ignoré. Une image produite par un workflow porte aussi le workflow dans ses métadonnées : faites un clic droit sur l'image et choisissez **Load Workflow**. **Download workflow as PNG** dans la barre d'outils de l'éditeur, ou **Export** → **Download as PNG** dans le menu **⋯**, enregistre une image de tout le graphe, jusqu'à deux fois la résolution de l'écran, pour la documentation ou le partage. Un grand graphe est enregistré à une résolution plus basse, avec un avis lorsque celle-ci passe sous la résolution de l'écran ; un graphe trop grand pour rester lisible en image n'est pas exporté, partagez alors son JSON. Fermer l'éditeur de workflows pendant la préparation de l'image annule l'export.
+
+## Schémas de nœuds courants
+
+Quelques groupes de nœuds apparaissent dans presque tous les workflows d'images. Savoir ce qu'ils font facilite la lecture des workflows fournis et la construction des vôtres.
+
+* **Modèle, prompts et débruitage.** Un chargeur de modèle, comme **Main Model - SDXL**, fournit les parties du modèle : l'UNet ou le transformateur qui débruite, les encodeurs de texte (CLIP) et le VAE. Les nœuds de prompt transforment le texte en *conditionnement* à l'aide des encodeurs de texte. Le nœud de débruitage a besoin d'un conditionnement positif et d'un conditionnement négatif, même si le prompt négatif est vide.
+* **Bruit et graines.** Le texte vers image part d'un bruit aléatoire, produit par **Create Latent Noise** à partir d'une **Seed**, d'une **Width** et d'une **Height**. Son **Noise Type** doit correspondre à la famille de modèles : **SD** pour SD 1.5 et SDXL, ou la famille correspondante pour FLUX, FLUX.2, SD3, CogView4, Z-Image ou Anima. Saisissez une graine pour des résultats reproductibles, ou reliez un nœud **Random Integer** à la graine pour en obtenir une nouvelle à chaque exécution.
+* **Images et latents.** Les modèles travaillent sur des *latents* compressés, pas sur des pixels. **Image to Latents** encode une image avec un VAE, pour l'image vers image ; **Latents to Image** décode le résultat en pixels.
+* **Mise à l'échelle.** **Scale Image** et **Resize Image** redimensionnent des pixels, **Scale Latents** et **Resize Latents** redimensionnent des latents, et **Image-to-Image** exécute un modèle d'agrandissement. Les latents sont déjà compressés ; agrandir l'image puis l'affiner donne donc souvent plus de détails qu'agrandir les latents.
+* **Contrôle et LoRA.** Un nœud **ControlNet** transforme une image de contrôle, généralement préparée par un nœud de traitement comme **Canny Edge Detection** ou **Depth Anything Depth Estimation**, en une entrée de contrôle pour le nœud de débruitage. Les nœuds **Apply LoRA** (un par famille de modèles, comme **Apply LoRA - SDXL**) ajoutent un LoRA à l'UNet et aux encodeurs de texte du modèle.
+* **Itération et lots.** **Iterate** exécute le reste du graphe une fois pour chaque élément d'une collection, et **Collect** rassemble plusieurs valeurs en une collection. Par exemple, **Random Range** produit une liste de graines et **Iterate** les envoie une à une au nœud de bruit, ce qui génère une image par graine. Pour des répétitions plus complexes, consultez [Nœuds de boucle](/users-guide/workflows/loop-nodes/).
+
+## Ajouter des nœuds de la communauté
+
+La communauté a écrit bien d'autres nœuds, des effets d'image aux outils de prompt. Le moyen le plus simple d'installer un pack de nœuds est le [gestionnaire de nœuds personnalisés](/users-guide/workflows/custom-node-manager/) : collez l'URL Git du pack, et il est téléchargé et chargé sans redémarrage. Pour en installer un à la main, clonez-le ou téléchargez-le dans le dossier `nodes` de la racine de votre installation d'InvokeAI, puis cliquez sur **Reload** dans le gestionnaire de nœuds personnalisés ou redémarrez InvokeAI. `git clone` est le meilleur choix, car `git pull` met ensuite le pack à jour. La page [Nœuds de la communauté](/users-guide/workflows/community-nodes/) liste les packs disponibles.
+
+## Raccourcis clavier
+
+Avec le focus dans l'éditeur de graphe du workflow ou dans le panneau Workflow de gauche, appuyez sur **Shift+Z** pour déplacer le focus vers l'autre vue. Pour modifier le raccourci, cherchez **Switch workflow view** dans **Settings → Hotkeys**.
+
+Les raccourcis ci-dessous fonctionnent lorsque l'éditeur de workflows a le focus. Sur macOS, utilisez **Cmd** à la place de **Ctrl**.
+
+| Raccourci | Action |
+|---|---|
+| **Shift+A** ou **Space** | Ajouter un nœud |
+| **Ctrl+C** / **Ctrl+V** | Copier / coller des nœuds, avec les connexions entre eux |
+| **Ctrl+Shift+V** | Coller des nœuds en conservant les connexions qui les alimentaient depuis le reste du graphe |
+| **Ctrl+D** | Dupliquer les nœuds sélectionnés |
+| **Ctrl+A** | Sélectionner tous les nœuds |
+| **Delete** / **Backspace** | Supprimer les nœuds sélectionnés |
+| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Annuler / rétablir |
+| **Shift**-glisser | Sélectionner des nœuds à la boîte |
+| Glisser avec le bouton du milieu ou le bouton droit | Déplacer la vue lorsque l'outil de sélection à la boîte, le lasso ou la gomme est actif (avec l'outil de déplacement, glissez dans l'espace vide) |
+| Maintenir **Ctrl** en glissant | Aimanter à la grille |
+| **Ctrl+Enter** | Invoke |

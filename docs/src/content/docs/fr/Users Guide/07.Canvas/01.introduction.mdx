@@ -1,0 +1,183 @@
+---
+title: Créer des images avec le Canvas
+description: Une introduction au Canvas — calques et masques, envoi des générations vers le Canvas, inpainting, outpainting, prompts régionaux, calques de contrôle, dessin et ajout d'images de la galerie.
+lastUpdated: 2026-11-18
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import editLayout from '../assets/canvas-edit-layout.webp';
+import addLayerMenu from '../assets/canvas-add-layer-menu.webp';
+import inpaint from '../assets/canvas-inpaint.webp';
+import outpaint from '../assets/canvas-outpaint.webp';
+import regional from '../assets/canvas-regional-guidance.webp';
+import controlLayer from '../assets/canvas-control-layer.webp';
+import inpaintResult from '../assets/canvas-inpaint-result.webp';
+
+Le **Canvas** est l'endroit où vous construisez et affinez une image par calques. Vous pouvez peindre, repeindre une partie d'une image (inpainting), l'étendre au-delà de ses bords (outpainting), guider différentes régions avec leurs propres prompts, et orienter la composition avec des images de contrôle, en générant autant de fois que vous le souhaitez et en ne gardant que les résultats qui vous plaisent.
+
+Le Canvas se trouve dans la disposition **Edit** (**Alt+2**) : le Canvas occupe le centre, le panneau **Generate** (génération) à gauche fournit le modèle, le prompt et les réglages, et le panneau **Layers** (calques) à droite liste les calques du canevas et leurs réglages.
+
+<Image src={editLayout} alt="La disposition Edit : le panneau Generate à gauche, le Canvas au centre avec une méduse lumineuse au-dessus d'une ville au crépuscule, ses masques d'inpainting et ses zones de guidage régional visibles, et le panneau Layers à droite avec son sélecteur de couleur, sa liste de calques et ses Properties." />
+
+Cette page présente les idées et les tâches principales. Le [guide du Canvas](/users-guide/canvas/canvas-guide/) et le [guide du panneau Layers](/users-guide/canvas/layers-panel/) décrivent chaque outil, chaque menu et chaque réglage.
+
+## Concepts du Canvas
+
+### Calques
+
+Un canevas est une pile de calques. Chaque calque a un type, qui détermine ce qu'il apporte à une génération :
+
+| Layer type | À quoi il sert |
+|---|---|
+| **Raster layer** | Le contenu d'image ordinaire : images, peinture, formes, dégradés et texte. Le contenu raster visible dans le cadre de génération est l'image de départ d'une génération. |
+| **Inpaint mask** | Marque la zone à régénérer. Tout ce qui est hors du masque est conservé. |
+| **Regional guidance** | Marque une zone qui reçoit son propre prompt, et éventuellement sa propre image de référence, afin de décrire différemment les différentes parties de l'image. |
+| **Control layer** | Contient une image-guide, comme des contours, une carte de profondeur ou une pose, qu'un modèle de contrôle utilise pour façonner la composition. |
+
+Le panneau Layers regroupe les calques par type, dans les piles **Inpaint Masks**, **Regional Guidance**, **Control Layers** et **Raster Layers**. Dans une pile, les calques supérieurs sont dessinés par-dessus les calques inférieurs. Ajoutez un calque avec le bouton **+** situé au-dessus de la liste des calques :
+
+<Image src={addLayerMenu} alt="Le menu Add layer avec Inpaint mask, Regional guidance, Regional reference image, Control layer, Raster layer et New group." width={500} />
+
+Chaque ligne de calque raster a un bouton en forme d'œil à droite : un calque raster masqué est retiré du canevas et ne participe pas à la génération. Les lignes de masque, de guidage régional et de calque de contrôle ont aussi un point avant l'œil. Le point détermine si le calque participe à la génération ; l'œil se contente de sortir le calque de la vue, alors qu'il influence toujours la génération. **Shift+H** le fait pour tous à la fois, afin que vous voyiez l'image dessous.
+
+### Les réglages se trouvent dans le volet Properties
+
+Les réglages de chaque calque, comme un prompt régional ou le modèle d'un calque de contrôle, se trouvent dans l'onglet **Properties** au bas du panneau Layers. Sélectionnez le calque et cliquez sur **Properties** : le titre en haut de l'onglet confirme quel calque vous modifiez, par exemple *Layer: Regional Guidance 1*. Les réglages se trouvent dans sa section **Layer**. La section Layer vient après les réglages de l'outil actif : **vous devrez peut-être faire défiler le volet Properties vers le bas pour la voir**. Un clic droit sur le calque, puis le choix de **Layer properties**, ouvre l'onglet et fait défiler jusqu'à cette section pour vous. Faire glisser vers le haut le séparateur au-dessus du volet Properties, ou replier le sélecteur de couleur, lui donne plus de place.
+
+### Le cadre de génération
+
+Le rectangle en pointillés sur le canevas est le **cadre de génération**, aussi appelé cadre de sélection. Seule la zone qu'il contient est générée : ce qui s'y trouve est le point de départ du modèle, et le résultat est replacé au même endroit. La taille du cadre est la taille de génération, et elle reste synchronisée avec la section **Size** du panneau Generate. Déplacez-le et redimensionnez-le avec l'outil **Generation frame** (touche **C**). Consultez [Le cadre de génération](/users-guide/canvas/canvas-guide/#the-generation-frame) pour les détails.
+
+### Ce que fait Invoke
+
+Lorsque le Canvas est la source d'une génération, InvokeAI examine ce qui se trouve dans le cadre de génération et choisit pour vous le type de génération :
+
+| Inside the frame | Génération |
+|---|---|
+| Aucun contenu raster visible | **Texte vers image** : une nouvelle image à partir du seul prompt. |
+| Du contenu raster qui couvre tout le cadre, sans masque d'inpainting | **Image vers image** : le contenu est repeint. **Denoising strength** dans le panneau Generate règle l'ampleur du changement. |
+| Du contenu raster qui couvre le cadre, et un masque d'inpainting | **Inpainting** : seule la zone masquée est régénérée. |
+| Du contenu raster qui ne couvre qu'une partie du cadre | **Outpainting** : la partie vide est remplie, en se fondant dans le contenu existant. |
+
+## Envoyer des générations vers le Canvas
+
+Dans la disposition Edit, **Invoke** utilise le Canvas comme source et renvoie les résultats vers le Canvas. Survolez **Invoke** pour voir la route dans sa carte. Modifier le canevas rebascule automatiquement la route vers le Canvas, sauf si le routage est verrouillé. Consultez [Acheminer les images vers la galerie ou vers le Canvas](/users-guide/image-generation/introduction/#routing-images-to-the-gallery-or-the-canvas).
+
+Lorsque la source est le Canvas, la largeur et la hauteur de la section **Size** sont celles du cadre, et **Render at**, au bas de la section, choisit la taille à laquelle le modèle génère avant que le résultat ne soit remis à l'échelle du cadre (les anciennes versions appelaient cela *Scale before processing*) : la taille propre du cadre, la taille optimale du modèle, ou une taille personnalisée. La section **Render** ajoute **Denoising strength** sous l'échelle de guidage : l'ampleur dont l'image vers image, l'inpainting et l'outpainting peuvent modifier le contenu existant. La valeur par défaut est 75 %, et l'en-tête de la section affiche la valeur actuelle. Le panneau Generate ajoute aussi une section **Compositing** en bas, qui règle la façon dont les zones d'inpainting et d'outpainting sont remplies et fondues : **Infill method**, **Coherence pass mode**, **Coherence edge size**, **Coherence min denoise** et **Mask blur**.
+
+Les résultats ne vont pas directement sur le canevas. Ils apparaissent dans la **zone de transit** (staging area), une barre au bas du canevas où vous pouvez parcourir les candidats, puis choisir **Accept to layer** pour celui que vous voulez (il devient un nouveau calque raster), **Save to gallery**, ou **Discard** (avec **Undo**). Vous pouvez continuer à modifier pendant que les résultats se génèrent ou attendent votre revue : tous les outils fonctionnent, et chaque résultat garde l'emplacement pour lequel il a été généré, même si vous déplacez le cadre de génération.
+
+## Inpainting
+
+L'inpainting régénère une partie d'une image et laisse le reste intact : retirer un objet, corriger un visage ou changer ce qui se trouve dans un coin.
+
+<Image src={inpaint} alt="Un masque d'inpainting, affiché en surimpression rouge, peint sur un rocher dans un paysage de montagne." width={420} />
+
+<Steps>
+
+1. **Ajoutez un masque d'inpainting**, ou sélectionnez celui, vide, avec lequel démarre un nouveau canevas, dans la pile **Inpaint Masks**. (Un nouveau canevas s'ouvre sans rien de sélectionné et avec le Brush actif : un trait à cet endroit peint donc un nouveau calque raster.)
+
+2. **Peignez le masque.** Choisissez le **Brush** (**B**) et peignez sur la zone à régénérer, ou dessinez-la avec l'outil **Shape** (**U**). Le masque s'affiche en surimpression teintée. L'**Eraser** (**E**) retire du masque, et **[** et **]** changent la taille du pinceau.
+
+3. **Décrivez le résultat** dans le prompt du panneau Generate : décrivez l'image entière telle qu'elle doit être, ou seulement ce qui doit apparaître dans la zone masquée.
+
+4. **Appuyez sur Invoke**, puis choisissez un résultat dans la zone de transit et cliquez sur **Accept to layer**.
+
+</Steps>
+
+<Image src={inpaintResult} alt="Inpainting d'une assiette de sushis : à gauche, un masque d'inpainting sur une pièce ; à droite, le résultat dans la zone de transit, où cette pièce est devenue un sushi aux œufs de saumon, prêt pour Accept to Layer." />
+
+**Denoising strength** détermine l'ampleur dont la zone masquée peut changer : des valeurs basses gardent ses couleurs et ses formes, des valeurs hautes les remplacent. Deux modificateurs facultatifs, ajoutés depuis le menu du clic droit du masque, donnent un contrôle plus fin : **Add noise** ajoute du bruit à l'intérieur du masque avant la génération, et **Add denoise limit** plafonne la force avec laquelle il peut être repeint. Le bouton **Invert mask** du masque, dans ses Properties, échange les zones masquées et non masquées.
+
+## Outpainting
+
+L'outpainting étend une image au-delà de ses bords.
+
+<Image src={outpaint} alt="Le cadre de génération étendu à droite de l'image de paysage, laissant une zone vide à remplir." width={420} />
+
+<Steps>
+
+1. **Choisissez l'outil Generation frame** (touche **C**).
+
+2. **Étendez le cadre** au-delà du bord de l'image en faisant glisser ses poignées, ou saisissez une nouvelle largeur et une nouvelle hauteur dans la section **Frame** du volet Properties. Une partie du cadre couvre maintenant du canevas vide.
+
+3. **Appuyez sur Invoke.** La zone vide est d'abord remplie, avec la **Infill method** de la section **Compositing** du panneau Generate, puis générée de façon à se fondre dans l'image existante.
+
+</Steps>
+
+Incluez une partie de l'image existante dans le cadre, car le modèle s'en sert pour poursuivre la scène. Vous pouvez combiner l'outpainting avec un masque d'inpainting pour régénérer en même temps une partie de l'image existante.
+
+## Prompts régionaux et images de référence
+
+Le guidage régional donne à une zone de l'image son propre prompt. Par exemple, gardez le prompt principal pour le paysage et ajoutez des oiseaux uniquement dans le ciel.
+
+<Image src={regional} alt="Un calque de guidage régional, affiché en vert sur le ciel, avec le prompt &quot;a flock of birds soaring over the peaks&quot; dans la section Layer du volet Properties." />
+
+<Steps>
+
+1. **Ajoutez un calque Regional guidance** avec **+ → Regional guidance**.
+
+2. **Peignez la région** avec le **Brush**, ou dessinez-la avec l'outil **Shape**. Elle s'affiche en surimpression teintée.
+
+3. **Saisissez le prompt de la région.** Faites un clic droit sur le calque et choisissez **Layer properties** : l'onglet **Properties** s'ouvre sur sa section **Layer**. Saisissez votre texte dans **Positive prompt**. Pour exclure aussi quelque chose de la région, cliquez sur **+ Negative prompt…** et saisissez votre texte dans **Negative prompt**. Chaque prompt est enregistré lorsque vous cliquez en dehors de son champ.
+
+4. **Appuyez sur Invoke.** Le prompt principal décrit toujours l'image entière ; le prompt régional s'applique à l'intérieur de la région.
+
+</Steps>
+
+Pour guider une région avec une image à la place des mots, ou en plus, choisissez **Add reference image** dans le menu du clic droit du calque de guidage régional, ou ajoutez un calque **Regional reference image** depuis le menu **+**. La référence apparaît comme une ligne sous le calque ; sélectionnez cette ligne pour choisir son image, son modèle et son poids dans Properties.
+
+Le guidage régional fonctionne avec SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image et Ideogram 4. [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image et Ideogram 4 placent chaque région comme une boîte dans un prompt JSON au lieu de masquer son prompt. MOSS-Image propose un **Region type** (Object par défaut, Character ou Text) ; consultez [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) et [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4). Les prompts négatifs régionaux et l'auto-négatif sont disponibles pour SD 1.5, SDXL, Krea-2, Z-Image et Anima. Pour Krea-2, Z-Image et Anima, ils ne prennent effet qu'avec une CFG Scale supérieure à 1. Les images de référence régionales sont disponibles pour SD 1.5, SDXL (IP-Adapter) et FLUX.1 (FLUX Redux). Avec les autres modèles, les calques régionaux sont ignorés, et les Properties du calque l'indiquent. Pour une image de référence qui s'applique à toute l'image, utilisez plutôt **Add reference image** dans le panneau Generate.
+
+## Calques de contrôle
+
+Un calque de contrôle façonne la composition avec une image-guide : les contours d'un croquis, la profondeur d'une scène ou la pose d'une personne. Un modèle de contrôle fait suivre cette image-guide à l'image générée. Vous choisissez ce que le calque contrôle, et InvokeAI détecte la carte correspondante à partir de votre image et choisit le modèle.
+
+<Image src={controlLayer} alt="Les réglages d'un calque de contrôle dans la section Layer de Properties." width={420} />
+
+<Steps>
+
+1. **Ajoutez un calque de contrôle avec une image.** Faites l'une de ces choses :
+   * Choisissez **+ → Control layer**, puis **Upload** une image, utilisez le **Frame** (ce qui est visible dans le cadre de génération), ou **Draw** vous-même le guide. Ces boutons se trouvent dans les Properties du calque, dans sa ligne **Image**.
+   * Faites un clic droit sur une image de la Gallery et choisissez **Use as Control**. Elle remplit le calque de contrôle sélectionné si ce calque n'a pas encore d'image, et ajoute sinon un nouveau calque de contrôle.
+   * Faites un clic droit sur un calque raster et choisissez **Use as control layer**, ce qui copie ses pixels dans un nouveau calque de contrôle.
+   * Faites glisser une image de la Gallery sur le canevas et déposez-la sur **Add as control layer**. Comme avec **Use as Control**, elle remplit le calque de contrôle sélectionné si ce calque est encore vide.
+   * Faites glisser un fichier image de votre ordinateur sur le canevas et déposez-le sur **Add as control layer**. Il est d'abord importé dans la Gallery, puis remplit le calque de contrôle sélectionné si ce calque est encore vide, comme le fait une image de la Gallery.
+
+2. **Choisissez le Type** : **Pose**, **Depth**, **Edges**, **Soft edges**, **Line art**, **Sketch**, **Color** ou **Tile**. À côté de chaque type, le menu indique combien de modèles installés sont conçus pour lui, *via Union* lorsque seul un modèle Union le couvre, ou *Not installed*.
+
+3. **Vérifiez la Detection.** Le détecteur du type transforme votre image, en arrière-plan, en la carte que le modèle attend, comme une carte de profondeur ou une carte de contours. Si votre image est déjà une telle carte, choisissez l'option **None**, par exemple *None: image is already a depth map*. Consultez [Calque de contrôle](/users-guide/canvas/layers-panel/#control-layer) pour les détails.
+
+4. **Vérifiez le Model.** InvokeAI le choisit pour vous, et la ligne sous la ligne **Model** explique pourquoi. Choisissez un autre modèle dans la liste si vous préférez. Un modèle conçu pour le type, ou un modèle Union qui le couvre, est alors mémorisé pour ce type ; tout autre modèle n'est utilisé que pour ce calque.
+
+5. **Réglez l'influence** avec **Weight** (la force avec laquelle le guide est suivi), **Steps** (la partie de la génération à laquelle il s'applique) et, pour ControlNet, **Priority**. Appuyez ensuite sur Invoke.
+
+</Steps>
+
+Une fois qu'une carte a été détectée, une bascule au-dessus du canevas affiche le calque sous forme de son image **Original**, de la **Map** détectée, ou d'un **Overlay** des deux. La bascule ne change que ce que vous voyez ; la génération utilise toujours la carte.
+
+Un calque de contrôle vide, ou sans type ni modèle, n'affiche qu'un avertissement et n'apporte rien ; Invoke reste disponible. Un calque de contrôle avec une image bloque Invoke si aucun modèle ne peut être choisi pour lui, ou si sa carte est périmée. **Invoke** affiche alors le nombre de problèmes, par exemple *Invoke · 1 issue* ; cliquez dessus pour les lister, et choisissez **Show layer** pour sélectionner le calque qui demande votre attention.
+
+Les calques de contrôle fonctionnent avec SD 1.5, SDXL, FLUX.1, FLUX.2 [dev], Qwen Image, Krea-2, Z-Image et Anima, et ont besoin d'un modèle de contrôle de la même famille, installé depuis les modèles de démarrage du Model Manager. Sur Krea-2, le modèle de contrôle est un [Control LoRA](/users-guide/models/local-models/krea-2/#control-lora), installé depuis son fichier Hugging Face plutôt que depuis les modèles de démarrage. Si aucun modèle ne convient, la ligne **Model** l'indique, avec un lien vers le Model Manager lorsque vous pouvez gérer les modèles.
+
+## Dessiner sur un calque raster
+
+Vous pouvez peindre directement sur le canevas, par exemple pour esquisser une composition pour l'image vers image, ou pour retoucher un résultat.
+
+1. **Sélectionnez un calque raster** dans le panneau Layers, ou ajoutez-en un avec **+ → Raster layer**. Si vous commencez à peindre sans calque adapté sélectionné, un nouveau calque raster est créé pour vous.
+2. **Choisissez une couleur** dans le sélecteur de couleur en haut du panneau Layers. Ses deux pastilles sont la couleur de premier plan, utilisée par le pinceau, et la couleur d'arrière-plan. **X** les échange et **D** les réinitialise en noir et blanc. Maintenez **Alt** pour prélever une couleur sur le canevas.
+3. **Choisissez le Brush** (**B**) et peignez. Ses réglages **Size**, **Opacity** et **Hardness** se trouvent dans le volet Properties ; **[** et **]** changent la taille. L'**Eraser** (**E**) efface.
+
+La barre d'outils comporte aussi des outils de forme, de dégradé et de texte, décrits dans le [guide du Canvas](/users-guide/canvas/canvas-guide/).
+
+## Ajouter une image de la galerie à un calque
+
+Il y a quatre façons d'amener une image existante sur le canevas :
+
+* **Faites-la glisser depuis la Gallery.** Avec la Gallery et le Canvas tous deux à l'écran (par exemple, la disposition Compose dont la vue centrale est basculée sur Canvas), faites glisser une image sur le canevas. Des zones de dépôt apparaissent : **Add as raster layer**, **Add as control layer**, **Add as regional reference image**, **Add as inpaint mask** et **Add as resized control layer**, qui met l'image à la taille optimale du modèle.
+* **Faites-la glisser depuis votre ordinateur.** Faites glisser un ou plusieurs fichiers image (PNG, JPEG ou WebP) depuis votre gestionnaire de fichiers ou le bureau sur le canevas. Les mêmes zones de dépôt apparaissent. Les fichiers sont importés dans la Gallery, dans le board où vont les nouveaux résultats, puis ajoutés comme l'indique la zone. Les autres types de fichiers sont refusés avec un avis. Pendant qu'une opération comme un filtre s'exécute, le canevas indique qu'il est occupé et n'accepte aucun dépôt, et tant qu'une importation n'est pas terminée, un autre dépôt est refusé. Une image glissée depuis une page web arrive souvent sous forme de lien plutôt que de fichier ; enregistrez-la d'abord, puis faites glisser le fichier.
+* **Utilisez le menu de l'image.** Faites un clic droit sur une image dans la Gallery ou dans Preview, ou ouvrez **Edit** dans l'en-tête de Preview. **Edit on Canvas** l'ajoute comme calque d'image et ouvre le Canvas ; **Add to Canvas as…** vous laisse choisir le type de calque. **New project from image** démarre à la place un nouveau projet dont le canevas contient l'image, à la taille de celle-ci ; le projet actuel est laissé tel quel.
+* **Collez-la.** Copiez une image, cliquez sur le canevas et appuyez sur **Ctrl+V** (**Cmd+V** sur macOS). Elle est ajoutée comme nouveau calque raster, centré sur le cadre de génération. Une image exactement de la taille de la zone que couvrent les calques raster visibles est placée sur cette zone à la place.
+
+Une image est ajoutée à sa taille réelle. Sauf avec **Ctrl+V** sur le canevas, elle est placée en haut à gauche du cadre de génération. Utilisez l'outil **Move** (**V**) ou **Transform** (**Shift+T**) pour le positionner et le mettre à l'échelle.

@@ -181,6 +181,66 @@ const es: DiagramCopy = {
   ],
 };
 
+const fr: DiagramCopy = {
+  appMenu: ["Menu de l'application", 'Projects, Models, Nodes, Fonts, Users,', "Queue, Widgets, Settings et l'aide"],
+  projects: ['Sélecteur de projet', 'Changez, renommez, exportez ou fermez', 'les projets. Ctrl+P / ⌘P'],
+  presets: [
+    'Onglets des presets de disposition',
+    'Cliquez pour changer. Un point : non enregistré.',
+    'La flèche ouvre le menu des presets.',
+  ],
+  savePreset: ['Save as new preset', 'Enregistre la disposition actuelle comme preset.'],
+  invoke: [
+    'Commandes Invoke',
+    "Itérations, bouton Invoke et routage de l'origine",
+    'des réglages et de la destination des résultats.',
+  ],
+  leftRail: [
+    'Barre latérale gauche',
+    "Une icône par panneau. Cliquez pour l'afficher.",
+    "Cliquez sur l'icône active pour le replier.",
+  ],
+  rightRail: [
+    'Barre latérale droite',
+    "Une icône par panneau. Cliquez pour l'afficher.",
+    "Cliquez sur l'icône active pour le replier.",
+  ],
+  railMenu: ['Menu de la barre latérale (…)', 'Ajoutez ou retirez des panneaux de cette barre.'],
+  leftPanel: ['Panneau gauche', 'Affiche le panneau choisi dans la barre gauche'],
+  rightPanel: ['Panneau droit', 'Affiche le panneau choisi dans la barre droite'],
+  resize: [
+    'Poignée de redimensionnement',
+    'Faites glisser pour redimensionner le panneau.',
+    'Au-delà du minimum, il se replie.',
+  ],
+  center: [
+    'Panneau central',
+    'Zone de travail principale pour Preview, Canvas,',
+    'Gallery, Workflow editor ou Image Map',
+  ],
+  centerMenu: [
+    'Menu de la vue centrale',
+    'Changez de vue centrale, ajoutez-en une autre',
+    "ou fermez l'actuelle. Z active Preview.",
+  ],
+  floating: [
+    'Fenêtre flottante',
+    'Preview et Image Map peuvent flotter.',
+    'Glissez pour déplacer. Dock to panel la range.',
+  ],
+  floatingSlot: [
+    'Emplacement du panneau flottant dans la barre',
+    "Indique d'où vient le panneau flottant.",
+    'Cliquez pour le passer au premier plan.',
+    "Clic droit pour les options d'ancrage.",
+  ],
+  status: [
+    "Barre d'état",
+    "Serveur, file d'attente, galerie, enregistrement",
+    'auto et notifications. Certains ouvrent un panneau.',
+  ],
+};
+
 const hi: DiagramCopy = {
   appMenu: ['ऐप मेनू', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings और मदद'],
   projects: ['प्रोजेक्ट स्विचर', 'प्रोजेक्ट बदलें, उनका नाम बदलें,', 'एक्सपोर्ट करें या बंद करें। Ctrl+P / ⌘P'],
@@ -245,4 +305,4 @@ const hi: DiagramCopy = {
   ],
 };
 
-export const calloutCopy = { en, de, es, hi };
+export const calloutCopy = { en, de, es, hi, fr };

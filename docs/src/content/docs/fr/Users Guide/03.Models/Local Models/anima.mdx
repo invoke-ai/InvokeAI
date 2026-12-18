@@ -1,0 +1,276 @@
+---
+title: Anima
+description: Générez des images de style anime avec Anima, un transformer de diffusion Cosmos Predict2 de 2 milliards de paramètres doté d'un adaptateur LLM, y compris ses planificateurs, le prompt régional, l'IP-Adapter de référence de personnage et les adaptateurs ControlNet-LLLite.
+lastUpdated: 2026-11-06
+sidebar:
+  order: 1
+---
+
+Anima est un modèle texte vers image **de 2 milliards de paramètres**, orienté anime, construit sur le
+transformer de diffusion **Cosmos Predict2** de NVIDIA. Au lieu d'un grand encodeur de texte, il associe un
+petit encodeur **Qwen3 0.6B** à un **adaptateur LLM** intégré qui traduit la sortie de l'encodeur pour le
+transformer. Il décode avec le VAE 16 canaux de Wan 2.1 / Qwen Image.
+
+InvokeAI prend en charge Anima pour le texte vers image, et sur le canevas pour l'image vers image, l'inpainting, l'outpainting
+et les prompts régionaux. Deux finetunes communautaires sont également pris en charge : **Anima-2.9B** et **Anima-3.8B**
+(voir [ci-dessous](#community-finetunes)).
+
+## Licence
+
+Anima est publié sous la **CircleStone Labs Non-Commercial License**, et, comme il est construit sur Cosmos-Predict2, la NVIDIA Open Model License s'applique également. Les poids ne peuvent pas être utilisés à des fins commerciales ; la fiche du modèle indique que les images que vous générez, elles, le peuvent. Le téléchargement n'est pas restreint.
+
+Ceci est un résumé, et non un avis juridique. Lisez la licence complète sur la page HuggingFace du modèle avant d'utiliser un modèle à des fins commerciales.
+
+## Matériel
+
+Anima est petit selon les standards actuels : le transformer représente un téléchargement d'environ 4,5 Go (1,0–2,2 Go en
+[GGUF](#gguf-builds), ~2,6 Go en [int8](#int8-builds) ou [fp8](#fp8-builds)), l'encodeur Qwen3 ~1,2 Go et le VAE ~200 Mo. Sur les GPU à faible VRAM,
+le [mode Low-VRAM](/configuration/optimization/low-vram-mode/) et le
+[FP8 Storage](/configuration/optimization/fp8-storage/) s'appliquent tous deux à Anima.
+
+## Installation
+
+Installez le bundle **Anima** depuis les Starter Models du Model Manager. Il contient :
+
+- **Anima Base 1.0** — le modèle principal (checkpoint en fichier unique, ~4,5 Go)
+- **Anima Qwen3 0.6B Text Encoder** (~1,2 Go)
+- **Anima QwenImage VAE** (~200 Mo)
+- **Anima LLLite Inpainting** et **Anima LLLite Sketch** — adaptateurs ControlNet-LLLite (voir
+  [ci-dessous](#controlnet-lllite-adapters))
+
+Installer *Anima Base 1.0* seul installe aussi l'encodeur et le VAE comme dépendances. Anima n'est
+distribué qu'en fichiers uniques, un checkpoint ou un GGUF, si bien que les trois composants sont toujours des modèles distincts :
+
+| Composant    | Modèle                                                          |
+| ------------ | -------------------------------------------------------------- |
+| Transformer  | le checkpoint Anima ou le GGUF (Cosmos Predict2 DiT + adaptateur LLM) |
+| Encodeur de texte | un encodeur **Qwen3 0.6B**                                       |
+| VAE          | le VAE 16 canaux de Wan 2.1 / Qwen Image                        |
+
+Sélectionnez l'encodeur **Qwen3 Encoder** et le **VAE** dans la section **Components** à côté du modèle ; les deux sont
+requis. Seul l'encodeur Qwen3 0.6B est proposé — les encodeurs Qwen3 plus grands qu'utilisent Z-Image et FLUX.2
+ne sont pas compatibles. Un dossier Qwen3 0.6B complet installé comme Text LLM peut aussi être sélectionné comme encodeur ; les rôles sont enregistrés à l'installation ou lors de Re-identify. L'encodeur propre à Anima est Qwen3-0.6B **Base** (`qwen_3_06b_base`), et tout dossier Qwen3 0.6B est proposé, si bien qu'un modèle post-entraîné (chat, abliterated ou distillé) conditionne différemment. Le même fichier VAE peut être installé sous la base Anima, Qwen Image ou Wan, et tous
+trois sont listés. Les VAE FLUX ne sont **pas** compatibles.
+
+Anima a aussi besoin d'un tokenizer T5-XXL, fourni avec InvokeAI ; aucun modèle T5 n'a à être installé.
+
+## Finetunes communautaires
+
+Les deux finetunes conservent le VAE, les planificateurs et la prise en charge du canevas d'Anima, et s'installent depuis les Starter Models.
+
+| Modèle | Ce qui change | Composants |
+| ----- | ------------ | ---------- |
+| **Anima-2.9B** (Preview v1) | 40 blocs de transformer au lieu de 28, entraîné sur 1,7 million d'images supplémentaires (date de coupure juillet 2026). Une version int8 (~3,1 Go) divise par deux la mémoire de la version bf16 (~5,8 Go) ; par défaut elle n'est pas plus rapide ([int8 Compute](/configuration/optimization/int8-compute/) peut exécuter ses couches convrot sur les cœurs de tenseurs int8 ; non mesuré sur Anima). | Identiques à Anima |
+| **Anima-3.8B** (v1.1) | 52 blocs, plus un **connecteur sémantique** intégré au checkpoint qui ajoute un second encodeur de texte, **Qwen3.5 4B**, pour une meilleure adhérence au prompt, une meilleure liaison de plusieurs personnages et des prompts mixtes langage naturel / tags. | Encodeur Qwen3 0.6B **et** Qwen3.5 4B, VAE |
+
+Avec un modèle Anima-3.8B sélectionné, la section **Components** affiche un troisième sélecteur, **Qwen3.5 Encoder**,
+et la génération en a besoin. Son modèle de démarrage (~4,8 Go) s'installe avec Anima-3.8B. Le sélecteur ne liste
+que les encodeurs Qwen3.5 4B : le Qwen3.5 9B de MOSS-Image s'installe sous le même type mais ne fonctionne pas avec Anima-3.8B. Le connecteur
+s'exécute une fois par étape de débruitage, si bien qu'Anima-3.8B est plus lent par étape qu'Anima-2.9B (environ 1,3 contre 1,7
+itérations par seconde en 832×1216 sur une RTX 4090), et son encodeur Qwen3.5 ajoute de la mémoire pendant l'encodage du prompt.
+**Apply model defaults** définit 40 étapes à CFG 6, les réglages du workflow de référence de l'auteur.
+
+[FP8 Storage](/configuration/optimization/fp8-storage/) modifie davantage les images d'Anima-3.8B que celles d'Anima : à
+graine identique, la composition peut changer, là où Anima la conserve et seuls les détails diffèrent.
+
+Seul le checkpoint v1.1 d'Anima-3.8B est pris en charge. Le transformer v1.0 antérieur exige un fichier d'adaptateur
+séparé et est refusé à l'installation avec un message en ce sens.
+
+Les deux finetunes sont des dérivés d'Anima et relèvent de la même licence non commerciale.
+
+:::note[LoRAs et adaptateurs LLLite]
+Les LoRAs et les adaptateurs ControlNet-LLLite adressent les blocs du transformer par leur position, et les finetunes
+insèrent leurs blocs supplémentaires entre les blocs d'origine. Invoke déplace un adaptateur entraîné sur Anima vers les
+blocs que le finetune a conservés d'Anima, et un adaptateur entraîné sur Anima-2.9B vers ses blocs dans Anima-3.8B.
+Anima-2.9B conserve les blocs d'Anima inchangés, si bien que les adaptateurs Anima y fonctionnent comme sur Anima lui-même.
+Anima-3.8B les a légèrement modifiés et ajoute le connecteur sémantique ; les résultats peuvent donc y différer davantage.
+:::
+
+## Versions GGUF
+
+Les conversions GGUF communautaires du transformer s'installent et génèrent comme le checkpoint, avec le même encodeur Qwen3
+et le même VAE en composants distincts, et les LoRAs s'y appliquent. FP8 Storage non : les poids sont déjà
+quantifiés. Le modèle de démarrage **Anima Turbo 1.1 (GGUF, Q8_0)** en fait partie : Anima Turbo, la version distillée
+d'Anima pour des générations rapides, à environ la moitié de la mémoire du checkpoint bf16 (~2,2 Go). Comme tout modèle Anima
+dont le nom contient « turbo », il est réglé sur 10 étapes à CFG 1 lorsqu'il est sélectionné ; sa fiche de modèle recommande CFG 1 et
+8–12 étapes.
+
+Ces versions sont connues pour s'installer et se charger :
+
+| Dépôt | Modèle | Remarques |
+| ---------- | ----- | ----- |
+| `vanes430/Anima-Turbo-V1.1-GGUF` | Anima Turbo v1.1 | Conversion ComfyUI-GGUF ; Q8_0 et Q4_K_M vérifiés |
+| `Bedovyy/Anima-GGUF` | Anima Preview | `anima-preview-Q8_0.gguf` vérifié ; le dépôt contient aussi des versions Preview 2 et Preview 3 |
+| `JusteLeo/Anima2-GGUF` | Anima Preview 2 | Conversion stable-diffusion.cpp ; Q8_0 vérifié |
+| `n-Arno/Anima-P3-Turbo-AIO-Q4_K` | UnNamedA V1, un modèle Anima communautaire | Fichier tout-en-un stable-diffusion.cpp, qui contient aussi un encodeur Qwen3 et le VAE. Seul le transformer est lu : l'encodeur intégré, un encodeur modifié, n'est pas utilisé, et l'encodeur et le VAE que vous sélectionnez le remplacent. `UNNAMED-ANIMA-V1-Turbo-AIO-SdCpp-Q4_K.gguf` vérifié ; les autres fichiers tout-en-un du dépôt ne le sont pas |
+
+`Abiray/Anima-base-v1.0-GGUF`, une conversion ComfyUI-GGUF d'Anima Base 1.0, est reconnu d'après ses en-têtes Q3_K_M et
+Q8_0 mais n'a pas été chargé.
+
+Les GGUF de `vanes430/Anima-2.9B-GGUF` sont des conversions cassées : chaque tenseur quantifié contient les octets bruts des poids
+bf16 et fait deux fois la largeur de celui du modèle, si bien que les poids ne peuvent pas être récupérés. Ils sont refusés à l'installation ;
+utilisez plutôt le modèle de démarrage **Anima-2.9B (Preview v1)**, ou sa version int8 pour environ la moitié de la mémoire.
+
+Aucun GGUF d'Anima-3.8B n'a été vérifié, un tel fichier est donc également refusé à l'installation ; utilisez son modèle de démarrage
+safetensors. Un GGUF de 52 blocs dépourvu du connecteur sémantique d'Anima-3.8B est refusé aussi, car il est impossible de le distinguer
+du transformer v1.0 non pris en charge.
+
+## Versions int8
+
+Deux modèles de démarrage installent les versions `int8_convrot` de Bedovyy avec le même encodeur Qwen3 et le même VAE comme dépendances :
+**Anima Base 1.0 (int8)** et **Anima Turbo 1.1 (int8)**, ~2,6 Go chacun. Leurs couches int8 restent en int8 sur tous les
+GPU pris en charge, environ 2,7 Go une fois chargées. Par défaut, ils ne sont pas plus rapides que le checkpoint bf16 ;
+[int8 Compute](/configuration/optimization/int8-compute/) peut exécuter leurs couches sur les cœurs de tenseurs int8 de NVIDIA. Comme
+le GGUF Turbo, la version Turbo est réglée sur 10 étapes à CFG 1 lorsqu'elle est sélectionnée.
+
+## Versions fp8
+
+Deux modèles de démarrage installent les versions fp8 de Bedovyy avec le même encodeur Qwen3 et le même VAE comme dépendances : **Anima Base
+1.0 (fp8)** et **Anima Turbo 1.1 (fp8)**, ~2,6 Go chacun, environ la moitié de la taille du checkpoint bf16. FP8 Storage est
+activé à leur installation. Comme le GGUF Turbo et la version int8, la version Turbo est réglée sur 10 étapes à CFG 1 lorsqu'elle est sélectionnée.
+
+## Réglages de génération
+
+Sélectionner un modèle Anima applique ces valeurs par défaut :
+
+- **Steps:** 35
+- **CFG Scale:** 4.5 (le minimum est 1, ce qui désactive CFG)
+- **Scheduler:** Euler
+- **Size:** 1024×1024 ; la largeur et la hauteur s'alignent sur des multiples de 8.
+
+Un modèle dont le nom contient « turbo », comme Anima Turbo, reçoit à la place **10 étapes** à **CFG 1**. Les valeurs par défaut
+d'Anima-3.8B sont données [ci-dessus](#community-finetunes).
+
+Le menu **Scheduler** propose le jeu propre à Anima : **Euler**, **Heun (2nd order)**, **DPM++ 2M**,
+**DPM++ 2M SDE**, **ER-SDE** et **LCM**.
+
+Le **prompt négatif** n'est utilisé que lorsque CFG Scale est supérieur à 1 ; à CFG 1, il est ignoré.
+
+## Prompt régional
+
+Sur le canevas, les calques **Regional Guidance** prennent en charge les prompts positifs et négatifs : chaque prompt est dirigé vers
+sa zone masquée, aux côtés du prompt global. Le prompt positif global couvre la zone hors des régions,
+tandis que le prompt négatif global s'applique à toute l'image. **Auto-Negative** utilise le prompt positif de la région
+comme négatif hors de son masque. Les négatifs régionaux et l'auto-negative ne prennent effet que lorsque **CFG
+Scale** est supérieur à 1 ; le CFG 1 par défaut de Turbo les ignore. La restriction est appliquée sur un bloc de transformer
+sur deux, laissant les autres sans restriction pour préserver la cohérence de l'image. Les images de référence régionales ne sont pas
+prises en charge.
+
+Dans l'éditeur de workflow, le nœud **Prompt - Anima** possède une entrée **mask** facultative, et **Denoise -
+Anima** accepte une collection de conditionnements pour ses entrées positive et négative.
+
+## LoRA
+
+Les LoRAs Anima aux formats Kohya / LyCORIS et Diffusers PEFT sont prises en charge. Elles s'appliquent au transformer et, lorsque la LoRA
+contient des couches d'encodeur de texte, à l'encodeur Qwen3. Dans l'éditeur de workflow, utilisez **Apply LoRA - Anima** ou
+**Apply LoRA Collection - Anima**.
+
+Les LoRAs DoRA s'appliquent avec leurs magnitudes dans la disposition `lora_A`/`lora_B` (LyCORIS `dora_scale`, PEFT
+`lora_magnitude_vector`, ai-toolkit `.magnitude`) ainsi que dans la disposition kohya. DoRA fonctionne sur les versions GGUF, int8 et fp8, mais pas sur les poids bitsandbytes NF4 ou LLM.int8.
+
+Les LoRAs Diffusers d'autres transformers qui utilisent les mêmes noms de couches (par exemple LTX-2, CogView4, PixArt, Sana)
+ne sont pas reconnues comme Anima, car leurs largeurs d'attention ne correspondent pas à celles d'Anima. Si aucune autre famille de modèles prise en charge
+ne correspond, elles s'installent comme modèles inconnus.
+LTX-Video est l'exception : ses couches d'attention sont aussi larges que celles d'Anima, sauf les couches clé et valeur
+de l'attention croisée (`attn2.to_k`, `attn2.to_v`), qui lisent un embedding de texte plus large. Une LoRA LTX-Video qui entraîne ces couches
+n'est pas reconnue comme Anima ; une LoRA sans ces couches s'installe comme Anima.
+
+## Référence de personnage (IP-Adapter)
+
+Le modèle de démarrage **Anima IP-Adapter (Character Reference)**, de LuciferTC (~500 Mo), transporte un personnage
+depuis des images de référence dans la génération. Il a été entraîné sur des images anime. Son installation installe aussi
+l'encodeur d'images **SigLIP2** avec lequel il lit la référence (google/siglip2-base-patch16-512, ~1,5 Go). Si
+l'adaptateur vient d'ailleurs, Invoke installe l'encodeur la première fois qu'une référence est utilisée ; en
+mode multi-utilisateur, seule la génération d'un administrateur le fait, et les autres utilisateurs sont invités à le faire installer
+depuis le Model Manager.
+
+Pour l'utiliser, sélectionnez un modèle Anima et ajoutez une image de référence dans la section **Guidance** ; le premier
+IP-Adapter Anima installé est sélectionné pour elle. La ligne de la référence a un contrôle principal, **Strength**, de 0 à 2
+(1 par défaut), et la plage **Steps** dans ses réglages (le chevron à côté de **Strength**). Il n'y a ni choix **Mode** ni choix CLIP Vision comme pour les
+IP-Adapters SD.
+
+- **Strength** dose la part de la référence que l'image transporte. **0** désactive la référence, et
+  l'image est exactement celle que vous obtiendriez sans elle. Des valeurs plus élevées transportent davantage du personnage, et aussi davantage
+  de la composition de la référence.
+- Les **Active steps** limitent le moment où l'image de référence est prise en compte. La LoRA intégrée à l'adaptateur reste active pendant toute
+  la génération, si bien que même une plage qui exclut toutes les étapes ne donne pas la même image que sans référence.
+- **Jusqu'à quatre images de référence** (expérimental : l'adaptateur a été entraîné sur des images uniques). Les références qui
+  utilisent le même adaptateur sont prises en compte ensemble, chacune avec son propre **Strength** et ses propres **Active steps**, et la
+  LoRA intégrée n'est appliquée qu'une fois.
+  - Plusieurs images du **même** personnage fonctionnent bien ensemble.
+  - Des images de personnages **différents** se mélangent. L'adaptateur ne peut pas assigner une image à une figure, même avec un
+    prompt comme « 2girls », attendez-vous donc à voir cheveux, tenues et accessoires se mélanger.
+  - Le **Strength** de chaque image détermine la part qu'elle apporte au mélange. Un Strength faible mais non nul détourne quand même
+    l'attention des autres images : supprimez une référence plutôt que de la réduire près de 0.
+- **Anima et Anima-2.9B uniquement.** L'adaptateur a été entraîné sur les versions à 28 blocs d'Anima. Invoke l'applique aux
+  blocs qu'Anima-2.9B a conservés d'Anima, de la même manière qu'il mappe les LoRAs, mais cette combinaison n'a pas été testée.
+  Avec un modèle **Anima-3.8B** sélectionné, les images de référence ne sont pas proposées.
+
+Ce qu'il transporte, d'après nos tests sur Anima Base 1.0 :
+
+- L'**apparence** d'un personnage se transfère : couleur et style de cheveux, tenue et accessoires. À une force de 1,5,
+  même des détails comme la jupe ont été repris.
+- Les détails fins peuvent se perdre. L'**hétérochromie** d'un personnage (deux couleurs d'yeux différentes) n'a pas été reprise.
+- Une **référence stylisée** apporte sa composition et son contenu, pas seulement son style. L'adaptateur n'est
+  pas un transfert de style : attendez-vous à voir apparaître aussi la pose, le cadrage et les objets de la référence.
+
+Dans l'éditeur de workflow, ajoutez un nœud **IP-Adapter - Anima**, donnez-lui l'image de référence et le modèle
+d'adaptateur, et connectez sa sortie à l'entrée **IP-Adapter** de **Denoise - Anima**. Pour plusieurs références, ajoutez
+un nœud par image et rassemblez-les dans cette entrée.
+
+L'adaptateur est un dérivé d'Anima et relève de la même **CircleStone Labs Non-Commercial License** :
+il ne peut pas être utilisé à des fins commerciales. Les images que vous générez, elles, le peuvent.
+
+## Adaptateurs ControlNet-LLLite
+
+Anima prend en charge les adaptateurs **ControlNet-LLLite** de kohya-ss, de petits modèles (8–66 Mo) qui conditionnent le
+transformer sur une image. Chaque modèle d'adaptateur ne peut être utilisé qu'une fois par génération, et chacun possède les
+réglages **Weight**, **Begin Step Percent** et **End Step Percent**.
+
+- **Sur le canevas**, ajoutez un calque de contrôle alors qu'un modèle Anima est sélectionné. Son type d'adaptateur est **Anima
+  ControlNet-LLLite**, ses pixels sont l'image de contrôle, et plusieurs calques de contrôle se combinent tant que
+  chacun utilise un modèle différent. La liste **Model** contient les adaptateurs de contrôle (Sketch, Depth, Scribble,
+  Lineart, Pose) ; l'adaptateur Inpainting a besoin d'un masque d'inpainting plutôt que d'une image de contrôle, il n'est donc pas
+  proposé ici. Un adaptateur installé avant qu'Invoke n'ait enregistré son type apparaît comme une entrée désactivée
+  marquée **Needs re-identify**. Sa page dans le Model Manager l'explique et propose **Re-identify model** ;
+  après votre confirmation, Invoke réexamine le fichier et l'adaptateur devient utilisable (ou est masqué, s'il s'agit de
+  l'adaptateur Inpainting). La réidentification réinitialise la variante personnalisée et les réglages par défaut du modèle. Les utilisateurs qui
+  ne peuvent pas gérer les modèles voient l'explication et sont invités à contacter un administrateur.
+  Un calque de contrôle d'un projet plus ancien peut encore être réglé sur **ControlNet**, qu'Anima ne peut pas exécuter ; ses
+  réglages l'indiquent et proposent **Switch to Anima ControlNet-LLLite**, qui conserve l'adaptateur sélectionné.
+- **Lors d'un inpainting ou d'un outpainting sur le canevas**, choisissez l'adaptateur Inpainting comme **Inpaint
+  Adapter** facultatif dans la section **Components** du panneau **Generate**, et réglez son **Inpaint adapter weight** (1 par
+  défaut). Invoke conditionne alors l'adaptateur sur l'image raster et la région en cours de génération ; le
+  réglage est ignoré pour le texte vers image et l'image vers image. Désactivez **Use inpaint adapter** pour faire de l'inpainting
+  sans lui ; l'adaptateur sélectionné et son poids sont conservés pour quand vous le réactiverez. L'adaptateur et son
+  poids sont enregistrés dans les métadonnées de l'image et restaurés par **Recall All** et **Remix Image** ; rappeler une
+  image d'inpainting ou d'outpainting réalisée sans l'adaptateur désactive **Use inpaint adapter**.
+- **Dans l'éditeur de workflow**, ajoutez un nœud **Anima ControlNet-LLLite**, donnez-lui l'image de conditionnement et
+  un modèle de contrôle, et connectez-le à l'entrée **Control LLLite** de **Denoise - Anima**, en collectant
+  plusieurs nœuds pour les combiner.
+
+| Modèle de démarrage                 | Fonction                                                        |
+| ----------------------------------- | -------------------------------------------------------------- |
+| **Anima LLLite Inpainting**         | Conditionne sur l'image masquée pendant l'inpainting/outpainting. Nécessite l'entrée **mask** du nœud (blanc = zone à inpaint). |
+| **Anima LLLite Sketch**             | Conditionnement mixte scribble / HED / lineart / niveaux de gris        |
+| **Anima LLLite Depth (Preview3)**   | Profondeur                                                          |
+| **Anima LLLite Scribble (Preview3)**| Scribble                                                       |
+| **Anima LLLite Lineart (Preview3)** | Lineart                                                        |
+| **Anima LLLite Pose (Preview3)**    | Pose                                                           |
+
+:::caution[Adaptateurs Preview3]
+Les quatre adaptateurs *Preview3* ont été entraînés sur une version antérieure d'Anima et donnent une qualité réduite sur Anima
+Base 1.0 ; l'adaptateur de pose est notablement faible. Seuls les adaptateurs Inpainting et Sketch figurent dans le bundle.
+:::
+
+## Nœuds de workflow
+
+| Nœud                         | Fonction                                                   |
+| ---------------------------- | --------------------------------------------------------- |
+| **Main Model - Anima**       | Charge le transformer, l'encodeur Qwen3 et le VAE, et pour Anima-3.8B l'encodeur Qwen3.5 |
+| **Prompt - Anima**           | Encode un prompt, avec un masque régional facultatif ; connectez l'encodeur Qwen3.5 pour Anima-3.8B |
+| **Denoise - Anima**          | Exécute l'échantillonnage ; accepte les latents img2img, les masques, les adaptateurs LLLite et un IP-Adapter |
+| **Image to Latents - Anima** | Encodage VAE                                                |
+| **Latents to Image - Anima** | Décodage VAE                                                |
+| **Anima ControlNet-LLLite**  | Configure un adaptateur ControlNet-LLLite                  |
+| **IP-Adapter - Anima**       | Encode une image de référence pour l'IP-Adapter Anima        |
