@@ -349,8 +349,8 @@ class TestTheGates:
 
     def test_the_real_build_of_this_branch_is_rejected_with_a_named_reason(self):
         """The branch as shipped, ON WHATEVER PLATFORM RUNS THIS TEST: every CI lane's torch is
-        below the (2,14,1) gate -- linux/win-x64 2.13.0 (pyproject.toml:169), macOS +
-        linux-aarch64 2.7.1 (:77, :174), win-ARM64 2.14.0+cu134 (:80, every extra) -- so the real
+        below the (2,14,1) gate -- linux/win-x64 2.13.0 (pyproject.toml:170), macOS +
+        linux-aarch64 2.7.1 (:78, :175), win-ARM64 2.14.0+cu134 (:81, every extra) -- so the real
         build is rejected here and the reason names the 2.14.1 requirement on every lane. The
         assertions stay PLATFORM-AGNOSTIC on purpose: per-band WORDING is pinned independently by
         the version-faked tests -- test_the_torch_2_13_build_gate_rejects_and_says_why_once (hazard

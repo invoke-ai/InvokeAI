@@ -1,6 +1,7 @@
-"""Assert that `uv.lock` gives the platforms the x64 test jobs cannot vouch for an installable torch stack.
+"""Assert that `uv.lock` gives the platforms the x64 test jobs cannot vouch for an installable torch
+stack, and that the pair the x64 test jobs themselves vouch for does not drift.
 
-Two platforms are covered:
+Installability of two platforms is checked:
 
 - linux/aarch64. The `cuda` extra must resolve the pinned cu130 torch pair from PyTorch's index; the `cpu` extra
   must keep its PyPI fallback. Each extra must carry its own aarch64 torch edge: the base dependencies also
@@ -15,6 +16,15 @@ Two platforms are covered:
   `required-environments` only enforces that for packages without an sdist; a package with an sdist and
   no ARM64 wheel locks fine and fails at install time on the user's machine. The windows-arm64 test job
   installs only the `test` extra; this check covers every torch extra and the install with none.
+
+And the x64 pair is guarded -- a version guard, not an installability check, because the x64 test jobs
+install and run there:
+
+- linux/x86_64 and win32/x64. Those lanes install the no-extra and test universes, whose torch and
+  torchvision resolve from the base requirements within pyproject.toml's `constraint-dependencies`
+  range -- a range, not an exact pin, so a clean `uv lock` may float them inside it. The guard fails if
+  they leave torch 2.13.0 / torchvision 0.28.0 from PyPI, the pair the test jobs vouch for, while the
+  backend extras pin their own (possibly newer) pairs.
 
 So assert against the lockfile itself, which is the artifact users actually install from.
 
@@ -39,6 +49,37 @@ REQUIRED = ("torch", "torchvision")
 NVIDIA_WIN_ARM64_REGISTRY = "https://pypi.nvidia.com/nvtorch_oot/"
 PYPI_REGISTRY = "https://pypi.org/simple"
 PYTORCH_CU130_REGISTRY = "https://download.pytorch.org/whl/cu130"
+# The x64 test jobs install the no-extra/test universes and vouch for this PyPI pair. The global
+# `constraint-dependencies` in pyproject.toml only holds x64 resolutions inside a range, so a clean
+# `uv lock` can float them; check_x64_pair fails CI if they leave it.
+X64_PINNED_TORCH = {"torch": "2.13.0", "torchvision": "0.28.0"}
+X64_PINNED_REGISTRY = PYPI_REGISTRY
+# Interpreter facts for evaluating the lockfile's environment markers on the two x64 platforms. No wheel
+# or registry expectations beyond the pinned pair: the x64 lanes install and run there.
+X64_TARGETS: tuple[tuple[str, dict[str, str]], ...] = (
+    (
+        "linux/x86_64",
+        {
+            "sys_platform": "linux",
+            "platform_machine": "x86_64",
+            "platform_system": "Linux",
+            "os_name": "posix",
+            "implementation_name": "cpython",
+            "platform_python_implementation": "CPython",
+        },
+    ),
+    (
+        "win32/x64",
+        {
+            "sys_platform": "win32",
+            "platform_machine": "AMD64",
+            "platform_system": "Windows",
+            "os_name": "nt",
+            "implementation_name": "cpython",
+            "platform_python_implementation": "CPython",
+        },
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -55,6 +96,9 @@ class Platform:
     torch_registry: str | None = None
     # Exact (version, registry) requirements for selected extras on platforms with distinct backend routes.
     expected_torch_packages: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
+    # Exact versions every torch/torchvision must carry on this platform, whichever extra is selected
+    # (None: no version expectation; per-extra `expected_torch_packages` takes precedence over it).
+    expected_versions: dict[str, str] | None = None
     # Also check torch/torchvision with no extra selected (platforms whose torch does not come from an extra).
     check_no_extra: bool = False
     # Count the base dependencies' torch edges toward each extra's torch (False: the extra must carry its own).
@@ -84,8 +128,8 @@ PLATFORMS: dict[str, Platform] = {
         torch_from_base=False,
         expected_torch_packages={
             "cuda": {
-                "torch": ("2.13.0+cu130", PYTORCH_CU130_REGISTRY),
-                "torchvision": ("0.28.0+cu130", PYTORCH_CU130_REGISTRY),
+                "torch": ("2.14.1+cu130", PYTORCH_CU130_REGISTRY),
+                "torchvision": ("0.29.1+cu130", PYTORCH_CU130_REGISTRY),
             },
             "cpu": {
                 "torch": ("2.7.1", PYPI_REGISTRY),
@@ -108,6 +152,9 @@ PLATFORMS: dict[str, Platform] = {
         # The only supported interpreter there: PyWavelets and PyYAML ship win_arm64 wheels for 3.12+ only.
         python_versions=("3.12",),
         torch_registry=NVIDIA_WIN_ARM64_REGISTRY,
+        # Windows ARM64 keeps NVIDIA's build; the registry and wheel checks do not catch a version move
+        # on the same index, so pin the versions too.
+        expected_versions={"torch": "2.14.0+cu134", "torchvision": "0.29.0+cu134"},
         check_no_extra=True,
         check_closure=True,
         closure_extras=("test",),
@@ -118,11 +165,15 @@ PLATFORMS: dict[str, Platform] = {
 }
 
 
-def env_for(platform: Platform, python_version: str, extra: str | None = None) -> dict[str, str]:
-    env = {**platform.env, "python_version": python_version, "python_full_version": f"{python_version}.0"}
+def env_with(base_env: dict[str, str], python_version: str, extra: str | None) -> dict[str, str]:
+    env = {**base_env, "python_version": python_version, "python_full_version": f"{python_version}.0"}
     # `extra` must be defined for the `extra != '...'` clauses uv writes; "" means no extra selected.
     env["extra"] = extra if extra is not None else ""
     return env
+
+
+def env_for(platform: Platform, python_version: str, extra: str | None = None) -> dict[str, str]:
+    return env_with(platform.env, python_version, extra)
 
 
 def matches(marker: str | None, env: dict[str, str]) -> bool:
@@ -212,7 +263,8 @@ def universes(
 def check_torch(
     lock: Lock, root: dict[str, Any], platform: Platform, python_versions: list[str], keys: dict[str, str]
 ) -> list[str]:
-    """torch/torchvision resolve, per extra (and with no extra where the platform asks), from acceptable wheels."""
+    """torch/torchvision resolve, per extra (and with no extra where the platform asks), from acceptable
+    wheels -- and exactly one package per name resolves for each checked environment."""
     problems: list[str] = []
     checked = universes(root, keys, include_no_extra=platform.check_no_extra, include_base=platform.torch_from_base)
     for label, key, deps in checked:
@@ -224,9 +276,10 @@ def check_torch(
                     problems.append(f"  [{label}] py{python_version}: no {name} resolves on {platform.name}")
                     continue
                 # The base and the extra each carry an edge to the same package wherever the extra pins what the
-                # base already resolves, so the matches are checked per package, not per edge. Distinct packages
-                # (overlapping markers, which uv shouldn't emit) are each checked.
-                reported: set[tuple[str, Any, str]] = set()
+                # base already resolves, so edges to one package count once. Distinct packages resolving for one
+                # environment are an ambiguous fork uv should not emit -- fail instead of guessing which one the
+                # environment installs.
+                found: dict[tuple[str, Any, str], dict[str, Any]] = {}
                 for dep in resolved:
                     packages = lock.resolve(dep)
                     version = dep.get("version") or (packages[0].get("version") if packages else "?")
@@ -234,27 +287,35 @@ def check_torch(
                         problems.append(f"  [{label}] py{python_version}: {name}=={version} not in uv.lock")
                         continue
                     for package in packages:
-                        ident = (package["name"], package.get("version"), str(package.get("source")))
-                        if ident in reported:
-                            continue
-                        reported.add(ident)
-                        registry = (package.get("source") or {}).get("registry", "?")
-                        where = f"{name}=={package.get('version')} from {registry}"
-                        expected = platform.expected_torch_packages.get(label, {}).get(name)
-                        if expected is not None and (package.get("version"), registry) != expected:
-                            expected_version, expected_registry = expected
-                            problems.append(
-                                f"  [{label}] py{python_version}: {where} -- expected "
-                                f"{name}=={expected_version} from {expected_registry}"
-                            )
-                        elif platform.torch_registry is not None and registry != platform.torch_registry:
-                            problems.append(
-                                f"  [{label}] py{python_version}: {where} -- expected {platform.torch_registry}"
-                            )
-                        elif not has_wheel(package, python_version, platform, allow_pure=False):
-                            problems.append(f"  [{label}] py{python_version}: {where} has no {platform.name} wheel")
-                        else:
-                            print(f"  [{label}] py{python_version}: {where}")
+                        found[(package["name"], package.get("version"), str(package.get("source")))] = package
+                if len(found) > 1:
+                    listed = ", ".join(f"{p['name']}=={p.get('version')}" for p in found.values())
+                    problems.append(
+                        f"  [{label}] py{python_version}: {len(found)} distinct {name} packages resolve "
+                        f"({listed}); exactly one is expected"
+                    )
+                    continue
+                pinned = (platform.expected_versions or {}).get(name)
+                for package in found.values():
+                    registry = (package.get("source") or {}).get("registry", "?")
+                    where = f"{name}=={package.get('version')} from {registry}"
+                    expected = platform.expected_torch_packages.get(label, {}).get(name)
+                    if expected is not None and (package.get("version"), registry) != expected:
+                        expected_version, expected_registry = expected
+                        problems.append(
+                            f"  [{label}] py{python_version}: {where} -- expected "
+                            f"{name}=={expected_version} from {expected_registry}"
+                        )
+                    elif pinned is not None and package.get("version") != pinned:
+                        problems.append(f"  [{label}] py{python_version}: {where} -- expected {name}=={pinned}")
+                    elif platform.torch_registry is not None and registry != platform.torch_registry:
+                        problems.append(
+                            f"  [{label}] py{python_version}: {where} -- expected {platform.torch_registry}"
+                        )
+                    elif not has_wheel(package, python_version, platform, allow_pure=False):
+                        problems.append(f"  [{label}] py{python_version}: {where} has no {platform.name} wheel")
+                    else:
+                        print(f"  [{label}] py{python_version}: {where}")
     return problems
 
 
@@ -365,8 +426,84 @@ def check_platform(lock: Lock, key: str) -> int:
     return 0
 
 
+def check_x64_pair(lock: Lock) -> int:
+    """The x64 test lanes install and run, so they need no installability check -- but the global
+    `constraint-dependencies` only hold the no-extra/test torch pair inside a range, and a clean
+    `uv lock` may float it. Vouch for torch 2.13.0 / torchvision 0.28.0 from PyPI on linux/x86_64
+    and win32/x64, in the no-extra and test universes, and fail CI if the lock leaves it."""
+    root = next((p for p in lock.data["package"] if p["name"] == ROOT_NAME), None)
+    if root is None:
+        print(f"no {ROOT_NAME!r} package in uv.lock -- has the project been renamed?")
+        return 1
+    python_versions = supported_python_versions(lock.data["requires-python"])
+    test_token = f"extra-{len(ROOT_NAME)}-{ROOT_NAME}-test"
+    optional = root.get("optional-dependencies", {})
+    problems: list[str] = []
+    # Without the test extra there is no test-only universe to guard; the coverage would evaporate silently.
+    if "test" not in optional:
+        problems.append("uv.lock has no `test` extra; the x64 test-only guard would guard nothing")
+    print("linux/x86_64 and win32/x64: the pair the x64 test jobs vouch for must not drift")
+    for target, base_env in X64_TARGETS:
+        for universe, extra in (("no extra", None), ("test", test_token)):
+            deps = root.get("dependencies", [])
+            if extra is not None:
+                deps = deps + optional.get("test", [])
+            for python_version in python_versions:
+                env = env_with(base_env, python_version, extra)
+                for name in REQUIRED:
+                    resolved = [d for d in deps if d["name"] == name and matches(d.get("marker"), env)]
+                    if not resolved:
+                        problems.append(f"  [{target} | {universe}] py{python_version}: no {name} resolves")
+                        continue
+                    found: dict[tuple[str, Any, str], dict[str, Any]] = {}
+                    for dep in resolved:
+                        packages = lock.resolve(dep)
+                        if not packages:
+                            problems.append(
+                                f"  [{target} | {universe}] py{python_version}: {name}=="
+                                f"{dep.get('version', '?')} is not in uv.lock"
+                            )
+                            continue
+                        for package in packages:
+                            found[(package["name"], package.get("version"), str(package.get("source")))] = package
+                    # Same exactly-one rule as the platform checks: overlapping markers resolving two
+                    # distinct packages for one environment are an ambiguous fork, not a choice to make.
+                    if len(found) > 1:
+                        listed = ", ".join(f"{p['name']}=={p.get('version')}" for p in found.values())
+                        problems.append(
+                            f"  [{target} | {universe}] py{python_version}: {len(found)} distinct {name} "
+                            f"packages resolve ({listed}); exactly one is expected"
+                        )
+                        continue
+                    for package in found.values():
+                        registry = (package.get("source") or {}).get("registry", "?")
+                        where = f"{name}=={package.get('version')} from {registry}"
+                        pinned = X64_PINNED_TORCH[name]
+                        if package.get("version") != pinned:
+                            problems.append(
+                                f"  [{target} | {universe}] py{python_version}: {where} -- expected {name}=={pinned}"
+                            )
+                        elif registry != X64_PINNED_REGISTRY:
+                            problems.append(
+                                f"  [{target} | {universe}] py{python_version}: {where} -- expected "
+                                f"{name}=={pinned} from {X64_PINNED_REGISTRY}"
+                            )
+                        else:
+                            print(f"  [{target} | {universe}] py{python_version}: {where}")
+    if problems:
+        print("\nuv.lock's x64 resolutions left the pair the x64 test jobs vouch for:")
+        print("\n".join(problems))
+        print("\nRestore the last good lock (torch 2.13.0 / torchvision 0.28.0 from PyPI on x64) and")
+        print("repeat the targeted update; the constraint range in pyproject.toml only holds it.")
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check uv.lock for platforms the x64 test jobs cannot vouch for.")
+    parser = argparse.ArgumentParser(
+        description="Check uv.lock for installability on the platforms the x64 test jobs cannot vouch for,"
+        " and for x64 pair drift."
+    )
     parser.add_argument("lock", nargs="?", default="uv.lock", type=Path)
     parser.add_argument("--platform", choices=sorted(PLATFORMS), action="append", help="default: all")
     args = parser.parse_args(argv)
@@ -374,7 +511,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"File not found: {args.lock}", file=sys.stderr)
         return 1
     lock = Lock(args.lock)
-    return max(check_platform(lock, key) for key in (args.platform or sorted(PLATFORMS)))
+    # The x64 guard runs whatever --platform asks for: it guards a third charter (version drift),
+    # not the two installability platforms.
+    results = [check_platform(lock, key) for key in (args.platform or sorted(PLATFORMS))]
+    results.append(check_x64_pair(lock))
+    return max(results)
 
 
 if __name__ == "__main__":

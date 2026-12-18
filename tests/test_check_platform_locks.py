@@ -1,8 +1,9 @@
 """scripts/check_platform_locks.py must reject the lockfile shapes that `uv lock --locked` accepts.
 
-The fixtures are minimal synthetic lockfiles: one conflicting extra (`cuda`), the two torch packages and a
-handful of closure packages, written in uv's real encoding (per-extra `extra-8-invokeai-<extra>` marker
-tokens, percent-encoded `+` in WHL-index URLs). The repo lockfile itself is checked last, as CI does.
+The fixtures are minimal synthetic lockfiles: the conflicting extras (`cuda`, `cpu`), the torch packages
+and a handful of closure packages, written in uv's real encoding (per-extra `extra-8-invokeai-<extra>`
+marker tokens, percent-encoded `+` in WHL-index URLs), plus the x64 no-extra/test-only edges the x64
+torch-pair guard reads. The repo lockfile itself is checked last, as CI does.
 """
 
 import importlib.util
@@ -28,11 +29,27 @@ WIN_ARM = "platform_machine == 'ARM64' and sys_platform == 'win32'"
 NOT_WIN_ARM = "(platform_machine != 'ARM64' or sys_platform != 'win32')"
 AARCH64 = "platform_machine == 'aarch64' and sys_platform == 'linux'"
 NOT_AARCH64 = "(platform_machine != 'aarch64' or sys_platform != 'linux')"
+LINUX_X64 = "platform_machine == 'x86_64' and sys_platform == 'linux'"
+WIN_X64 = "platform_machine != 'ARM64' and sys_platform == 'win32'"
 CUDA = "extra == 'extra-8-invokeai-cuda'"
-CPU = "extra == 'extra-8-invokeai-cpu'"
-NO_CUDA = "extra != 'extra-8-invokeai-cuda' and extra != 'extra-8-invokeai-cpu'"
-TORCH_CUDA_VERSION = "2.13.0+cu130"
-TORCHVISION_CUDA_VERSION = "0.28.0+cu130"
+NOT_CUDA = "extra != 'extra-8-invokeai-cuda'"
+NO_BACKEND_EXTRA = (
+    "extra != 'extra-8-invokeai-cpu' and extra != 'extra-8-invokeai-cuda' "
+    "and extra != 'extra-8-invokeai-rocm' and extra != 'extra-8-invokeai-xpu'"
+)
+# The CUDA extra's pinned pair (M07: torch 2.14.1 / torchvision 0.29.1 from the cu130 index).
+TORCH_CUDA_VERSION = "2.14.1+cu130"
+TORCHVISION_CUDA_VERSION = "0.29.1+cu130"
+# The pair the CUDA extra used to pin; a lock still carrying it must now be rejected.
+PREVIOUS_TORCH_CUDA_VERSION = "2.13.0+cu130"
+PREVIOUS_TORCHVISION_CUDA_VERSION = "0.28.0+cu130"
+# Windows ARM64 keeps NVIDIA's build (M07 §0); the checker pins these versions too.
+WIN_ARM_TORCH_VERSION = "2.14.0+cu134"
+WIN_ARM_TORCHVISION_VERSION = "0.29.0+cu134"
+# The x64 no-extra/test-only pair the CI x64 lanes vouch for; check_platform_locks.py's x64 guard
+# fails CI if the lock's x64 resolutions leave it.
+X64_TORCH_VERSION = "2.13.0"
+X64_TORCHVISION_VERSION = "0.28.0"
 
 
 def wheel(name: str, version: str, tag: str, registry: str) -> str:
@@ -91,6 +108,9 @@ def make_lock(
     *,
     win_arm_torch_registry: str = NVIDIA,
     win_arm_torch_tag: str = "cp312-cp312-win_arm64",
+    win_arm_torch_version: str = WIN_ARM_TORCH_VERSION,
+    win_arm_torchvision_version: str = WIN_ARM_TORCHVISION_VERSION,
+    win_arm_torch_duplicate: str | None = None,
     aarch64_torch_tag: str = "cp312-cp312-manylinux_2_28_aarch64",
     aarch64_torchvision_tag: str = "cp312-cp312-manylinux_2_28_aarch64",
     aarch64_cpu_torch_version: str = "2.7.1",
@@ -101,6 +121,10 @@ def make_lock(
     aarch64_cuda_registry: str = CU130,
     aarch64_cuda_torch_tag: str = "cp312-cp312-manylinux_2_28_aarch64",
     aarch64_cuda_torchvision_tag: str = "cp312-cp312-manylinux_2_28_aarch64",
+    extra_cuda_torch_edge: str | None = None,
+    x64_torch_version: str = X64_TORCH_VERSION,
+    x64_torchvision_version: str = X64_TORCHVISION_VERSION,
+    x64_torch_registry: str = PYPI,
     closure_tag: str = "cp312-abi3-win_arm64",
     test_extra_tag: str = "cp312-cp312-win_arm64",
     unresolved_edge: bool = False,
@@ -108,26 +132,30 @@ def make_lock(
     extra_dep_tag: str = "cp312-cp312-win_arm64",
     sdist_only: str | None = None,
     cpu_extra_aarch64_torch: bool = True,
+    test_extra_torch_version: str | None = None,
+    drop_test_extra: bool = False,
 ) -> str:
+    # The x64 no-extra/test-only edge, spelled like the real lock's: the two x64 platforms, with no
+    # backend extra selected (the `test` extra is not a backend extra, so it matches too).
+    x64_edge_marker = f"({LINUX_X64} and {NO_BACKEND_EXTRA}) or ({WIN_X64} and {NO_BACKEND_EXTRA})"
     base_torch = [
-        dep(
-            "torch",
-            aarch64_cpu_torch_version,
-            aarch64_cpu_registry,
-            f"({AARCH64} and {CPU}) or ({NOT_AARCH64} and {NOT_WIN_ARM} and {NO_CUDA})",
-        ),
+        # aarch64's base fallback: no extra and every non-cuda extra resolve this PyPI pair there
+        dep("torch", aarch64_cpu_torch_version, aarch64_cpu_registry, f"{AARCH64} and {NOT_CUDA}"),
+        # the cu130 CUDA pins: Linux (x86_64 and aarch64) and Windows x64
         dep(
             "torch",
             aarch64_cuda_torch_version,
             aarch64_cuda_registry,
             f"({AARCH64} and {CUDA}) or ({NOT_AARCH64} and {NOT_WIN_ARM} and {CUDA})",
         ),
-        dep("torch", "2.14.0+cu134", win_arm_torch_registry, WIN_ARM),
+        # Windows on ARM64: NVIDIA's build, with or without an extra
+        dep("torch", win_arm_torch_version, win_arm_torch_registry, WIN_ARM),
+        dep("torch", x64_torch_version, x64_torch_registry, x64_edge_marker),
         dep(
             "torchvision",
             aarch64_cpu_torchvision_version,
             aarch64_cpu_registry,
-            f"({AARCH64} and {CPU}) or ({NOT_AARCH64} and {NOT_WIN_ARM} and {NO_CUDA})",
+            f"{AARCH64} and {NOT_CUDA}",
         ),
         dep(
             "torchvision",
@@ -135,10 +163,26 @@ def make_lock(
             aarch64_cuda_registry,
             f"({AARCH64} and {CUDA}) or ({NOT_AARCH64} and {NOT_WIN_ARM} and {CUDA})",
         ),
-        dep("torchvision", "0.29.0+cu134", win_arm_torch_registry, WIN_ARM),
+        dep("torchvision", win_arm_torchvision_version, win_arm_torch_registry, WIN_ARM),
+        dep("torchvision", x64_torchvision_version, x64_torch_registry, x64_edge_marker),
     ]
+    # A second aarch64-cuda torch edge: two distinct packages resolving for one environment.
+    if extra_cuda_torch_edge:
+        base_torch.append(dep("torch", extra_cuda_torch_edge, CU130, f"{AARCH64} and {CUDA}"))
+    # A second NVIDIA torch for win_arm64: same registry and wheels, only the exactly-one rule catches it.
+    if win_arm_torch_duplicate:
+        base_torch.append(dep("torch", win_arm_torch_duplicate, win_arm_torch_registry, WIN_ARM))
     # The aarch64 fallback pins are the PyPI edges; without them the extra leans on the base's torch alone.
     cpu_torch = base_torch if cpu_extra_aarch64_torch else [d for d in base_torch if PYPI not in d]
+    # `test` is not a conflicting extra; dropping its whole section is what a lock without it looks like.
+    test_section = ""
+    if not drop_test_extra:
+        test_section = f"""test = [
+    {dep("pytest-timeout")},
+{("    " + dep("ghost", "9.9", PYPI) + ",") if unresolved_edge else ""}
+{("    " + dep("torch", test_extra_torch_version, PYPI, f"({LINUX_X64} or {WIN_X64})") + ",") if test_extra_torch_version else ""}
+]
+"""
     return f"""
 version = 1
 requires-python = ">=3.12, <3.13"
@@ -171,10 +215,7 @@ cuda = [
 cpu = [
 {chr(10).join("    " + d + "," for d in cpu_torch)}
 ]
-test = [
-    {dep("pytest-timeout")},
-{("    " + dep("ghost", "9.9", PYPI) + ",") if unresolved_edge else ""}
-]
+{test_section}
 {package("pytest-timeout", "2.4.0", PYPI, [wheel("pytest_timeout", "2.4.0", test_extra_tag, PYPI)])}
 {package("numpy", "2.3.5", PYPI, [wheel("numpy", "2.3.5", "cp312-cp312-win_arm64", PYPI), wheel("numpy", "2.3.5", "cp312-cp312-manylinux_2_28_aarch64", PYPI)])}
 {package("transformers", "5.6.0", PYPI, [wheel("transformers", "5.6.0", "py3-none-any", PYPI)], deps=[dep("tokenizers")])}
@@ -188,10 +229,15 @@ test = [
 {package("blake3", "1.0.9", PYPI, [wheel("blake3", "1.0.9", "cp312-cp312-win_amd64", PYPI)])}
 {package("torch", aarch64_cpu_torch_version, aarch64_cpu_registry, [wheel("torch", aarch64_cpu_torch_version, aarch64_torch_tag, aarch64_cpu_registry)])}
 {package("torch", aarch64_cuda_torch_version, aarch64_cuda_registry, [wheel("torch", aarch64_cuda_torch_version, aarch64_cuda_torch_tag, aarch64_cuda_registry)])}
-{package("torch", "2.14.0+cu134", win_arm_torch_registry, [wheel("torch", "2.14.0+cu134", win_arm_torch_tag, win_arm_torch_registry)])}
+{package("torch", win_arm_torch_version, win_arm_torch_registry, [wheel("torch", win_arm_torch_version, win_arm_torch_tag, win_arm_torch_registry)])}
+{package("torch", x64_torch_version, x64_torch_registry, [wheel("torch", x64_torch_version, "cp312-cp312-manylinux_2_28_x86_64", x64_torch_registry), wheel("torch", x64_torch_version, "cp312-cp312-win_amd64", x64_torch_registry)])}
+{package("torch", extra_cuda_torch_edge, CU130, [wheel("torch", extra_cuda_torch_edge, aarch64_cuda_torch_tag, CU130)]) if extra_cuda_torch_edge else ""}
+{package("torch", win_arm_torch_duplicate, win_arm_torch_registry, [wheel("torch", win_arm_torch_duplicate, win_arm_torch_tag, win_arm_torch_registry)]) if win_arm_torch_duplicate else ""}
+{package("torch", test_extra_torch_version, PYPI, [wheel("torch", test_extra_torch_version, "cp312-cp312-manylinux_2_28_x86_64", PYPI)]) if test_extra_torch_version else ""}
 {package("torchvision", aarch64_cpu_torchvision_version, aarch64_cpu_registry, [wheel("torchvision", aarch64_cpu_torchvision_version, aarch64_torchvision_tag, aarch64_cpu_registry)])}
 {package("torchvision", aarch64_cuda_torchvision_version, aarch64_cuda_registry, [wheel("torchvision", aarch64_cuda_torchvision_version, aarch64_cuda_torchvision_tag, aarch64_cuda_registry)])}
-{package("torchvision", "0.29.0+cu134", win_arm_torch_registry, [wheel("torchvision", "0.29.0+cu134", win_arm_torch_tag, win_arm_torch_registry)])}
+{package("torchvision", win_arm_torchvision_version, win_arm_torch_registry, [wheel("torchvision", win_arm_torchvision_version, win_arm_torch_tag, win_arm_torch_registry)])}
+{package("torchvision", x64_torchvision_version, x64_torch_registry, [wheel("torchvision", x64_torchvision_version, "cp312-cp312-manylinux_2_28_x86_64", x64_torch_registry), wheel("torchvision", x64_torchvision_version, "cp312-cp312-win_amd64", x64_torch_registry)])}
 """
 
 
@@ -216,6 +262,20 @@ def test_win_arm64_torch_from_the_wrong_registry_fails(tmp_path: Path):
 
 def test_win_arm64_torch_without_arm64_wheel_fails(tmp_path: Path):
     assert run(tmp_path, make_lock(win_arm_torch_tag="cp312-cp312-win_amd64"), "win_arm64") == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"win_arm_torch_version": "2.14.1+cu134"},
+        {"win_arm_torchvision_version": "0.29.1+cu134"},
+    ],
+    ids=["torch", "torchvision"],
+)
+def test_win_arm64_torch_version_must_not_move(tmp_path: Path, kwargs: dict):
+    """Windows ARM64 keeps NVIDIA 2.14.0+cu134 / 0.29.0+cu134 (M07 §0). The registry and wheel checks
+    above do not catch a version move on the same index, so the checker pins the versions too."""
+    assert run(tmp_path, make_lock(**kwargs), "win_arm64") == 1
 
 
 def test_win_arm64_closure_package_without_arm64_wheel_fails(tmp_path: Path):
@@ -279,6 +339,22 @@ def test_aarch64_cuda_wrong_version_or_registry_fails(tmp_path: Path, kwargs: di
     assert run(tmp_path, make_lock(**kwargs), "aarch64") == 1
 
 
+def test_aarch64_cuda_rejects_the_previous_pair(tmp_path: Path):
+    """The CUDA extra moved to torch 2.14.1 / torchvision 0.29.1; a lock still carrying the previous
+    pair from the same index is what the checker exists to catch -- `uv lock --locked` cannot."""
+    assert (
+        run(
+            tmp_path,
+            make_lock(
+                aarch64_cuda_torch_version=PREVIOUS_TORCH_CUDA_VERSION,
+                aarch64_cuda_torchvision_version=PREVIOUS_TORCHVISION_CUDA_VERSION,
+            ),
+            "aarch64",
+        )
+        == 1
+    )
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -335,11 +411,72 @@ def test_each_torch_package_is_reported_once_per_extra(tmp_path: Path, capsys, p
     assert len(lines) == len(set(lines)), lines
 
 
+def test_two_torch_packages_resolving_for_one_environment_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """Overlapping markers that resolve two distinct torch packages for one environment are an ambiguous
+    fork uv should not emit; fail instead of guessing which one the environment installs."""
+    # aarch64's cuda universe: the pinned pair plus a second cu130 edge.
+    assert run(tmp_path, make_lock(extra_cuda_torch_edge="2.12.0+cu130"), "aarch64") == 1
+    assert "exactly one" in capsys.readouterr().out
+    # win_arm64: a second NVIDIA torch with the same registry and wheels -- only the exactly-one rule
+    # catches it (the version rule would also fire, but the ambiguity must be reported).
+    assert run(tmp_path, make_lock(win_arm_torch_duplicate="2.15.0+cu134"), "win_arm64") == 1
+    assert "exactly one" in capsys.readouterr().out
+
+
 def test_lock_excluding_a_platform_fails(tmp_path: Path):
     text = make_lock().replace(
         "(platform_machine == 'x86_64' or platform_machine == 'aarch64')", "platform_machine == 'x86_64'"
     )
     assert run(tmp_path, text, "aarch64") == 1
+
+
+def test_x64_guard_reports_the_pinned_pair(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """The guard reads the x64 no-extra/test-only resolutions and reports the pair it vouches for.
+    Only win_arm64 is checked: the guard runs whatever --platform asks for."""
+    assert run(tmp_path, make_lock(), "win_arm64") == 0
+    out = capsys.readouterr().out
+    assert f"torch=={X64_TORCH_VERSION} from {PYPI}" in out
+    assert f"torchvision=={X64_TORCHVISION_VERSION} from {PYPI}" in out
+    assert "[linux/x86_64 | no extra]" in out
+    assert "[win32/x64 | test]" in out
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"x64_torch_version": "2.14.1"},
+        {"x64_torchvision_version": "0.29.1"},
+        {"x64_torch_version": "2.13.0+cu130"},
+        {"x64_torch_registry": CU130},
+    ],
+    ids=["torch-float", "torchvision-float", "torch-local-build", "torch-index"],
+)
+def test_x64_no_extra_pair_drift_fails(tmp_path: Path, kwargs: dict):
+    """The x64 test jobs install the no-extra/test universes and vouch for torch 2.13.0 / torchvision
+    0.28.0 from PyPI. The widened constraint range lets a clean solve float the pair anywhere inside
+    it -- a local build or another index is drift too -- so the guard must fail. Only win_arm64 is
+    checked: the guard runs whatever --platform asks for, and win_arm64 stays well-formed here."""
+    assert run(tmp_path, make_lock(**kwargs), "win_arm64") == 1
+
+
+def test_x64_test_only_universe_is_guarded(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """The x64 lanes install `--extra test`; a torch edge the test extra itself resolves is checked
+    too, not just the base's no-extra edges."""
+    assert run(tmp_path, make_lock(test_extra_torch_version="2.14.1"), "win_arm64") == 1
+    out = capsys.readouterr().out
+    # The test universe is the one that broke -- the base's no-extra pair is still well-formed and
+    # reported, while the extra's own torch edge makes the test universe resolve a second package.
+    assert "[linux/x86_64 | test]" in out
+    assert "exactly one" in out
+    assert f"torch=={X64_TORCH_VERSION} from {PYPI}" in out
+
+
+def test_lock_without_a_test_extra_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """The x64 lanes install `--extra test`; a lock whose root has no test extra would drop the
+    test-only half of the guard's coverage silently, so the guard must flag it. Only win_arm64 is
+    checked: the guard runs whatever --platform asks for, and win_arm64 stays well-formed here."""
+    assert run(tmp_path, make_lock(drop_test_extra=True), "win_arm64") == 1
+    assert "no `test` extra" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("platform", ["aarch64", "win_arm64"])

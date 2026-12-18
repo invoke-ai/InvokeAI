@@ -64,9 +64,10 @@ dependencies = [
   "sentencepiece==0.2.2",                 # 0.2.0 has a heap overflow; 0.2.1 coredumped on windows loading the t5 tokenizer
   "spandrel",
   # Loosely pinned, will respect requirement of `diffusers[torch]`. Split by platform: linux/win allow
-  # the 2.13 line every backend extra pins (the lock itself is held there by `constraint-dependencies` in
-  # [tool.uv]), while macOS stays on 2.7.x — newer macOS torch wheels exercise MPS on CI runners (no
-  # usable Metal GPU) and fail with MPS OOM.
+  # the 2.13-2.14 line the backend extras pin (x64 resolutions are held inside it by
+  # `constraint-dependencies` in [tool.uv]; the no-extra pair CI installs is guarded to 2.13.0 by
+  # scripts/check_platform_locks.py), while macOS stays on 2.7.x — newer macOS torch wheels exercise
+  # MPS on CI runners (no usable Metal GPU) and fail with MPS OOM.
   # Deliberately NOT capped below 2.12 here. torch 2.12.x+rocm7.1 was reported to break generation (#9410),
   # but this range is what every backend-agnostic install resolves against — manual installs use
   # `--torch-backend=<x>` with no extra (see docs/start-here/manual), so a blanket cap would also
@@ -178,12 +179,12 @@ dependencies = [
   "torchvision==0.29.0+cu134; sys_platform == 'win32' and platform_machine == 'ARM64'",
 ]
 "cuda" = [
-  "torch==2.13.0+cu130; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine != 'ARM64')",
-  "torchvision==0.28.0+cu130; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine != 'ARM64')",
+  "torch==2.14.1+cu130; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine != 'ARM64')",
+  "torchvision==0.29.1+cu130; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'win32' and platform_machine != 'ARM64')",
   # The Linux torch wheel requires triton; Windows uses triton-windows for optional Triton kernels. Its minor version
-  # must match PyTorch: 3.7 for the existing Windows build, 3.8 for the pinned PyTorch 2.14 Windows ARM64 build.
-  "triton-windows>=3.7,<3.8; sys_platform == 'win32' and platform_machine != 'ARM64'",
-  "triton-windows>=3.8,<3.9; sys_platform == 'win32' and platform_machine == 'ARM64'",
+  # must match PyTorch: 3.8 for the CUDA Windows x64 build (PyTorch 2.14.1) and for the pinned PyTorch 2.14
+  # Windows ARM64 build.
+  "triton-windows>=3.8,<3.9; sys_platform == 'win32'",
   # macOS fallback, see note under "cpu"
   "torch==2.7.1; sys_platform == 'darwin'",
   "torchvision==0.22.1; sys_platform == 'darwin'",
@@ -362,15 +363,19 @@ environments = ["sys_platform == 'win32' or sys_platform == 'darwin' or (sys_pla
 # and platform_machine == 'ARM64'` forks above pin ARM64-capable versions explicitly, and why
 # scripts/check_platform_locks.py walks the platform's whole closure for wheel availability.
 required-environments = ["sys_platform == 'win32' and platform_machine == 'ARM64'"]
-# Hold every resolution on Windows and Linux x86_64 to the torch the backend extras pin -- including the
-# no-extra one, which is what CI installs and tests. Without this the lock is free to keep an older torch
-# there, or move it to the newest PyPI release, independently of the extras. `tool.uv` never reaches the
-# published metadata, so installing the released package with `--torch-backend` keeps the open range of the base
-# requirement; only `uv pip install` inside a checkout is held to it.
-# `==2.13.0` also matches the local builds (+cpu, +cu130, +rocm10.1.0, +xpu).
+# Hold every resolution on Windows and Linux x86_64 inside the torch range the backend extras span -- the
+# CUDA extra at 2.14.1, the rest at 2.13 -- including the no-extra one, which is what CI installs and
+# tests. Without this the lock is free to keep an older torch there, or move it to the newest PyPI
+# release, independently of the extras. `tool.uv` never reaches the published metadata, so installing the
+# released package with `--torch-backend` keeps the open range of the base requirement; only
+# `uv pip install` inside a checkout is held to it.
+# The ranges still match the local builds (+cpu, +cu130, +rocm10.1.0, +xpu): PEP 440 excludes a local
+# segment when the specifier has none, so 2.14.1+cu130 compares <= 2.14.1. The no-extra x64 pair sits
+# at the range's floor (2.13.0 / 0.28.0); scripts/check_platform_locks.py fails CI if a clean solve
+# floats it anywhere else inside the range.
 constraint-dependencies = [
-  "torch==2.13.0; (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
-  "torchvision==0.28.0; (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
+  "torch>=2.13.0,<=2.14.1; (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
+  "torchvision>=0.28.0,<=0.29.1; (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
 ]
 
 # compel, could you please not pull in all of Jupyter. (compel declares `notebook>=6.5.7` but does not
