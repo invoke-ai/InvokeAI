@@ -19,7 +19,7 @@ from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux
 from invokeai.app.invocations.vae.flux2_vae_decode import Flux2VaeDecodeInvocation
 from invokeai.app.invocations.vae.flux2_vae_encode import Flux2VaeEncodeInvocation
 from invokeai.backend.util.vae_tiling_scope import DEFAULT_TILE_SAMPLE_MIN_SIZE, MIN_TILE_SAMPLE_SIZE
-from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux2
+from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, estimate_vae_working_memory_flux2
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 ENCODE_MODULE = "invokeai.app.invocations.vae.flux2_vae_encode"
@@ -27,6 +27,9 @@ DECODE_MODULE = "invokeai.app.invocations.vae.flux2_vae_decode"
 CPU = torch.device("cpu")
 IMAGE_SHAPE = (1, 3, 528, 784)
 LATENT_SHAPE = (1, 32, 66, 98)
+# A 1024x1024 frame: the saved tile size below covers it, and tiles of the default size reserve less than one pass.
+LARGE_LATENT_SHAPE = (1, 32, 128, 128)
+PRETILE = "invokeai.backend.util.vae_working_memory.should_pretile_vae_decode"
 
 
 def _tiling_state(vae: AutoencoderKLFlux2) -> tuple:
@@ -81,6 +84,8 @@ def _context(
     vae_info = MagicMock()
     vae_info.model = vae
     vae_info.compute_device = CPU
+    vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
+    vae_info.pass_limit_after_lock_bytes.return_value = None
     vae_info.model_on_device.return_value.__enter__.return_value = (None, vae)
 
     context = MagicMock()
@@ -121,6 +126,11 @@ def image() -> torch.Tensor:
 @pytest.fixture
 def latents() -> torch.Tensor:
     return torch.randn(LATENT_SHAPE, generator=torch.Generator().manual_seed(2))
+
+
+@pytest.fixture
+def large_latents() -> torch.Tensor:
+    return torch.randn(LARGE_LATENT_SHAPE, generator=torch.Generator().manual_seed(3))
 
 
 def _reservations(context) -> list[WorkingMemoryEstimate]:
@@ -267,21 +277,79 @@ class TestDecodeTiling:
         assert _reservations(context) == [_expected_reservation("decode", latents, vae, expected_tile)]
 
     @pytest.mark.parametrize("auto", [True, False], ids=["auto-tiled-decode-on", "auto-tiled-decode-off"])
-    def test_a_decode_too_large_for_its_gpu_is_tiled_up_front_unless_switched_off(self, vae, latents, auto):
+    def test_a_decode_too_large_for_its_gpu_is_tiled_up_front_unless_switched_off(self, vae, large_latents, auto):
         """On Windows an allocation that does not fit is paged rather than refused, so the OOM retry never fires
         and the decision has to be made from the estimate alone."""
-        context = _context(vae, auto_tiled_decode=auto, latents=latents)
-        with patch(f"{DECODE_MODULE}.should_pretile_vae_decode", return_value=True) as pretile:
-            _decode(context)
+        context = _context(vae, auto_tiled_decode=auto, latents=large_latents)
+        untiled_estimate = _expected_reservation("decode", large_latents, vae, None)
+        vae_info = context.models.load.return_value
+        vae_info.untiled_pass_limit_bytes.return_value = untiled_estimate.reservation_bytes - 1
+        _decode(context)
 
-        untiled_estimate = _expected_reservation("decode", latents, vae, None)
         if auto:
-            pretile.assert_called_once_with(CPU, untiled_estimate.reservation_bytes)
+            vae_info.untiled_pass_limit_bytes.assert_called_once_with(
+                untiled_estimate.reservation_bytes, VAE_PRETILE_VRAM_FRACTION
+            )
             assert vae.tiled_decode.call_count == 1
             assert _reservations(context) == [
-                _expected_reservation("decode", latents, vae, DEFAULT_TILE_SAMPLE_MIN_SIZE)
+                _expected_reservation("decode", large_latents, vae, DEFAULT_TILE_SAMPLE_MIN_SIZE)
             ]
         else:
-            pretile.assert_not_called()
             assert vae.tiled_decode.call_count == 0
             assert _reservations(context) == [untiled_estimate]
+
+    def test_a_decode_the_lock_left_less_room_for_than_it_needs_runs_in_default_tiles(self, vae, large_latents):
+        """The pass fits the room the plan counted, which the lock then leaves less of: the weights it offloaded left
+        gaps between live tensors. The lock is asked for the planned pass, and the decode runs in the default tiles."""
+        context = _context(vae, latents=large_latents)
+        untiled = _expected_reservation("decode", large_latents, vae, None)
+        vae_info = context.models.load.return_value
+        vae_info.untiled_pass_limit_bytes.return_value = untiled.reservation_bytes
+        vae_info.pass_limit_after_lock_bytes.return_value = untiled.reservation_bytes - 1
+
+        _decode(context)
+
+        vae_info.pass_limit_after_lock_bytes.assert_called_once_with(VAE_PRETILE_VRAM_FRACTION)
+        assert _reservations(context) == [untiled]
+        assert vae.tiled_decode.call_count == 1
+        assert vae.seen_tiling[0][1] == DEFAULT_TILE_SAMPLE_MIN_SIZE
+
+    def test_a_saved_tile_size_that_covers_the_frame_does_not_stop_the_up_front_tiling(self, vae, large_latents):
+        """`tiled` off and a saved field of 1024 on a 1024x1024 image: tiles of that size are the whole frame, one
+        pass that reserves the same. The auto-tiled decode runs and reserves the default size instead."""
+        untiled = _expected_reservation("decode", large_latents, vae, None)
+        context = _context(vae, latents=large_latents)
+        with patch(PRETILE, return_value=True):
+            _decode(context, tile_size=1024)
+
+        assert vae.tiled_decode.call_count == 1
+        assert vae.seen_tiling[0][1] == DEFAULT_TILE_SAMPLE_MIN_SIZE
+        [reservation] = _reservations(context)
+        assert reservation == _expected_reservation("decode", large_latents, vae, DEFAULT_TILE_SAMPLE_MIN_SIZE)
+        assert reservation.reservation_bytes < untiled.reservation_bytes
+
+    @pytest.mark.parametrize("tiled", [False, True], ids=["saved-field", "requested"])
+    def test_an_oom_in_a_pass_whose_tile_covers_the_frame_is_retried_tiled(self, vae, latents, tiled):
+        """1024px tiles on a 528x784 image are one pass. It stays one where the up-front check refused it, as 512px
+        tiles reserve more (4.04 GiB against 3.50); its out-of-memory error is still retried in them."""
+        directly_tiled = _decode(_context(vae, latents=latents), tiled=True)
+        vae.seen_tiling.clear()
+        _fail_first_call_with_oom(vae, "decode")
+        context = _context(vae, latents=latents)
+        with patch(PRETILE, return_value=True):
+            after_retry = _decode(context, tiled=tiled, tile_size=1024)
+
+        assert _reservations(context) == [_expected_reservation("decode", latents, vae, None)]
+        assert [state[0] for state in vae.seen_tiling] == [False, True]
+        assert np.array_equal(after_retry, directly_tiled)
+
+    def test_an_oom_in_up_front_tiles_of_a_saved_size_is_retried_in_default_tiles(self, vae, large_latents):
+        """`tiled` is off, so nobody asked for the 768px tiles the up-front check took from the field: an out-of-memory
+        error in them is not final while 512px tiles need less."""
+        _fail_first_call_with_oom(vae, "decode")
+        context = _context(vae, latents=large_latents)
+        with patch(PRETILE, return_value=True):
+            _decode(context, tile_size=768)
+
+        assert _reservations(context) == [_expected_reservation("decode", large_latents, vae, 768)]
+        assert [state[:2] for state in vae.seen_tiling] == [(True, 768), (True, DEFAULT_TILE_SAMPLE_MIN_SIZE)]

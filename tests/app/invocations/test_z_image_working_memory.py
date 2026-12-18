@@ -34,6 +34,7 @@ def _vae_info(vae) -> MagicMock:
     # Decode places latents on the VAE's intended compute device (see #9373); this must be a real
     # torch.device so `latents.to(device=...)` works instead of raising TypeError.
     vae_info.compute_device = torch.device("cpu")
+    vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
     cm = MagicMock()
     cm.__enter__ = MagicMock(return_value=(None, vae))
     cm.__exit__ = MagicMock(return_value=None)

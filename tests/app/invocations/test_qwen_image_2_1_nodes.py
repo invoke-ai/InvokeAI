@@ -392,7 +392,7 @@ GIB = 1024**3
 @pytest.fixture
 def meta_is_miopen(monkeypatch: pytest.MonkeyPatch) -> None:
     """Price a `meta` compute device as an AMD GPU, where decode and encode cost differently, without needing one; the
-    session device stays the CPU. The device holds 20 GiB of untiled working memory before the nodes tile."""
+    session device stays the CPU."""
     from invokeai.backend.qwen_image_2_1 import vae
     from invokeai.backend.working_memory import spec
     from invokeai.backend.working_memory.platform import Platform
@@ -402,7 +402,6 @@ def meta_is_miopen(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
             module, "platform_for", lambda d: Platform("miopen", "native", "linux") if d.type == "meta" else real(d)
         )
-    monkeypatch.setattr(vae, "should_pretile_vae_decode", lambda device, needed: device == META and needed > 20 * GIB)
 
 
 class _Float32Params:
@@ -413,6 +412,8 @@ class _Float32Params:
 
 
 def _vae_context(vae, reservations: list, **extra) -> SimpleNamespace:
+    """The VAE's device holds 20 GiB of untiled working memory before the nodes tile."""
+
     @contextmanager
     def on_device(**kwargs):
         reservations.append(kwargs)
@@ -420,7 +421,13 @@ def _vae_context(vae, reservations: list, **extra) -> SimpleNamespace:
 
     return SimpleNamespace(
         models=SimpleNamespace(
-            load=lambda _identifier: SimpleNamespace(compute_device=META, model=vae, model_on_device=on_device)
+            load=lambda _identifier: SimpleNamespace(
+                compute_device=META,
+                model=vae,
+                model_on_device=on_device,
+                untiled_pass_limit_bytes=lambda *_: 20 * GIB,
+                pass_limit_after_lock_bytes=lambda *_: None,
+            )
         ),
         config=SimpleNamespace(get=lambda: SimpleNamespace(force_tiled_decode=False, auto_tiled_decode=True)),
         util=SimpleNamespace(signal_progress=lambda _message: None),
@@ -449,17 +456,17 @@ def test_a_decode_reserves_its_estimate_on_the_vaes_compute_device(meta_is_miope
     ).invoke(context)
 
     # 96x96 latents are a 1536x1536 frame. Its fp32 decode measured ~35 GiB untiled, past the device's 20, so it is
-    # tiled up front -- an encode of it measured ~10 GiB and would not be -- at the largest tile, as `meta` reports no
-    # memory of its own.
-    expected = estimate_working_memory("decode", 1536, 1536, 1024, 4, META)
+    # tiled up front -- an encode of it measured ~10 GiB and would not be -- at the largest tile those 20 GiB hold, as
+    # `meta` reports no memory of its own: a 1024px one prices at ~23.
+    expected = estimate_working_memory("decode", 1536, 1536, 768, 4, META)
     assert reservations == [{"working_memory": expected}]
-    assert expected != estimate_working_memory("encode", 1536, 1536, 1024, 4, META)
-    assert expected != estimate_working_memory("decode", 1536, 1536, 1024, 4, torch.device("cpu"))
+    assert expected != estimate_working_memory("encode", 1536, 1536, 768, 4, META)
+    assert expected != estimate_working_memory("decode", 1536, 1536, 768, 4, torch.device("cpu"))
 
 
 @pytest.mark.parametrize(
     ("tiled", "tile_size", "side", "tile"),
-    # A 2560x2560 fp32 encode prices past the device's 20 GiB untiled: tiled up front at the largest tile, unasked.
+    # A 2560x2560 fp32 encode prices past the device's 20 GiB untiled: tiled up front at the largest tile, which fits.
     [(False, 0, 1536, None), (True, 512, 1536, 512), (False, 0, 2560, 1024)],
     ids=["whole", "tiled", "tiled_up_front"],
 )
@@ -1738,3 +1745,243 @@ def test_another_familys_lora_is_named_with_the_qwen_image_hint_only_for_qwen_im
     message = str(refused.value)
     assert f"for {base.value} models" in message
     assert ("Qwen Image LoRAs" in message) is hinted
+
+
+@pytest.fixture
+def vae_beside_another_program(vae_on, windows_nvidia_card, monkeypatch: pytest.MonkeyPatch):
+    """`vae_beside_another_program(*free_gib)` is a VAE's loaded handle, whose limit the model cache answers, on a 24 GiB
+    NVIDIA card under Windows with another program next to us. NVML reads those GiB free one after the other, and the
+    last from then on (None: it fails). Prices a CUDA device as cuDNN with the native allocator."""
+    from invokeai.backend.qwen_image_2_1 import vae
+    from invokeai.backend.working_memory import spec
+    from invokeai.backend.working_memory.platform import Platform
+
+    real = spec.platform_for
+    for module in (spec, vae):
+        monkeypatch.setattr(
+            module, "platform_for", lambda d: Platform("cudnn", "native", "windows") if d.type == "cuda" else real(d)
+        )
+
+    # The card is faked, so the nodes' moves of tensors onto it stay on the CPU.
+    real_to = torch.Tensor.to
+
+    def to(self, *args, **kwargs):
+        args = [torch.device("cpu") if arg == torch.device("cuda") else arg for arg in args]
+        if kwargs.get("device") == torch.device("cuda"):
+            kwargs["device"] = torch.device("cpu")
+        return real_to(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "to", to)
+
+    def load(*free_gib: float | None):
+        readings = itertools.chain(free_gib[:-1], itertools.repeat(free_gib[-1]))
+
+        def free_memory(_device: torch.device) -> int | None:
+            free = next(readings)
+            return None if free is None else int(free * GIB)
+
+        monkeypatch.setattr(devices.nvml, "free_memory", free_memory)
+        return vae_on("cuda")
+
+    return load
+
+
+class _GeometryRecordingVAE(_DecodingVAE):
+    """A bf16 VAE that remembers the tile edge it decoded or encoded with (None: one pass)."""
+
+    ran_tile: int | None = -1
+
+    def enable_tiling(self, **geometry) -> None:
+        self.use_tiling = True
+        self.tile_sample_min_height = geometry["tile_sample_min_height"]
+
+    def decode(self, z: torch.Tensor, return_dict: bool = False):
+        self.ran_tile = self.tile_sample_min_height if self.use_tiling else None
+        return super().decode(z, return_dict)
+
+    def encode(self, pixels: torch.Tensor):
+        self.ran_tile = self.tile_sample_min_height if self.use_tiling else None
+        latents = torch.zeros(1, LATENT_CHANNELS, 1, pixels.shape[-2] // 16, pixels.shape[-1] // 16)
+        return SimpleNamespace(latent_dist=SimpleNamespace(mode=lambda: latents))
+
+
+def _cuda_vae_context(handle, vae, reservations: list, **extra) -> SimpleNamespace:
+    @contextmanager
+    def on_device(**kwargs):
+        reservations.append(kwargs)
+        yield None, vae
+
+    info = SimpleNamespace(
+        compute_device=torch.device("cuda"),
+        model=vae,
+        model_on_device=on_device,
+        untiled_pass_limit_bytes=handle.untiled_pass_limit_bytes,
+        pass_limit_after_lock_bytes=handle.pass_limit_after_lock_bytes,
+    )
+    return SimpleNamespace(
+        models=SimpleNamespace(load=lambda _identifier: info),
+        config=SimpleNamespace(get=lambda: SimpleNamespace(force_tiled_decode=False, auto_tiled_decode=True)),
+        util=SimpleNamespace(signal_progress=lambda _message: None),
+        **extra,
+    )
+
+
+def _assert_ran_the_largest_default_tile_that_fits(
+    operation, side: int, limit_gib: float, tile: int, vae: _GeometryRecordingVAE, reservations: list
+) -> None:
+    """The bf16 frame ran in `tile`, on the reservation of these tiles, and no larger default tile fits the limit."""
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    in_tiles = {
+        size: estimate_working_memory(operation, side, side, size, 2, torch.device("cuda")) for size in (1024, 768, 512)
+    }
+    assert vae.ran_tile == tile
+    assert reservations == [{"working_memory": in_tiles[tile]}]
+    assert tile == max(size for size, needed in in_tiles.items() if needed.reservation_bytes <= limit_gib * GIB)
+
+
+@pytest.mark.parametrize(
+    ("side", "free_gib", "tiled", "saved", "tile"),
+    [
+        # As one pass it reserves 8.80 GiB, and one 1024px tile would be that pass.
+        (1024, (7.0,), False, 0, 768),
+        # Without a reading the limit is 90% of the card. That holds the pass, and the 9.09 GiB of a saved 1024.
+        (1024, (7.0, None), False, 0, 768),
+        (1536, (7.0, None), False, 1024, 768),
+        # 768px tiles need 5.72 GiB here, where a 1536px frame needs 5.51 GiB in them.
+        (4096, (5.75,), False, 0, 768),
+        (4096, (5.6,), False, 0, 512),
+        (4096, (5.6,), True, 0, 512),
+    ],
+    ids=[
+        "small-frame",
+        "nvml-fails-after-one-reading",
+        "nvml-fails-and-a-saved-tile-size",
+        "large-frame",
+        "large-frame-with-less-room",
+        "large-frame-in-requested-tiles",
+    ],
+)
+def test_a_decode_beside_another_program_runs_the_largest_tile_that_fits(
+    vae_beside_another_program, side: int, free_gib: tuple, tiled: bool, saved: int, tile: int
+) -> None:
+    from invokeai.app.invocations.vae.qwen_image_2_1_latents_to_image import QwenImage21LatentsToImageInvocation
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        vae_beside_another_program(*free_gib),
+        vae,
+        reservations,
+        tensors=SimpleNamespace(load=lambda _name: torch.zeros(1, LATENT_CHANNELS, side // 16, side // 16)),
+        images=SimpleNamespace(save=lambda image: SimpleNamespace(image_name="out.png", width=64, height=64)),
+    )
+    QwenImage21LatentsToImageInvocation.model_construct(
+        latents=LatentsField(latents_name="latents"), vae=SimpleNamespace(vae=None), tiled=tiled, tile_size=saved
+    ).invoke(context)
+
+    _assert_ran_the_largest_default_tile_that_fits("decode", side, free_gib[0], tile, vae, reservations)
+
+
+def test_a_decode_the_lock_left_less_room_for_than_it_needs_runs_in_smaller_tiles(vae_beside_another_program) -> None:
+    """NVML reads 9 GiB free when the tiling check counts the room, so the 1024px frame is decoded in one pass and the
+    lock reserves it. After the lock the driver has 7 GiB: the pass would page, and 768px tiles run instead."""
+    from invokeai.app.invocations.vae.qwen_image_2_1_latents_to_image import QwenImage21LatentsToImageInvocation
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        vae_beside_another_program(9.0, 7.0),
+        vae,
+        reservations,
+        tensors=SimpleNamespace(load=lambda _name: torch.zeros(1, LATENT_CHANNELS, 64, 64)),
+        images=SimpleNamespace(save=lambda image: SimpleNamespace(image_name="out.png", width=64, height=64)),
+    )
+    QwenImage21LatentsToImageInvocation.model_construct(
+        latents=LatentsField(latents_name="latents"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    one_pass = estimate_working_memory("decode", 1024, 1024, None, 2, torch.device("cuda"))
+    assert vae.ran_tile == 768
+    assert reservations == [{"working_memory": one_pass}]
+
+
+def test_a_one_pass_decode_that_still_fits_what_the_lock_left_stays_one_pass(vae_beside_another_program) -> None:
+    """The 1024px decode peaks at 8.38 GiB and reserves 8.80. NVML reads 9.0 GiB before the lock and 8.5 after it: the
+    pass fits by the peak it was kept by, so it runs whole. By its reservation it would not fit, and would run in
+    tiles."""
+    from invokeai.app.invocations.vae.qwen_image_2_1_latents_to_image import QwenImage21LatentsToImageInvocation
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        vae_beside_another_program(9.0, 8.5),
+        vae,
+        reservations,
+        tensors=SimpleNamespace(load=lambda _name: torch.zeros(1, LATENT_CHANNELS, 64, 64)),
+        images=SimpleNamespace(save=lambda image: SimpleNamespace(image_name="out.png", width=64, height=64)),
+    )
+    QwenImage21LatentsToImageInvocation.model_construct(
+        latents=LatentsField(latents_name="latents"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    one_pass = estimate_working_memory("decode", 1024, 1024, None, 2, torch.device("cuda"))
+    assert one_pass.reservation_bytes > 8.5 * GIB
+    assert vae.ran_tile is None
+    assert reservations == [{"working_memory": one_pass}]
+
+
+def test_an_encode_the_lock_left_less_room_for_than_it_needs_runs_in_smaller_tiles(vae_beside_another_program) -> None:
+    """The decode test's case for the encode node: NVML reads 9 GiB free when the tiling check counts the room, so the
+    1024px frame is encoded in one pass and the lock reserves it. After the lock the driver has 7 GiB, and 768px tiles
+    run instead."""
+    from invokeai.backend.qwen_image_2_1.vae import estimate_working_memory
+
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        vae_beside_another_program(9.0, 7.0),
+        vae,
+        reservations,
+        images=SimpleNamespace(get_pil=lambda _name: Image.new("RGB", (1024, 1024))),
+        tensors=SimpleNamespace(save=lambda tensor: "latents"),
+    )
+    QwenImage21ImageToLatentsInvocation.model_construct(
+        image=ImageField(image_name="in.png"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    one_pass = estimate_working_memory("encode", 1024, 1024, None, 2, torch.device("cuda"))
+    assert vae.ran_tile == 768
+    assert reservations == [{"working_memory": one_pass}]
+
+
+@pytest.mark.parametrize(
+    ("side", "free_gib", "tile"),
+    [
+        # As one pass it reserves 8.41 GiB.
+        (1024, (7.0,), 768),
+        (1024, (7.0, None), 768),
+        # 768px tiles need 5.50 GiB here, where a 1536px frame needs 5.29 GiB in them.
+        (4096, (5.4,), 512),
+    ],
+    ids=["small-frame", "nvml-fails-after-one-reading", "large-frame"],
+)
+def test_an_encode_beside_another_program_runs_the_largest_tile_that_fits(
+    vae_beside_another_program, side: int, free_gib: tuple, tile: int
+) -> None:
+    vae = _GeometryRecordingVAE([0.0] * LATENT_CHANNELS, [1.0] * LATENT_CHANNELS)
+    reservations: list = []
+    context = _cuda_vae_context(
+        vae_beside_another_program(*free_gib),
+        vae,
+        reservations,
+        images=SimpleNamespace(get_pil=lambda _name: Image.new("RGB", (side, side))),
+        tensors=SimpleNamespace(save=lambda tensor: "latents"),
+    )
+    QwenImage21ImageToLatentsInvocation.model_construct(
+        image=ImageField(image_name="in.png"), vae=SimpleNamespace(vae=None), tiled=False, tile_size=0
+    ).invoke(context)
+
+    _assert_ran_the_largest_default_tile_that_fits("encode", side, free_gib[0], tile, vae, reservations)

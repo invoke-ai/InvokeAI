@@ -12,6 +12,7 @@ import torch
 from deprecated import deprecated
 
 from invokeai.app.services.config.config_default import get_config
+from invokeai.backend.util import nvml
 from invokeai.backend.util.host_platform import is_windows_arm64
 from invokeai.backend.util.level_zero import xpu_device_is_integrated, xpu_memory_info
 from invokeai.backend.util.logging import InvokeAILogger
@@ -147,8 +148,9 @@ class EmptyCacheObserver(Protocol):
 
 
 EMPTY_CACHE_OBSERVERS: list[EmptyCacheObserver] = []
-"""Told about every `TorchDevice.empty_cache` that attempts a release, just before and just after it, in
-registration order; `released` is False when the backend refused (raised). The working-memory probe registers here
+"""Told about every `TorchDevice.empty_cache` that gets past its first busy-peer check, just before and just after
+it, in registration order; `released` is False when the backend refused (raised) or when a peer that turned busy since
+that check deferred the release right before it ran (no release was attempted). The working-memory probe registers here
 while a calibration scope is open, so that a release inside a measured window ends a segment there
 (`invokeai.backend.working_memory.probe`); otherwise the list is empty and a release pays one truth test for it.
 Observers must not raise."""
@@ -198,6 +200,26 @@ def device_is_integrated(device: torch.device) -> Optional[bool]:
 def device_is_integrated_cuda(device: torch.device) -> bool:
     """Return whether a CUDA device is integrated NVIDIA hardware (not ROCm)."""
     return device.type == "cuda" and torch.version.hip is None and device_is_integrated(device) is True
+
+
+# The part of NVML's free figure that was not obtainable in the measurement: Windows started to page this far above 0
+# free. Measured on one card, an RTX 4090, by growing touched 64 and 256 MiB blocks until `wddm.process_paged_bytes`
+# rose: paging began at 420 to 571 MiB of NVML free, with no other program and next to 3, 5 and 7 GiB. The figures in
+# `wddm.py` give about the same distance on a 16 GiB ROCm card.
+_WINDOWS_UNOBTAINABLE_FREE_BYTES = 512 * 2**20
+
+
+def windows_cuda_free_bytes(device: torch.device) -> Optional[int]:
+    """The free bytes NVML reports on a dedicated NVIDIA card under Windows, other programs' memory included; ``None``
+    elsewhere or when NVML does not answer.
+
+    Off Windows torch's own figure is already card-wide (not checked under WSL2). On ROCm the WDDM budget stands in
+    for it (`TorchDevice.cuda_mem_get_info`), and integrated CUDA allocates from system memory."""
+    if sys.platform != "win32" or device.type != "cuda" or torch.version.hip is not None:
+        return None
+    if device_is_integrated_cuda(device):
+        return None
+    return nvml.free_memory(device)
 
 
 def device_has_dedicated_vram(device: torch.device) -> bool:
@@ -585,7 +607,8 @@ class TorchDevice:
         the allocator still holds, and (under cudaMallocAsync) the model cache's offload, once per lock or
         `make_room_in_vram` call and only from a thread that runs a session on the cache's device
         (`runs_session_on`), which would otherwise leave the freed weights in the pool for the load that follows to
-        find no room in.
+        find no room in. And, under cudaMallocAsync and expandable segments on Windows, the tiling check of a decode that
+        would fit with all the memory the allocator does not use (`MemoryManager.untiled_pass_limit_bytes`).
 
         ``torch.cuda.empty_cache()`` is process-global: it takes EVERY device's
         caching-allocator mutex and cudaFree/hipFrees their cached blocks, and a free on a
@@ -603,7 +626,9 @@ class TorchDevice:
         installs a worker never sees another busy device, so its own calls run as before; only
         a thread with no session device (the cache keep-alive timer, the cache's background
         worker) defers while the worker is mid-session, and that release runs at the next flush
-        that finds no other device mid-session instead of being dropped.
+        that finds no other device mid-session instead of being dropped. The check runs twice, at the start and right
+        before the CUDA release (a peer can turn busy in between); the outcome is DEFERRED either way, and only a
+        release that ran advances the release epoch.
 
         A skipped call is recorded as deferred rather than dropped: the memory it would have
         returned (a canceled session's working set, a timed-out cache's weights) stays cached in
@@ -625,11 +650,7 @@ class TorchDevice:
         the next flush still runs it; an ordinary call that fails was that run, and retrying a refusing context at
         every step boundary would only repeat its warning.
         """
-        if not force and cls._another_generation_device_busy():
-            cls._empty_cache_deferred.set()
-            InvokeAILogger.get_logger(cls.__name__).debug(
-                "Deferring empty_cache: another generation device is mid-session."
-            )
+        if not force and cls._defer_for_busy_peer("empty_cache"):
             return EmptyCacheOutcome.DEFERRED
         # Clear before running: a skip that races in after this point re-sets the flag, so a
         # request is never lost, only (harmlessly) repeated.
@@ -643,9 +664,15 @@ class TorchDevice:
             if torch.backends.mps.is_available():
                 torch.mps.empty_cache()
             if torch.cuda.is_available():
-                # A forced call must get past `install_peer_aware_empty_cache`'s wrapper, which would defer it again.
+                # The release below is the unwrapped one, so `install_peer_aware_empty_cache`'s wrapper never decides
+                # for this call: a forced call must get past it, and an ordinary call asks the same question itself
+                # right before releasing, where a peer that became busy since the early check still defers it and
+                # the outcome says so (a deferral reported as RAN would settle the offload ledger's credits and
+                # advance the release epoch for memory that stayed in the pool).
+                if not force and cls._defer_for_busy_peer("empty_cache"):
+                    return EmptyCacheOutcome.DEFERRED
                 cuda_empty_cache = torch.cuda.empty_cache
-                (getattr(cuda_empty_cache, "__wrapped__", cuda_empty_cache) if force else cuda_empty_cache)()
+                getattr(cuda_empty_cache, "__wrapped__", cuda_empty_cache)()
             if _xpu_is_available():
                 torch.xpu.empty_cache()
             released = True
@@ -666,6 +693,19 @@ class TorchDevice:
             for observer in observers:
                 observer.after_empty_cache(released)
         return EmptyCacheOutcome.RAN
+
+    @classmethod
+    def _defer_for_busy_peer(cls, what: str) -> bool:
+        """True, with the release recorded as deferred, while another generation device is mid-session.
+
+        The one place that decides a release waits for a peer: `empty_cache`'s early check, its check right before
+        the CUDA release, and `install_peer_aware_empty_cache`'s wrapper all ask it, so they cannot drift.
+        """
+        if not cls._another_generation_device_busy():
+            return False
+        cls._empty_cache_deferred.set()
+        InvokeAILogger.get_logger(cls.__name__).debug(f"Deferring {what}: another generation device is mid-session.")
+        return True
 
     @classmethod
     def flush_deferred_empty_cache(cls) -> None:
@@ -787,17 +827,30 @@ class TorchDevice:
     def cuda_mem_get_info(cls, device: torch.device) -> tuple[int, int]:
         """Return ``(free, total)`` VRAM in bytes for a CUDA or ROCm device.
 
-        ``torch.cuda.mem_get_info``, except that on a ROCm build under Windows the free figure is capped by what the
-        Windows video-memory budget still allows this process (`wddm.video_memory_budget`). There, torch's figure is
-        the device total minus this process's own live allocations: it ignores other processes, and Windows pages
-        allocations into shared system memory well before it is exhausted instead of failing them. Native CUDA uses
-        the CUDA allocation budget directly; its WDDM resident budget is a separate constraint.
+        ``torch.cuda.mem_get_info``, except that under Windows its free figure is capped by what other programs leave.
+        There torch's figure ignores them until the card as a whole is about 75% full (measured on an RTX 4090 next to
+        a program holding 7 GiB: 22.4 GiB free, while 14.85 GiB were), and Windows pages an allocation that does not
+        fit into shared system memory instead of failing it.
+
+        On NVIDIA the cap is NVML's free figure (`windows_cuda_free_bytes`) less `_WINDOWS_UNOBTAINABLE_FREE_BYTES`, so
+        the cache leaves that margin free instead of filling the card to the last megabyte, where Windows pages. The
+        figure is not clamped at zero: with less than the margin free it is negative, the part of the margin that
+        unused allocator blocks have to fill once they are returned, and callers that add those blocks to it must see
+        that. A caller that shows the figure, or reuses the blocks without returning them, clamps it. On a ROCm build
+        the cap is the Windows video-memory budget still left to this process (`wddm.video_memory_budget`); torch's
+        figure there is the device total minus this process's own live allocations. Native CUDA uses the CUDA
+        allocation budget directly; its WDDM resident budget is a separate constraint, and it flips at the same point
+        as torch's figure, so it adds nothing. `total` stays the card's size.
         """
         free, total = torch.cuda.mem_get_info(device)
         if torch.version.hip is not None:
             budget = video_memory_budget(device)
             if budget is not None:
                 free = min(free, max(budget - (total - free), 0))
+        else:
+            nvml_free = windows_cuda_free_bytes(device)
+            if nvml_free is not None:
+                free = min(free, nvml_free - _WINDOWS_UNOBTAINABLE_FREE_BYTES)
         return free, total
 
     @classmethod
@@ -834,7 +887,8 @@ class TorchDevice:
 
     @classmethod
     def memory_available_to_process(cls, device: torch.device) -> int:
-        """What this process can hold on a GPU `device`, what it holds there included.
+        """What this process can hold on a GPU `device`, what it holds there included. Can be negative under Windows
+        with an NVIDIA card (see `cuda_mem_get_info`).
 
         On a device with its own memory (`device_has_dedicated_vram`): what the driver has free plus what torch has
         allocated. Integrated CUDA uses `integrated_cuda_memory_free` plus torch's allocations. MPS and integrated
@@ -990,12 +1044,8 @@ def install_peer_aware_empty_cache() -> None:
 
     @wraps(original_empty_cache)
     def peer_aware_empty_cache() -> None:
-        if TorchDevice._another_generation_device_busy():
-            # Deferred, not dropped — see TorchDevice.empty_cache / flush_deferred_empty_cache.
-            TorchDevice._empty_cache_deferred.set()
-            InvokeAILogger.get_logger("TorchDevice").debug(
-                "Deferring torch.cuda.empty_cache: another generation device is mid-session."
-            )
+        # Deferred, not dropped — see TorchDevice.empty_cache / flush_deferred_empty_cache.
+        if TorchDevice._defer_for_busy_peer("torch.cuda.empty_cache"):
             return
         TorchDevice._empty_cache_deferred.clear()
         original_empty_cache()

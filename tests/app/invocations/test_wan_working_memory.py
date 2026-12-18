@@ -13,6 +13,7 @@ from invokeai.app.invocations.vae.wan_latents_to_video import WanLatentsToVideoI
 from invokeai.app.invocations.wan.wan_ref_image_encoder import WanRefImageEncoderInvocation
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import VAE_PRETILE_VRAM_FRACTION, estimate_vae_working_memory_wan
+from tests.fixtures.vae_handles import limit_after_lock_of, untiled_limit_of
 
 
 def _mock_wan_vae(
@@ -40,6 +41,8 @@ def _mock_wan_vae(
 
 def _mock_vae_info(vae: MagicMock, cpu_only: bool | None = None) -> MagicMock:
     vae_info = MagicMock()
+    vae_info.untiled_pass_limit_bytes = untiled_limit_of(vae_info)
+    vae_info.pass_limit_after_lock_bytes = limit_after_lock_of(vae_info)
     vae_info.model = vae
     vae_info.config = MagicMock()
     vae_info.config.cpu_only = cpu_only
@@ -369,25 +372,33 @@ class TestWanInvocationsRequestWorkingMemory:
         vae.disable_tiling.assert_called_once()
         vae.decode.assert_not_called()
 
-    @pytest.mark.parametrize("auto", [True, False], ids=["auto-tiled-decode-on", "auto-tiled-decode-off"])
-    def test_latents_to_video_falls_back_to_tiling_when_estimate_exceeds_vram(self, auto):
+    @pytest.mark.parametrize(
+        ("auto", "untiled_gib", "tiled"),
+        # Over the 90% of the 8 GiB card that a decode may take, though not over the card; and just under them.
+        [(True, 7.5, True), (False, 7.5, False), (True, 7.1, False)],
+        ids=["auto-tiled-decode-on", "auto-tiled-decode-off", "the-decode-fits"],
+    )
+    def test_latents_to_video_falls_back_to_tiling_when_estimate_exceeds_vram(self, auto, untiled_gib, tiled):
         vae = _mock_wan_vae()
         # Not 256: the point of the change is that the tile comes from a module constant rather than
         # from the shared cache instance, and with 256 on the instance both implementations agree.
         vae.tile_sample_min_height = 999
         vae_info = _mock_vae_info(vae)
+        vae_info.untiled_pass_limit_bytes = MagicMock(side_effect=vae_info.untiled_pass_limit_bytes)
         vae_info.compute_device = torch.device("cuda")
         mock_context = self._video_context(vae_info)
         mock_context.config.get.return_value.auto_tiled_decode = auto
+        untiled = int(untiled_gib * 2**30)
 
         with (
             patch(
                 "invokeai.app.invocations.vae.wan_latents_to_video.estimate_vae_working_memory_wan",
-                side_effect=[100 * 2**30, 4 * 2**30],
+                side_effect=[untiled, 4 * 2**30],
             ) as mock_estimate,
             patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda")),
             patch.object(TorchDevice, "empty_cache"),
             patch("torch.cuda.get_device_properties", return_value=MagicMock(total_memory=8 * 2**30)),
+            patch("invokeai.backend.util.wddm.local_video_memory", return_value=None),
         ):
             invocation = WanLatentsToVideoInvocation.model_construct(
                 latents=MagicMock(latents_name="l"), vae=MagicMock(vae=MagicMock()), fps=16
@@ -398,6 +409,8 @@ class TestWanInvocationsRequestWorkingMemory:
                 pass
 
         if auto:
+            vae_info.untiled_pass_limit_bytes.assert_called_once_with(untiled, VAE_PRETILE_VRAM_FRACTION)
+        if tiled:
             assert mock_estimate.call_count == 2
             assert mock_estimate.call_args_list[1].kwargs["tile_size"] == 256
             # All four geometry values are set explicitly rather than inherited from the shared module:
@@ -413,7 +426,43 @@ class TestWanInvocationsRequestWorkingMemory:
         else:
             assert mock_estimate.call_count == 1
             vae.enable_tiling.assert_not_called()
-            vae_info.model_on_device.assert_called_once_with(working_mem_bytes=100 * 2**30)
+            vae_info.model_on_device.assert_called_once_with(working_mem_bytes=untiled)
+
+    @pytest.mark.parametrize("streaming", [False, True], ids=["wan-memory-optimization-off", "streaming-would-run"])
+    def test_latents_to_video_tiles_when_the_lock_left_less_room_than_the_decode_needs(self, streaming):
+        """The 7 GiB decode fits the 7.2 GiB the tiling check counted, so the lock reserves it whole. The weights it
+        offloaded left gaps between live tensors, and it left 6 GiB: the decode runs in tiles, which need 4, and in one
+        piece (`vae.decode`), not in the chunks of the streaming decode that the plan for one pass would have run."""
+        vae = _mock_wan_vae()
+        vae.decode.return_value = (torch.zeros(1, 3, 17, 4, 4),)  # the 17 pixel frames of 5 latent frames
+        vae_info = _mock_vae_info(vae)
+        vae_info.compute_device = torch.device("cuda")
+        vae_info.pass_limit_after_lock_bytes = lambda vram_fraction: 6 * 2**30
+        mock_context = self._video_context(vae_info)
+        mock_context.config.get.return_value.auto_tiled_decode = True
+        mock_context.config.get.return_value.wan_memory_optimization = streaming
+        untiled = 7 * 2**30
+        module = "invokeai.app.invocations.vae.wan_latents_to_video"
+
+        with (
+            patch(f"{module}.estimate_vae_working_memory_wan", side_effect=[untiled, 4 * 2**30]),
+            patch(f"{module}.iter_wan_vae_decode_chunks") as chunks,
+            patch(f"{module}.make_mp4_writer"),
+            patch(f"{module}.VideoOutput"),
+            patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda")),
+            patch.object(TorchDevice, "empty_cache"),
+            patch("torch.cuda.get_device_properties", return_value=MagicMock(total_memory=8 * 2**30)),
+            patch("invokeai.backend.util.wddm.local_video_memory", return_value=None),
+        ):
+            invocation = WanLatentsToVideoInvocation.model_construct(
+                latents=MagicMock(latents_name="l"), vae=MagicMock(vae=MagicMock()), fps=16
+            )
+            invocation.invoke(mock_context)
+
+        vae.enable_tiling.assert_called_once()
+        chunks.assert_not_called()
+        vae.decode.assert_called_once()
+        vae_info.model_on_device.assert_called_once_with(working_mem_bytes=untiled)
 
     def test_latents_to_video_keeps_streaming_when_tiling_would_need_more(self):
         """Tiling holds six copies of the clip; streaming holds one 4-frame chunk. At 832x480x481 on an 8 GB card the

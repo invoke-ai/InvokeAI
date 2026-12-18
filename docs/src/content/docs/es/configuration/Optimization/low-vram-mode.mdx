@@ -87,7 +87,7 @@ ninguno.
 | --- | --- | --- | --- |
 | `enable_partial_loading` | `true` | Todos los modelos que usas caben en la VRAM y quieres que se carguen enteros. | Desactivado, un modelo más grande que la VRAM libre se queda sin memoria. |
 | `device_working_mem_gb` | `3` | Recibes errores de memoria insuficiente durante la generación. | Más memoria de trabajo deja menos VRAM para las capas del modelo, así que se transmiten más desde la RAM. |
-| `reserve_vram_gb` | `0` | Otro programa de GPU necesita VRAM que Invoke debería dejar libre. | Los modelos se descargan o se cargan parcialmente antes. |
+| `reserve_vram_gb` | `0` | Otros programas de GPU podrían ocupar después VRAM que Invoke debería dejarles. | Los modelos se descargan o se cargan parcialmente antes, y los mosaicos automáticos empiezan antes. |
 | `max_cache_vram_gb` | sin definir: se mide | Quieres que Invoke use menos VRAM de la que podría. | En una GPU dedicada, la caché puede pasar por alto el consumo de memoria de otros programas. |
 | `max_cache_ram_gb` | Por defecto, la mitad de la RAM menos 2 GB, dentro de unos límites. Spark usa su memoria compartida. | Quieres guardar más pesos en caché o usar menos RAM. | Mantener más modelos cargados consume más RAM. En una GPU integrada como Spark, esa memoria también la usa la GPU. |
 | `model_cache_keep_alive_min` | `0` (sin caducidad) | Quieres que Invoke libere memoria para otros programas cuando esté inactivo. | Transcurrido ese tiempo, los pesos se vuelven a cargar la próxima vez que se usan. |
@@ -137,7 +137,11 @@ su estimación y `device_working_mem_gb` y suma `reserve_vram_gb`. Aun así, la 
 <summary><span>`reserve_vram_gb`: VRAM que queda fuera de la caché de modelos</span></summary>
 
 Esta reserva deja VRAM libre para otros programas que usan la GPU. El ejemplo reserva 1 GiB además de la memoria
-de trabajo.
+de trabajo. Es espacio extra para lo que otros programas puedan ocupar después: lo que usan ahora, Invoke ya lo tiene en
+cuenta, con dos excepciones. En Windows con una tarjeta NVIDIA necesita NVML, que se incluye con el controlador; sin
+NVML, Invoke usa la cifra de PyTorch, que puede pasar por alto a otros programas. Y en una GPU dedicada,
+`max_cache_vram_gb` fija el presupuesto de la caché, sin importar lo que usen otros programas. Los mosaicos automáticos
+también dejan libre la reserva.
 
 ```yaml
 reserve_vram_gb: 1
@@ -153,7 +157,8 @@ Todas las GPU de un proceso de Invoke comparten el presupuesto de `max_cache_ram
 pueden hacer que el consumo total de memoria supere esos presupuestos.
 
 - **VRAM**: a menos que configures `max_cache_vram_gb`, Invoke mide la VRAM libre antes de cada carga, teniendo en cuenta
-  lo que usan otros programas (con una versión para ROCm en Windows, el presupuesto que Windows concede a Invoke).
+  lo que usan otros programas (en Windows con una tarjeta NVIDIA, a través de NVML; con una versión para ROCm allí, el
+  presupuesto que Windows concede a Invoke).
 - La **RAM** asignada por defecto si omites `max_cache_ram_gb` es la mitad de la RAM del sistema menos 2 GB. En GPU con
   memoria dedicada, el límite es la VRAM menos `device_working_mem_gb` o el valor de `max_cache_vram_gb` si lo configuras.
   En los demás casos es de 32 GB. El mínimo es de 4 GB. Al iniciar, el registro muestra `Calculated model RAM cache size: … MB`.
@@ -405,7 +410,8 @@ en una RTX 4090, e Invoke reserva al menos esa cantidad. Los mosaicos cuestan al
 | Wan 2.2 | decodificación de video (**Latents to Video - Wan 2.2**) | – | – | – |
 | SD 3, LTX-2 | – | – | – | – |
 
-- Los mosaicos **automáticos** solo se activan cuando una decodificación sin mosaicos ocuparía la mayor parte de la memoria que la GPU mantiene residente, así que
+- Los mosaicos **automáticos** se activan cuando una decodificación sin mosaicos ocuparía la mayor parte de la memoria que la GPU mantiene residente,
+  no cabría junto a otros programas en una tarjeta NVIDIA en Windows o dejaría libre menos de `reserve_vram_gb`. Sin eso,
   solo entran en juego con imágenes demasiado grandes para la tarjeta: con Z-Image en una GPU de 16GB, a partir de unos 1850x1850 en NVIDIA y a partir de
   unos 1500x1500 en AMD, cuya biblioteca de convoluciones necesita más memoria. Anima usa mosaicos un poco antes, porque su decodificación sin mosaicos
   expulsa el modelo Anima de la VRAM en tarjetas de 8GB. Los videos de Wan usan mosaicos a partir de 832x480 en tarjetas de 8GB y a partir de 720p en
@@ -425,7 +431,7 @@ auto_tiled_decode: false
 ```
 
 Entonces las decodificaciones se ejecutan sin mosaicos a menos que se soliciten. Una decodificación demasiado grande para la tarjeta se queda sin memoria: las decodificaciones de FLUX.1,
-FLUX.2 y Z-Image se reintentan con mosaicos (el registro dice `VAE decode ran out of memory; retrying with tiling`), las demás
+FLUX.2 y Z-Image se reintentan con mosaicos (el registro dice `VAE decode ran out of memory; retrying in tiles of the default size`), las demás
 fallan, y en Windows el driver puede mover la decodificación a la memoria del sistema y ejecutarla muy despacio en su lugar. Con una versión para ROCm
 en Windows, los mosaicos automáticos comparan con el presupuesto de memoria de video que Windows concede a Invoke, que es menor que el
 total de la tarjeta, y menor aún mientras otro programa usa la GPU.
