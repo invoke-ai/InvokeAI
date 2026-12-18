@@ -38,9 +38,13 @@ import { applyControlLayerIntent } from '@workbench/canvas-operations/controlLay
 import { buildFilterDefaults, getFilterDefinition } from '@workbench/canvas-operations/filterGraphs';
 import { FILTER_AUTO_PROCESS_DEBOUNCE_MS } from '@workbench/canvas-operations/filterOperationSession';
 
-import { ControlDetectionFailure, runControlDetection, type ControlDetectionMap } from './controlDetectionRunner';
+import {
+  CONTROL_DETECTION_MAX_CONCURRENT,
+  ControlDetectionFailure,
+  runControlDetection,
+  type ControlDetectionMap,
+} from './controlDetectionRunner';
 
-export const CONTROL_DETECTION_MAX_CONCURRENT = 2;
 export const CONTROL_DETECTION_COMMIT_RETRY_MS = { initial: 250, max: 2_000 } as const;
 export const CONTROL_DETECTION_COMMIT_TIMEOUT_MS = 30_000;
 /** Restarts after the input pixels changed under a running job (painting, an upload landing). */

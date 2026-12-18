@@ -15,12 +15,15 @@ import { useTranslation } from 'react-i18next';
 
 import {
   clearCanvasWithRestorePoint,
+  createRestorePointPorts,
+  explainRestore,
   getInFlightCanvasItems,
+  offerRestorePointUndo,
+  readEditedSince,
   restoreFromPoint,
   saveRestorePoint,
   type RestorePointPorts,
 } from './canvasRestorePoints';
-import { createRestorePointPorts, explainRestore, offerRestorePointUndo, readEditedSince } from './canvasRestoreUndo';
 
 /** One project's staged results and recovery: a newer staging Undo withdraws an older one's toast. */
 const stagingUndoKey = (projectId: string): string => `canvas-staging:${projectId}`;

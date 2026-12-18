@@ -15,21 +15,22 @@ import type {
 import type { Project } from '@workbench/projectContracts';
 
 import { galleryDurability } from '@features/gallery';
-import { getControlValidationReason } from '@features/generation/graph';
+import { getControlValidationReason } from '@features/generation/controlValidation';
 import { ensureModelsLoaded, getModelsSnapshot, refreshModels } from '@features/models';
 import { ensureArchitectureCapabilitiesLoaded } from '@features/models/architecturesStore';
+import { runUtilityGraph } from '@features/queue/utility';
 import { mapWithConcurrency } from '@platform/core/concurrency';
 import { assertAccountScopeCurrent } from '@platform/state/accountLifecycle';
-import { getDocumentLeaves } from '@workbench/canvas-engine/api';
+import { socketHub } from '@platform/transport/socketHub';
+import { getDocumentLeaves } from '@workbench/canvas-engine/document/documentIndex';
 import { CONTROL_ADAPTER_DEFAULTS, deriveControlKind } from '@workbench/controlAdapters';
 import { CONTROL_TYPE_SPECS, controlTypeForDetector } from '@workbench/controlTypes';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 
 import type { CanvasLayerRecallControl, CanvasLayerRecallPlacement } from './importGalleryImages';
 
-import { canvasApplicationPort } from './applicationPort';
-import { CONTROL_DETECTION_MAX_CONCURRENT } from './ControlDetectionCoordinator';
 import {
+  CONTROL_DETECTION_MAX_CONCURRENT,
   runControlDetection,
   type ControlDetectionMap,
   type ControlDetectionRunOptions,
@@ -69,7 +70,7 @@ export interface CanvasRecallControlDetectionDeps {
 const defaultDetectionDeps: CanvasRecallControlDetectionDeps = {
   makeDurable: (imageName) => galleryDurability.makeCanvasAsset(imageName),
   runFilterGraph: async (options) => {
-    const output = await canvasApplicationPort.runGraph(options);
+    const output = await runUtilityGraph({ ...options, hub: socketHub });
     return { height: output.height, imageName: output.imageName, width: output.width };
   },
 };

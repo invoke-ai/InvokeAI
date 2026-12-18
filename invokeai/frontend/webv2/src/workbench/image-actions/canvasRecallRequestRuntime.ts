@@ -17,10 +17,9 @@ import { createLogger } from '@platform/logging/logger';
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import {
-  adoptCanvasRecallControlMaps,
   commitCanvasLayerRecall,
   getCanvasEngine,
-  prepareCanvasRecallControlLayers,
+  loadCanvasRecallControlLayers,
   waitForCanvasEngine,
 } from '@workbench/canvas-operations/api';
 import { createNotify } from '@workbench/useNotify';
@@ -28,7 +27,7 @@ import {
   createRestorePointPorts,
   offerRestorePointUndo,
   readEditedSince,
-} from '@workbench/widgets/canvas/canvasRestoreUndo';
+} from '@workbench/widgets/canvas/canvasRestorePoints';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 
 import type { PendingRecallEvent, RecallRevealContext, RecallRuntime } from './recallEventRuntime';
@@ -423,6 +422,7 @@ export const createCanvasRecallRequestRuntime = ({
     const controlInputs = toControlInputs(event);
     let control: CanvasLayerRecallRequest['control'] = [];
     if (controlInputs.length > 0) {
+      const { prepareCanvasRecallControlLayers } = await loadCanvasRecallControlLayers();
       const prepared = await prepareCanvasRecallControlLayers({
         deps: controlDetection,
         entries: controlInputs,
@@ -519,8 +519,8 @@ export const createCanvasRecallRequestRuntime = ({
     // Filtered maps become canvas assets only now: a request refused before its commit leaves them collectible.
     const adopted =
       request.control.length === 0 ||
-      (await runPostCommitStep(projectId, owner, 'control-maps', () =>
-        adoptCanvasRecallControlMaps({
+      (await runPostCommitStep(projectId, owner, 'control-maps', async () =>
+        (await loadCanvasRecallControlLayers()).adoptCanvasRecallControlMaps({
           deps: controlDetection,
           document: queries.getProject(projectId)?.canvas.document ?? null,
           layers: request.control,

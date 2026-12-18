@@ -21,13 +21,13 @@ export {
   type GalleryCanvasImportDestination,
   type ImportGalleryImagesResult,
 } from './importGalleryImages';
-export {
-  adoptCanvasRecallControlMaps,
-  prepareCanvasRecallControlLayers,
-  type CanvasRecallControlDetectionDeps,
-  type CanvasRecallControlLayerInput,
-  type CanvasRecallControlRefusal,
+export type {
+  CanvasRecallControlDetectionDeps,
+  CanvasRecallControlLayerInput,
+  CanvasRecallControlRefusal,
 } from './recallControlLayers';
+/** Only a control-layer recall needs these, so they load with it rather than with the editor. */
+export const loadCanvasRecallControlLayers = () => import('./recallControlLayers');
 export { getCanvasImportNotice, getSendAsControlNotice, type CanvasImportNotice } from './canvasImportNotice';
 export { createCanvasFromImages, type CreateCanvasFromImagesResult } from './createCanvasFromImages';
 export {

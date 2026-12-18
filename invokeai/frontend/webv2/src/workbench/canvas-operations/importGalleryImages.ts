@@ -43,14 +43,12 @@ import {
   advanceMaskFillColors,
   captureInsertionAnchor,
   createControlLayer,
-  createDocumentModel,
   getDocumentLeaves,
   nextControlLayerName,
   nextMaskFillColor,
   withDetectedMap,
 } from '@workbench/canvas-engine/api';
 import { hasPendingCanvasResults } from '@workbench/canvasStagingView';
-import { clearCanvasWithRestorePoint, getInFlightCanvasItems } from '@workbench/widgets/canvas/canvasRestorePoints';
 import {
   createEmptyPaintLayer,
   createInpaintMaskFromImage,
@@ -598,18 +596,18 @@ type RecallRemoval =
       selectionAfter: string | null;
     };
 
-/** The requested ids still on the canvas, prepared as one removal that restores them in place on undo. */
-const prepareRecallRemoval = (
-  request: CanvasLayerRecallRequest,
-  project: Project,
-  engine: RecallEngine
-): RecallRemoval => {
-  const model =
-    engine.document.model() ??
-    createDocumentModel(project.canvas.document, {
-      editRevision: engine.document.getEditRevision(),
-      projectId: project.id,
-    });
+/**
+ * The requested ids still on the canvas, prepared as one removal that restores them in place on undo. An engine
+ * without a document no longer holds this project, so its removal is refused.
+ */
+const prepareRecallRemoval = (request: CanvasLayerRecallRequest, engine: RecallEngine): RecallRemoval => {
+  if (request.removeLayerIds.length === 0) {
+    return { status: 'none' };
+  }
+  const model = engine.document.model();
+  if (!model) {
+    return { status: 'refused' };
+  }
   const ids = [...new Set(request.removeLayerIds)].filter((id) => model.getEntry(id) !== null);
   if (ids.length === 0) {
     return { status: 'none' };
@@ -642,7 +640,7 @@ const appendRecallLayers = (
   onCommitted: CanvasLayerRecallCommitted | undefined
 ): CanvasLayerRecallOutcome => {
   const document = project.canvas.document;
-  const removal = prepareRecallRemoval(request, project, engine);
+  const removal = prepareRecallRemoval(request, engine);
   if (removal.status === 'locked') {
     return { status: 'layers-locked' };
   }
@@ -737,6 +735,9 @@ export const commitCanvasLayerRecall = async (options: {
   onCommitted?: CanvasLayerRecallCommitted;
 }): Promise<CanvasLayerRecallOutcome> => {
   const { applyCanvasMutation, getProject, isActiveProject, labels, onCommitted, owner, projectId, request } = options;
+  // Restore points belong to the Canvas chunk; loaded before reading anything, so the checks below stay synchronous.
+  const restorePoints =
+    request.mode === 'replace' ? await import('@workbench/widgets/canvas/canvasRestorePoints') : null;
   const liveProject = (): Project | null => (isActiveProject(projectId) ? getProject(projectId) : null);
   const apply = (mutation: CanvasProjectMutation): boolean => applyCanvasMutation(projectId, mutation);
   const project = liveProject();
@@ -747,8 +748,8 @@ export const commitCanvasLayerRecall = async (options: {
   if (engine && (engine.interaction.get('documentEditingLocked') || !engine.layers.canCommitStructural())) {
     return { status: 'editing-locked' };
   }
-  if (request.mode === 'append') {
-    // Only the engine's history can undo an append; a replace keeps its restore point instead.
+  if (!restorePoints) {
+    // An append: only the engine's history can undo it; a replace keeps its restore point instead.
     return engine
       ? appendRecallLayers(request, project, engine, labels, onCommitted)
       : { status: 'canvas-unavailable' };
@@ -758,6 +759,7 @@ export const commitCanvasLayerRecall = async (options: {
   }
   // The engine that owns the document is the one the swap goes through; a canvas mounted or closed meanwhile is not.
   const sameEngine = (): boolean => (getCanvasEngine(projectId, owner) ?? null) === engine;
+  const { clearCanvasWithRestorePoint, getInFlightCanvasItems } = restorePoints;
 
   let layers: CanvasLayerContract[] = [];
   const outcome = await clearCanvasWithRestorePoint({

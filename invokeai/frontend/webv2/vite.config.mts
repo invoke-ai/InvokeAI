@@ -436,7 +436,6 @@ const CANVAS_LAYER_SHARED_MODULES = [
   '/workbench/canvasProjectMutationPort.ts',
   '/workbench/useCanvasProjectMutationDispatch.ts',
   '/workbench/widgets/canvas/canvasRestorePoints.ts',
-  '/workbench/widgets/canvas/canvasRestoreUndo.ts',
   '/workbench/widgets/canvas/useCanvasRecovery.ts',
   '/workbench/widgets/canvas/canvasToolCommands.ts',
   '/workbench/widgets/canvas/color-system/colorPair.ts',
