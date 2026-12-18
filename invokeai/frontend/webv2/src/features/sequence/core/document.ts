@@ -25,32 +25,30 @@ const zSegment = z.object({
   candidates: z.array(
     z.object({
       id: zId,
-      // Ticks into the video where the take starts: an extension's video holds its source first. Optional without a
-      // schema version raise: a build that strips it plays the source again before the new frames.
+      // Ticks into the video where the take starts: an extension's video holds its source first. Absent, the take
+      // starts at the video's first frame.
       in: zTicks.optional(),
       queueItemId: z.string(),
-      // A soundtrack's: the in point of the clip it was made for (see `sourceOut`).
+      // A soundtrack's: the in point of the clip it was made for (see `sourceOut`). Absent on other takes.
       sourceIn: zTicks.optional(),
       // An extension's or a soundtrack's: the out point of the clip it was made for, so a take made before the clip
-      // changed reads as stale.
+      // changed reads as stale. Absent on a region's other takes, which never go stale this way.
       sourceOut: zTicks.optional(),
       seed: z.number().int(),
       videoName: z.string().min(1).nullable(),
     })
   ),
   // Every video ever offered here, discarded ones too, so a run's end delivering them again brings none back. Not
-  // under `videoName`: that key pins media in the server's reference index. Optional without a schema version raise:
-  // a build that strips it only lets a discarded take return.
+  // under `videoName`: that key pins media in the server's reference index. Absent, nothing has been offered yet.
   delivered: z.array(z.string()).optional(),
   id: zId,
   outOfDate: z.boolean(),
-  prompt: z.string().nullable(),
 });
 
 const zClip = z.object({
   fadeIn: zTicks.optional(),
   fadeOut: zTicks.optional(),
-  // View settings, kept without a schema version raise: a build that strips them only shows the timeline defaults.
+  // How the clip draws; absent, the timeline's defaults.
   frames: z.enum(CLIP_FRAMES_MODES).optional(),
   gainDb: z.number().finite().optional(),
   hideName: z.literal(true).optional(),
@@ -58,8 +56,8 @@ const zClip = z.object({
   linkId: zId.nullable(),
   // Media names stay under `videoName`/`imageName`: the server's media-reference index finds only those keys.
   source: z.object({ in: zTicks, out: zTicks, stream: z.enum(['video', 'audio']), videoName: z.string().min(1) }),
-  // A video clip's generated soundtrack takes. Optional without a schema version raise: a build that strips it keeps
-  // the accepted sound as a plain linked clip.
+  // A video clip's generated soundtrack takes; absent until one is asked for. An accepted take's sound is also a plain
+  // linked clip.
   soundtrack: zSegment.optional(),
   start: zTicks,
   trackId: zId,
@@ -89,12 +87,12 @@ const zKeyframe = z.object({
 const zRegion = z.object({
   attach: z.object({ clipId: zId, edge: z.literal('end') }).nullable(),
   duration: z.number().int().positive(),
-  // Draws without its title; like a clip's, optional without a schema version raise.
+  // Draws without its title, like a clip's; absent, the title shows.
   hideName: z.literal(true).optional(),
   id: zId,
   keyframes: z.array(zKeyframe),
-  // A region cut into a clip's picture whose sound stays on the timeline; its takes bring no sound of their own. Optional
-  // without a schema version raise: a build that strips it only adds a take's sound on accept.
+  // A region cut into a clip's picture whose sound stays on the timeline; its takes bring no sound of their own.
+  // Absent, accepting a take places its sound, if any.
   keepsSound: z.literal(true).optional(),
   kind: z.enum(['free', 'extend', 'bridge']),
   prompt: z.string(),
