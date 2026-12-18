@@ -19,6 +19,8 @@ from invokeai.backend.stable_diffusion.schedulers.schedulers import SCHEDULER_NA
 
 DEFAULTS_PRECISION = Literal["fp16", "fp32"]
 
+WEIGHT_STORAGE = Literal["default", "fp8", "int8", "nvfp4"]
+
 _COMPONENT_SLOT_PATTERN = re.compile(r"^[a-z0-9_]+$")
 MAX_DEFAULT_COMPONENTS = 16
 
@@ -39,6 +41,18 @@ class MainModelDefaultSettings(BaseModel):
     fp8_storage: bool | None = Field(
         default=None,
         description="Store weights in FP8 to reduce VRAM usage (~50% savings). Weights are cast to compute dtype during inference.",
+    )
+    weight_storage: WEIGHT_STORAGE | None = Field(
+        default=None,
+        # Left out of a dump while unset, like `components`: an older server forbids unknown fields, so a record that
+        # carries the key even as null would be skipped by it.
+        exclude_if=lambda value: value is None,
+        description=(
+            "How this model's weights should be stored: `default` keeps the precision they are stored in, `fp8`, "
+            "`int8` and `nvfp4` request the matching quantized build. An explicit choice - `default` included - "
+            "overrides the legacy `fp8_storage` switch; when unset, that switch decides: True -> `fp8`, otherwise "
+            "`default`."
+        ),
     )
 
     components: dict[str, str] | None = Field(
@@ -74,3 +88,17 @@ class MainModelDefaultSettings(BaseModel):
             if not model_key.strip():
                 raise ValueError(f"component {slot!r} needs a model key")
         return components
+
+
+def resolve_weight_storage(default_settings: MainModelDefaultSettings | None) -> WEIGHT_STORAGE:
+    """The effective weight-storage choice for a model's default settings.
+
+    An explicit `weight_storage` wins, `default` included; without one the legacy `fp8_storage` switch
+    decides: True asks for FP8, anything else keeps the stored precision. Settings that are absent ask
+    nothing, like an unset switch.
+    """
+    if default_settings is None:
+        return "default"
+    if default_settings.weight_storage is not None:
+        return default_settings.weight_storage
+    return "fp8" if default_settings.fp8_storage is True else "default"
