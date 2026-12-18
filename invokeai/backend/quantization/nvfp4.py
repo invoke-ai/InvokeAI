@@ -34,6 +34,9 @@ Loaders keep the layers packed: :func:`pop_nvfp4_layers` takes them out of the s
 handling, and :func:`install_nvfp4_layers` swaps :class:`NVFP4Linear` modules in before the load. A layer
 then occupies about 0.56 bytes per weight element against bf16's 2 and dequantizes per forward.
 
+:func:`quantize_dense_to_nvfp4` is the other end of it: an eligible dense weight encoded into exactly this
+layout, following the project checklist's independent reference encoder.
+
 AWQ builds (``pre_quant_scale``) are refused: their input channels were rescaled before quantization, so a
 plain decode would produce wrong weights.
 """
@@ -47,6 +50,7 @@ import torch
 import torch.nn.functional as F
 
 from invokeai.backend.quantization.block_scale_tiles import (
+    TILE_BLOCKS,
     TILE_ROWS,
     block_scale_grid,
     check_tile_layout,
@@ -223,6 +227,78 @@ class NVFP4Payload:
 
     def nbytes(self) -> int:
         return sum(t.nelement() * t.element_size() for t in (self.weight, self.weight_scale, self.weight_scale_2))
+
+
+def _nearest_level_index(values: torch.Tensor, levels: torch.Tensor) -> torch.Tensor:
+    """The index of the level nearest each value, ties to the even index -- the reference encoder's ``nearest``.
+
+    ``levels`` ascend; values outside them land on the nearest end level.
+    """
+    hi = torch.searchsorted(levels, values.reshape(-1)).clip(1, levels.numel() - 1).reshape(values.shape)
+    a, b = values - levels[hi - 1], levels[hi] - values
+    use_lo = (a < b) | ((a == b) & (hi % 2 == 1))
+    return (hi - use_lo.to(hi.dtype)).to(torch.uint8)
+
+
+def quantize_dense_to_nvfp4(weight: torch.Tensor, name: str, *, row_chunk: int = TILE_ROWS) -> NVFP4Payload:
+    """Encode one eligible dense linear weight ``W[N, K]`` into the packed payload this module stores.
+
+    The result is ComfyUI's layout -- the upper nibble first, the block-scale grid in cuBLAS tiles
+    (:func:`block_scale_grid`), one FP32 global scale -- and the numbers are the independent reference encoder
+    of the project checklist's runnable reference (``encode_nv``), byte for byte: IEEE FP32 throughout,
+    autocast off, with correctly rounded division. The global scale is the one maximum over the whole layer,
+    ``g = max(amax / 2688, FP32 tiny)``; each 16-element block rounds ``peak / (6 g)`` to E4M3FN clamped to
+    bytes 1..126, normalizes by ``g`` times that scale, clamps to ±6, and rounds to nearest-even E2M1 with the
+    sign in bit 3. FP32 is what the checklist's boundary case turns on: its second value normalizes to the
+    exact tie 0.75, which nearest-even resolves upward; the checklist notes FP64 division lands below the tie
+    instead.
+
+    Rows are converted in chunks of ``row_chunk`` rows so a whole layer never has an FP32 copy at once, and no
+    byte of the payload depends on that chunk size. ``N`` must be a positive multiple of 128 and ``K`` a
+    positive multiple of 64 -- the scale tiles divide no other shape, and such a layer is refused rather than
+    padded. A non-finite source is refused too, naming ``name``.
+    """
+    if weight.dim() != 2:
+        raise ValueError(f"nvfp4 layer '{name}': expected a 2-D [out, in] weight, got {tuple(weight.shape)}.")
+    rows, cols = weight.shape
+    if rows % TILE_ROWS or cols % (TILE_BLOCKS * NVFP4_BLOCK_SIZE) or not rows or not cols:
+        raise ValueError(
+            f"nvfp4 layer '{name}': a {rows}x{cols} weight cannot be packed -- rows must be a positive multiple "
+            f"of {TILE_ROWS} and columns a positive multiple of {TILE_BLOCKS * NVFP4_BLOCK_SIZE} so the scale "
+            "tiles divide it. Leave such a layer dense; nothing here pads."
+        )
+    if row_chunk < 1:
+        raise ValueError(f"nvfp4 layer '{name}': row_chunk must be at least 1, got {row_chunk}.")
+
+    with torch.no_grad(), torch.autocast(device_type=weight.device.type, enabled=False):
+        device = weight.device
+        e4 = _e4m3_values_on(device).flatten()[:127]  # The positive finite E4M3FN values by byte; byte 127 is NaN.
+        e2 = _E2M1_VALUES.to(device)[:8]  # The eight non-negative E2M1 levels.
+        amax = torch.zeros((), dtype=torch.float32, device=device)
+        for start in range(0, rows, row_chunk):
+            amax = torch.maximum(amax, weight[start : start + row_chunk].float().abs().amax())
+        # A NaN or an infinite source weight reaches here as a non-finite maximum; refuse it by name.
+        if not torch.isfinite(amax):
+            raise ValueError(f"nvfp4 layer '{name}': has non-finite weights; refusing to quantize them.")
+        g = torch.clamp(amax / 2688.0, min=torch.finfo(torch.float32).tiny)
+        codes = torch.empty(rows, cols, dtype=torch.uint8, device=device)
+        scale_bytes = torch.empty(rows, cols // NVFP4_BLOCK_SIZE, dtype=torch.uint8, device=device)
+        for start in range(0, rows, row_chunk):
+            part = weight[start : start + row_chunk].float()
+            part = part.reshape(part.shape[0], -1, NVFP4_BLOCK_SIZE)
+            peak = part.abs().amax(-1)
+            scale_code = _nearest_level_index(peak / (6.0 * g), e4).clip(1, 126)
+            effective = g * e4[scale_code.long()].unsqueeze(-1)
+            norm = torch.clamp(part / effective, -6.0, 6.0)
+            code = _nearest_level_index(norm.abs(), e2) | (torch.signbit(norm).to(torch.uint8) << 3)
+            codes[start : start + part.shape[0]] = code.reshape(part.shape[0], -1)
+            scale_bytes[start : start + part.shape[0]] = scale_code
+        packed = (codes[:, ::2] << 4) | codes[:, 1::2]
+    return NVFP4Payload(
+        weight=packed,
+        weight_scale=block_scale_grid(scale_bytes).view(torch.float8_e4m3fn),
+        weight_scale_2=g,
+    )
 
 
 def find_nvfp4_layers(
